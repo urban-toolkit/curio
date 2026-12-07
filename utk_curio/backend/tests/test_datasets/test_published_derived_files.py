@@ -30,7 +30,13 @@ the colour its code names and returns the row it derived, as
   Apply and an add each say so, and leave no entry, dataset or run's folder
   of theirs, a publish again keeping the last one's as it was; so does a
   publish with no room for its data file, and an Apply with no room for the
-  dataset's folder, naming no folder of the server.
+  dataset's folder, naming no folder of the server;
+- each action that copies a dataset's files, a publish, a publish again, an
+  add, an Apply of a folder and of a collection, Save a copy into its own
+  account and into another, and an unpublish, where the receiving store has
+  no room at its lowest write, answers with its status, in words that end
+  with the reason and name no path, and keeps nothing of itself;
+- unpublishing leaves the publisher's newer output in her store as it is.
 
 Names main lacks are imported inside the tests, so the module imports there
 and each test fails on its own.
@@ -863,3 +869,342 @@ def test_an_apply_whose_folder_finds_no_room_says_so_and_names_no_path(client, p
     assert not dataset_dir(_key(people.alice), f"{_computed(bobs_project)}@1").exists(), (
         "an Apply whose folder found no room left her copy of his dataset"
     )
+
+
+# -- Every action that copies a dataset's files, where the disk is full ---------
+#
+# Each action runs where the store that receives the files has no room left:
+# ENOSPC at the lowest write a copy into it makes (``_support/full_disk.py``),
+# ``shutil.copyfile``, through which ``shutil.copytree`` fails with the
+# ``shutil.Error`` a full disk gives it, and the raw write of a file opened by
+# descriptor there.
+
+
+def _strays(*folders) -> list:
+    """What a copy stopped partway could leave in *folders*: a staging folder
+    or file (``.copy-``, ``.copy``, ``.partial``, ``.part``) or a last publish
+    set aside (``.earlier``), by its place in its folder."""
+    found = []
+    for folder in folders:
+        for top, dirs, files in os.walk(folder):
+            for name in dirs + files:
+                if name.startswith(".copy-") or name.endswith((".copy", ".partial", ".part", ".earlier")):
+                    found.append(os.path.relpath(os.path.join(top, name), folder))
+    return sorted(found)
+
+
+def _held(folder):
+    """What *folder* holds (``folder_links.snapshot``); None where it is not
+    there."""
+    return folder_links.snapshot(folder) if os.path.lexists(folder) else None
+
+
+def _companion_of(entry_name: str) -> Path:
+    """The folder where publishing keeps what the rows of the published
+    dataset *entry_name* need beyond its table (``carry.companion``)."""
+    from utk_curio.backend.app.common.user_storage import users_base
+
+    return users_base().parent / "published" / entry_name
+
+
+def _answer(resp) -> SimpleNamespace:
+    """A route's answer: its status and the words of its error."""
+    return SimpleNamespace(status=resp.status_code, said=str((resp.get_json(silent=True) or {}).get("error", "")))
+
+
+def _asked(client, people, hers: str, dataset_id: str) -> dict:
+    """bob, invited to edit alice's dataflow *hers*, asks her to add his
+    dataset *dataset_id*: the request."""
+    from utk_curio.backend.app.projects import access
+
+    access.add_editor(people.alice, hers, "bob")
+    asked = client.post(f"/api/dataflows/{hers}/datasets/requests", json={"datasetId": dataset_id},
+                        headers=auth_headers(people.tokens["bob"]))
+    assert asked.status_code == 201, asked.get_data(as_text=True)
+    return asked.get_json()["request"]
+
+
+def _applied(client, people, hers: str, request: dict) -> SimpleNamespace:
+    """alice's Apply of *request* on her dataflow *hers*: its answer."""
+    return _answer(client.post(f"/api/dataflows/{hers}/datasets/requests/{request['proposalId']}/apply",
+                               headers=auth_headers(people.tokens["alice"])))
+
+
+def _bobs_overlays_with_counts(client, people, draw) -> str:
+    """bob's dataflow that saved Draw's red overlay, its id. Its output holds
+    the counts sidecar a read of its rows keeps beside its data file
+    (``file_meta``), which a copy of the dataset's folder copies rather than
+    links."""
+    from utk_curio.backend.app.datasets.infrastructure.file_meta import write_file_meta
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+    project_id = _first_save(client, draw, people.tokens["bob"], "Bob's overlays")[0]
+    folder = dataset_dir(_key(people.bob), f"{_computed(project_id)}@1")
+    write_file_meta(folder / json.loads((folder / "manifest.json").read_text(encoding="utf-8"))["dataFile"], 1, None)
+    return project_id
+
+
+def _save_a_copy_of(client, token: str, project_id: str, outputs: list) -> SimpleNamespace:
+    """Save a copy of *project_id*, whose saved outputs are *outputs*, as the
+    account of *token*: the answer's status and the copy."""
+    name = "Bob's overlays (copy)"
+    resp = client.post("/api/projects", data=json.dumps({
+        "name": name, "copy_of": project_id, "outputs": outputs,
+        "spec": {"dataflow": {"name": name, "nodes": [{"id": "draw", "type": CODE}], "edges": []}},
+    }), headers=auth_headers(token))
+    return SimpleNamespace(status=resp.status_code, copy=resp.get_json(silent=True) or {})
+
+
+def _shared_outputs(client, project_id: str) -> list:
+    """The saved outputs the dataflow *project_id* shares."""
+    shared = client.get(f"/api/projects/{project_id}/shared")
+    assert shared.status_code == 200, shared.get_data(as_text=True)
+    return shared.get_json()["outputs"]
+
+
+def _a_first_publish(client, people, draw, full):
+    """alice publishes her red overlay: the shared catalog and the folder of
+    what publishing keeps receive it, and hold nothing of it after."""
+    draw.source = _photos(client, people.tokens["alice"])[:2]
+    project_id = create_project(client, people.tokens["alice"], name="Street overlays")
+    _draw(client, draw, people.tokens["alice"], project_id, "red")
+    companions = _companion_of(f"{SURVEY}@1").parent
+    full.fill(people.catalog, companions)
+
+    status, said = _publish_answer(client, people.tokens["alice"], project_id)
+
+    left = [name for name in os.listdir(people.catalog) if name != f"{SURVEY}@1"]
+    left += sorted(os.listdir(companions)) if companions.is_dir() else []
+    return SimpleNamespace(status=status, said=said, left=left + _strays(people.catalog, companions))
+
+
+def _a_publish_again(client, people, draw, full):
+    """alice publishes her red overlay, draws Draw blue and publishes again:
+    the last publish's entry and what was kept for it stay as they were, with
+    nothing beside them."""
+    alice = _published_by_alice(client, people, draw)
+    entry = people.catalog / f"{alice.published}@1"
+    kept = _companion_of(entry.name)
+    before = (_held(entry), _held(kept))
+    _draw(client, draw, people.tokens["alice"], alice.project, "blue")
+    full.fill(people.catalog, kept.parent)
+
+    status, said = _publish_answer(client, people.tokens["alice"], alice.project)
+
+    left = [] if (_held(entry), _held(kept)) == before else ["a change to the last publish's entry or companion"]
+    left += [name for name in os.listdir(people.catalog) if name not in (f"{SURVEY}@1", entry.name)]
+    left += [name for name in os.listdir(kept.parent) if name != entry.name]
+    return SimpleNamespace(status=status, said=said, left=left + _strays(people.catalog, kept.parent))
+
+
+def _an_add(client, people, draw, full):
+    """bob adds alice's published overlay to a dataflow of his: his store and
+    his media folder receive it, and hold no copy, row, collection or run's
+    folder of it after."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    alice = _published_by_alice(client, people, draw)
+    project_id = create_project(client, people.tokens["bob"], name="Bob's street")
+    bobs = _key(people.bob)
+    full.fill(user_datasets_dir(bobs), media_dirs.media_work_root(bobs))
+
+    added = _answer(client.post(f"/api/dataflows/{project_id}/datasets/install",
+                                data=json.dumps({"datasetId": alice.published}),
+                                headers=auth_headers(people.tokens["bob"])))
+
+    left = [what for what, there in (
+        ("his copy", dataset_dir(bobs, f"{alice.published}@1").exists()),
+        ("its row", index_repo.get_by_dir(bobs, f"{alice.published}@1") is not None),
+        ("the collection", dataset_dir(bobs, f"{alice.collection}@1").exists()),
+        ("a run's folder", not _no_run_folder(people.bob)),
+    ) if there]
+    return SimpleNamespace(status=added.status, said=added.said,
+                           left=left + _strays(user_datasets_dir(bobs), media_dirs.media_work_root(bobs)))
+
+
+def _an_apply_of_a_folder(client, people, draw, full):
+    """bob asks alice to add his Draw output: her store and her media folder
+    receive his dataset's folder and its runs' folders, and hold no copy,
+    row or run's folder of it after."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    bobs_project = create_project(client, people.tokens["bob"], name="Bob's overlays")
+    _draw(client, draw, people.tokens["bob"], bobs_project, "red")
+    hers = create_project(client, people.tokens["alice"], name="Street overlays")
+    request = _asked(client, people, hers, _computed(bobs_project))
+    alices = _key(people.alice)
+    full.fill(user_datasets_dir(alices), media_dirs.media_work_root(alices))
+
+    applied = _applied(client, people, hers, request)
+
+    left = [what for what, there in (
+        ("her copy", dataset_dir(alices, f"{_computed(bobs_project)}@1").exists()),
+        ("its row", index_repo.get_by_dir(alices, f"{_computed(bobs_project)}@1") is not None),
+        ("a run's folder", not _no_run_folder(people.alice)),
+    ) if there]
+    return SimpleNamespace(status=applied.status, said=applied.said,
+                           left=left + _strays(user_datasets_dir(alices), media_dirs.media_work_root(alices)))
+
+
+def _an_apply_of_a_collection(client, people, draw, full):
+    """bob asks alice to add a collection of his whose file his media cache
+    holds, as a bucket's cache keeps one: her media cache receives the file,
+    and her account holds no copy or row of the collection and no file of it
+    after."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    collection_id = _photos(client, people.tokens["bob"])[0]
+    his = media_dirs.media_work_root(_key(people.bob)) / "objects" / collection_id
+    his.mkdir(parents=True, exist_ok=True)
+    (his / "0.png").write_bytes(_png(COLOURS["red"]))
+    hers = create_project(client, people.tokens["alice"], name="Street overlays")
+    request = _asked(client, people, hers, collection_id)
+    alices = _key(people.alice)
+    cached = media_dirs.media_work_root(alices) / "objects" / collection_id
+    full.fill(media_dirs.media_work_root(alices))
+
+    applied = _applied(client, people, hers, request)
+
+    left = [what for what, there in (
+        ("her copy of the collection", dataset_dir(alices, f"{collection_id}@1").exists()),
+        ("its row", index_repo.get_by_dir(alices, f"{collection_id}@1") is not None),
+        ("a file of it in her media cache", cached.is_dir() and any(cached.iterdir())),
+    ) if there]
+    return SimpleNamespace(status=applied.status, said=applied.said,
+                           left=left + _strays(user_datasets_dir(alices), media_dirs.media_work_root(alices)))
+
+
+def _save_a_copy_into_its_own_account(client, people, draw, full):
+    """bob saves a copy of his dataflow: his store receives the copy of its
+    output, and holds none of it after, nor does the copy record it."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+
+    project_id = _bobs_overlays_with_counts(client, people, draw)
+    outputs = _shared_outputs(client, project_id)
+    bobs = _key(people.bob)
+    full.fill(user_datasets_dir(bobs))
+
+    saved = _save_a_copy_of(client, people.tokens["bob"], project_id, outputs)
+
+    copy = saved.copy
+    left = [what for what, there in (
+        ("its output, recorded", bool(copy.get("outputs"))),
+        ("the copy's dataset", "id" in copy and dataset_dir(bobs, f"{_computed(copy['id'])}@1").exists()),
+    ) if there]
+    return SimpleNamespace(status=saved.status, said=str(copy.get("files_not_copied") or ""),
+                           left=left + _strays(user_datasets_dir(bobs)))
+
+
+def _save_a_copy_into_another_account(client, people, draw, full):
+    """alice saves a copy of bob's dataflow into her account: her store and
+    her media folder receive the copy of its output, and hold none of it
+    after, nor does the copy record it."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    project_id = _bobs_overlays_with_counts(client, people, draw)
+    outputs = _shared_outputs(client, project_id)
+    alices = _key(people.alice)
+    full.fill(user_datasets_dir(alices), media_dirs.media_work_root(alices))
+
+    saved = _save_a_copy_of(client, people.tokens["alice"], project_id, outputs)
+
+    copy = saved.copy
+    left = [what for what, there in (
+        ("its output, recorded", bool(copy.get("outputs"))),
+        ("the copy's dataset", "id" in copy and dataset_dir(alices, f"{_computed(copy['id'])}@1").exists()),
+        ("a run's folder", not _no_run_folder(people.alice)),
+    ) if there]
+    return SimpleNamespace(status=saved.status, said=str(copy.get("files_not_copied") or ""),
+                           left=left + _strays(user_datasets_dir(alices), media_dirs.media_work_root(alices)))
+
+
+def _an_unpublish(client, people, draw, full):
+    """alice publishes her red overlay, her store's copy of it goes, and she
+    unpublishes it: her store receives the published dataset's folder, and
+    the shared catalog keeps its entry and what was kept for it."""
+    import shutil
+
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    alice = _published_by_alice(client, people, draw)
+    entry = people.catalog / f"{alice.published}@1"
+    kept = _companion_of(entry.name)
+    before = (_held(entry), _held(kept))
+    alices = _key(people.alice)
+    for name in sorted({entry.name, f"{_computed(alice.project)}@1"}):
+        shutil.rmtree(dataset_dir(alices, name), ignore_errors=True)
+    full.fill(user_datasets_dir(alices), media_dirs.media_work_root(alices))
+
+    unpublished = _answer(client.delete(f"/api/datasets/publish/{alice.published}",
+                                        headers=auth_headers(people.tokens["alice"])))
+
+    left = [] if (_held(entry), _held(kept)) == before else ["a change to the entry or what was kept for it"]
+    left += ["a part of her copy"] if dataset_dir(alices, entry.name).exists() else []
+    return SimpleNamespace(status=unpublished.status, said=unpublished.said,
+                           left=left + _strays(user_datasets_dir(alices)))
+
+
+#: Each action that copies a dataset's files, by its test id: what it does,
+#: and the status it answers where they find no room.
+ACTIONS = {
+    "publish": (_a_first_publish, 500),
+    "publish-again": (_a_publish_again, 500),
+    "add": (_an_add, 500),
+    "apply-folder": (_an_apply_of_a_folder, 409),
+    "apply-collection": (_an_apply_of_a_collection, 409),
+    "save-a-copy-own-account": (_save_a_copy_into_its_own_account, 201),
+    "save-a-copy-another-account": (_save_a_copy_into_another_account, 201),
+    "unpublish": (_an_unpublish, 500),
+}
+
+
+@pytest.mark.parametrize("action", list(ACTIONS))
+def test_each_action_that_copies_a_datasets_files_says_why_where_the_disk_is_full(
+    action, client, people, draw, monkeypatch,
+):
+    """Each action that copies a dataset's files, where the store that
+    receives them has no room left at its lowest write, answers with its
+    status, in words that end with the reason and name no path, and keeps
+    nothing of itself: an unpublish keeps the entry and what was kept for
+    it. The fault was met: an action that wrote nothing where the disk is
+    full proves nothing."""
+    from utk_curio.backend.tests._support.full_disk import NoRoom
+
+    act, status = ACTIONS[action]
+    full = NoRoom(monkeypatch)
+
+    done = act(client, people, draw, full)
+
+    assert full.failed, f"the {action} wrote nothing where the disk had no room"
+    assert (done.status, "The files of " in done.said, done.said.endswith(NO_ROOM)) == (status, True, True), (
+        done.status, done.said,
+    )
+    assert [word for word in done.said.split() if os.sep in word] == [], f"the {action} named a path: {done.said}"
+    assert done.left == [], f"the {action} kept {done.left}"
+
+
+def test_unpublishing_leaves_the_publishers_newer_output_as_it_is(client, people, draw):
+    """alice publishes her red overlay, draws Draw blue, and unpublishes:
+    her dataset holds her blue output still, not the red one the shared
+    catalog held, and her canvas reads the blue overlay."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+    alice = _published_by_alice(client, people, draw)
+    blue = _draw(client, draw, people.tokens["alice"], alice.project, "blue")
+
+    resp = client.delete(f"/api/datasets/publish/{alice.published}", headers=auth_headers(people.tokens["alice"]))
+
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    hers = dataset_dir(_key(people.alice), f"{_computed(alice.project)}@1")
+    data = json.loads((hers / "manifest.json").read_text(encoding="utf-8"))["dataFile"]
+    colours = [row["colour"] for row in _rows(hers / data)]
+    assert colours == ["blue"], f"unpublishing put the published output in place of her newer one: {colours}"
+    assert _reads(client, people.tokens["alice"], blue["image_url"], "blue"), "her canvas reads no blue overlay"
