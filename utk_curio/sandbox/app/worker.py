@@ -1565,10 +1565,14 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                 return None
             return _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_paths, isolation)
 
-        # A read's KeyError fails the run as execute_code's does: Node never
-        # starts. With isolation on, an input that holds a raster or a bundle
-        # is read whole, once, in one process of its own; any other input is
-        # read here, once, as this sandbox reads it with isolation off.
+        # A read's KeyError, or a read refused in words, fails the run as
+        # execute_code's does: Node never starts, and the run says the words
+        # a node whose input could not be loaded says, then the read's. A
+        # sandbox that cannot run code refuses the read as it is, marked
+        # below as /exec marks it. With isolation on, an input that holds a
+        # raster or a bundle is read whole, once, in one process of its own;
+        # any other input is read here, once, as this sandbox reads it with
+        # isolation off.
         prepared = None
         try:
             if file_path and in_children() and _js_inputs_hold_a_raster(file_path, data_type, session_id, saved_paths):
@@ -1586,6 +1590,10 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                     input_data = None
                     prepared = read_in_a_child()
         except KeyError as refused:
+            raise InputNotLoaded(refused) from None
+        except reads.ReadRefused as refused:
+            if refused.code == 'runner-unavailable':
+                raise
             raise InputNotLoaded(refused) from None
 
         # Each wired circle k is the code's input_k (util/input_names.py), as
