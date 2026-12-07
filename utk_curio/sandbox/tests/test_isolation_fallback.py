@@ -327,6 +327,9 @@ WAIT = 60
 #: What the refusal a run gets says, in part.
 REFUSED = "could not start its isolated runner"
 
+#: What the refusal says, in part, on a platform that cannot isolate.
+CANNOT_ISOLATE = "cannot isolate node code on its platform"
+
 #: What the monitor names a failed start of the zygote.
 FAILED_START = "Could not start the execution zygote"
 
@@ -365,8 +368,12 @@ class _Post:
         # The reply streams while the run runs (#889): read to its end here.
         self._answer["reply"] = (response.status_code, response.get_data(as_text=True))
 
-    def join(self):
-        self._thread.join(WAIT)
+    def join(self, timeout=WAIT):
+        self._thread.join(timeout)
+
+    def answered(self):
+        """Whether ``/exec`` has answered, to its reply's end."""
+        return "reply" in self._answer
 
     def answer(self):
         """``(status, reply)``, or a failure when no answer came within WAIT
@@ -403,30 +410,46 @@ class _Starts:
 
 
 class _CountedLock:
-    """A lock that says how many threads wait for it."""
+    """A lock that says how many threads wait for it: a thread counts while
+    an acquire blocks it."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self._count = threading.Lock()
         self.waiting = 0
 
-    def __enter__(self):
+    def acquire(self, blocking=True, timeout=-1):
+        if self._lock.acquire(False):
+            return True
+        if not blocking:
+            return False
         with self._count:
             self.waiting += 1
-        self._lock.acquire()
-        with self._count:
-            self.waiting -= 1
+        try:
+            return self._lock.acquire(True, timeout)
+        finally:
+            with self._count:
+                self.waiting -= 1
+
+    def release(self):
+        self._lock.release()
+
+    def __enter__(self):
+        self.acquire()
         return self
 
     def __exit__(self, *_exc):
-        self._lock.release()
+        self.release()
         return False
 
 
-def _assert_refused(status, reply):
+def _assert_refused(status, reply, said=REFUSED):
+    """*reply* is a refused run's: the run's own answer, at 200, with *said*
+    on its stderr, marked as refused, and no output."""
     assert status == 200, reply
     assert "error" not in reply, f"the refusal is not the run's own answer: {reply}"
-    assert REFUSED in reply["stderr"], reply
+    assert said in reply["stderr"], reply
+    assert reply.get("refused") == "runner-unavailable", f"the reply does not say the run was refused: {reply}"
     assert reply["stdout"] == [] and reply["output"] == {"path": "", "dataType": "str"}, reply
 
 
@@ -512,7 +535,7 @@ class TestAHostedInstanceRunsNodeCodeOnlyInItsIsolatedRunner:
         assert not mark.exists(), "the node ran in the sandbox's own process"
         assert metrics.snapshot()["inProcess"] == 0, metrics.snapshot()
         assert starts.count == 0, "a platform that cannot isolate started the zygote"
-        _assert_refused(status, reply)
+        _assert_refused(status, reply, said=CANNOT_ISOLATE)
         assert any("pyseccomp" in entry["detail"] for entry in metrics.errors()), metrics.errors()
 
     def test_a_local_launch_whose_isolated_runner_cannot_start_runs_the_node_in_process(self, hosted, monkeypatch):
@@ -571,6 +594,42 @@ class TestAHostedInstanceRunsNodeCodeOnlyInItsIsolatedRunner:
         assert len(starts) == 1, "a run that waited while the start failed started the zygote again"
         for status, reply in answers:
             _assert_refused(status, reply)
+
+    def test_a_run_waiting_for_the_start_is_refused_as_soon_as_a_start_fails(self, hosted, monkeypatch):
+        """A run waits while the start is held. A start fails meanwhile: the
+        run is refused within seconds, while the start is still held, rather
+        than once it is let go."""
+        from utk_curio.sandbox.app import api
+        from utk_curio.sandbox.isolation import lifecycle
+
+        starts = _Starts()
+        monkeypatch.setattr(lifecycle, "ensure_running", starts)
+        lock = _CountedLock()
+        monkeypatch.setattr(api, "_isolation_lock", lock)
+        mark = hosted / "ran"
+
+        # The test holds the start, as a run starting the zygote does.
+        lock.acquire()
+        post = _Post(_marking(mark))
+        try:
+            deadline = time.monotonic() + WAIT
+            while lock.waiting < 1:
+                assert time.monotonic() < deadline, "the run never waited for the start"
+                time.sleep(0.01)
+            # A start fails while the run waits.
+            monkeypatch.setattr(api, "_failed_starts", api._failed_starts + 1)
+            post.join(5)
+            refused_in_time = post.answered()
+        finally:
+            # The run ends before the test does, whatever it found.
+            lock.release()
+            post.join()
+
+        assert refused_in_time, "a run that waited while a start failed was not refused within 5 s"
+        status, reply = post.answer()
+        _assert_refused(status, reply)
+        assert not mark.exists(), "the node ran in the sandbox's own process"
+        assert starts.count == 0, "a run that waited while a start failed started the zygote"
 
 
 if __name__ == "__main__":
