@@ -61,6 +61,9 @@ Which helper should I use?
 +--------------------------------+-----------------------------------------+
 | Ad-hoc "is X inside Y?" check  | ``is_within(x, y)``                     |
 +--------------------------------+-----------------------------------------+
+| Read a path once it is inside  | ``real_path_within(x, bases)``, then    |
+| one of several folders         | read the path it returns                |
++--------------------------------+-----------------------------------------+
 
 Examples
 --------
@@ -100,7 +103,7 @@ from __future__ import annotations
 import functools
 import re
 from pathlib import Path
-from typing import Union
+from typing import Iterable, Optional, Union
 
 __all__ = [
     "PathTraversalError",
@@ -108,6 +111,7 @@ __all__ = [
     "safe_join",
     "safe_child",
     "is_within",
+    "real_path_within",
     "resolve_base",
 ]
 
@@ -253,6 +257,22 @@ def _resolved_within(resolved: Path, resolved_base: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def real_path_within(path: Union[str, Path], bases: Iterable[Union[str, Path]]) -> Optional[Path]:
+    """*path*'s real path, when it is the same as, or nested inside, one of
+    *bases*; else None.
+
+    *path* is resolved once, every link on it followed and every ``..``
+    taken, and that one path is both the path checked and the path returned.
+    Read the path it returns, not *path*: the file read is then the file the
+    check found, even when a folder on *path* changes after the check. Each
+    base is resolved on every call, as :func:`is_within` resolves it.
+    """
+    real = Path(path).resolve()
+    if any(_resolved_within(real, Path(base).resolve()) for base in bases):
+        return real
+    return None
 
 
 def resolve_base(base: Union[str, Path]) -> Path:

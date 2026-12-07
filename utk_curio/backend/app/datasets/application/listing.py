@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import os
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from utk_curio.backend.app.common.safe_paths import real_path_within
 from utk_curio.backend.app.datasets.domain.dedup import (
     catalog_facets,
     dedupe_items,
@@ -669,7 +671,9 @@ class CatalogListing:
         """For an editor the owner invited, the datasets *dataflow_id* lists
         from the owner's store, by id, each as the dataflow's listing gives
         it: the folders of hers the catalog then reads
-        (``InstalledDatasetRepository.listed_folders``). None for the owner,
+        (``InstalledDatasetRepository.listed_folders``). Each one's path is
+        the real path its check found in one of those folders, which a run
+        and the records beside its file are read from. None for the owner,
         whose store is her own, and none for a dataflow the reader does not
         edit."""
         if not dataflow_id or self.user is None:
@@ -681,11 +685,14 @@ class CatalogListing:
             refs = self.installed.list_items(dataflow_id)
         except Exception:  # noqa: BLE001 - a dataflow the reader does not edit lists nothing here
             return {}
-        return {
-            str(item["id"]): item
-            for item in refs
-            if item.get("id") and item.get("path") and self.installed.in_listed_folder(str(item["path"]))
-        }
+        listed: dict[str, dict[str, Any]] = {}
+        for item in refs:
+            if not item.get("id") or not item.get("path"):
+                continue
+            real = real_path_within(str(item["path"]), self.installed.listed_folders)
+            if real is not None:
+                listed[str(item["id"])] = {**item, "path": real.as_posix()}
+        return listed
 
     def _resolve_execution_paths_from_index(
         self,
@@ -966,7 +973,13 @@ class CatalogListing:
                 "data": data,
             }
 
-        extension = _download_extension(path, fmt)
+        # The file is read at the real path its check found; the download is
+        # named, as before, by the path the dataset names when that leads to
+        # the same file.
+        named = str(item.get("path") or "")
+        if not named or named.startswith("curio://") or os.path.realpath(named) != resolved:
+            named = resolved
+        extension = _download_extension(Path(named), fmt)
         return {
             "download_name": _download_name(title, extension),
             "mimetype": DOWNLOAD_MIMETYPES.get(extension),

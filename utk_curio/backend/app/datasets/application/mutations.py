@@ -683,9 +683,15 @@ class CatalogMutations:
         local_path: Path | None = None
         path_value = item.get("path")
         if path_value and not str(path_value).startswith("curio://"):
-            p = Path(path_value)
-            if p.is_file():
-                local_path = p
+            # Read where its check found it: the dataset's own live output,
+            # which the store keeps, else the real path of its file in a
+            # folder this catalog reads, never the path as written again.
+            if self._paths._resolve_computed_output_path(item) == str(path_value):
+                read = str(path_value)
+            else:
+                read = self._paths._contained_path(str(path_value))
+            if read is not None and Path(read).is_file():
+                local_path = Path(read)
         # A dataset an editor reads from the dataflow owner's store, one the
         # dataflow lists, is the owner's to publish.
         if local_path is not None and self.installed.in_listed_folder(local_path):
@@ -724,6 +730,8 @@ class CatalogMutations:
             raise DatasetCatalogError(
                 "Cannot publish a dataset whose data file is not available on disk"
             )
+        # The published file keeps the name the dataset's path gives it.
+        file_name = Path(str(path_value)).name
         # Publishing again replaces what the entry held: a node's output is a
         # new file each run, so the last publish's file, its sidecars and a
         # bundle's parts would otherwise stay, and every later add copy them.
@@ -742,12 +750,12 @@ class CatalogMutations:
         else:
             from utk_curio.backend.app.datasets.install.installer import copy_decode_sidecar
 
-            shutil.copy2(local_path, dest / "data" / local_path.name)
+            shutil.copy2(local_path, dest / "data" / file_name)
             # A parquet's list and dict columns are JSON text in the file; the
             # sidecar beside it names them, so every install of the published
             # copy decodes them (#700).
-            copy_decode_sidecar(local_path, dest / "data" / local_path.name)
-        data_file = f"data/{local_path.name}"
+            copy_decode_sidecar(local_path, dest / "data" / file_name)
+        data_file = f"data/{file_name}"
 
         # ── Resolve the published title ───────────────────────────────────────
         # The hub manifest is the title other dataflows see, so it must never be

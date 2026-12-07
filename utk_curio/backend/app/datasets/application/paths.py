@@ -8,7 +8,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-from utk_curio.backend.app.common.safe_paths import is_within
+from utk_curio.backend.app.common.safe_paths import real_path_within
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
 from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
 from utk_curio.backend.app.datasets.repositories.registry import DatasetRegistryRepository
@@ -122,16 +122,20 @@ class PathResolver:
         return roots
 
     def _contained_path(self, path_value: str) -> str | None:
-        """Return ``path_value`` iff it resolves inside an allowed read root.
+        """The real path of *path_value*, every link on it followed and every
+        ``..`` taken, when it is inside a folder this catalog reads datasets
+        from; else None, logged, and the caller treats the dataset as not
+        available.
 
-        Last line of defence for a path taken from an item field (which may be
-        attacker-controlled). Returns ``None`` — logged — when the path escapes
-        every trusted root, so the caller treats the dataset as unavailable
-        rather than reading a file outside Curio's sandbox.
+        The path is resolved once, and the path returned is the one checked.
+        A caller reads it, never *path_value* again, so the file it reads is
+        the file the check found, even when a folder on *path_value* changes
+        after the check. A caller that shows or keeps the dataset's path
+        keeps *path_value* for that.
         """
-        candidate = Path(path_value)
-        if any(is_within(candidate, root) for root in self._allowed_read_roots()):
-            return path_value
+        real = real_path_within(path_value, self._allowed_read_roots())
+        if real is not None:
+            return real.as_posix()
         logger.warning(
             "Refusing catalog item path outside allowed data roots: %r", path_value
         )
