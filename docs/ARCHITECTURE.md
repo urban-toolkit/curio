@@ -221,6 +221,30 @@ that is not a code shows as none. The page says the codes in words in one place
 (`statusWords.ts`), the times in the browser's time zone; in the drawer
 (`compact`) the cards stack.
 
+Under it, the AI row (`AiRow`, `status.models`) shows each model of
+`--llm-endpoint-file` in a table, in the file's order: `checks.models` lists
+them as `Model`s, each with its id (`llm:` and its name as LLM performance
+names it, `llm_performance.public_model_name`, then `#2` and on for a name
+given again), its name, whether it is Curio's default (the first section's
+first model) and its configuration (`deployment_model_configs`, never in its
+repr). After the items, a round asks each model for one short reply
+(`check_model`, through `agents`' `model_reply_outcome`): "Reply with OK.",
+at most `REPLY_CHECK_MAX_TOKENS` (32) output tokens, asked as a turn asks it,
+the OpenAI-compatible way through a turn's stream (`_openai_whole_turn` with
+`resend` off), Anthropic's and Gemini's by one request of a client of the
+check's limit, sent once and never counted (`_counted` is not on its way). A
+model whose check of an earlier round still runs reads timed out and gets no
+second one, as an endpoint's listing does. A reply that came whole, the cap's
+cut among them, reads online; a stream with no finish reason or a reply
+Gemini withheld, a query issue; an error event a gateway sends inside a 2xx
+stream (OpenAI's `APIError` with no status), offline with the 4xx or 5xx its
+`code` names, else no answer (`_reply_outcome`). Each outcome goes to
+`status.json` by the model's id beside the items', and the route joins it
+with each model's requests, failed requests and input and output tokens over
+LLM performance's 7-day view (`llm_performance.snapshot`), 0 for a model with
+none. A model's chip, hover card and the diagnostics bundle's lines say its
+state in the status row's words (`statusWords.ts`).
+
 The Usage tab (`MonitorUsage`, with its window switch, lines, deploy marks and
 tiles in `usageSeries.ts`) reads `GET /api/monitor/usage`: the rows
 `monitor/usage.py` keeps of five measures, each recorded once as it ends with
@@ -264,15 +288,15 @@ Its LLM performance section (`LlmPerformanceSection`, with its lines in
 `monitor/llm_performance.py` keeps of each of this Curio's own models, which
 `agents/infrastructure/providers.py` records once per request on Curio's own
 endpoint, as it ends (`_counted`): its time, a stream's time to its first word
-or call, its output tokens and whether it raised; a request the endpoint
+or call, its input and output tokens and whether it raised; a request the endpoint
 refused (400 or 422) is not counted, as Curio asks again without what it
 refused. A row holds sums alone: the
 requests, those that failed, their milliseconds and their count in each of 19
 duration buckets (`monitor/durations.py`: up to 1, 2, 5, 10, 25, 50, 100, 250
 and 500 ms, 1, 2.5, 5, 10, 30, 60, 120, 300 and 600 s, and above, each duration
 in the first bucket its measured time does not pass), the first tokens'
-milliseconds, and the output tokens with the milliseconds of the requests that
-reported them. The usage route gives a time as whole milliseconds from 10 ms
+milliseconds, the input tokens, and the output tokens with the milliseconds of
+the requests that reported them. The usage route gives a time as whole milliseconds from 10 ms
 up and with three significant digits below (`durations.shown`), so a request of
 a fraction of a millisecond reads as one; this route, whose requests take
 seconds, in whole milliseconds.
@@ -280,7 +304,7 @@ The route reads three views of them: the 5-minute rows of the last 24 hours,
 hourly sums over 7 days and daily sums over 90 days, each with each model's
 and every model's requests, failures, average and 95th percentile time (read
 from the buckets, interpolated inside the one that holds it), time to the
-first token and output tokens per second. Those rows are a monitor
+first token, output tokens per second, and input and output tokens. Those rows are a monitor
 history (`monitor/history.py`), kept across restarts: one file,
 `<name>.json` with `{name, format, rows}`, format 2, or the format a history
 names once its rows change shape (3 for `usage` and `llm`), in the monitor folder
@@ -2419,7 +2443,7 @@ A server can also stop feeding a stream without closing it, and the SDK alone wo
 
 `ChatTurn.output_limit` and `thinking_room_refused` say how a turn was asked, not what it holds, so two turns that hold the same are equal.
 
-Usage counts every input token as `inputTokens`, cached or not (Anthropic reports cache reads and writes apart from its input count), plus `cacheReadTokens` and `cacheWriteTokens` when the provider reports them. The ledger, a run's execution record and the evaluation report keep them. The monitor counts each request on this Curio's own endpoint (`ProviderConfig.on_deployment`) once, by model, as soon as it ends (`providers._counted`, `monitor/llm_performance.py`): its time from before it was asked (`_clock`) to its end, a stream's time to the first word or call that comes out of it, stamped before its caller has it, the output tokens its provider reported, and whether it raised. A request the endpoint refused (400 or 422) is not counted: Curio asks again without what it refused (the room for thinking, native tools or a reply schema), and the request it asks again counts. A request asked again after a cut reply counts each time, a stream its caller stopped counts as it stood and not as failed, and the scripted provider's turn (`run_scripted_turn`) counts as one request, timed whole, with no first token. A request on a key a user set for their own is not counted, so no model name a user typed reaches the public page.
+Usage counts every input token as `inputTokens`, cached or not (Anthropic reports cache reads and writes apart from its input count), plus `cacheReadTokens` and `cacheWriteTokens` when the provider reports them. The ledger, a run's execution record and the evaluation report keep them. The monitor counts each request on this Curio's own endpoint (`ProviderConfig.on_deployment`) once, by model, as soon as it ends (`providers._counted`, `monitor/llm_performance.py`): its time from before it was asked (`_clock`) to its end, a stream's time to the first word or call that comes out of it, stamped before its caller has it, the input and output tokens its provider reported, and whether it raised. A request the endpoint refused (400 or 422) is not counted: Curio asks again without what it refused (the room for thinking, native tools or a reply schema), and the request it asks again counts. A request asked again after a cut reply counts each time, a stream its caller stopped counts as it stood and not as failed, and the scripted provider's turn (`run_scripted_turn`) counts as one request, timed whole, with no first token. A request on a key a user set for their own is not counted, so no model name a user typed reaches the public page.
 
 What an endpoint can do beyond text is [`chat_capabilities.py`](../utk_curio/backend/app/agents/infrastructure/chat_capabilities.py)'s answer: native tools and a reply schema. Anthropic, Gemini and OpenAI's own endpoint are known from their APIs; any other OpenAI-compatible server is asked once per model with a charged one-tool trial (`providers.probe_native_tools`), recorded per account in `.curio/users/<u>/chat-capabilities.json`, its tokens on the ledger with the configuration's id. The scripted provider answers what a test scripted, fenced by default.
 
@@ -3965,7 +3989,7 @@ such a widget.
 | `src/components/provenance/` | The provenance drawer: `ProvenanceDrawer`, `ProvenanceHistory` (the list), `DataflowProvenance`, `NodeRunsProvenance`; layout in `src/utils/provenanceTree.ts`, versions in `src/utils/dataflowVersions.ts`, runs in `src/utils/nodeRuns.ts` |
 | `src/components/apiSettings/` | API Settings: `ApiSettingsPanel` (the two tabs, on `src/components/layout/TabBar.tsx`), `ApiKeysTab`, `AgentConfigTab`, `SourceKeyForm`, `NodeKeyForm`, `ApiSettingsDrawer`, `ApiSettingsRequestHost` and `apiSettingsRequest.ts` (the `curio:api-settings` request event) |
 | `src/pages/settings/SettingsPage.tsx` | The settings page, `/settings/keys` and `/settings/agents` |
-| `src/pages/monitor/MonitorContent.tsx`, `MonitorDrawer.tsx` | The monitor's content in its two tabs (`monitorTabs.ts`, on `src/components/layout/TabBar.tsx`), rendered by the `/monitor` page, which keeps the tab in its URL, and by its drawer; its status row is `StatusRow.tsx` with its words in `statusWords.ts`; its Usage tab is `MonitorUsage.tsx` with `usageSeries.ts`, its LLM performance section `LlmPerformanceSection.tsx` with `llmPerformanceSeries.ts`, and its charts are `MonitorCharts.tsx` (the histograms and `LinesOverTime`, with its marks) in the palette of `chartColors.ts` |
+| `src/pages/monitor/MonitorContent.tsx`, `MonitorDrawer.tsx` | The monitor's content in its two tabs (`monitorTabs.ts`, on `src/components/layout/TabBar.tsx`), rendered by the `/monitor` page, which keeps the tab in its URL, and by its drawer; its status row is `StatusRow.tsx` and its AI row `AiRow.tsx`, both with their words in `statusWords.ts`; its Usage tab is `MonitorUsage.tsx` with `usageSeries.ts`, its LLM performance section `LlmPerformanceSection.tsx` with `llmPerformanceSeries.ts`, and its charts are `MonitorCharts.tsx` (the histograms and `LinesOverTime`, with its marks) in the palette of `chartColors.ts` |
 | `src/components/llmConfigs/` | The LLM configuration editor, the choices of the default and of each agent (with Curio's own models, `curioModels.ts`) and the `llm-config` remedy button, over `src/api/llmConfigsApi.ts` |
 | `src/components/menus/libraries/LibraryManagerWindow.tsx` | "Installed Libraries" modal (per-user pip libs, manifest-derived libs) |
 
@@ -3973,7 +3997,7 @@ such a widget.
 
 | File | Purpose |
 |---|---|
-| `backend/server.py` | Builds the Flask app from `create_app` (`backend/app/__init__.py`); the startup work, done by the home process when it serves, owning every dataflow while it does (the shared guest, the hosted guests' copies dropped, the agents, the packages `--guest-packages` names and the examples put back, the timers, the open-files sampler, the monitor's record of the start with its version and its sessions sampler (`monitor/usage.py`), the status row's hourly checks (`monitor/status.py`), the bucket mount service's proxy and check; each other process of a start of several samples its own open files); in every process that serves, the monitor's history writer and the write of what it holds on SIGTERM and at exit (`monitor/history.py`); Werkzeug reloader exclude patterns |
+| `backend/server.py` | Builds the Flask app from `create_app` (`backend/app/__init__.py`); the startup work, done by the home process when it serves, owning every dataflow while it does (the shared guest, the hosted guests' copies dropped, the agents, the packages `--guest-packages` names and the examples put back, the timers, the open-files sampler, the monitor's record of the start with its version and its sessions sampler (`monitor/usage.py`), the status row's and the AI row's hourly checks (`monitor/status.py`), the bucket mount service's proxy and check; each other process of a start of several samples its own open files); in every process that serves, the monitor's history writer and the write of what it holds on SIGTERM and at exit (`monitor/history.py`); Werkzeug reloader exclude patterns |
 | `common/backend_processes.py` | Which backend process this is (`CURIO_BACKEND_PROCESS` of `CURIO_BACKEND_PROCESSES`, process 0 the home process), the start's boot id (`CURIO_BOOT_ID`), which the launcher gives every backend of a start, every process's port and the start's secret, `shard_of`, the process a dataflow belongs to among several, `dataflow_id_on`, a new dataflow's id made for a process, and `own_file`, a file of this process's own |
 | `backend/app/api/routes.py` | REST endpoints for sandbox proxies, starters, and file serving |
 | `backend/app/notebooks/analyzer.py` + `charts.py` | The notebook import: what its analysis reads of each cell with `ast`, and the Vega-Lite specs of its Altair cells, made in the sandbox as a node's run |
