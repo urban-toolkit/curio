@@ -1656,8 +1656,8 @@ class TestTheRealSDKs:
         httpx = self._http("openai")
         monkeypatch.setattr(providers, "_RESEND_WAITS_S", (0.0, 0.0))
         cut = self._sse([
-            'data: {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": '
-            '[{"index": 0, "delta": {"role": "assistant", "content": "O"}, "finish_reason": null}]}\n\n',
+            ('data: {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": '
+             '[{"index": 0, "delta": {"role": "assistant", "content": "O"}, "finish_reason": null}]}\n\n'),
             "data: [DONE]\n\n",
         ])
         answers = iter([
