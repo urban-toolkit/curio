@@ -61,21 +61,25 @@ def _load_json_maybe_compressed_cached(path_str: str, mtime_ns: int, size: int) 
     persisted zlib-compressed with a ``.json.zlib`` name. Reading those as plain
     UTF-8 text raises ``UnicodeDecodeError`` — a ``ValueError`` subclass — which is
     exactly what broke the catalog preview for these datasets. Try a transparent
-    zlib decompress first and fall back to the raw bytes for ordinary ``.json``
-    (a plain JSON document never decompresses as zlib, so the fallback is safe).
+    zlib decompress first, up to the size ``json_zlib_bytes`` reads, and fall
+    back to the raw bytes for ordinary ``.json`` (a plain JSON document never
+    decompresses as zlib, so the fallback is safe). A compressed file that
+    holds more raises ``JsonTooLarge``.
     """
     import zlib
 
-    with open(path_str, "rb") as handle:
-        raw = handle.read()
+    from utk_curio.backend.app.datasets.infrastructure.file_meta import json_zlib_bytes
+
     try:
-        raw = zlib.decompress(raw)
+        raw = json_zlib_bytes(Path(path_str))
     except zlib.error:
         # A zlib.error means the bytes are not a zlib stream, i.e. this is an
         # ordinary (uncompressed) JSON document. That is the expected fallback
-        # path, not an error condition, so we intentionally keep the raw bytes
+        # path, not an error condition, so we intentionally read the raw bytes
         # and decode them as UTF-8 below. Logged at debug for traceability only.
         logger.debug("zlib decompress failed for %s; treating as plain JSON", path_str)
+        with open(path_str, "rb") as handle:
+            raw = handle.read()
     return json.loads(raw.decode("utf-8"))
 
 
@@ -716,11 +720,13 @@ class DatasetPreviewService:
         item: dict[str, Any],
         part_index: int | None = None,
     ) -> dict[str, Any]:
+        from utk_curio.backend.app.datasets.infrastructure.file_meta import JsonTooLarge
         from utk_curio.sandbox.util.tabular_preview import normalize_pool_layers
 
         try:
             # cached + zlib-aware: page navigation never re-parses, and computed
-            # dict/list outputs (`.json.zlib`) decompress transparently.
+            # dict/list outputs (`.json.zlib`) decompress transparently, up to
+            # the size ``json_zlib_bytes`` reads.
             data = _load_json_maybe_compressed(path)
         except Exception as exc:  # noqa: BLE001
             return {
@@ -731,7 +737,10 @@ class DatasetPreviewService:
                 "totalRows": item.get("featureCount") or item.get("rowCount") or 0,
                 "truncated": False,
                 "unsupported": True,
-                "message": f"Could not read JSON preview: {exc}",
+                "message": (
+                    f"This dataset holds more than {exc.limit} of JSON, more than a preview reads."
+                    if isinstance(exc, JsonTooLarge) else f"Could not read JSON preview: {exc}"
+                ),
             }
 
         # autk-grammar pool wrappers (single geodataframe, multi-layer `outputs`

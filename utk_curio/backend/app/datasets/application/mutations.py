@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import shutil
+import zlib
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -778,7 +779,9 @@ class CatalogMutations:
         elif compressed:
             file_name = file_name.removesuffix(".zlib")
         # A dict or list output's JSON is read before the entry is emptied,
-        # so one that cannot be read leaves the last publish whole.
+        # so one that cannot be read leaves the last publish whole: one that
+        # holds too much, or whose compressed data is cut short or is not
+        # zlib's, is refused in words.
         held_json = b""
         if compressed:
             try:
@@ -787,6 +790,8 @@ class CatalogMutations:
                 raise DatasetCatalogError(
                     f"This output holds more than {exc.limit} of JSON, more than a publish copies.", 400,
                 ) from exc
+            except zlib.error as exc:
+                raise DatasetCatalogError(f"Could not decompress this output to publish it: {exc}", 500) from exc
         # Publishing again replaces what the entry held: a node's output is a
         # new file each run, so the last publish's file, its sidecars and a
         # bundle's parts would otherwise stay, and every later add copy them.

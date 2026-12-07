@@ -381,6 +381,25 @@ def _holds_bundle(dest: Path, bundle_spec: dict[str, Any]) -> bool:
     return all((dest / part["file"]).is_file() for part in bundle_spec["parts"])
 
 
+def _held_json(source: Path, what: str) -> bytes:
+    """The JSON the ``.json.zlib`` file *source* holds, for the install of
+    *what*, ``this output`` or ``a part of this output``: up to the size
+    ``file_meta.json_zlib_bytes`` reads. One that holds more, or whose
+    compressed data is cut short or is not zlib's, is refused in words."""
+    import zlib
+
+    from utk_curio.backend.app.datasets.infrastructure.file_meta import JsonTooLarge, json_zlib_bytes
+
+    try:
+        return json_zlib_bytes(source)
+    except JsonTooLarge as exc:
+        raise InstallerError(
+            f"{what.capitalize()} holds more than {exc.limit} of JSON, more than an install keeps."
+        ) from exc
+    except zlib.error as exc:
+        raise InstallerError(f"Could not decompress {what} to install it: {exc}") from exc
+
+
 def install_computed_bundle_for_node(
     user_key: str,
     parts: list[BundlePart],
@@ -509,10 +528,11 @@ def install_computed_bundle_for_node(
                 if source.name.endswith(".json.zlib"):
                     # list/dict artifacts are stored zlib-compressed, but the bundle
                     # part is declared as plain .json: decompress into the part file
-                    # so preview/loader json.load gets real JSON, not compressed bytes.
-                    import zlib
-
-                    write_whole(dest_file, lambda f: f.write_bytes(zlib.decompress(source.read_bytes())))
+                    # so preview/loader json.load gets real JSON, not compressed bytes,
+                    # up to the size ``json_zlib_bytes`` reads.
+                    write_whole(
+                        dest_file, lambda f, stored=source: f.write_bytes(_held_json(stored, "a part of this output")),
+                    )
                 else:
                     # The store's own file under a second name, as a single
                     # output's is (installer.install_computed_file_for_node).
@@ -654,14 +674,7 @@ def install_node_output(
         # file is compressed garbage to every plain-JSON consumer (Export, and
         # the generated ``json.load`` loader snippet). Decompress once, here,
         # up to the size ``json_zlib_bytes`` reads.
-        from utk_curio.backend.app.datasets.infrastructure.file_meta import JsonTooLarge, json_zlib_bytes
-
-        try:
-            file_bytes = json_zlib_bytes(src)
-        except JsonTooLarge as exc:
-            raise InstallerError(
-                f"This output holds more than {exc.limit} of JSON, more than an install keeps."
-            ) from exc
+        file_bytes = _held_json(src, "this output")
         store_name = f"{src.name[: -len('.json.zlib')]}.json"
         fmt = "json"
     else:

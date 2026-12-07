@@ -5,9 +5,10 @@ from __future__ import annotations
 import csv
 import json
 import logging
-import zlib
 from pathlib import Path
 from typing import Any
+
+from utk_curio.common import json_zlib
 
 logger = logging.getLogger(__name__)
 
@@ -17,40 +18,22 @@ logger = logging.getLogger(__name__)
 #: most this much JSON (:func:`json_zlib_bytes`).
 MAX_PARSED_COUNT_BYTES = 256 * 1024 * 1024
 
-#: How much of a ``.json.zlib`` file :func:`json_zlib_bytes` reads at a time.
-_COMPRESSED_READ_BYTES = 1024 * 1024
-
-
-class JsonTooLarge(ValueError):
-    """A ``.json.zlib`` file holds more JSON than :data:`MAX_PARSED_COUNT_BYTES`.
-    ``limit`` names that size in words, as ``256 MiB``."""
-
-    def __init__(self, name: str, limit: str):
-        super().__init__(f"{name} holds more than {limit} of JSON")
-        self.limit = limit
+#: A ``.json.zlib`` file holds more JSON than :data:`MAX_PARSED_COUNT_BYTES`
+#: (``common/json_zlib.py``). ``limit`` names that size in words.
+JsonTooLarge = json_zlib.JsonTooLarge
 
 
 def json_zlib_bytes(path: Path) -> bytes:
     """The JSON the ``.json.zlib`` file at *path* holds, as a dict or list
     output is kept: decompressed a part at a time, up to
-    :data:`MAX_PARSED_COUNT_BYTES` of it, read when it is called. A file that
-    holds more raises :class:`JsonTooLarge` once that much is decompressed,
-    and one whose compressed data is cut short or is not zlib's raises
-    ``zlib.error``. A dataset's row count, and a dict or list output's
-    publish, install and Export, read such a file through this."""
-    limit = MAX_PARSED_COUNT_BYTES
-    inflate = zlib.decompressobj()
-    held = bytearray()
-    with path.open("rb") as fh:
-        while not inflate.eof:
-            chunk = inflate.unconsumed_tail or fh.read(_COMPRESSED_READ_BYTES)
-            if not chunk:
-                raise zlib.error(f"{path.name} ends before its compressed JSON does")
-            held += inflate.decompress(chunk, limit + 1 - len(held))
-            if len(held) > limit:
-                mib = 1024 * 1024
-                raise JsonTooLarge(path.name, f"{limit // mib} MiB" if limit % mib == 0 else f"{limit} bytes")
-    return bytes(held)
+    :data:`MAX_PARSED_COUNT_BYTES` of it, read when it is called
+    (``json_zlib.decompressed``). A file that holds more raises
+    :class:`JsonTooLarge` once that much is decompressed, and one whose
+    compressed data is cut short or is not zlib's raises ``zlib.error``. A
+    dataset's row count, and a dict or list output's publish, install,
+    preview and Export, read such a file through this; the zip of an
+    output's parts reads its parts with the same limit (``bundle_export``)."""
+    return json_zlib.decompressed(path, MAX_PARSED_COUNT_BYTES)
 
 
 def _json_value(path: Path) -> Any:

@@ -9,7 +9,9 @@ parts writes: a file per part named after its label, and ``bundle.json``.
 - A live output of several parts (a tuple, or a list or dict that holds
   frames): its parts as the store holds them, labelled as saving the output
   labels them (``install.bundle.resolve_output_bundle_parts``). The caller
-  checks first that it may read the output, as for a single live file.
+  checks first that it may read the output, as for a single live file. A
+  list or dict part is read up to the size ``file_meta.json_zlib_bytes``
+  reads, and a part that holds more is refused in words that name it.
 - A layer group: the dict of its layers by name that ``curio_load_data``
   gives for it (``layer_group.named_layers``), each read as its own id is.
 
@@ -111,8 +113,10 @@ def _stored_part(part, container: str, files: list[str]) -> dict[str, Any]:
 
 def live_bundle_zip(title: str, art_id: str) -> dict[str, Any] | None:
     """The zip of the live output *art_id* of several parts, or None when it
-    is not one. The caller has checked that it may read the output."""
-    from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
+    is not one. The caller has checked that it may read the output. Its list
+    and dict parts are read up to ``file_meta``'s limit
+    (``maxJsonBytes``)."""
+    from utk_curio.backend.app.datasets.infrastructure import file_meta, sandbox_artifacts
     from utk_curio.backend.app.datasets.install.bundle import (
         BUNDLE_CONTAINERS,
         resolve_output_bundle_parts,
@@ -131,7 +135,10 @@ def live_bundle_zip(title: str, art_id: str) -> dict[str, Any] | None:
         raise _gone()
     files: list[str] = []
     described = [_stored_part(part, container, files) for part in parts]
-    return _zip_target(title, {"of": "live", "container": container, "parts": described}, files)
+    return _zip_target(title, {
+        "of": "live", "container": container, "parts": described,
+        "maxJsonBytes": file_meta.MAX_PARSED_COUNT_BYTES,
+    }, files)
 
 
 def layer_group_zip(

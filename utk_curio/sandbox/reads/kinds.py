@@ -90,7 +90,8 @@ def bundle_zip(values, options, folder):
       its place (``catalog_helpers.read_dataset``);
     - ``live``: a node's output of several ``parts`` in its ``container``,
       each a value the read is given, or read from the file *values* holds
-      at its ``input`` as a node reads it (:func:`_stored_part`).
+      at its ``input`` as a node reads it (:func:`_stored_part`), a list or
+      dict up to ``maxJsonBytes`` of its JSON.
 
     A part the zip cannot hold is refused, 400, saying which."""
     import functools
@@ -111,7 +112,7 @@ def bundle_zip(values, options, folder):
     def live():
         return options.get("container"), [
             zips.Part(index=index, label=part["label"], key=part.get("key"),
-                      read=functools.partial(_stored_part, part, values))
+                      read=functools.partial(_stored_part, part, values, options.get("maxJsonBytes")))
             for index, part in enumerate(options.get("parts") or [])
         ]
 
@@ -125,13 +126,15 @@ def bundle_zip(values, options, folder):
     return None, [(ZIP_FILE, "application/zip")]
 
 
-def _stored_part(part, values):
+def _stored_part(part, values, json_limit):
     """The value a part of a node's output holds, as a node reads it
     (``parsers.load_from_duckdb``): the value the read is given
     (``value_json``), or the file *values* holds at its ``input``, read as
     ``read_as`` says: a frame from its Parquet with its encoded object
     columns (``encoded``) restored, a raster, or a list or dict from its
-    JSON, compressed when its name ends in ``.zlib``."""
+    JSON, compressed when its name ends in ``.zlib``, decompressed up to
+    *json_limit* bytes (``json_zlib.decompressed``). A part that holds more
+    is refused, 400, in words that name the limit."""
     from pathlib import Path
 
     from utk_curio.sandbox.reads import geo_open
@@ -152,15 +155,20 @@ def _stored_part(part, values):
         return codec._restore_frame_from_parquet(pd.read_parquet(path), part.get("encoded") or [], source=path)
     if read_as == "raster":
         return geo_open.raster(path)
+    from utk_curio.sandbox.reads import ReadRefused
+
     if read_as != "json":
-        from utk_curio.sandbox.reads import ReadRefused
-
         raise ReadRefused(400, "not-a-zip", f"A part of this output is a {read_as}, which a zip cannot hold.")
-    raw = path.read_bytes()
-    if path.name.endswith(".zlib"):
-        import zlib
+    if not path.name.endswith(".zlib"):
+        return json.loads(path.read_bytes().decode("utf-8"))
+    from utk_curio.common import json_zlib
 
-        raw = zlib.decompress(raw)
+    try:
+        raw = json_zlib.decompressed(path, json_limit)
+    except json_zlib.JsonTooLarge as exc:
+        raise ReadRefused(
+            400, "too-large", f"A part of this dataset holds more than {exc.limit} of JSON, more than Export sends.",
+        ) from exc
     return json.loads(raw.decode("utf-8"))
 
 
