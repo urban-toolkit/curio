@@ -94,7 +94,7 @@ const monitorPayload = {
   deployment: {
     version: "0.16.114", isolation: "fork", isolationActive: "fork",
     memoryLimit: "cgroup", memoryLimitReason: null,
-    execUserConfigured: true, authEnabled: true, projectsEnabled: true,
+    execUserConfigured: true, hardLinkProtection: "on", authEnabled: true, projectsEnabled: true,
     guestLoginAllowed: true,
     factoryPublishAllowed: true, saveNodeOutputDefault: false,
     llmProviderConfigured: true, searchToolConfigured: false,
@@ -516,6 +516,25 @@ describe("MonitorPage", () => {
     const label = await within(deployment).findByText("Node memory");
     // The chip shows "…" until the payload lands.
     await waitFor(() => expect(label.nextElementSibling?.textContent).toBe(text));
+  });
+
+  test.each([
+    ["on", "chip_good"],
+    ["off", "chip_warn"],
+    ["unknown", "chip_neutral"],
+  ])("the deployment says whether the host's hard link protection is on: %s", async (protection, tone) => {
+    (fetchMonitor as jest.Mock).mockResolvedValue({
+      ...monitorPayload,
+      deployment: { ...monitorPayload.deployment, hardLinkProtection: protection },
+    });
+    renderPage();
+    const deployment = await screen.findByTestId("monitor-deployment");
+    const label = await within(deployment).findByText("Hard link protection");
+    // The chip shows "…" until the payload lands.
+    await waitFor(() => expect(label.nextElementSibling?.textContent).toBe(protection));
+    expect(label.nextElementSibling).toHaveClass(tone);
+    // Right after the execution account's.
+    expect(label.parentElement?.previousElementSibling?.firstElementChild?.textContent).toBe("Exec account");
   });
 
   describe("the tabs", () => {

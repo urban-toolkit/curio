@@ -292,6 +292,21 @@ class TestThePublishSwitch:
         assert self._flag(client, monkeypatch, False) is False
 
 
+class TestTheHardLinkProtection:
+    """``hardLinkProtection`` says whether the host's hard link protection is
+    on, read by the sandbox start's own check
+    (``exec_folders.protected_hardlinks``): ``on`` at 1, ``off`` at 0, and
+    ``unknown`` where the setting cannot be read."""
+
+    @pytest.mark.parametrize("value, word", [(1, "on"), (0, "off"), (None, "unknown")])
+    def test_the_line_says_what_the_host_has(self, client, monkeypatch, value, word):
+        from utk_curio.sandbox.isolation import exec_folders
+
+        monkeypatch.setattr(exec_folders, "protected_hardlinks", lambda: value)
+        deployment = client.get("/api/monitor").get_json()["deployment"]
+        assert deployment.get("hardLinkProtection", "no hardLinkProtection") == word
+
+
 class TestSandboxSection:
     def test_an_unreachable_sandbox_nulls_every_field(self, client):
         sandbox = client.get("/api/monitor").get_json()["execution"]["sandbox"]
