@@ -22,10 +22,12 @@ def _bundle_source(tmp_path):
 
 
 def test_publish_bundle_copies_parts_subtree(tmp_path, monkeypatch):
-    bundle_json = _bundle_source(tmp_path)
     cat_root = tmp_path / "catalog"
     cat_root.mkdir()
     monkeypatch.setattr(ds_storage, "catalog_root", lambda: cat_root)
+    # Publish reads a dataset's file only in a folder the catalog reads
+    # datasets from, here the catalog's own.
+    bundle_json = _bundle_source(cat_root)
 
     svc = DatasetCatalogService(user=None)
     monkeypatch.setattr(svc, "get_dataset", lambda *a, **k: {
@@ -60,11 +62,13 @@ def test_publish_rejects_missing_local_file(tmp_path, monkeypatch):
 def test_publish_persists_producer_lineage_in_hub_manifest(tmp_path, monkeypatch):
     """#170: the committed hub manifest must carry producer/upstream lineage —
     it is the only copy other users and fresh checkouts ever see."""
-    data_file = tmp_path / "out.csv"
-    data_file.write_text("a,b\n1,2\n", encoding="utf-8")
     cat_root = tmp_path / "catalog"
     cat_root.mkdir()
     monkeypatch.setattr(ds_storage, "catalog_root", lambda: cat_root)
+    # In a folder the catalog reads datasets from, as the bundle's above.
+    (cat_root / "src").mkdir()
+    data_file = cat_root / "src" / "out.csv"
+    data_file.write_text("a,b\n1,2\n", encoding="utf-8")
 
     svc = DatasetCatalogService(user=None)
     monkeypatch.setattr(svc, "get_dataset", lambda *a, **k: {
