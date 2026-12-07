@@ -12,8 +12,8 @@ its kind's function in a child and in the server's own process alike, a
 sandbox whose isolation is on opens no raster itself, nor lets a route open
 one, a raster GDAL cannot open is refused alike with isolation off, a file a
 read made that cannot be opened is answered as a failed read, and the
-backend's read is made only of a file in the folders reads come from. The
-last four need no zygote.
+backend's read is made only of a file in the folders reads come from, at the
+path its check passed. The last five need no zygote.
 """
 from __future__ import annotations
 
@@ -654,11 +654,10 @@ def test_a_reads_file_that_cannot_be_opened_answers_read_failed(tmp_path, made):
     assert not folder.exists(), "the read's folder is still there"
 
 
-@pytest.mark.parametrize("named", ["in-the-catalog", "outside-the-read-folders", "a-link"])
-def test_the_backends_read_is_made_only_of_a_file_in_the_folders_reads_come_from(workspace, monkeypatch, named):
-    """``/read`` makes the backend's read of a file in the Data Catalog's
-    folder, and refuses, 403, reading nothing, a file outside the folders
-    reads come from, and a link, even one there to a file there."""
+def _recorded_extents(monkeypatch):
+    """The values each ``dataset.extent`` read is made of, in order, with
+    this sandbox's isolation off and no state, catalog or test folder named
+    in its environment."""
     from utk_curio.sandbox.app import api
     from utk_curio.sandbox.reads import kinds
 
@@ -672,10 +671,38 @@ def test_the_backends_read_is_made_only_of_a_file_in_the_folders_reads_come_from
         return real_extent(values, options, folder)
 
     monkeypatch.setitem(kinds.KINDS, "dataset.extent", recorded)
+    return made
+
+
+def _backends_extent(path):
+    """What ``/read`` answers the backend's ``dataset.extent`` of the file at
+    *path*: its status, its body."""
+    from utk_curio.sandbox.app import api
+
+    response = api.app.test_client().post("/read", json={
+        "kind": "dataset.extent", "files": [{"path": str(path)}], "options": {"format": "geotiff"},
+    })
+    try:
+        return response.status_code, response.get_json()
+    finally:
+        response.close()
+
+
+@pytest.mark.parametrize("named", ["in-the-catalog", "in-workspace-data", "outside-the-read-folders", "a-link"])
+def test_the_backends_read_is_made_only_of_a_file_in_the_folders_reads_come_from(workspace, monkeypatch, named):
+    """``/read`` makes the backend's read of a file in the Data Catalog's
+    folder or in Workspace data (``data/`` in the launch folder, with the
+    store elsewhere), and refuses, 403, reading nothing, a file outside the
+    folders reads come from, and a link, even one there to a file there."""
+    made = _recorded_extents(monkeypatch)
     catalog = workspace / "datasets"
     catalog.mkdir()
     source = _cells_tif(catalog / "cells.tif")
-    if named == "outside-the-read-folders":
+    if named == "in-workspace-data":
+        monkeypatch.setenv("CURIO_SHARED_DATA", str(workspace / "store"))
+        (workspace / "data").mkdir(exist_ok=True)
+        source = _cells_tif(workspace / "data" / "cells.tif")
+    elif named == "outside-the-read-folders":
         elsewhere = workspace / "elsewhere"
         elsewhere.mkdir()
         source = _cells_tif(elsewhere / "cells.tif")
@@ -683,15 +710,9 @@ def test_the_backends_read_is_made_only_of_a_file_in_the_folders_reads_come_from
         os.symlink(source, catalog / "link.tif")
         source = catalog / "link.tif"
 
-    response = api.app.test_client().post("/read", json={
-        "kind": "dataset.extent", "files": [{"path": str(source)}], "options": {"format": "geotiff"},
-    })
-    try:
-        status, body = response.status_code, response.get_json()
-    finally:
-        response.close()
+    status, body = _backends_extent(source)
 
-    if named == "in-the-catalog":
+    if named in ("in-the-catalog", "in-workspace-data"):
         assert status == 200, body
         assert len(body["json"]) == 4, body
         assert len(made) == 1
@@ -699,3 +720,23 @@ def test_the_backends_read_is_made_only_of_a_file_in_the_folders_reads_come_from
     assert status == 403, body
     assert body["error"] == named, body
     assert made == [], "the file was read"
+
+
+def test_the_backends_read_stages_the_file_its_check_passed(workspace, monkeypatch):
+    """The file ``/read`` reads is the one its check passed: named through a
+    linked folder and ``..``, it is read at its real path, each link on the
+    way followed once, by the check, and not again as the read is made."""
+    made = _recorded_extents(monkeypatch)
+    catalog = workspace / "datasets"
+    (catalog / "real" / "inner").mkdir(parents=True)
+    source = _cells_tif(catalog / "real" / "cells.tif")
+    os.symlink(catalog / "real" / "inner", catalog / "hop")
+    named = os.path.join(str(catalog / "hop"), os.pardir, "cells.tif")
+
+    status, body = _backends_extent(named)
+
+    assert status == 200, body
+    assert len(made) == 1, made
+    read_at = made[0][0]
+    assert read_at == os.path.realpath(source), f"the read was made at {read_at}, not at the path its check passed"
+    assert os.path.realpath(read_at) == read_at, f"{read_at} holds a link or a step up"
