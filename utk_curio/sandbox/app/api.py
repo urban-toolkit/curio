@@ -1213,9 +1213,14 @@ def exec():
         isolated = _isolated_runner()
     except RunnerUnavailable as refused:
         # The run's own answer, as /exec answers every failure: at 200, with
-        # why on its stderr and no output. Nothing ran, so nothing is counted.
+        # why on its stderr and no output, marked as refused, so the backend
+        # reads it as the sandbox's and not the node's. Nothing ran, so
+        # nothing is counted.
         print(f"[sandbox /exec] refused  node={node_type}: {refused}", file=sys.__stderr__, flush=True)
-        return jsonify({'stdout': [], 'stderr': str(refused), 'output': {'path': '', 'dataType': 'str'}})
+        return jsonify({
+            'stdout': [], 'stderr': str(refused), 'output': {'path': '', 'dataType': 'str'},
+            run_place.REFUSED: 'runner-unavailable',
+        })
     metrics.record_dispatch(isolated is not None)
 
     def run():

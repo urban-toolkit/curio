@@ -35,6 +35,7 @@ from utk_curio.backend.app.execution.workflow_spec import (
 )
 from utk_curio.backend.app.execution.code_references import CodeReferenceError
 from utk_curio.common import redaction
+from utk_curio.sandbox import run_place
 
 SANDBOX_CONNECT_TIMEOUT_S = 30
 SANDBOX_GET_TIMEOUT_S = int(os.environ.get("CURIO_E2E_SANDBOX_GET_TIMEOUT", "300"))
@@ -703,6 +704,16 @@ def run_through_node(
             # the run's keys, and never empty.
             report["infrastructure"] = redaction.kept_line(sent_keys(str(exc)), secrets, 300).strip() or type(exc).__name__
             report["error"] = f"sandbox unreachable: {report['infrastructure']}"
+            return report
+        if result.get(run_place.REFUSED):
+            # The sandbox refused the run before any of the node's code ran:
+            # infrastructure too, never the node, and no outcome of the
+            # node's for its journal. Why is on the reply's stderr.
+            report["infrastructure"] = (
+                redaction.kept_line(str(result.get("stderr") or ""), secrets, 300).strip()
+                or str(result[run_place.REFUSED])
+            )
+            report["error"] = f"the sandbox refused the run: {report['infrastructure']}"
             return report
         duration_ms = int((time.monotonic() - t0) * 1000)
         out = result.get("output") or {}
