@@ -1712,8 +1712,6 @@ class CatalogMutations:
         if catalog_dir is None:
             raise DatasetCatalogError(f"Dataset '{dataset_id}' is not in the Data Catalog", 404)
 
-        dir_name = catalog_dir.name
-
         # Account gate, ahead of the ownership gate rather than instead of it.
         # ``_assert_is_publisher`` skips a directory with no manifest so legacy
         # leftovers stay removable, and it compares ``str(user)`` -- the same
@@ -1739,7 +1737,7 @@ class CatalogMutations:
         # a copy so that the spec ref's dirName continues to resolve after unpublish.
         # This also preserves the manifest.json (and therefore the dataset title).
         if self.user is not None and keep_own_copy:
-            self._keep_the_publishers_copy(dataset_id, dir_name)
+            self._keep_the_publishers_copy(dataset_id, catalog_dir)
 
         # Remove the catalog directory tree, and what publishing kept for it
         # beside the accounts' folders; copies already added keep their own.
@@ -1765,17 +1763,22 @@ class CatalogMutations:
 
         return {"id": dataset_id, "unpublished": True}
 
-    def _keep_the_publishers_copy(self, dataset_id: str, dir_name: str) -> None:
-        """The publisher's own copy of the published dataset *dir_name*, in
-        her store, kept for the unpublish: as it is when its own manifest and
-        data file are there, a later run's output among them; else installed
-        from the catalog's entry. An install that fails refuses the unpublish
-        with its words and status, before anything is removed."""
+    def _keep_the_publishers_copy(self, dataset_id: str, catalog_dir: "Path") -> None:
+        """The publisher's own copy of the published dataset in *catalog_dir*,
+        in her store, kept for the unpublish: as it is when its own manifest
+        and data file are there, a later run's output among them; else
+        installed from the catalog's entry. An install that fails refuses the
+        unpublish with its words and status, before anything is removed. An
+        entry with no manifest is no dataset (:meth:`_assert_is_publisher`
+        lets such a leftover go), and has no copy to keep."""
         from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
         from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
         from utk_curio.backend.app.datasets.install import carry
         from utk_curio.backend.app.datasets.install.installer import InstallerError, install_dataset_from_catalog
 
+        if not (catalog_dir / "manifest.json").is_file():
+            return
+        dir_name = catalog_dir.name
         user_key = self._paths._user_key()
         own = dataset_dir(user_key, dir_name)
         try:
