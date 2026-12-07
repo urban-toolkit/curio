@@ -24,9 +24,9 @@
  * map whose node was just dragged, or beside which a pane just opened, can
  * draw at another size until then: a run sizes each map it made to its canvas
  * as it ends, before it sets the map's view (`sizeMapsToCanvas`), and a map
- * framed later, on its R key or once first shown, is sized first too, each
- * with autk-map's own resize (`sizeToCanvas`), so it is framed at the size it
- * is shown at.
+ * framed later, on its R key or once first shown, flat or in terrain mode, is
+ * sized first too, each with autk-map's own resize (`sizeToCanvas`), so it is
+ * framed at the size it is shown at.
  *
  * A framed map is then turned by the `camera` of its own `map` entry, as
  * autk-grammar turns the maps it draws by itself, through the grammar's own
@@ -49,8 +49,9 @@
  * the one it is shown at is fit again, as its R key fits it: one its run
  * sized to its canvas as it ended, every one when a window resize came while
  * its run loaded, and one drawn while hidden once it is first shown. Its R
- * key fits the terrain again, then turns it by its camera and plays its tour,
- * as the R key of a flat map does with Curio's framing.
+ * key sizes it to its canvas and fits the terrain again, then turns it by its
+ * camera and plays its tour, as the R key of a flat map does with Curio's
+ * framing.
  *
  * A node whose map is drawn again after each edit (Map Editor) keeps the view
  * instead: `mapViews` takes each map's camera before the redraw, and
@@ -318,7 +319,8 @@ function frameMap(map: any): boolean {
     if (!origin) return false;
     const [x, y] = origin;
     // fitBounds fits the size the renderer draws at, which can still be the
-    // node's size before its last resize was sent.
+    // node's size before its last resize was sent: `reframe` sized the map
+    // already, `showFramedViews` has not.
     sizeToCanvas(map);
     map.fitBounds([extent.minX + x, extent.minY + y, extent.maxX + x, extent.maxY + y], { height: extent.top });
     const framed: FramedView = { eye: [...camera.getEye()], lookAt: [...camera.getLookAt()], up: [...camera.getUp()] };
@@ -351,10 +353,14 @@ const keepsAView = (map: any): boolean => !!map && typeof map.resetCamera === 'f
  * Frame *map* on its layers and turn it by its camera, then play its tour. A
  * map in terrain mode fits its own camera to its terrain, and a map with
  * nothing to frame takes autk-map's own view: either is then turned by its
- * camera, as autk-grammar turns its own maps. Throws what autk-map or the
- * grammar throws: a run fails with it.
+ * camera, as autk-grammar turns its own maps. The map is sized to its canvas
+ * first (`sizeToCanvas`): each fit is for the size its renderer draws at,
+ * which, when its R key is pressed before its node's resize goes out, is still
+ * the node's size before it. Throws what autk-map or the grammar throws: a run
+ * fails with it.
  */
 function reframe(map: any): void {
+    sizeToCanvas(map);
     if (map._terrainRenderPath || !frameMap(map)) {
         map[OWN_RESET]();
         if (turnBySpecCamera(map)) drawGivenCamera(map);
@@ -363,9 +369,10 @@ function reframe(map: any): void {
 }
 
 /**
- * The map's R key frames it on its layers and turns it by its camera, then
- * plays its tour (`reframe`). It runs outside any run, so what fails is told
- * to the person (`reportProblem`), and the map shows the view it got to.
+ * The map's R key sizes it to its canvas, frames it on its layers and turns
+ * it by its camera, then plays its tour (`reframe`). It runs outside any run,
+ * so what fails is told to the person (`reportProblem`), and the map shows the
+ * view it got to.
  */
 function frameOnReset(map: any): void {
     if (map[FRAMED]) return;
