@@ -127,6 +127,27 @@ class TestResilience:
         body = client.get("/api/monitor/storage").get_json()
         assert body["truncated"] is True
 
+    def test_a_store_deeper_than_the_walk_goes_leaves_the_others_counted(self, client, state_root):
+        """A store whose file lies deeper than a walk goes
+        (``exec_folders.DEPTH``) is counted as far as the walk goes, and
+        spends none of the budget the stores share: the walk is not cut
+        short, and every other store counts whole."""
+        from utk_curio.sandbox.isolation import exec_folders
+
+        deepest = (state_root / "users" / "deep").joinpath(*["d"] * (exec_folders.DEPTH + 2))
+        deepest.mkdir(parents=True)
+        (deepest / "far.bin").write_bytes(b"x" * 10)
+        for name in ("alice", "bob", "zed"):
+            store = state_root / "users" / name
+            store.mkdir(parents=True)
+            (store / "data.bin").write_bytes(b"x" * 2048)
+        storage.reset()
+
+        body = client.get("/api/monitor/storage").get_json()
+        assert body["truncated"] is False
+        assert body["userStores"]["count"] == 4
+        assert body["userStores"]["totalBytes"] >= 3 * 2048
+
 
 class TestLinkedFiles:
     """A saved output is the store's file linked into its owner's Data

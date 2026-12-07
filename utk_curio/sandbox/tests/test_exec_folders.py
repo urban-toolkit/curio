@@ -699,6 +699,27 @@ def test_a_walk_with_a_spent_budget_lists_nothing(tmp_path, monkeypatch):
     assert read == [], f"a walk with a spent budget read {len(read)} entries"
 
 
+def test_a_folder_deeper_than_a_walk_goes_spends_the_budget_only_when_asked(tmp_path):
+    """A walk opens no folder more than ``DEPTH`` folders below its base:
+    such a folder is left out, with what is in it, and the walk's budget,
+    which walks may share, is spent only by the entries read. Asked to
+    (``too_deep_spends``), the walk spends its budget at the first such
+    folder and ends, so its caller knows it did not read the whole."""
+    base = tmp_path / "base"
+    deepest = base.joinpath(*["d"] * (exec_folders.DEPTH + 2))
+    deepest.mkdir(parents=True)
+    (deepest / "f.txt").write_bytes(b"far")
+    shared, spent = [1000], [1000]
+
+    with exec_folders.open_base(base) as folder:
+        left_out = _walked(folder, budget=shared)
+        _walked(folder, budget=spent, too_deep_spends=True)
+
+    assert max(len(names) for names in left_out) == exec_folders.DEPTH
+    assert shared[0] >= 0, "a folder deeper than a walk goes spent a budget walks may share"
+    assert spent[0] < 0, "a folder deeper than a walk goes left unspent a budget the walk was asked to spend"
+
+
 def test_a_folder_is_removed_one_entry_at_a_time_as_it_is_read(tmp_path, monkeypatch):
     """A folder's removal reads it one entry at a time and removes each entry
     as it reads it: the first goes once at most two of the many entries it

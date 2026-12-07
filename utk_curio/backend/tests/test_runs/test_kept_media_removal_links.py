@@ -2,8 +2,9 @@
 dataset's media and the hosted guests' folders go from the account's own
 media folder only, and a named pipe where a folder belongs holds up none.
 Its runs' folders are listed, and a dataset's files removed from them, one
-entry at a time; a run's folder is dated within a budget of entries, and
-sized from the one folder its names lead to."""
+entry at a time; a run's folder is dated within a budget of entries, one
+deeper than a walk goes counting as one that holds more, and sized from the
+one folder its names lead to; a gone run's thumbnails are found by its name."""
 
 from __future__ import annotations
 
@@ -305,6 +306,36 @@ def test_the_sweep_removes_an_old_runs_folder_once_its_budget_is_read_and_keeps_
     assert not os.path.lexists(run), "the sweep kept an old run's folder it read only in part"
     assert read_at_removal and read_at_removal[0] <= BUDGET + 1, (
         f"the old run's folder's removal started once {read_at_removal[:1]} of its {len(FILES)} files were read"
+    )
+
+
+#: How many folders down a file lies in the test of a run's folder deeper
+#: than a walk goes (``exec_folders.DEPTH``).
+LEVELS = 66
+
+
+def test_a_runs_folder_deeper_than_a_walk_goes_counts_as_one_that_holds_more(confined):
+    """A run's folder whose file lies 66 folders down, deeper than a walk
+    goes, counts as one that holds more than its budget of entries: its size
+    is not known, and its last write is dated by the folder's own change
+    time too, though every time below it was set back."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    run = _media() / "kept" / RUN
+    deepest = run.joinpath(*["d"] * LEVELS)
+    deepest.mkdir(parents=True)
+    (deepest / "0.png").write_bytes(b"frame")
+    old = time.time() - 30 * 24 * 3600
+    os.utime(deepest / "0.png", (old, old))
+    for level in range(LEVELS, -1, -1):
+        os.utime(run.joinpath(*["d"] * level), (old, old))
+    changed = os.stat(run).st_ctime
+    names = media_dirs.derived_names(kept=RUN)
+
+    assert media_dirs.kept_bytes(KEY, names) is None, "a run's folder deeper than a walk goes was given a size"
+    written = media_dirs.last_written(KEY, names)
+    assert written is not None and written >= changed, (
+        "a run's folder deeper than a walk goes was dated by the times read alone"
     )
 
 
