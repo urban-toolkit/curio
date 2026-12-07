@@ -75,6 +75,7 @@ from utk_curio.backend.app.packages.repositories.store import (
     list_user_packages,
     user_packages_dir,
 )
+from utk_curio.backend.app.packages.infrastructure import backend_runtime as packages_backend_runtime
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
 from utk_curio.backend.app.packages.application import (
     libraries as packages_libraries,
@@ -597,7 +598,9 @@ def _seed_locked(user_key: str, dest_base: Path, plan: _SeedPlan) -> tuple[list[
     """One seeding pass over the user's STORE, holding the per-user seed lock.
 
     Everything about the fixture catalog arrived in *plan*; nothing in here
-    reads outside ``dest_base`` and the seed-state marker.
+    reads outside ``dest_base``, the seed-state marker and the account's
+    backend entry pins, which each swap records
+    (``backend_runtime.record_entry_pin``).
 
     Answers the packages seeded or refreshed, and, when it replaced a copy
     the store held (unless ``CURIO_RESEED_PACKAGES`` forced the pass), the
@@ -702,6 +705,10 @@ def _seed_locked(user_key: str, dest_base: Path, plan: _SeedPlan) -> tuple[list[
         its_libraries = packages_libraries.node_libraries_of(user_key, src.name) if replaces else set()
         if not _swap_in_package(src, dest, dest_base):
             continue
+        # The copy's backend entry is pinned as it lands, as every install
+        # pins one: a handler's call checks its entry against that pin. Taken
+        # under the store lock, the pins' own lock takes none beneath it.
+        packages_backend_runtime.record_entry_pin(user_key, src.name)
         if replaces:
             replaced_libraries = (replaced_libraries or set()) | its_libraries
         swapped = _integrity_map(dest)

@@ -46,6 +46,7 @@ from utk_curio.backend.app.packages.repositories.store import (
     user_packages_dir,
 )
 from utk_curio.backend.app.packages.infrastructure import backend_runtime as packages_backend_runtime
+from utk_curio.backend.app.packages.infrastructure import server_code as packages_server_code
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
 from utk_curio.backend.app.packages.infrastructure.pip_runner import PipInstallError
 from utk_curio.backend.app.packages.application import (
@@ -184,6 +185,7 @@ def install_package_from_archive(
     replace: bool = False,
     from_catalog: bool = False,
     take_back: bool = True,
+    putting_back: bool = False,
 ) -> InstallResult:
     """Install (or replace) a ``.curio.zip`` archive for *user_key*.
 
@@ -200,6 +202,8 @@ def install_package_from_archive(
     5. Compute SHA-256 integrity of every shipped file and write
        ``integrity.json`` inside the package root.
     6. Atomically move the tmp dir to the final destination.
+    7. Pin the backend entry, or clear an old pin for a copy with none
+       (``backend_runtime.record_entry_pin``).
 
     Parameters
     ----------
@@ -220,6 +224,9 @@ def install_package_from_archive(
     take_back:
         Whether a copy it replaces gets what a removal of it gets
         (:func:`take_back_what_it_replaced`): all but an applied build.
+    putting_back:
+        ``True`` for a rollback's backup, the copy the store held: it goes
+        back with a backend part even where this Curio refuses new ones.
 
     Returns
     -------
@@ -233,22 +240,11 @@ def install_package_from_archive(
     ------
     InstallerError
         Archive is malformed, paths are unsafe, manifest is invalid,
-        size cap exceeded, or destination already exists and
-        ``replace=False``.
+        size cap exceeded, destination already exists and
+        ``replace=False``, or the package has a backend part where this
+        Curio runs no package's server code (:func:`_staged_manifest`).
     """
-    if isinstance(archive, (bytes, bytearray)):
-        stream: IO[bytes] = io.BytesIO(archive)
-    else:
-        stream = archive
-        with contextlib.suppress(AttributeError, OSError):
-            stream.seek(0)
-
-    try:
-        zf = zipfile.ZipFile(stream, mode="r")
-    except zipfile.BadZipFile as exc:
-        raise InstallerError(f"archive is not a valid zip: {exc}") from exc
-
-    with zf:
+    with _open_archive(archive) as zf:
         # Stage extraction in a tmp dir **outside** the user's package
         # store. Writing ``.py`` templates into ``<user>/packages/`` would
         # trigger Werkzeug's watchdog reloader mid-install and kill the
@@ -271,10 +267,7 @@ def install_package_from_archive(
         _purge_stale_staging(user_key, keep=staging_root)
         try:
             _extract_into(zf, staging_root)
-            try:
-                manifest = load_package_manifest_from_dir(staging_root)
-            except ManifestError as exc:
-                raise InstallerError(str(exc)) from exc
+            manifest = _staged_manifest(staging_root, putting_back=putting_back)
 
             dir_name = manifest.dir_name
             if not PACKAGE_DIR_RE.match(dir_name):
@@ -320,9 +313,46 @@ def install_package_from_archive(
         except Exception:
             shutil.rmtree(staging_root, ignore_errors=True)
             raise
+    # Every install pins its backend entry here, once its files land, the copy
+    # a rollback puts back among them: a handler's call checks its entry
+    # against the pin (memo dev/91), and a copy with no backend part clears an
+    # old one (``backend_runtime.record_entry_pin``).
+    packages_backend_runtime.record_entry_pin(user_key, result.manifest.dir_name)
     if result.replaced_existing and take_back:  # once the store lock, a leaf the take-back takes, is let go
         take_back_what_it_replaced(user_key, result.replaced_libraries)
     return result
+
+
+def _open_archive(archive: bytes | IO[bytes]) -> zipfile.ZipFile:
+    """Step 1 of :func:`install_package_from_archive`: *archive*, its bytes or
+    a stream, opened as a zip from its start."""
+    if isinstance(archive, (bytes, bytearray)):
+        stream: IO[bytes] = io.BytesIO(archive)
+    else:
+        stream = archive
+        with contextlib.suppress(AttributeError, OSError):
+            stream.seek(0)
+
+    try:
+        return zipfile.ZipFile(stream, mode="r")
+    except zipfile.BadZipFile as exc:
+        raise InstallerError(f"archive is not a valid zip: {exc}") from exc
+
+
+def _staged_manifest(staged: Path, *, putting_back: bool):
+    """The manifest of the package extracted into *staged*. Raises
+    :class:`InstallerError` for one that does not load, and, but for a copy
+    put back, for one with a backend part where this Curio runs no package's
+    server code (``server_code.refusal_for``): every install path comes here,
+    so each refuses that package before anything lands in the store."""
+    try:
+        manifest = load_package_manifest_from_dir(staged)
+    except ManifestError as exc:
+        raise InstallerError(str(exc)) from exc
+    refusal = None if putting_back else packages_server_code.refusal_for(manifest)
+    if refusal:
+        raise InstallerError(refusal)
+    return manifest
 
 
 def _out_of_the_way(user_key: str, dir_name: str, final_dest: Path, *, replace: bool) -> frozenset[str] | None:
@@ -619,11 +649,6 @@ def _copy_one_from_catalog(user_key: str, dir_name: str, *, libraries: bool = Tr
     except InstallerError as exc:
         raise PackageServiceError(str(exc)) from exc
 
-    # memo dev/91: the catalog path is an install authority too — pin (or
-    # clear) the backend entry digest so promote-less installs stay
-    # verifiable and a reinstall never trips a stale pin.
-    packages_backend_runtime.record_entry_pin(user_key, dir_name)
-
     if not libraries:
         return InstallOutcome()
     try:
@@ -780,9 +805,6 @@ def install_from_catalog(user_key: str, dir_name: str, *, replace: bool) -> tupl
         for other in reversed(missing):
             _take_back(user_key, other)
         raise
-    # Same as the first copy in _ensure_user_store_install: a replaced backend
-    # entry keeps its old pin otherwise, and every invocation is refused.
-    packages_backend_runtime.record_entry_pin(user_key, dir_name)
     return result, brought
 
 

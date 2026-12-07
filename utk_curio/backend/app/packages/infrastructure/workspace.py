@@ -50,6 +50,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
+from . import server_code
 from .bounded_exec import bounded_argv
 
 log = logging.getLogger(__name__)
@@ -101,7 +102,9 @@ class BuildWorkspace:
 @dataclass(frozen=True)
 class WorkerResult:
     """One worker run's outcome. ``status`` is one of ``ok`` (exit 0),
-    ``failed`` (nonzero exit), ``timeout``, ``cancelled``, ``output-limit``.
+    ``failed`` (nonzero exit), ``timeout``, ``cancelled``, ``output-limit``,
+    or ``refused``: no worker started, since this Curio runs no package's
+    server code (``server_code``), which ``stderr_tail`` says.
     Tails are already sanitized — safe to store and show."""
 
     status: str
@@ -559,9 +562,16 @@ def run_worker(
     environment and rlimits above; the parent enforces the wall clock, the
     captured-output cap, and cancellation, killing the whole group on any of
     them. Never raises for a worker failure — the result IS the diagnosis.
+
+    The one place a package's worker starts: where this Curio runs no
+    package's server code (``server_code.runs_here``), none starts, and the
+    result is ``refused``.
     """
     if not argv or not all(isinstance(a, str) and a for a in argv):
         raise WorkspaceError("argv must be a non-empty list of strings")
+    if not server_code.runs_here():
+        return WorkerResult(status="refused", exit_code=None, stdout_tail="",
+                            stderr_tail=server_code.NOT_HERE, duration_seconds=0.0)
     applied, bounds = _apply_rlimits(limits)
     started = time.monotonic()
     proc = subprocess.Popen(

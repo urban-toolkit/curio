@@ -140,6 +140,25 @@ class TestWhereTheDepsLand:
 
         assert pip_calls == []
 
+    def test_where_node_code_runs_confined_no_handler_libraries_are_installed_or_checked(
+        self, isolated, pip_calls, launch_tree, monkeypatch, node_code_runs_as,
+    ):
+        """Where node code runs confined as an execution account, a package's
+        handlers never run, so the libraries only they import are neither
+        installed nor checked."""
+        built = []
+        monkeypatch.setattr(
+            rt, "build_overlay", lambda *a, **kw: built.append(a) or {"libs": [], "bytes": 0},
+        )
+        manifest = _Manifest({"humanize": ""}, backend={"entry": "h.py"})
+        node_code_runs_as(4242)
+
+        provisioning.provision_python_deps("7", "ai.test.demo@1", manifest)
+
+        assert built == []
+        assert pip_calls == []
+        assert provisioning._declared_import_failures("7", "ai.test.demo@1", manifest) == {}
+
 
 class TestIncremental:
 

@@ -296,9 +296,11 @@ def compile_behavior_bundle(
     )
     log_tail = (worker.stderr_tail or "") + (worker.stdout_tail or "")
     if worker.status != "ok":
+        # A refused worker never started: its words alone say why.
         return CompileResult(
             status="failed", bundle=None, toolchain_version=toolchain.version,
-            log_tail=f"compiler {worker.status} (exit {worker.exit_code}): {log_tail}",
+            log_tail=log_tail if worker.status == "refused"
+            else f"compiler {worker.status} (exit {worker.exit_code}): {log_tail}",
         )
 
     outputs = collect_outputs(workspace)
