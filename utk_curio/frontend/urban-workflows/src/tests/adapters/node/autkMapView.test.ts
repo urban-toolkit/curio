@@ -6,10 +6,30 @@
  * size its canvas is laid out at: a map whose renderer still draws at another
  * size is sized to its canvas first.
  */
+import * as path from "path";
 import { drawnExtent, frameMaps, keepMapViews, mapViews, sizedOffCanvas } from "../../../adapters/node/autkMapView";
 import { autkCoreBuild } from "../../_support/autkComputeStandIns";
 import { grammarThatRan } from "../../_support/autkGrammarMaps";
 import { fittedCamera, rendererAt, resizedWithTheWindow, unseen, withFitBounds } from "../../_support/autkMapFit";
+
+// autk-map 5 requires autk-core's package, whose CommonJS entry loads its ES
+// build: it gets autk-core's own CommonJS build, as the other tests of
+// Autark's builds do.
+jest.mock("@urban-toolkit/autk-core", () => require("../../_support/autkComputeStandIns").autkCoreBuild(), { virtual: true });
+
+/**
+ * autk-map's own resize, the one a window resize runs (`ResizeEvents`), which
+ * Curio sizes a map to its canvas with: the class of a map of the autk-map
+ * build the app bundles, made without WebGPU, which only its `init()` asks for.
+ */
+const OwnResizeEvents = (() => {
+  const { AutkMap } = require(path.resolve(
+    __dirname, "../../../../node_modules/@urban-toolkit/autk-map/dist/autk-map.umd.cjs",
+  ));
+  const canvas = document.createElement("canvas");
+  document.body.appendChild(canvas);
+  return new AutkMap(canvas)._resizeEvents.constructor;
+})();
 
 const FOVY = (45 * Math.PI) / 180;
 /** Where the stand-in maps draw their layers from, in the world's coordinates. */
@@ -38,8 +58,9 @@ function fakeCamera() {
 
 // An AutkMap with its layers drawn from ORIGIN, its camera, its fitBounds, its
 // controls and a canvas laid out at width by height, which its renderer
-// follows on a window resize, as autk-map's does. Its renderer draws at the
-// canvas's size, at 2 device pixels to a CSS pixel, unless a test gives one.
+// follows on a window resize, as autk-map's does, and autk-map's own resize
+// (`_resizeEvents`). Its renderer draws at the canvas's size, at 2 device
+// pixels to a CSS pixel, unless a test gives one.
 function fakeMap(layers: any[], width = 480, height = 300, renderer: any = { pixelWidth: width * 2, pixelHeight: height * 2 }) {
   const canvas = document.createElement("canvas");
   Object.defineProperty(canvas, "offsetWidth", { get: () => width, configurable: true });
@@ -54,6 +75,7 @@ function fakeMap(layers: any[], width = 480, height = 300, renderer: any = { pix
     resetCamera: ownReset,
     requestRender: jest.fn(),
   }));
+  map._resizeEvents = new OwnResizeEvents(map);
   return { map, ownReset, canvas };
 }
 
@@ -215,11 +237,13 @@ describe("frameMaps", () => {
     // the window resize that would size it waits for its node to settle.
     const renderer = rendererAt(480, 300);
     const { map } = fakeMap([flatLayer(0, 0, 1200, 700)], 300, 300, renderer);
+    const ownResize = jest.spyOn(map._resizeEvents, "resize");
     expect(sizedOffCanvas(map)).toBe(true);
     frameMaps(grammarThatRan(ONE_MAP, map));
 
-    // As autk-map's own resize sizes it: its camera and its renderer to the
+    // With autk-map's own resize, once: its camera and its renderer to the
     // canvas, at the window's device pixel ratio, then its controls.
+    expect(ownResize).toHaveBeenCalledTimes(1);
     expect(map.camera.resize.mock.calls[0]).toEqual([300, 300]);
     expect(renderer.resize.mock.calls).toEqual([[300, 300, window.devicePixelRatio || 1]]);
     expect(map.ui.handleResize).toHaveBeenCalledTimes(1);

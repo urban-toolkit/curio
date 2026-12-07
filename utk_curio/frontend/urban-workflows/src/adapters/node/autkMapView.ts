@@ -22,7 +22,7 @@
  * to its canvas only as the map starts and on a window resize, and a node
  * sends that resize only once its size has settled (autkGrammarBehavior). A
  * map framed before then, its node just dragged or a pane just opened beside
- * it, is first sized to its canvas as autk-map's own resize sizes it
+ * it, is first sized to its canvas with autk-map's own resize
  * (`sizeToCanvas`), so it is framed at the size it is shown at.
  *
  * A framed map is then turned by the `camera` of its own `map` entry, as
@@ -259,19 +259,17 @@ export function sizedOffCanvas(map: any): boolean {
 
 /**
  * Size *map* to its canvas when it draws at another size (`sizedOffCanvas`),
- * as autk-map's own resize does on a window resize (`ResizeEvents.resize`,
- * which autk-map 5.0.0 offers no call of): its camera and its renderer to the
- * canvas's size, the renderer at the window's device pixel ratio, then its
- * controls. The renderer builds its GPU targets again, so a map that draws at
- * its canvas's size is left as it is.
+ * with autk-map's own resize, the one a window resize runs
+ * (`ResizeEvents.resize`): its camera and its renderer to the canvas's size,
+ * the renderer at the window's device pixel ratio, then its controls.
+ * autk-map's types keep the map's `_resizeEvents` protected, as they keep its
+ * `_isDestroyed` and `_terrainRenderPath`, which Curio reads too. The renderer
+ * builds its GPU targets again, so a map that draws at its canvas's size is
+ * left as it is.
  */
 export function sizeToCanvas(map: any): void {
-    if (!sizedOffCanvas(map) || typeof map.renderer.resize !== 'function') return;
-    const width = map.canvas.offsetWidth;
-    const height = map.canvas.offsetHeight;
-    map.camera.resize(width, height);
-    map.renderer.resize(width, height, window.devicePixelRatio || 1);
-    map.ui?.handleResize?.();
+    if (!sizedOffCanvas(map) || typeof map._resizeEvents?.resize !== 'function') return;
+    map._resizeEvents.resize();
 }
 
 /**
