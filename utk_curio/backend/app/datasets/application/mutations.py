@@ -727,7 +727,7 @@ class CatalogMutations:
         # Publishing again replaces what the entry held: a node's output is a
         # new file each run, so the last publish's file, its sidecars and a
         # bundle's parts would otherwise stay, and every later add copy them.
-        shutil.rmtree(dest / "data", ignore_errors=True)
+        earlier = _set_aside(dest)
         (dest / "data").mkdir(parents=True, exist_ok=True)
         if str(item.get("format")) == "bundle":
             # A bundle's data file is data/bundle.json plus a data/parts/* subtree.
@@ -806,12 +806,7 @@ class CatalogMutations:
         # The files its nodes derived and the collections they came from, kept
         # beside the accounts' folders while it is published, so an account
         # that adds it reads them (``install/carry.py``).
-        from utk_curio.backend.app.datasets.install import carry
-
-        try:
-            carry.publish(self._paths._user_key() if self.user is not None else None, dest)
-        except OSError:
-            logger.warning("What the rows of %s name could not be kept for it", dir_name, exc_info=True)
+        _keep_for_published(self._paths._user_key() if self.user is not None else None, dest, earlier, publish_title)
 
         item["dirName"] = dir_name
         item["updatedAt"] = iso_from_timestamp()
@@ -1911,3 +1906,74 @@ def _resolve_computed_install_title(
 
         return display_folder_name(dir_name)
     return None
+
+
+#: The end of the name of a published entry's ``data`` folder while a publish
+#: that replaces it keeps it beside the entry (:func:`_set_aside`).
+_SET_ASIDE = ".earlier"
+
+
+def _set_aside(dest: Path) -> tuple[bytes | None, Path | None]:
+    """What a publish replaces in the shared catalog's entry *dest*, kept
+    until what its rows need is kept too (:func:`_keep_for_published`): the
+    bytes of its manifest, None for a first publish, and its ``data`` folder,
+    moved beside the entry, None where there is none to keep. A first
+    publish's ``data`` folder is emptied instead."""
+    import os
+    import uuid
+
+    try:
+        manifest = (dest / "manifest.json").read_bytes()
+    except FileNotFoundError:
+        manifest = None  # a first publish
+    data = dest / "data"
+    if manifest is None or not data.is_dir():
+        shutil.rmtree(data, ignore_errors=True)
+        return manifest, None
+    aside = dest.with_name(f".{dest.name}.{uuid.uuid4().hex[:8]}{_SET_ASIDE}")
+    os.replace(data, aside)
+    return manifest, aside
+
+
+def _keep_for_published(publisher_key: str | None, dest: Path, earlier, name: str) -> None:
+    """Keep what the rows of the published entry *dest* need beyond its
+    table (``carry.publish``), then remove what publishes of it set aside
+    (:func:`_set_aside`). Where its files cannot be copied, the entry is put
+    back as the publish found it, *earlier*, none after a first publish
+    (:func:`_put_back`), and the publish fails with words that say so,
+    naming the dataset *name*."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    try:
+        carry.publish(publisher_key, dest)
+    except OSError as error:
+        try:
+            _put_back(dest, earlier)
+        except OSError:
+            logger.warning("The entry %s could not be put back as it was", dest.name, exc_info=True)
+        raise DatasetCatalogError(carry.files_not_copied(name, error), 500) from error
+    for path in dest.parent.iterdir():
+        if path.name.startswith(f".{dest.name}.") and path.name.endswith(_SET_ASIDE):
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def _put_back(dest: Path, earlier) -> None:
+    """The shared catalog's entry *dest* as a publish found it, *earlier*
+    (:func:`_set_aside`): removed after a first publish, else its ``data``
+    folder and its manifest put back in place of the publish's."""
+    import os
+    import uuid
+
+    manifest, aside = earlier
+    if manifest is None:
+        shutil.rmtree(dest, ignore_errors=True)
+        return
+    shutil.rmtree(dest / "data", ignore_errors=True)
+    if aside is not None:
+        os.replace(aside, dest / "data")
+    partial = dest / f".manifest.json.{uuid.uuid4().hex}.part"
+    try:
+        partial.write_bytes(manifest)
+        os.replace(partial, dest / "manifest.json")
+    finally:
+        partial.unlink(missing_ok=True)

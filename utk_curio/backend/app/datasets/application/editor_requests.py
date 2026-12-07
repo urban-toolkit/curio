@@ -279,8 +279,11 @@ def refusal(exc: Exception) -> str | None:
 
 def _copy(from_key: str, to_key: str, dir_name: str) -> Path | None:
     """Copy the dataset folder *dir_name* from the store *from_key* into the
-    store *to_key*, whole or not at all, and index it there; None when that
-    store holds it already. Raises when the first store no longer holds it."""
+    store *to_key*, whole or not at all, and index it there, with the files
+    its rows need (``carry.into_account``); None when that store holds it
+    already. Raises when the first store no longer holds it, and, having
+    taken the copy back, when the files its rows need cannot be copied, in
+    words that say so (``carry.files_not_copied``)."""
     from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
     from utk_curio.backend.app.datasets.repositories import index as index_repo
@@ -289,7 +292,7 @@ def _copy(from_key: str, to_key: str, dir_name: str) -> Path | None:
         raise DatasetCatalogError(NOT_FOUND, 404)
     source = dataset_dir(from_key, dir_name)
     try:
-        load_dataset_manifest(source)
+        manifest = load_dataset_manifest(source)
     except (ManifestError, OSError, ValueError) as exc:
         raise DatasetCatalogError("the dataset is no longer in the Data Catalog it was asked from", 409) from exc
     target = dataset_dir(to_key, dir_name)
@@ -310,9 +313,9 @@ def _copy(from_key: str, to_key: str, dir_name: str) -> Path | None:
 
     try:
         carry.into_account(carry.Account(from_key), to_key, [target])
-    except OSError:
-        logger.warning("What the rows of %s name could not be brought into the owner's account", dir_name,
-                       exc_info=True)
+    except OSError as error:
+        _forget_copy(to_key, target)
+        raise DatasetCatalogError(carry.files_not_copied(manifest.name or dir_name, error), 500) from error
     return target
 
 

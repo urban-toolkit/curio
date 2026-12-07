@@ -1252,16 +1252,21 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     # dataflow's spec lock, and none is waited for holding a write (#909).
     copied: List[OutputRef] = []
     if copied_from is not None:
+        from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+
         source_id, source_key = copied_from
+        reason = OUTPUT_NOT_FOUND
         try:
             copied = _copy_saved_outputs(
                 source_key, source_id, target_key=ukey, target_id=project_id, target_name=data.name, only=to_copy,
             )
+        except DatasetCatalogError as refused:
+            reason = str(refused)  # the files the outputs need could not be copied: no output came
         except Exception:  # noqa: BLE001 - as an install, a copy never blocks the create
             logger.exception("The saved outputs of %s could not be copied into %s", source_id, project_id)
         brought = {ref.node_id for ref in copied}
         install_warnings.extend(
-            {"node_id": node_id, "filename": filename, "reason": OUTPUT_NOT_FOUND}
+            {"node_id": node_id, "filename": filename, "reason": reason}
             for node_id, filename in to_copy.items() if node_id not in brought
         )
     return _to_detail(project, spec=effective_spec, outputs=persisted_refs + copied,
@@ -2722,12 +2727,14 @@ def _copy_saved_outputs(
     Each project is read or written under its own spec lock, one at a time
     (#941). Into another account, what the copied datasets' rows need beyond
     their tables comes too (``datasets/install/carry.py``): the runs' folders
-    they name, linked into its media folder under the same names, the
-    collections they name under their own ids, and each row's ``path``
-    pointed at its copy of the file.
+    they name, copied into its media folder under the same names, each file
+    its own, the collections they name under their own ids, and each row's
+    ``path`` pointed at its copy of the file, before any output is recorded.
+    Where those files cannot be copied, none of the datasets placed stays
+    and no output is recorded: it raises, in words that say so
+    (:func:`_carry_into`).
     """
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
-    from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.datasets.install import copy as dataset_copy
     from utk_curio.backend.app.datasets.install.installer import (
         InstallerError,
@@ -2772,6 +2779,8 @@ def _copy_saved_outputs(
                     placed_folders.append(placed.dest)
                 except InstallerError as exc:
                     logger.warning("A copied output could not be put in place in %s: %s", target_id, exc)
+            if target_key != source_key and placed_folders:
+                _carry_into(source_key, target_key, placed_folders, manifest.get("name") or "the dataflow")
             refs = [
                 OutputRef(node_id=node, filename=entry["filename"], data_type=entry.get("data_type"))
                 for node, entry in entries.items()
@@ -2783,13 +2792,27 @@ def _copy_saved_outputs(
     finally:
         for copy in staged:
             dataset_copy.discard_staged_copy(copy)
-    if target_key != source_key and placed_folders:
-        try:
-            carry.into_account(carry.Account(source_key), target_key, placed_folders)
-        except OSError:
-            logger.warning("What the copied outputs of %s name could not be brought into %s",
-                           source_id, target_id, exc_info=True)
     return restored
+
+
+def _carry_into(source_key: str, target_key: str, placed: list, name: str) -> None:
+    """Bring into the account *target_key* what the rows of the datasets
+    *placed*, its copies of the account *source_key*'s, need beyond their
+    tables (``carry.into_account``). Where their files cannot be copied, the
+    datasets placed are removed from its store and its index, and it raises
+    a ``DatasetCatalogError`` whose words say so, naming the copied dataflow
+    *name* (``carry.files_not_copied``)."""
+    from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+
+    try:
+        carry.into_account(carry.Account(source_key), target_key, placed)
+    except OSError as error:
+        for folder in placed:
+            shutil.rmtree(folder, ignore_errors=True)
+            index_repo.safe_forget(target_key, folder.name)
+        raise DatasetCatalogError(carry.files_not_copied(name, error), 500) from error
 
 
 # ---------------------------------------------------------------------------

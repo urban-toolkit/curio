@@ -12,12 +12,14 @@ editor's dataset (``datasets/application/editor_requests``). It puts the
 runs' folders the rows name into the target's media folder under the same
 names, their regular files only, by descriptor (``exec_folders``), a link in
 a run's folder left out (:func:`_bring_folder`): an add gives a second name
-of each fixed copy publishing kept, and Save a copy and Apply a copy of its
-own of each file, handed to the execution account as the folder's other
-files are. It puts each collection they name that the shared catalog does
-not hold in the target's store under its own id, with only the files they
-name; and it points each row's ``path`` at the target's copy of its file
-(:func:`point_paths_at`).
+of each fixed copy publishing kept, and a copy of its own of any other file,
+and Save a copy and Apply a copy of its own of each file, handed to the
+execution account as the folder's other files are. It puts each collection
+they name that the shared catalog does not hold in the target's store under
+its own id, with only the files they name; and it points each row's ``path``
+at the target's copy of its file (:func:`point_paths_at`). A copy whose
+files cannot be copied raises, having taken back the runs' folders it put,
+and its caller says so in words (:func:`files_not_copied`).
 
 Publishing keeps the same for the published dataset in a companion folder
 (:func:`publish`, :func:`companion`) beside the accounts' folders, on the same
@@ -377,13 +379,15 @@ def into_account(source, target_key: str, folders: Iterable[Path]) -> None:
     folders *folders*, its copies of the *source*'s (an :class:`Account` or a
     :class:`Companion`), need beyond their tables: the runs' folders they
     name, put into its media folder under the same names, a copy of its own
-    of each file from an account and a second name of each fixed copy from a
-    companion (:func:`_bring_folder`); each collection they name that the
-    shared catalog does not hold, in its store under its own id, with only
-    the files they name (:func:`_carry_collection`); and each row's ``path``
-    pointed at its copy of the file (:func:`point_paths_at`). What it holds
-    already stays. One copy into an account at a time, under its store's
-    lock."""
+    of each file from an account, and from a companion a second name of each
+    fixed copy and a copy of its own of any other file (:func:`_bring_folder`);
+    each collection they name that the shared catalog does not hold, in its
+    store under its own id, with only the files they name
+    (:func:`_carry_collection`); and each row's ``path`` pointed at its copy
+    of the file (:func:`point_paths_at`). What it holds already stays. One
+    copy into an account at a time, under its store's lock. A copy that
+    cannot finish, a full disk among the reasons, raises its ``OSError``
+    once it has taken back the runs' folders it put (:func:`_take_back`)."""
     from utk_curio.backend.app.common.file_locks import exclusive_lock
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
     from utk_curio.backend.app.datasets.repositories import index as index_repo
@@ -397,21 +401,51 @@ def into_account(source, target_key: str, folders: Iterable[Path]) -> None:
     store = user_datasets_dir(target_key)
     store.mkdir(parents=True, exist_ok=True)
     with exclusive_lock(store / _LOCK_NAME, namespace=_LOCK_NAMESPACE, key=target_key):
-        if needs.folders:
-            # The folder of its runs' folders, made and handed to the
-            # execution user as a node finds it, reached following no link.
-            with media_dirs.media_folder(target_key, KEPT_MEDIA, create=True) as kept:
-                for name in sorted(needs.folders):
-                    _bring_folder(source, name, kept)
-        for dataset_id, wanted in sorted(needs.files.items()):
-            held = None if _shared(dataset_id) else source.collection(dataset_id)
-            if held is None:
-                continue
-            target = dataset_dir(target_key, held.name)
-            if _carry_collection(held, target, wanted):
-                index_repo.safe_upsert_from_dir(target_key, target)
-        for file in data_files:
-            point_paths_at(file, target_key)
+        put: list = []
+        try:
+            if needs.folders:
+                # The folder of its runs' folders, made and handed to the
+                # execution user as a node finds it, reached following no link.
+                with media_dirs.media_folder(target_key, KEPT_MEDIA, create=True) as kept:
+                    for name in sorted(needs.folders):
+                        if _bring_folder(source, name, kept):
+                            put.append(name)
+            for dataset_id, wanted in sorted(needs.files.items()):
+                held = None if _shared(dataset_id) else source.collection(dataset_id)
+                if held is None:
+                    continue
+                target = dataset_dir(target_key, held.name)
+                if _carry_collection(held, target, wanted):
+                    index_repo.safe_upsert_from_dir(target_key, target)
+            for file in data_files:
+                point_paths_at(file, target_key)
+        except OSError:
+            _take_back(target_key, put)
+            raise
+
+
+def _take_back(target_key: str, names) -> None:
+    """Remove the runs' folders *names* that a copy into the account
+    *target_key* put in its media folder and could not finish
+    (:func:`into_account`), by descriptor (``exec_folders.Folder.remove``).
+    What cannot be removed stays where nothing names it, for the sweep of
+    such folders (``kept.sweep_kept_media``)."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.util.collections import KEPT_MEDIA
+
+    if not names:
+        return
+    with contextlib.suppress(OSError, ValueError):  # what stays, the sweep of unnamed folders removes
+        with media_dirs.media_folder(target_key, KEPT_MEDIA) as kept:
+            for name in names:
+                kept.remove(name)
+
+
+def files_not_copied(name: str, error: OSError) -> str:
+    """The words a publish, Save a copy or an owner's Apply answers with when
+    the files the rows of *name* need could not be copied, for the reason
+    *error* gives."""
+    return f"The files of {name} could not be copied: {error.strerror or error}."
 
 
 def publish(publisher_key: str | None, entry: Path) -> None:
@@ -424,7 +458,10 @@ def publish(publisher_key: str | None, entry: Path) -> None:
     collection the rows name that the shared catalog does not hold, with
     only the files they name. With no publisher, an entry no account's runs
     made, only the records. It replaces what an earlier publish of it
-    kept."""
+    kept, once all of it is copied: a copy that cannot finish raises its
+    ``OSError`` and leaves the earlier one as it was. The folders it makes,
+    the one of every companion among them, are 0755 by descriptor whatever
+    the creation mask (``exec_folders.open_base``)."""
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
