@@ -34,10 +34,10 @@ jest.mock('@urban-toolkit/autk-plot', () => ({}), { virtual: true });
 jest.mock('@urban-toolkit/autk-core', () => require('../../_support/autkApplyCamera').autkCoreAtLoad(), { virtual: true });
 jest.mock('@urban-toolkit/autk-compute', () => ({ ComputeGpgpu: jest.fn() }), { virtual: true });
 
-import { framingCamera } from '../../../adapters/node/autkMapView';
 import { drawnMaps, grammarRuns, markNodeErrored, resetAutkNodeMocks } from '../../_support/autkNodeMocks';
 import { mountAutkNode, stubWebGpu, unstubWebGpu } from '../../_support/autkNode';
 import { grammarApplyCamera } from '../../_support/autkApplyCamera';
+import { fittedCamera, withFitBounds } from '../../_support/autkMapFit';
 
 const mockApplyCamera = jest.fn(grammarApplyCamera());
 
@@ -49,8 +49,8 @@ type View = { eye: number[]; lookAt: number[]; up: number[] };
 
 /**
  * The map the stand-in grammar draws: its canvas laid out at 960 by 600, its
- * one layer 100 by 50 units from its origin, and a camera that keeps the view
- * `resetCamera` sets.
+ * one layer 100 by 50 units from its origin, a camera that keeps the view
+ * `resetCamera` sets, and its `fitBounds` (_support/autkMapFit).
  */
 function shownMap() {
   const camera: any = {
@@ -65,7 +65,7 @@ function shownMap() {
   camera.resetCamera = jest.fn((up: number[], lookAt: number[], eye: number[]) => {
     camera.view = { eye: [...eye], lookAt: [...lookAt], up: [...up] };
   });
-  return {
+  return withFitBounds({
     camera,
     renderer: { pixelWidth: 1920, pixelHeight: 1200 },
     canvas: { offsetWidth: 960, offsetHeight: 600 },
@@ -74,11 +74,11 @@ function shownMap() {
     requestRender: jest.fn(),
     updateRenderInfo: jest.fn(),
     destroy: jest.fn(),
-  };
+  });
 }
 
-/** Where the node frames that layer: straight down on (50, 25), as high as fits it. */
-const FRAMED = framingCamera({ minX: 0, minY: 0, maxX: 100, maxY: 50, top: 0 }, 960 / 600, FOVY, FAR);
+/** Where the node frames that layer with fitBounds: straight down on (50, 25), as high as fits it. */
+const FRAMED = fittedCamera([0, 0, 100, 50], 0, 960 / 600, FOVY);
 const HIGH = FRAMED.eye[2];
 
 /**
@@ -132,7 +132,7 @@ test.each([
   expect(grammarRuns[0].spec.map.camera).toEqual(TILTED);
   const [map] = grammarRuns[0].maps;
   expect(mockApplyCamera).toHaveBeenCalledWith(map, TILTED);
-  expect(map.camera.resetCamera.mock.calls[0]).toEqual([[0, 1, 0], FRAMED.lookAt, FRAMED.eye]);
+  expect(map.camera.resetCamera.mock.calls[0]).toEqual([[0, 1, 0], FRAMED.lookAt, FRAMED.eye, FRAMED.far]);
   expectView(map.camera.view, turned(FRAMED.lookAt, HIGH, 50, 30));
 });
 

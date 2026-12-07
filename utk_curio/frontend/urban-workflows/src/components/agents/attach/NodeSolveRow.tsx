@@ -117,7 +117,7 @@ export const NodeSolveRow: React.FC<{
       if (done?.verdict === "pass" && done.unchanged) setNotice("Verified: the node's code ran successfully; no change needed.");
       else if (done?.verdict === "pass" && done.written) setNotice("Solved: the code ran successfully and was written to the node.");
       else if (done?.verdict === "pass") setNotice("Solved: the corrected code ran successfully; review and apply it below.");
-      else if (done?.verdict === "infrastructure") setNotice("Not verified: the sandbox was unreachable; nothing was changed.");
+      else if (done?.verdict === "infrastructure") setNotice("Not verified: the sandbox could not run code; nothing was changed.");
       else if (done?.verdict === "awaiting-source") {
         // A server from before the wait was named asked for a pick.
         const wait = done.sourceWait && OTHER_WAITS.has(done.sourceWait) ? (done.sourceWait as SourceWait) : "pick";

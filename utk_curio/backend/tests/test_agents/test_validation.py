@@ -66,6 +66,22 @@ class TestValidateCandidate:
         assert warnings
         assert not redaction.holds(warnings, [PLAIN_SHORT]), warnings[:40]
 
+    def test_a_run_the_sandbox_refused_is_infrastructure(self, tmp_curio):
+        """A run the sandbox refused before any of its code ran (``refused``)
+        is ``infrastructure``, not a failure of the candidate: nothing is
+        corrected over it."""
+        refusal = "Node code cannot run now: Curio could not start its isolated runner."
+
+        def exec_fn(endpoint, payload):
+            return {"stdout": [], "stderr": refusal, "output": {"path": "", "dataType": "str"},
+                    "refused": "runner-unavailable"}
+
+        result = validation.validate_candidate(
+            KEY, PID, _spec([_node("t")], []), "t", "print(1)", exec_fn=exec_fn,
+        )
+        assert result["verdict"] == "infrastructure", result
+        assert refusal in result["evidence"]["detail"], result
+
     def test_target_failure_is_execution_error(self, tmp_curio):
         spec = _spec([_node("t")], [])
         result = validation.validate_candidate(

@@ -41,7 +41,7 @@ The first test drives the example as it ships:
    values, shapes and coordinate system. The Autark map after the Sunlight
    change node draws it on a color scale titled "Sunlight change (minutes)",
    labelled -360, 0 and 360: a scale centered on no change. It shows its layer
-   menu and no legend.
+   menu and its legend, which reads that title and those labels.
 5. A save and a reopen: the scenarios, their colours, the collapsed ones, the
    widgets and their values, the Map Editor node's code, which holds its edits,
    and the saved outputs come back.
@@ -85,8 +85,7 @@ from .utils import (
     _OUTPUT_ARTIFACT_JS,
     api_json,
     assert_autark_map_drawn,
-    assert_map_menu_without_legend,
-    assert_map_scale,
+    assert_map_legend,
     assert_vega_canvas_rendered,
     close_scenario_details,
     close_scenario_drawer,
@@ -676,8 +675,7 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
     frame_nodes(page, [DIFFERENCE, DIFFERENCE_MAP])
     assert_autark_map_drawn(page, DIFFERENCE_MAP, timeout=60000, attach_as="the sunlight change per road")
     low, high = CHANGE_RANGE
-    assert_map_scale(page, DIFFERENCE_MAP, "Sunlight change (minutes)", (low, (low + high) / 2, high))
-    assert_map_menu_without_legend(page, DIFFERENCE_MAP)
+    assert_map_legend(page, DIFFERENCE_MAP, "Sunlight change (minutes)", (low, (low + high) / 2, high))
     # The Sunlight change node writes a layer with no layer name or type.
     written = _stored(page, DIFFERENCE)
     assert "metadata" not in written["data"], written["data"].get("metadata")

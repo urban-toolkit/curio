@@ -933,16 +933,19 @@ _MAP_CONTROLS_JS = """(id) => {
 }"""
 
 
-def assert_map_menu_without_legend(page, node_id: str) -> None:
-    """The node's map shows autk-map's layer menu and no legend, as a map
-    whose ``showUi`` is ``{"legend": false}`` does. Asked once the map colored
-    its layers (``assert_map_scale``), when a legend autk-map shows is on the
-    page."""
+def assert_map_legend(page, node_id: str, title: str, numbers=None) -> None:
+    """The node's map colors a layer by value on a scale titled *title*
+    (``assert_map_scale``), and shows autk-map's layer menu and its legend,
+    as a map that hides neither with ``showUi`` does: the legend titled
+    *title*, the layerRef's title, and labelled with *numbers* in order when
+    given."""
+    assert_map_scale(page, node_id, title, numbers)
     deadline = time.time() + 15
-    shown = None
-    while time.time() < deadline:
-        shown = page.evaluate(_MAP_CONTROLS_JS, node_id)
-        if shown == {"menu": True, "legend": False}:
-            return
+    shown = page.evaluate(_MAP_CONTROLS_JS, node_id)
+    while shown != {"menu": True, "legend": True} and time.time() < deadline:
         page.wait_for_timeout(250)
-    raise AssertionError(f"the map shows {shown!r}, not its layer menu without a legend")
+        shown = page.evaluate(_MAP_CONTROLS_JS, node_id)
+    assert shown == {"menu": True, "legend": True}, f"the map shows {shown!r}, not its layer menu and its legend"
+    _assert_legend_title(page, node_id, title)
+    if numbers is not None:
+        _assert_legend_reads(page, node_id, numbers)

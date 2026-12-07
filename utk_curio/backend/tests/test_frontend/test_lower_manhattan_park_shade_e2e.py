@@ -42,11 +42,11 @@ Run All in the browser runs the whole dataflow:
 4. Each scenario's buildings and shadow draw, and each what-if's Map Editor
    node edits on the map of its buildings.
 
-Every map's color scale is titled as its layer is, and labelled with the
-color range it shares with the maps of its kind: 0 to 550 m for the
-buildings, 0 to 720 minutes for the shadow, and -720 to 720 minutes, centered
-on no change, for a change. Every map shows its layer menu and no legend. The
-close-ups of the ten maps are the frames.
+Every map shows its layer menu and its legend. The legend is titled as its
+layer is, and labels the color range it shares with the maps of its kind: 0
+to 550 m for the buildings, 0 to 720 minutes for the shadow, and -720 to 720
+minutes, centered on no change, for a change. The close-ups of the ten maps
+are the frames.
 
 Run::
 
@@ -71,8 +71,7 @@ from .utils import (
     _OUTPUT_ARTIFACT_JS,
     api_json,
     assert_autark_map_drawn,
-    assert_map_menu_without_legend,
-    assert_map_scale,
+    assert_map_legend,
     assert_vega_canvas_rendered,
     assert_vega_charts_fit,
     frame_nodes,
@@ -109,7 +108,7 @@ GRID = (1024, 1280)
 #: it its height, where the loader wrote 6 m into it before.
 MEAN_OVER_PARKS = {"existing": 273.83, "towers-removed": 148.38, "height-cap": 220.93}
 MINUTES = 0.5
-#: The diverging schemes the maps of a change use: their scales label their middle too.
+#: The diverging schemes the maps of a change use: a legend labels their middle too.
 DIVERGING = {"interpolateRdBu", "interpolateRdYlBu"}
 COMPARE_TYPE = "curio.builtin/compare-scenarios"
 DOTS_TYPE = "curio.vega-lite/dots-with-a-range"
@@ -203,16 +202,15 @@ def _layer(dataflow: dict, node_id: str) -> dict:
     return layer
 
 
-def _assert_scale_shows_its_range(page, dataflow: dict, map_id: str) -> None:
-    """The map's color scale is titled as its layer is, and labelled with the
-    color range the maps beside it share: its ends, and on a diverging scheme
-    its middle. The map shows its layer menu and no legend."""
+def _assert_legend_shows_its_range(page, dataflow: dict, map_id: str) -> None:
+    """The map shows its layer menu and its legend, titled as its layer is,
+    which labels the color range the maps beside it share: its ends, and on a
+    diverging scheme its middle."""
     layer = _layer(dataflow, map_id)
     low, high = layer["colorMapRange"]
     middle = layer.get("colorMapCenter", (low + high) / 2)
     diverging = layer["colorMapInterpolator"] in DIVERGING
-    assert_map_scale(page, map_id, layer["title"], (low, middle, high) if diverging else (low, high))
-    assert_map_menu_without_legend(page, map_id)
+    assert_map_legend(page, map_id, layer["title"], (low, middle, high) if diverging else (low, high))
 
 
 def test_three_scenarios_of_lower_manhattans_park_shade_are_charted_and_mapped(
@@ -362,7 +360,7 @@ def test_three_scenarios_of_lower_manhattans_park_shade_are_charted_and_mapped(
         )
         frame_nodes(page, [change, change_map])
         assert_autark_map_drawn(page, change_map, timeout=60000, attach_as=f"the change in shadow under {name}")
-        _assert_scale_shows_its_range(page, dataflow, change_map)
+        _assert_legend_shows_its_range(page, dataflow, change_map)
         save_node_closeup(page, f"park-shade-change-map-{scenario}", change_map, test_name=TEST_NAME, sweep_toasts=True)
 
         park_change, park_map = f"park-shade-{key}-park-change", f"park-shade-{key}-park-change-map"
@@ -382,7 +380,7 @@ def test_three_scenarios_of_lower_manhattans_park_shade_are_charted_and_mapped(
                           what=f"{name}'s park change", key_order=False)
         frame_nodes(page, [park_change, park_map])
         assert_autark_map_drawn(page, park_map, timeout=60000, attach_as=f"each park's change in shade under {name}")
-        _assert_scale_shows_its_range(page, dataflow, park_map)
+        _assert_legend_shows_its_range(page, dataflow, park_map)
         save_node_closeup(page, f"park-shade-park-change-map-{scenario}", park_map, test_name=TEST_NAME,
                           sweep_toasts=True)
 
@@ -401,7 +399,7 @@ def test_three_scenarios_of_lower_manhattans_park_shade_are_charted_and_mapped(
                 expect(node_locator(page, lever).get_by_test_id("interaction-layer-input_0")).to_be_attached()
             frame_nodes(page, [map_id])
             assert_autark_map_drawn(page, map_id, timeout=60000, attach_as=f"the {scenario} {what}")
-            _assert_scale_shows_its_range(page, dataflow, map_id)
+            _assert_legend_shows_its_range(page, dataflow, map_id)
             save_node_closeup(page, f"park-shade-{what}-{scenario}", map_id, test_name=TEST_NAME, sweep_toasts=True)
     assert sorted(n for n, node in nodes.items() if node["type"] == MAP_EDITS_TYPE) == [
         "park-shade-capped-lever", "park-shade-removed-lever",

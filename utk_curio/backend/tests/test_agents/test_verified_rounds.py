@@ -2107,7 +2107,32 @@ class TestVerifiedSolve:
         body = self._solve(client, token, ctx)
         load = body["results"][ctx["load"]]
         assert load["status"] == "pending" and load["verdict"] == "infrastructure"
-        assert "sandbox unreachable" in load["reason"]
+        assert "the sandbox could not run code" in load["reason"]
+        assert self._node_content(ctx, ctx["load"]) == ""
+        assert body["builderSession"]["nodeRuns"][ctx["load"]] == "pending"
+        assert body["builderSession"]["phase"] == "applied"
+
+    def test_a_run_the_sandbox_refused_leaves_the_node_pending_never_failed(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The sandbox refused the run before any of its code ran, as a
+        hosted Curio whose isolated runner cannot start does: the node stays
+        pending, as for an outage, and its reason says the sandbox could not
+        run code."""
+        user, token = user_and_token
+        ctx = self._setup(client, user, token, monkeypatch, dl_replies=[self.LOADER], with_stats=False)
+        refusal = "Node code cannot run now: Curio could not start its isolated runner."
+
+        def _refusing(endpoint, payload):
+            ctx["exec_payloads"].append(payload)
+            return {"stdout": [], "stderr": refusal, "output": {"path": "", "dataType": "str"},
+                    "refused": "runner-unavailable"}
+
+        monkeypatch.setattr("utk_curio.backend.app.execution.runner._http_exec", _refusing)
+        body = self._solve(client, token, ctx)
+        load = body["results"][ctx["load"]]
+        assert load["status"] == "pending" and load["verdict"] == "infrastructure", load
+        assert "the sandbox could not run code" in load["reason"], load["reason"]
         assert self._node_content(ctx, ctx["load"]) == ""
         assert body["builderSession"]["nodeRuns"][ctx["load"]] == "pending"
         assert body["builderSession"]["phase"] == "applied"

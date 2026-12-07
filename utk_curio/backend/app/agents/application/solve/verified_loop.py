@@ -1231,7 +1231,7 @@ class VerifiedRounds:
         self.attempts.append(attempt)
         if verdict_result["verdict"] != "fail":
             # Any other verdict ends the loop and is why: it passed, the
-            # sandbox was unreachable, or the sandbox does not run this kind.
+            # sandbox could not run code, or the sandbox does not run this kind.
             self.stopped_by = "passed" if verdict_result["verdict"] == "pass" else verdict_result["verdict"]
             return BREAK
         if (

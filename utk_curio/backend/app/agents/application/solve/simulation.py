@@ -1063,7 +1063,7 @@ class SimulationDriver:
             return self._pause({
                 "kind": "infrastructure", "ref": ref,
                 "message": (validate_done or {}).get("evidence", {}).get("detail")
-                or "the sandbox is unreachable: retry when it is back",
+                or "the sandbox could not run code: retry when it is back",
             })
         if verdict == "fail":
             evidence = (validate_done or {}).get("evidence") or {}

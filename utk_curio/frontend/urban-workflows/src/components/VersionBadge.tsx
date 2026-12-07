@@ -5,8 +5,9 @@ import { backendUrl } from "../utils/backendUrl";
  * How node code is being executed, in the words the docs use.
  *
  * The backend reports the mode the sandbox *resolved*, not the one it was
- * asked for: `auto` resolves to `off`, and a `fork` the platform cannot
- * support degrades to `off`. It also reports what execution actually did,
+ * asked for: `auto` resolves to `off` on a local launch and, with `--deploy`,
+ * is decided as if unset; a `fork` the platform cannot support degrades to
+ * `off` on a local launch. It also reports what execution actually did,
  * which is not the same question -- see `resolveIsolationKey` below. Anything
  * unrecognised is treated as unknown rather than guessed at -- claiming a
  * boundary that is not there is the one failure mode worth avoiding here.
@@ -37,10 +38,10 @@ export const ISOLATION_LABELS: Record<string, { label: string; title: string }> 
       "code is running with the sandbox's full privileges.",
   },
   // Configured for isolation, not delivering it. The confined child is started
-  // on the first node run, and a failure there is not fatal -- the node still
-  // has to execute -- so the sandbox falls back to running it in-process and
-  // stays that way. `isolation` keeps reporting `fork`, which is why this
-  // state cannot be read off it.
+  // on the first node run; on a local launch a failure there is not fatal, so
+  // the sandbox runs the node in-process and stays that way while `isolation`
+  // keeps reporting `fork`. A hosted instance refuses the run instead and
+  // reports `pending`.
   degraded: {
     label: "not isolated",
     title:
@@ -56,8 +57,9 @@ export const ISOLATION_LABELS: Record<string, { label: string; title: string }> 
  *
  * `isolation` is the mode the sandbox RESOLVED and `isolation_active` is what
  * execution actually did, so only the second can reveal a stack that resolved
- * `fork` and is running in-process anyway. An explicit `off` there overrides
- * the resolved mode; nothing else does.
+ * `fork` and is running in-process anyway. An `off` there on a stack that
+ * resolved `fork` shows it degraded; nothing else does. A stack that resolved
+ * `off` reports `off` there too once a node has run, which is no failure.
  *
  * Deliberately narrow. `pending` means no node has run yet, which is the
  * normal state on a freshly loaded page and is not evidence of anything, and
@@ -69,7 +71,7 @@ export const ISOLATION_LABELS: Record<string, { label: string; title: string }> 
 export const resolveIsolationKey = (
   isolation: string,
   isolationActive: string,
-): string => (isolationActive === "off" ? "degraded" : isolation);
+): string => (isolation === "fork" && isolationActive === "off" ? "degraded" : isolation);
 
 const VersionBadge: React.FC = () => {
   const [version, setVersion] = useState<string>("");

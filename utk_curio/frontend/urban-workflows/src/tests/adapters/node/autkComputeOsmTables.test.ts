@@ -9,7 +9,7 @@
  * The step runs through autk-grammar's own data adapter, the build the app
  * bundles (_support/autkComputeStandIns), on a stand-in autk-db that keeps
  * each table it is handed and loads an OpenStreetMap source's layers as
- * autk-db 5.0.0-rc.2 exports them: every tag as text, a building as one
+ * autk-db 5.0.0 exports them: every tag as text, a building as one
  * feature whose parts carry their ids, tags and `geometryIndex`.
  */
 jest.mock("@urban-toolkit/autk-grammar", () => require("../../_support/autkComputeStandIns").grammarBuild(), { virtual: true });
@@ -26,7 +26,7 @@ const mockSquare = (x: number, size: number) => ({
   type: "Polygon",
   coordinates: [[[x, 0], [x + size, 0], [x + size, size], [x, size], [x, 0]]],
 });
-/** Each layer an OpenStreetMap load makes, as autk-db 5.0.0-rc.2's getLayer exports it. */
+/** Each layer an OpenStreetMap load makes, as autk-db 5.0.0's getLayer exports it. */
 const mockOsmLayers: Record<string, { type: string; collection: any }> = {
   buildings: {
     type: "buildings",

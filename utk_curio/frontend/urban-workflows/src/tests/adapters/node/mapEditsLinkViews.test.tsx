@@ -42,6 +42,7 @@ import { editFeaturesCode, readEditFeaturesCode, type EditFeaturesSettings } fro
 import { editMap } from "../../../utils/editFeatures/mapEditBus";
 import { drawnMaps, grammarRuns, nodeInput, resetAutkNodeMocks } from "../../_support/autkNodeMocks";
 import { stubWebGpu, unstubWebGpu } from "../../_support/autkNode";
+import { withFitBounds } from "../../_support/autkMapFit";
 
 const LOADER = "buildings";
 const NODE = "interaction";
@@ -68,7 +69,7 @@ const BUILDINGS = {
 };
 const KEYED: EditFeaturesSettings = { layer: "input_0", key: "building_id" };
 
-/** A map as a run of the stand-in grammar makes one, the *index*-th of its document. */
+/** A map as a run of the stand-in grammar makes one, the *index*-th of its document, with autk-map's `fitBounds` (_support/autkMapFit). */
 function madeMap(index: number) {
   const camera: any = {
     eye: [0, 0, 10000], lookAt: [0, 0, 0], up: [0, 1, 0],
@@ -76,7 +77,7 @@ function madeMap(index: number) {
     getFovyRadians: () => Math.PI / 4, getFar: () => 1e7, resize: jest.fn(),
     resetCamera: jest.fn(),
   };
-  return {
+  return withFitBounds({
     index,
     camera,
     renderer: { pixelWidth: 400, pixelHeight: 400 },
@@ -86,7 +87,7 @@ function madeMap(index: number) {
     requestRender: jest.fn(),
     updateRenderInfo: jest.fn(),
     destroy: jest.fn(),
-  };
+  });
 }
 
 /** The Map Editor node fed by the loader, feeding the map, joined to the map's view *view* (none: the map node's own dot). */

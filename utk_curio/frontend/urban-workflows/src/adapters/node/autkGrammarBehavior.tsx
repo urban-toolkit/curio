@@ -78,7 +78,7 @@ import {
 } from './autkRasters';
 import { applyComputeBlocks } from './autkComputeBlocks';
 import { checkedPasses } from './autkComputeScopes';
-import { attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, type MapView } from './autkMapView';
+import { attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, sizedOffCanvas, sizeMapsToCanvas, type MapView } from './autkMapView';
 import { destroyFailedGrammar, grammarMaps, trackMaps } from './autkMapDrawing';
 import {
     layOutPanes, lightViews, linksAtHand, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries, plotEntryOf, plotKey,
@@ -1628,6 +1628,20 @@ export const useAutkGrammarBehavior = (
                         readBackFailure = computeFailure('compute', e);
                     }
                 };
+                // A window resize while the run loads sizes its maps with
+                // autk-map's own listener of each, added after this one. The
+                // grammar lists a map in its `maps` once its layers and its
+                // terrain are loaded and fit, so a listed map in terrain mode
+                // that draws at another size than its canvas as the resize
+                // comes is sized after its fit: the run's maps in terrain
+                // mode are fit again as it ends (sizeMapsToCanvas). A resize
+                // that leaves each such map at its size changes no fit.
+                let attempt: unknown = null;
+                let resizedWhileLoading = false;
+                const onResizeWhileLoading = () => {
+                    if (grammarMaps(attempt).some((map) => map?._terrainRenderPath && sizedOffCanvas(map))) resizedWhileLoading = true;
+                };
+                window.addEventListener('resize', onResizeWhileLoading);
                 const { grammar, database } = await withExtensionRetry(async () => {
                     // The run goes on a database of the node's own, which the
                     // node ends whether the run ends or fails (autkDbClose
@@ -1650,6 +1664,10 @@ export const useAutkGrammarBehavior = (
                         // grammar wires to the compute adapter it wraps.
                         ...(computes ? { wrapComputeAdapter: checkedPasses } : {}),
                     });
+                    // A resize from now on reads this attempt's maps, and a
+                    // mark a failed attempt's maps got does not carry over.
+                    attempt = g;
+                    resizedWhileLoading = false;
                     try {
                         await g.run(spec);
                         if (handsOnWhatItMakes && afterPasses.length > 0) await readAfterCompute(database.db);
@@ -1661,7 +1679,7 @@ export const useAutkGrammarBehavior = (
                         throw err;
                     }
                     return { grammar: g, database };
-                });
+                }).finally(() => window.removeEventListener('resize', onResizeWhileLoading));
                 // The node keeps the grammar's maps, handed over first, so they
                 // are destroyed with the next run or the node even if a step
                 // below fails, and with them the grammar let go and the
@@ -1691,6 +1709,12 @@ export const useAutkGrammarBehavior = (
                 // the person (reportMapProblem).
                 attachSpecCameras(grammar, spec, applyCamera, playCameraMotion);
                 try {
+                    // The node's resize may have come while the run loaded,
+                    // when it saw only the last run's maps: each map of this
+                    // run is sized to its canvas before its view is set, and
+                    // a map in terrain mode whose fit may be for another size
+                    // is marked to be fit again (autkMapView).
+                    sizeMapsToCanvas(grammar, resizedWhileLoading);
                     if (keepView && keptViewsRef.current) keepMapViews(grammar, keptViewsRef.current, panes, reportMapProblem);
                     else frameMaps(grammar, reportMapProblem);
                 } catch (err) {
@@ -2634,8 +2658,12 @@ export const useAutkGrammarBehavior = (
             const w = target.clientWidth, h = target.clientHeight;
             if (w <= 0 || h <= 0) return;
             // No-op guard: a same-size commit would still rebuild every map's GPU
-            // textures, so drop it.
-            if (w === lastW && h === lastH) return;
+            // textures, so drop it, unless a map of the node's draws at another
+            // size than its canvas: one made, or sized by another node's resize,
+            // while this node was at a size it has left since (sizedOffCanvas).
+            // A commit while a run loads sees only the last run's maps; the run
+            // sizes its own as it ends (sizeMapsToCanvas).
+            if (w === lastW && h === lastH && !grammarMaps(grammarRef.current).some(sizedOffCanvas)) return;
             lastW = w; lastH = h;
             window.dispatchEvent(new Event('resize'));
         };

@@ -30,6 +30,12 @@ import traceback
 #: timeout the backend gives a run (300 s, Solve's validation runs).
 KEEPALIVE_SECONDS = 5
 
+#: The key that marks the reply to a run the sandbox refused before any of the
+#: node's code ran, its value why (``runner-unavailable``: the isolated runner
+#: could not start, or the platform cannot isolate). Such a run is no outcome
+#: of the node's, and the backend reads it as the sandbox's, never the node's.
+REFUSED = "refused"
+
 _this_run = threading.local()
 
 

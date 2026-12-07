@@ -562,7 +562,7 @@ class SolveBatch:
             return self._verified_not_executable(node_id, outcome, evidence, trail)
         if outcome.get("verdict") == "infrastructure":
             reason = (
-                "not verified (sandbox unreachable): "
+                "not verified (the sandbox could not run code): "
                 + kept_text.kept(evidence.get("detail"), None, 160)
                 + "; nothing was run or written; Retry when the sandbox is back"
             )

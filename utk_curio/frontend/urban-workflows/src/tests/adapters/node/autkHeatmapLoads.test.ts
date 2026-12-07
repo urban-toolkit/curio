@@ -35,7 +35,7 @@ const READINGS = {
   ],
 };
 
-// The heatmap autk-db 5.0.0-rc.2 builds over the workspace's extent and getRaster
+// The heatmap autk-db 5.0.0 builds over the workspace's extent and getRaster
 // gives: 3 columns by 2 rows, rows from south to north, the band labelled
 // `<aggregateFn>_<table>`.
 const BBOX = [-9755100, 5142000, -9753600, 5143000];

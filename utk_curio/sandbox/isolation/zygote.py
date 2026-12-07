@@ -222,10 +222,11 @@ def _release_import_time_duckdb():
     ("jemalloc_bg_thd"), which is fork-aware. Neither crashed a child in 1,200
     executions of scripts/repro_zygote_fork_crash.py.
 
-    Warnings only: a zygote that failed to start would send the sandbox back
-    to in-process execution (``sandbox/app/api.py::_isolated_runner``), which
-    is far worse than a fork from a busy process. The servers close the same
-    connection at startup (``sandbox/util/duckdb_threads.py``).
+    Warnings only: a zygote that failed to start would refuse a hosted
+    instance's node runs and send a local launch back to in-process execution
+    (``sandbox/app/api.py::_isolated_runner``), either far worse than a fork
+    from a busy process. The servers close the same connection at startup
+    (``sandbox/util/duckdb_threads.py``).
     """
     release_default_connection(
         "[zygote]",
