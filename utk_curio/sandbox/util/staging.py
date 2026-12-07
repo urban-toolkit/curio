@@ -788,7 +788,7 @@ def persist_output(descriptor, *, node_id=None, session_id=None, exec_uid=None, 
 STORED_FILE_MODE = 0o644
 
 
-def _take_from_child(path):
+def _take_from_child(path, *, copy_shared=False):
     """Make *path*, a file a child wrote that the store now holds, the
     sandbox's own, at :data:`STORED_FILE_MODE`.
 
@@ -801,7 +801,12 @@ def _take_from_child(path):
     name than *path* and is not yet one the store keeps
     (``exec_folders.fixed_copy``, as a raster a node hands on as it was
     staged is), fails the persist rather than stay writable, and its name
-    *path* is removed: no row names it yet.
+    *path* is removed: no row names it yet. With *copy_shared*, for a raster
+    a node hands on as it was staged, such a file is stored as a copy of its
+    own instead, where ``fs.protected_hardlinks`` is 1
+    (``exec_folders.protected_hardlinks``): a new file, the sandbox's own at
+    :data:`STORED_FILE_MODE`, which *path* then names, the file it was staged
+    from left as it was (:func:`_copy_in_place`).
     """
     import errno
 
@@ -815,6 +820,9 @@ def _take_from_child(path):
             if status.st_nlink != 1:
                 if exec_folders.fixed_copy(status):
                     return  # one the store keeps already, as it was staged: kept as it is
+                if copy_shared and exec_folders.protected_hardlinks() == 1:
+                    _copy_in_place(handle, path)
+                    return
                 raise OSError(errno.EPERM, "a file of several names")
             os.fchown(handle.fileno(), os.geteuid(), os.getegid())
             os.fchmod(handle.fileno(), STORED_FILE_MODE)
@@ -824,6 +832,29 @@ def _take_from_child(path):
         else:
             Path(path).unlink(missing_ok=True)
         raise StagingError(f"could not take {Path(path).name} from the child: {exc}") from exc
+
+
+def _copy_in_place(handle, path) -> None:
+    """What the open file *handle* holds, written from its start to a new
+    file of the sandbox's own beside *path*, made without following a link,
+    at :data:`STORED_FILE_MODE`, then moved over *path*: *path* names the
+    copy, and the file *handle* reads keeps its other names as it was. One
+    that cannot finish leaves no copy and raises what stopped it."""
+    import tempfile
+
+    folder, name = os.path.split(os.fspath(path))
+    fd, partial = tempfile.mkstemp(dir=folder, prefix=f".{name}.", suffix=".copy")
+    done = False
+    try:
+        with os.fdopen(fd, "wb") as out:
+            os.fchmod(out.fileno(), STORED_FILE_MODE)
+            handle.seek(0)
+            shutil.copyfileobj(handle, out)
+        os.replace(partial, path)
+        done = True
+    finally:
+        if not done:
+            Path(partial).unlink(missing_ok=True)
 
 
 def _persist(con, descriptor, *, node_id, session_id, exec_uid=None, art_id=None):
@@ -930,7 +961,7 @@ def _persist(con, descriptor, *, node_id, session_id, exec_uid=None, art_id=None
         target = _resolve_stored_artifact_path(rel_path, create_parent=True)
         shutil.move(source, target)
         if exec_uid is not None:
-            _take_from_child(target)
+            _take_from_child(target, copy_shared=True)
         # Rasters are stored by path rather than by payload, and load_from_duckdb
         # reopens that path with rasterio. Store it absolute: the in-process path
         # stores whatever the user opened (often relative to the launch dir),
