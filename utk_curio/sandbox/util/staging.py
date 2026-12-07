@@ -767,14 +767,20 @@ def _take_from_child(path):
     Staged for a later run, as a hardlink sharing its inode, it would let that
     run's node code change an output that other runs and readers take as it
     was made. Only the sandbox running as root can take it, and only then does
-    a child run as another account. A file that cannot be taken, or that is
-    not a regular file (``output_files.open_regular_file``), fails the
-    persist rather than stay writable, and is removed: no row names it yet.
+    a child run as another account. A file that cannot be taken, that is not
+    a regular file (``output_files.open_regular_file``), or that has another
+    name than *path*, as the descriptor opened reads it, fails the persist
+    rather than stay writable or change what its other name holds, and its
+    name *path* is removed: no row names it yet.
     """
+    import errno
+
     if os.geteuid() != 0:
         return
     try:
         with output_files.open_regular_file(path) as handle:
+            if os.fstat(handle.fileno()).st_nlink != 1:
+                raise OSError(errno.EPERM, "a file of several names")
             os.fchown(handle.fileno(), os.geteuid(), os.getegid())
             os.fchmod(handle.fileno(), STORED_FILE_MODE)
     except OSError as exc:
