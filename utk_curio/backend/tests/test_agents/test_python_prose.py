@@ -4,10 +4,12 @@ What a run is told of each tool, how it replies (the suggested prompts, the
 tool and delegate requests, the dataset candidates block), the lines that
 frame what it is given (the canvas context, a delegated task, the
 configuration, the worked examples, the template rosters), the reply contracts
-a delegated run receives, the title call's prompt and the keyword types Curio
-ships are pages of the base entry, ``agents/agent.curio.builtin@1/``, which
-the backend renders when it starts (``agent_text``). A fact the code owns is a
-marker in them, filled from the code that owns it.
+a delegated run receives, the title call's prompt, the keyword types Curio
+ships and the words of the short requests that check a model (the
+native-tools trial, /monitor's check) are pages of the base entry,
+``agents/agent.curio.builtin@1/``, which the backend renders when it starts
+(``agent_text``). A fact the code owns is a marker in them, filled from the
+code that owns it.
 
 New names are read inside each test, so this module imports on a checkout
 without them and each test fails on its own.
@@ -29,6 +31,7 @@ BASE = AGENTS / "agent.curio.builtin@1"
 PAGES = (
     "tools.md", "protocol.md", "frames.md", "delegate-contracts.md",
     "conversation-title.md", "keyword-types.md", "rules/plan-rules.md",
+    "model-checks.md",
 )
 
 
@@ -165,6 +168,7 @@ def test_the_names_the_prose_had_in_python_are_gone():
         "agents.application.turns.roster": ("_NO_NOTE_TEMPLATE_LINE",),
         "agents.application.turns.grounding": ("_DISCOVERY_RULE",),
         "agents.application.turns.delegates": ("_BUILD_REQUEST_CONTRACT", "_NOTES_REPLY_CONTRACT"),
+        "agents.infrastructure.providers": ("_TRIAL_TOOL", "_TRIAL_MESSAGES", "_REPLY_CHECK_MESSAGES"),
     }
     left = []
     for module, names in gone.items():
@@ -259,6 +263,61 @@ def test_the_title_call_sends_the_title_page(monkeypatch):
     ]
 
 
+def test_the_trial_and_the_monitors_check_send_the_model_checks_page(tmp_path, monkeypatch):
+    """What the native-tools trial asks, the description of the one tool it
+    offers, and what /monitor's check of a model asks are the sections of
+    ``model-checks.md``. With ``--dev`` an edit to the page reaches what the
+    trial and the check send, on an OpenAI-compatible endpoint and on
+    Gemini, and the tool keeps the name the code gives it."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+    from utk_curio.backend.app.common import service_checks
+    from utk_curio.backend.tests._support import gemini_transport as gemini
+
+    _fresh_loader(monkeypatch)
+    page = providers.CHECKS_PAGE
+    assert providers._trial_messages() == [{"role": "user", "content": _section(page, "native-tools-trial")}]
+    assert providers._trial_tool()["description"] == _section(page, "native-tools-trial-tool")
+    assert providers._reply_check_messages() == [{"role": "user", "content": _section(page, "reply-check")}]
+
+    base = _agents_copy(tmp_path, monkeypatch)
+    _dev(monkeypatch)
+    file = base / page
+    text = file.read_text(encoding="utf-8")
+    for old, new in (
+        ("Call the ping tool.", "Call the edited ping tool."),
+        ("Answer this check by calling ping.", "Answer this edited check by calling ping."),
+        ("Reply with OK.", "Reply with EDITED."),
+    ):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    file.write_text(text, encoding="utf-8")
+
+    sent = []
+
+    def whole_turn(config, messages, limit, sink, tools, *rest, **asked):
+        sent.append((messages, tools))
+        if tools:
+            return providers.ChatTurn(text="", tool_calls=(providers.ToolCall("call-1", "ping", {}),),
+                                      stop_reason="tool_calls")
+        return providers.ChatTurn(text="OK", stop_reason="stop")
+
+    monkeypatch.setattr(providers, "_openai_whole_turn", whole_turn)
+    config = providers.ProviderConfig(api_key="k", api_type="openai_compatible",
+                                      base_url="http://endpoint.invalid/v1", model="m")
+    assert providers.probe_native_tools(config)[2] == providers.TRIAL_CALLED
+    assert providers.model_reply_outcome(config, seconds=15) == service_checks.online()
+    (trial, (tool,)), (check, offered) = sent
+    assert trial == [{"role": "user", "content": "Call the edited ping tool."}]
+    assert (tool["name"], tool["description"]) == ("ping", "Answer this edited check by calling ping.")
+    assert check == [{"role": "user", "content": "Reply with EDITED."}] and not offered
+
+    requests = gemini.send_to(monkeypatch, lambda request: gemini.answered(gemini.reply({"text": "OK"})))
+    on_gemini = providers.ProviderConfig(api_key="k", api_type="gemini", base_url="", model="gemini-x")
+    assert providers.model_reply_outcome(on_gemini, seconds=15) == service_checks.online()
+    (request,) = requests
+    assert gemini.body(request)["contents"] == [{"role": "user", "parts": [{"text": "Reply with EDITED."}]}]
+
+
 def test_an_edit_to_a_page_reaches_the_runs(tmp_path, monkeypatch):
     """With ``--dev`` each page is rendered at each read, so an edit to the
     page reaches what a run is told: the text is the page's, not a copy."""
@@ -302,11 +361,15 @@ def test_a_composed_turn_reads_no_file_after_start(monkeypatch):
     from utk_curio.backend.app.agents.application import delegation, tools
     from utk_curio.backend.app.agents.application.turns import delegates, examples, policy, roster, titles
     from utk_curio.backend.app.agents.domain import content, contracts, document_validation
+    from utk_curio.backend.app.agents.infrastructure import providers
 
     agent_text = _fresh_loader(monkeypatch)
     agent_text.render_at_start()
     reads = []
     monkeypatch.setattr(agent_text, "_source", lambda file: reads.append(file) or "")
+    providers._trial_messages()
+    providers._trial_tool()
+    providers._reply_check_messages()
     content.tail_instruction(tools.grant_descriptions(list(tools.REGISTRY)))
     content.tail_instruction(tools.grant_descriptions(list(tools.REGISTRY)), native_tools=True)
     tools.native_tools(list(tools.REGISTRY), ["node.content.generate"])
@@ -463,10 +526,10 @@ def test_a_frame_that_loses_a_run_value_is_refused(tmp_path, monkeypatch):
 
 
 def _moved_texts() -> list[tuple[str, str]]:
-    """Every text of this prose a run gets, with where it is: each tool's
-    texts, each section of the protocol and the frames, every string of the
-    delegate contracts, the title prompt, the plan rules and each keyword
-    type's description."""
+    """Every text of this prose a model gets, with where it is: each tool's
+    texts, each section of the protocol, the frames and the model checks,
+    every string of the delegate contracts, the title prompt, the plan rules
+    and each keyword type's description."""
     from utk_curio.backend.app.agents.application import tools
     from utk_curio.backend.app.agents.domain import agent_text, contracts
 
@@ -474,7 +537,7 @@ def _moved_texts() -> list[tuple[str, str]]:
     for name, text in tools.tool_texts().items():
         texts += [(f"tools.md, {name}", text.description), (f"tools.md, {name}, native", text.native_description or "")]
         texts += [(f"tools.md, {name}, {path}", said) for path, said in text.parameters.items()]
-    for page in ("protocol.md", "frames.md"):
+    for page in ("protocol.md", "frames.md", "model-checks.md"):
         texts += [(f"{page}, {name}", text) for name, text in agent_text.sections(page).items()]
 
     def strings(value):

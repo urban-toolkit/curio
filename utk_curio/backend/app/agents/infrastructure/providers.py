@@ -160,6 +160,10 @@ reads that wait at most the check's limit, and no request sent again
 (:func:`_ask_for_stream`'s *resend* off). It never counts on the monitor, and
 what failed is read by its kind and status, never its text.
 
+The words the trial and the check send, the trial's tool's description among
+them, are sections of the base entry's :data:`CHECKS_PAGE`, read through
+``agent_text`` when they are sent, as every text a model reads is.
+
 The dispatch below was extracted verbatim from ``app/api/routes.py::_call_llm``
 (behavior-preserving) and is the seam a future LangChain adapter would sit behind.
 
@@ -1754,17 +1758,40 @@ def stream_chat_completion(
             yield event
 
 
-#: The one tool a native-tools trial offers, in the shape a run's tools are
-#: given. It does nothing: the trial only learns whether the model calls it.
-_TRIAL_TOOL = {
-    "name": "ping",
-    "description": "Answer this check by calling ping.",
-    "parameters": {"type": "object", "properties": {}},
-}
-_TRIAL_MESSAGES = ({"role": "user", "content": "Call the ping tool."},)
-#: What /monitor's check of each of this Curio's own models asks it
-#: (:func:`model_reply_outcome`): one short reply, capped as the trial is.
-_REPLY_CHECK_MESSAGES = ({"role": "user", "content": "Reply with OK."},)
+#: The base entry's page of the words the native-tools trial and /monitor's
+#: check of a model send, a section each, read when they are sent: the
+#: trial's message, the description of the tool it offers, and the check's
+#: message.
+CHECKS_PAGE = "model-checks.md"
+#: The name of the one tool a native-tools trial offers. The tool does
+#: nothing: the trial only learns whether the model calls it.
+_TRIAL_TOOL_NAME = "ping"
+
+
+def _trial_tool() -> dict:
+    """The one tool a native-tools trial offers, in the shape a run's tools
+    are given, its description the section ``native-tools-trial-tool`` of
+    :data:`CHECKS_PAGE`."""
+    return {
+        "name": _TRIAL_TOOL_NAME,
+        "description": agent_text.section(CHECKS_PAGE, "native-tools-trial-tool"),
+        "parameters": {"type": "object", "properties": {}},
+    }
+
+
+def _trial_messages() -> list:
+    """What a native-tools trial asks: the section ``native-tools-trial`` of
+    :data:`CHECKS_PAGE`."""
+    return [{"role": "user", "content": agent_text.section(CHECKS_PAGE, "native-tools-trial")}]
+
+
+def _reply_check_messages() -> list:
+    """What /monitor's check of each of this Curio's own models asks it
+    (:func:`model_reply_outcome`): the section ``reply-check`` of
+    :data:`CHECKS_PAGE`, one short reply, capped as the trial is."""
+    return [{"role": "user", "content": agent_text.section(CHECKS_PAGE, "reply-check")}]
+
+
 #: The trial's output cap, and the room a model that thinks gets on top of it
 #: (see the module docstring). On 11-03 gemma4 behind vLLM, which counts its
 #: thinking against the cap, spent the trial's 32 tokens thinking (finish
@@ -1812,13 +1839,15 @@ def probe_native_tools(config: ProviderConfig, usage_out: dict | None = None) ->
     calling it; ``None`` when the trial's limit still cut the reply before a
     call, which says nothing of the tools, or when the endpoint could not
     answer at all. The requests are charged; their usage, summed, lands in
-    *usage_out*.
+    *usage_out*. The trial's words are read before it is asked, so a page
+    that cannot be read raises rather than read as an answer.
     """
+    messages, tool = _trial_messages(), _trial_tool()
     try:
         turn = _asked_with_room(
             config, TRIAL_MAX_TOKENS, TRIAL_THINKING_TOKENS, usage_out,
             lambda limit, sink: _openai_whole_turn(
-                config, list(_TRIAL_MESSAGES), limit, sink, [_TRIAL_TOOL],
+                config, list(messages), limit, sink, [tool],
                 # As a run asks: some servers take tools but refuse a stated choice.
                 "auto", None, first_chunk_s=TRIAL_WAIT_S,
             ),
@@ -1944,7 +1973,7 @@ def model_reply_outcome(config: ProviderConfig, *, seconds: float) -> service_ch
     """Whether *config*'s model answers: /monitor's check of each of this
     Curio's own models, which a listing cannot tell, as a gateway lists the
     models its settings name whether or not their servers answer. One short
-    reply (:data:`_REPLY_CHECK_MESSAGES`, at most
+    reply (:func:`_reply_check_messages`, at most
     :data:`REPLY_CHECK_MAX_TOKENS` output tokens), asked as a turn asks it,
     once: no retry, nothing sent again, each wait at most *seconds*. An
     OpenAI-compatible model is asked through a turn's stream
@@ -1962,12 +1991,14 @@ def model_reply_outcome(config: ProviderConfig, *, seconds: float) -> service_ch
     gateway sends inside a stream it opened with a 2xx, as LiteLLM does when
     a model's server is down, reads Offline: with the HTTP status the error
     names, else no answer. A configuration with no key reads Offline, and
-    nothing is sent."""
+    nothing is sent. The check's words are read before it is asked, so a page
+    that cannot be read raises rather than read as the model's state."""
     if not (config.api_key or "").strip():
         # Refused before asking, as the listing refuses: nothing answers a request with no key.
         return service_checks.offline(service_checks.NO_ANSWER)
+    messages = _reply_check_messages()
     try:
-        _ask_for_a_reply(config, seconds)
+        _ask_for_a_reply(config, messages, seconds)
     except (ReplyCutShort, ReplyWithheld):
         return service_checks.query_issue(service_checks.UNREADABLE)
     except ServerStoppedSending:
@@ -1977,10 +2008,9 @@ def model_reply_outcome(config: ProviderConfig, *, seconds: float) -> service_ch
     return service_checks.online()
 
 
-def _ask_for_a_reply(config: ProviderConfig, seconds: float) -> None:
-    """The one request of :func:`model_reply_outcome`, each wait at most
-    *seconds*. Raises what it failed with."""
-    messages = list(_REPLY_CHECK_MESSAGES)
+def _ask_for_a_reply(config: ProviderConfig, messages: list, seconds: float) -> None:
+    """The one request of :func:`model_reply_outcome`, which asks *messages*,
+    each wait at most *seconds*. Raises what it failed with."""
     if config.api_type == "anthropic":
         import anthropic
 
