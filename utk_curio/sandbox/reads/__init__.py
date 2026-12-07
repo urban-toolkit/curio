@@ -174,26 +174,39 @@ class ReadResult:
 
     def stream(self, name):
         """The file *name* in chunks of :data:`CHUNK_BYTES`, for a response's
-        body, opened now. The folder goes when the response ends
-        (``call_on_close(result.close)``)."""
-        handle = self.open(name)
-        remaining = self._files[name]["size"]
-
-        def chunks():
-            nonlocal remaining
-            with handle:
-                while remaining > 0:
-                    chunk = handle.read(min(CHUNK_BYTES, remaining))
-                    if not chunk:
-                        return
-                    remaining -= len(chunk)
-                    yield chunk
-
-        return chunks()
+        body, opened now (:class:`_Chunks`). The folder goes when the
+        response ends (``call_on_close(result.close)``)."""
+        size = self._files.get(name, {}).get("size", 0)
+        return _Chunks(self.open(name), size)
 
     def close(self):
         """Remove the read's folder and what it holds."""
         shutil.rmtree(self.folder, ignore_errors=True)
+
+
+class _Chunks:
+    """The open file *handle*, read in chunks of :data:`CHUNK_BYTES` up to
+    *size* bytes. It is closed once read to its end, or by :meth:`close`,
+    which a response calls when it ends, whether or not it was read."""
+
+    def __init__(self, handle, size):
+        self._handle = handle
+        self._remaining = size
+
+    def __iter__(self):
+        return self
+
+    def __next__(self) -> bytes:
+        if self._remaining > 0 and not self._handle.closed:
+            chunk = self._handle.read(min(CHUNK_BYTES, self._remaining))
+            if chunk:
+                self._remaining -= len(chunk)
+                return chunk
+        self.close()
+        raise StopIteration
+
+    def close(self):
+        self._handle.close()
 
 
 def _open_result(folder, name, most):
