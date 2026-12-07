@@ -13,14 +13,15 @@ parts writes: a file per part named after its label, and ``bundle.json``.
 - A layer group: the dict of its layers by name that ``curio_load_data``
   gives for it (``layer_group.named_layers``), each read as its own id is.
 
-Each part is read only when the zip writes it. The zip is written to a folder
-of its own, which goes once the download is sent (``cleanup``); a part the
-zip cannot hold, or one that is gone, is refused and leaves nothing.
+The read ``bundle.zip`` writes the zip (``backend/app/reads.py``), in a
+process of the sandbox's own when isolation is on, each part read only when
+the zip writes it. The zip is kept in a folder of its own, which goes as soon
+as the download's response holds the zip open (``cleanup``); a part the zip
+cannot hold, or one that is gone, is refused and leaves nothing.
 """
 
 from __future__ import annotations
 
-import functools
 import json
 import shutil
 import tempfile
@@ -34,22 +35,27 @@ from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
 ZIP_MIMETYPE = "application/zip"
 
 
-def _zip_target(title: str, parts_of: Callable[[], tuple[str, list]]) -> dict[str, Any]:
-    """Write the zip of the parts *parts_of* gives, as ``download_target``
-    answers: the file, its name ``<title>.zip``, and the folder to remove
-    once it is sent."""
-    from utk_curio.sandbox.util.bundle_zip import write_zip
+def _zip_target(title: str, options: dict[str, Any], files: list[str]) -> dict[str, Any]:
+    """Write the zip the read ``bundle.zip`` makes of *files* with *options*,
+    as ``download_target`` answers: the file, its name ``<title>.zip``, and
+    the folder to remove as soon as the download's response holds it open."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
     folder = Path(tempfile.mkdtemp(prefix="curio-export-"))
     path = folder / "export.zip"
+    done = False
     try:
-        write_zip(str(path), *parts_of())
-    except ValueError as exc:
-        shutil.rmtree(folder, ignore_errors=True)
-        raise DatasetCatalogError(f"This dataset cannot be exported as a zip: {exc}", 400) from exc
-    except BaseException:
-        shutil.rmtree(folder, ignore_errors=True)
-        raise
+        reads.read("bundle.zip", files, options, into=path)
+        done = True
+    except ReadRefused as refused:
+        raise DatasetCatalogError(str(refused), refused.status) from None
+    except (ReadFailed, SandboxTransportError) as failed:
+        raise DatasetCatalogError(f"This dataset could not be exported: {failed}", 500) from None
+    finally:
+        if not done:
+            shutil.rmtree(folder, ignore_errors=True)
     return {
         "download_name": _download_name(title, ".zip"),
         "mimetype": ZIP_MIMETYPE,
@@ -60,18 +66,19 @@ def _zip_target(title: str, parts_of: Callable[[], tuple[str, list]]) -> dict[st
 
 def saved_bundle_zip(title: str, bundle_path: str) -> dict[str, Any]:
     """The zip of the bundle dataset whose ``bundle.json`` is *bundle_path*."""
-    from utk_curio.sandbox.util.bundle_zip import saved_bundle_parts
-
-    return _zip_target(title, lambda: saved_bundle_parts(bundle_path))
+    return _zip_target(title, {"of": "saved"}, [str(bundle_path)])
 
 
 def _gone() -> DatasetCatalogError:
     return DatasetCatalogError("A part of this output is gone: run its node again to export it.", 404)
 
 
-def _read_stored_part(part) -> Any:
-    """The value the store holds for *part* (``install.bundle.BundlePart``),
-    as a node after it reads it (``parsers.load_from_duckdb``)."""
+def _stored_part(part, container: str, files: list[str]) -> dict[str, Any]:
+    """How the zip reads *part* (``install.bundle.BundlePart``) as a node
+    reads it after the store (``parsers.load_from_duckdb``): a scalar by the
+    value its row holds, and any other part from its file, added to *files*
+    (``reads/kinds.py``'s ``_stored_part``). A part that is gone, or that a
+    zip cannot hold, is refused."""
     from utk_curio.backend.app.datasets.install.bundle import (
         FRAME_KINDS,
         ROW_ONLY_KINDS,
@@ -80,38 +87,26 @@ def _read_stored_part(part) -> Any:
         _row_value,
     )
 
+    entry = {"label": part.label, "key": part.key if container == "dict" else None}
     if part.kind in ROW_ONLY_KINDS:
         row = _artifact_value_row(part.artifact_id)
         if row is None:
             raise _gone()
-        return _row_value(part.kind, row)
+        return {**entry, "value_json": json.dumps(_row_value(part.kind, row))}
     source = part.source_path
     if source is None or not source.is_file():
         raise _gone()
     if part.kind in FRAME_KINDS:
-        from utk_curio.sandbox.util import codec
-
-        _metadata, encoded = _frame_meta(part.meta_json)
-        if part.kind == "geodataframe":
-            import geopandas as gpd
-
-            frame = gpd.read_parquet(source)
-            return codec._restore_frame_from_parquet(frame, encoded, geometry_col=codec.active_geometry_name(frame))
-        import pandas as pd
-
-        return codec._restore_frame_from_parquet(pd.read_parquet(source), encoded, source=source)
-    if part.kind == "raster":
-        import rasterio
-
-        return rasterio.open(source)
-    if part.kind in ("list", "dict"):
-        raw = source.read_bytes()
-        if source.name.endswith(".zlib"):
-            import zlib
-
-            raw = zlib.decompress(raw)
-        return json.loads(raw.decode("utf-8"))
-    raise DatasetCatalogError(f"A part of this output is a {part.kind}, which a zip cannot hold.", 400)
+        entry["encoded"] = _frame_meta(part.meta_json)[1]
+        read_as = part.kind
+    elif part.kind == "raster":
+        read_as = "raster"
+    elif part.kind in ("list", "dict"):
+        read_as = "json"
+    else:
+        raise DatasetCatalogError(f"A part of this output is a {part.kind}, which a zip cannot hold.", 400)
+    files.append(str(source))
+    return {**entry, "read_as": read_as, "input": len(files) - 1}
 
 
 def live_bundle_zip(title: str, art_id: str) -> dict[str, Any] | None:
@@ -122,7 +117,6 @@ def live_bundle_zip(title: str, art_id: str) -> dict[str, Any] | None:
         BUNDLE_CONTAINERS,
         resolve_output_bundle_parts,
     )
-    from utk_curio.sandbox.util.bundle_zip import Part
 
     row = sandbox_artifacts.artifact_row(art_id)
     container = BUNDLE_CONTAINERS.get(row[0]) if row else None
@@ -135,15 +129,9 @@ def live_bundle_zip(title: str, art_id: str) -> dict[str, Any] | None:
     parts = resolve_output_bundle_parts(art_id)
     if not isinstance(children, (list, dict)) or not parts or len(parts) != len(children):
         raise _gone()
-
-    def parts_of():
-        return container, [
-            Part(index=index, label=part.label, key=part.key if container == "dict" else None,
-                 read=functools.partial(_read_stored_part, part))
-            for index, part in enumerate(parts)
-        ]
-
-    return _zip_target(title, parts_of)
+    files: list[str] = []
+    described = [_stored_part(part, container, files) for part in parts]
+    return _zip_target(title, {"of": "live", "container": container, "parts": described}, files)
 
 
 def layer_group_zip(
@@ -154,19 +142,15 @@ def layer_group_zip(
     id, from the file *resolve* gives its item."""
     from utk_curio.backend.app.datasets.domain.catalog_item import execution_format
     from utk_curio.backend.app.datasets.domain.layer_group import named_layers
-    from utk_curio.sandbox.util.bundle_zip import Part
-    from utk_curio.sandbox.util.catalog_helpers import read_dataset
 
     by_id = {member.get("id"): member for member in members}
-    layers = []
-    for index, (name, member_id) in enumerate(named_layers(members)):
+    files, layers = [], []
+    for name, member_id in named_layers(members):
         member = by_id[member_id]
         path = resolve(member)
         if not path or not Path(path).is_file():
             raise DatasetCatalogError(f"The layer {name} of this group is not available for export.", 404)
         how = execution_format(member)
-        layers.append(Part(
-            index=index, label=name, key=name,
-            read=functools.partial(read_dataset, path, how.get("format"), layer_type=how.get("layerType")),
-        ))
-    return _zip_target(title, lambda: ("dict", layers))
+        files.append(str(path))
+        layers.append({"name": name, "format": how.get("format"), "layerType": how.get("layerType")})
+    return _zip_target(title, {"of": "layers", "layers": layers}, files)

@@ -13,19 +13,7 @@ from utk_curio.backend.app.datasets.domain.catalog_item import format_for_path, 
 from utk_curio.backend.app.datasets.domain.constants import SIDECAR_SUFFIXES, SUPPORTED_SUFFIXES
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
 from utk_curio.backend.app.datasets.infrastructure.file_meta import count_file, meta_path, write_file_meta
-
-
-def data_root_dirs() -> list[Path]:
-    """Browsable file-data roots: bundled sample data and workspace data.
-
-    Single source of truth shared by catalog listing (``LocalDatasetRepository``)
-    and the path-containment check in ``catalog_paths`` — both must agree on
-    exactly which directories hold legitimately readable data files.
-    """
-    launch_dir = Path(os.environ.get("CURIO_LAUNCH_CWD", os.getcwd()))
-    # local.py -> repositories/ -> datasets/ -> app/ -> backend/ -> utk_curio/data/
-    package_data = Path(__file__).resolve().parents[4] / "data"
-    return [package_data, launch_dir / "data"]
+from utk_curio.common.data_roots import data_root_dirs
 
 
 class LocalDatasetRepository:

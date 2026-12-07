@@ -112,7 +112,7 @@ def test_the_javascript_layer_chip_finds_a_table_by_its_key_or_its_one_name():
 def test_the_javascript_layer_chip_finds_a_handed_on_frame_by_its_key():
     """A layer an Autark node hands on in an envelope reaches a JavaScript node
     as a frame, a FeatureCollection that names its workspace and layer type
-    beside its name (``worker._to_js_value``), so a layer chip finds it by its
+    beside its name (``js_inputs.to_js_value``), so a layer chip finds it by its
     key, as Python's does (``input_layers.curio_layer``)."""
     from utk_curio.sandbox.util.stored_inputs import read_stored
 

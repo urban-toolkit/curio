@@ -504,17 +504,15 @@ def _tile_corner(x, y, zoom):
     return x / n * 360.0 - 180.0, lat
 
 
-def test_the_mosaic_is_a_raster_the_autark_node_loads(workspace):
+def test_the_mosaic_is_a_raster_the_autark_node_loads(workspace, raster_route):
     """What #718's raster route serves for the node's raster, and what the
     Autark node then requires of it: an EPSG CRS, a north-up grid, at most
     4096 by 4096 cells and 8192 on a side."""
     from rasterio.io import MemoryFile
 
-    from utk_curio.sandbox.util.rasters import serve_raster
-
     art_id, mosaic = run_node(_buildings(), workspace)
     try:
-        payload, meta = serve_raster(art_id, max_cells=AUTARK_MAX_CELLS, max_side=AUTARK_MAX_SIDE)
+        payload, meta = raster_route(art_id, max_cells=AUTARK_MAX_CELLS, max_side=AUTARK_MAX_SIDE)
         assert meta["crs"] == "EPSG:3395"
         a, b, c, d, e, f = meta["transform"]
         assert b == 0 and d == 0 and a > 0 and e < 0

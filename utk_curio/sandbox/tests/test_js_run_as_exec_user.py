@@ -254,19 +254,20 @@ def test_node_stays_the_sandboxs_account_where_an_isolated_child_would(isolation
 def test_the_shared_thread_budget_counts_the_node_slots(monkeypatch):
     """Each isolated child's ``RLIMIT_NPROC`` counts every thread of the
     execution account, and Node runs as that account, so Node's threads count
-    against it too. The budget the children share is 256 for each isolated
-    slot and for each Node slot: each child keeps its 256, and no thread count
-    changes."""
+    against it too, as do those of each read's child. The budget the children
+    share is 256 for each isolated slot, for each Node slot and for each read
+    slot: each child keeps its 256, and no thread count changes."""
     from utk_curio.sandbox.isolation import runner, supervisor
 
     monkeypatch.delenv("CURIO_EXEC_NPROC", raising=False)
     monkeypatch.setenv("CURIO_EXEC_PARALLELISM", "3")
     monkeypatch.setenv("CURIO_JS_PARALLELISM", "5")
+    monkeypatch.setenv("CURIO_READ_PARALLELISM", "4")
     config = runner.IsolationConfig.from_environment()
     assert config.parallelism == 3
-    assert config.limits["nproc"] == supervisor.DEFAULT_LIMITS["nproc"] * (3 + 5), (
+    assert config.limits["nproc"] == supervisor.DEFAULT_LIMITS["nproc"] * (3 + 5 + 4), (
         f"the shared thread budget is {config.limits['nproc']}: 256 for each of the 3 isolated slots, "
-        f"without the 5 Node slots whose threads count against it"
+        f"without the 5 Node slots or the 4 read slots whose threads count against it"
     )
 
 

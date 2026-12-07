@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import functools
 import json
+import shutil
 
 from flask import Blueprint, g, jsonify, request, send_file
+
+from utk_curio.common.sent_files import folder_removed_once_open
 
 from utk_curio.backend.app.datasets.schemas.requests import (
     normalize_live_outputs_list,
@@ -164,19 +167,26 @@ def download_dataset(dataset_id: str):
             download_name=target["download_name"],
             mimetype=target.get("mimetype") or "application/octet-stream",
         )
-    response = send_file(
-        target["path"],
-        as_attachment=True,
-        download_name=target["download_name"],
-        mimetype=target.get("mimetype"),
-    )
+    # A zip of a dataset's parts is written for this download alone, in a
+    # folder of its own (``cleanup``), which goes as soon as the response
+    # holds the zip open. A dataset's own file has no such folder.
     cleanup = target.get("cleanup")
-    if cleanup:
-        # A zip of a dataset's parts is written for this download alone.
-        import shutil
 
-        response.call_on_close(lambda: shutil.rmtree(cleanup, ignore_errors=True))
-    return response
+    def remove() -> None:
+        if cleanup:
+            shutil.rmtree(cleanup, ignore_errors=True)
+
+    try:
+        response = send_file(
+            target["path"],
+            as_attachment=True,
+            download_name=target["download_name"],
+            mimetype=target.get("mimetype"),
+        )
+    except Exception:
+        remove()
+        raise
+    return folder_removed_once_open(response, remove) if cleanup else response
 
 
 @datasets_bp.route("/datasets/import", methods=["POST"])

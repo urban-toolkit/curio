@@ -1,7 +1,6 @@
 from flask import request, abort, jsonify, Response
 from functools import wraps
 import json
-import math
 import sys
 from utk_curio.common import open_files
 from utk_curio.sandbox import metrics, run_place
@@ -45,7 +44,6 @@ def holds_duckdb(view):
     return wrapper
 from utk_curio.sandbox.util.codec import (
     PARQUET_ROW_GROUP_ROWS,
-    _json_safe_value,
     is_geospatial_frame,
     stored_index_levels,
 )
@@ -62,6 +60,9 @@ from utk_curio.sandbox.util.parsers import (
     shape_saved_paths,
     stored_table_levels,
 )
+from utk_curio.sandbox.reads import geo_open
+from utk_curio.sandbox.reads.geo_open import ReadInAChild
+from utk_curio.sandbox.util import envelopes
 
 
 def _saved_paths_of_read(art_id):
@@ -296,7 +297,12 @@ def monitor():
 @require_sandbox_token
 @holds_duckdb
 def get_artifact():
-    import pandas as _pd
+    """A stored value's envelope, as JSON, or its table as Arrow.
+
+    A value that holds a raster or a bundle is read in a process of its own
+    when this sandbox's isolation is on (``reads/geo_open.py``), and its
+    envelope is the one that read writes (:func:`_envelope_read_in_a_child`).
+    """
     import traceback as _tb
     art_id = request.args.get('fileName')
     if not art_id:
@@ -312,53 +318,17 @@ def get_artifact():
             ),
         )
 
-    # Raster artifacts re-open via rasterio.open(relative_path); match
-    # /exec's cwd handling so the path resolves against launch_dir.
-    # chdir_locked serializes against execute_code() so a concurrent /exec
-    # can't restore cwd out from under us (or vice versa).
-    launch_dir = os.environ.get('CURIO_LAUNCH_CWD')
     max_rows = int(max_rows_param) if max_rows_param is not None else None
     try:
-        with chdir_locked(launch_dir):
-            total_rows = None
-            raw = None
-            if max_rows is not None:
-                try:
-                    preview = load_tabular_preview_from_duckdb(
-                        art_id,
-                        max_rows,
-                        session_id=session_id,
-                    )
-                except Exception:
-                    # The full load below reports why, and knows where else
-                    # to look: a dataflow's saved output, in the file its
-                    # owner's store holds, which the store cannot see.
-                    preview = None
-                if preview is not None:
-                    raw, total_rows = preview
-            if raw is None:
-                # The store, or a project's saved output, read in place from
-                # the file its owner's store holds: for a row this session may
-                # not read (rows are session-tagged), no row at all, or no
-                # readable database - the file is created on first write and
-                # can be locked by a concurrent /exec. That file carries no
-                # session tag, which is what lets a dashboard - or any second
-                # viewer - read an output the producing session no longer owns.
-                raw = load_artifact(
-                    art_id, session_id=session_id, saved_paths=_saved_paths_of_read(art_id),
-                )
-                if max_rows is not None and isinstance(raw, _pd.DataFrame):
-                    total_rows = len(raw)
-                    raw = raw.head(max_rows)
-            stored_levels = None
-            if isinstance(raw, _pd.DataFrame) and not is_geospatial_frame(raw):
-                # Its index levels as its file stores them, as the Arrow
-                # route names them: its first rows cannot tell a level of
-                # [1, 2, 'a'] from row numbers.
-                stored_levels = stored_table_levels(
-                    art_id, session_id=session_id, saved_paths=_saved_paths_of_read(art_id),
-                )
-            data = parseOutput(raw, stored_levels)
+        try:
+            data, total_rows = _envelope_here(art_id, session_id, max_rows)
+        except ReadInAChild:
+            isolation = _read_isolation()
+            if isolation is not None:
+                return _envelope_read_in_a_child(art_id, session_id, isolation)
+            # The zygote could not be started after all, so this sandbox
+            # reads in its own process, as it runs nodes there.
+            data, total_rows = _envelope_here(art_id, session_id, max_rows)
     except Exception as e:
         # Surface the underlying exception in the response body so callers
         # see *why* the load failed instead of an empty 500 page.
@@ -381,52 +351,142 @@ def get_artifact():
         data['previewRows'] = min(max_rows, total_rows)
         data['totalRows'] = total_rows
     return app.response_class(
-        _envelope_json(data), status=200, mimetype=app.json.mimetype,
+        envelopes.envelope_json(data), status=200, mimetype=app.json.mimetype,
     )
 
 
-def _envelope_json(data):
-    """*data*, the envelope ``/get`` answers, as JSON text that the page's
-    ``JSON.parse`` reads.
+def _envelope_here(art_id, session_id, max_rows):
+    """``(data, total_rows)``: the envelope of the stored value *art_id*,
+    read in this process, its first *max_rows* rows for a table, and the
+    rows the table has, None when it was read whole. Raises
+    ``geo_open.ReadInAChild`` for a value this sandbox reads in a process of
+    its own.
 
-    Keys unsorted (jsonify sorts them): a table's columns, a feature's
-    properties and a dict's keys reach a page in the order the code wrote
-    them, which a table and a Data Pool show.
+    Read in the launch folder, as ``/exec`` runs: a raster's relative path
+    resolves there. ``chdir_locked`` keeps a concurrent ``/exec`` from
+    moving the folder under it, or the other way round."""
+    import pandas as _pd
 
-    ``parseOutput`` sends a table's NaN and infinities as ``None``, but a dict
-    or a list it sends as it reads it, and one kept before its writer scrubbed
-    it (``_write_json_artifact``) holds a bare ``Infinity``. One such number
-    makes the page refuse the whole body, so the dump refuses it, and the
-    envelope goes again through :func:`_finite_envelope`. That second pass
-    walks the whole envelope, so it runs only when the first dump fails.
-    """
-    def dumps(value):
-        return app.json.dumps(value, sort_keys=False, separators=(",", ":"), allow_nan=False)
+    with chdir_locked(os.environ.get('CURIO_LAUNCH_CWD')):
+        total_rows = None
+        raw = None
+        if max_rows is not None:
+            try:
+                preview = load_tabular_preview_from_duckdb(
+                    art_id,
+                    max_rows,
+                    session_id=session_id,
+                )
+            except Exception:
+                # The full load below reports why, and knows where else
+                # to look: a dataflow's saved output, in the file its
+                # owner's store holds, which the store cannot see.
+                preview = None
+            if preview is not None:
+                raw, total_rows = preview
+        if raw is None:
+            # The store, or a project's saved output, read in place from
+            # the file its owner's store holds: for a row this session may
+            # not read (rows are session-tagged), no row at all, or no
+            # readable database - the file is created on first write and
+            # can be locked by a concurrent /exec. That file carries no
+            # session tag, which is what lets a dashboard - or any second
+            # viewer - read an output the producing session no longer owns.
+            raw = load_artifact(
+                art_id, session_id=session_id, saved_paths=_saved_paths_of_read(art_id),
+            )
+            if max_rows is not None and isinstance(raw, _pd.DataFrame):
+                total_rows = len(raw)
+                raw = raw.head(max_rows)
+        stored_levels = None
+        if isinstance(raw, _pd.DataFrame) and not is_geospatial_frame(raw):
+            # Its index levels as its file stores them, as the Arrow
+            # route names them: its first rows cannot tell a level of
+            # [1, 2, 'a'] from row numbers.
+            stored_levels = stored_table_levels(
+                art_id, session_id=session_id, saved_paths=_saved_paths_of_read(art_id),
+            )
+        return parseOutput(raw, stored_levels), total_rows
+
+
+def _envelope_read_in_a_child(art_id, session_id, isolation):
+    """``/get``'s answer for a stored value that holds a raster or a bundle,
+    read in a process of its own (``reads.read``, ``artifact.envelope``):
+    the envelope that read wrote, streamed from its folder. A read that
+    answered with a refusal is answered with it."""
+    from utk_curio.sandbox import reads
 
     try:
-        return dumps(data)
-    except ValueError:
-        return dumps(_finite_envelope(data))
+        result = reads.read(
+            "artifact.envelope",
+            [reads.artifact(art_id, session_id=session_id, saved_path=request.args.get('savedPath') or None)],
+            {"filename": art_id}, isolation=isolation,
+        )
+    except reads.ReadRefused as refused:
+        return jsonify({
+            'error': refused.code,
+            'message': str(refused),
+            'fileName': art_id,
+        }), refused.status
+    return _streamed(result, reads.ENVELOPE_FILE, mimetype=app.json.mimetype)
 
 
-def _finite_envelope(value):
-    """*value* with each NaN and infinity as ``None``
-    (``codec._json_safe_value``), and with each key that is a NaN or an
-    infinity as the text ``json.dumps`` gives it.
+def _streamed(result, name, *, mimetype, headers=None):
+    """A response of the file *name* the read *result* made
+    (``reads.ReadResult``), streamed from the read's folder. A streamed
+    read's folder goes as soon as its file is open, and the file is closed
+    when its response ends, read to its end or not
+    (``sent_files.folder_removed_once_open``). A file the read did not make,
+    or that cannot be opened, is answered 500 ``read-failed``, and the folder
+    goes at once."""
+    from utk_curio.common.sent_files import folder_removed_once_open
+    from utk_curio.sandbox import reads
 
-    A table that pandas wrote to Parquet keeps a column label of ``NaN`` as
-    a float, and ``json.dumps`` writes it as the key ``"NaN"``, which is
-    valid JSON. ``allow_nan=False`` refuses that key too, so this pass keeps
-    the key that the route sent before."""
-    if isinstance(value, dict):
-        return {
-            (json.dumps(key) if isinstance(key, float) and not math.isfinite(key) else key):
-            _finite_envelope(sub)
-            for key, sub in value.items()
-        }
-    if isinstance(value, (list, tuple)):
-        return [_finite_envelope(sub) for sub in value]
-    return _json_safe_value(value)
+    body = None
+    done = False
+    try:
+        try:
+            body = result.stream(name)
+        except reads.ReadFailed as failed:
+            return jsonify({'error': 'read-failed', 'message': str(failed), 'meta': None}), 500
+        except OSError as unopened:
+            return jsonify({
+                'error': 'read-failed',
+                'message': f"Could not open what this read made: {unopened.strerror or unopened}",
+                'meta': None,
+            }), 500
+        response = folder_removed_once_open(Response(body, mimetype=mimetype, headers=headers), result.close)
+        done = True
+        return response
+    finally:
+        if not done:
+            if body is not None:
+                body.close()
+            result.close()
+
+
+def _read_isolation():
+    """The ``runner.IsolationConfig`` this sandbox makes its reads of rasters
+    with, in processes of their own, when its isolation is on, the zygote
+    started again if it has died since (:func:`_restart_the_zygote_if_it_died`);
+    None when it reads in its own process."""
+    isolated = _isolated_runner()
+    if isolated is None:
+        return None
+    _restart_the_zygote_if_it_died()
+    return isolated[1]
+
+
+def _read(kind, inputs, options, isolation):
+    """The read *kind* of *inputs* (``reads.read``): in a process of its own
+    under *isolation*, else in this one, in the launch folder, as
+    :func:`_envelope_here` reads."""
+    from utk_curio.sandbox import reads
+
+    if isolation is not None:
+        return reads.read(kind, inputs, options, isolation=isolation)
+    with chdir_locked(os.environ.get('CURIO_LAUNCH_CWD')):
+        return reads.read(kind, inputs, options)
 
 
 #: Rows per record batch on the Arrow route: what one fetch holds at a time.
@@ -554,11 +614,36 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
         mimetype=ARROW_IPC_MIME, headers=headers,
     )
 
-# Isolation is resolved once, on the first /exec, and cached. Resolving per
-# request would repeat the capability probe and the warning on every node.
+# Isolation is resolved once, on the first /exec or read of a raster, and
+# cached. Resolving per request would repeat the capability probe and the
+# warning on every node.
 # None means "not resolved yet"; False means "resolved to the in-process path".
 _isolation_state = None
 _isolation_lock = __import__('threading').Lock()
+
+
+def _reads_go_to_children():
+    """Whether this sandbox reads rasters and bundles only in processes of
+    their own (``reads/geo_open.py``): while its isolation is on, as
+    resolved, else as its environment asks for it, without starting the
+    zygote for it. A start whose isolation the platform cannot give counts
+    as on, so such a read fails rather than being made here."""
+    state = _isolation_state
+    if state is not None:
+        return bool(state)
+    from utk_curio.sandbox.isolation import mode as isolation_mode
+
+    requested, _hosted = isolation_mode.mode_from_environment()
+    if str(requested or "").strip().lower() != isolation_mode.FORK:
+        return False
+    try:
+        resolved, _reason = isolation_mode.resolve_from_environment()
+    except isolation_mode.IsolationUnavailable:
+        return True
+    return resolved == isolation_mode.FORK
+
+
+geo_open.mark_server("sandbox", _reads_go_to_children)
 
 
 def _isolated_runner():
@@ -937,16 +1022,21 @@ def get_raster():
     """A raster artifact as GeoTIFF bytes, for an Autark node to load.
 
     ``part`` picks one raster out of a Python tuple, or a dict counted as the
-    canvas counts it (``rasters.raster_artifact``). ``maxCells`` and
+    canvas counts it (``rasters.raster_part``). ``maxCells`` and
     ``maxSide`` are what the caller can load: a larger raster is answered 413
     with its description, and nothing is written. The description of a served
     raster rides in the ``X-Curio-Raster`` header (see util/rasters.py).
+
+    The read ``artifact.raster`` writes it (``sandbox/reads``): in a process
+    of its own when this sandbox's isolation is on, several at once, else in
+    this process. A raster that cannot be read is answered 422,
+    ``unreadable``, with GDAL's words. The GeoTIFF is streamed from the
+    read's folder, which goes as soon as the GeoTIFF is open (``_streamed``).
     """
     import traceback as _tb
 
-    from utk_curio.sandbox.util.rasters import (
-        RASTER_META_HEADER, RasterRefused, meta_header, serve_raster,
-    )
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.util.rasters import RASTER_META_HEADER, RasterRefused, meta_header
 
     art_id = request.args.get('fileName')
     if not art_id:
@@ -960,15 +1050,19 @@ def get_raster():
     except ValueError:
         abort(400, "part, maxCells and maxSide are whole numbers")
 
-    launch_dir = os.environ.get('CURIO_LAUNCH_CWD')
     try:
-        with chdir_locked(launch_dir):
-            payload, meta = serve_raster(
-                art_id, session_id=session_id, part=part,
-                max_cells=max_cells, max_side=max_side,
-                saved_paths=_saved_paths_of_read(art_id),
-            )
-    except RasterRefused as refused:
+        result = _read(
+            "artifact.raster",
+            [reads.artifact(art_id, session_id=session_id, saved_path=request.args.get('savedPath') or None)],
+            {"part": part, "maxCells": max_cells, "maxSide": max_side, "name": art_id},
+            _read_isolation(),
+        )
+        try:
+            headers = {RASTER_META_HEADER: meta_header(result.json if isinstance(result.json, dict) else {})}
+        except ValueError:
+            result.close()
+            raise
+    except (RasterRefused, reads.ReadRefused) as refused:
         return jsonify({
             'error': refused.code,
             'message': str(refused),
@@ -989,11 +1083,7 @@ def get_raster():
             'message': str(e),
             'fileName': art_id,
         }), 500
-    return Response(
-        payload,
-        mimetype='image/tiff',
-        headers={RASTER_META_HEADER: meta_header(meta)},
-    )
+    return _streamed(result, reads.RASTER_FILE, mimetype='image/tiff', headers=headers)
 
 
 @app.route('/output-file', methods=['GET'])
@@ -1213,11 +1303,92 @@ def exec_js():
     metrics.record_dispatch(False)
 
     def run():
+        # An input that holds a raster or a bundle is prepared whole in a
+        # process of its own when this sandbox's isolation is on
+        # (worker._js_inputs_hold_a_raster); any other is read here.
         return execute_js_code(
             code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,
             session_id=session_id, save_dataset=bool(save_dataset), input_slots=input_slots,
-            saved_paths=saved_paths,
+            saved_paths=saved_paths, read_isolation=_read_isolation,
         )
 
     return _reply_when_run('/execJs', node_type, run)
+
+
+#: The reads the backend asks this sandbox for (``backend/app/reads.py``).
+BACKEND_READS = frozenset({"dataset.extent", "bundle.zip"})
+#: The header ``/read`` sends a read's answer in, as JSON, when it answers
+#: with the file the read wrote.
+READ_ANSWER_HEADER = "X-Curio-Read"
+
+
+@app.route('/read', methods=['POST'])
+@require_sandbox_token
+def read_for_the_backend():
+    """A read the backend asks for (``backend/app/reads.py``): ``{kind,
+    files: [{path}], options}``, a kind of :data:`BACKEND_READS` of the
+    files at those paths, made in a process of its own when this sandbox's
+    isolation is on, else in this one (``reads.read``).
+
+    Answers ``{json}``, the read's answer, or the file the read wrote,
+    streamed, with its answer in the ``X-Curio-Read`` header. A read that
+    answered with a refusal is answered with its status and ``{error,
+    message, meta}``; one that ended without a result, 500. A file outside
+    the folders a read is made from, or named by a link, is refused, 403,
+    and nothing is read; a file that passes is read at the path its check
+    found, its folder's links followed (``reads.file_the_backend_names``).
+    """
+    from utk_curio.sandbox import reads
+
+    body = request.get_json(silent=True)
+    kind = body.get('kind') if isinstance(body, dict) else None
+    if kind not in BACKEND_READS:
+        return jsonify({'error': 'unknown-read', 'message': f'there is no read of the kind {kind!r}', 'meta': None}), 400
+    files, options = body.get('files'), body.get('options') or {}
+    if (not isinstance(files, list) or not isinstance(options, dict) or not all(
+            isinstance(entry, dict) and isinstance(entry.get('path'), str) and entry['path'] for entry in files)):
+        return jsonify({
+            'error': 'bad-read', 'message': 'a read names its files by their paths, and its options as an object',
+            'meta': None,
+        }), 400
+    try:
+        named = [reads.file_the_backend_names(entry['path']) for entry in files]
+        result = _read(kind, named, options, _read_isolation())
+    except reads.ReadRefused as refused:
+        return jsonify({'error': refused.code, 'message': str(refused), 'meta': refused.meta}), refused.status
+    except reads.ReadFailed as failed:
+        return jsonify({'error': 'read-failed', 'message': str(failed), 'meta': None}), 500
+    except Exception as e:  # noqa: BLE001 - the backend is told what failed
+        import traceback as _tb
+
+        print(f"[sandbox /read] failed  kind={kind}\n{_tb.format_exc()}", file=sys.__stderr__, flush=True)
+        return jsonify({'error': type(e).__name__, 'message': str(e), 'meta': None}), 500
+    if not result.files:
+        result.close()
+        return jsonify({'json': result.json})
+    name = result.files[0]
+    return _streamed(
+        result, name, mimetype=result.media_type(name), headers={READ_ANSWER_HEADER: json.dumps(result.json)},
+    )
+
+
+def _no_read_made_here(view):
+    """*view*, answering 500 when it reaches a read that this sandbox makes
+    only in a process of its own (``geo_open.ReadInAChild``) rather than
+    through one: the read is not made, and the log names the route."""
+    @wraps(view)
+    def answered(*args, **kwargs):
+        try:
+            return view(*args, **kwargs)
+        except ReadInAChild as missed:
+            print(f"[sandbox {request.path}] not read here: {missed}", file=sys.__stderr__, flush=True)
+            return jsonify({'error': 'read-in-a-child', 'message': str(missed)}), 500
+
+    return answered
+
+
+# Every route above: a read one of them makes in this process, where this
+# sandbox reads only in processes of their own, fails instead.
+for _endpoint, _view in list(app.view_functions.items()):
+    app.view_functions[_endpoint] = _no_read_made_here(_view)
 

@@ -93,6 +93,13 @@ def create_app(config_class=config_class, *, startup_work=None):
     app = Flask(__name__)
     app.config.from_object(config_class)
 
+    # With isolation on, this process reads no raster or bundle itself: the
+    # sandbox reads each in a process of its own (reads.py), and a read
+    # made here fails instead (sandbox/reads/geo_open.py).
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.reads import geo_open
+    geo_open.mark_server("backend", media_dirs.isolation_on)
+
     # Behind the site's proxies (--proxy-hops), each of which adds the address
     # it was reached from to X-Forwarded-For, every limit per address (sign-in
     # attempts, the monitor's error reports, a dashboard's runs) reads the

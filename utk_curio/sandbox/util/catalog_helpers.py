@@ -338,17 +338,17 @@ def read_dataset(path: str, fmt: str | None, *, layer_type: str | None = None):
     if fmt == "json":
         return _read_json(path)
     if fmt == "geotiff":
-        import rasterio
+        from utk_curio.sandbox.reads import geo_open
 
-        return rasterio.open(path)
+        return geo_open.raster(path)
     if fmt == "onnx":
         return _read_onnx(path)
     if fmt == "netcdf":
-        import xarray as xr
+        from utk_curio.sandbox.reads import geo_open
 
         # netCDF4 reads every NetCDF format: classic, 64-bit offset, 64-bit
         # data and NetCDF-4.
-        return xr.open_dataset(path, engine="netcdf4")
+        return geo_open.netcdf(path, engine="netcdf4")
     if fmt == "bundle":
         return _read_bundle(path)
     raise RuntimeError(
@@ -561,11 +561,10 @@ def install_catalog_helpers(
                 f"bounds read a window of a raster, and {dataset_id} is {fmt or 'not a raster'}: "
                 f'load it without bounds, curio_load_data("{dataset_id}").'
             )
-        import rasterio
-
+        from utk_curio.sandbox.reads import geo_open
         from utk_curio.sandbox.util.rasters import read_window
 
-        with rasterio.open(path) as whole:
+        with geo_open.raster(path) as whole:
             return read_window(whole, bounds, raster_output_file, name=dataset_id)
 
     def curio_load_data(dataset_id, bounds=None, part=None):
