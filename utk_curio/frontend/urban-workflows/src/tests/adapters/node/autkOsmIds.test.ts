@@ -37,7 +37,7 @@ const feature = (id: number | undefined, geometry: any, properties: any) => ({
 });
 const collection = (features: any[]) => ({ type: "FeatureCollection", features });
 
-/** What autk-db 5.0.0-rc.2's getLayer gives for each table: an OpenStreetMap
+/** What autk-db 5.0.0's getLayer gives for each table: an OpenStreetMap
  * element's id as the feature's `id`, its tags as its properties. */
 const GIVEN: Record<string, () => any> = {
   // The area's land, no OpenStreetMap element: autk-db gives it no id.

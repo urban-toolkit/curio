@@ -294,7 +294,7 @@ from .node_drawings import (  # noqa: F401
     MINUS_SIGN,
     _assert_legend_reads,
     assert_map_scale,
-    assert_map_menu_without_legend,
+    assert_map_legend,
 )
 from .webgpu import (  # noqa: F401
     PROBE_JS,

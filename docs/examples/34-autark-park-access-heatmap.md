@@ -64,8 +64,8 @@ rows and 30 columns over the area the document loads:
 ## Step 2: The heatmap on a map (`park-access-map`)
 
 The map draws the layers the data node hands on, by their table names, with the heatmap last. Its
-`getFnv`, `count.tip_parks`, names the band by its aggregate and table, and `opacity` lets the streets
-show through the cells.
+`getFnv`, `count.tip_parks`, names the band by its aggregate and table, `opacity` lets the streets
+show through the cells, and `legend` shows the band's range in the map's bottom right corner.
 
 ```json
 "map": { "layerRefs": [
@@ -73,7 +73,7 @@ show through the cells.
   { "dataRef": "tip_parks" },
   { "dataRef": "tip_water" },
   { "dataRef": "tip_roads" },
-  { "dataRef": "park_access", "getFnv": "count.tip_parks", "title": "Parks within about 150 m", "opacity": 0.6 }
+  { "dataRef": "park_access", "getFnv": "count.tip_parks", "title": "Parks within about 150 m", "opacity": 0.6, "legend": true }
 ] }
 ```
 

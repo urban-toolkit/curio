@@ -102,7 +102,7 @@ REFUSED = [
 ]
 
 #: Maps whose legend the grammar's run takes: one layer of a map that sets it, on a map that shows its legend,
-#: and a map that hides its legend with no layer that sets it, as every shipped map does.
+#: a map that hides its legend with no layer that sets it, and a map that sets neither, as every shipped map does.
 LEGENDS_TAKEN = {
     "one of a map's two layers sets legend, and the other sets it false": {
         "map": {"layerRefs": [
@@ -116,8 +116,11 @@ LEGENDS_TAKEN = {
     "a map whose showUi is false and whose layer sets legend false": {
         "map": {"showUi": False, "layerRefs": [{"dataRef": "input_0", "getFnv": "depth", "legend": False}]},
     },
-    "a map that hides its legend alone and whose layer sets no legend, as the shipped maps do": {
+    "a map that hides its legend alone and whose layer sets no legend": {
         "map": {"showUi": {"legend": False}, "layerRefs": [{"dataRef": "input_0", "getFnv": "depth"}]},
+    },
+    "a map that sets no showUi and whose layer sets no legend, as the shipped maps do": {
+        "map": {"layerRefs": [{"dataRef": "input_0", "getFnv": "depth"}]},
     },
 }
 
