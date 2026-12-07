@@ -180,8 +180,11 @@ def _open_homes(media):
 
 def _shared_data() -> str:
     """The sandbox's shared data folder, beside which the accounts' work
-    folders are (``supervisor.user_work_dir``)."""
-    return os.environ.get("CURIO_SHARED_DATA") or str(users_base().parent / "data")
+    folders are (``supervisor.user_work_dir``), read as the rest of the
+    backend reads it (``backend_runtime.shared_data_dir``)."""
+    from utk_curio.backend.app.packages.infrastructure import backend_runtime
+
+    return str(backend_runtime.shared_data_dir())
 
 
 def media_work_root(user_key: str) -> Path:

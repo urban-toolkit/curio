@@ -21,7 +21,6 @@ browsers are open.
 
 from __future__ import annotations
 
-import os
 import shutil
 import stat
 import threading
@@ -79,20 +78,23 @@ def _with_age(value: dict, age: float) -> dict:
 def _roots() -> dict:
     """Where each area lives, resolved the way the rest of the tree resolves it.
 
-    Never hardcodes ``.curio``: ``CURIO_STATE_DIR`` relocates the whole tree and
-    ``CURIO_SHARED_DATA`` relocates the data root independently of it, so
-    ``curio_root() / "data"`` would measure the wrong directory on any instance
-    that moved one and not the other.
+    Never hardcodes ``.curio``: the state folder (``CURIO_STATE_DIR``) holds
+    the stores, and the shared data folder, which the launch can move apart
+    from it, is read as the rest of the backend reads it
+    (``backend_runtime.shared_data_dir``, from the launch folder), with
+    ``exec-scratch`` and the accounts' node libraries beside it
+    (``backend_runtime.node_overlays_dir``).
     """
     from utk_curio.backend.app.common import user_storage
+    from utk_curio.backend.app.packages.infrastructure import backend_runtime
     from utk_curio.sandbox.isolation import exec_folders
 
     root = user_storage.curio_root()
-    shared_data = os.environ.get("CURIO_SHARED_DATA") or str(root / "data")
+    shared_data = backend_runtime.shared_data_dir()
     return {
         "users": root / "users",
-        "data": Path(shared_data),
-        "exec-overlays": root / "exec-overlays",
+        "data": shared_data,
+        "exec-overlays": backend_runtime.node_overlays_dir(),
         "exec-scratch": Path(exec_folders.scratch_base(shared_data)),
     }
 
