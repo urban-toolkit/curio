@@ -11,7 +11,10 @@ through this module:
   one before it (:class:`Folder`), never through a link, on the base's
   filesystem, at most :data:`DEPTH` folders deep;
 - a file there is opened only when it is a regular file of the account the
-  folder is handed to, or a file with one name (:meth:`Folder.open_fd`);
+  folder is handed to, a file with one name, or a fixed copy, this process's
+  own that every account may read and only it may write
+  (:meth:`Folder.open_fd`, :func:`fixed_copy`), which the module only reads
+  or takes a name of away;
 - what the module makes there is made by descriptor, and handed to the
   folder's account before a byte is written in it.
 
@@ -19,7 +22,9 @@ Where node code runs confined as an execution account (:func:`confined_uid`),
 each folder on the way to a base, and the base, must be closed to that
 account: neither its own, nor writable by a group it is in, nor by every
 account unless it is a sticky folder whose entry on the way is not that
-account's. Anywhere else the same functions run with no check of owners.
+account's; and the system must give a file a second name only for an account
+that owns it, or may read and write it (:func:`protected_hardlinks`).
+Anywhere else the same functions run with no check of owners.
 Windows has no descriptor-relative calls and never confines node code: there
 the same functions work by path.
 
@@ -180,6 +185,43 @@ def why_open_to(status, account, groups, *, next_owner=None) -> str | None:
         if next_owner == account:
             return "can be written by every account, and the folder in it on the way is the execution account's"
     return None
+
+
+#: The mode of a fixed copy (:func:`fixed_copy`), as publishing makes one
+#: (``datasets/install/carry.py``).
+FIXED_MODE = 0o644
+
+
+def fixed_copy(status) -> bool:
+    """Whether the file whose status is *status* is a fixed copy: a regular
+    file of this process's own that every account may read and that neither
+    its group nor any other account may write, as :data:`FIXED_MODE` is.
+    :meth:`Folder.open_fd` opens one whatever its names, and no call of the
+    module writes, truncates, chmods or chowns one of several names: a take
+    removes such a name, and a move refuses one."""
+    owner = os.geteuid() if hasattr(os, "geteuid") else None
+    return (
+        stat.S_ISREG(status.st_mode)
+        and status.st_uid == owner
+        and bool(status.st_mode & stat.S_IROTH)
+        and not status.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+    )
+
+
+#: Where Linux keeps ``fs.protected_hardlinks`` (:func:`protected_hardlinks`).
+PROTECTED_HARDLINKS = "/proc/sys/fs/protected_hardlinks"
+
+
+def protected_hardlinks() -> int | None:
+    """The value of ``fs.protected_hardlinks``: 1 where an account may give a
+    second name only to a file it owns, or may read and write, so node code
+    never gives one to a fixed copy (:func:`fixed_copy`); None where it
+    cannot be read, as on a system that has no such setting."""
+    try:
+        with open_regular_file(PROTECTED_HARDLINKS, "r", encoding="ascii") as handle:
+            return int(handle.read(16).strip())
+    except (OSError, ValueError):
+        return None
 
 
 def plain_name(name) -> str:
@@ -346,8 +388,9 @@ class Folder:
         """A descriptor of the file *name* in this folder, to read: only a
         regular file, opened without following a link and without waiting on
         a named pipe, of the account the folder is checked against
-        (:attr:`account`, this process where there is none) or with one name.
-        Anything else raises :class:`NotARegularFile`."""
+        (:attr:`account`, this process where there is none), with one name,
+        or a fixed copy (:func:`fixed_copy`). Anything else raises
+        :class:`NotARegularFile`."""
         name = plain_name(name)
         if self.fd is None:
             try:
@@ -369,7 +412,7 @@ class Folder:
             account = self.account if self.account is not None else os.geteuid()
             if not stat.S_ISREG(status.st_mode):
                 raise NotARegularFile(errno.EINVAL, f"not a regular file: {self.at(name)}")
-            if status.st_uid != account and status.st_nlink != 1:
+            if status.st_uid != account and status.st_nlink != 1 and not fixed_copy(status):
                 raise NotARegularFile(errno.EPERM, f"a file of several names that is not the account's: {self.at(name)}")
             kept = True
             return fd
@@ -381,15 +424,23 @@ class Folder:
         """:meth:`open_fd`, as a binary file object to read."""
         return os.fdopen(self.open_fd(name), "rb")
 
-    def create(self, name, mode=0o644) -> int:
+    def create(self, name, mode=0o644, *, exact=False) -> int:
         """A descriptor of a new file *name* in this folder, to write: made
         here, never one that is there already, nor through a link, and handed
-        to this folder's owner before a byte is written."""
+        to this folder's owner before a byte is written. It is made at *mode*
+        less the creation mask, or with *exact* given *mode* itself before it
+        is handed over."""
         name = plain_name(name)
         if self.fd is None:
             return os.open(self.at(name), os.O_WRONLY | os.O_CREAT | os.O_EXCL | _BINARY, mode)
         fd = os.open(name, _CREATE, mode, dir_fd=self.fd)
-        self._hand_over(fd, self.owner, self.group)
+        try:
+            if exact:
+                os.fchmod(fd, mode)
+            self._hand_over(fd, self.owner, self.group)
+        except OSError:
+            os.close(fd)
+            raise
         return fd
 
     def stat_entry(self, name) -> os.stat_result | None:
@@ -441,11 +492,17 @@ class Folder:
         """The file *path*, in a folder only this process writes, moved into
         this folder as *new_name*: handed to this folder's owner first, then
         renamed in with no descriptor of it open; copied in where the two
-        folders are on different filesystems."""
+        folders are on different filesystems. A fixed copy of several names
+        (:func:`fixed_copy`) raises :class:`NotARegularFile`, so none of its
+        names changes owner."""
         folder, name = os.path.split(os.fspath(path))
         with open_base(folder) as source:
             fd = source.open_fd(name)
             try:
+                if source.fd is not None:
+                    status = os.fstat(fd)
+                    if status.st_nlink != 1 and fixed_copy(status):
+                        raise NotARegularFile(errno.EPERM, f"a fixed copy of several names: {source.at(name)}")
                 self._hand_over(fd, self.owner, self.group)
             finally:
                 os.close(fd)
@@ -493,15 +550,16 @@ class Folder:
         finally:
             os.close(fd)
 
-    def copy_in(self, handle, new_name) -> None:
+    def copy_in(self, handle, new_name, *, mode=None) -> None:
         """What *handle* reads, from where it stands, written into this
-        folder as *new_name*: first as ``<new_name>.part``, made anew, then
-        renamed into place."""
+        folder as *new_name*: first as ``<new_name>.part``, made anew
+        (:meth:`create`), at *mode* itself when one is given, then renamed
+        into place."""
         new_name = plain_name(new_name)
         part = plain_name(new_name + ".part")
         with contextlib.suppress(FileNotFoundError):
             self._unlink(part)
-        fd = self.create(part)
+        fd = self.create(part) if mode is None else self.create(part, mode, exact=True)
         done = False
         try:
             with os.fdopen(fd, "wb") as target:
@@ -566,6 +624,21 @@ class Folder:
         left out. Built under a temporary name and then renamed, so a copy
         stopped partway leaves none. Whether it put one: not when *new_name*
         is there already."""
+        return self._tree_in(source, new_name, _link_entries)
+
+    def copy_tree_in(self, source: "Folder", new_name, *, mode=None) -> bool:
+        """The folder *source*'s regular files copied into a new folder
+        *new_name* of this one, each a file of its own (:meth:`copy_in`),
+        handed to this folder's owner, at *mode* itself when one is given;
+        its folders, and what it leaves out, as :meth:`link_tree_in` makes
+        and leaves them. Whether it put one: not when *new_name* is there
+        already."""
+        return self._tree_in(source, new_name, lambda read, built: _copy_entries(read, built, mode))
+
+    def _tree_in(self, source: "Folder", new_name, fill) -> bool:
+        """A new folder *new_name* of this one, filled from *source* by
+        *fill* under a temporary name and then renamed, as
+        :meth:`link_tree_in` says."""
         new_name = plain_name(new_name)
         if self.stat_entry(new_name) is not None:
             return False
@@ -573,7 +646,7 @@ class Folder:
         done = False
         try:
             with self.child(staging, create=True) as built:
-                _link_entries(source, built)
+                fill(source, built)
             if self.stat_entry(new_name) is not None:
                 return False
             self.rename_entry(staging, self, new_name)
@@ -672,6 +745,27 @@ def _link_entries(source: Folder, target: Folder) -> None:
             elif entry.is_file(follow_symlinks=False):
                 with contextlib.suppress(NotARegularFile):  # left out
                     target.link_in(source, entry.name, entry.name)
+
+
+def _copy_entries(source: Folder, target: Folder, mode) -> None:
+    """Each regular file of *source* copied into *target* as a file of its
+    own (:meth:`Folder.copy_in`), at *mode* itself when one is given, each
+    folder made there and filled the same way, as *source* is read, one
+    entry at a time (:meth:`Folder.scan`); links, anything else, and files
+    :meth:`Folder.open_fd` refuses left out."""
+    with contextlib.closing(source.scan()) as listing:
+        for entry in listing:
+            if entry.is_dir(follow_symlinks=False):
+                try:
+                    inner = source.child(entry.name)
+                except LinkRefused:
+                    continue  # no longer a folder: left out
+                with inner, target.child(entry.name, create=True) as made:
+                    _copy_entries(inner, made, mode)
+            elif entry.is_file(follow_symlinks=False):
+                with contextlib.suppress(NotARegularFile):  # left out
+                    with source.open_file(entry.name) as handle:
+                        target.copy_in(handle, entry.name, mode=mode)
 
 
 # -- the bases ------------------------------------------------------------
@@ -980,18 +1074,26 @@ def anchor_findings(shared_data_dir, account) -> list:
     """What keeps the folders node code writes from being reached safely,
     in words, for the sandbox's start: each folder on the way to
     ``exec-scratch`` and ``exec-scratch/users`` must be closed to the
-    execution account *account*. Empty when they are, or with no account."""
+    execution account *account*, and ``fs.protected_hardlinks`` may not be
+    0 (:func:`protected_hardlinks`). Empty when both hold, or with no
+    account."""
     if account is None or not BY_DESCRIPTOR:
         return []
+    findings = []
     try:
-        with users_folder(scratch_base(shared_data_dir), account=account):
-            return []
+        users_folder(scratch_base(shared_data_dir), account=account).close()
     except LinkRefused as refused:
-        return [
+        findings.append(
             f"{refused.strerror or refused}. Curio starts only when no folder on the way to "
             f"{scratch_base(shared_data_dir)}, and no folder in it that holds the accounts' work "
             "folders, is the execution account's or can be written by it."
-        ]
+        )
+    if protected_hardlinks() == 0:
+        findings.append(
+            "fs.protected_hardlinks is 0 on this system: isolated runs need it at 1 "
+            "(sysctl -w fs.protected_hardlinks=1)."
+        )
+    return findings
 
 
 # -- what a folder holds --------------------------------------------------

@@ -8,26 +8,34 @@ account holds neither. Every copy of a dataset into another account brings
 them (:func:`into_account`): an add of a published dataset
 (:func:`from_catalog`), Save a copy into another account
 (``projects/services._copy_saved_outputs``) and an owner's Apply of an invited
-editor's dataset (``datasets/application/editor_requests``). It links the
+editor's dataset (``datasets/application/editor_requests``). It puts the
 runs' folders the rows name into the target's media folder under the same
-names, their regular files only, by descriptor (``exec_folders``): a link in
-a run's folder is left out; it puts each collection they name that the shared
-catalog does not hold
-in the target's store under its own id, with only the files they name; and it
-points each row's ``path`` at the target's copy of its file
+names, their regular files only, by descriptor (``exec_folders``), a link in
+a run's folder left out (:func:`_bring_folder`): an add gives a second name
+of each fixed copy publishing kept, and Save a copy and Apply a copy of its
+own of each file, handed to the execution account as the folder's other
+files are. It puts each collection they name that the shared catalog does
+not hold in the target's store under its own id, with only the files they
+name; and it points each row's ``path`` at the target's copy of its file
 (:func:`point_paths_at`).
 
 Publishing keeps the same for the published dataset in a companion folder
 (:func:`publish`, :func:`companion`) beside the accounts' folders, on the same
-disk as every media folder, so its files are linked there, never copied. An
-unpublish removes it (:func:`unpublish`); copies already added keep theirs.
+disk as every media folder: a fixed copy of each file
+(``exec_folders.fixed_copy``), the server's own, which every account may read
+and only the server may write, so the publisher's later runs leave it as it
+was, and each add links it. An unpublish removes it (:func:`unpublish`);
+copies already added keep theirs. A start makes the files kept before then
+fixed copies, once (:func:`fixed_copies_at_start`).
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
 import shutil
+import stat
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,6 +54,12 @@ _LOCK_NAMESPACE = "carried-files"
 #: A path in a run's own folder, ``<media>/kept/<name>/<the file>``: the
 #: folder's name and the file's place in it.
 _RUN_FILE_RE = re.compile(r"^.*[/\\]kept[/\\](k[0-9a-f]{32})[/\\](.+)$")
+#: In the folder of the companions: written once a start made every file
+#: publishing kept a fixed copy (:func:`fixed_copies_at_start`).
+_FIXED_MARK = ".fixed-copies"
+#: The temporary name a start's fixed copy has, beside the file it replaces,
+#: and the one it has while it is written (``exec_folders.Folder.copy_in``).
+_FIXED_PART_RE = re.compile(r"^\.fixed\.[0-9a-f]{32}(\.part)?$")
 
 
 def companion(entry_name: str) -> Path:
@@ -87,8 +101,9 @@ class Companion:
 
     def open_run_folder(self, name: str):
         """The run folder *name* publishing kept, open by descriptor: its
-        files are second names of the files node code wrote, the execution
-        user's where it runs confined."""
+        files are fixed copies, or, kept before a start made them so
+        (:func:`fixed_copies_at_start`), second names of the files node code
+        wrote, the execution user's where it runs confined."""
         from utk_curio.sandbox.isolation import exec_folders
         from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
@@ -172,23 +187,28 @@ def _needs(data_files: Iterable[Path]) -> _Needs:
     return needs
 
 
-def _link_folder(source, name: str, into) -> bool:
+def _bring_folder(source, name: str, into, *, mode=None) -> bool:
     """The run's folder *name* of *source* (an :class:`Account` or a
-    :class:`Companion`) linked into the folder *into*, open by descriptor,
-    under the same name: each regular file a second name of the same file,
-    its folders made anew and handed to *into*'s owner, links and anything
-    else left out, built under a temporary name and then renamed, so a copy
-    stopped partway leaves none (``exec_folders.Folder.link_tree_in``).
-    Whether it put one: not when *into* holds it already, or *source* has no
-    such folder it reaches without a link."""
+    :class:`Companion`) put into the folder *into*, open by descriptor, under
+    the same name: from an account, a copy of its own of each regular file,
+    handed to *into*'s owner, at *mode* itself when one is given
+    (``exec_folders.Folder.copy_tree_in``); from a companion, a second name
+    of each of its fixed copies (``exec_folders.Folder.link_tree_in``). Its
+    folders are made anew and handed to *into*'s owner, links and anything
+    else left out, and it is built under a temporary name and then renamed,
+    so a copy stopped partway leaves none. Whether it put one: not when
+    *into* holds it already, or *source* has no such folder it reaches
+    without a link."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
         folder = source.open_run_folder(name)
-    except (FileNotFoundError, exec_folders.LinkRefused):  # nothing to link
+    except (FileNotFoundError, exec_folders.LinkRefused):  # nothing to bring
         return False
     with folder:
-        return into.link_tree_in(folder, name)
+        if isinstance(source, Companion):
+            return into.link_tree_in(folder, name)
+        return into.copy_tree_in(folder, name, mode=mode)
 
 
 def _write_over(path: Path, table) -> None:
@@ -356,12 +376,14 @@ def into_account(source, target_key: str, folders: Iterable[Path]) -> None:
     """Bring into the account *target_key* what the rows of the dataset
     folders *folders*, its copies of the *source*'s (an :class:`Account` or a
     :class:`Companion`), need beyond their tables: the runs' folders they
-    name, linked into its media folder under the same names
-    (:func:`_link_folder`); each collection they name that the shared catalog
-    does not hold, in its store under its own id, with only the files they
-    name (:func:`_carry_collection`); and each row's ``path`` pointed at its
-    copy of the file (:func:`point_paths_at`). What it holds already stays.
-    One copy into an account at a time, under its store's lock."""
+    name, put into its media folder under the same names, a copy of its own
+    of each file from an account and a second name of each fixed copy from a
+    companion (:func:`_bring_folder`); each collection they name that the
+    shared catalog does not hold, in its store under its own id, with only
+    the files they name (:func:`_carry_collection`); and each row's ``path``
+    pointed at its copy of the file (:func:`point_paths_at`). What it holds
+    already stays. One copy into an account at a time, under its store's
+    lock."""
     from utk_curio.backend.app.common.file_locks import exclusive_lock
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
     from utk_curio.backend.app.datasets.repositories import index as index_repo
@@ -380,7 +402,7 @@ def into_account(source, target_key: str, folders: Iterable[Path]) -> None:
             # execution user as a node finds it, reached following no link.
             with media_dirs.media_folder(target_key, KEPT_MEDIA, create=True) as kept:
                 for name in sorted(needs.folders):
-                    _link_folder(source, name, kept)
+                    _bring_folder(source, name, kept)
         for dataset_id, wanted in sorted(needs.files.items()):
             held = None if _shared(dataset_id) else source.collection(dataset_id)
             if held is None:
@@ -396,11 +418,13 @@ def publish(publisher_key: str | None, entry: Path) -> None:
     """Keep for the published dataset *entry*, a folder of the shared
     catalog, what its rows need beyond its table, in its companion
     (:func:`companion`): every data file's record of the runs' folders its
-    rows name (``media_records.write_record``), those folders linked from the
-    media folder of the account *publisher_key*, and each collection the rows
-    name that the shared catalog does not hold, with only the files they name.
-    With no publisher, an entry no account's runs made, only the records. It
-    replaces what an earlier publish of it kept."""
+    rows name (``media_records.write_record``), those folders copied from the
+    media folder of the account *publisher_key*, each file a fixed copy, the
+    server's own at ``exec_folders.FIXED_MODE``, read by descriptor, and each
+    collection the rows name that the shared catalog does not hold, with
+    only the files they name. With no publisher, an entry no account's runs
+    made, only the records. It replaces what an earlier publish of it
+    kept."""
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
@@ -416,7 +440,7 @@ def publish(publisher_key: str | None, entry: Path) -> None:
         if needs.folders:
             with exec_folders.open_base(staging / KEPT_MEDIA, create=True) as kept:
                 for name in sorted(needs.folders):
-                    _link_folder(source, name, kept)
+                    _bring_folder(source, name, kept, mode=exec_folders.FIXED_MODE)
         for dataset_id, wanted in sorted(needs.files.items()):
             held = None if _shared(dataset_id) else source.collection(dataset_id)
             if held is not None:
@@ -443,3 +467,257 @@ def from_catalog(entry_name: str, target_key: str, dest: Path) -> None:
     root = companion(entry_name)
     if root.is_dir():
         into_account(Companion(root), target_key, [dest])
+
+
+@dataclass
+class _Fixed:
+    """What a start did to the files publishing kept: how many it made fixed
+    copies, how many names of accounts' runs' folders it pointed at them,
+    how many published datasets name no publisher it reads, and how many
+    runs' folders and files it left for the next start."""
+
+    files: int = 0
+    names: int = 0
+    unread: int = 0
+    left: int = 0
+
+
+def fixed_copies_at_start() -> str | None:
+    """Make the files publishing kept before it kept fixed copies fixed
+    copies (``exec_folders.fixed_copy``), once, at the home backend's start:
+    each file of a companion's runs' folders that is not one, or that is a
+    second name of its publisher's file, is replaced by one, and each name of
+    the file it replaced in an account's run's folder of the same name, but
+    the publisher's own, is pointed at the copy (:func:`_fix_file`). It all
+    goes by descriptor, following no link, and each run's folder of a
+    companion is read for at most ``media_dirs.RUN_FOLDER_ENTRIES`` entries.
+    A mark beside the companions, written once nothing is left, says it is
+    done, and is read first, so a later start does nothing. Returns the line
+    the start logs; None, having written nothing, when a start did it
+    already or nothing was ever published."""
+    from utk_curio.backend.app.common.user_storage import users_base
+
+    published = users_base().parent / PUBLISHED
+    if not published.is_dir() or (published / _FIXED_MARK).exists():
+        return None
+    fixed = _make_fixed_copies(published)
+    if not fixed.left:
+        (published / _FIXED_MARK).write_text("done\n", encoding="utf-8")
+    return (
+        f"Published datasets: {fixed.files} file(s) made fixed copies, {fixed.names} added copy(ies) "
+        f"pointed at them, {fixed.unread} naming no publisher, {fixed.left} left for the next start"
+    )
+
+
+def _make_fixed_copies(published: Path) -> _Fixed:
+    """:func:`fixed_copies_at_start` over the companions in *published*:
+    the accounts' runs' folders of the names the companions keep, listed
+    once, and each companion's runs' folders made fixed copies, the names of
+    every account's run's folder but the publisher's pointed at them, and
+    none where the published dataset names no publisher it reads."""
+    from utk_curio.sandbox.util.collections import KEPT_MEDIA
+
+    fixed = _Fixed()
+    runs = {entry: _runs_of(published / entry) for entry in _entries(published)}
+    holders = _holders({name for names in runs.values() for name in names})
+    for entry, names in runs.items():
+        own = {account for name in names for account, below in holders.get(name, ()) if below == (KEPT_MEDIA, name)}
+        known, publisher = _publisher_of(entry, own)
+        if not known:
+            fixed.unread += 1
+        for name in names:
+            others = [
+                (account, below) for account, below in holders.get(name, ())
+                if known and (account, below) != (publisher, (KEPT_MEDIA, name))
+            ]
+            _fix_run_folder(published / entry, name, publisher, others, fixed)
+    return fixed
+
+
+def _entries(published: Path) -> list[str]:
+    """The companions in *published*, by name, listed by descriptor
+    (``exec_folders.folders_in``): a link, a publish's temporary folder and
+    anything not named as a published dataset is left out."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import DatasetId
+    from utk_curio.sandbox.isolation import exec_folders
+
+    entries = []
+    for name in exec_folders.folders_in(published):
+        try:
+            DatasetId.parse_dir(name)
+        except ValueError:
+            continue  # a publish's temporary folder, or no companion
+        entries.append(name)
+    return entries
+
+
+def _runs_of(entry_dir: Path) -> list[str]:
+    """The names of the runs' folders the companion *entry_dir* keeps,
+    listed by descriptor."""
+    from utk_curio.sandbox.isolation import exec_folders
+    from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
+
+    return [name for name in exec_folders.folders_in(entry_dir / KEPT_MEDIA) if KEPT_NAME_RE.match(name)]
+
+
+def _holders(names: set) -> dict:
+    """Each run's folder of *names* in the accounts' media folders, by
+    name: ``(account, its names below the account's media folder)``, as
+    ``media_dirs.run_folders`` lists them, by descriptor, following no
+    link."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    found: dict = {}
+    if not names:
+        return found
+    for account, below in media_dirs.run_folders():
+        if below[-1] in names:
+            found.setdefault(below[-1], []).append((account, below))
+    return found
+
+
+def _publisher_of(entry_name: str, keys) -> tuple[bool, str | None]:
+    """Whether the shared catalog's *entry_name* names its publisher, and
+    which of the accounts *keys* it names: the one whose user is the
+    publisher its manifest records (``str(user)``, as publishing records
+    it), None when it is none of them."""
+    from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest_from_dir
+    from utk_curio.backend.app.datasets.infrastructure.storage import catalog_root
+    from utk_curio.backend.app.users import repositories as user_repo
+
+    try:
+        publisher = load_dataset_manifest_from_dir(catalog_root() / entry_name).publisher
+    except (ManifestError, OSError, ValueError):
+        return False, None
+    for key in sorted(keys):
+        user = user_repo.user_by_id(int(key)) if key.isdigit() else None
+        if user is not None and str(user) == publisher:
+            return True, key
+    return True, None
+
+
+def _fix_run_folder(entry_dir: Path, name: str, publisher: str | None, others, fixed: _Fixed) -> None:
+    """Each file of the run's folder *name* of the companion *entry_dir* made a
+    fixed copy where it is not one or is a second name of the *publisher*'s
+    file (:func:`_unfixed`), the names of the file it replaced in the
+    accounts' runs' folders *others* pointed at the copy (:func:`_fix_file`).
+    The folder is walked by descriptor, for at most
+    ``media_dirs.RUN_FOLDER_ENTRIES`` entries, and one that holds more is
+    left for the next start. A temporary name a stopped start left goes."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation import exec_folders
+    from utk_curio.sandbox.util.collections import KEPT_MEDIA
+
+    try:
+        with exec_folders.open_base(entry_dir) as base:
+            run = base.reach([KEPT_MEDIA, name])
+    except (FileNotFoundError, exec_folders.LinkRefused):
+        return  # gone since it was listed
+    with run:
+        # What publishing kept before is second names of what node code wrote.
+        run.account = exec_folders.confined_uid()
+        budget = [media_dirs.RUN_FOLDER_ENTRIES]
+        files = [
+            (names, status) for names, status in exec_folders.walk(run, budget=budget, too_deep_spends=True)
+            if names and stat.S_ISREG(status.st_mode)
+        ]
+        if budget[0] < 0:
+            fixed.left += 1
+        for names, status in files:
+            if _FIXED_PART_RE.match(names[-1]):
+                _remove(run, names)
+            elif _unfixed(status, publisher, name, names):
+                _fix_file(run, names, status, others, fixed)
+
+
+def _unfixed(status, publisher: str | None, name: str, names) -> bool:
+    """Whether the file *names* of a companion's run's folder *name*, of the
+    status *status*, is to be made a fixed copy: it is not one, or it is a
+    second name of the *publisher*'s file at the same place."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation import exec_folders
+    from utk_curio.sandbox.util.collections import KEPT_MEDIA
+
+    if not exec_folders.fixed_copy(status):
+        return True
+    if publisher is None:
+        return False
+    theirs = media_dirs.media_file_status(publisher, KEPT_MEDIA, name, *names)
+    return theirs is not None and (theirs.st_dev, theirs.st_ino) == (status.st_dev, status.st_ino)
+
+
+def _fix_file(run, names, status, others, fixed: _Fixed) -> None:
+    """Replace the file *names* of the companion's run's folder *run*, of
+    the status *status*, by a fixed copy of it: written beside it under a
+    temporary name, then each name of it in the accounts' runs' folders
+    *others* pointed at the copy (:func:`_point_at`), then the copy renamed
+    into its place, last, so a start stopped partway finds the file still to
+    do. A file that changed since it was read is left as it is, and so is
+    one the module does not open (``exec_folders.Folder.open_fd``), which no
+    add takes either."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    *folders, leaf = names
+    try:
+        here = run.reach(folders)
+    except (FileNotFoundError, exec_folders.LinkRefused):
+        return  # gone since it was read
+    with here:
+        now = here.stat_entry(leaf)
+        if now is None or (now.st_dev, now.st_ino) != (status.st_dev, status.st_ino):
+            return  # changed since it was read
+        part = f".fixed.{uuid.uuid4().hex}"
+        copied = done = False
+        try:
+            with here.open_file(leaf) as handle:
+                here.copy_in(handle, part, mode=exec_folders.FIXED_MODE)
+            copied = True
+            for account, below in others:
+                fixed.names += _point_at(here, part, account, (*below, *folders), leaf, status)
+            here.rename_entry(part, here, leaf)
+            fixed.files += 1
+            done = True
+        except OSError as error:
+            # A file the module does not open is left as it is, as an add leaves it out.
+            if copied or not isinstance(error, exec_folders.NotARegularFile):
+                fixed.left += 1
+                logger.warning("A published file could not be made a fixed copy: %s", here.at(leaf), exc_info=True)
+        finally:
+            if not done:
+                here.remove(part)
+
+
+def _point_at(here, part: str, account: str, below, leaf: str, status) -> int:
+    """Point the name *leaf* of the folder *below* in the media folder of
+    *account* at the fixed copy *part* of the folder *here*, when that name
+    is of the file *status* is of: a second name of the copy made beside it,
+    then renamed over it. How many names it pointed, 1 or 0."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    try:
+        there = media_dirs.media_folder(account, *below)
+    except (OSError, ValueError):
+        return 0  # not there, or not reached without following a link
+    with there:
+        now = there.stat_entry(leaf)
+        if now is None or (now.st_dev, now.st_ino) != (status.st_dev, status.st_ino):
+            return 0
+        name = f".fixed.{uuid.uuid4().hex}"
+        there.link_in(here, part, name)
+        try:
+            there.rename_entry(name, there, leaf)
+        except OSError:
+            there.remove(name)
+            raise
+    return 1
+
+
+def _remove(run, names) -> None:
+    """Remove the file *names* of the folder *run*: a temporary name a
+    start stopped partway left."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    *folders, leaf = names
+    with contextlib.suppress(FileNotFoundError, exec_folders.LinkRefused):  # gone already
+        with run.reach(folders) as here:
+            here.remove(leaf)
