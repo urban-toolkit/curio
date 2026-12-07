@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import logging
 import shutil
-import zlib
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -35,7 +34,13 @@ from utk_curio.backend.app.datasets.domain.constants import (
 )
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
 from utk_curio.backend.app.datasets.infrastructure.data_size import data_size_bytes
-from utk_curio.backend.app.datasets.infrastructure.file_meta import count_file, patch_manifest_file, write_file_meta
+from utk_curio.backend.app.datasets.infrastructure.file_meta import (
+    JsonTooLarge,
+    count_file,
+    json_zlib_bytes,
+    patch_manifest_file,
+    write_file_meta,
+)
 from utk_curio.backend.app.datasets.infrastructure.text_encoding import TextDecodeError, to_utf8
 from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
 from utk_curio.backend.app.datasets.infrastructure.storage import DATASET_ID_RE
@@ -706,16 +711,16 @@ class CatalogMutations:
 
         # ── Compute counts from the local data file ──────────────────────────
         local_path: Path | None = None
+        live = False
         path_value = item.get("path")
         if path_value and not str(path_value).startswith("curio://"):
             # Read where its check found it: the dataset's own live output,
             # which the store keeps, else the real path of its file in a
-            # folder this catalog reads, never the path as written again.
-            if self._paths._resolve_computed_output_path(item) == str(path_value):
-                read = str(path_value)
-            else:
-                read = self._paths._contained_path(str(path_value))
-            if read is not None and Path(read).is_file():
+            # folder this catalog reads, never the path as written again. A
+            # bundle with a part read elsewhere is not available.
+            live = self._paths._resolve_computed_output_path(item) == str(path_value)
+            read = str(path_value) if live else self._paths._contained_path(str(path_value))
+            if read is not None and Path(read).is_file() and self._paths._reads_its_parts(item, read):
                 local_path = Path(read)
         # A dataset an editor reads from the dataflow owner's store, one the
         # dataflow lists, is the owner's to publish.
@@ -752,12 +757,11 @@ class CatalogMutations:
             if local_path is not None and str(item.get("format")) == "bundle"
             else None
         )
-        (dest / "data").mkdir(parents=True, exist_ok=True)
 
         # Copy data file into the catalog data/ subdirectory. A publishable
         # dataset must have a resolvable on-disk file — otherwise we'd write a
         # manifest pointing at a nonexistent path that lists fine but fails on
-        # any later install/preview.
+        # any later install/preview. Refused before anything is written.
         if local_path is None:
             raise DatasetCatalogError(
                 "Cannot publish a dataset whose data file is not available on disk"
@@ -773,6 +777,16 @@ class CatalogMutations:
             file_name = local_path.name
         elif compressed:
             file_name = file_name.removesuffix(".zlib")
+        # A dict or list output's JSON is read before the entry is emptied,
+        # so one that cannot be read leaves the last publish whole.
+        held_json = b""
+        if compressed:
+            try:
+                held_json = json_zlib_bytes(local_path)
+            except JsonTooLarge as exc:
+                raise DatasetCatalogError(
+                    f"This output holds more than {exc.limit} of JSON, more than a publish copies.", 400,
+                ) from exc
         # Publishing again replaces what the entry held: a node's output is a
         # new file each run, so the last publish's file, its sidecars and a
         # bundle's parts would otherwise stay, and every later add copy them.
@@ -783,15 +797,20 @@ class CatalogMutations:
                 (dest / place).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, dest / place)
         elif compressed:
-            (dest / "data" / file_name).write_bytes(zlib.decompress(local_path.read_bytes()))
+            (dest / "data" / file_name).write_bytes(held_json)
         else:
-            from utk_curio.backend.app.datasets.install.installer import copy_decode_sidecar
+            from utk_curio.backend.app.datasets.install.bundle import output_decode_sidecar
+            from utk_curio.backend.app.datasets.install.installer import copy_decode_sidecar, write_decode_sidecar
 
             shutil.copy2(local_path, dest / "data" / file_name)
             # A parquet's list and dict columns are JSON text in the file; the
             # sidecar beside it names them, so every install of the published
-            # copy decodes them (#700).
-            copy_decode_sidecar(local_path, dest / "data" / file_name)
+            # copy decodes them (#700). A live output's is the one its row in
+            # the store keeps, as its Install writes it.
+            if live:
+                write_decode_sidecar(dest / "data" / file_name, output_decode_sidecar(local_path))
+            else:
+                copy_decode_sidecar(local_path, dest / "data" / file_name)
         data_file = f"data/{file_name}"
 
         # ── Resolve the published title ───────────────────────────────────────
@@ -1029,15 +1048,10 @@ class CatalogMutations:
                 # The installed file carries the decode sidecar of the file it
                 # comes from: for a store artifact, which keeps a frame's
                 # decode in its row, the row's.
-                from utk_curio.backend.app.datasets.install.bundle import decode_sidecar_of
-                from utk_curio.backend.app.datasets.install.installer import (
-                    decode_sidecar_beside,
-                    write_decode_sidecar,
-                )
+                from utk_curio.backend.app.datasets.install.bundle import output_decode_sidecar
+                from utk_curio.backend.app.datasets.install.installer import write_decode_sidecar
 
-                decode_sidecar = (
-                    decode_sidecar_of(data_path.stem) if suffix == ".parquet" else None
-                ) or decode_sidecar_beside(data_path)
+                decode_sidecar = output_decode_sidecar(data_path)
 
                 if producer_node_id:
                     from utk_curio.backend.app.datasets.install.bundle import install_node_output

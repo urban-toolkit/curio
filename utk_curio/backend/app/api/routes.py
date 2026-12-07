@@ -189,10 +189,10 @@ def serve_launch_cwd_file(filename: str):
     run time (see resolveDataSourceUrls in autkGrammarBehavior.tsx).
 
     The route is unauthenticated, and the launch directory also holds Curio's
-    own state: the SQLite database (sessions and every stored token), the
-    per-user stores under ``.curio/``, the dataset hub, and ``.env``. None of
-    that is data a node reads by relative path, so :func:`_is_private_path`
-    refuses it with the same 404 a missing file gets.
+    own state: the SQLite database, the per-user stores under ``.curio/``,
+    the dataset hub, and ``.env``. None of that is data a node reads by
+    relative path, so :func:`_is_private_path` refuses it with the same 404 a
+    missing file gets.
 
     A path that leaves the launch folder as written answers 403, and one with
     a hidden name 404, before any folder on it is read. Then its real path,

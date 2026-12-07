@@ -18,6 +18,7 @@ from utk_curio.backend.app.datasets.install.installer import (
     _link_or_copy,
     _names_one_output,
     computed_dataset_id,
+    decode_sidecar_beside,
     drop_other_files,
     install_computed_file_for_node,
     output_install_lock,
@@ -90,6 +91,16 @@ def decode_sidecar_of(path_ref: str) -> str | None:
     if row is None or row[0] not in FRAME_KINDS:
         return None
     return _decode_sidecar_text(row[4])
+
+
+def output_decode_sidecar(source: Path) -> str | None:
+    """The ``.decode.json`` a copy of a live output's file *source*, the
+    store's, carries: for a parquet the one its artifact's row keeps
+    (:func:`decode_sidecar_of`), else the one beside it, if any. Its Install
+    and its publish write it beside their copy."""
+    return (
+        decode_sidecar_of(source.stem) if source.suffix.lower() == ".parquet" else None
+    ) or decode_sidecar_beside(source)
 
 
 def _write_frame_sidecar(data_file: Path, meta_json: Any) -> None:
@@ -641,11 +652,16 @@ def install_node_output(
         # dict/list artifacts are written zlib-compressed. Hard-linking those
         # bytes under a ``format: json`` manifest produced a dataset whose data
         # file is compressed garbage to every plain-JSON consumer (Export, and
-        # the generated ``json.load`` loader snippet). Decompress once, here -
-        # exactly what install_computed_bundle_for_node already does per part.
-        import zlib
+        # the generated ``json.load`` loader snippet). Decompress once, here,
+        # up to the size ``json_zlib_bytes`` reads.
+        from utk_curio.backend.app.datasets.infrastructure.file_meta import JsonTooLarge, json_zlib_bytes
 
-        file_bytes = zlib.decompress(src.read_bytes())
+        try:
+            file_bytes = json_zlib_bytes(src)
+        except JsonTooLarge as exc:
+            raise InstallerError(
+                f"This output holds more than {exc.limit} of JSON, more than an install keeps."
+            ) from exc
         store_name = f"{src.name[: -len('.json.zlib')]}.json"
         fmt = "json"
     else:

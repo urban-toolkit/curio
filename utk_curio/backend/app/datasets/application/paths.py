@@ -110,14 +110,24 @@ class PathResolver:
             roots.extend(self.installed.listed_folders)
         return roots
 
+    def _reads(self, real: Path) -> bool:
+        """Whether this catalog reads datasets at the real path *real*, every
+        link on it followed already: inside a folder that holds datasets, the
+        Data Catalog and the account's store among them, or inside a
+        workspace data folder, ``utk_curio/data`` or the launch folder's
+        ``data/``, but for Curio's own folders and files in it
+        (``common/own_folders.py``). *real* is not resolved again."""
+        from utk_curio.backend.app.common import own_folders
+        from utk_curio.backend.app.datasets.repositories.local import data_root_dirs
+
+        return within_any(real, self._allowed_read_roots()) or (
+            within_any(real, data_root_dirs()) and not own_folders.holds(real)
+        )
+
     def _contained_path(self, path_value: str) -> str | None:
         """The real path of *path_value*, every link on it followed and every
-        ``..`` taken, when it is inside a folder this catalog reads datasets
-        from: a folder that holds datasets, the Data Catalog and the
-        account's store among them, or a workspace data folder,
-        ``utk_curio/data`` or the launch folder's ``data/``, but for Curio's
-        own folders and files in it (``common/own_folders.py``). Else None,
-        logged, and the caller treats the dataset as not available.
+        ``..`` taken, when this catalog reads datasets there (:meth:`_reads`).
+        Else None, logged, and the caller treats the dataset as not available.
 
         The path is resolved once, and the path returned is the one checked.
         A caller reads it, never *path_value* again, so the file it reads is
@@ -125,20 +135,47 @@ class PathResolver:
         after the check. A caller that shows or keeps the dataset's path
         keeps *path_value* for that.
         """
-        from utk_curio.backend.app.common import own_folders
-        from utk_curio.backend.app.datasets.repositories.local import data_root_dirs
-
         real = Path(path_value).resolve()
-        if within_any(real, self._allowed_read_roots()) or (
-            within_any(real, data_root_dirs()) and not own_folders.holds(real)
-        ):
+        if self._reads(real):
             return real.as_posix()
         logger.warning(
             "Refusing catalog item path outside allowed data roots: %r", path_value
         )
         return None
 
+    def _reads_its_parts(self, item: dict[str, Any], path: str) -> bool:
+        """Whether every part the dataset *item*, whose file is at *path*,
+        lists is read where :meth:`_reads` reads, when it is a bundle: of
+        format ``bundle``, which its preview, Export and publish read as one,
+        or a file named ``bundle.json``, which a run stages as one. Its parts
+        are those staging and its preview read
+        (``catalog_helpers.listed_bundle_parts``). Any other dataset has no
+        parts, and passes. One part read elsewhere makes the whole bundle not
+        available, logged."""
+        if str(item.get("format")) != "bundle" and Path(path).name != "bundle.json":
+            return True
+        from utk_curio.sandbox.util.catalog_helpers import listed_bundle_parts
+
+        parts = [listed[1] for listed in listed_bundle_parts(path)]
+        elsewhere = [part for part in parts if not self._reads(part)]
+        if elsewhere:
+            logger.warning(
+                "Refusing bundle %r: it lists parts outside the folders datasets are read from: %r",
+                path, [part.as_posix() for part in elsewhere],
+            )
+        return not elsewhere
+
     def _resolve_item_path(self, item: dict[str, Any]) -> str | None:
+        """The path of the file of *item* this catalog reads, for its
+        preview, Export, extent and a run, or None when it is not available.
+        A bundle any of whose parts is read elsewhere is not available
+        (:meth:`_reads_its_parts`)."""
+        resolved = self._resolve_item_file(item)
+        if resolved is None or self._reads_its_parts(item, resolved):
+            return resolved
+        return None
+
+    def _resolve_item_file(self, item: dict[str, Any]) -> str | None:
         # ── Computed datasets must be resolved via the shared-data directory
         # first, regardless of what the ``path`` field says (it is just the
         # bare filename, not an absolute path).

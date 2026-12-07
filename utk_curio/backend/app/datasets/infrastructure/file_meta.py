@@ -13,23 +13,55 @@ logger = logging.getLogger(__name__)
 
 #: JSON and GeoJSON are counted by parsing the whole document, so a file above
 #: this size is left uncounted rather than loaded into memory. CSV streams and
-#: has no such bound.
+#: has no such bound. A dict or list output's ``.json.zlib`` is read as at
+#: most this much JSON (:func:`json_zlib_bytes`).
 MAX_PARSED_COUNT_BYTES = 256 * 1024 * 1024
+
+#: How much of a ``.json.zlib`` file :func:`json_zlib_bytes` reads at a time.
+_COMPRESSED_READ_BYTES = 1024 * 1024
+
+
+class JsonTooLarge(ValueError):
+    """A ``.json.zlib`` file holds more JSON than :data:`MAX_PARSED_COUNT_BYTES`.
+    ``limit`` names that size in words, as ``256 MiB``."""
+
+    def __init__(self, name: str, limit: str):
+        super().__init__(f"{name} holds more than {limit} of JSON")
+        self.limit = limit
+
+
+def json_zlib_bytes(path: Path) -> bytes:
+    """The JSON the ``.json.zlib`` file at *path* holds, as a dict or list
+    output is kept: decompressed a part at a time, up to
+    :data:`MAX_PARSED_COUNT_BYTES` of it, read when it is called. A file that
+    holds more raises :class:`JsonTooLarge` once that much is decompressed,
+    and one whose compressed data is cut short or is not zlib's raises
+    ``zlib.error``. A dataset's row count, and a dict or list output's
+    publish, install and Export, read such a file through this."""
+    limit = MAX_PARSED_COUNT_BYTES
+    inflate = zlib.decompressobj()
+    held = bytearray()
+    with path.open("rb") as fh:
+        while not inflate.eof:
+            chunk = inflate.unconsumed_tail or fh.read(_COMPRESSED_READ_BYTES)
+            if not chunk:
+                raise zlib.error(f"{path.name} ends before its compressed JSON does")
+            held += inflate.decompress(chunk, limit + 1 - len(held))
+            if len(held) > limit:
+                mib = 1024 * 1024
+                raise JsonTooLarge(path.name, f"{limit // mib} MiB" if limit % mib == 0 else f"{limit} bytes")
+    return bytes(held)
 
 
 def _json_value(path: Path) -> Any:
     """The JSON value the file at *path* holds. A dict or list output is kept
     compressed, as ``<id>.json.zlib``: up to :data:`MAX_PARSED_COUNT_BYTES`
-    of it is read decompressed, and a larger one is not counted."""
+    of it is read decompressed (:func:`json_zlib_bytes`), and a larger one is
+    not counted."""
     if not path.name.endswith(".json.zlib"):
         with path.open("r", encoding="utf-8") as fh:
             return json.load(fh)
-    inflate = zlib.decompressobj()
-    with path.open("rb") as fh:
-        text = inflate.decompress(fh.read(), MAX_PARSED_COUNT_BYTES)
-    if inflate.unconsumed_tail:
-        raise ValueError(f"{path.name} holds more than {MAX_PARSED_COUNT_BYTES} bytes of JSON")
-    return json.loads(text.decode("utf-8"))
+    return json.loads(json_zlib_bytes(path).decode("utf-8"))
 
 
 def count_file(path: Path, fmt: str) -> tuple[int | None, int | None]:

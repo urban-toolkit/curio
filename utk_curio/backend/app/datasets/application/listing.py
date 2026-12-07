@@ -742,7 +742,10 @@ class CatalogListing:
                 pending.append(dataset_id)
                 continue
             contained = self._paths._contained_path(candidate.as_posix())
-            if contained:
+            # A bundle with a part outside the folders datasets are read from
+            # is not available, as through the listing
+            # (``PathResolver._reads_its_parts``).
+            if contained and self._paths._reads_its_parts({"format": row.format}, contained):
                 resolved[dataset_id] = contained
                 if formats is not None:
                     from utk_curio.backend.app.datasets.domain.catalog_item import execution_format
@@ -971,6 +974,27 @@ class CatalogListing:
             return {
                 "download_name": _download_name(title, extension),
                 "mimetype": mimetype,
+                "data": data,
+            }
+
+        if path.name.endswith(".json.zlib"):
+            # A dict or list output is kept compressed: it exports as the
+            # JSON it holds, up to the size ``json_zlib_bytes`` reads.
+            import zlib
+
+            from utk_curio.backend.app.datasets.infrastructure.file_meta import JsonTooLarge, json_zlib_bytes
+
+            try:
+                data = json_zlib_bytes(path)
+            except JsonTooLarge as exc:
+                raise DatasetCatalogError(
+                    f"This dataset holds more than {exc.limit} of JSON, more than Export sends.", 400,
+                ) from exc
+            except zlib.error as exc:
+                raise DatasetCatalogError(f"Could not decompress dataset for export: {exc}", 500) from exc
+            return {
+                "download_name": _download_name(title, ".json"),
+                "mimetype": DOWNLOAD_MIMETYPES[".json"],
                 "data": data,
             }
 
