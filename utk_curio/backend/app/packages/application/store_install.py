@@ -46,6 +46,7 @@ from utk_curio.backend.app.packages.repositories.store import (
     user_packages_dir,
 )
 from utk_curio.backend.app.packages.infrastructure import backend_runtime as packages_backend_runtime
+from utk_curio.backend.app.packages.infrastructure import server_code as packages_server_code
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
 from utk_curio.backend.app.packages.infrastructure.pip_runner import PipInstallError
 from utk_curio.backend.app.packages.application import (
@@ -184,6 +185,7 @@ def install_package_from_archive(
     replace: bool = False,
     from_catalog: bool = False,
     take_back: bool = True,
+    putting_back: bool = False,
 ) -> InstallResult:
     """Install (or replace) a ``.curio.zip`` archive for *user_key*.
 
@@ -220,6 +222,9 @@ def install_package_from_archive(
     take_back:
         Whether a copy it replaces gets what a removal of it gets
         (:func:`take_back_what_it_replaced`): all but an applied build.
+    putting_back:
+        ``True`` for a rollback's backup, the copy the store held: it goes
+        back with a backend part even where this Curio refuses new ones.
 
     Returns
     -------
@@ -233,8 +238,9 @@ def install_package_from_archive(
     ------
     InstallerError
         Archive is malformed, paths are unsafe, manifest is invalid,
-        size cap exceeded, or destination already exists and
-        ``replace=False``.
+        size cap exceeded, destination already exists and
+        ``replace=False``, or the package has a backend part where this
+        Curio runs no package's server code (:func:`_staged_manifest`).
     """
     if isinstance(archive, (bytes, bytearray)):
         stream: IO[bytes] = io.BytesIO(archive)
@@ -271,10 +277,7 @@ def install_package_from_archive(
         _purge_stale_staging(user_key, keep=staging_root)
         try:
             _extract_into(zf, staging_root)
-            try:
-                manifest = load_package_manifest_from_dir(staging_root)
-            except ManifestError as exc:
-                raise InstallerError(str(exc)) from exc
+            manifest = _staged_manifest(staging_root, putting_back=putting_back)
 
             dir_name = manifest.dir_name
             if not PACKAGE_DIR_RE.match(dir_name):
@@ -323,6 +326,22 @@ def install_package_from_archive(
     if result.replaced_existing and take_back:  # once the store lock, a leaf the take-back takes, is let go
         take_back_what_it_replaced(user_key, result.replaced_libraries)
     return result
+
+
+def _staged_manifest(staged: Path, *, putting_back: bool):
+    """The manifest of the package extracted into *staged*. Raises
+    :class:`InstallerError` for one that does not load, and, but for a copy
+    put back, for one with a backend part where this Curio runs no package's
+    server code (``server_code.refusal_for``): every install path comes here,
+    so each refuses that package before anything lands in the store."""
+    try:
+        manifest = load_package_manifest_from_dir(staged)
+    except ManifestError as exc:
+        raise InstallerError(str(exc)) from exc
+    refusal = None if putting_back else packages_server_code.refusal_for(manifest)
+    if refusal:
+        raise InstallerError(refusal)
+    return manifest
 
 
 def _out_of_the_way(user_key: str, dir_name: str, final_dest: Path, *, replace: bool) -> frozenset[str] | None:

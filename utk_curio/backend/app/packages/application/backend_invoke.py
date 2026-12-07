@@ -9,7 +9,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from utk_curio.backend.app.packages.domain.errors import PackageServiceError
 from utk_curio.backend.app.packages.infrastructure import backend_runtime as packages_backend_runtime
+from utk_curio.backend.app.packages.infrastructure import server_code as packages_server_code
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +37,12 @@ def invoke_backend_handler(user_key: str, dir_name: str, handler: str, payload: 
     With *owners* (``project_packages.OwnersPackages``), the call is one of an
     editor the owner of a dataflow invited, on that dataflow: a package the
     dataflow uses runs as the owner's copy, with its pin, from her store, by
-    the rule a run's modules follow; any other package from *user_key*'s."""
+    the rule a run's modules follow; any other package from *user_key*'s.
+
+    Refused (403), before anything is read, where this Curio runs no
+    package's server code (``server_code.runs_here``)."""
+    if not packages_server_code.runs_here():
+        raise PackageServiceError(packages_server_code.REFUSAL, 403)
     package_key = _owners_store(owners, dir_name)
     pin = packages_backend_runtime.pinned_entry_digest(package_key or user_key, dir_name)
     out = packages_backend_runtime.invoke_handler(

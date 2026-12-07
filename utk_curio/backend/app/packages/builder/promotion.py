@@ -57,7 +57,7 @@ from utk_curio.backend.app.packages.repositories.store import (
     _users_base,
 )
 from utk_curio.backend.app.packages.domain import backend_contract as bc
-from utk_curio.backend.app.packages.infrastructure import backend_runtime, pip_runner
+from utk_curio.backend.app.packages.infrastructure import backend_runtime, pip_runner, server_code
 from utk_curio.backend.app.packages.infrastructure.target_locks import target_lock as _target_lock
 from utk_curio.backend.app.packages.infrastructure.workspace import LIMITS_BY_TIMEOUT_CLASS
 from utk_curio.backend.app.packages.repositories.store import package_dir
@@ -203,7 +203,9 @@ def _verified_artifact(user_key: str, target: str, artifact_digest: str):
     """Exact digest: read back from content-addressed staging (verify-on-read),
     re-validated through the installer path, resolving to the promoted target.
     Yields the artifact open (the handle its digest was verified through, so
-    the bytes installed are the bytes verified) and its manifest."""
+    the bytes installed are the bytes verified) and its manifest. A build with
+    a backend part is refused (403) where this Curio runs no package's server
+    code (``server_code.refusal_for``), before the journal opens."""
     with contextlib.ExitStack() as stack:
         try:
             archive = stack.enter_context(build_staging.open_artifact(user_key, artifact_digest))
@@ -214,6 +216,9 @@ def _verified_artifact(user_key: str, target: str, artifact_digest: str):
             manifest = validate_archive(archive)
         except PackagerError as exc:
             raise PromotionError(str(exc), 422) from exc
+        refusal = server_code.refusal_for(manifest)
+        if refusal:
+            raise PromotionError(refusal, 403)
         if manifest.dir_name != target:
             raise PromotionError(
                 f"reviewed artifact resolves to {manifest.dir_name!r} but the "
@@ -518,7 +523,7 @@ def _rollback_locked(user_key: str, journal: dict[str, Any], reason: str) -> Non
             if not backup_file.is_file():
                 raise PromotionError(f"backup for {target} is missing", 500)
             with open(backup_file, "rb") as backup:
-                install_package_from_archive(user_key, backup, replace=True)
+                install_package_from_archive(user_key, backup, replace=True, putting_back=True)
             if "priorSeedRecord" in journal:
                 seed_state.put(user_key, target, journal["priorSeedRecord"])
         elif _has_step(journal, "installed"):

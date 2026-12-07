@@ -722,6 +722,8 @@ exactly as a failed preview. Both install authorities pin the entry's digest; in
 verify-on-read refuses drift with reinstall guidance. Every invocation appends an audit row
 (sizes and outcomes, never payloads) under `package-backend-ledger/`, archived by the
 operator pruning it; nothing expires it automatically.
+A hosted Curio, where node code runs isolated as an execution account, refuses packages with a
+backend part: at install, at Apply, in an agent's draft and at a handler's call.
 Operator seams: `CURIO_BACKEND_SANDBOX_PYTHON` pins the worker interpreter, and
 `CURIO_BACKEND_OVERLAY_MAX_MB` (default 512) caps the per-package dependency overlay.
 **Handler dependencies are isolated**: a backend-bearing package's declared python
