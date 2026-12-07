@@ -1140,3 +1140,108 @@ def test_an_uninstalled_package_is_not_resurrected_by_the_refresh(
     assert dir_name not in _installed_names(), (
         "the refresh brought back a package the user uninstalled"
     )
+
+
+# ---------------------------------------------------------------------------
+# A refresh pins the backend entry of the copy it puts in place: each call of
+# a handler checks its entry against that pin.
+# ---------------------------------------------------------------------------
+
+COUNTER_DIR = "ai.test.counter@1"
+
+#: The counter's handler, and the same handler as a republish changes it: its
+#: count goes by another name.
+_COUNT = (
+    "def _count(payload):\n"
+    "    return {'words': len(str(payload.get('text', '')).split())}\n"
+    "HANDLERS = {'word-count': _count}\n"
+)
+_COUNT_CHANGED = _COUNT.replace("'words'", "'count'")
+
+
+def _counter_archive(manifest_dict, make_archive, handler: str | None) -> bytes:
+    """The counter's archive: with a backend part whose entry is *handler*,
+    or with none when *handler* is None."""
+    manifest = manifest_dict(package_id="ai.test.counter")
+    if handler is None:
+        return make_archive(manifest=manifest)
+    manifest["permissions"] = ["server-code"]
+    manifest["backend"] = {
+        "entry": "backend/handler.py",
+        "handlers": [{"name": "word-count", "timeoutClass": "quick"}],
+    }
+    return make_archive(manifest=manifest, extra_files={"backend/handler.py": handler.encode()})
+
+
+@pytest.fixture()
+def publish_counter(tmp_path, monkeypatch, manifest_dict, make_archive):
+    """Publishes the counter to a catalog of the test's own, the one the seed
+    pass reads: with a backend part whose entry is the handler it is given,
+    or with none, and again over the copy there, as a republish does."""
+    from utk_curio.backend.app.packages.repositories import catalog_dir
+
+    catalog = tmp_path / "catalog"
+    catalog.mkdir()
+    monkeypatch.setattr(catalog_dir, "catalog_root", lambda: catalog)
+
+    def publish(handler: str | None, *, replace: bool = False) -> None:
+        archive = _counter_archive(manifest_dict, make_archive, handler)
+        catalog_dir.publish_package_archive_to_catalog_dir(archive, catalog, replace=replace)
+
+    return publish
+
+
+def _account_key(client, user) -> str:
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    with client.application.app_context():
+        return _user_dir_key(user)
+
+
+def test_a_refresh_of_a_catalog_copy_pins_its_new_entry_and_its_changed_handler_runs(
+    client, user_and_token, tmp_curio, publish_counter,
+):
+    """A publisher republishes a package with a backend part, its handler
+    changed, and the seed pass refreshes the copy an account added from the
+    catalog: a call of the handler runs the new code, checked against a pin
+    of the new entry."""
+    from utk_curio.backend.app.packages.application.store_install import install_from_catalog
+    from utk_curio.backend.app.packages.infrastructure import backend_runtime
+
+    user, bearer = user_and_token
+    key = _account_key(client, user)
+    publish_counter(_COUNT)
+    install_from_catalog(key, COUNTER_DIR, replace=False)
+    assert backend_runtime.pinned_entry_digest(key, COUNTER_DIR) == backend_runtime.entry_digest(_COUNT.encode())
+    publish_counter(_COUNT_CHANGED, replace=True)
+    seeded = seed_dev_packages(user_key=key)
+    assert COUNTER_DIR in seeded
+
+    r = client.post(f"/api/packages/{COUNTER_DIR}/backend/word-count",
+                    json={"payload": {"text": "a b"}}, headers={"Authorization": f"Bearer {bearer}"})
+
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert r.get_json()["reply"]["result"] == {"count": 2}
+    assert backend_runtime.pinned_entry_digest(key, COUNTER_DIR) == backend_runtime.entry_digest(
+        _COUNT_CHANGED.encode()
+    )
+
+
+def test_a_refresh_that_adds_a_backend_part_pins_its_entry(tmp_curio, publish_counter):
+    """A republish adds a backend part to a package, and the seed pass
+    refreshes the store's copy from the catalog: the new entry is pinned, so
+    each call of its handlers checks it."""
+    from utk_curio.backend.app.packages.application.store_install import install_from_catalog
+    from utk_curio.backend.app.packages.infrastructure import backend_runtime
+
+    publish_counter(None)
+    install_from_catalog("guest", COUNTER_DIR, replace=False)
+    assert backend_runtime.pinned_entry_digest("guest", COUNTER_DIR) is None
+    publish_counter(_COUNT, replace=True)
+
+    seeded = seed_dev_packages(user_key="guest")
+
+    assert COUNTER_DIR in seeded
+    assert backend_runtime.pinned_entry_digest("guest", COUNTER_DIR) == backend_runtime.entry_digest(
+        _COUNT.encode()
+    )
