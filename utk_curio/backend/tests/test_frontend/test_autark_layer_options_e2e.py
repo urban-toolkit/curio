@@ -562,15 +562,26 @@ KIND_DOMAIN = ["market", "park", "school"]
 KIND_COLORS = ["#1b9e77", "#d95f02", "#7570b3"]
 KIND_RGB = [(27, 158, 119), (217, 95, 2), (117, 112, 179)]
 
-# The categories autk-map lists in the node's legend, each its label and its
-# swatch's color.
+# The categories autk-map shows in the node's legend, each its label and its
+# swatch's color. Categories whose labels fit side by side under the legend's
+# bar are one row of swatches, each label under its own, read as _LEGEND_JS
+# reads a bar: its `text` and `rect` in order. Those that do not fit are a
+# list, a row of swatch and label for each category.
 _CATEGORY_LEGEND_JS = """(id) => {
     """ + _MAP_LEGEND_JS + """
     const legend = mapLegend(id);
     if (!legend || legend.style.visibility === 'hidden') return null;
-    return [...legend.querySelectorAll('.autk-map-legend-categories > div')].map((row) => [
-        row.lastElementChild ? row.lastElementChild.textContent : null,
-        row.firstElementChild ? row.firstElementChild.style.backgroundColor : null,
+    const list = legend.querySelector('.autk-map-legend-categories');
+    if (list) {
+        return [...list.querySelectorAll(':scope > div')].map((row) => [
+            row.lastElementChild ? row.lastElementChild.textContent : null,
+            row.firstElementChild ? row.firstElementChild.style.backgroundColor : null,
+        ]);
+    }
+    const colors = [...legend.querySelectorAll('svg rect')].map((rect) => rect.style.fill);
+    return [...legend.querySelectorAll('svg text')].map((text, index) => [
+        text.textContent,
+        index < colors.length ? colors[index] : null,
     ]);
 }"""
 

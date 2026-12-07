@@ -1,6 +1,6 @@
 /**
  * An Autark data node hands buildings on as one row per part (#536). autk-db
- * 5.0.0-rc.2 keeps a building as ONE feature, a GeometryCollection, with each
+ * 5.0.0 keeps a building as ONE feature, a GeometryCollection, with each
  * part's tags in `properties.parts` naming its geometry by `geometryIndex`.
  * Both loaders split it the same way: the sandbox's (compileDataSpecToAutkDbJs)
  * and the in-browser fallback (loadSpecLayers).
@@ -54,7 +54,7 @@ const WINGS = {
 const GARAGE = square(300, 0, 6);
 const SHED = square(320, 0, 4);
 
-/** Three buildings as autk-db 5.0.0-rc.2's getLayer exports them. */
+/** Three buildings as autk-db 5.0.0's getLayer exports them. */
 function mockBuildings() {
   return {
     type: "FeatureCollection",

@@ -48,7 +48,7 @@ const collection = (features: any[]) => ({ type: "FeatureCollection", features }
 /** The OSM id of the building of case *i*, and of its one part. */
 const idOf = (i: number) => 1000 + i;
 
-/** What autk-db 5.0.0-rc.2's getLayer gives for each table. */
+/** What autk-db 5.0.0's getLayer gives for each table. */
 const GIVEN: Record<string, () => any> = {
   // A building a case, as autk-db 5 keeps one: its `id` and `building_id` the
   // building's, its one part's id and tags, the case's tag among them, in `parts`.

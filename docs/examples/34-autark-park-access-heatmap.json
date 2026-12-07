@@ -36,7 +36,7 @@
         "type": "curio.builtin/autk-grammar",
         "x": 645,
         "y": 0,
-        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"tip_surface\"\n      },\n      {\n        \"dataRef\": \"tip_parks\"\n      },\n      {\n        \"dataRef\": \"tip_water\"\n      },\n      {\n        \"dataRef\": \"tip_roads\"\n      },\n      {\n        \"dataRef\": \"park_access\",\n        \"getFnv\": \"count.tip_parks\",\n        \"title\": \"Parks within about 150 m\",\n        \"opacity\": 0.6\n      }\n    ],\n    \"showUi\": {\n      \"legend\": false\n    }\n  }\n}",
+        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"tip_surface\"\n      },\n      {\n        \"dataRef\": \"tip_parks\"\n      },\n      {\n        \"dataRef\": \"tip_water\"\n      },\n      {\n        \"dataRef\": \"tip_roads\"\n      },\n      {\n        \"dataRef\": \"park_access\",\n        \"getFnv\": \"count.tip_parks\",\n        \"title\": \"Parks within about 150 m\",\n        \"opacity\": 0.6,\n        \"legend\": true\n      }\n    ]\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Draw the streets, parks and water, with the heatmap of parks within about 150 m over them.",

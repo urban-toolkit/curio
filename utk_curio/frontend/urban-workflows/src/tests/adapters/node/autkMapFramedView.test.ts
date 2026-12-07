@@ -7,7 +7,8 @@
  * not.
  *
  * `applyCamera` is the grammar's build (_support/autkApplyCamera); the maps
- * are stand-ins of autk-map's, as in autkMapCamera.test.ts.
+ * are stand-ins of autk-map's, as in autkMapCamera.test.ts, which frame with
+ * autk-map's `fitBounds` (_support/autkMapFit).
  */
 jest.mock("@urban-toolkit/autk-db", () => ({}), { virtual: true });
 jest.mock("@urban-toolkit/autk-map", () => ({}), { virtual: true });
@@ -16,9 +17,10 @@ jest.mock("@urban-toolkit/autk-plot", () => ({}), { virtual: true });
 jest.mock("@urban-toolkit/autk-core", () => require("../../_support/autkApplyCamera").autkCoreAtLoad(), { virtual: true });
 jest.mock("@urban-toolkit/autk-compute", () => ({}), { virtual: true });
 
-import { attachSpecCameras, frameMaps, framingCamera, keepMapViews, mapViews, showFramedViews } from "../../../adapters/node/autkMapView";
+import { attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews } from "../../../adapters/node/autkMapView";
 import { grammarThatRan } from "../../_support/autkGrammarMaps";
 import { grammarApplyCamera } from "../../_support/autkApplyCamera";
+import { fittedCamera, withFitBounds } from "../../_support/autkMapFit";
 
 const applyCamera = grammarApplyCamera();
 
@@ -47,7 +49,11 @@ function standingCamera() {
   return camera;
 }
 
-/** An AutkMap drawing a block about 1,200 by 700 around (40, -10), on a canvas laid out at *laid* (480 by 300). */
+/**
+ * An AutkMap drawing a block about 1,200 by 700 around (40, -10), on a canvas
+ * laid out at *laid* (480 by 300), its renderer that size, as autk-map sizes
+ * it on the window resize a new layout brings, and its `fitBounds`.
+ */
 function blockMap(laid = { width: WIDTH, height: HEIGHT }) {
   const canvas = document.createElement("canvas");
   Object.defineProperty(canvas, "offsetWidth", { get: () => laid.width, configurable: true });
@@ -57,21 +63,24 @@ function blockMap(laid = { width: WIDTH, height: HEIGHT }) {
     position: new Float32Array([-560, -360, 640, -360, 640, 340, -560, 340]),
     _dimension: 2,
   };
-  const map: any = {
+  const map: any = withFitBounds({
     canvas,
     camera,
-    renderer: { pixelWidth: WIDTH * 2, pixelHeight: HEIGHT * 2 },
+    renderer: {
+      get pixelWidth() { return laid.width * 2; },
+      get pixelHeight() { return laid.height * 2; },
+    },
     layerManager: { layers: [block], hasOrigin: true, origin: [1000, 2000] },
     requestRender: jest.fn(),
-  };
+  });
   map.resetCamera = jest.fn(() => {
     camera.resetCamera([0, 1, 0], [0, 0, 0], [0, 0, 10000]);
   });
   return map;
 }
 
-/** Where the node frames the block: straight down on (40, -10), as high as fits it. */
-const FRAMED = framingCamera({ minX: -560, minY: -360, maxX: 640, maxY: 340, top: 0 }, WIDTH / HEIGHT, FOVY, FAR);
+/** Where the node frames the block with fitBounds: straight down on (40, -10), as high as fits it. */
+const FRAMED = fittedCamera([-560, -360, 640, 340], 0, WIDTH / HEIGHT, FOVY);
 const HIGH = FRAMED.eye[2];
 const STRAIGHT_DOWN: View = { eye: FRAMED.eye, lookAt: FRAMED.lookAt, up: [0, 1, 0] };
 
@@ -138,7 +147,7 @@ describe("the framed view of a map its camera turns", () => {
     frameMaps(grammar);
     // Square now: framed anew, the block's width would set a higher eye.
     laid.width = HEIGHT;
-    const anew = framingCamera({ minX: -560, minY: -360, maxX: 640, maxY: 340, top: 0 }, 1, FOVY, FAR);
+    const anew = fittedCamera([-560, -360, 640, 340], 0, 1, FOVY);
     expect(anew.eye[2]).toBeGreaterThan(HIGH * 1.2);
 
     const turnBack = showFramedViews(grammar);

@@ -755,15 +755,17 @@ def shadow_map(value: str, title: str, scale: dict) -> str:
         {"dataRef": "[!! input_2 !!]", "selectFields": ["building_id"],
          "getFnv": "status", "getFnvType": "categorical", "colorMapInterpolator": "schemeTableau10",
          "title": "Building"},
-        # The one pickable layer (Map Editor picks on the buildings itself
+        # The last color-mapped layer, which Autark gives the map's only legend,
+        # and the one pickable layer (Map Editor picks on the buildings itself
         # while editing).
         {"dataRef": "[!! input_1 !!]", "isPick": True, "getFnv": value, "getFnvType": "quantitative",
          "isColorMap": True, "colorMapInterpolator": "interpolateRdPu", **scale, "stroke": False, "opacity": 0.9,
          "title": title},
-        # Over the shadow, so the block stays visible.
+        # Over the shadow, so the block stays visible; a fixed color, so it
+        # takes no legend.
         {"dataRef": "[!! input_3 !!]", "color": "#ffd166", "stroke": "#e09f00", "opacity": 0.4,
          "title": "Block 1259"},
-    ], "showUi": {"legend": False}}})
+    ]}})
 
 
 def vega(spec: dict) -> str:
