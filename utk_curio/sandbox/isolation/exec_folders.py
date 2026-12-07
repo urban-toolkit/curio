@@ -402,8 +402,8 @@ class Folder:
         """What this folder holds, as ``os.DirEntry`` items sorted by name;
         ask each with ``follow_symlinks=False``. Read whole, for what must
         see every entry while it removes or moves others (pip's take); a
-        walk, a list and a removal read it one entry at a time instead
-        (:meth:`scan`)."""
+        walk, a list, a removal, a link and a copy of a tree read it one
+        entry at a time instead (:meth:`scan`)."""
         with os.scandir(self.path if self.fd is None else self.fd) as listing:
             return sorted(listing, key=lambda entry: entry.name)
 
@@ -652,19 +652,21 @@ def _empty(folder: Folder) -> None:
 
 def _link_entries(source: Folder, target: Folder) -> None:
     """Each regular file of *source* linked into *target* (:meth:`Folder.link_in`),
-    each folder made there and filled the same way; links, anything else,
-    and files :meth:`Folder.open_fd` refuses left out."""
-    for entry in source.entries():
-        if entry.is_dir(follow_symlinks=False):
-            try:
-                inner = source.child(entry.name)
-            except LinkRefused:
-                continue  # no longer a folder: left out
-            with inner, target.child(entry.name, create=True) as made:
-                _link_entries(inner, made)
-        elif entry.is_file(follow_symlinks=False):
-            with contextlib.suppress(NotARegularFile):  # left out
-                target.link_in(source, entry.name, entry.name)
+    each folder made there and filled the same way, as *source* is read, one
+    entry at a time (:meth:`Folder.scan`); links, anything else, and files
+    :meth:`Folder.open_fd` refuses left out."""
+    with contextlib.closing(source.scan()) as listing:
+        for entry in listing:
+            if entry.is_dir(follow_symlinks=False):
+                try:
+                    inner = source.child(entry.name)
+                except LinkRefused:
+                    continue  # no longer a folder: left out
+                with inner, target.child(entry.name, create=True) as made:
+                    _link_entries(inner, made)
+            elif entry.is_file(follow_symlinks=False):
+                with contextlib.suppress(NotARegularFile):  # left out
+                    target.link_in(source, entry.name, entry.name)
 
 
 # -- the bases ------------------------------------------------------------
@@ -948,8 +950,9 @@ def take_tree(source: Folder, target_path) -> list:
 
 def _copy_entry(source: Folder, target: Folder, name) -> None:
     """*name* of *source* copied into *target*, where the two are on
-    different filesystems: folders made, regular files copied, anything else
-    left out."""
+    different filesystems: folders made and copied as they are read, one
+    entry at a time (:meth:`Folder.scan`), regular files copied, anything
+    else left out."""
     status = source.stat_entry(name)
     if status is None:
         return
@@ -959,8 +962,9 @@ def _copy_entry(source: Folder, target: Folder, name) -> None:
         except LinkRefused:
             return
         with inner, target.child(name, create=True, owner=None, group=None) as made:
-            for entry in inner.entries():
-                _copy_entry(inner, made, entry.name)
+            with contextlib.closing(inner.scan()) as listing:
+                for entry in listing:
+                    _copy_entry(inner, made, entry.name)
     elif stat.S_ISREG(status.st_mode):
         with contextlib.suppress(NotARegularFile):  # left out
             with source.open_file(name) as handle:
