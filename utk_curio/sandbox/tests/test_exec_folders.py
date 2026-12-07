@@ -699,6 +699,80 @@ def test_a_walk_with_a_spent_budget_lists_nothing(tmp_path, monkeypatch):
     assert read == [], f"a walk with a spent budget read {len(read)} entries"
 
 
+def test_a_folder_is_removed_one_entry_at_a_time_as_it_is_read(tmp_path, monkeypatch):
+    """A folder's removal reads it one entry at a time and removes each entry
+    as it reads it: the first goes once at most two of the many entries it
+    holds were read, and every one goes, with the folder."""
+    (tmp_path / "base").mkdir()
+    many = _many_files(tmp_path / "base" / "many", 40)
+    read = Pulled(monkeypatch).names
+    read_at_first_unlink = []
+    real_unlink = os.unlink
+
+    def unlink(*args, **kwargs):
+        if not read_at_first_unlink:
+            read_at_first_unlink.append(len(read))
+        return real_unlink(*args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+    with exec_folders.open_base(tmp_path / "base") as base:
+        base.remove("many")
+
+    assert not os.path.lexists(many), "the removal left the folder"
+    assert read_at_first_unlink and read_at_first_unlink[0] <= 2, (
+        f"the first entry went once {read_at_first_unlink[:1]} of the 40 entries were read"
+    )
+
+
+def test_a_removal_reads_the_folder_again_for_an_entry_a_reading_skipped(tmp_path, monkeypatch):
+    """A folder's removal reads it again once it is read through, until a
+    reading removes nothing: an entry the first reading skips while the
+    others go is removed by the next, and the folder goes."""
+    (tmp_path / "base").mkdir()
+    many = _many_files(tmp_path / "base" / "many", 10)
+    listed = exec_folders.Folder.scan
+    readings = []
+
+    def scan(folder):
+        readings.append(folder.path)
+        for entry in listed(folder):
+            if len(readings) == 1 and entry.name == "f0003":
+                continue  # the first reading skips it
+            yield entry
+
+    monkeypatch.setattr(exec_folders.Folder, "scan", scan)
+    with exec_folders.open_base(tmp_path / "base") as base:
+        base.remove("many")
+
+    assert not os.path.lexists(many), "the removal left an entry its first reading skipped"
+    assert len(readings) >= 2
+
+
+def test_a_removal_ends_once_a_reading_removes_nothing(tmp_path, monkeypatch):
+    """What cannot be removed stays, with the folder that holds it, and the
+    removal ends once a reading of that folder removes nothing: everything
+    else goes."""
+    (tmp_path / "base").mkdir()
+    many = _many_files(tmp_path / "base" / "many", 5)
+    real_unlink = os.unlink
+
+    def unlink(path, *args, **kwargs):
+        if os.fspath(path) == "f0002":
+            raise PermissionError(errno.EPERM, "it stays")
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+
+    def remove():
+        with exec_folders.open_base(tmp_path / "base") as base:
+            return base.remove("many")
+
+    outcome = _on_a_thread(remove, str(tmp_path / "no-pipe"), seconds=10.0)[0]
+
+    assert outcome == {"returned": False}, "the removal did not end, or said it removed the folder"
+    assert sorted(os.listdir(many)) == ["f0002"]
+
+
 def test_a_link_is_made_in_the_folder_asked_for_in_place_of_nothing(tree):
     """A link is made in the folder it is asked for, under a plain name,
     never in place of what has that name, and leads where it was asked to."""

@@ -261,12 +261,18 @@ def test_a_datasets_files_go_from_each_run_as_its_folder_is_read(confined, monke
     )
 
 
-def test_the_sweep_leaves_a_runs_folder_it_did_not_read_whole(confined, monkeypatch):
-    """The sweep reads a run's folder within a budget of entries: a folder
-    holding more is left as it is, however old, once the budget's entries
-    and one more were read of it."""
+def test_the_sweep_removes_an_old_runs_folder_once_its_budget_is_read_and_keeps_a_fresh_one(
+    confined, monkeypatch,
+):
+    """The sweep reads a run's folder within a budget of entries: of a folder
+    holding more, once it read the budget's entries and one more, it dates
+    the folder by the newest time it read, the folder's own change time
+    among them. A fresh one stays, though its files' and its own write times
+    were set back; an old one goes, its removal started with no more of it
+    read."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.runs import kept
+    from utk_curio.sandbox.isolation import exec_folders
 
     run = _media() / "kept" / RUN
     run.mkdir(parents=True)
@@ -277,12 +283,29 @@ def test_the_sweep_leaves_a_runs_folder_it_did_not_read_whole(confined, monkeypa
     os.utime(run, (old, old))
     monkeypatch.setattr(media_dirs, "RUN_FOLDER_ENTRIES", BUDGET)
     pulled = folder_links.Pulled(monkeypatch)
+    read_at_removal = []
+    real_remove = exec_folders.Folder.remove
+
+    def remove(folder, *args, **kwargs):
+        read_at_removal.append(pulled.of(FILES))
+        return real_remove(folder, *args, **kwargs)
+
+    monkeypatch.setattr(exec_folders.Folder, "remove", remove)
 
     kept.sweep_kept_media()
 
-    assert run.is_dir(), "the sweep removed a run's folder it read only in part"
     read = pulled.of(FILES)
-    assert read <= BUDGET + 1, f"the sweep read {read} of the {len(FILES)} files of a run's folder"
+    assert read <= BUDGET + 1, f"the sweep read {read} of the {len(FILES)} files of a fresh run's folder"
+    assert run.is_dir(), "the sweep removed a fresh run's folder whose write times were set back"
+
+    pulled.names.clear()
+    read_at_removal.clear()
+    kept.sweep_kept_media(now=time.time() + kept.KEPT_MEDIA_GRACE_SECONDS + 60)
+
+    assert not os.path.lexists(run), "the sweep kept an old run's folder it read only in part"
+    assert read_at_removal and read_at_removal[0] <= BUDGET + 1, (
+        f"the old run's folder's removal started once {read_at_removal[:1]} of its {len(FILES)} files were read"
+    )
 
 
 def test_a_runs_size_counts_the_folder_its_names_lead_to_only(confined):
