@@ -175,6 +175,28 @@ def _node_code_env() -> dict[str, str] | None:
     return node_code_environment.for_node_code(os.environ)
 
 
+def _as_node_code(cmd: list[str], *, in_front: str | None = None,
+                  pip: bool = True) -> tuple[list[str], dict[str, str] | None]:
+    """How *cmd* starts: its arguments, and its environment, None for this
+    process's own. *cmd* is a run of pip into a tree or, with *pip* False,
+    the import check after it; *in_front* is a tree that goes first on its
+    ``PYTHONPATH``.
+
+    Where node code runs confined as an execution account
+    (``exec_folders.confined_uid``), each starts as node code does: bounded
+    and as that account (:func:`_bounded`), with node code's environment
+    (:func:`_node_code_env`). Anywhere else each starts as before: pip
+    bounded and the import check not, with this process's environment."""
+    node_env = _node_code_env()
+    args = _bounded(cmd) if pip or node_env is not None else list(cmd)
+    if in_front is None:
+        return args, node_env
+    env = dict(os.environ) if node_env is None else node_env
+    existing = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = f"{in_front}{os.pathsep}{existing}" if existing else str(in_front)
+    return args, env
+
+
 def _pip_account() -> tuple[int, int] | None:
     """``(uid, gid)`` of the account pip runs as when it is not this
     process's: the execution account :func:`_bounded` drops to, which
@@ -932,16 +954,10 @@ def _run_target_probe(names, search_path,
 
     Where node code runs confined as an execution account
     (``exec_folders.confined_uid``), the check runs as node code does:
-    started as pip is (:func:`_bounded`), as that account, with node code's
-    environment (:func:`_node_code_env`). Anywhere else it runs as this
-    process, with this process's environment.
+    started as pip is, as that account, with node code's environment
+    (:func:`_as_node_code`). Anywhere else it runs as this process, with
+    this process's environment.
     """
-    node_env = _node_code_env()
-    env = node_env or dict(os.environ)
-    existing = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = (
-        f"{search_path}{os.pathsep}{existing}" if existing else str(search_path)
-    )
     payload = json.dumps({"names": names, "nonLibrary": sorted(_NON_LIBRARY_MODULES)})
     # The WORKER's interpreter, not this process's. An overlay exists to be
     # imported by a backend handler, and handlers run under
@@ -958,11 +974,11 @@ def _run_target_probe(names, search_path,
     # rather than inheriting a pin meant for handlers, which would answer for
     # an interpreter nothing imports the tree from.
     interpreter = interpreter or sandbox_interpreter()
-    cmd = [interpreter, "-c", _TARGET_PROBE_SRC]
+    args, env = _as_node_code([interpreter, "-c", _TARGET_PROBE_SRC], in_front=search_path, pip=False)
 
     try:
         proc = subprocess.run(
-            _bounded(cmd) if node_env else cmd,
+            args,
             input=payload,
             capture_output=True,
             text=True,
@@ -1271,16 +1287,14 @@ def _resolved_in_front(deps: Mapping[str, str], target_dir: str) -> list[tuple[s
     only first, then, where one has no wheel, with builds, whose metadata a
     build backend makes."""
     specs = [_spec_argv(name, spec) for name, spec in sorted(deps.items())]
-    env = _node_code_env() or dict(os.environ)
-    existing = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = f"{target_dir}{os.pathsep}{existing}" if existing else str(target_dir)
     base = [sys.executable, "-m", "pip", "install", "--no-input", "--dry-run", "--quiet", "--report", "-"]
 
     def dry_run(cmd):
         log.info("Running %s", " ".join(cmd))
+        args, env = _as_node_code(cmd, in_front=target_dir)
         try:
             return subprocess.run(
-                _bounded(cmd), capture_output=True, text=True, env=env, timeout=_PIP_TIMEOUT_SECONDS,
+                args, capture_output=True, text=True, env=env, timeout=_PIP_TIMEOUT_SECONDS,
             )
         except subprocess.TimeoutExpired as exc:
             raise PipInstallError(
@@ -1307,8 +1321,8 @@ def _install_to_target(
     :func:`install_python_deps_to_target`, which holds the tree's lock:
     wheels only, then a build where a dependency has no wheel. With
     *no_deps*, the requirements alone, none of what they need. Where node
-    code runs confined, each run starts with node code's environment
-    (:func:`_node_code_env`)."""
+    code runs confined, each run starts as node code does
+    (:func:`_as_node_code`)."""
     specs = [_spec_argv(name, spec) for name, spec in sorted(deps.items())]
     base = [sys.executable, "-m", "pip", "install", "--no-input",
             "--target", str(target_dir), *(["--no-deps"] if no_deps else [])]
@@ -1319,10 +1333,10 @@ def _install_to_target(
     # execution user exists.
     cmd = [*base, WHEEL_ONLY_ARG, *specs]
     log.info("Running %s", " ".join(cmd))
+    args, env = _as_node_code(cmd)
     if on_line is not None:
         proc = subprocess.Popen(
-            _bounded(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            env=_node_code_env(),
+            args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
         )
         last_lines: list[str] = []
         if proc.stdout is not None:
@@ -1362,8 +1376,7 @@ def _install_to_target(
         return InstallReport(installed=specs, skipped=[])
     try:
         proc = subprocess.run(
-            _bounded(cmd), capture_output=True, text=True, timeout=_PIP_TIMEOUT_SECONDS,
-            env=_node_code_env(),
+            args, capture_output=True, text=True, timeout=_PIP_TIMEOUT_SECONDS, env=env,
         )
     except subprocess.TimeoutExpired as exc:
         raise PipInstallError(
@@ -1401,10 +1414,10 @@ def _install_to_target_allowing_builds(base, specs, deps, *, on_line=None):
     """
     cmd = [*base, *specs]
     log.info("Running %s", " ".join(cmd))
+    args, env = _as_node_code(cmd)
     if on_line is not None:
         proc = subprocess.Popen(
-            _bounded(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            env=_node_code_env(),
+            args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
         )
         last_lines: list[str] = []
         if proc.stdout is not None:
@@ -1431,8 +1444,7 @@ def _install_to_target_allowing_builds(base, specs, deps, *, on_line=None):
 
     try:
         proc = subprocess.run(
-            _bounded(cmd), capture_output=True, text=True, timeout=_PIP_TIMEOUT_SECONDS,
-            env=_node_code_env(),
+            args, capture_output=True, text=True, timeout=_PIP_TIMEOUT_SECONDS, env=env,
         )
     except subprocess.TimeoutExpired as exc:
         raise PipInstallError(
