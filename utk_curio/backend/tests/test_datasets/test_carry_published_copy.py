@@ -601,8 +601,8 @@ def test_a_copy_stopped_partway_puts_back_the_index_it_added_rows_to(confined, t
 def test_a_copy_stopped_by_an_index_it_cannot_read_takes_back_what_it_put(confined, tmp_path):
     """A copy whose second collection's index cannot be read, which pyarrow
     raises as no OSError, takes back the first collection it made and the
-    runs' folders it put, as a copy that finds no room does, and raises what
-    stopped it."""
+    runs' folders it put, as a copy that finds no room does, and says that
+    the files could not be copied, giving no reason."""
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
     from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.datasets.repositories import index as index_repo
@@ -617,7 +617,67 @@ def test_a_copy_stopped_by_an_index_it_cannot_read_takes_back_what_it_put(confin
     assert not dataset_dir(TO, f"{COLLECTION}@1").exists(), "a copy that failed left the collection it made"
     assert index_repo.get_by_dir(TO, f"{COLLECTION}@1") is None, "a copy that failed left its collection indexed"
     assert _runs_held(TO) == [], f"a copy that failed left runs' folders: {_runs_held(TO)}"
-    assert refused is not None and refused[0] == "ArrowInvalid", refused
+    assert refused == ("FilesNotCopied", 500, "The files of Rows could not be copied."), refused
+
+
+def test_a_copy_whose_store_cannot_be_locked_says_why(confined, tmp_path, monkeypatch):
+    """A copy into another account that finds no room for its store's lock,
+    before it puts anything, says so, naming the dataset."""
+    from utk_curio.backend.app.common import file_locks
+    from utk_curio.backend.app.datasets.install import carry
+
+    _run(FROM, confined)
+    rows = _rows(tmp_path / "copy")
+
+    def no_room(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(tmp_path))
+
+    monkeypatch.setattr(file_locks, "exclusive_lock", no_room)
+
+    refused = _refusal(lambda: carry.into_account(carry.Account(FROM), TO, [rows]))
+
+    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert _runs_held(TO) == [], f"a copy that could not lock its store put runs' folders: {_runs_held(TO)}"
+
+
+def test_a_publish_stopped_by_an_index_it_cannot_read_says_so_and_keeps_nothing(confined, tmp_path):
+    """A publish whose collection's index cannot be read, which pyarrow
+    raises as no OSError, keeps nothing for the dataset and says that its
+    files could not be copied, giving no reason."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    _run(FROM, confined)
+    _collection(FROM, COLLECTION, index=b"not a parquet file")
+    entry = _rows(tmp_path / "catalog")
+
+    refused = _refusal(lambda: carry.publish(FROM, entry))
+
+    assert refused == ("FilesNotCopied", 500, "The files of Rows could not be copied."), refused
+    assert _held_whole(carry.companion(entry.name)) is None, "a publish that failed kept files for the dataset"
+
+
+def test_a_folder_copy_a_full_disk_stops_takes_back_what_it_made_and_says_why(app, tmp_path, monkeypatch):
+    """The one copy of a dataset's folder (``carry.copy_folder``), where the
+    disk has no room for its files, which ``shutil.copytree`` raises as a
+    ``shutil.Error`` with no reason, says why, naming the dataset, and leaves
+    no part of the copy. With room, it copies the folder whole."""
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.tests._support.full_disk import NoRoom
+
+    source = _rows(tmp_path / "source")
+    full = NoRoom(monkeypatch).fill(tmp_path / "store")
+    target = tmp_path / "store" / ENTRY
+    target.parent.mkdir()
+
+    refused = _refusal(lambda: carry.copy_folder(source, target, "Rows"))
+
+    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+    assert full.failed, "the copy wrote nothing where the disk had no room"
+    assert not os.path.lexists(target), f"a copy that failed left {sorted(os.listdir(target))}"
+    full.empty()
+    carry.copy_folder(source, target, "Rows")
+    copied = [(target / name).read_bytes() == (source / name).read_bytes() for name in ("manifest.json", "data/rows.json")]
+    assert copied == [True, True], copied
 
 
 def _held_whole(folder):
