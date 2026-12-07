@@ -400,9 +400,10 @@ class Folder:
 
     def entries(self) -> list:
         """What this folder holds, as ``os.DirEntry`` items sorted by name;
-        ask each with ``follow_symlinks=False``. Read whole, for what changes
-        the folder while it goes through it; a walk and a list read it one
-        entry at a time instead (:meth:`scan`)."""
+        ask each with ``follow_symlinks=False``. Read whole, for what must
+        see every entry while it removes or moves others (pip's take); a
+        walk, a list and a removal read it one entry at a time instead
+        (:meth:`scan`)."""
         with os.scandir(self.path if self.fd is None else self.fd) as listing:
             return sorted(listing, key=lambda entry: entry.name)
 
@@ -517,34 +518,41 @@ class Folder:
         else:
             os.unlink(name, dir_fd=self.fd)
 
-    def remove(self, name) -> None:
+    def _unlinked(self, name) -> bool:
+        """Whether :meth:`_unlink` removed *name*: not when it was gone
+        already, nor when it stays."""
+        try:
+            self._unlink(name)
+        except OSError:
+            return False  # gone already, or it stays
+        return True
+
+    def remove(self, name) -> bool:
         """Remove *name* from this folder, wherever it leads: a file or a
-        link as it is, a folder with everything in it, walked by descriptor.
-        What cannot be removed stays, as ``shutil.rmtree(ignore_errors=True)``
-        leaves it."""
+        link as it is, a folder with everything in it, walked by descriptor
+        and read one entry at a time (:func:`_empty`). What cannot be removed
+        stays, as ``shutil.rmtree(ignore_errors=True)`` leaves it. Whether
+        this call removed *name*."""
         name = plain_name(name)
         status = self.stat_entry(name)
         if status is None:
-            return
+            return False
         if not stat.S_ISDIR(status.st_mode):
-            with contextlib.suppress(OSError):  # gone already, or it stays
-                self._unlink(name)
-            return
+            return self._unlinked(name)
         try:
             folder = self.child(name)
         except LinkRefused:
-            with contextlib.suppress(OSError):  # no longer a folder: removed as it is now
-                self._unlink(name)
-            return
+            return self._unlinked(name)  # no longer a folder: removed as it is now
         with folder:
-            for entry in folder.entries():
-                with contextlib.suppress(OSError):  # it stays, as the rest is removed
-                    folder.remove(entry.name)
-        with contextlib.suppress(OSError):  # not empty: what stays keeps it
+            _empty(folder)
+        try:
             if self.fd is None:
                 os.rmdir(self.at(name))
             else:
                 os.rmdir(name, dir_fd=self.fd)
+        except OSError:
+            return False  # not empty: what stays keeps it
+        return True
 
     def link_tree_in(self, source: "Folder", new_name) -> bool:
         """The folder *source*'s regular files given second names in a new
@@ -621,6 +629,25 @@ def _again(folder: Folder) -> Folder:
                       depth=folder.depth)
     return Folder(os.dup(folder.fd), folder.path, owner=folder.owner, group=folder.group,
                   account=folder.account, dev=folder.dev, depth=folder.depth)
+
+
+def _empty(folder: Folder) -> None:
+    """Remove what *folder* holds, each entry as it is read
+    (:meth:`Folder.scan`): a folder with everything in it
+    (:meth:`Folder.remove`), anything else as it is. Read again once read
+    through, until a reading removes nothing: an entry a filesystem's
+    reading skips while others go is found by the next, and what cannot be
+    removed ends it."""
+    removed = True
+    while removed:
+        removed = False
+        with contextlib.closing(folder.scan()) as listing:
+            for entry in listing:
+                with contextlib.suppress(OSError):  # it stays, as the rest is removed
+                    if entry.is_dir(follow_symlinks=False):
+                        removed = folder.remove(entry.name) or removed
+                    else:
+                        removed = folder._unlinked(entry.name) or removed
 
 
 def _link_entries(source: Folder, target: Folder) -> None:

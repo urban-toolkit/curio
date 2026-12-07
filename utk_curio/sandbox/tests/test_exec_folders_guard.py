@@ -227,6 +227,7 @@ MODULE_CALLS = {
     "Folder.scan": {"os.scandir": 1},
     "Folder.stat_entry": {"os.lstat": 1, "os.stat": 1},
     "Folder.take": {"os.fchmod": 2, "os.fchown": 2, "os.fstat": 2},
+    "_empty": {".is_dir": 1},
     "_link_docs": {"os.readlink": 2, "os.remove": 1, "os.replace": 1, "os.symlink": 4, "os.unlink": 1},
     "_link_entries": {".is_dir": 1, ".is_file": 1},
     "_opened_base": {"os.fstat": 3, "os.open": 3, "os.path.isdir": 1, "os.path.realpath": 1},

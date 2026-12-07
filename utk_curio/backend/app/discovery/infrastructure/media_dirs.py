@@ -409,7 +409,7 @@ def forget_gone_runs_thumbnails() -> int:
 
 #: The most entries the size or the last write of one run's folder reads
 #: (:func:`kept_bytes`, :func:`last_written`): of a folder that holds more,
-#: neither is known.
+#: its size is not known, and its last write is the newest time read.
 RUN_FOLDER_ENTRIES = 100_000
 
 
@@ -465,10 +465,13 @@ def last_written(account: str, names) -> float | None:
     or the folder itself, was last written: a step writes deep in its folder,
     which leaves the folder's own time alone. Read by descriptor from that
     media folder, following no link (``exec_folders.walk``), so a link and
-    what it leads to count no time. None when the folder is not there, is
-    not reached without following a link, or holds more than
-    :data:`RUN_FOLDER_ENTRIES` entries, the most it reads: the sweep leaves
-    such a folder (``kept.sweep_kept_media``)."""
+    what it leads to count no time. Of a folder that holds more than
+    :data:`RUN_FOLDER_ENTRIES` entries, the most it reads, the newest of the
+    times it read and of the folder's own change time, which only moves on:
+    a run writes in its folder while it lasts, so the sweep
+    (``kept.sweep_kept_media``) takes it days after its run, as any other.
+    None when the folder is not there or is not reached without following a
+    link."""
     from utk_curio.sandbox.isolation import exec_folders
 
     names = tuple(names or ())
@@ -482,9 +485,15 @@ def last_written(account: str, names) -> float | None:
     if run is None:
         return None
     budget = [RUN_FOLDER_ENTRIES]
+    own = newest = None
     with run:
-        newest = max(status.st_mtime for _names, status in exec_folders.walk(run, budget=budget))
-    return None if budget[0] < 0 else newest
+        for _names, status in exec_folders.walk(run, budget=budget):
+            if own is None:
+                own = status
+            newest = status.st_mtime if newest is None else max(newest, status.st_mtime)
+    if budget[0] < 0:
+        return max(newest, own.st_ctime)
+    return newest
 
 
 def forget_visitors(user_key: str) -> None:
