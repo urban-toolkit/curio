@@ -268,16 +268,23 @@ def test_reads_of_rasters_run_side_by_side(read_children):
 
 def test_a_read_over_its_budget_says_what_stopped_it(read_children, monkeypatch):
     """A read held to 64 MB that needs more is stopped there, and ``/raster``
-    answers 500 with the budget it went over. The raster is one strip of
-    128 MiB, every cell filled, so serving it holds the whole strip at once."""
+    answers 500 with the budget it went over, while a small raster is served
+    whole at that budget. The large raster is one strip of 128 MiB, every
+    cell filled, so serving it holds the whole strip at once."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
     from utk_curio.sandbox.isolation import node_cgroups, runner
 
     if read_children.memory_limit != node_cgroups.CGROUP:
         pytest.fail("the zygote's children have no cgroup here; CI's containers give them one")
     monkeypatch.setattr(runner, "READ_MEMORY_MB", 64, raising=False)
-    import numpy as np
-    import rasterio
-    from rasterio.transform import from_origin
+
+    small_status, small_payload = _raster(_stored(_cells_tif(read_children.folder / "cells.tif")))
+
+    assert small_status == 200, f"a small raster was not served at the same budget: {small_payload[:500]!r}"
+    assert _cells(small_payload) == [[CELL] * 4] * 3
 
     path = read_children.folder / "large.tif"
     with rasterio.open(
