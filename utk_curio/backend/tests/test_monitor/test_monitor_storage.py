@@ -90,9 +90,11 @@ class TestPayload:
 
 
 class TestResilience:
-    def test_a_missing_area_is_zero_rather_than_an_error(self, client, state_root):
+    def test_a_missing_area_is_zero_rather_than_an_error(self, client, state_root, monkeypatch):
         # No exec-overlays directory exists unless isolation ran. That is the
-        # ordinary case on a laptop, not a failure.
+        # ordinary case on a laptop, not a failure. It is beside the shared
+        # data folder, here a fresh one.
+        monkeypatch.setenv("CURIO_SHARED_DATA", str(state_root / "data"))
         storage.reset()
 
         body = client.get("/api/monitor/storage").get_json()
@@ -159,6 +161,62 @@ class TestLinkedFiles:
         rows = {row["area"]: row for row in body["breakdown"]}
         assert (rows["users"]["bytes"], rows["users"]["files"]) == (4096, 1)
         assert body["userStores"]["totalBytes"] == 4096
+
+
+class TestWhereTheAreasAre:
+    """Each area is measured where the rest of Curio reads it: the shared
+    data folder named from the launch folder, ``exec-scratch`` and the
+    accounts' node libraries (``exec-overlays``) beside it."""
+
+    def test_a_relative_shared_data_folder_is_read_from_the_launch_folder(
+        self, client, state_root, tmp_path, monkeypatch,
+    ):
+        """A relative ``CURIO_SHARED_DATA`` names a folder of the launch
+        folder (``CURIO_LAUNCH_CWD``), whatever the backend's working folder:
+        the tab measures that folder and the ``exec-scratch`` beside it, and
+        nothing of the working folder's folders of the same names."""
+        launch = tmp_path / "launch"
+        (launch / "shared" / "data" / "artifacts").mkdir(parents=True)
+        (launch / "shared" / "data" / "artifacts" / "a.parquet").write_bytes(b"x" * 300)
+        (launch / "shared" / "exec-scratch" / "users" / "7").mkdir(parents=True)
+        (launch / "shared" / "exec-scratch" / "users" / "7" / "f.bin").write_bytes(b"y" * 70)
+        working = tmp_path / "working"
+        (working / "shared" / "data").mkdir(parents=True)
+        (working / "shared" / "data" / "w.bin").write_bytes(b"z" * 5)
+        (working / "shared" / "exec-scratch").mkdir()
+        (working / "shared" / "exec-scratch" / "w.bin").write_bytes(b"z" * 5)
+        monkeypatch.setenv("CURIO_LAUNCH_CWD", str(launch))
+        monkeypatch.setenv("CURIO_SHARED_DATA", os.path.join("shared", "data"))
+        monkeypatch.chdir(working)
+        storage.reset()
+
+        body = client.get("/api/monitor/storage").get_json()
+
+        rows = {row["area"]: row for row in body["breakdown"]}
+        assert (rows["data"]["bytes"], rows["data"]["files"]) == (300, 1), rows["data"]
+        assert (rows["exec-scratch"]["bytes"], rows["exec-scratch"]["files"]) == (70, 1), rows["exec-scratch"]
+
+    def test_the_node_libraries_beside_a_shared_data_folder_outside_the_curio_folder_are_measured(
+        self, client, state_root, tmp_path, monkeypatch,
+    ):
+        """The accounts' node libraries (``exec-overlays``) are beside the
+        shared data folder, wherever it is: with the shared data folder
+        outside the Curio folder, the tab measures the libraries beside it,
+        and nothing of a folder of that name in the Curio folder."""
+        data = tmp_path / "elsewhere" / "data"
+        data.mkdir(parents=True)
+        library = tmp_path / "elsewhere" / "exec-overlays" / "users" / "7" / "lib"
+        library.mkdir(parents=True)
+        (library / "module.py").write_bytes(b"x" * 120)
+        (state_root / "exec-overlays").mkdir()
+        (state_root / "exec-overlays" / "other.bin").write_bytes(b"y" * 9)
+        monkeypatch.setenv("CURIO_SHARED_DATA", str(data))
+        storage.reset()
+
+        body = client.get("/api/monitor/storage").get_json()
+
+        rows = {row["area"]: row for row in body["breakdown"]}
+        assert (rows["exec-overlays"]["bytes"], rows["exec-overlays"]["files"]) == (120, 1), rows["exec-overlays"]
 
 
 class TestFoldersReplacedByLinks:
