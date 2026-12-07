@@ -474,12 +474,15 @@ class _Fixed:
     """What a start did to the files publishing kept: how many it made fixed
     copies, how many names of accounts' runs' folders it pointed at them,
     how many published datasets name no publisher it reads, and how many
-    runs' folders and files it left for the next start."""
+    published datasets and files it left for the next start; and which
+    accounts' runs' folders it took the temporary names a stopped start left
+    out of (:func:`_point_at`)."""
 
     files: int = 0
     names: int = 0
     unread: int = 0
     left: int = 0
+    cleaned: set = field(default_factory=set)
 
 
 def fixed_copies_at_start() -> str | None:
@@ -490,23 +493,42 @@ def fixed_copies_at_start() -> str | None:
     the file it replaced in an account's run's folder of the same name, but
     the publisher's own, is pointed at the copy (:func:`_fix_file`). It all
     goes by descriptor, following no link, and each run's folder of a
-    companion is read for at most ``media_dirs.RUN_FOLDER_ENTRIES`` entries.
-    A mark beside the companions, written once nothing is left, says it is
-    done, and is read first, so a later start does nothing. Returns the line
-    the start logs; None, having written nothing, when a start did it
-    already or nothing was ever published."""
+    companion is walked whole. A mark beside the companions, written once
+    nothing is left, says it is done and as which account the server ran,
+    whose fixed copies they are, and is read first: a later start as that
+    account does nothing, and one as another account makes them its own
+    fixed copies again. Returns the line the start logs; None, having
+    written nothing, when a start as this account did it already or nothing
+    was ever published."""
     from utk_curio.backend.app.common.user_storage import users_base
 
     published = users_base().parent / PUBLISHED
-    if not published.is_dir() or (published / _FIXED_MARK).exists():
+    if not published.is_dir() or _marked(published / _FIXED_MARK):
         return None
     fixed = _make_fixed_copies(published)
     if not fixed.left:
-        (published / _FIXED_MARK).write_text("done\n", encoding="utf-8")
+        (published / _FIXED_MARK).write_text(f"{_server_account()}\n", encoding="utf-8")
     return (
         f"Published datasets: {fixed.files} file(s) made fixed copies, {fixed.names} added copy(ies) "
         f"pointed at them, {fixed.unread} naming no publisher, {fixed.left} left for the next start"
     )
+
+
+def _server_account() -> str:
+    """The account this process runs as, as the mark of
+    :func:`fixed_copies_at_start` records it: its user id, or ``-`` on a
+    system that has none."""
+    return str(os.geteuid()) if hasattr(os, "geteuid") else "-"
+
+
+def _marked(mark: Path) -> bool:
+    """Whether the mark *mark* says a start as this process's account made
+    the files publishing kept fixed copies: not when there is none, or it
+    names another account, or it cannot be read."""
+    try:
+        return mark.read_text(encoding="utf-8").strip() == _server_account()
+    except (OSError, ValueError):
+        return False  # no mark this account wrote: the start makes them again
 
 
 def _make_fixed_copies(published: Path) -> _Fixed:
@@ -514,7 +536,9 @@ def _make_fixed_copies(published: Path) -> _Fixed:
     the accounts' runs' folders of the names the companions keep, listed
     once, and each companion's runs' folders made fixed copies, the names of
     every account's run's folder but the publisher's pointed at them, and
-    none where the published dataset names no publisher it reads."""
+    none where the published dataset names no publisher it reads. A
+    published dataset whose manifest cannot be read is left whole for the
+    next start."""
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
     fixed = _Fixed()
@@ -522,7 +546,12 @@ def _make_fixed_copies(published: Path) -> _Fixed:
     holders = _holders({name for names in runs.values() for name in names})
     for entry, names in runs.items():
         own = {account for name in names for account, below in holders.get(name, ()) if below == (KEPT_MEDIA, name)}
-        known, publisher = _publisher_of(entry, own)
+        try:
+            known, publisher = _publisher_of(entry, own)
+        except OSError:
+            fixed.left += 1
+            logger.warning("The manifest of the published dataset %s could not be read", entry, exc_info=True)
+            continue
         if not known:
             fixed.unread += 1
         for name in names:
@@ -580,14 +609,15 @@ def _publisher_of(entry_name: str, keys) -> tuple[bool, str | None]:
     """Whether the shared catalog's *entry_name* names its publisher, and
     which of the accounts *keys* it names: the one whose user is the
     publisher its manifest records (``str(user)``, as publishing records
-    it), None when it is none of them."""
+    it), None when it is none of them. A manifest that is not there or is
+    not one names none; one that cannot be read raises its ``OSError``."""
     from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest_from_dir
     from utk_curio.backend.app.datasets.infrastructure.storage import catalog_root
     from utk_curio.backend.app.users import repositories as user_repo
 
     try:
         publisher = load_dataset_manifest_from_dir(catalog_root() / entry_name).publisher
-    except (ManifestError, OSError, ValueError):
+    except (ManifestError, ValueError):
         return False, None
     for key in sorted(keys):
         user = user_repo.user_by_id(int(key)) if key.isdigit() else None
@@ -601,10 +631,10 @@ def _fix_run_folder(entry_dir: Path, name: str, publisher: str | None, others, f
     fixed copy where it is not one or is a second name of the *publisher*'s
     file (:func:`_unfixed`), the names of the file it replaced in the
     accounts' runs' folders *others* pointed at the copy (:func:`_fix_file`).
-    The folder is walked by descriptor, for at most
-    ``media_dirs.RUN_FOLDER_ENTRIES`` entries, and one that holds more is
-    left for the next start. A temporary name a stopped start left goes."""
-    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    The folder is walked whole by descriptor, each file done as the walk
+    reads it, so one start does a folder of any size; as an add, it leaves
+    out what is more than ``exec_folders.DEPTH`` folders deep. A temporary
+    name a stopped start left goes."""
     from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
@@ -616,14 +646,9 @@ def _fix_run_folder(entry_dir: Path, name: str, publisher: str | None, others, f
     with run:
         # What publishing kept before is second names of what node code wrote.
         run.account = exec_folders.confined_uid()
-        budget = [media_dirs.RUN_FOLDER_ENTRIES]
-        files = [
-            (names, status) for names, status in exec_folders.walk(run, budget=budget, too_deep_spends=True)
-            if names and stat.S_ISREG(status.st_mode)
-        ]
-        if budget[0] < 0:
-            fixed.left += 1
-        for names, status in files:
+        for names, status in exec_folders.walk(run):
+            if not names or not stat.S_ISREG(status.st_mode):
+                continue  # the folder itself, or one in it
             if _FIXED_PART_RE.match(names[-1]):
                 _remove(run, names)
             elif _unfixed(status, publisher, name, names):
@@ -673,7 +698,7 @@ def _fix_file(run, names, status, others, fixed: _Fixed) -> None:
                 here.copy_in(handle, part, mode=exec_folders.FIXED_MODE)
             copied = True
             for account, below in others:
-                fixed.names += _point_at(here, part, account, (*below, *folders), leaf, status)
+                fixed.names += _point_at(here, part, account, (*below, *folders), leaf, status, fixed.cleaned)
             here.rename_entry(part, here, leaf)
             fixed.files += 1
             done = True
@@ -687,11 +712,13 @@ def _fix_file(run, names, status, others, fixed: _Fixed) -> None:
                 here.remove(part)
 
 
-def _point_at(here, part: str, account: str, below, leaf: str, status) -> int:
+def _point_at(here, part: str, account: str, below, leaf: str, status, cleaned: set) -> int:
     """Point the name *leaf* of the folder *below* in the media folder of
     *account* at the fixed copy *part* of the folder *here*, when that name
     is of the file *status* is of: a second name of the copy made beside it,
-    then renamed over it. How many names it pointed, 1 or 0."""
+    then renamed over it. The first time a start opens that folder, the
+    temporary names a stopped start left in it go first (:func:`_remove_parts`);
+    *cleaned* holds the folders it opened. How many names it pointed, 1 or 0."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
     try:
@@ -699,6 +726,9 @@ def _point_at(here, part: str, account: str, below, leaf: str, status) -> int:
     except (OSError, ValueError):
         return 0  # not there, or not reached without following a link
     with there:
+        if (account, tuple(below)) not in cleaned:
+            cleaned.add((account, tuple(below)))
+            _remove_parts(there)
         now = there.stat_entry(leaf)
         if now is None or (now.st_dev, now.st_ino) != (status.st_dev, status.st_ino):
             return 0
@@ -710,6 +740,21 @@ def _point_at(here, part: str, account: str, below, leaf: str, status) -> int:
             there.remove(name)
             raise
     return 1
+
+
+def _remove_parts(folder) -> None:
+    """Remove from *folder*, a folder of an account's run's folder open by
+    descriptor, each regular file of a temporary name a start stopped
+    partway left (:data:`_FIXED_PART_RE`), read one entry at a time, then
+    each removed by its name."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    left = [
+        name for name, status in exec_folders.statuses(folder)
+        if _FIXED_PART_RE.match(name) and stat.S_ISREG(status.st_mode)
+    ]
+    for name in left:
+        folder.remove(name)
 
 
 def _remove(run, names) -> None:
