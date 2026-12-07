@@ -2,10 +2,10 @@
 the publisher's later runs leave as it was, and each copy of the dataset into
 another account brings those files: an add links the fixed copy, and copies
 a file that is not one yet, while Save a copy and an owner's Apply give the
-account a copy of its own, and a copy that fails takes back what it put. At a
-start, the files of each dataset published before are made fixed copies, once
-for the account the server runs as, every file of a run's folder however many
-it holds.
+account a copy of its own, and a copy that fails takes back what it put, the
+collections it made among it, and says why. At a start, the files of each
+dataset published before are made fixed copies, once for the account the
+server runs as, every file of a run's folder however many it holds.
 
 Node code runs confined as the execution account here, as a hosted deployment
 runs it (``folder_links.confined``). The unit job runs these as the account
@@ -36,7 +36,10 @@ HANDS_OVER = hasattr(os, "geteuid") and os.geteuid() == 0
 RUN = "k" + "0" * 31 + "1"
 RUN2 = "k" + "0" * 31 + "2"
 COLLECTION = "imported.x0123456789ab"
+COLLECTION2 = "imported.x0123456789cd"
 FILE_ID = "0123456789abcdef"
+#: A file of a collection that no row names.
+OTHER_FILE = "fedcba9876543210"
 
 #: The dataset, as its folder is named in a store and in the shared catalog.
 ENTRY = "computed.x0123456789ab@1"
@@ -46,6 +49,9 @@ FRAME = b"frame"
 
 #: The accounts of the tests that make no account of the database.
 FROM, TO, ALSO = "8", "9", "10"
+
+#: How the words of a copy whose files find no room end.
+NO_ROOM = f" could not be copied: {os.strerror(errno.ENOSPC)}."
 
 
 @pytest.fixture()
@@ -89,10 +95,10 @@ def _run(key, uid):
     return frame
 
 
-def _rows(parent, name=ENTRY, *, publisher=None, runs=(RUN,)):
+def _rows(parent, name=ENTRY, *, publisher=None, runs=(RUN,), collections=(COLLECTION,)):
     """A dataset folder in *parent* whose rows name the frame of each run's
-    folder of *runs*, one row each, recording *publisher* as the published
-    ones do."""
+    folder of *runs*, one row for each of the *collections* it was derived
+    from, recording *publisher* as the published ones do."""
     folder = parent / name
     (folder / "data").mkdir(parents=True)
     manifest = {
@@ -102,9 +108,69 @@ def _rows(parent, name=ENTRY, *, publisher=None, runs=(RUN,)):
     if publisher is not None:
         manifest["publisher"] = publisher
     (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    rows = [{"image_url": f"/api/datasets/{COLLECTION}/media/{FILE_ID}?variant=original&kept={run}"} for run in runs]
+    rows = [
+        {"image_url": f"/api/datasets/{collection}/media/{FILE_ID}?variant=original&kept={run}"}
+        for run in runs for collection in collections
+    ]
     (folder / "data" / "rows.json").write_text(json.dumps(rows), encoding="utf-8")
     return folder
+
+
+def _collection(key, name=COLLECTION, files=(FILE_ID,), *, index=None):
+    """The collection *name* in the store of the account *key*, as an add of
+    a resource from the Discovery Catalog keeps one: its manifest, and its
+    index of the files *files*, or the bytes *index* in its place."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+    folder = dataset_dir(key, f"{name}@1")
+    (folder / "data").mkdir(parents=True)
+    (folder / "manifest.json").write_text(json.dumps({
+        "id": name, "name": "Survey", "version": "1.0.0", "format": "collection",
+        "dataFile": "data/index.parquet", "compatibility": {"major": 1},
+        "collection": {"kind": "image", "sourceId": "source.curio.example-storage@1", "resourceId": "survey",
+                       "fileCount": len(files)},
+    }), encoding="utf-8")
+    if index is None:
+        pq.write_table(pa.table({"file_id": list(files), "kind": ["image"] * len(files)}),
+                       folder / "data" / "index.parquet")
+    else:
+        (folder / "data" / "index.parquet").write_bytes(index)
+    return folder
+
+
+def _refusal(call):
+    """What *call* raised, as a route reads it: the error's class, its status
+    and its words; None when it raised nothing."""
+    try:
+        call()
+    except Exception as error:  # noqa: BLE001 - the test reads what it raised
+        return type(error).__name__, getattr(error, "status", None), str(error)
+    return None
+
+
+def _no_room_on_the_second(monkeypatch, module, name):
+    """*module*'s function *name* where the disk has room for its first call
+    alone: the paths each call that found room wrote."""
+    real = getattr(module, name)
+    written = []
+
+    def room_for_one(path, *args, **kwargs):
+        if written:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), os.fspath(path))
+        written.append(path)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(module, name, room_for_one)
+    return written
+
+
+def _runs_held(key):
+    """The runs' folders the media folder of *key* holds."""
+    runs = _media(key) / "kept"
+    return sorted(path.name for path in runs.iterdir()) if runs.is_dir() else []
 
 
 def _published(entry_name=ENTRY):
@@ -420,11 +486,14 @@ def test_a_start_as_another_account_than_the_marks_makes_the_fixed_copies_again(
 
 def test_publishing_makes_its_folders_0755_whatever_the_creation_mask(confined, tmp_path):
     """Publishing makes the folder of the published datasets, the dataset's
-    own and its folder of runs' folders readable by every account and
-    written by the server's alone, under the creation mask 000 too."""
+    own, its folder of runs' folders and the collection its rows name, with
+    the folders in it, readable by every account and written by the
+    server's alone, and the collection's files 0644, under the creation mask
+    000 too."""
     from utk_curio.backend.app.datasets.install import carry
 
     _run(FROM, confined)
+    _collection(FROM)
     entry = _rows(tmp_path / "catalog")
     previous = os.umask(0)
     try:
@@ -433,13 +502,19 @@ def test_publishing_makes_its_folders_0755_whatever_the_creation_mask(confined, 
         os.umask(previous)
 
     kept = carry.companion(entry.name)
-    modes = [oct(stat.S_IMODE(os.lstat(folder).st_mode)) for folder in (kept.parent, kept, kept / "kept")]
-    assert modes == [oct(0o755)] * 3, modes
+    collection = kept / "collections" / f"{COLLECTION}@1"
+    folders = (kept.parent, kept, kept / "kept", kept / "collections", collection, collection / "data")
+    modes = [oct(stat.S_IMODE(os.lstat(folder).st_mode)) for folder in folders]
+    assert modes == [oct(0o755)] * 6, modes
+    files = (collection / "manifest.json", collection / "data" / "index.parquet")
+    modes = [oct(stat.S_IMODE(os.lstat(file).st_mode)) for file in files]
+    assert modes == [oct(0o644)] * 2, modes
 
 
 def test_a_copy_stopped_partway_takes_back_the_runs_folders_it_put(confined, tmp_path, monkeypatch):
     """A copy into another account whose second run's folder finds no room
-    raises, and takes back the first, so the account holds neither."""
+    says so, naming the dataset, and takes back the first, so the account
+    holds neither."""
     from utk_curio.backend.app.datasets.install import carry
     from utk_curio.sandbox.isolation import exec_folders
 
@@ -461,10 +536,150 @@ def test_a_copy_stopped_partway_takes_back_the_runs_folders_it_put(confined, tmp
 
     monkeypatch.setattr(exec_folders.Folder, "copy_in", room_for_one)
 
-    with pytest.raises(OSError):
-        carry.into_account(carry.Account(FROM), TO, [rows])
+    refused = _refusal(lambda: carry.into_account(carry.Account(FROM), TO, [rows]))
 
     assert copied, "nothing was copied before the disk was full"
-    runs = _media(TO) / "kept"
-    held = sorted(path.name for path in runs.iterdir()) if runs.is_dir() else []
+    held = _runs_held(TO)
     assert held == [], f"a copy that failed left runs' folders: {held}"
+    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+
+
+def test_a_copy_stopped_partway_takes_back_the_collections_it_made(confined, tmp_path, monkeypatch):
+    """A copy into another account whose second collection finds no room
+    says so, and takes back the first collection it made, with its row in
+    the account's index, and the runs' folders it put. A copy into an
+    account with room makes and indexes both."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+
+    _run(FROM, confined)
+    for name in (COLLECTION, COLLECTION2):
+        _collection(FROM, name)
+    rows = _rows(tmp_path / "copy", collections=(COLLECTION, COLLECTION2))
+    carry.into_account(carry.Account(FROM), ALSO, [rows])
+    indexed = [name for name in (COLLECTION, COLLECTION2) if index_repo.get_by_dir(ALSO, f"{name}@1") is not None]
+    assert indexed == [COLLECTION, COLLECTION2], f"a copy with room indexed {indexed}"
+    written = _no_room_on_the_second(monkeypatch, carry, "_write_over")
+
+    refused = _refusal(lambda: carry.into_account(carry.Account(FROM), TO, [rows]))
+
+    assert written, "nothing was written before the disk was full"
+    left = [name for name in (COLLECTION, COLLECTION2) if dataset_dir(TO, f"{name}@1").exists()]
+    assert left == [], f"a copy that failed left the collections it made: {left}"
+    assert index_repo.get_by_dir(TO, f"{COLLECTION}@1") is None, "a copy that failed left its collection indexed"
+    assert _runs_held(TO) == [], f"a copy that failed left runs' folders: {_runs_held(TO)}"
+    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+
+
+def test_a_copy_stopped_partway_puts_back_the_index_it_added_rows_to(confined, tmp_path, monkeypatch):
+    """A collection the account held already, whose index a copy added rows
+    to before the next collection found no room, keeps its folder and its
+    row in the account's index, and its index is put back as it was."""
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+
+    _run(FROM, confined)
+    for name in (COLLECTION, COLLECTION2):
+        _collection(FROM, name)
+    theirs = _collection(TO, COLLECTION, files=(OTHER_FILE,))
+    index_repo.safe_upsert_from_dir(TO, theirs)
+    index = theirs / "data" / "index.parquet"
+    before = index.read_bytes()
+    rows = _rows(tmp_path / "copy", collections=(COLLECTION, COLLECTION2))
+    written = _no_room_on_the_second(monkeypatch, carry, "_write_over")
+
+    refused = _refusal(lambda: carry.into_account(carry.Account(FROM), TO, [rows]))
+
+    assert written == [index], f"the copy wrote {written} before the disk was full"
+    assert index.read_bytes() == before, "the index a copy that failed added rows to was not put back"
+    assert (theirs / "manifest.json").is_file(), "a copy that failed removed a collection the account held"
+    assert index_repo.get_by_dir(TO, f"{COLLECTION}@1") is not None, "a copy that failed forgot the account's own"
+    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+
+
+def test_a_copy_stopped_by_an_index_it_cannot_read_takes_back_what_it_put(confined, tmp_path):
+    """A copy whose second collection's index cannot be read, which pyarrow
+    raises as no OSError, takes back the first collection it made and the
+    runs' folders it put, as a copy that finds no room does, and raises what
+    stopped it."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+
+    _run(FROM, confined)
+    _collection(FROM, COLLECTION)
+    _collection(FROM, COLLECTION2, index=b"not a parquet file")
+    rows = _rows(tmp_path / "copy", collections=(COLLECTION, COLLECTION2))
+
+    refused = _refusal(lambda: carry.into_account(carry.Account(FROM), TO, [rows]))
+
+    assert not dataset_dir(TO, f"{COLLECTION}@1").exists(), "a copy that failed left the collection it made"
+    assert index_repo.get_by_dir(TO, f"{COLLECTION}@1") is None, "a copy that failed left its collection indexed"
+    assert _runs_held(TO) == [], f"a copy that failed left runs' folders: {_runs_held(TO)}"
+    assert refused is not None and refused[0] == "ArrowInvalid", refused
+
+
+def _held_whole(folder):
+    """What *folder* holds (``folder_links.snapshot``); None where it is not
+    there."""
+    return folder_links.snapshot(folder) if os.path.lexists(folder) else None
+
+
+def test_a_publish_that_cannot_put_its_companion_in_place_keeps_the_last_one(confined, tmp_path, monkeypatch):
+    """A publish again whose new companion cannot be put in place of the last
+    publish's says so, naming the dataset, and keeps the last one whole."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    _run(FROM, confined)
+    entry = _rows(tmp_path / "catalog")
+    carry.publish(FROM, entry)
+    kept = carry.companion(entry.name)
+    before = _held_whole(kept)
+    replace = os.replace
+
+    def no_room_in_place(source, target, *args, **kwargs):
+        if os.fspath(target) == os.fspath(kept) and os.fspath(source).endswith(".partial"):
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), os.fspath(target))
+        return replace(source, target, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", no_room_in_place)
+    refused = _refusal(lambda: carry.publish(FROM, entry))
+    monkeypatch.setattr(os, "replace", replace)
+
+    assert before is not None, "the first publish kept no companion"
+    assert _held_whole(kept) == before, "a publish that failed changed the last publish's companion"
+    assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
+
+
+def test_a_start_that_cannot_list_a_folder_tries_again_at_the_next(as_deployed, db, tmp_path, monkeypatch):
+    """A start that cannot list a folder of a published run's folder leaves
+    what it holds for the next start and writes no mark that it is done;
+    the next start makes its files fixed copies and points the adder's names
+    at them."""
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.sandbox.isolation import exec_folders
+
+    frame, adder = _published_before(db, tmp_path, monkeypatch, as_deployed)
+    own = _inode(frame)
+    frames = os.path.join(ENTRY, "kept", RUN, "frames")
+    scan = exec_folders.Folder.scan
+
+    def unlisted(folder):
+        if folder.path.endswith(frames):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        yield from scan(folder)
+
+    monkeypatch.setattr(exec_folders.Folder, "scan", unlisted)
+    carry.fixed_copies_at_start()
+    written = _mark().exists()
+    unfixed = _inode(_published()) == own
+    monkeypatch.setattr(exec_folders.Folder, "scan", scan)
+    carry.fixed_copies_at_start()
+
+    assert unfixed, "a start made a file of a folder it could not list a fixed copy"
+    assert not written, "a start that could not list a folder wrote that it is done"
+    published = _published()
+    assert _inode(published) != own, "the published file is still the publisher's own file"
+    assert _inode(_frame(adder)) == _inode(published), "the adder's file is not the published copy"
+    assert _mark().is_file(), "the next start did not write that it is done"
