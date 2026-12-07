@@ -16,6 +16,7 @@ no extent, which is an answer, not an error.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 VECTOR_FORMATS = ("geojson", "shp", "gpkg")
@@ -73,7 +74,7 @@ def _vector_extent(path: Path):
 
     info = geo_open.vector_info(path, force_total_bounds=True)
     bounds = info.get("total_bounds")
-    if bounds is None or any(v != v for v in bounds):  # NaN: no features
+    if bounds is None or any(math.isnan(float(v)) for v in bounds):  # NaN: no features
         return None
     return [float(v) for v in bounds], info.get("crs")
 
