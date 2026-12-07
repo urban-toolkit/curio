@@ -47,11 +47,11 @@
  * does not frame it on its layers. autk-map fits a terrain at the size the
  * map's renderer draws at, so a map whose fit may be for another size than
  * the one it is shown at is fit again, as its R key fits it: one its run
- * sized to its canvas as it ended, every one when a window resize came while
- * its run loaded, and one drawn while hidden once it is first shown. Its R
- * key sizes it to its canvas and fits the terrain again, then turns it by its
- * camera and plays its tour, as the R key of a flat map does with Curio's
- * framing.
+ * sized to its canvas as it ended, every one when a window resize while its
+ * run loaded sized one of them after its fit, and one drawn while hidden once
+ * it is first shown. Its R key sizes it to its canvas and fits the terrain
+ * again, then turns it by its camera and plays its tour, as the R key of a
+ * flat map does with Curio's framing.
  *
  * A node whose map is drawn again after each edit (Map Editor) keeps the view
  * instead: `mapViews` takes each map's camera before the redraw, and
@@ -294,9 +294,10 @@ const FIT_AGAIN = Symbol.for('curio.autk.fitAgain');
  * them drew at another size than its canvas. The run fit each map in terrain
  * mode to its terrain at the size its renderer drew at then (autk-map's
  * `resetCamera`), so one is marked to be fit again (`FIT_AGAIN`) when it is
- * sized now, and every one when a window resize came while the run loaded
- * (*resizedWhileLoading*): autk-map's own listener sized it then, maybe after
- * the run fit it.
+ * sized now, and every one when a window resize while the run loaded sized
+ * one of them after its fit (*resizedWhileLoading*): autk-map's own listener
+ * sizes a map that draws at another size than its canvas, and a resize that
+ * leaves a map at its size leaves its fit as it was.
  */
 export function sizeMapsToCanvas(grammar: unknown, resizedWhileLoading = false): void {
     for (const map of grammarMaps(grammar)) {

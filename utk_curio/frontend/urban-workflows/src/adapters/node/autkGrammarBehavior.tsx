@@ -1629,10 +1629,18 @@ export const useAutkGrammarBehavior = (
                     }
                 };
                 // A window resize while the run loads sizes its maps with
-                // autk-map's own listener, maybe after the run fit one to its
-                // terrain at the size it drew at before (sizeMapsToCanvas).
+                // autk-map's own listener of each, added after this one. The
+                // grammar lists a map in its `maps` once its layers and its
+                // terrain are loaded and fit, so a listed map in terrain mode
+                // that draws at another size than its canvas as the resize
+                // comes is sized after its fit: the run's maps in terrain
+                // mode are fit again as it ends (sizeMapsToCanvas). A resize
+                // that leaves each such map at its size changes no fit.
+                let attempt: unknown = null;
                 let resizedWhileLoading = false;
-                const onResizeWhileLoading = () => { resizedWhileLoading = true; };
+                const onResizeWhileLoading = () => {
+                    if (grammarMaps(attempt).some((map) => map?._terrainRenderPath && sizedOffCanvas(map))) resizedWhileLoading = true;
+                };
                 window.addEventListener('resize', onResizeWhileLoading);
                 const { grammar, database } = await withExtensionRetry(async () => {
                     // The run goes on a database of the node's own, which the
@@ -1656,6 +1664,10 @@ export const useAutkGrammarBehavior = (
                         // grammar wires to the compute adapter it wraps.
                         ...(computes ? { wrapComputeAdapter: checkedPasses } : {}),
                     });
+                    // A resize from now on reads this attempt's maps, and a
+                    // mark a failed attempt's maps got does not carry over.
+                    attempt = g;
+                    resizedWhileLoading = false;
                     try {
                         await g.run(spec);
                         if (handsOnWhatItMakes && afterPasses.length > 0) await readAfterCompute(database.db);

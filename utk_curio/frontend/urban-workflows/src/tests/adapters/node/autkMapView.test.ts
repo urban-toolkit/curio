@@ -5,8 +5,8 @@
  * _support/autkMapFit (held to autk-map by autkMapFitBounds.test.ts), at the
  * size its canvas is laid out at: a map whose renderer still draws at another
  * size is sized to its canvas first. A map in terrain mode keeps the fit its
- * run gave it, unless the run's end sized it or a window resize came while
- * the run loaded: then autk-map fits it again.
+ * run gave it, unless the run's end sized it or a window resize sized it
+ * after that fit while the run loaded: then autk-map fits it again.
  */
 import * as path from "path";
 import { drawnExtent, frameMaps, keepMapViews, mapViews, sizedOffCanvas, sizeMapsToCanvas } from "../../../adapters/node/autkMapView";
@@ -212,7 +212,7 @@ describe("frameMaps", () => {
     expect(map.camera.resetCamera).not.toHaveBeenCalled();
   });
 
-  test("a map in terrain mode is fit again as its run ends when the run sized it to its canvas, or a window resize came while the run loaded", () => {
+  test("a map in terrain mode is fit again as its run ends when the run sized it to its canvas, or a window resize sized it after its fit while the run loaded", () => {
     // Each drew at 480 by 300 as its run fit it to its terrain; the first is
     // shown at 300 by 300, the others at 480 by 300.
     const sized = fakeMap([], 300, 300, rendererAt(480, 300));
