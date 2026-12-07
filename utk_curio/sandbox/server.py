@@ -178,10 +178,10 @@ if __name__ == '__main__':
             print(f"[isolation] {_finding}", file=sys.stderr, flush=True)
         if _fatal:
             raise SystemExit(
-                "[isolation] refusing to start: this instance has user auth "
-                "enabled and asked for isolated execution, but the paths listed "
-                "above are still reachable by the execution user. Set "
-                "CURIO_EXEC_USER to an unprivileged account, or set "
+                "[isolation] refusing to start: this instance asked for isolated "
+                "execution, but the paths listed above are still reachable by the "
+                "execution user. Set CURIO_EXEC_USER to an unprivileged account "
+                "that owns and can write none of the folders listed, or set "
                 "CURIO_ISOLATION=off to accept the risk explicitly."
             )
         # The container's cgroups, laid out before this serves, so that

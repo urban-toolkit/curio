@@ -35,11 +35,12 @@ scoping in the parent is what keeps artifacts apart, and that is not something a
 child can reach at all.
 """
 
-import contextlib
 import glob
 import os
 import stat as stat_module
 import sys
+
+from utk_curio.sandbox.isolation import exec_folders
 
 # Paths the execution user must not be able to read, relative to the launch
 # directory. Each is (relative path, "why it matters") so a log line or a test
@@ -225,18 +226,20 @@ def prepare_scratch_root(shared_data_dir, *, exec_uid=None):
     traverse into the root, hence 0711 rather than 0755. Nothing may *list* the
     root, so one execution cannot enumerate another's scratch directory by
     reading the parent.
-    """
-    from utk_curio.sandbox.isolation.supervisor import scratch_root
 
-    root = scratch_root(shared_data_dir)
-    os.makedirs(root, exist_ok=True)
-    if sys.platform == "win32":
-        return root
-    with contextlib.suppress(OSError):
-        os.chmod(root, 0o711)
-        if exec_uid is not None and os.getuid() == 0:
-            os.chown(root, 0, -1)
-    return root
+    The folders that hold every account's work directory
+    (``exec-scratch/users``, 0711) and node libraries (``exec-overlays`` and
+    ``exec-overlays/users``, 0755) are made here too, at those modes whatever
+    the creation mask, and the server's own where an execution user is set.
+    All of them are made or opened by descriptor from the folder that holds
+    the shared data folder, which is walked to first, following no link
+    (``exec_folders.prepare_holders``). One that is a link, or not a folder,
+    raises ``exec_folders.LinkRefused``, and with an execution user a mode or
+    an owner that cannot be set raises an ``OSError`` naming the folder: each
+    refuses the start (:func:`apply_and_report`).
+    """
+    take = exec_uid is not None and hasattr(os, "getuid") and os.getuid() == 0
+    return exec_folders.prepare_holders(shared_data_dir, account=exec_uid, take=take)
 
 
 def audit_node_overlays(shared_data_dir, *, uid, gid):
@@ -447,6 +450,13 @@ def apply_and_report(launch_dir, shared_data_dir, *, uid, gid, hosted, model_wei
     The caller refuses to serve in that case: a hosted deployment that believes
     it is isolated while node code can read every password hash is worse than
     one that never started, because nobody would know.
+
+    It is True too, hosted or not, when the server cannot reach the folders
+    node code writes safely (``exec_folders.anchor_findings``): a folder on
+    the way to them, or one that holds them, that the execution user owns or
+    could write, or one :func:`prepare_scratch_root` cannot make or give its
+    mode and owner. Every run would be refused there. The finding names the
+    folder.
     """
     if uid is None:
         # No execution user configured, so the child runs as the sandbox's own
@@ -467,7 +477,16 @@ def apply_and_report(launch_dir, shared_data_dir, *, uid, gid, hosted, model_wei
     harden_paths(launch_dir)
     open_node_packages(launch_dir)
     open_model_weights(model_weights_dir)
-    prepare_scratch_root(shared_data_dir, exec_uid=uid)
+    try:
+        prepare_scratch_root(shared_data_dir, exec_uid=uid)
+        unreached = exec_folders.anchor_findings(shared_data_dir, uid)
+    except OSError as refused:
+        named = f"{refused.strerror}: {refused.filename}" if refused.filename else refused.strerror or str(refused)
+        unreached = [
+            f"{named}. Curio starts only when no folder on the way to exec-scratch is the execution account's "
+            "or can be written by it, and each folder that holds the accounts' work folders or node libraries "
+            "is one it can make or open, and give its mode and owner."
+        ]
     findings = audit(launch_dir, uid=uid, gid=gid)
     # #332: the node-library trees, Node's packages and the model weights
     # --model-weights-dir names must stay readable, so they are asked the
@@ -475,4 +494,5 @@ def apply_and_report(launch_dir, shared_data_dir, *, uid, gid, hosted, model_wei
     findings += audit_node_overlays(shared_data_dir, uid=uid, gid=gid)
     findings += audit_node_packages(launch_dir, uid=uid, gid=gid)
     findings += audit_model_weights(model_weights_dir, uid=uid, gid=gid)
-    return findings, bool(findings and hosted)
+    findings += unreached
+    return findings, bool(findings and hosted) or bool(unreached)

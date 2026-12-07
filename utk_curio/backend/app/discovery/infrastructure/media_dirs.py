@@ -6,13 +6,15 @@ Two places, for two readers:
   and serves. Only the backend reads them, so they sit in the user's own store,
   ``.curio/users/<key>/media-cache/<datasetId>/``, those of a run's files in a
   folder named after the run's (``<datasetId>/<name>/``).
-- ``media_work_dir``: files a node must read or write as well as the backend,
-  a bucket collection's cached objects and the files a node derives from a
-  collection's files (frames, videos, audio windows, overlays). Under fork
-  isolation a node runs as the execution user and ``.curio/users`` is closed
-  to it, so these sit in the user's execution scratch,
+- ``media_work_root``: files a node must read or write as well as the
+  backend, a bucket collection's cached objects and the files a node derives
+  from a collection's files (frames, videos, audio windows, overlays). Under
+  fork isolation a node runs as the execution user and ``.curio/users`` is
+  closed to it, so these sit in the user's execution scratch,
   ``.curio/exec-scratch/users/<key>/media/``, the one place an isolated node
-  may write. With isolation off they sit in the user's store.
+  may write. With isolation off they sit in the user's store. The server
+  reaches what is in it by descriptor, following no link
+  (:func:`media_folder`).
 
 Every run derives in a folder of its own, ``<media>/kept/<name>/``
 (:func:`derived_root`), named after its kept session or a fresh one
@@ -33,11 +35,13 @@ it for the days a kept output lives when nothing ever named it
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import os
+import stat
 from pathlib import Path
 
-from utk_curio.backend.app.common.safe_paths import validate_component
+from utk_curio.backend.app.common.safe_paths import PathTraversalError, validate_component
 from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
 
 
@@ -97,20 +101,85 @@ def forget_media(user_key: str, dataset_id: str) -> None:
     each derived row's kind (``DERIVED_FOLDERS``) in every run's folder, the
     account's and each hosted guest's (:func:`derived_root`).
 
-    Never the files themselves, which are the source's.
+    Never the files themselves, which are the source's. What is in the media
+    folder goes by descriptor, following no link (:func:`media_folder`).
     """
     import shutil
 
-    from utk_curio.sandbox.util.collections import DERIVED_FOLDERS
+    from utk_curio.sandbox.util.collections import DERIVED_FOLDERS, KEPT_MEDIA, KEPT_NAME_RE
 
     segment = _dataset_segment(dataset_id)
     key = user_key_segment(user_key)
-    root = media_work_root(user_key)
-    folders = [users_base() / key / "media-cache" / segment, root / "objects" / segment]
+    shutil.rmtree(users_base() / key / "media-cache" / segment, ignore_errors=True)
     derived = sorted(set(DERIVED_FOLDERS.values()))
-    folders += [run / folder / segment for run in _run_folders(root) for folder in derived]
-    for folder in folders:
-        shutil.rmtree(folder, ignore_errors=True)
+    media = _open_media(user_key)
+    if media is None:
+        return
+    with media:
+        _remove_in(media, ["objects"], [segment])
+        for home in _open_homes(media):
+            runs = _folder_of(media, [*home, KEPT_MEDIA])
+            if runs is None:
+                continue
+            with runs:
+                for run in [entry.name for entry in runs.entries()
+                            if entry.is_dir(follow_symlinks=False) and KEPT_NAME_RE.match(entry.name)]:
+                    for folder in derived:
+                        _remove_in(runs, [run, folder], [segment])
+
+
+def _open_media(user_key: str):
+    """The media folder of *user_key*, open by descriptor
+    (:func:`media_folder`); None when it has none, or none that is reached
+    without following a link."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        return media_folder(user_key)
+    except (FileNotFoundError, exec_folders.LinkRefused):  # nothing to remove there
+        return None
+
+
+def _folder_of(folder, names):
+    """The folder *names*, one below the other, of the folder *folder*, open
+    by descriptor; None when it is not there or not reached without
+    following a link."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        return folder.reach(names)
+    except (FileNotFoundError, exec_folders.LinkRefused):  # nothing to reach there
+        return None
+
+
+def _remove_in(folder, names, entries) -> None:
+    """Remove each of *entries*, with everything in it, from the folder
+    *names* of the folder *folder*, by descriptor; nothing when that folder
+    is not there or not reached without following a link."""
+    inside = _folder_of(folder, names)
+    if inside is None:
+        return
+    with inside:
+        for entry in entries:
+            inside.remove(entry)
+
+
+def _open_homes(media) -> list:
+    """The folders of the media folder *media*, open by descriptor, that
+    hold runs' folders, as their names below it: its own, and each hosted
+    guest's (:data:`VISITORS`)."""
+    homes = [[]]
+    visitors = _folder_of(media, [VISITORS])
+    if visitors is not None:
+        with visitors:
+            homes += [[VISITORS, entry.name] for entry in visitors.entries() if entry.is_dir(follow_symlinks=False)]
+    return homes
+
+
+def _shared_data() -> str:
+    """The sandbox's shared data folder, beside which the accounts' work
+    folders are (``supervisor.user_work_dir``)."""
+    return os.environ.get("CURIO_SHARED_DATA") or str(users_base().parent / "data")
 
 
 def media_work_root(user_key: str) -> Path:
@@ -119,9 +188,66 @@ def media_work_root(user_key: str) -> Path:
     if isolation_on():
         from utk_curio.sandbox.isolation.supervisor import user_work_dir
 
-        shared = os.environ.get("CURIO_SHARED_DATA") or str(users_base().parent / "data")
-        return Path(user_work_dir(shared, key)) / "media"
+        return Path(user_work_dir(_shared_data(), key)) / "media"
     return users_base() / key / "media"
+
+
+def media_folder(user_key: str, *parts: str, create: bool = False):
+    """The media folder of *user_key* (:func:`media_work_root`), or the
+    folder *parts* in it, open by descriptor (``isolation/exec_folders``):
+    reached from the account's work folder, or its store with isolation off,
+    one plain name at a time, following no link. With *create* each folder
+    that is not there is made and handed to the execution user, as a node
+    finds it. A link on the way raises ``exec_folders.LinkRefused``, a folder
+    that is not there ``FileNotFoundError``."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    key = user_key_segment(user_key)
+    names = ["media", *(validate_component(part, field="media folder") for part in parts)]
+    owner = _exec_uid()
+    if isolation_on():
+        account = exec_folders.account_folder(_shared_data(), key, owner=owner, create=create)
+    else:
+        with exec_folders.open_base(users_base(), create=create) as base:
+            account = base.child(key, create=create)
+        # The account's store stays the server's; what is made in its media
+        # folder is handed over, as in a work folder.
+        account.owner = owner
+    with account:
+        return account.reach(names, create=create)
+
+
+def media_file_status(user_key: str, *names: str) -> os.stat_result | None:
+    """The status of the file *names*, its folders then its name, below
+    *user_key*'s media folder, read by descriptor without following a link
+    (:func:`media_folder`), when it is a regular file there; None when it is
+    not there, is anything else, or is not reached without following one."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    *folders, name = names
+    try:
+        with media_folder(user_key, *folders) as folder:
+            status = folder.stat_entry(name)
+    except (FileNotFoundError, NotADirectoryError, exec_folders.LinkRefused, PathTraversalError):
+        return None
+    return status if status is not None and stat.S_ISREG(status.st_mode) else None
+
+
+def open_media_file(user_key: str, *names: str):
+    """The file *names*, its folders then its name, below *user_key*'s
+    media folder, open to read as a binary file: reached by descriptor,
+    following no link, and only a regular file of the execution user's or
+    one with a single name (``exec_folders.Folder.open_fd``). Anything else
+    raises FileNotFoundError, as a file that is not there does."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    *folders, name = names
+    try:
+        with media_folder(user_key, *folders) as folder:
+            return folder.open_file(name)
+    except (NotADirectoryError, exec_folders.LinkRefused, exec_folders.NotARegularFile,
+            PathTraversalError) as refused:
+        raise FileNotFoundError(errno.ENOENT, f"no file {'/'.join(names)} in a media folder") from refused
 
 
 #: In the shared guest account's media folder: a folder of each hosted
@@ -130,23 +256,31 @@ def media_work_root(user_key: str) -> Path:
 VISITORS = "visitors"
 
 
+def derived_names(visitor: str | None = None, *, kept: str) -> tuple[str, ...]:
+    """The folders below a media folder that lead to one run's own folder
+    (:func:`derived_root`): ``kept/<kept>``, or, for a run that serves the
+    hosted guest *visitor*, ``visitors/<visitor>/kept/<kept>``. *kept* is
+    the folder's name (:func:`kept_media_name`); a name of any other shape
+    raises ValueError."""
+    from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
+
+    if not isinstance(kept, str) or not KEPT_NAME_RE.match(kept):
+        raise ValueError("not the name of a run's folder")
+    if visitor:
+        return (VISITORS, validate_component(visitor, field="visitor"), KEPT_MEDIA, kept)
+    return (KEPT_MEDIA, kept)
+
+
 def derived_root(user_key: str, visitor: str | None = None, *, kept: str) -> Path:
     """The folder of one run's own, where it writes the files it derives from
     a collection's files, without creating it: ``<media>/kept/<kept>/`` in
     *user_key*'s media folder, or in *visitor*'s own folder in it,
     ``<media>/visitors/<visitor>/kept/<kept>/``, for a run that serves a
     hosted guest, named as ``visitor_copies.visitor_of`` names them, never by
-    the sign-in. *kept* is the folder's name (:func:`kept_media_name`); a name
-    of any other shape raises ValueError. A node makes the folder as it writes
+    the sign-in (:func:`derived_names`). A node makes the folder as it writes
     there, so under isolation it is the execution user's."""
-    from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
-
-    if not isinstance(kept, str) or not KEPT_NAME_RE.match(kept):
-        raise ValueError("not the name of a run's folder")
-    root = media_work_root(user_key)
-    if visitor:
-        root = root / VISITORS / validate_component(visitor, field="visitor")
-    return root / KEPT_MEDIA / kept
+    names = derived_names(visitor, kept=kept)
+    return media_work_root(user_key).joinpath(*names)
 
 
 def kept_media_name(session_id: str) -> str:
@@ -187,7 +321,8 @@ def forget_kept(user_key: str, names) -> None:
     *user_key*'s media folder, the account's and each hosted guest's of each
     name, with what the runs derived and the thumbnails drawn of it
     (``media.thumbnail``): no kept output and no saved output names them any
-    more, or their run kept none (``runs/kept.py``)."""
+    more, or their run kept none (``runs/kept.py``). The runs' folders go by
+    descriptor, following no link (:func:`media_folder`)."""
     import shutil
 
     from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
@@ -195,9 +330,11 @@ def forget_kept(user_key: str, names) -> None:
     wanted = sorted({name for name in names or () if isinstance(name, str) and KEPT_NAME_RE.match(name)})
     if not wanted:
         return
-    for home in _homes(media_work_root(user_key)):
-        for name in wanted:
-            shutil.rmtree(home / KEPT_MEDIA / name, ignore_errors=True)
+    media = _open_media(user_key)
+    if media is not None:
+        with media:
+            for home in _open_homes(media):
+                _remove_in(media, [*home, KEPT_MEDIA], wanted)
     cache = users_base() / user_key_segment(user_key) / "media-cache"
     if cache.is_dir():
         for dataset in cache.iterdir():
@@ -212,8 +349,7 @@ def _media_roots():
     if isolation_on():
         from utk_curio.sandbox.isolation.supervisor import user_work_dir
 
-        shared = os.environ.get("CURIO_SHARED_DATA") or str(users_base().parent / "data")
-        accounts = Path(user_work_dir(shared, "_")).parent
+        accounts = Path(user_work_dir(_shared_data(), "_")).parent
     else:
         accounts = users_base()
     if not accounts.is_dir():
@@ -295,20 +431,6 @@ def run_folder_beside(media_dir: str | None) -> str | None:
     return str(Path(media_dir).parent / kept_media_name(new_session_id()))
 
 
-def _link_or_copy(source, target):
-    """*target* as a second name of *source*'s file, or a copy of it where
-    the two cannot share one (another filesystem): a run writes its files
-    once, so a link is safe. A copy into another account links a run's files
-    with it (``datasets/install/carry.py``)."""
-    import shutil
-
-    try:
-        os.link(source, target)
-    except OSError:
-        shutil.copy2(source, target)
-    return target
-
-
 def last_written(folder: Path) -> float:
     """When anything in *folder*, or the folder itself, was last written: a
     step writes deep in its folder, which leaves the folder's own time alone."""
@@ -323,37 +445,32 @@ def forget_visitors(user_key: str) -> None:
     """Remove every visitor's own folder in *user_key*'s media folder, with
     the folders of the runs that served them and what those derived: the
     server does when it starts (``visitor_copies.drop_all``). Their
-    thumbnails go with the sweep (:func:`forget_gone_runs_thumbnails`)."""
-    import shutil
-
-    shutil.rmtree(media_work_root(user_key) / VISITORS, ignore_errors=True)
-
-
-def media_work_dir(user_key: str, *parts: str) -> Path:
-    """``media_work_root(user_key)/<parts...>``, created, and reachable by a
-    node when isolation is on."""
-    path = media_work_root(user_key)
-    for part in parts:
-        path = path / validate_component(part, field="media folder")
-    path.mkdir(parents=True, exist_ok=True)
-    grant_to_child(path, up_to=media_work_root(user_key).parent)
-    return path
+    thumbnails go with the sweep (:func:`forget_gone_runs_thumbnails`). By
+    descriptor, following no link (:func:`media_folder`)."""
+    media = _open_media(user_key)
+    if media is not None:
+        with media:
+            media.remove(VISITORS)
 
 
-def grant_to_child(path: Path, *, up_to: Path | None = None) -> None:
-    """Hand *path* (and its parents below *up_to*) to the execution user.
-
-    A no-op unless this process is root with an execution user to hand it to,
-    which is exactly the isolated deployment's shape.
-    """
-    uid = _exec_uid()
-    if uid is None:
-        return
-    current = Path(path)
-    stop = Path(up_to) if up_to else current
-    with contextlib.suppress(OSError):
-        while True:
-            os.chown(current, uid, -1)
-            if current == stop or current.parent == current:
-                break
-            current = current.parent
+def forget_run_folder(account: str, folder) -> bool:
+    """Remove the run's folder *folder*, one :func:`run_folders` lists in
+    the media folder of the account whose storage key is *account*, with
+    everything in it, by descriptor from that media folder, following no
+    link (:func:`media_folder`). Whether it is gone."""
+    try:
+        parts = Path(folder).relative_to(media_work_root(account)).parts
+    except ValueError:  # not in that account's media folder
+        return False
+    if not parts:
+        return False
+    media = _open_media(account)
+    if media is None:
+        return False
+    with media:
+        home = _folder_of(media, list(parts[:-1]))
+        if home is None:
+            return False
+        with home:
+            home.remove(parts[-1])
+            return home.stat_entry(parts[-1]) is None

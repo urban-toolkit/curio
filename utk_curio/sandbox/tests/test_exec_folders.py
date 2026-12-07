@@ -1,0 +1,539 @@
+"""The module that reaches the folders node code writes
+(``isolation/exec_folders.py``): each operation walks by descriptor from its
+base and follows no link, opens only a regular file of the folder's account
+or of one name, and never waits on a named pipe; where Python has no
+descriptor-relative calls, each works by path."""
+
+from __future__ import annotations
+
+import errno
+import io
+import os
+import re
+import stat
+
+import pytest
+
+from utk_curio.sandbox.isolation import exec_folders
+
+from .test_isolation_staging import _on_a_thread
+
+#: A uid no account has.
+NOBODY = 4242424
+
+#: What every file of the test folder a link leads to holds.
+CANARY = b"canary"
+
+CANARY_FILE = ("canary", "a", "b", "f.txt")
+
+
+def _snapshot(folder):
+    """Every entry under *folder*, with its kind, mode, owner, names and
+    bytes, read without following a link."""
+    found = {}
+    for root, dirs, files in os.walk(folder):
+        for name in dirs + files:
+            path = os.path.join(root, name)
+            status = os.lstat(path)
+            data = None
+            if stat.S_ISREG(status.st_mode):
+                with open(path, "rb") as handle:
+                    data = handle.read()
+            found[os.path.relpath(path, folder)] = (
+                stat.S_IFMT(status.st_mode), stat.S_IMODE(status.st_mode), status.st_uid, status.st_nlink, data,
+            )
+    return found
+
+
+def _bytes_under(folder):
+    """What every regular file under *folder* holds, read without following
+    a link."""
+    return [entry[4] for entry in _snapshot(folder).values() if entry[4] is not None]
+
+
+@pytest.fixture()
+def tree(tmp_path):
+    """A base holding ``a/b/f.txt``, a test folder holding the same with
+    other bytes, a source folder holding one file, and a file in a folder
+    of the server's own."""
+    for root, data in (("base", "kept"), ("canary", CANARY.decode())):
+        (tmp_path / root / "a" / "b").mkdir(parents=True)
+        (tmp_path / root / "a" / "b" / "f.txt").write_text(data, encoding="utf-8")
+    (tmp_path / "source").mkdir()
+    (tmp_path / "source" / "s.txt").write_text("source", encoding="utf-8")
+    (tmp_path / "server.txt").write_text("server", encoding="utf-8")
+    return tmp_path
+
+
+def _link(tree, where, to):
+    """The entry *where* of *tree* made a link to *to*: a folder there is
+    moved aside first, a file removed."""
+    path, target = tree.joinpath(*where), tree.joinpath(*to)
+    if path.is_dir() and not path.is_symlink():
+        os.rename(path, tree / ("moved-" + "-".join(where)))
+    elif os.path.lexists(path):
+        os.unlink(path)
+    os.symlink(target, path)
+
+
+def _in_b(call):
+    def run(tree):
+        with exec_folders.open_base(tree / "base") as base, base.reach(["a", "b"]) as folder:
+            call(folder, tree)
+    return run
+
+
+def _make_a_folder(tree):
+    with exec_folders.open_base(tree / "base") as base, base.reach(["a", "b", "new"], create=True):
+        pass
+
+
+def _link_in(folder, tree):
+    with exec_folders.open_base(tree / "source") as source:
+        folder.link_in(source, "s.txt", "s.txt")
+
+
+def _link_a_tree_in(folder, tree):
+    with exec_folders.open_base(tree / "source") as source:
+        folder.link_tree_in(source, "tree")
+
+
+OPERATIONS = {
+    "make-a-folder": _make_a_folder,
+    "open-a-file": _in_b(lambda folder, _tree: os.close(folder.open_fd("f.txt"))),
+    "create-a-file": _in_b(lambda folder, _tree: os.close(folder.create("g.txt"))),
+    "copy-in": _in_b(lambda folder, _tree: folder.copy_in(io.BytesIO(b"copied"), "h.txt")),
+    "link-in": _in_b(_link_in),
+    "link-a-tree-in": _in_b(_link_a_tree_in),
+    "move-in": _in_b(lambda folder, tree: folder.move_in(tree / "server.txt", "m.txt")),
+}
+
+#: Where each operation's own entry is made a link, what it leads to, and
+#: what the operation raises: None where it replaces or leaves out the link.
+ENTRY = {
+    "make-a-folder": (("base", "a", "b", "new"), ("canary", "a"), exec_folders.LinkRefused),
+    "open-a-file": (("base", "a", "b", "f.txt"), CANARY_FILE, exec_folders.NotARegularFile),
+    "create-a-file": (("base", "a", "b", "g.txt"), CANARY_FILE, FileExistsError),
+    "copy-in": (("base", "a", "b", "h.txt.part"), CANARY_FILE, None),
+    "link-in": (("source", "s.txt"), CANARY_FILE, exec_folders.NotARegularFile),
+    "link-a-tree-in": (("source", "inner"), ("canary", "a"), None),
+    "move-in": (("server.txt",), CANARY_FILE, exec_folders.NotARegularFile),
+}
+
+#: The folders on every operation's way, made links, and what they lead to.
+WAY = {"a": (("base", "a"), ("canary", "a")), "b": (("base", "a", "b"), ("canary", "a", "b"))}
+
+
+@pytest.mark.parametrize("level", ["a", "b", "entry"])
+@pytest.mark.parametrize("operation", list(OPERATIONS))
+def test_every_operation_refuses_a_link_at_every_level(tree, operation, level):
+    """A link at a folder on an operation's way is refused; a link where the
+    entry it works on belongs is refused, or replaced or left out, never
+    followed; and what a link leads to is left as it was."""
+    if level == "entry":
+        where, to, refused = ENTRY[operation]
+    else:
+        (where, to), refused = WAY[level], exec_folders.LinkRefused
+    _link(tree, where, to)
+    before = _snapshot(tree / "canary")
+
+    if refused is None:
+        OPERATIONS[operation](tree)
+    else:
+        with pytest.raises(refused):
+            OPERATIONS[operation](tree)
+
+    assert _snapshot(tree / "canary") == before
+    assert CANARY not in _bytes_under(tree / "base")
+
+
+@pytest.mark.parametrize("level", ["a", "b", "entry"])
+@pytest.mark.parametrize("operation", ["remove", "take"])
+def test_a_removal_or_a_take_of_a_link_leaves_what_it_leads_to(tree, operation, level):
+    """Removing or taking a link, or a folder that holds one, takes the link
+    away and leaves what it leads to as it was."""
+    where, to = WAY[level] if level != "entry" else (("base", "a", "b", "f.txt"), CANARY_FILE)
+    _link(tree, where, to)
+    before = _snapshot(tree / "canary")
+
+    with exec_folders.open_base(tree / "base") as base:
+        getattr(base, operation)("a")
+
+    assert _snapshot(tree / "canary") == before
+    assert not os.path.lexists(tree.joinpath(*where))
+
+
+def test_a_fifo_is_neither_opened_nor_waited_on(tree):
+    """A named pipe where a file or a folder is asked for is refused at
+    once, with nothing read from it or waited on, and a removal of the
+    folder that holds one ends."""
+    pipe = tree / "base" / "a" / "b" / "pipe"
+    os.mkfifo(pipe)
+
+    def ask():
+        refused = []
+        with exec_folders.open_base(tree / "base") as base, base.reach(["a", "b"]) as folder:
+            calls = (
+                lambda: folder.open_fd("pipe"),
+                lambda: folder.open_file("pipe"),
+                lambda: folder.child("pipe"),
+                lambda: folder.link_in(folder, "pipe", "second"),
+                lambda: folder.move_in(pipe, "moved"),
+            )
+            for call in calls:
+                try:
+                    call()
+                except (exec_folders.NotARegularFile, exec_folders.LinkRefused) as error:
+                    refused.append(type(error).__name__)
+        return refused
+
+    outcome, opened = _on_a_thread(ask, str(pipe), seconds=10.0)
+
+    assert outcome == {"returned": ["NotARegularFile", "NotARegularFile", "LinkRefused", "NotARegularFile",
+                                    "NotARegularFile"]}
+    assert not opened
+
+    def remove():
+        with exec_folders.open_base(tree / "base") as base:
+            base.remove("a")
+
+    outcome, opened = _on_a_thread(remove, str(pipe), seconds=10.0)
+
+    assert outcome == {"returned": None}
+    assert not opened
+    assert not os.path.lexists(tree / "base" / "a")
+
+
+def _status(*, uid=0, gid=0, mode=0o755):
+    return os.stat_result((stat.S_IFDIR | mode, 0, 0, 2, uid, gid, 0, 0, 0, 0))
+
+
+@pytest.mark.parametrize("status,next_owner,closed", [
+    (_status(), None, True),
+    (_status(uid=NOBODY), None, False),
+    (_status(gid=77, mode=0o775), None, False),
+    (_status(gid=78, mode=0o775), None, True),
+    (_status(mode=0o777), 0, False),
+    (_status(mode=0o1777), 0, True),
+    (_status(mode=0o1777), NOBODY, False),
+    (_status(mode=0o1777), None, False),
+], ids=["closed", "the-accounts", "its-groups", "another-group", "every-account", "sticky", "sticky-its-entry",
+        "sticky-at-the-end"])
+def test_the_anchor_and_its_way_must_be_closed_to_the_execution_account(status, next_owner, closed):
+    """A folder is closed to the account when it is not the account's, no
+    group of the account's may write it, and every account may write it only
+    when it is sticky and the entry the way takes next in it is not the
+    account's; the folder a way ends at may never be written by every
+    account."""
+    assert (exec_folders.why_open_to(status, NOBODY, {77}, next_owner=next_owner) is None) is closed
+
+
+def test_a_walk_to_a_base_checks_every_folder_on_its_way(tmp_path):
+    """Walked for an execution account, a base opens when every folder on
+    its way is closed to that account; one of the account's on the way is
+    refused, the message naming it and why, and the sandbox's start finds
+    it too."""
+    mine = os.stat(tmp_path).st_uid
+    previous = os.umask(0o022)
+    try:
+        with exec_folders.open_base(tmp_path, account=NOBODY):
+            pass
+        assert exec_folders.anchor_findings(tmp_path / "data", NOBODY) == []
+        with pytest.raises(exec_folders.LinkRefused) as refused:
+            exec_folders.open_base(tmp_path, account=mine)
+        findings = exec_folders.anchor_findings(tmp_path / "data", mine)
+    finally:
+        os.umask(previous)
+
+    named = re.match(r"the folder (/\S*) (is owned|can be written)", refused.value.strerror)
+    assert named, refused.value.strerror
+    assert "execution account" in refused.value.strerror
+    way = os.path.realpath(tmp_path)
+    assert way == named.group(1) or way.startswith(named.group(1).rstrip("/") + "/")
+    assert len(findings) == 1 and named.group(1) in findings[0]
+
+
+def test_a_walk_stays_on_the_anchors_filesystem(tree, monkeypatch):
+    """A folder that is on another filesystem than its base is refused."""
+    other = os.stat(tree / "base" / "a").st_ino
+    real_fstat = os.fstat
+
+    def another_device(fd):
+        status = real_fstat(fd)
+        if status.st_ino != other:
+            return status
+        fields = list(status)
+        fields[stat.ST_DEV] = status.st_dev + 1
+        return os.stat_result(fields)
+
+    with exec_folders.open_base(tree / "base") as base:
+        monkeypatch.setattr(exec_folders.os, "fstat", another_device)
+        with pytest.raises(exec_folders.LinkRefused, match="another filesystem"):
+            base.child("a")
+
+
+def test_a_hard_link_to_a_file_the_account_does_not_own_is_refused(tree):
+    """A file of several names opens only when it is the account's; a file
+    of one name opens whoever's it is."""
+    folder_path = tree / "base" / "a" / "b"
+    os.link(tree / "source" / "s.txt", folder_path / "second.txt")
+    with exec_folders.open_base(folder_path) as folder:
+        folder.account = NOBODY
+        with pytest.raises(exec_folders.NotARegularFile):
+            os.close(folder.open_fd("second.txt"))
+        os.close(folder.open_fd("f.txt"))
+        folder.account = os.stat(folder_path / "second.txt").st_uid
+        os.close(folder.open_fd("second.txt"))
+
+
+def test_isolation_off_runs_the_same_functions(tree, monkeypatch):
+    """With node code not confined the same functions run, with no owner
+    checked on the way, and refuse a link the same way."""
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    assert exec_folders.confined_uid() is None
+    (tree / "base" / "a" / "c").symlink_to(tree / "canary" / "a")
+    with exec_folders.open_base(tree / "base", account=exec_folders.confined_uid()) as base:
+        with base.reach(["a", "b", "new"], create=True) as made:
+            os.close(made.create("x.txt"))
+        with pytest.raises(exec_folders.LinkRefused):
+            base.reach(["a", "c", "b"])
+    assert (tree / "base" / "a" / "b" / "new" / "x.txt").is_file()
+    assert sorted(os.listdir(tree / "canary" / "a" / "b")) == ["f.txt"]
+
+
+@pytest.mark.parametrize("mask", [0o000, 0o077], ids=["umask-000", "umask-077"])
+def test_a_folder_made_with_no_mode_is_0755_whatever_the_creation_mask(tmp_path, mask):
+    """A folder the module makes with no mode given, a base or a folder in
+    one, is ``0755`` whatever the creation mask."""
+    previous = os.umask(mask)
+    try:
+        with exec_folders.open_base(tmp_path / "made", create=True) as base, base.child("new", create=True):
+            pass
+    finally:
+        os.umask(previous)
+
+    assert stat.S_IMODE(os.stat(tmp_path / "made").st_mode) == 0o755
+    assert stat.S_IMODE(os.stat(tmp_path / "made" / "new").st_mode) == 0o755
+
+
+def test_a_folder_made_for_an_account_gets_its_mode_before_it_is_handed_over(tmp_path, monkeypatch):
+    """A folder the module makes and hands to an account is given its mode
+    while it is still this process's, then handed over, so setting the mode
+    needs no right over a folder this process does not own."""
+    owners = {}
+    real_fchmod = os.fchmod
+
+    def hand_over(fd, uid, _gid):
+        status = os.fstat(fd)
+        owners[status.st_dev, status.st_ino] = uid
+
+    def set_mode(fd, mode):
+        status = os.fstat(fd)
+        if owners.get((status.st_dev, status.st_ino), os.geteuid()) != os.geteuid():
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+        real_fchmod(fd, mode)
+
+    monkeypatch.setattr(os, "fchown", hand_over)
+    monkeypatch.setattr(os, "fchmod", set_mode)
+    with exec_folders.open_base(tmp_path) as base:
+        base.account = NOBODY
+        with base.child("work", create=True, mode=0o700, owner=NOBODY):
+            pass
+
+    made = os.stat(tmp_path / "work")
+    assert stat.S_IMODE(made.st_mode) == 0o700
+    assert owners == {(made.st_dev, made.st_ino): NOBODY}
+
+
+def test_a_work_folder_at_its_mode_is_not_given_it_again(tmp_path, monkeypatch):
+    """A run's work folder that is ``0700`` already is not given its mode
+    again, which would need a right over a folder this process does not
+    own; one at another mode that cannot be given it fails the run, naming
+    the folder, where node code runs confined."""
+    scratch = tmp_path / "exec-scratch"
+    work = scratch / "users" / "7"
+    work.mkdir(parents=True)
+    for folder, mode in ((scratch, 0o711), (scratch / "users", 0o711), (work, 0o700)):
+        os.chmod(folder, mode)
+
+    def refused(_fd, _mode):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(exec_folders, "confined_uid", lambda: NOBODY)
+    monkeypatch.setattr(os, "fchmod", refused)
+
+    assert exec_folders.prepare_account(work) == str(work)
+    os.chmod(work, 0o755)
+    with pytest.raises(OSError, match=re.escape(f"cannot set the mode of {work}")):
+        exec_folders.prepare_account(work)
+
+
+def test_a_take_removes_a_file_of_several_names_whoever_its_owner(tree):
+    """A take makes a file of one name this process's own, with no write
+    for group or others, and removes a file of several names, this
+    process's own too, leaving its other name as it was."""
+    folder = tree / "base" / "a" / "b"
+    other = tree / "source" / "other.txt"
+    os.link(folder / "f.txt", other)
+    (folder / "g.txt").write_text("one name", encoding="utf-8")
+    os.chmod(folder / "g.txt", 0o666)
+    before = os.lstat(other)
+
+    with exec_folders.open_base(tree / "base") as base:
+        base.take("a")
+
+    assert sorted(os.listdir(folder)) == ["g.txt"]
+    assert stat.S_IMODE(os.lstat(folder / "g.txt").st_mode) == 0o644
+    after = os.lstat(other)
+    assert (after.st_uid, stat.S_IMODE(after.st_mode), after.st_nlink) == (
+        before.st_uid, stat.S_IMODE(before.st_mode), 1,
+    )
+    assert other.read_text(encoding="utf-8") == "kept"
+
+
+def test_a_folder_on_the_way_that_cannot_be_opened_is_named_in_full(tmp_path, monkeypatch):
+    """A folder on the way to a base that cannot be opened raises an error
+    that names it by its whole path, which the sandbox's start then names."""
+    real_open = os.open
+    way = os.path.realpath(tmp_path)
+
+    def refused(path, flags, *args, dir_fd=None, **kwargs):
+        if dir_fd is not None and path == os.path.basename(way):
+            raise PermissionError(errno.EACCES, "Permission denied", path)
+        return real_open(path, flags, *args, dir_fd=dir_fd, **kwargs)
+
+    monkeypatch.setattr(os, "open", refused)
+    with pytest.raises(PermissionError) as raised:
+        exec_folders.open_base(tmp_path, account=NOBODY)
+
+    assert raised.value.filename == way
+
+
+# -- where Python has no descriptor-relative calls ----------------------------
+
+
+def _held(path) -> bool:
+    """Whether this process holds a descriptor of the file *path*."""
+    wanted = os.stat(path)
+    listing = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
+    for name in os.listdir(listing):
+        try:
+            status = os.fstat(int(name))
+        except (OSError, ValueError):
+            continue  # closed since it was listed
+        if stat.S_ISREG(status.st_mode) and (status.st_dev, status.st_ino) == (wanted.st_dev, wanted.st_ino):
+            return True
+    return False
+
+
+def _replace_as_windows(monkeypatch):
+    """``os.replace`` by path as Windows does it: a file this process holds
+    open is not renamed."""
+    real = os.replace
+
+    def replace(source, target, *args, **kwargs):
+        if "src_dir_fd" not in kwargs and os.path.isfile(source) and _held(source):
+            raise PermissionError(errno.EACCES, "the file is open in this process", os.fspath(source))
+        return real(source, target, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace)
+
+
+def _same_file(first, second) -> bool:
+    one, other = os.stat(first), os.stat(second)
+    return (one.st_dev, one.st_ino) == (other.st_dev, other.st_ino)
+
+
+def _made_by_path(folder, tree):
+    with folder.child("new", create=True) as made:
+        assert made.fd is None
+    assert (tree / "base" / "a" / "b" / "new").is_dir()
+
+
+def _opened(folder, _tree):
+    with folder.open_file("f.txt") as handle:
+        assert handle.read() == b"kept"
+    fd = folder.open_fd("f.txt")
+    try:
+        assert os.read(fd, 4) == b"kept"
+    finally:
+        os.close(fd)
+
+
+def _created(folder, tree):
+    with os.fdopen(folder.create("g.txt"), "wb") as handle:
+        handle.write(b"made")
+    assert folder.stat_entry("g.txt").st_size == 4
+    assert folder.stat_entry("missing") is None
+    folder.rename_entry("g.txt", folder, "g2.txt")
+    assert (tree / "base" / "a" / "b" / "g2.txt").read_bytes() == b"made"
+    assert [entry.name for entry in folder.entries()] == ["f.txt", "g2.txt"]
+
+
+def _copied_in(folder, tree):
+    folder.copy_in(io.BytesIO(b"copied"), "h.txt")
+    assert (tree / "base" / "a" / "b" / "h.txt").read_bytes() == b"copied"
+    assert not os.path.lexists(tree / "base" / "a" / "b" / "h.txt.part")
+
+
+def _linked_in(folder, tree):
+    with exec_folders.open_base(tree / "source") as source:
+        folder.link_in(source, "s.txt", "s.txt")
+        assert folder.link_tree_in(source, "tree")
+    assert _same_file(tree / "base" / "a" / "b" / "s.txt", tree / "source" / "s.txt")
+    assert _same_file(tree / "base" / "a" / "b" / "tree" / "s.txt", tree / "source" / "s.txt")
+
+
+def _moved_in(folder, tree):
+    folder.move_in(tree / "server.txt", "m.txt")
+    assert (tree / "base" / "a" / "b" / "m.txt").read_bytes() == b"server"
+    assert not os.path.lexists(tree / "server.txt")
+
+
+def _removed(folder, tree):
+    folder.remove("f.txt")
+    assert not os.path.lexists(tree / "base" / "a" / "b" / "f.txt")
+    with exec_folders.open_base(tree / "base") as base:
+        base.take("a")
+        base.remove("a")
+    assert not os.path.lexists(tree / "base" / "a")
+
+
+def _bases(_folder, tree):
+    scratch = exec_folders.prepare_holders(tree / "curio" / "data")
+    assert os.path.isdir(scratch)
+    assert os.path.isdir(exec_folders.prepare_account(os.path.join(scratch, "users", "7")))
+    pips, path = exec_folders.new_folder(scratch, "pip-")
+    with pips:
+        with open(os.path.join(path, "lib.py"), "w", encoding="utf-8") as handle:
+            handle.write("lib")
+        assert exec_folders.take_tree(pips, tree / "libraries") == []
+    assert (tree / "libraries" / "lib.py").read_text(encoding="utf-8") == "lib"
+
+
+#: Each operation's plain case, in ``base/a/b`` opened by path.
+BY_PATH = {
+    "make-a-folder": _made_by_path,
+    "open-a-file": _opened,
+    "create-stat-rename-list": _created,
+    "copy-in": _copied_in,
+    "link-in": _linked_in,
+    "move-in": _moved_in,
+    "remove-and-take": _removed,
+    "bases": _bases,
+}
+
+
+@pytest.mark.parametrize("operation", list(BY_PATH))
+def test_every_operation_works_by_path_where_there_are_no_descriptor_calls(tree, monkeypatch, operation):
+    """Where Python has no descriptor-relative calls, as on Windows, each
+    operation works by path: a second name is made where the folders allow
+    one, and a file is renamed with no descriptor of it open, as Windows
+    does not rename a file this process holds open."""
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    monkeypatch.setattr(exec_folders, "BY_DESCRIPTOR", False)
+    _replace_as_windows(monkeypatch)
+
+    with exec_folders.open_base(tree / "base") as base, base.reach(["a", "b"]) as folder:
+        assert (base.fd, folder.fd) == (None, None)
+        BY_PATH[operation](folder, tree)

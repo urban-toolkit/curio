@@ -34,10 +34,9 @@ import signal
 import socket
 import sys
 import tempfile
-import uuid
 
 from utk_curio import shipped
-from utk_curio.sandbox.isolation import protocol
+from utk_curio.sandbox.isolation import exec_folders, protocol
 from utk_curio.sandbox.isolation.child import RESULT_FILENAME
 from utk_curio.sandbox.util import output_files
 
@@ -56,13 +55,10 @@ from utk_curio.sandbox.util import output_files
 # denied by the *path* instead -- the store is unreachable, the scratch
 # directory is the child's own -- which is a property of the directories, not
 # of the file. See hardening.HARDLINK_SOURCES.
-SCRATCH_SUBDIR = "exec-scratch"
-
-
 def scratch_root(shared_data_dir):
-    """The directory holding every execution's scratch directory."""
-    return os.path.join(os.path.dirname(os.path.abspath(shared_data_dir)),
-                        SCRATCH_SUBDIR)
+    """The directory holding every execution's scratch directory
+    (``exec_folders.scratch_base``)."""
+    return exec_folders.scratch_base(shared_data_dir)
 
 DEFAULT_LIMITS = {
     "memory_mb": 4096,
@@ -266,13 +262,10 @@ def user_work_dir(shared_data_dir, user_key):
     per user, persistent, writable, owned by the execution user, and nothing
     else is reachable through it.
     """
-    return os.path.join(
-        os.path.dirname(os.path.abspath(shared_data_dir)),
-        SCRATCH_SUBDIR, "users", str(user_key),
-    )
+    return os.path.join(scratch_root(shared_data_dir), exec_folders.USERS, str(user_key))
 
 
-#: #332: the per-user node-library tree, sibling to SCRATCH_SUBDIR. The backend
+#: #332: the per-user node-library tree, sibling to ``exec-scratch``. The backend
 #: writes it; an isolated child reads it and nothing more. Spelled in
 #: ``packages.backend_runtime`` too - one of the two has to be the definition
 #: and the backend owns overlay paths, but the sandbox must not import the
@@ -354,40 +347,21 @@ def prepare_user_work_dir(path, *, exec_uid=None):
     to nothing. A link left by another install (a virtual environment rebuilt
     elsewhere) is pointed at this one's; a ``docs`` of the user's own that is
     not a link is left alone.
+
+    All of it by descriptor, from ``exec-scratch/users``, following no link
+    (``exec_folders.prepare_account``): a link, or anything else that is not
+    a folder, where the work directory belongs is removed, and a work
+    directory made in its place.
     """
-    os.makedirs(path, exist_ok=True)
     if sys.platform == "win32":
+        os.makedirs(path, exist_ok=True)
         return path
-    with contextlib.suppress(OSError):
-        os.chmod(path, 0o700)
-        if exec_uid is not None and os.getuid() == 0:
-            os.chown(path, exec_uid, -1)
-
     docs = shipped.path("docs")
-    if docs.is_dir():
-        _link(os.path.join(path, "docs"), str(docs))
-    return path
-
-
-def _link(link, target):
-    """Make *link* a symlink to *target*, unless something that is not a
-    symlink holds its name. A symlink to elsewhere is replaced in one rename,
-    so a run reading through it never finds it missing."""
-    if not os.path.islink(link):
-        if not os.path.lexists(link):
-            with contextlib.suppress(OSError):
-                os.symlink(target, link)
-        return
-    with contextlib.suppress(OSError):
-        if os.readlink(link) == target:
-            return
-        temporary = f"{link}.{uuid.uuid4().hex}"
-        try:
-            os.symlink(target, temporary)
-            os.replace(temporary, link)
-        finally:
-            if os.path.lexists(temporary):
-                os.unlink(temporary)
+    return exec_folders.prepare_account(
+        path,
+        owner=exec_uid if exec_uid is not None and os.getuid() == 0 else None,
+        docs=str(docs) if docs.is_dir() else None,
+    )
 
 
 def make_scratch_dir(shared_data_dir, *, exec_uid=None):

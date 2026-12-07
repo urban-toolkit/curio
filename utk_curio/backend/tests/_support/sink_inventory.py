@@ -202,7 +202,7 @@ REASONS = {
         "takes the media room's lock file; writes no text",
     ('discovery/application/cache_collection.py', '_keep', 'part.write_text(json.dumps(reserved, sort_keys=True), encoding="utf-8")'):
         "writes byte counts by cache key only",
-    ('discovery/application/cache_collection.py', '_open_part', 'part.open("xb")'):
+    ('discovery/application/cache_collection.py', '_open_part', 'os.fdopen(fd, "wb")'):
         "a collection file's bytes, through CredentialedTransport.download, a choke, or a mount",
     ('discovery/application/jobs.py', 'JobStore.cancel', 'job.stage_message = "Cancelling…"'):
         "a fixed word",

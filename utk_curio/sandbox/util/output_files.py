@@ -26,8 +26,15 @@ import contextlib
 import os
 import re
 import shutil
-import stat
 from pathlib import Path
+
+from utk_curio.sandbox.isolation import exec_folders
+
+# One definition each, in the module that reaches the folders node code
+# writes; the store's readers and the supervisor take them from here.
+NotARegularFile = exec_folders.NotARegularFile
+open_regular_file = exec_folders.open_regular_file
+regular_file = exec_folders.regular_file
 
 #: The folder, in the sandbox's shared data directory, that holds every run's.
 OUTPUTS_DIRNAME = "outputs"
@@ -125,62 +132,20 @@ def _scratch_entry(value, scratch_dir) -> str | None:
     return os.path.basename(value)
 
 
-class NotARegularFile(OSError):
-    """What :func:`open_regular_file` raises for a path that is not a regular file."""
-
-
-def regular_file(path) -> os.stat_result | None:
-    """The status of *path* itself (``os.lstat``) when it is a regular file,
-    else None: a link, a folder, a named pipe or a device is not one, nor is
-    a path where nothing is."""
-    try:
-        status = os.lstat(path)
-    except OSError:
-        return None
-    return status if stat.S_ISREG(status.st_mode) else None
-
-
-#: How :func:`open_regular_file` opens a file: to read, in binary on Windows,
-#: without waiting, and not through a link.
-_READ_FLAGS = (
-    os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
-)
-
-
-def open_regular_file(path, mode="rb", **options):
-    """*path* opened to read, as ``open`` opens it with *mode* and *options*,
-    when it is a regular file itself: a link is not followed, and what was
-    opened is checked before a byte is read. Anything else raises
-    :class:`NotARegularFile`, an ``OSError``.
-
-    It opens without waiting, so a named pipe with no writer does not block
-    the open. On Linux that has no effect on a regular file's reads. A *mode*
-    or an option ``open`` refuses leaves no descriptor open.
-    """
-
-    def regular_only(name, _flags):
-        descriptor = os.open(name, _READ_FLAGS)
-        try:
-            if stat.S_ISREG(os.fstat(descriptor).st_mode):
-                return descriptor
-            raise NotARegularFile(f"not a regular file: {path}")
-        except BaseException:
-            os.close(descriptor)
-            raise
-
-    return open(path, mode, opener=regular_only, **options)
-
-
 def keep_named_file(descriptor, scratch_dir, names, art_id, *, exec_uid=None) -> Path | None:
     """Move the file an isolated run's text output names out of its scratch
     directory into the folder of *art_id*, the id the output is stored as.
 
     Only a file ``curio_output_file`` gave the child (*names*), and only a
-    plain file: not a link, and not a second name of another file. The output
-    then names the kept file: a plain name stays as it is, and a path becomes
-    the kept file's path. Returns the kept file, or None. A file that cannot be
-    moved or taken from the child raises, and the folder goes when it holds
-    nothing.
+    plain file: not a link, and not a second name of another file. The file
+    is reached by descriptor, from the folder that holds the scratch
+    directory, and the folder of *art_id* holds the very file that was
+    checked, or a copy of it when its name no longer leads to it
+    (``exec_folders.Folder.link_in``); its name in the scratch directory
+    goes. The output then names the kept file: a plain name stays as it is,
+    and a path becomes the kept file's path. Returns the kept file, or None.
+    A file that cannot be moved or taken from the child raises, and the
+    folder goes when it holds nothing.
     """
     from utk_curio.sandbox.isolation import protocol
 
@@ -191,16 +156,22 @@ def keep_named_file(descriptor, scratch_dir, names, art_id, *, exec_uid=None) ->
     if name is None or name not in names:
         return None
     protocol.validate_scratch_filename(name)
-    entry = os.path.join(scratch_dir, name)
-    status = regular_file(entry)
+    status = regular_file(os.path.join(scratch_dir, name))
     if status is None or status.st_nlink != 1:
         return None
+    above, scratch_name = os.path.split(os.path.abspath(scratch_dir))
     folder = run_output_dir(art_id)
-    folder.mkdir(parents=True, exist_ok=True)
     target = folder / name
+    taken = False
     try:
-        shutil.move(entry, target)
-        if exec_uid is not None:
+        with exec_folders.open_base(above, account=exec_folders.confined_uid()) as holder, \
+                holder.child(scratch_name) as scratch, exec_folders.open_base(folder, create=True) as run_folder:
+            with contextlib.suppress(exec_folders.NotARegularFile):  # no longer a plain file: not kept
+                run_folder.link_in(scratch, name, name)
+                taken = True
+            if taken:
+                scratch.remove(name)
+        if taken and exec_uid is not None:
             from utk_curio.sandbox.util.staging import _take_from_child
 
             _take_from_child(target)
@@ -208,6 +179,10 @@ def keep_named_file(descriptor, scratch_dir, names, art_id, *, exec_uid=None) ->
         with contextlib.suppress(OSError):
             folder.rmdir()
         raise
+    if not taken:
+        with contextlib.suppress(OSError):  # it holds something: it stays
+            folder.rmdir()
+        return None
     if os.path.isabs(value):
         descriptor["value"] = str(target)
     return target

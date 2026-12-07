@@ -528,12 +528,12 @@ class TestTheCapAcrossProcesses:
         window = Window()
 
         def _copies_then_stops(source, part):
-            copied = shutil.copyfile(source, part)
+            copied = shutil.copyfileobj(source, part)
             window.stop_here()
             return copied
 
         monkeypatch.setattr(
-            editor_requests, "shutil", types.SimpleNamespace(**{**vars(shutil), "copyfile": _copies_then_stops})
+            editor_requests, "shutil", types.SimpleNamespace(**{**vars(shutil), "copyfileobj": _copies_then_stops})
         )
 
         raced = race(

@@ -15,6 +15,7 @@ deliberately: a compromised child cannot reach the check that stops it reading
 another session's artifacts.
 """
 
+import functools
 import json
 import os
 
@@ -677,6 +678,64 @@ def test_a_named_file_that_cannot_be_taken_leaves_no_folder_behind(workspace, sc
         )
 
     assert not os.path.lexists(output_files.run_output_dir(art_id))
+
+
+def _inode_of(path, dir_fd):
+    """``(device, inode)`` of *path* itself, in the folder *dir_fd* when one
+    is given, or None when nothing is there."""
+    try:
+        status = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
+    except (OSError, TypeError):
+        return None  # nothing there, or not a name: not the run's file
+    return status.st_dev, status.st_ino
+
+
+def _replacing_first(replaced, checked, swap, real, source, *args, **kwargs):
+    """A move or a second name (*real*) of *source*, made just after *swap*
+    when it is the first that reaches the file *checked*."""
+    if not replaced and _inode_of(source, kwargs.get("src_dir_fd")) == checked:
+        replaced.append(source)
+        swap()
+    return real(source, *args, **kwargs)
+
+
+def test_a_run_file_is_kept_as_the_file_that_was_checked(workspace, scratch, monkeypatch, tmp_path):
+    """The file a run's text output names is kept in the run's folder as the
+    file that was checked, even when its name in the scratch directory leads
+    to a link once the check is done, just as the file is moved into the
+    run's folder: the folder holds the bytes the run wrote, and no link."""
+    from utk_curio.sandbox.util import output_files
+    from utk_curio.sandbox.util.parsers import _make_id
+
+    elsewhere = tmp_path / "elsewhere.csv"
+    elsewhere.write_text("elsewhere\n", encoding="utf-8")
+    written = scratch / "trees.csv"
+    written.write_text("tree\noak\n", encoding="utf-8")
+    status = os.lstat(written)
+    real_rename, real_symlink = os.rename, os.symlink
+
+    def swap():
+        real_rename(written, tmp_path / "aside.csv")
+        real_symlink(elsewhere, written)
+
+    replaced = []
+    for name in ("rename", "replace", "link"):
+        monkeypatch.setattr(os, name, functools.partial(
+            _replacing_first, replaced, (status.st_dev, status.st_ino), swap, getattr(os, name),
+        ))
+    art_id = _make_id()
+
+    kept = output_files.keep_named_file(
+        {"kind": "str", "value": "trees.csv"}, str(scratch), ["trees.csv"], art_id,
+    )
+
+    assert replaced, "the file was never moved into the run's folder"
+    folder = output_files.run_output_dir(art_id)
+    assert not os.path.islink(folder / "trees.csv"), "the run's folder keeps a link"
+    assert kept == folder / "trees.csv"
+    assert kept.read_text(encoding="utf-8") == "tree\noak\n"
+    assert os.listdir(folder) == ["trees.csv"]
+    assert elsewhere.read_text(encoding="utf-8") == "elsewhere\n"
 
 
 @pytest.mark.parametrize("make", [os.mkfifo, os.mkdir], ids=["a-named-pipe", "a-folder"])

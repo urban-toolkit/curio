@@ -1,0 +1,130 @@
+"""Removals in an account's media folder follow no link: a run's folder, a
+dataset's media and the hosted guests' folders go from the account's own
+media folder only, and a named pipe where a folder belongs holds up none."""
+
+from __future__ import annotations
+
+import os
+import time
+
+import pytest
+
+from utk_curio.backend.tests._support import folder_links
+from utk_curio.backend.tests._support.folder_links import ELSEWHERE_BYTES, elsewhere, on_a_thread, snapshot
+
+#: The account whose media folder the tests use.
+KEY = "7"
+
+#: The folder of a run of the account's (``media_dirs.kept_media_name``).
+RUN = "k" + "0" * 31 + "2"
+
+#: A collection.
+COLLECTION = "imported.x0123456789ab"
+
+
+@pytest.fixture()
+def confined(app, tmp_path, monkeypatch):
+    shared = tmp_path / ".curio" / "data"
+    shared.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("CURIO_SHARED_DATA", str(shared))
+    with folder_links.confined(monkeypatch) as uid:
+        yield uid
+
+
+def _media():
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    return media_dirs.media_work_root(KEY)
+
+
+def _a_folder_holding(tmp_path, *names):
+    """A folder of the test's own holding the folder *names*, one below the
+    other, with a file in it."""
+    folder = elsewhere(tmp_path)
+    inside = folder.joinpath(*names)
+    inside.mkdir(parents=True)
+    (inside / "0.jpg").write_bytes(ELSEWHERE_BYTES)
+    return folder
+
+
+def _a_link_at(names, to):
+    """The folder *names* of the account's work folder made a link to *to*;
+    the folders above it made as a run leaves them."""
+    place = _media().parent.joinpath(*names)
+    place.parent.mkdir(parents=True, exist_ok=True)
+    place.symlink_to(to, target_is_directory=True)
+
+
+def test_removing_a_runs_folder_follows_no_link_on_the_way(confined, tmp_path):
+    """A run's folder goes from the account's own folder of runs' folders
+    only: where a link stands in place of that folder, the folder it leads
+    to keeps the run's folder of the same name."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    folder = _a_folder_holding(tmp_path, RUN)
+    _a_link_at(("media", "kept"), folder)
+    before = snapshot(folder)
+
+    media_dirs.forget_kept(KEY, [RUN])
+
+    assert snapshot(folder) == before
+
+
+def test_the_sweep_removes_no_folder_a_link_leads_to(confined, tmp_path):
+    """The sweep of runs' folders nothing names removes none from a folder a
+    link leads to, however old."""
+    from utk_curio.backend.app.runs import kept
+
+    folder = _a_folder_holding(tmp_path, RUN)
+    _a_link_at(("media", "kept"), folder)
+    before = snapshot(folder)
+
+    kept.sweep_kept_media(now=time.time() + 10 * 365 * 24 * 3600)
+
+    assert snapshot(folder) == before
+
+
+def test_forgetting_a_datasets_media_follows_no_link(confined, tmp_path):
+    """A deleted dataset's cached files go from the account's own media
+    folder only: where a link stands in place of the folder of cached files,
+    the folder it leads to keeps the dataset's."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    folder = _a_folder_holding(tmp_path, COLLECTION)
+    _a_link_at(("media", "objects"), folder)
+    before = snapshot(folder)
+
+    media_dirs.forget_media(KEY, COLLECTION)
+
+    assert snapshot(folder) == before
+
+
+def test_dropping_the_visitors_folders_follows_no_link(confined, tmp_path):
+    """The hosted guests' folders go from the account's own media folder
+    only: where a link stands in place of the media folder, the folder it
+    leads to keeps its guests' folders."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    folder = _a_folder_holding(tmp_path, "visitors", "v0123456789abcdef", "kept", RUN)
+    _a_link_at(("media",), folder)
+    before = snapshot(folder)
+
+    media_dirs.forget_visitors(KEY)
+
+    assert snapshot(folder) == before
+
+
+def test_a_fifo_where_a_runs_folder_belongs_holds_up_no_removal(confined, tmp_path):
+    """A named pipe where a run's folder belongs goes without being opened:
+    the removal ends at once, never waiting on it."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    runs = _media() / "kept"
+    runs.mkdir(parents=True)
+    os.mkfifo(runs / RUN)
+
+    outcome, opened = on_a_thread(lambda: media_dirs.forget_kept(KEY, [RUN]), str(runs / RUN))
+
+    assert outcome == {"returned": None}
+    assert not opened, "the removal waited on the named pipe until it was opened to write"
+    assert not os.path.lexists(runs / RUN)
