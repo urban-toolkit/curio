@@ -23,11 +23,14 @@ class OutputGone(Exception):
 
 class CopyFailed(Exception):
     """The saved output of *node_id* could not be copied: its folder could
-    not be read, or the copy could not be written. Trying again may work."""
+    not be read, or the copy could not be written. Trying again may work.
+    *reason* is why the copy could not be written, a full disk among the
+    reasons (``carry.FilesNotCopied``), or None where none is known."""
 
-    def __init__(self, node_id: str) -> None:
+    def __init__(self, node_id: str, reason: str | None = None) -> None:
         super().__init__(node_id)
         self.node_id = node_id
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -221,7 +224,7 @@ def copy_outputs(
         logger.warning(
             "Could not copy the saved output of %s in %s into %s: %s", source, source_id, target_id, exc,
         )
-        raise CopyFailed(source) from exc
+        raise CopyFailed(source, exc.reason if isinstance(exc, FilesNotCopied) else None) from exc
     finally:
         for _source, _node, copy in staged:
             dataset_copy.discard_staged_copy(copy)
