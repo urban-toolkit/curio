@@ -1,0 +1,276 @@
+"""A dict or list output is kept compressed, as ``<id>.json.zlib``. Each read
+of one in the sandbox server's process decompresses at most the shared limit
+of its JSON (``parsers.MAX_JSON_BYTES``, which takes its value from
+``json_zlib.MAX_JSON_BYTES``):
+
+- ``/get`` of a stored output, and of a dataflow's saved output read in place;
+- the staging of a run's input, a wrapper of outputs among them;
+- a node's input read in the server's process;
+- the zip of an output's parts when the request names no limit, and the zip
+  of a layer group's JSON layers.
+
+One that holds more is refused in words that name the limit, and one whose
+compressed JSON is cut short or is not zlib's in words that say it could not
+be decompressed. Below the limit, and in node code's own read of a dataset
+(``curio_load_data``), whose run's memory budget bounds it, a file reads as
+before.
+
+The tests set the limit to 1 MiB, and their large output holds more JSON.
+"""
+from __future__ import annotations
+
+import json
+import textwrap
+import zlib
+
+import pytest
+
+#: The limit the tests read with, and the words a refusal names it in.
+LIMIT = 1024 * 1024
+LIMIT_WORDS = "1 MiB"
+
+#: A list whose JSON is about 2 MB, more than :data:`LIMIT`.
+LARGE = list(range(300_000))
+
+#: A dict output's value.
+VALUE = {"zone": "North", "pm25": 12.1}
+
+#: The session the tests' outputs are made and read under.
+SESSION = "s"
+
+#: A saved output's name, the artifact it was installed from.
+NAME = "1700000000010_cafe0010"
+
+
+@pytest.fixture
+def store(workspace, monkeypatch):
+    """A store of the test's own, read in this process."""
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    return workspace
+
+
+@pytest.fixture
+def small_limit(monkeypatch):
+    """The sandbox reads at most :data:`LIMIT` of a dict or list output's JSON."""
+    from utk_curio.sandbox.util import parsers
+
+    monkeypatch.setattr(parsers, "MAX_JSON_BYTES", LIMIT, raising=False)
+
+
+def _raised(call):
+    """What *call* raised, or None when it returned."""
+    try:
+        call()
+    except Exception as exc:  # noqa: BLE001 - what it raised is what a test reads
+        return exc
+    return None
+
+
+def _stored(value):
+    """The output *value*, stored as a node run stores it."""
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    return save_to_duckdb(value, node_id="n", session_id=SESSION)
+
+
+def _stored_file(art_id):
+    """The ``.json.zlib`` file the store keeps the dict or list output *art_id* in."""
+    from utk_curio.sandbox.util import parsers
+
+    return parsers._resolve_stored_artifact_path(parsers._json_artifact_rel_path(art_id))
+
+
+def _compressed(path, value):
+    """*value*'s JSON, compressed as the store keeps it, written at *path*."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(zlib.compress(json.dumps(value).encode("utf-8")))
+    return path
+
+
+def _saved(folder, value):
+    """A dataflow's saved output, kept as compressed JSON in its dataset folder."""
+    return _compressed(folder / "users" / "1" / "datasets" / "computed.df.n@1" / "data" / f"{NAME}.json.zlib", value)
+
+
+def _cut(path):
+    """The compressed JSON at *path*, cut short."""
+    path.write_bytes(path.read_bytes()[:-8])
+
+
+def _not_zlib(path):
+    """Bytes that are not zlib's in place of the compressed JSON at *path*."""
+    path.write_bytes(json.dumps(VALUE).encode("utf-8"))
+
+
+#: The two ways a kept ``.json.zlib`` cannot be read.
+DAMAGES = [pytest.param(_cut, id="cut_short"), pytest.param(_not_zlib, id="not_zlib")]
+
+
+def _get(art_id, **params):
+    """``/get``'s answer for *art_id*, read under :data:`SESSION`."""
+    from utk_curio.sandbox.app import app
+
+    response = app.test_client().get("/get", query_string={"fileName": art_id, "sessionId": SESSION, **params})
+    return response.get_json() or {}
+
+
+def _zip(folder, values, options):
+    """The read ``bundle.zip`` of *values* with *options*, into *folder*."""
+    from utk_curio.sandbox.reads import kinds
+
+    folder.mkdir(exist_ok=True)
+    return kinds.bundle_zip([str(value) for value in values], options, str(folder))
+
+
+def _live_part():
+    """The options of the zip of a tuple output whose one part is a list or
+    dict, read from its file, naming no limit."""
+    return {"of": "live", "container": "tuple", "parts": [{"label": "values", "read_as": "json", "input": 0}]}
+
+
+#: The options of the zip of a layer group whose one layer is a JSON dataset.
+JSON_LAYER = {"of": "layers", "layers": [{"name": "values", "format": "json"}]}
+
+
+def test_get_of_a_stored_output_holding_more_json_than_the_limit_is_refused_naming_it(store, small_limit):
+    art_id = _stored(LARGE)
+
+    body = _get(art_id)
+
+    assert (LIMIT_WORDS in str(body.get("message")), "data" in body) == (True, False), str(body)[:300]
+
+
+@pytest.mark.parametrize("damage", DAMAGES)
+def test_get_of_a_stored_output_whose_compressed_json_cannot_be_read_is_refused_in_words(store, damage):
+    art_id = _stored(VALUE)
+    damage(_stored_file(art_id))
+
+    body = _get(art_id)
+
+    assert str(body.get("message")).startswith("Could not decompress"), str(body)[:300]
+
+
+def test_get_of_a_saved_output_holding_more_json_than_the_limit_is_refused_naming_it(store, small_limit):
+    saved = _saved(store, LARGE)
+
+    body = _get(NAME, savedPath=str(saved))
+
+    assert (LIMIT_WORDS in str(body.get("message")), "data" in body) == (True, False), str(body)[:300]
+
+
+@pytest.mark.parametrize("damage", DAMAGES)
+def test_get_of_a_saved_output_whose_compressed_json_cannot_be_read_is_refused_in_words(store, damage):
+    saved = _saved(store, VALUE)
+    damage(saved)
+
+    body = _get(NAME, savedPath=str(saved))
+
+    assert str(body.get("message")).startswith("Could not decompress"), str(body)[:300]
+
+
+def test_get_of_outputs_below_the_limit_reads_them_as_before(store, small_limit):
+    art_id = _stored(VALUE)
+    saved = _saved(store, {"zone": "South"})
+
+    stored, read_in_place = _get(art_id), _get(NAME, savedPath=str(saved))
+
+    assert (stored.get("data"), read_in_place.get("data")) == (VALUE, {"zone": "South"})
+
+
+def test_staging_an_input_holding_more_json_than_the_limit_is_refused_naming_it(store, scratch, small_limit):
+    from utk_curio.sandbox.util import staging
+
+    art_id = _stored(LARGE)
+
+    raised = _raised(lambda: staging.stage_input(art_id, scratch, session_id=SESSION))
+
+    assert (type(raised).__name__, LIMIT_WORDS in str(raised)) == ("ReadRefused", True), repr(raised)
+
+
+@pytest.mark.parametrize("damage", DAMAGES)
+def test_staging_an_input_whose_compressed_json_cannot_be_read_is_refused_in_words(store, scratch, damage):
+    from utk_curio.sandbox.util import staging
+
+    art_id = _stored(VALUE)
+    damage(_stored_file(art_id))
+
+    raised = _raised(lambda: staging.stage_input(art_id, scratch, session_id=SESSION))
+
+    assert (type(raised).__name__, str(raised).startswith("Could not decompress")) == ("ReadRefused", True), (
+        repr(raised)
+    )
+
+
+def test_staging_an_input_named_as_a_wrapper_of_outputs_holding_more_json_than_the_limit_is_refused_naming_it(
+    store, scratch, small_limit,
+):
+    from utk_curio.sandbox.isolation import runner
+
+    art_id = _stored(LARGE)
+
+    raised = _raised(lambda: runner._build_input_spec(art_id, "outputs", scratch, SESSION))
+
+    assert (type(raised).__name__, LIMIT_WORDS in str(raised)) == ("ReadRefused", True), repr(raised)
+
+
+def test_a_run_in_this_process_whose_input_holds_more_json_than_the_limit_fails_naming_it(store, small_limit):
+    from utk_curio.sandbox.app import app
+
+    art_id = _stored(LARGE)
+
+    body = app.test_client().post("/exec", json={
+        "code": textwrap.indent("return len(input_0)\n", "    "),
+        "file_path": art_id,
+        "nodeType": "PYTHON_COMPUTATION",
+        "dataType": "list",
+        "session_id": SESSION,
+    }).get_json()
+
+    assert (body["output"]["path"], LIMIT_WORDS in body["stderr"]) == ("", True), body["stderr"][-300:]
+
+
+def test_a_zip_of_an_outputs_part_naming_no_limit_is_refused_past_the_shared_one(store, small_limit):
+    part = _compressed(store / "part.json.zlib", LARGE)
+
+    raised = _raised(lambda: _zip(store / "zip", [part], _live_part()))
+
+    assert (type(raised).__name__, LIMIT_WORDS in str(raised)) == ("ReadRefused", True), repr(raised)
+
+
+def test_a_zip_of_an_outputs_part_naming_no_limit_reads_one_below_it(store, small_limit):
+    import zipfile
+
+    part = _compressed(store / "part.json.zlib", VALUE)
+
+    _zip(store / "zip", [part], _live_part())
+
+    with zipfile.ZipFile(store / "zip" / "bundle.zip") as written:
+        spec = json.loads(written.read("bundle.json"))
+    assert spec["parts"][0]["value"] == VALUE
+
+
+def test_a_zip_of_a_layer_group_whose_json_layer_holds_more_than_the_limit_is_refused_naming_it(store, small_limit):
+    layer = _compressed(store / "layer.json.zlib", LARGE)
+
+    raised = _raised(lambda: _zip(store / "zip", [layer], JSON_LAYER))
+
+    assert (type(raised).__name__, LIMIT_WORDS in str(raised)) == ("ReadRefused", True), repr(raised)
+
+
+def test_a_zip_of_a_layer_group_whose_json_layer_is_cut_short_is_refused_in_words(store):
+    layer = _compressed(store / "layer.json.zlib", VALUE)
+    _cut(layer)
+
+    raised = _raised(lambda: _zip(store / "zip", [layer], JSON_LAYER))
+
+    assert (type(raised).__name__, str(raised).startswith("Could not decompress a part of this dataset")) == (
+        "ReadRefused", True,
+    ), repr(raised)
+
+
+def test_node_codes_read_of_the_same_file_reads_it_whole(store, small_limit):
+    from utk_curio.sandbox.util.catalog_helpers import read_dataset
+
+    layer = _compressed(store / "layer.json.zlib", LARGE)
+
+    assert read_dataset(str(layer), "json") == LARGE

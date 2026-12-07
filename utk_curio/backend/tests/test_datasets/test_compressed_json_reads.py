@@ -6,7 +6,8 @@
   Export of a zip of an output's parts, as the install, the publish and the
   Export of a whole output do.
 - Publish and install refuse one whose compressed JSON is cut short, or is
-  not zlib's, in words, each with its own error, as Export does.
+  not zlib's, in words, each with its own error, as Export does, and each
+  answers 500 for it, the zip of an output's parts among them.
 
 The tests set the limit to 1 MiB, and their large output holds more JSON.
 """
@@ -138,6 +139,39 @@ def test_a_publish_of_compressed_json_that_cannot_be_read_is_refused_in_words(
     assert not catalog.exists() or not any(catalog.rglob("*")), sorted(catalog.rglob("*"))
 
 
+@pytest.mark.parametrize("damage", DAMAGES)
+def test_an_install_from_the_catalog_of_compressed_json_that_cannot_be_read_answers_500_in_words(
+    client, user_and_token, damage,
+):
+    """The Data Catalog's install of a live dict output whose compressed JSON
+    is cut short, or is not zlib's, answers 500, as its publish and its
+    Export do, in words that say it could not be decompressed."""
+    from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import (
+        auth_headers,
+        create_project,
+        store_sandbox_artifact,
+        stored_artifact_file,
+    )
+
+    token = user_and_token[1]
+    project_id = create_project(client, token, name="Unreadable output")
+    art_id = store_sandbox_artifact(VALUE, node_id="py-1")
+    damage(stored_artifact_file(art_id))
+    dataset_id = computed_dataset_id("py-1", project_id)
+
+    resp = client.post(f"/api/dataflows/{project_id}/datasets/install", data=json.dumps({
+        "datasetId": dataset_id,
+        "sourceItem": {
+            "id": dataset_id, "origin": "computed", "uri": f"curio://outputs/{art_id}",
+            "producerNodeId": "py-1", "format": "json", "title": "Values",
+        },
+    }), headers=auth_headers(token))
+
+    error = str((resp.get_json() or {}).get("error"))
+    assert (resp.status_code, error.startswith("Could not decompress")) == (500, True), error
+
+
 def test_a_preview_of_more_json_than_its_limit_shows_no_rows_and_names_the_limit(
     client, user_and_token, monkeypatch,
 ):
@@ -185,3 +219,28 @@ def test_a_zip_of_an_outputs_part_holding_more_json_than_its_limit_is_refused_na
 
     answer = resp.data.decode("utf-8", "replace")
     assert (resp.status_code, LIMIT_WORDS in answer) == (400, True), answer[:300]
+
+
+@pytest.mark.parametrize("damage", DAMAGES)
+def test_a_zip_of_an_outputs_part_whose_compressed_json_cannot_be_read_is_refused_in_words(
+    client, user_and_token, monkeypatch, damage,
+):
+    """The Export of a tuple output whose dict part's compressed JSON is cut
+    short, or is not zlib's, sends no zip: it answers 500, as the Export of a
+    whole output does, in words that say a part could not be decompressed."""
+    from utk_curio.backend.app.datasets.install.bundle import resolve_output_bundle_parts
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    token = user_and_token[1]
+    art_id = save_to_duckdb((VALUE, 1), node_id="n", session_id=token)
+    damage(resolve_output_bundle_parts(art_id)[0].source_path)
+
+    resp = client.get(
+        "/api/datasets/computed.n/download", headers=auth_headers(token),
+        query_string={"liveOutputs": _live("n", art_id, "outputs")},
+    )
+
+    answer = resp.data.decode("utf-8", "replace")
+    assert (resp.status_code, "Could not decompress a part of this dataset" in answer) == (500, True), answer[:300]
