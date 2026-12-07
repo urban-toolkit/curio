@@ -14,6 +14,7 @@ import stat
 
 import pytest
 
+from utk_curio.backend.tests._support.folder_links import Pulled
 from utk_curio.sandbox.isolation import exec_folders
 
 from .test_isolation_staging import _on_a_thread
@@ -661,45 +662,6 @@ def test_a_walk_ends_once_its_budget_is_spent(tree):
     assert second == [()]
 
 
-class _Counted:
-    """An ``os.scandir`` listing that keeps the name of each entry read from
-    it."""
-
-    def __init__(self, listing, read):
-        self._listing = listing
-        self._read = read
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_exc):
-        self._listing.close()
-
-    def __iter__(self):
-        return self
-
-    def __next__(self):
-        entry = next(self._listing)
-        self._read.append(entry.name)
-        return entry
-
-    def close(self):
-        self._listing.close()
-
-
-def _count_reads(monkeypatch):
-    """The names of the entries every ``os.scandir`` listing gives from now
-    on, in the order they are read."""
-    real = os.scandir
-    read = []
-
-    def scandir(*args):
-        return _Counted(real(*args), read)
-
-    monkeypatch.setattr(os, "scandir", scandir)
-    return read
-
-
 def _many_files(folder, count):
     """*folder* made, holding *count* empty files."""
     folder.mkdir()
@@ -713,7 +675,7 @@ def test_a_walk_reads_at_most_one_entry_past_its_budget(tmp_path, monkeypatch):
     spent: of a folder of many more files than its budget, it reads the
     entries its budget counts and one more, never the whole folder."""
     many = _many_files(tmp_path / "many", 200)
-    read = _count_reads(monkeypatch)
+    read = Pulled(monkeypatch).names
     budget = [10]
 
     with exec_folders.open_base(many) as folder:
@@ -728,7 +690,7 @@ def test_a_walk_with_a_spent_budget_lists_nothing(tmp_path, monkeypatch):
     """A walk whose budget is spent before it starts gives the folder
     itself and reads no entry of it."""
     many = _many_files(tmp_path / "many", 50)
-    read = _count_reads(monkeypatch)
+    read = Pulled(monkeypatch).names
 
     with exec_folders.open_base(many) as folder:
         walked = list(_walked(folder, budget=[-1]))
