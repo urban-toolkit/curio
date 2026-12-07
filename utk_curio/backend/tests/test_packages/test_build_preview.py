@@ -305,3 +305,12 @@ class TestWhereNodeCodeRunsConfined:
         assert started == []
         assert result.status == "failed"
         assert "does not run a package's server code" in result.reasons[0]
+
+    def test_a_refused_preview_says_why_in_the_refusals_words_alone(self, runner, node_code_runs_as):
+        from utk_curio.backend.app.packages.infrastructure import server_code
+
+        node_code_runs_as(4242)
+
+        result = _preview(_request(), b"//A", runner)
+
+        assert result.reasons == (server_code.NOT_HERE,)

@@ -165,10 +165,27 @@ def _upload(client, bearer, archive: bytes, *, replace: bool = False):
     )
 
 
+def _a_catalog_of_its_own(tmp_path, monkeypatch):
+    """The shared catalog, empty, in the test's *tmp_path*."""
+    from utk_curio.backend.app.packages.repositories import catalog_dir
+
+    catalog = tmp_path / "catalog"
+    catalog.mkdir()
+    monkeypatch.setattr(catalog_dir, "catalog_root", lambda: catalog)
+    return catalog
+
+
+def _publish(client, bearer):
+    """Publish the account's copy of the counter to the shared catalog."""
+    return client.post("/api/packages/factory/publish-catalog",
+                       json={"dirName": PKG}, headers=_auth(bearer))
+
+
 class TestWhereNodeCodeRunsConfined:
     """Where node code runs confined as an execution account, Curio runs no
     package's server code: a package with a backend part is refused at its
-    install and at a handler's call, saying why, and no worker starts."""
+    install, at a handler's call and at its publish, saying why, and no
+    worker starts."""
 
     def test_a_zip_with_a_backend_part_is_refused_and_nothing_lands(
         self, client, user_and_token, tmp_curio, manifest_dict, make_archive, node_code_runs_as,
@@ -209,10 +226,26 @@ class TestWhereNodeCodeRunsConfined:
         assert _REFUSED in r.get_json()["error"]
         assert workers == []
 
+    def test_publishing_a_package_with_a_backend_part_is_refused_and_the_catalog_is_unchanged(
+        self, client, installed_backend_pkg, tmp_path, monkeypatch, node_code_runs_as,
+    ):
+        from utk_curio.backend.app.packages.infrastructure import server_code
+
+        bearer = installed_backend_pkg[1]
+        catalog = _a_catalog_of_its_own(tmp_path, monkeypatch)
+        node_code_runs_as(4242)
+
+        r = _publish(client, bearer)
+
+        assert r.status_code == 403, r.get_data(as_text=True)
+        assert r.get_json()["error"] == server_code.REFUSAL
+        assert list(catalog.iterdir()) == []
+
 
 class TestALaunchWithNoExecutionAccount:
     """Fork isolation with no execution account, as on a person's own
-    computer: a package with a backend part installs and its handlers run."""
+    computer: a package with a backend part installs, its handlers run and
+    it publishes."""
 
     def test_a_zip_with_a_backend_part_installs(
         self, client, user_and_token, tmp_curio, manifest_dict, make_archive, node_code_runs_as,
@@ -238,6 +271,18 @@ class TestALaunchWithNoExecutionAccount:
 
         assert r.status_code == 200, r.get_data(as_text=True)
         assert r.get_json()["reply"]["result"] == {"words": 2}
+
+    def test_a_package_with_a_backend_part_publishes(
+        self, client, installed_backend_pkg, tmp_path, monkeypatch, node_code_runs_as,
+    ):
+        bearer = installed_backend_pkg[1]
+        catalog = _a_catalog_of_its_own(tmp_path, monkeypatch)
+        node_code_runs_as(None)
+
+        r = _publish(client, bearer)
+
+        assert r.status_code == 201, r.get_data(as_text=True)
+        assert (catalog / PKG / "backend" / "handler.py").is_file()
 
 
 #: The counter's handler, changed: its count goes by another name.
