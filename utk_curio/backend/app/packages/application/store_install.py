@@ -244,19 +244,7 @@ def install_package_from_archive(
         ``replace=False``, or the package has a backend part where this
         Curio runs no package's server code (:func:`_staged_manifest`).
     """
-    if isinstance(archive, (bytes, bytearray)):
-        stream: IO[bytes] = io.BytesIO(archive)
-    else:
-        stream = archive
-        with contextlib.suppress(AttributeError, OSError):
-            stream.seek(0)
-
-    try:
-        zf = zipfile.ZipFile(stream, mode="r")
-    except zipfile.BadZipFile as exc:
-        raise InstallerError(f"archive is not a valid zip: {exc}") from exc
-
-    with zf:
+    with _open_archive(archive) as zf:
         # Stage extraction in a tmp dir **outside** the user's package
         # store. Writing ``.py`` templates into ``<user>/packages/`` would
         # trigger Werkzeug's watchdog reloader mid-install and kill the
@@ -333,6 +321,22 @@ def install_package_from_archive(
     if result.replaced_existing and take_back:  # once the store lock, a leaf the take-back takes, is let go
         take_back_what_it_replaced(user_key, result.replaced_libraries)
     return result
+
+
+def _open_archive(archive: bytes | IO[bytes]) -> zipfile.ZipFile:
+    """Step 1 of :func:`install_package_from_archive`: *archive*, its bytes or
+    a stream, opened as a zip from its start."""
+    if isinstance(archive, (bytes, bytearray)):
+        stream: IO[bytes] = io.BytesIO(archive)
+    else:
+        stream = archive
+        with contextlib.suppress(AttributeError, OSError):
+            stream.seek(0)
+
+    try:
+        return zipfile.ZipFile(stream, mode="r")
+    except zipfile.BadZipFile as exc:
+        raise InstallerError(f"archive is not a valid zip: {exc}") from exc
 
 
 def _staged_manifest(staged: Path, *, putting_back: bool):
