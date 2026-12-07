@@ -171,7 +171,9 @@ NOT_YET_MOVED = {
         1, 4, "opens a collection's audio or video file",
     ),
     ("backend/app/discovery/application/probe.py", "open_image"): (1, 4, "opens a collection's image"),
-    ("backend/app/discovery/application/probe.py", "open_raster"): (1, 4, "opens a collection's raster"),
+    ("backend/app/discovery/application/probe.py", "open_raster"): (
+        2, 4, "opens a collection's raster, by its path or from a file open to read",
+    ),
     ("backend/app/discovery/application/probe.py", "probe_raster"): (
         1, 4, "turns a collection raster's bounds into longitude and latitude",
     ),
