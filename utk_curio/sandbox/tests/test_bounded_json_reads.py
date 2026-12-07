@@ -290,16 +290,18 @@ def test_a_list_output_handed_back_holding_more_json_than_the_limit_is_refused_n
     descriptor = _handed_back(store, LARGE)
 
     raised = _raised(lambda: staging.persist_output(descriptor, node_id="n", session_id=READER, art_id=OTHER))
+    kept = _kept(OTHER)
 
-    assert (str(raised), _kept(OTHER)) == (KEPT_TOO_MUCH, False), repr(raised)
+    assert (str(raised), kept) == (KEPT_TOO_MUCH, False), repr(raised)
 
 
 def test_a_dict_output_handed_back_below_the_limit_is_kept_as_before(store, small_limit):
     from utk_curio.sandbox.util import staging
 
     art_id = staging.persist_output(_handed_back(store, VALUE), node_id="n", session_id=READER, art_id=OTHER)
+    body = _get(art_id)
 
-    assert (art_id, _get(art_id).get("data")) == (OTHER, VALUE)
+    assert (art_id, body.get("data")) == (OTHER, VALUE), str(body)[:300]
 
 
 def test_a_run_in_a_process_of_its_own_whose_list_output_holds_more_json_than_the_limit_fails_in_words_naming_it(
@@ -423,12 +425,16 @@ PLACES = ["stored", "saved"]
 def test_a_wrapper_of_outputs_holding_more_json_than_the_limit_is_one_the_sandbox_cannot_describe(
     store, small_limit, place,
 ):
-    assert _named(place, _wrapper(60_000), store) is None
+    named = _named(place, _wrapper(60_000), store)
+
+    assert named is None, named[:3]
 
 
 @pytest.mark.parametrize("place", PLACES)
 def test_a_wrapper_of_outputs_below_the_limit_names_its_outputs_as_before(store, small_limit, place):
-    assert _named(place, _wrapper(2), store) == [OTHER]
+    named = _named(place, _wrapper(2), store)
+
+    assert named == [OTHER]
 
 
 def test_a_zip_of_an_outputs_part_naming_no_limit_is_refused_past_the_shared_one(store, small_limit):
