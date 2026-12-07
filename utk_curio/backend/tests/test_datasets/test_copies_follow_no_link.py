@@ -158,8 +158,10 @@ def test_publishing_takes_no_link_into_the_published_copy(confined, tmp_path, mo
 
 def test_a_rows_path_is_pointed_at_the_copy_through_plain_names_only(app, tmp_path):
     """A copy points a row's path in a run's folder at the same file of the
-    folder it brought in; a path whose place in the run's folder is not
-    plain names, a ``..`` among them, is left as it was."""
+    folder it brought in, named with plain names only: a ``..`` that stays
+    in the run's folder takes off the name before it. A path whose place
+    leaves the run's folder, or holds a name that is not plain, such as one
+    with a ``\\`` where that is no separator, is left as it was."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -168,12 +170,14 @@ def test_a_rows_path_is_pointed_at_the_copy_through_plain_names_only(app, tmp_pa
 
     run = _media(FROM) / "kept" / RUN
     inside = str(run / "frames" / COLLECTION / "0.jpg")
+    back_inside = str(run / "frames" / "other" / ".." / COLLECTION / "0.jpg")
     outside = str(run / ".." / ".." / "objects" / COLLECTION / "0.jpg")
+    not_plain = str(run / "frames" / "a\\0.jpg")
     data = tmp_path / "rows.parquet"
-    pq.write_table(pa.table({"path": [inside, outside]}), data)
+    pq.write_table(pa.table({"path": [inside, back_inside, outside, not_plain]}), data)
 
-    assert carry.point_paths_at(data, TO)
+    changed = carry.point_paths_at(data, TO)
 
-    assert pq.read_table(data).column("path").to_pylist() == [
-        str(media_dirs.derived_root(TO, kept=RUN) / "frames" / COLLECTION / "0.jpg"), outside,
-    ]
+    assert changed
+    copy = str(media_dirs.derived_root(TO, kept=RUN) / "frames" / COLLECTION / "0.jpg")
+    assert pq.read_table(data).column("path").to_pylist() == [copy, copy, outside, not_plain]
