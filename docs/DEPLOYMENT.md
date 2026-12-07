@@ -792,7 +792,9 @@ It has two tabs. **Status**, `/monitor`, shows:
   and what Curio uses it for.
 - **Deployment** - version, the requested and active isolation mode, the
   memory limit isolated nodes run under (**Node memory**: a cgroup limit, or
-  the address-space cap and why), and which optional features are configured. Settings that have a value somebody chose
+  the address-space cap and why), whether the host's hard link protection is
+  on (**Hard link protection**: on, off, or unknown where it cannot be read),
+  and which optional features are configured. Settings that have a value somebody chose
   (the execution account, and whether Curio offers LLM models of its own) are
   reported only as "configured" or "none", never as their value.
 - **Hardware** - CPU model and core count, memory, swap, load average (raw and

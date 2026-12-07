@@ -251,6 +251,17 @@ export const MonitorContent: React.FC<{
                 <Chip label="Projects" value={m?.deployment.projectsEnabled ? "on" : "off"} />
                 <Chip label="Guest login" value={m?.deployment.guestLoginAllowed ? "allowed" : "off"} />
                 <Chip label="Exec account" value={m?.deployment.execUserConfigured ? "configured" : "none"} />
+                <Chip
+                  label="Hard link protection"
+                  value={m?.deployment.hardLinkProtection ?? "…"}
+                  tone={
+                    m?.deployment.hardLinkProtection === "on"
+                      ? "good"
+                      : m?.deployment.hardLinkProtection === "off"
+                      ? "warn"
+                      : "neutral"
+                  }
+                />
                 <Chip label="Deployment LLM" value={m?.deployment.llmProviderConfigured ? "configured" : "none"} />
                 <Chip
                   label="Bucket mounts"

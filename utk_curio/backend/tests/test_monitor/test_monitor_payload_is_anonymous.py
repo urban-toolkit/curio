@@ -26,7 +26,7 @@ from utk_curio.backend.app.common import service_checks
 from utk_curio.backend.app.discovery.application import source_checks
 from utk_curio.backend.app.discovery.application.catalog import DiscoveryCatalog
 from utk_curio.backend.app.discovery.infrastructure import bucket_mounts, storage
-from utk_curio.backend.app.monitor import checks, counters, llm_performance, status
+from utk_curio.backend.app.monitor import checks, counters, llm_performance, routes, status
 
 IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 # An address, not any "@": the hardware section names the CPU, and an Intel
@@ -49,6 +49,9 @@ ALLOWED_STRINGS |= {"timeout", "oom", "cpu", "signal", "refused", "exit", "unkno
 # The bucket mount service's self-test: its states, and the words of why it
 # is unavailable, a closed list (bucket_mounts.PROBLEMS).
 ALLOWED_STRINGS |= {"none", "passed"} | set(bucket_mounts.PROBLEMS.values())
+# Whether the host's hard link protection is on: its words, a closed list
+# (routes.HARD_LINK_PROTECTION).
+ALLOWED_STRINGS |= {*routes.HARD_LINK_PROTECTION.values(), routes.HARD_LINK_PROTECTION_UNKNOWN}
 # The status row's codes: its groups, Curio's own services, each item's state
 # and why it is not online.
 ALLOWED_STRINGS |= {checks.CURIO, checks.DISCOVERY, *checks.CORE}

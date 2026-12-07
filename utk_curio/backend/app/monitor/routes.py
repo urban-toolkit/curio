@@ -152,6 +152,20 @@ def _deployment_llm_configured() -> bool:
     return deployment_config("", guest=False) is not None
 
 
+#: The words ``hardLinkProtection`` says, by the value of the host's
+#: ``fs.protected_hardlinks``; any other value, or none, is ``unknown``.
+HARD_LINK_PROTECTION = {1: "on", 0: "off"}
+HARD_LINK_PROTECTION_UNKNOWN = "unknown"
+
+
+def _hard_link_protection() -> str:
+    """Whether the host's hard link protection is on, read by the sandbox
+    start's own check (``exec_folders.protected_hardlinks``)."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    return HARD_LINK_PROTECTION.get(exec_folders.protected_hardlinks(), HARD_LINK_PROTECTION_UNKNOWN)
+
+
 def _deployment(sandbox) -> dict:
     """Configuration facts. Booleans and closed vocabularies only, but for
     the search provider's host and port.
@@ -181,6 +195,9 @@ def _deployment(sandbox) -> dict:
         "memoryLimit": (sandbox or {}).get("memory_limit") or "unknown",
         "memoryLimitReason": (sandbox or {}).get("memory_limit_reason"),
         "execUserConfigured": bool(os.environ.get("CURIO_EXEC_USER", "").strip()),
+        # The host's fs.protected_hardlinks: on, off, or unknown where it
+        # cannot be read.
+        "hardLinkProtection": _hard_link_protection(),
         "authEnabled": not config.CURIO_NO_AUTH,
         "projectsEnabled": not config.CURIO_NO_PROJECT,
         "guestLoginAllowed": bool(config.ALLOW_GUEST_LOGIN),
