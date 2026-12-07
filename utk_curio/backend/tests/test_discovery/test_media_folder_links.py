@@ -456,7 +456,7 @@ def test_a_cache_its_size_does_not_read_whole_takes_no_more_files(confined, monk
     from utk_curio.backend.app.discovery.domain.errors import DownloadTooLarge
 
     _many_cached()
-    monkeypatch.setattr(cache_collection, "CACHED_ENTRIES", BUDGET, raising=False)
+    monkeypatch.setattr(cache_collection, "CACHED_ENTRIES", BUDGET)
     pulled = folder_links.Pulled(monkeypatch)
 
     with pytest.raises(DownloadTooLarge):
@@ -473,7 +473,7 @@ def test_a_collections_cached_files_are_counted_within_a_budget(confined, monkey
     from utk_curio.backend.app.discovery.application import cache_collection
 
     _many_cached()
-    monkeypatch.setattr(cache_collection, "CACHED_ENTRIES", BUDGET, raising=False)
+    monkeypatch.setattr(cache_collection, "CACHED_ENTRIES", BUDGET)
     pulled = folder_links.Pulled(monkeypatch)
 
     counted = cache_collection.cached_count(KEY, COLLECTION)

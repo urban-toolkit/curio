@@ -680,14 +680,15 @@ def serves_its_save(output: dict, *, engine: str, saves: bool) -> bool:
 def keep(
     project_id: str, node_id: str, key: str, session_id: str, output: dict,
     private_to: Optional[str] = None, made_by: str = MADE_BY_VIEWER,
-    media_folders=None, media_bytes: int = 0,
+    media_folders=None, media_bytes: int | None = 0,
 ) -> list:
     """Keep a step's output under *key*, with what its session made, as one
     *made_by* made; its artifact ids. *media_folders* are the folders of the
     runs before it whose files its rows may name, which stay while it does
     (:func:`forget_kept_media`), as its own run's folder does. *media_bytes*,
     the bytes of the files its run derived, count in its size, with its
-    session's.
+    session's; None, a folder whose size was not read whole
+    (``media_dirs.kept_bytes``), counts as more than :data:`MAX_KEPT_BYTES`.
 
     It replaces what earlier runs kept of *node_id* on *project_id* under
     *key*, by *made_by* for the same reader (:func:`_replaced`): it marks
@@ -705,7 +706,8 @@ def keep(
     path = str(output.get("path") or "")
     ids = [str(i) for i in described.get("ids") or []] or [path]
     folders = json.dumps(sorted(set(media_folders))) if media_folders else None
-    size = int(described.get("bytes") or 0) + int(media_bytes or 0)
+    media = MAX_KEPT_BYTES + 1 if media_bytes is None else int(media_bytes or 0)
+    size = int(described.get("bytes") or 0) + media
     # Dated by the clock its lookup and its sweep read.
     now = naive_utc_now()
 

@@ -633,7 +633,9 @@ def _run_events(
             ids = keep(
                 kept_on, step.node_id, key, session_id, output, private,
                 media_folders=folders_named_by(kept_on, read, saved=node_exec.resolve_saved_inputs(read, project_id)),
-                media_bytes=media_dirs.kept_bytes(user_key, kept_media),
+                # A viewer's step derives in the account's own folder of
+                # runs, whoever it serves (exec_collections.media_dir_for).
+                media_bytes=media_dirs.kept_bytes(user_key, media_dirs.derived_names(kept=kept_media)),
             )
             return {**reply, "artifactIds": ids}
         forget_sessions([session_id])

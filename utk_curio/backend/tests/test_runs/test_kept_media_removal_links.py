@@ -275,7 +275,7 @@ def test_the_sweep_leaves_a_runs_folder_it_did_not_read_whole(confined, monkeypa
         (run / name).write_bytes(b"frame")
         os.utime(run / name, (old, old))
     os.utime(run, (old, old))
-    monkeypatch.setattr(media_dirs, "RUN_FOLDER_ENTRIES", BUDGET, raising=False)
+    monkeypatch.setattr(media_dirs, "RUN_FOLDER_ENTRIES", BUDGET)
     pulled = folder_links.Pulled(monkeypatch)
 
     kept.sweep_kept_media()

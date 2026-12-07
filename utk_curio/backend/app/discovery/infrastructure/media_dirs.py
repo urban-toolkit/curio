@@ -121,10 +121,11 @@ def forget_media(user_key: str, dataset_id: str) -> None:
             if runs is None:
                 continue
             with runs:
-                for run in [entry.name for entry in runs.entries()
-                            if entry.is_dir(follow_symlinks=False) and KEPT_NAME_RE.match(entry.name)]:
-                    for folder in derived:
-                        _remove_in(runs, [run, folder], [segment])
+                # Each run's files go as its folder is read, one at a time.
+                for run in runs.folders():
+                    if KEPT_NAME_RE.match(run):
+                        for folder in derived:
+                            _remove_in(runs, [run, folder], [segment])
 
 
 def _open_media(user_key: str):
@@ -163,16 +164,18 @@ def _remove_in(folder, names, entries) -> None:
             inside.remove(entry)
 
 
-def _open_homes(media) -> list:
+def _open_homes(media):
     """The folders of the media folder *media*, open by descriptor, that
-    hold runs' folders, as their names below it: its own, and each hosted
-    guest's (:data:`VISITORS`)."""
-    homes = [[]]
+    hold runs' folders, as their names below it: its own, then each hosted
+    guest's (:data:`VISITORS`), given as the guests' folder is read, one
+    entry at a time (``exec_folders.Folder.folders``)."""
+    yield []
     visitors = _folder_of(media, [VISITORS])
-    if visitors is not None:
-        with visitors:
-            homes += [[VISITORS, entry.name] for entry in visitors.entries() if entry.is_dir(follow_symlinks=False)]
-    return homes
+    if visitors is None:
+        return
+    with visitors:
+        for name in visitors.folders():
+            yield [VISITORS, name]
 
 
 def _shared_data() -> str:
@@ -348,26 +351,23 @@ def run_folders():
     whose media folder holds it, *names* the folders below that media folder
     that lead to it (:func:`derived_names`). Listed by descriptor, following
     no link (:func:`media_folder`), so a link where a folder belongs lists
-    nothing of what it leads to."""
+    nothing of what it leads to; each is given as its folder is read, one
+    entry at a time (``exec_folders.Folder.folders``)."""
     from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
 
     for account in _accounts():
         media = _open_media(account)
         if media is None:
             continue
-        found = []
         with media:
             for home in _open_homes(media):
                 runs = _folder_of(media, [*home, KEPT_MEDIA])
                 if runs is None:
                     continue
                 with runs:
-                    found += [
-                        (*home, KEPT_MEDIA, entry.name) for entry in runs.entries()
-                        if entry.is_dir(follow_symlinks=False) and KEPT_NAME_RE.match(entry.name)
-                    ]
-        for names in found:
-            yield account, names
+                    for name in runs.folders():
+                        if KEPT_NAME_RE.match(name):
+                            yield account, (*home, KEPT_MEDIA, name)
 
 
 def forget_gone_runs_thumbnails() -> int:
@@ -407,35 +407,42 @@ def forget_gone_runs_thumbnails() -> int:
     return gone
 
 
-def kept_bytes(user_key: str | None, name) -> int:
-    """The bytes of the regular files in the run's folder *name*
-    (:func:`kept_media_name`) of *user_key*'s media folder, the account's own
-    or a hosted guest's, every level down: read by descriptor, following no
-    link (``exec_folders.walk``), so a link and what it leads to count
-    nothing. 0 when there is no such folder, or none reached without
-    following a link."""
-    from utk_curio.sandbox.isolation import exec_folders
-    from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
+#: The most entries the size or the last write of one run's folder reads
+#: (:func:`kept_bytes`, :func:`last_written`): of a folder that holds more,
+#: neither is known.
+RUN_FOLDER_ENTRIES = 100_000
 
-    if not user_key or not isinstance(name, str) or not KEPT_NAME_RE.match(name):
+
+def kept_bytes(user_key: str | None, names) -> int | None:
+    """The bytes of the regular files in one run's folder, *names* the
+    folders below *user_key*'s media folder that lead to it
+    (:func:`derived_names`), every level down: read by descriptor, following
+    no link (``exec_folders.walk``), so a link and what it leads to count
+    nothing. 0 when there is no such folder, none reached without following
+    a link, or none that can be read. None when it holds more than
+    :data:`RUN_FOLDER_ENTRIES` entries, the most it reads."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    names = list(names or ())
+    if not user_key or not names:
         return 0
+    budget = [RUN_FOLDER_ENTRIES]
+    total = 0
     try:
         media = _open_media(user_key)
-    except ValueError:  # no account's key: no media folder
+        if media is None:
+            return 0
+        with media:
+            folder = _folder_of(media, names)
+        if folder is None:
+            return 0
+        with folder:
+            for _names, status in exec_folders.walk(folder, budget=budget):
+                if stat.S_ISREG(status.st_mode):
+                    total += status.st_size
+    except (OSError, ValueError):  # no account's key, or no folder that can be read
         return 0
-    if media is None:
-        return 0
-    total = 0
-    with media:
-        for home in _open_homes(media):
-            folder = _folder_of(media, [*home, KEPT_MEDIA, name])
-            if folder is None:
-                continue
-            with folder:
-                total += sum(
-                    status.st_size for _names, status in exec_folders.walk(folder) if stat.S_ISREG(status.st_mode)
-                )
-    return total
+    return None if budget[0] < 0 else total
 
 
 def run_folder_beside(media_dir: str | None) -> str | None:
@@ -458,8 +465,10 @@ def last_written(account: str, names) -> float | None:
     or the folder itself, was last written: a step writes deep in its folder,
     which leaves the folder's own time alone. Read by descriptor from that
     media folder, following no link (``exec_folders.walk``), so a link and
-    what it leads to count no time. None when the folder is not there, or is
-    not reached without following a link."""
+    what it leads to count no time. None when the folder is not there, is
+    not reached without following a link, or holds more than
+    :data:`RUN_FOLDER_ENTRIES` entries, the most it reads: the sweep leaves
+    such a folder (``kept.sweep_kept_media``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     names = tuple(names or ())
@@ -472,8 +481,10 @@ def last_written(account: str, names) -> float | None:
         run = _folder_of(media, list(names))
     if run is None:
         return None
+    budget = [RUN_FOLDER_ENTRIES]
     with run:
-        return max(status.st_mtime for _names, status in exec_folders.walk(run))
+        newest = max(status.st_mtime for _names, status in exec_folders.walk(run, budget=budget))
+    return None if budget[0] < 0 else newest
 
 
 def forget_visitors(user_key: str) -> None:

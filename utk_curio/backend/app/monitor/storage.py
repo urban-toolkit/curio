@@ -179,8 +179,9 @@ def _measure_folder(folder, budget: list, seen: set | None = None) -> tuple:
 
 
 def _user_store_sizes(users_root: Path, budget: list) -> tuple:
-    """One size per store directory, each walked by descriptor. The NAMES
-    stay in this function."""
+    """One size per store directory, each walked by descriptor as the folder
+    of stores is read, one entry at a time. The NAMES stay in this
+    function."""
     from utk_curio.sandbox.isolation import exec_folders
 
     sizes = []
@@ -190,23 +191,19 @@ def _user_store_sizes(users_root: Path, budget: list) -> tuple:
         return [], False
     with users:
         try:
-            entries = users.entries()
+            for name in users.folders():
+                try:
+                    store = users.child(name)
+                except exec_folders.LinkRefused:
+                    continue  # no longer a folder there
+                except OSError:
+                    sizes.append(0)  # a store that cannot be opened counts as empty
+                    continue
+                with store:
+                    # Each store counts each of its own files once.
+                    sizes.append(_measure_folder(store, budget, set())[0])
         except OSError:
-            return [], False
-        for entry in entries:
-            if not entry.is_dir(follow_symlinks=False):
-                continue
-            try:
-                store = users.child(entry.name)
-            except exec_folders.LinkRefused:
-                continue  # no longer a folder there
-            except OSError:
-                sizes.append(0)  # a store that cannot be opened counts as empty
-                continue
-            with store:
-                # Each store counts each of its own files once.
-                total, _files, _hit_cap = _measure_folder(store, budget, set())
-            sizes.append(total)
+            return sizes, budget[0] < 0  # a folder of stores that cannot be read further adds none
     return sizes, budget[0] < 0
 
 

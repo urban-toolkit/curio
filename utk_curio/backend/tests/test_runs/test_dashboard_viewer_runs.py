@@ -1891,7 +1891,7 @@ class TestWhatAViewersRunDerives:
             folders.append(run)
 
         sandbox.derive["grid"] = draw
-        monkeypatch.setattr(media_dirs, "RUN_FOLDER_ENTRIES", 10, raising=False)
+        monkeypatch.setattr(media_dirs, "RUN_FOLDER_ENTRIES", 10)
         pulled = Pulled(monkeypatch)
         read_at_keep = []
         real_keep = viewer.keep
