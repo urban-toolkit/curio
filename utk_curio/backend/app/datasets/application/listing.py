@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import os
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from utk_curio.backend.app.common.safe_paths import real_path_within
 from utk_curio.backend.app.datasets.domain.dedup import (
     catalog_facets,
     dedupe_items,
@@ -310,12 +312,13 @@ class CatalogListing:
                     continue
                 resolved = self._paths._resolve_computed_output_path(item)
                 if resolved:
-                    # If the resolved file is a parquet but the stored format
-                    # differs (e.g. legacy "json" artifact), update the format
-                    # so the loader snippet uses the right reader.
-                    resolved_ext = Path(resolved).suffix.lower()
-                    if resolved_ext in SUPPORTED_SUFFIXES:
-                        item["format"] = SUPPORTED_SUFFIXES[resolved_ext]
+                    # A live output's format is its stored file's, whatever
+                    # data type the request named for it: a dict or list
+                    # output is kept as ``<id>.json.zlib``, the JSON it holds.
+                    if resolved.endswith(".json.zlib"):
+                        item["format"] = "json"
+                    elif Path(resolved).suffix.lower() in SUPPORTED_SUFFIXES:
+                        item["format"] = SUPPORTED_SUFFIXES[Path(resolved).suffix.lower()]
                     item["path"] = resolved
                     item["loaderSnippet"] = loader_snippet(
                         item["format"], resolved, dataset_id=item.get("id")
@@ -669,7 +672,9 @@ class CatalogListing:
         """For an editor the owner invited, the datasets *dataflow_id* lists
         from the owner's store, by id, each as the dataflow's listing gives
         it: the folders of hers the catalog then reads
-        (``InstalledDatasetRepository.listed_folders``). None for the owner,
+        (``InstalledDatasetRepository.listed_folders``). Each one's path is
+        the real path its check found in one of those folders, which a run
+        and the records beside its file are read from. None for the owner,
         whose store is her own, and none for a dataflow the reader does not
         edit."""
         if not dataflow_id or self.user is None:
@@ -681,11 +686,14 @@ class CatalogListing:
             refs = self.installed.list_items(dataflow_id)
         except Exception:  # noqa: BLE001 - a dataflow the reader does not edit lists nothing here
             return {}
-        return {
-            str(item["id"]): item
-            for item in refs
-            if item.get("id") and item.get("path") and self.installed.in_listed_folder(str(item["path"]))
-        }
+        listed: dict[str, dict[str, Any]] = {}
+        for item in refs:
+            if not item.get("id") or not item.get("path"):
+                continue
+            real = real_path_within(str(item["path"]), self.installed.listed_folders)
+            if real is not None:
+                listed[str(item["id"])] = {**item, "path": real.as_posix()}
+        return listed
 
     def _resolve_execution_paths_from_index(
         self,
@@ -734,7 +742,10 @@ class CatalogListing:
                 pending.append(dataset_id)
                 continue
             contained = self._paths._contained_path(candidate.as_posix())
-            if contained:
+            # A bundle with a part outside the folders datasets are read from
+            # is not available, as through the listing
+            # (``PathResolver._reads_its_parts``).
+            if contained and self._paths._reads_its_parts({"format": row.format}, contained):
                 resolved[dataset_id] = contained
                 if formats is not None:
                     from utk_curio.backend.app.datasets.domain.catalog_item import execution_format
@@ -967,7 +978,34 @@ class CatalogListing:
                 "data": data,
             }
 
-        extension = _download_extension(path, fmt)
+        if path.name.endswith(".json.zlib"):
+            # A dict or list output is kept compressed: it exports as the
+            # JSON it holds, up to the size ``json_zlib_bytes`` reads.
+            import zlib
+
+            from utk_curio.backend.app.datasets.infrastructure.file_meta import JsonTooLarge, json_zlib_bytes
+
+            try:
+                data = json_zlib_bytes(path)
+            except JsonTooLarge as exc:
+                raise DatasetCatalogError(
+                    f"This dataset holds more than {exc.limit} of JSON, more than Export sends.", 400,
+                ) from exc
+            except zlib.error as exc:
+                raise DatasetCatalogError(f"Could not decompress dataset for export: {exc}", 500) from exc
+            return {
+                "download_name": _download_name(title, ".json"),
+                "mimetype": DOWNLOAD_MIMETYPES[".json"],
+                "data": data,
+            }
+
+        # The file is read at the real path its check found; the download is
+        # named, as before, by the path the dataset names when that leads to
+        # the same file.
+        named = str(item.get("path") or "")
+        if not named or named.startswith("curio://") or Path(os.path.realpath(named)) != Path(resolved):
+            named = resolved
+        extension = _download_extension(Path(named), fmt)
         return {
             "download_name": _download_name(title, extension),
             "mimetype": DOWNLOAD_MIMETYPES.get(extension),

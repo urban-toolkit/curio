@@ -12,14 +12,21 @@ a relay should need about one copy of the body (the test client joins the
 stream into one ``bytes``), never the parsed tree.
 """
 
+import contextlib
+import io
 import json
 import tracemalloc
 import unittest.mock
 
+import requests
 
 from utk_curio.backend.app import create_app
 from utk_curio.backend.app.api import routes
+from utk_curio.backend.app.execution import sandbox_client
 from utk_curio.backend.tests._unit_fixtures import TestConfig
+
+#: The routes' own call of the sandbox, which each test's set-up replaces.
+_SANDBOX_CALL = routes._sandbox_call
 
 
 def _geojson_body(features: int) -> bytes:
@@ -185,3 +192,117 @@ class GetRelayMemoryTest(unittest.TestCase):
             self.assertEqual(response.status_code, 500, f"{route}: {answer}")
             self.assertEqual(answer, f"{words}: {message}", f"{route} did not answer with the refusal's message")
             self.assertNotIn("127.0.0.1", answer, f"{route} named the sandbox's address")
+
+    def _replying(self, status, body):
+        """A sandbox call answered with *status* and the JSON *body*, whose
+        status line names the sandbox's address, as ``requests`` words it."""
+        payload = json.dumps(body).encode("utf-8")
+
+        def call(*_args, **_kwargs):
+            reply = FakeSandboxResponse(payload)
+            reply.status_code = status
+            reply.ok = False
+
+            def raise_for_status():
+                raise RuntimeError(f"{status} Error for url: http://127.0.0.1:5003/get?fileName=a1")
+
+            reply.raise_for_status = raise_for_status
+            return reply
+
+        return call
+
+    def test_a_read_refused_for_its_json_is_answered_with_the_refusals_message(self):
+        """The sandbox refuses a dict or list output whose JSON holds more
+        than it reads, 400 ``too-large``, or whose JSON it cannot
+        decompress, 500 ``unreadable``, with a message saying so. ``/get``
+        and ``/get-preview`` answer that message after their own words, at
+        500, and not the status line of the sandbox's reply."""
+        refusals = (
+            (400, "too-large", "This output holds more than 256 MiB of JSON, more than Curio reads."),
+            (500, "unreadable",
+             "Could not decompress this output to read it: a1.json.zlib ends before its compressed JSON does"),
+        )
+        for status, code, message in refusals:
+            body = {"error": code, "message": message, "fileName": "a1"}
+            for route, words in (("/get", "Error loading artifact"), ("/get-preview", "Error loading preview")):
+                with unittest.mock.patch.object(routes, "_sandbox_call", self._replying(status, body)):
+                    response = self.client.get(route, query_string={"fileName": "a1"})
+                answer = response.get_data(as_text=True)
+
+                self.assertEqual((response.status_code, answer), (500, f"{words}: {message}"), f"{route}, {code}")
+
+    def test_a_read_that_failed_otherwise_is_answered_without_its_words(self):
+        """Any other failed read, whose answer holds its exception's words
+        and its traceback, is answered as a failed read alone, naming no
+        address."""
+        body = {
+            "error": "RuntimeError", "message": "the read failed", "fileName": "a1",
+            "traceback": "Traceback (most recent call last): the read failed",
+        }
+        with unittest.mock.patch.object(routes, "_sandbox_call", self._replying(500, body)):
+            response = self.client.get("/get", query_string={"fileName": "a1"})
+        answer = response.get_data(as_text=True)
+
+        self.assertEqual(
+            (response.status_code, answer.startswith("Error loading artifact: "), "the read failed" in answer),
+            (500, True, False),
+            answer,
+        )
+        self.assertNotIn("127.0.0.1", answer, "the answer named the sandbox's address")
+
+    def _failing(self, status, reason, url):
+        """A sandbox call answered with *status* and no refusal of the
+        sandbox's own, whose status line, as ``requests`` words it, names
+        *url*: the sandbox's address and what the read was asked with."""
+        payload = json.dumps({"error": "KeyError", "fileName": "a1"}).encode("utf-8")
+        kind = "Client" if status < 500 else "Server"
+
+        def call(*_args, **_kwargs):
+            reply = FakeSandboxResponse(payload)
+            reply.status_code = status
+            reply.ok = False
+            reply.url = url
+
+            def raise_for_status():
+                raise requests.HTTPError(f"{status} {kind} Error: {reason} for url: {url}")
+
+            reply.raise_for_status = raise_for_status
+            return reply
+
+        return call
+
+    def test_any_other_failed_read_is_answered_with_its_status_in_words_and_the_log_keeps_the_rest(self):
+        """A read that failed with no refusal of the sandbox's own is answered
+        with its status alone, in words, at 500. What the sandbox was asked,
+        at which address, stays in the backend's log."""
+        url = "http://127.0.0.1:5003/get?fileName=a1&savedPath=/srv/x/a1.json.zlib"
+        failures = ((404, "NOT FOUND", "404 Client Error"), (500, "INTERNAL SERVER ERROR", "500 Server Error"))
+        for status, reason, words in failures:
+            for route, prefix in (("/get", "Error loading artifact"), ("/get-preview", "Error loading preview")):
+                log = io.StringIO()
+                with unittest.mock.patch.object(routes, "_sandbox_call", self._failing(status, reason, url)), \
+                        contextlib.redirect_stdout(log):
+                    response = self.client.get(route, query_string={"fileName": "a1"})
+                answer = response.get_data(as_text=True)
+
+                self.assertEqual((response.status_code, answer), (500, f"{prefix}: {words}"), f"{route}, {status}")
+                self.assertEqual([part for part in ("127.0.0.1", "savedPath", "/srv/") if part in answer], [], route)
+                self.assertIn(url, log.getvalue(), f"{route}, {status}: the backend's log does not keep the URL")
+
+    def test_a_sandbox_that_cannot_be_reached_is_answered_without_its_address(self):
+        """A read whose sandbox cannot be reached answers 502 in words that
+        name the route the read was asked on, and not the sandbox's address,
+        which the backend's log keeps."""
+        address = f"{sandbox_client.api_address}:{sandbox_client.api_port}"
+        unreachable = unittest.mock.Mock()
+        unreachable.get.side_effect = requests.ConnectionError(f"{address}/get could not be reached")
+        log = io.StringIO()
+        with unittest.mock.patch.object(routes, "_sandbox_call", _SANDBOX_CALL), \
+                unittest.mock.patch.object(sandbox_client, "_sandbox_session", unreachable), \
+                contextlib.redirect_stdout(log):
+            response = self.client.get("/get", query_string={"fileName": "a1"})
+        body = response.get_json()
+
+        self.assertEqual((response.status_code, body["error"]), (502, "sandbox_unreachable"), body)
+        self.assertEqual([part for part in (address, sandbox_client.api_address) if part in body["message"]], [])
+        self.assertIn(address, log.getvalue(), "the backend's log does not keep the sandbox's address")

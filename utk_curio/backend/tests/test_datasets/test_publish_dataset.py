@@ -22,10 +22,12 @@ def _bundle_source(tmp_path):
 
 
 def test_publish_bundle_copies_parts_subtree(tmp_path, monkeypatch):
-    bundle_json = _bundle_source(tmp_path)
     cat_root = tmp_path / "catalog"
     cat_root.mkdir()
     monkeypatch.setattr(ds_storage, "catalog_root", lambda: cat_root)
+    # Publish reads a dataset's file only in a folder the catalog reads
+    # datasets from, here the catalog's own.
+    bundle_json = _bundle_source(cat_root)
 
     svc = DatasetCatalogService(user=None)
     monkeypatch.setattr(svc, "get_dataset", lambda *a, **k: {
@@ -60,11 +62,13 @@ def test_publish_rejects_missing_local_file(tmp_path, monkeypatch):
 def test_publish_persists_producer_lineage_in_hub_manifest(tmp_path, monkeypatch):
     """#170: the committed hub manifest must carry producer/upstream lineage —
     it is the only copy other users and fresh checkouts ever see."""
-    data_file = tmp_path / "out.csv"
-    data_file.write_text("a,b\n1,2\n", encoding="utf-8")
     cat_root = tmp_path / "catalog"
     cat_root.mkdir()
     monkeypatch.setattr(ds_storage, "catalog_root", lambda: cat_root)
+    # In a folder the catalog reads datasets from, as the bundle's above.
+    (cat_root / "src").mkdir()
+    data_file = cat_root / "src" / "out.csv"
+    data_file.write_text("a,b\n1,2\n", encoding="utf-8")
 
     svc = DatasetCatalogService(user=None)
     monkeypatch.setattr(svc, "get_dataset", lambda *a, **k: {
@@ -163,3 +167,136 @@ def test_catalog_root_env_override(tmp_path, monkeypatch):
     override = tmp_path / "writable_catalog"
     monkeypatch.setenv("CURIO_CATALOG_ROOT", str(override))
     assert ds_storage.catalog_root() == override.resolve()
+
+
+def test_a_bundle_publish_copies_only_its_bundle_and_the_parts_it_lists(tmp_path, monkeypatch):
+    """A bundle is published as its ``data/bundle.json``, the parts it lists
+    under ``data/`` and the files read beside each part, the files an install
+    of it keeps; no other file of its folder is copied."""
+    cat_root = tmp_path / "catalog"
+    cat_root.mkdir()
+    monkeypatch.setattr(ds_storage, "catalog_root", lambda: cat_root)
+    bundle_json = _bundle_source(cat_root)
+    data = bundle_json.parent
+    (data / "parts" / "00_array.json.decode.json").write_text("{}", encoding="utf-8")
+    (data / "parts" / "01_unlisted.json").write_text("[4]", encoding="utf-8")
+    (data / "notes.txt").write_text("not a part", encoding="utf-8")
+    (data / "extra").mkdir()
+    (data / "extra" / "x.csv").write_text("a\n1\n", encoding="utf-8")
+
+    svc = DatasetCatalogService(user=None)
+    monkeypatch.setattr(svc, "get_dataset", lambda *a, **k: {
+        "id": "computed.x", "title": "Bundle", "format": "bundle",
+        "path": bundle_json.as_posix(), "origin": "computed", "producerNodeId": "x",
+    })
+
+    svc.publish_dataset("computed.x", {})
+
+    published = cat_root / "computed.x@1" / "data"
+    for listed in ("bundle.json", "parts/00_array.json", "parts/00_array.json.decode.json"):
+        assert (published / listed).is_file(), listed
+    for unlisted in ("parts/01_unlisted.json", "notes.txt", "extra/x.csv"):
+        assert not (published / unlisted).exists(), unlisted
+
+
+@pytest.mark.parametrize("name", ["data/notes.json", "bundle.json"], ids=["another_name_in_data", "beside_data"])
+def test_a_dataset_whose_file_is_not_its_data_bundle_json_is_not_published_as_a_bundle(tmp_path, monkeypatch, name):
+    """A dataset of format bundle whose file is not its folder's
+    ``data/bundle.json`` is refused, and nothing is written for it."""
+    cat_root = tmp_path / "catalog"
+    cat_root.mkdir()
+    monkeypatch.setattr(ds_storage, "catalog_root", lambda: cat_root)
+    source = _bundle_source(cat_root).parent.parent
+    file = source / name
+    file.write_text(json.dumps({"version": 1, "parts": [{"index": 0, "file": "data/parts/00_array.json"}]}), encoding="utf-8")
+
+    svc = DatasetCatalogService(user=None)
+    monkeypatch.setattr(svc, "get_dataset", lambda *a, **k: {
+        "id": "computed.y", "title": "Bundle", "format": "bundle",
+        "path": file.as_posix(), "origin": "computed", "producerNodeId": "y",
+    })
+
+    with pytest.raises(DatasetCatalogError) as refused:
+        svc.publish_dataset("computed.y", {})
+
+    assert refused.value.status == 400
+    assert not (cat_root / "computed.y@1").exists()
+
+
+@pytest.mark.parametrize("data_type", ["outputs", "dict"], ids=["named_a_bundle", "named_a_dict"])
+def test_a_live_dict_output_is_published_as_its_json_alone(client, user_and_token, tmp_path, monkeypatch, data_type):
+    """A live dict output is published as the JSON it holds, as
+    ``data/<id>.json``, and nothing else, whatever data type the request names
+    for it. Its manifest names that file, as format json with one row."""
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    catalog = tmp_path / "catalog"
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
+    token = user_and_token[1]
+    value = {"zone": "North", "pm25": 12.1}
+    art_id = save_to_duckdb(value, node_id="n", session_id=token)
+    save_to_duckdb({"zone": "South", "pm25": 9.8}, node_id="m", session_id=token)
+
+    resp = client.post("/api/datasets/publish", data=json.dumps({
+        "datasetId": "computed.n", "liveOutputs": [{"node_id": "n", "filename": art_id, "data_type": data_type}],
+    }), headers=auth_headers(token))
+
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    data = catalog / f"{resp.get_json()['id']}@1" / "data"
+    assert sorted(path.relative_to(data).as_posix() for path in data.rglob("*") if path.is_file()) == [f"{art_id}.json"]
+    assert json.loads((data / f"{art_id}.json").read_text(encoding="utf-8")) == value
+    manifest = json.loads((data.parent / "manifest.json").read_text(encoding="utf-8"))
+    assert (manifest["format"], manifest["dataFile"], manifest["rowCount"]) == ("json", f"data/{art_id}.json", 1)
+
+
+def test_a_live_table_is_published_with_what_decodes_its_list_and_dict_columns(
+    client, db, user_and_token, tmp_path, monkeypatch,
+):
+    """A live table's list and dict columns are JSON text in its parquet, and
+    its row in the store names them. Published from the live output, the
+    entry keeps ``data/<id>.parquet.decode.json`` beside its file, so another
+    account that installs it loads those columns as lists and dicts."""
+    import pandas as pd
+
+    from utk_curio.backend.app.users.models import User, UserSession
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers, create_project
+    from utk_curio.sandbox.util.catalog_helpers import read_dataset
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    catalog = tmp_path / "catalog"
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
+    token = user_and_token[1]
+    art_id = save_to_duckdb(
+        pd.DataFrame({"stop": ["Clark", "State"], "routes": [["22", "36"], ["2"]], "hours": [{"open": 5}, {"open": 6}]}),
+        node_id="n",
+        session_id=token,
+    )
+
+    resp = client.post("/api/datasets/publish", data=json.dumps({
+        "datasetId": "computed.n", "liveOutputs": [{"node_id": "n", "filename": art_id, "data_type": "dataframe"}],
+    }), headers=auth_headers(token))
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    catalog_id = resp.get_json()["id"]
+    data = catalog / f"{catalog_id}@1" / "data"
+    published = sorted(path.relative_to(data).as_posix() for path in data.rglob("*") if path.is_file())
+
+    # Another account installs the published dataset into one of its dataflows.
+    bob = User(username="bob", name="Bob", email="bob@test.com")
+    db.session.add(bob)
+    db.session.flush()
+    db.session.add(UserSession(user_id=bob.id, token="bob-token-live-table"))
+    db.session.commit()
+    bob_project = create_project(client, "bob-token-live-table", name="Transit")
+    resp = client.post(
+        f"/api/dataflows/{bob_project}/datasets/install",
+        data=json.dumps({"datasetId": catalog_id}),
+        headers=auth_headers("bob-token-live-table"),
+    )
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    # Read as ``curio_load_data`` reads it in a node.
+    frame = read_dataset(resp.get_json()["path"], "parquet")
+
+    assert (f"{art_id}.parquet.decode.json" in published, frame["routes"].tolist(), frame["hours"].tolist()) == (
+        True, [["22", "36"], ["2"]], [{"open": 5}, {"open": 6}],
+    ), f"the entry holds {published}"

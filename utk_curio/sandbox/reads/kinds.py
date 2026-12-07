@@ -87,16 +87,25 @@ def bundle_zip(values, options, folder):
       as it lists and labels them (``bundle_zip.saved_bundle_parts``);
     - ``layers``: a layer group, a dict of its ``layers`` by name, each read
       as ``curio_load_data`` reads its id from the file *values* holds at
-      its place (``catalog_helpers.read_dataset``);
+      its place (``catalog_helpers.read_dataset``), a JSON layer up to
+      :func:`_json_limit` of its JSON;
     - ``live``: a node's output of several ``parts`` in its ``container``,
       each a value the read is given, or read from the file *values* holds
-      at its ``input`` as a node reads it (:func:`_stored_part`).
+      at its ``input`` as a node reads it (:func:`_stored_part`), a list or
+      dict up to :func:`_json_limit` of its JSON.
 
-    A part the zip cannot hold is refused, 400, saying which."""
+    A part the zip cannot hold is refused, 400, saying which, as is one that
+    holds more JSON than the limit, in words that name it. A part whose
+    compressed JSON is cut short or is not zlib's is refused, 500, in words
+    that say it could not be decompressed."""
     import functools
+    import zlib
 
+    from utk_curio.common import json_zlib
     from utk_curio.sandbox.reads import ZIP_FILE, ReadRefused
     from utk_curio.sandbox.util import bundle_zip as zips
+
+    json_limit = _json_limit(options)
 
     def layers():
         from utk_curio.sandbox.util.catalog_helpers import read_dataset
@@ -104,6 +113,7 @@ def bundle_zip(values, options, folder):
         return "dict", [
             zips.Part(index=index, label=layer["name"], key=layer["name"], read=functools.partial(
                 read_dataset, values[index], layer.get("format"), layer_type=layer.get("layerType"),
+                json_limit=json_limit,
             ))
             for index, layer in enumerate(options.get("layers") or [])
         ]
@@ -111,7 +121,7 @@ def bundle_zip(values, options, folder):
     def live():
         return options.get("container"), [
             zips.Part(index=index, label=part["label"], key=part.get("key"),
-                      read=functools.partial(_stored_part, part, values))
+                      read=functools.partial(_stored_part, part, values, json_limit))
             for index, part in enumerate(options.get("parts") or [])
         ]
 
@@ -120,18 +130,38 @@ def bundle_zip(values, options, folder):
         raise ReadRefused(400, "unknown-zip", f"there is no zip of {options.get('of')!r}")
     try:
         zips.write_zip(os.path.join(folder, ZIP_FILE), *parts_of())
+    except json_zlib.JsonTooLarge as exc:
+        raise ReadRefused(
+            400, "too-large", f"A part of this dataset holds more than {exc.limit} of JSON, more than Export sends.",
+        ) from exc
+    except zlib.error as exc:
+        raise ReadRefused(500, "unreadable", f"Could not decompress a part of this dataset: {exc}") from exc
     except ValueError as exc:
         raise ReadRefused(400, "not-a-zip", f"This dataset cannot be exported as a zip: {exc}") from exc
     return None, [(ZIP_FILE, "application/zip")]
 
 
-def _stored_part(part, values):
+def _json_limit(options) -> int:
+    """The most JSON a zip's read decompresses of a part: the request's
+    ``maxJsonBytes``, else the one every read of a compressed list or dict
+    in a server reads with (``parsers.MAX_JSON_BYTES``)."""
+    limit = options.get("maxJsonBytes")
+    if limit is None:
+        from utk_curio.sandbox.util import parsers
+
+        limit = parsers.MAX_JSON_BYTES
+    return limit
+
+
+def _stored_part(part, values, json_limit):
     """The value a part of a node's output holds, as a node reads it
     (``parsers.load_from_duckdb``): the value the read is given
     (``value_json``), or the file *values* holds at its ``input``, read as
     ``read_as`` says: a frame from its Parquet with its encoded object
     columns (``encoded``) restored, a raster, or a list or dict from its
-    JSON, compressed when its name ends in ``.zlib``."""
+    JSON, compressed when its name ends in ``.zlib``, decompressed up to
+    *json_limit* bytes (``json_zlib.decompressed``), which raises for one
+    that holds more or cannot be decompressed (:func:`bundle_zip`)."""
     from pathlib import Path
 
     from utk_curio.sandbox.reads import geo_open
@@ -152,16 +182,15 @@ def _stored_part(part, values):
         return codec._restore_frame_from_parquet(pd.read_parquet(path), part.get("encoded") or [], source=path)
     if read_as == "raster":
         return geo_open.raster(path)
+    from utk_curio.sandbox.reads import ReadRefused
+
     if read_as != "json":
-        from utk_curio.sandbox.reads import ReadRefused
-
         raise ReadRefused(400, "not-a-zip", f"A part of this output is a {read_as}, which a zip cannot hold.")
-    raw = path.read_bytes()
-    if path.name.endswith(".zlib"):
-        import zlib
+    if not path.name.endswith(".zlib"):
+        return json.loads(path.read_bytes().decode("utf-8"))
+    from utk_curio.common import json_zlib
 
-        raw = zlib.decompress(raw)
-    return json.loads(raw.decode("utf-8"))
+    return json.loads(json_zlib.decompressed(path, json_limit).decode("utf-8"))
 
 
 #: Each kind of read by its name.

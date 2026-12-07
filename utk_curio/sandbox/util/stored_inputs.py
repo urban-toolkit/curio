@@ -219,8 +219,9 @@ class NotALiteral(ValueError):
 
 
 class InputNotLoaded(Exception):
-    """A node's input whose read raised *refused*, a ``KeyError``: the node
-    fails with these words before its code runs, as an isolated run fails
+    """A node's input whose read raised *refused*, a ``KeyError``, or
+    refused it in words (``reads.ReadRefused``): the node fails with these
+    words before its code runs, as an isolated run fails
     (``runner.execute_isolated``)."""
 
     def __init__(self, refused):

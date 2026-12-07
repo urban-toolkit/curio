@@ -6,6 +6,7 @@ import { dashboardRunRead } from "./runs/dashboardRunFiles";
 import { noteDashboardOutput } from "./runs/dashboardMedia";
 import { askedOfPage, keepPageResult } from "./runs/dashboardRunSteps";
 import { dataflowRead } from "./dataflowReads";
+import { refusedReadWords } from "./refusedReads";
 
 export const ARROW_IPC_MIME = "application/vnd.apache.arrow.stream";
 
@@ -167,7 +168,10 @@ export async function fetchData(fileName: string) {
         });
 
         if (!response.ok) {
-            throw new Error(`Failed to fetch file ${url}: ${response.statusText}`);
+            // A read refused in its user's words fails in them; any other
+            // keeps this message (services/refusedReads).
+            const refused = await refusedReadWords(response);
+            throw new Error(refused ?? `Failed to fetch file ${url}: ${response.statusText}`);
         }
 
         const jsonData = await response.json();
@@ -242,7 +246,8 @@ export async function fetchPreviewData(fileName: string) {
         });
 
         if (!response.ok) {
-            throw new Error(`Failed to fetch preview ${url}: ${response.statusText}`);
+            const refused = await refusedReadWords(response);
+            throw new Error(refused ?? `Failed to fetch preview ${url}: ${response.statusText}`);
         }
 
         const jsonData = await response.json();

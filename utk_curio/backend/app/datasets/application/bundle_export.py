@@ -9,9 +9,16 @@ parts writes: a file per part named after its label, and ``bundle.json``.
 - A live output of several parts (a tuple, or a list or dict that holds
   frames): its parts as the store holds them, labelled as saving the output
   labels them (``install.bundle.resolve_output_bundle_parts``). The caller
-  checks first that it may read the output, as for a single live file.
+  checks first that it may read the output, as for a single live file. A
+  list or dict part is read up to the size ``file_meta.json_zlib_bytes``
+  reads, and a part that holds more is refused in words that name it.
 - A layer group: the dict of its layers by name that ``curio_load_data``
-  gives for it (``layer_group.named_layers``), each read as its own id is.
+  gives for it (``layer_group.named_layers``), each read as its own id is,
+  a JSON layer up to the same size.
+
+A part whose compressed JSON is cut short or is not zlib's, and a layer whose
+compressed JSON is cut short, are refused, 500, in words that say a part
+could not be decompressed.
 
 The read ``bundle.zip`` writes the zip (``backend/app/reads.py``), in a
 process of the sandbox's own when isolation is on, each part read only when
@@ -111,8 +118,10 @@ def _stored_part(part, container: str, files: list[str]) -> dict[str, Any]:
 
 def live_bundle_zip(title: str, art_id: str) -> dict[str, Any] | None:
     """The zip of the live output *art_id* of several parts, or None when it
-    is not one. The caller has checked that it may read the output."""
-    from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
+    is not one. The caller has checked that it may read the output. Its list
+    and dict parts are read up to ``file_meta``'s limit
+    (``maxJsonBytes``)."""
+    from utk_curio.backend.app.datasets.infrastructure import file_meta, sandbox_artifacts
     from utk_curio.backend.app.datasets.install.bundle import (
         BUNDLE_CONTAINERS,
         resolve_output_bundle_parts,
@@ -131,7 +140,10 @@ def live_bundle_zip(title: str, art_id: str) -> dict[str, Any] | None:
         raise _gone()
     files: list[str] = []
     described = [_stored_part(part, container, files) for part in parts]
-    return _zip_target(title, {"of": "live", "container": container, "parts": described}, files)
+    return _zip_target(title, {
+        "of": "live", "container": container, "parts": described,
+        "maxJsonBytes": file_meta.MAX_PARSED_COUNT_BYTES,
+    }, files)
 
 
 def layer_group_zip(
@@ -139,9 +151,11 @@ def layer_group_zip(
 ) -> dict[str, Any]:
     """The zip of a layer group whose layers are *members*, in its order: a
     dict of its layers by name, each read as ``curio_load_data`` reads its
-    id, from the file *resolve* gives its item."""
+    id, from the file *resolve* gives its item, a JSON layer up to
+    ``file_meta``'s limit (``maxJsonBytes``)."""
     from utk_curio.backend.app.datasets.domain.catalog_item import execution_format
     from utk_curio.backend.app.datasets.domain.layer_group import named_layers
+    from utk_curio.backend.app.datasets.infrastructure import file_meta
 
     by_id = {member.get("id"): member for member in members}
     files, layers = [], []
@@ -153,4 +167,6 @@ def layer_group_zip(
         how = execution_format(member)
         files.append(str(path))
         layers.append({"name": name, "format": how.get("format"), "layerType": how.get("layerType")})
-    return _zip_target(title, {"of": "layers", "layers": layers}, files)
+    return _zip_target(
+        title, {"of": "layers", "layers": layers, "maxJsonBytes": file_meta.MAX_PARSED_COUNT_BYTES}, files,
+    )

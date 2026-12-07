@@ -71,6 +71,7 @@ from utk_curio.backend.app.packages.builder.preview import (
 )
 from utk_curio.backend.app.packages.domain import backend_contract as bc
 from utk_curio.backend.app.packages.infrastructure import backend_runtime as packages_backend_runtime
+from utk_curio.backend.app.packages.infrastructure import server_code as packages_server_code
 from utk_curio.backend.app.packages.infrastructure.workspace import (
     LIMITS_BY_TIMEOUT_CLASS,
     BuildIsolationUnavailable,
@@ -179,12 +180,22 @@ def _fail(ctx: BuildContext, job: build_jobs.BuildJob, reason: str, *, logs: tup
 # ── resolving ────────────────────────────────────────────────────────────────
 
 def _resolving(ctx: BuildContext, job: build_jobs.BuildJob) -> None:
-    """Workspace + inputs, the extension plan, dependency resolution, the backend scan."""
+    """The server-code check, workspace + inputs, the extension plan,
+    dependency resolution, the backend scan."""
+    _refuse_server_code(ctx, job)
     _check_isolation(ctx, job)
     _prepare_workspace(ctx, job)
     _plan_inputs(ctx)
     _resolve_dependencies(ctx, job)
     _scan_backend(ctx, job)
+
+
+def _refuse_server_code(ctx: BuildContext, job: build_jobs.BuildJob) -> None:
+    # First, before any workspace exists: a draft with a backend part fails,
+    # saying why, where this Curio runs no package's server code.
+    refusal = packages_server_code.refusal_for(ctx.request.manifest)
+    if refusal:
+        _fail(ctx, job, refusal)
 
 
 def _check_isolation(ctx: BuildContext, job: build_jobs.BuildJob) -> None:

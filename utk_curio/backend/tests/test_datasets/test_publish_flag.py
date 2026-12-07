@@ -23,6 +23,7 @@ from utk_curio.backend.tests.test_datasets.computed_test_helpers import (
 from utk_curio.backend.tests.test_datasets.test_guest_catalog_writes import (
     _make_user,
     _publish_dir,
+    _source_in_the_store,
     _stub_publish_source,
 )
 
@@ -41,11 +42,10 @@ def publish_off(monkeypatch):
 
 
 def test_publish_is_refused_with_publishing_off(
-    app, db, client, catalog_root, monkeypatch, tmp_path, publish_off
+    app, db, client, catalog_root, monkeypatch, publish_off
 ):
-    _make_user(db, "alice", "alice-tok")
-    src = tmp_path / "out.csv"
-    src.write_text("a,b\n1,2\n", encoding="utf-8")
+    alice = _make_user(db, "alice", "alice-tok")
+    src = _source_in_the_store(alice, "computed.parcels", "out.csv", "a,b\n1,2\n")
     _stub_publish_source(monkeypatch, "computed.parcels", src)
 
     resp = client.post(

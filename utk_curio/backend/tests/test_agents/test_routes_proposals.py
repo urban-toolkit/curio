@@ -2428,6 +2428,7 @@ class TestNewNodeTypesInADraft:
         from utk_curio.backend.app.packages.infrastructure import backend_runtime
         from utk_curio.backend.app.packages.infrastructure import pip_runner
         from utk_curio.backend.app.packages.repositories.store import user_packages_dir
+        from utk_curio.backend.app.users.capabilities import package_install_refusal
         from utk_curio.backend.app.users.models import User, UserSession
 
         monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
@@ -2460,8 +2461,9 @@ class TestNewNodeTypesInADraft:
 
         resp = self._apply(client, "guest-token", project, att_id, proposal["proposalId"])
 
-        assert resp.status_code == 409, resp.get_data(as_text=True)
+        assert resp.status_code == 403, resp.get_data(as_text=True)
         assert "guest" in resp.get_json()["error"].lower()
+        assert resp.get_json()["error"] == package_install_refusal(guest)
         assert asked == []
         assert not (user_packages_dir(_user_dir_key(guest)) / TestPackageBuilderTools.TARGET).exists()
 
@@ -2660,6 +2662,39 @@ class TestBackendDraftEndToEnd:
         )
         assert tampered.status_code == 409
         assert "reinstall" in tampered.get_json()["error"]
+
+    def test_where_node_code_runs_confined_its_apply_is_refused_saying_why(
+            self, client, user_and_token, tmp_curio, alice_project, monkeypatch, node_code_runs_as):
+        """A draft with a backend part, minted where server code runs, then
+        applied once node code runs confined as an execution account: the
+        Apply answers 403 in the refusal's own words, and nothing lands in
+        the store."""
+        from utk_curio.backend.app.packages.infrastructure import server_code
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        user, bearer = user_and_token
+        helper = TestPackageBuilderTools()
+        att_id = helper._setup(
+            client, bearer, alice_project, monkeypatch,
+            replies=[helper._draft_tail(self._backend_draft_params()), "Proposed."],
+        )[0]
+        run = helper._run(client, bearer, alice_project, att_id,
+                          message="build a word counter with a backend")
+        assert run.status_code == 200, run.get_data(as_text=True)
+        proposal = next(p for p in run.get_json()["content"] if p["type"] == "proposal")
+        node_code_runs_as(4242)
+
+        resp = client.post(
+            f"/api/agents/projects/{alice_project}/attachments/{att_id}"
+            f"/proposals/{proposal['proposalId']}/apply",
+            headers=_auth(bearer),
+        )
+
+        assert resp.status_code == 403, resp.get_data(as_text=True)
+        assert resp.get_json()["error"] == server_code.REFUSAL
+        with client.application.app_context():
+            user_key = _user_dir_key(user)
+        assert not package_dir(user_key, self.TARGET).exists()
 
 
 class TestRestartHonestyOnApply:
