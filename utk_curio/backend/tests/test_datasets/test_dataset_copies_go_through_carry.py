@@ -86,7 +86,8 @@ CARRY = {
         {"shutil.copyfile": 1}, "the one copy of a file by its path, whole or not at all",
     ),
     (CARRY_MODULE, "copy_open_file"): Site(
-        {".copy_in": 1}, "the one copy of an open file into a folder reached by descriptor",
+        {"shutil.copyfileobj": 1},
+        "the one copy of an open file into a new file of a folder reached by descriptor, whole or not at all",
     ),
     (CARRY_MODULE, "_bring_folder"): Site(
         {".copy_tree_in": 1, ".link_tree_in": 1}, "a run's folder the rows of a copy name, into its account",

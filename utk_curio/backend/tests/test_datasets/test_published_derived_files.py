@@ -33,7 +33,7 @@ the colour its code names and returns the row it derived, as
   dataset's folder, naming no folder of the server;
 - each action that copies a dataset's files, a publish, a publish again, an
   add, an Apply of a folder and of a collection, Save a copy into its own
-  account and into another, and an unpublish, where the receiving store has
+  account and into another, a Duplicate, and an unpublish, where the receiving store has
   no room at its lowest write, answers with its status, in words that end
   with the reason and name no path, and keeps nothing of itself;
 - unpublishing leaves the publisher's newer output in her store as it is.
@@ -1125,6 +1125,26 @@ def _save_a_copy_into_another_account(client, people, draw, full):
                            left=left + _strays(user_datasets_dir(alices), media_dirs.media_work_root(alices)))
 
 
+def _a_duplicate(client, people, draw, full):
+    """bob duplicates his dataflow: his store receives the copy of its
+    output, and holds none of it after, nor does the copy record it."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+
+    project_id = _bobs_overlays_with_counts(client, people, draw)
+    bobs = _key(people.bob)
+    full.fill(user_datasets_dir(bobs))
+
+    resp = client.post(f"/api/projects/{project_id}/duplicate", headers=auth_headers(people.tokens["bob"]))
+
+    copy = resp.get_json(silent=True) or {}
+    left = [what for what, there in (
+        ("its output, recorded", bool(copy.get("outputs"))),
+        ("the copy's dataset", "id" in copy and dataset_dir(bobs, f"{_computed(copy['id'])}@1").exists()),
+    ) if there]
+    return SimpleNamespace(status=resp.status_code, said=str(copy.get("files_not_copied") or ""),
+                           left=left + _strays(user_datasets_dir(bobs)))
+
+
 def _an_unpublish(client, people, draw, full):
     """alice publishes her red overlay, her store's copy of it goes, and she
     unpublishes it: her store receives the published dataset's folder, and
@@ -1162,6 +1182,7 @@ ACTIONS = {
     "apply-collection": (_an_apply_of_a_collection, 409),
     "save-a-copy-own-account": (_save_a_copy_into_its_own_account, 201),
     "save-a-copy-another-account": (_save_a_copy_into_another_account, 201),
+    "duplicate": (_a_duplicate, 201),
     "unpublish": (_an_unpublish, 500),
 }
 
