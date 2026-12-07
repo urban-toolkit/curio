@@ -1136,7 +1136,7 @@ def anchor_findings(shared_data_dir, account) -> list:
     if protected_hardlinks() == 0:
         findings.append(
             "fs.protected_hardlinks is 0 on this system: isolated runs need it at 1 "
-            "(sysctl -w fs.protected_hardlinks=1)."
+            "(on the host: sysctl -w fs.protected_hardlinks=1, and a file in /etc/sysctl.d to keep it)."
         )
     return findings
 

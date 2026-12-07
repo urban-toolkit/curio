@@ -217,6 +217,16 @@ jobs:
               exit 1
             fi
           fi
+          # The sandbox of a checkout that reads the host's
+          # fs.protected_hardlinks does not start while it is 0. Checked
+          # before the running stack is touched.
+          if grep -q -e 'protected_hardlinks' utk_curio/sandbox/isolation/exec_folders.py 2>/dev/null; then
+            hardlinks="$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null || true)"
+            if [ "$hardlinks" = 0 ]; then
+              echo "::error::fs.protected_hardlinks is 0 on this host, and the sandbox's isolated runs need it at 1. Set it as root: sysctl -w fs.protected_hardlinks=1, and a file in /etc/sysctl.d to keep it"
+              exit 1
+            fi
+          fi
           # The LLM endpoints the job sent, when this release reads them:
           # Compose mounts the file read-only, so only its path is on the
           # command line.
@@ -765,6 +775,16 @@ jobs:
               engine_version="$(docker version --format '{{.Server.Version}}')"
               if [ "$(printf '%s\n' 28.0.0 "$engine_version" | sort -V | head -n1)" != 28.0.0 ]; then
                 echo "::error::Docker Engine $engine_version is older than 28.0.0, which docker-compose.deploy.yml's writable cgroups need"
+                exit 1
+              fi
+            fi
+            # The host's fs.protected_hardlinks, when this release's sandbox
+            # reads it, as curio-dev's deploy checks: it does not start while
+            # the setting is 0. Checked before the running stack is touched.
+            if grep -q -e 'protected_hardlinks' utk_curio/sandbox/isolation/exec_folders.py 2>/dev/null; then
+              hardlinks="$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null || true)"
+              if [ "$hardlinks" = 0 ]; then
+                echo "::error::fs.protected_hardlinks is 0 on this host, and the sandbox's isolated runs need it at 1. Set it as root: sysctl -w fs.protected_hardlinks=1, and a file in /etc/sysctl.d to keep it"
                 exit 1
               fi
             fi
