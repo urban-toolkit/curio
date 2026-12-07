@@ -122,7 +122,8 @@ def cached_count(user_key: str, dataset_id: str) -> tuple[int, int]:
     (``exec_folders.statuses``), a file still being fetched (a ``.part``)
     left out. Both are 0 when the folder is not there, or is not reached
     without following a link. Of a folder that holds more than
-    :data:`CACHED_ENTRIES` entries, the files among the entries read count."""
+    :data:`CACHED_ENTRIES` entries, the files among the first
+    :data:`CACHED_ENTRIES` entries read count."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
@@ -143,7 +144,8 @@ def used_bytes(user_key: str) -> int | None:
     media folder's ``objects``, read by descriptor without following a link
     (``exec_folders.walk``). A file still being fetched (a ``.part``) counts
     in its cache's pending bytes instead (:func:`check_room`). None when
-    they hold more than :data:`CACHED_ENTRIES` entries, the most it reads."""
+    they hold more than :data:`CACHED_ENTRIES` entries, the most it reads,
+    or a folder more than ``exec_folders.DEPTH`` folders deep."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
@@ -153,7 +155,7 @@ def used_bytes(user_key: str) -> int | None:
     budget = [CACHED_ENTRIES]
     total = 0
     with objects:
-        for names, status in exec_folders.walk(objects, budget=budget):
+        for names, status in exec_folders.walk(objects, budget=budget, too_deep_spends=True):
             if stat.S_ISREG(status.st_mode) and not names[-1].endswith(".part"):
                 total += status.st_size
     return None if budget[0] < 0 else total
@@ -176,9 +178,12 @@ def check_room(user_key: str, needed: int, *, caching: str | None = None) -> Non
         pending = sum(size for key, size in reserved.items() if key != caching)
         used = used_bytes(user_key)
         if used is None:
+            from utk_curio.sandbox.isolation.exec_folders import DEPTH
+
             raise DownloadTooLarge(
                 f"caching these files needs {needed:,} bytes; this account's media cache holds more than "
-                f"{CACHED_ENTRIES:,} files and folders, past which its size is not read, so it takes no more"
+                f"{CACHED_ENTRIES:,} files and folders, or folders more than {DEPTH} deep, past which its size "
+                f"is not read, so it takes no more"
             )
         if used + pending + needed > cap:
             coming = f"; caches and adds running now have {pending:,} more to bring in" if pending else ""

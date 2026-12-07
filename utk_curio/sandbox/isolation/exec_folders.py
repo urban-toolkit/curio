@@ -221,9 +221,11 @@ class Folder:
     (:meth:`open_fd`), None where none confines node code; where it is set,
     a folder made in it that cannot be given its mode raises. *dev* is its
     base's filesystem, *depth* how many folders below its base it is.
+    *opened* is its status as :meth:`child` opened it by descriptor, None
+    for a folder opened otherwise.
     """
 
-    def __init__(self, fd, path, *, owner=None, group=None, account=None, dev=None, depth=0):
+    def __init__(self, fd, path, *, owner=None, group=None, account=None, dev=None, depth=0, opened=None):
         self.fd = fd
         self.path = os.fspath(path)
         self.owner = owner
@@ -231,6 +233,7 @@ class Folder:
         self.account = account
         self.dev = dev
         self.depth = depth
+        self.opened = opened
 
     def __enter__(self):
         return self
@@ -259,7 +262,9 @@ class Folder:
         with contextlib.suppress(OSError):  # stays this process's
             os.fchown(fd, -1 if owner is None else owner, -1 if group is None else group)
 
-    def _open_folder(self, name) -> int:
+    def _open_folder(self, name) -> tuple:
+        """A descriptor of the folder *name* in this one, with its status
+        read from that descriptor."""
         if self.depth >= DEPTH:
             raise LinkRefused(errno.ELOOP, f"more than {DEPTH} folders deep: {self.at(name)}")
         try:
@@ -276,7 +281,7 @@ class Folder:
             if self.dev is not None and status.st_dev != self.dev:
                 raise LinkRefused(errno.EXDEV, f"on another filesystem: {self.at(name)}")
             kept = True
-            return fd
+            return fd, status
         finally:
             if not kept:
                 os.close(fd)
@@ -306,7 +311,7 @@ class Folder:
                 made = True
             except FileExistsError:
                 made = False  # there already: opened as it is
-        fd = self._open_folder(name)
+        fd, status = self._open_folder(name)
         if made:
             try:
                 _set_mode(fd, mode, self.at(name), strict=self.account is not None)
@@ -315,7 +320,7 @@ class Folder:
                 os.close(fd)
                 raise
         return Folder(fd, self.at(name), owner=owner, group=group, account=self.account, dev=self.dev,
-                      depth=self.depth + 1)
+                      depth=self.depth + 1, opened=status)
 
     def reach(self, names, *, create=False) -> "Folder":
         """The folder *names*, plain names one below the other, below this
@@ -1015,6 +1020,19 @@ def statuses(folder: Folder, *, budget=None):
     before each entry is read, so a spent one, below zero, lists nothing,
     and the listing ends once it is spent. A folder that cannot be listed
     gives what it gave until then."""
+    with contextlib.closing(_listed(folder, budget)) as listing:
+        for entry in listing:
+            try:
+                status = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue  # gone since it was listed
+            yield entry.name, status
+
+
+def _listed(folder: Folder, budget):
+    """The entries of *folder*, one at a time while it is open
+    (:meth:`Folder.scan`), each counted against *budget* before it is read,
+    as :func:`statuses` counts them."""
     listing = folder.scan()
     try:
         while budget is None or budget[0] >= 0:
@@ -1028,53 +1046,78 @@ def statuses(folder: Folder, *, budget=None):
                 budget[0] -= 1
                 if budget[0] < 0:
                     return
-            try:
-                status = entry.stat(follow_symlinks=False)
-            except OSError:
-                continue  # gone since it was listed
-            yield entry.name, status
+            yield entry
     finally:
         listing.close()
 
 
-def walk(folder: Folder, *, budget=None):
+def walk(folder: Folder, *, budget=None, too_deep_spends=False):
     """*folder* and each folder and regular file below it, every level down,
     as ``(names, status)``: its names below *folder*, ``()`` for *folder*
     itself, which comes first, and its status, read without following a
-    link and without opening a file.
+    link and without opening a file: a folder's from the descriptor it was
+    opened by (:attr:`Folder.opened`), a file's from its entry.
 
     Each folder is opened by descriptor from the one above it
     (:meth:`Folder.child`), so a link, anything that is neither a folder nor
     a regular file, a folder on another filesystem or more than
     :data:`DEPTH` folders deep, and a folder that cannot be opened or listed
     are left out, with what is in them. Each is read one entry at a time
-    while it is open (:func:`statuses`), never whole, so a walk holds two
+    while it is open (:meth:`Folder.scan`), never whole, so a walk holds two
     descriptors for each level it is down. *budget*, a list of one number,
     counts the entries read, so walks may share it: once it is spent, below
-    zero, the walk ends, and a walk with a spent one lists nothing.
+    zero, the walk ends, and a walk with a spent one lists nothing. With
+    *too_deep_spends*, for a budget of one walk's own, the first folder more
+    than :data:`DEPTH` folders deep spends the budget instead, so the walk
+    ends as one that read more than its budget; never for a budget walks
+    share, which one deep tree would spend for every walk after it.
     """
     if folder.fd is None:
         own = os.stat(folder.path)
     else:
         own = os.fstat(folder.fd)
     yield (), own
-    yield from _walk_below(folder, (), budget)
+    yield from _walk_below(folder, (), budget, too_deep_spends)
 
 
-def _walk_below(folder: Folder, names, budget):
-    """:func:`walk` below *folder*, whose names are *names*."""
-    for name, status in statuses(folder, budget=budget):
-        found = (*names, name)
-        if stat.S_ISREG(status.st_mode):
-            yield found, status
-        elif stat.S_ISDIR(status.st_mode):
+def _walk_below(folder: Folder, names, budget, too_deep_spends):
+    """:func:`walk` below *folder*, whose names are *names*: anything that is
+    neither a folder nor a regular file is left out by its entry's type
+    alone, unread."""
+    with contextlib.closing(_listed(folder, budget)) as listing:
+        for entry in listing:
+            found = (*names, entry.name)
             try:
-                inner = folder.child(name)
+                if entry.is_file(follow_symlinks=False):
+                    status = entry.stat(follow_symlinks=False)
+                elif entry.is_dir(follow_symlinks=False):
+                    status = None
+                else:
+                    continue  # neither a folder nor a regular file
+            except OSError:
+                continue  # gone since it was listed
+            if status is not None:
+                if stat.S_ISREG(status.st_mode):
+                    yield found, status
+                continue
+            if folder.depth >= DEPTH:
+                if too_deep_spends and budget is not None:
+                    budget[0] = -1  # the walk ends as one that read more than its budget
+                    return
+                continue  # more than DEPTH folders deep: left out, with what is in it
+            try:
+                inner = folder.child(entry.name)
             except OSError:
                 continue  # no longer a folder there, or not one a walk takes
             with inner:
+                status = inner.opened
+                if status is None:
+                    try:
+                        status = entry.stat(follow_symlinks=False)  # a folder opened by path
+                    except OSError:
+                        continue  # gone since it was listed
                 yield found, status
-                yield from _walk_below(inner, found, budget)
+                yield from _walk_below(inner, found, budget, too_deep_spends)
 
 
 def make_link(folder: Folder, name, target) -> None:

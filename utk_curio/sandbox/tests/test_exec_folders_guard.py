@@ -233,6 +233,7 @@ MODULE_CALLS = {
     "_opened_base": {"os.fstat": 3, "os.open": 3, "os.path.isdir": 1, "os.path.realpath": 1},
     "_set_mode": {"os.fchmod": 1},
     "_settle": {"os.fchown": 1},
+    "_walk_below": {".is_dir": 1, ".is_file": 1, ".stat": 2},
     "make_link": {"os.symlink": 2},
     "new_folder": {"os.mkdir": 2},
     "open_base": {"os.makedirs": 1},
@@ -853,7 +854,7 @@ def test_each_builder_is_a_function_or_a_name_of_the_package():
     for path in _modules():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         defined.update(
-            node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         )
         for node in tree.body:
             if isinstance(node, ast.Assign):

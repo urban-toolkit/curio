@@ -445,7 +445,9 @@ def _runs_there(account: str, names: set) -> set:
 
 #: The most entries the size or the last write of one run's folder reads
 #: (:func:`kept_bytes`, :func:`last_written`): of a folder that holds more,
-#: its size is not known, and its last write is the newest time read.
+#: its size is not known, and its last write is the newest time read. A
+#: run's folder more than ``exec_folders.DEPTH`` folders deep counts as one
+#: that holds more.
 RUN_FOLDER_ENTRIES = 100_000
 
 
@@ -456,7 +458,8 @@ def kept_bytes(user_key: str | None, names) -> int | None:
     no link (``exec_folders.walk``), so a link and what it leads to count
     nothing. 0 when there is no such folder, none reached without following
     a link, or none that can be read. None when it holds more than
-    :data:`RUN_FOLDER_ENTRIES` entries, the most it reads."""
+    :data:`RUN_FOLDER_ENTRIES` entries, the most it reads, or a folder more
+    than ``exec_folders.DEPTH`` folders deep."""
     from utk_curio.sandbox.isolation import exec_folders
 
     names = list(names or ())
@@ -473,7 +476,7 @@ def kept_bytes(user_key: str | None, names) -> int | None:
         if folder is None:
             return 0
         with folder:
-            for _names, status in exec_folders.walk(folder, budget=budget):
+            for _names, status in exec_folders.walk(folder, budget=budget, too_deep_spends=True):
                 if stat.S_ISREG(status.st_mode):
                     total += status.st_size
     except (OSError, ValueError):  # no account's key, or no folder that can be read
@@ -502,8 +505,9 @@ def last_written(account: str, names) -> float | None:
     which leaves the folder's own time alone. Read by descriptor from that
     media folder, following no link (``exec_folders.walk``), so a link and
     what it leads to count no time. Of a folder that holds more than
-    :data:`RUN_FOLDER_ENTRIES` entries, the most it reads, the newest of the
-    times it read and of the folder's own change time, which only moves on:
+    :data:`RUN_FOLDER_ENTRIES` entries, the most it reads, or a folder more
+    than ``exec_folders.DEPTH`` folders deep, the newest of the times it read
+    and of the folder's own change time, which only moves on:
     a run writes in its folder while it lasts, so the sweep
     (``kept.sweep_kept_media``) takes it days after its run, as any other.
     None when the folder is not there or is not reached without following a
@@ -523,7 +527,7 @@ def last_written(account: str, names) -> float | None:
     budget = [RUN_FOLDER_ENTRIES]
     own = newest = None
     with run:
-        for _names, status in exec_folders.walk(run, budget=budget):
+        for _names, status in exec_folders.walk(run, budget=budget, too_deep_spends=True):
             if own is None:
                 own = status
             newest = status.st_mtime if newest is None else max(newest, status.st_mtime)
