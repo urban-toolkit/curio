@@ -595,7 +595,8 @@ class TestTheLanguageModelsCheck:
     def test_a_failure_naming_the_endpoint_reaches_neither_the_payload_nor_the_log(
             self, client, monkeypatch, caplog):
         """The endpoint's name, address and key hold "zqx"; its model, which
-        the AI row shows by its name, has a name of its own."""
+        the AI row shows by its name, has a name of its own, which nothing
+        else of the payload shows."""
         url = "https://llm.zqx.example/v1"
         llm_deployment.offer(monkeypatch, llm_deployment.endpoint(
             "Zqx gateway", base_url=url, api_key="zqx-secret-key", models=("plain-model",)))
@@ -614,6 +615,10 @@ class TestTheLanguageModelsCheck:
         [shown] = [item for item in json.loads(raw)["status"]["items"] if item["id"] == checks.LANGUAGE_MODELS]
         assert (shown["state"], shown["reason"]) == ("offline", "no_answer")
         assert [model["name"] for model in json.loads(raw)["status"]["models"]] == ["plain-model"]
+        # The status row's items and the rest of the page name no model, as before the AI row.
+        without_the_ai_row = json.loads(raw)
+        without_the_ai_row["status"].pop("models")
+        assert "plain-model" not in json.dumps(without_the_ai_row)
         assert "zqx" not in raw.lower()
         assert "zqx" not in caplog.text.lower()
         assert "zqx" not in _store_file().read_text(encoding="utf-8").lower()
