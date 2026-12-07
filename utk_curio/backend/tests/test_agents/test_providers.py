@@ -1681,10 +1681,13 @@ class TestTheRealSDKs:
     def test_openai_an_error_a_gateway_sends_in_its_stream_reads_offline(self, monkeypatch, caplog):
         """A gateway (LiteLLM) opens a 2xx stream, then sends an error event
         in it when a model's server is down, and OpenAI's SDK raises it with
-        no status code. The check reads Offline with the HTTP status the
-        error names, as digits or a number, else no answer; the error's text,
-        which names the server behind the gateway, reaches no outcome and no
-        log."""
+        no status code. The check reads Offline with the HTTP error status
+        (400 to 599) the error's ``code`` names, as digits or a number, else
+        no answer: a word, digits out of that range, none, or a number out of
+        it (200, 0, 600), which is never read as a status the endpoint
+        answered with. The error's text, which names the server behind the
+        gateway, reaches no outcome and no log, and no log but the HTTP
+        library's names the endpoint."""
         import json as _json
         import logging
 
@@ -1692,28 +1695,40 @@ class TestTheRealSDKs:
         from utk_curio.backend.app.common import service_checks
 
         httpx = self._http("openai")
-        codes = iter(["500", 503, "rate_limit_exceeded", "999", None])
+        codes = ["500", 503, "rate_limit_exceeded", "999", None, 200, 0, 600]
+        named = iter(codes)
 
         def respond(request):
             error = {"message": "litellm.APIConnectionError: Cannot connect to host deepseek.zqx.invalid:443",
-                     "type": None, "param": None, "code": next(codes)}
+                     "type": None, "param": None, "code": next(named)}
             return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=self._sse([
                 f"data: {_json.dumps({'error': error})}\n\n", "data: [DONE]\n\n"]))
 
         seen = self._openai(monkeypatch, respond)
         caplog.set_level(logging.INFO)
         cfg = _cfg(base_url="http://endpoint.invalid/v1", model="deepseek-chat")
-        outcomes = [providers.model_reply_outcome(cfg, seconds=15) for _ in range(5)]
+        outcomes = [providers.model_reply_outcome(cfg, seconds=15) for _ in codes]
         assert outcomes == [
             service_checks.offline(service_checks.HTTP_STATUS, http_status=500),
             service_checks.offline(service_checks.HTTP_STATUS, http_status=503),
             service_checks.offline(service_checks.NO_ANSWER),
             service_checks.offline(service_checks.NO_ANSWER),
             service_checks.offline(service_checks.NO_ANSWER),
+            service_checks.offline(service_checks.NO_ANSWER),
+            service_checks.offline(service_checks.NO_ANSWER),
+            service_checks.offline(service_checks.NO_ANSWER),
         ]
-        assert len(seen) == 5
+        assert len(seen) == len(codes)
         assert "zqx" not in repr(outcomes)
         assert "zqx" not in caplog.text
+        # The HTTP library logs each request's URL. A running Curio writes
+        # only its app logger's records to backend.log, which leaves the HTTP
+        # library's out; every other record names neither the endpoint nor
+        # the server behind it, its traceback included.
+        http_loggers = {"httpx2", "httpx", "httpcore2", "httpcore"}
+        kept = [caplog.handler.format(record) for record in caplog.records
+                if record.name.split(".")[0] not in http_loggers]
+        assert [line for line in kept if "endpoint.invalid" in line or "deepseek.zqx.invalid" in line] == []
 
     def test_anthropic_the_monitors_reply_check_asks_once_within_its_limit(self, monkeypatch):
         """One request of a client of the check's limit and no retry, for

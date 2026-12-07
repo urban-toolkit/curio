@@ -2039,9 +2039,12 @@ def _reply_outcome(cause: BaseException) -> service_checks.Outcome:
     """What a reply check that raised *cause* found: as a listing's
     (:func:`_listing_outcome`), but for an error a gateway sent inside a
     stream it opened with a 2xx (:func:`_sent_in_the_stream`), which carries
-    no status, and reads Offline: with the HTTP status it names
-    (:func:`_named_status`), else no answer."""
-    if _status_code_of(cause) is None and _sent_in_the_stream(cause):
+    no status of a response, and reads Offline: with the HTTP status it
+    names (:func:`_named_status`), else no answer. Such an error is told
+    first, since its ``code``, a number as much as digits, is the event's
+    word, never a status the endpoint answered with: a 200, a 0 or a 600 it
+    names reads no answer."""
+    if _sent_in_the_stream(cause):
         named = _named_status(cause)
         if named is not None:
             return service_checks.offline(service_checks.HTTP_STATUS, http_status=named)
