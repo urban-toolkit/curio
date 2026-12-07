@@ -47,6 +47,8 @@ export function isMultiViewSpec(spec: Record<string, unknown> | null | undefined
  *   took their room from the plot, and `resize: true` laid it out again on
  *   every hover (#1097).
  * - An `autosize` the author set is kept.
+ * - Under a `fit`, Curio's or the author's, the titles along each fitted
+ *   direction are limited to the plot's length there (limitTitlesToThePlot).
  */
 export function applyContainerSizing<T extends Record<string, unknown>>(spec: T): T {
   if (!spec || typeof spec !== "object") return spec;
@@ -68,6 +70,7 @@ export function applyContainerSizing<T extends Record<string, unknown>>(spec: T)
       };
     }
   }
+  limitTitlesToThePlot(spec);
   return spec;
 }
 
@@ -77,6 +80,124 @@ function fitType(width: boolean, height: boolean): "fit" | "fit-x" | "fit-y" | u
   if (width) return "fit-x";
   if (height) return "fit-y";
   return undefined;
+}
+
+type SpecRecord = Record<string, unknown>;
+
+/** *value* when it is a plain object, else undefined. */
+function recordOf(value: unknown): SpecRecord | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as SpecRecord) : undefined;
+}
+
+/** Whether *record* has *key*, set to anything, `null` and 0 included. */
+function hasKey(record: SpecRecord | undefined, key: string): boolean {
+  return !!record && Object.prototype.hasOwnProperty.call(record, key);
+}
+
+/** The autosize type *spec* asks for, written as a string or in an object. */
+function autosizeTypeOf(spec: SpecRecord): unknown {
+  const autosize = spec.autosize;
+  return typeof autosize === "string" ? autosize : recordOf(autosize)?.type;
+}
+
+function isFit(type: unknown): type is "fit" | "fit-x" | "fit-y" {
+  return type === "fit" || type === "fit-x" || type === "fit-y";
+}
+
+/**
+ * Limits a fitted chart's titles to its plot, so that laying it out again
+ * cannot shrink it.
+ *
+ * Vega counts a title's whole length in the chart's margins, and an axis title
+ * is centered on its axis. Under a `fit`, a title longer than its axis sticks
+ * out past both ends of the plot. The fit takes that room from the plot, and
+ * the shorter plot leaves more of the title sticking out, so every layout made
+ * the plot smaller, down to nothing; `resize: true` lays the chart out again on
+ * every update, a hover among them. Example 36's y title, "Mean summer surface
+ * temperature, 2020 to 2024", is taller than its plot in a node's default box,
+ * and a chart title wider than its plot does the same along x. Vega keeps
+ * legends out of this but not titles, and neither Vega nor Vega-Lite limits an
+ * axis title's length by default.
+ *
+ * So along each fitted direction the axes' titles are limited to the plot's
+ * length there, the `width` or the `height` signal, and so is the chart title
+ * along its side: the width at the top or bottom, the height at the left or
+ * right. A title that fits is drawn as before. A longer one is cut with an
+ * ellipsis, as Vega cuts a long axis label, and never sticks out. A limit the
+ * author set wherever it applies keeps that title as the author wrote it. The
+ * limits go into a copy of the spec's `config`, and the author's own objects
+ * stay as they are.
+ */
+function limitTitlesToThePlot(spec: SpecRecord): void {
+  const type = autosizeTypeOf(spec);
+  if (!isFit(type)) return;
+  const fits = { x: type !== "fit-y", y: type !== "fit-x" };
+  const config: SpecRecord = { ...recordOf(spec.config) };
+  let limited = false;
+  if (fits.x && !authorLimitsAxisTitles(spec, "x")) {
+    config.axisX = { ...recordOf(config.axisX), titleLimit: { expr: "width" } };
+    limited = true;
+  }
+  if (fits.y && !authorLimitsAxisTitles(spec, "y")) {
+    config.axisY = { ...recordOf(config.axisY), titleLimit: { expr: "height" } };
+    limited = true;
+  }
+  const along = titleDirection(spec);
+  if (along && fits[along] && !authorLimitsTitle(spec)) {
+    config.title = { ...recordOf(config.title), limit: { expr: along === "x" ? "width" : "height" } };
+    limited = true;
+  }
+  if (limited) spec.config = config;
+}
+
+/**
+ * Whether the author limited the titles of *channel*'s axes: in an axis config
+ * that covers them (`axis`, `axisX`, `axisBottom`, `axisQuantitative`, ...) or
+ * in the axis of an encoding of that channel, the spec's own or a layer's.
+ */
+function authorLimitsAxisTitles(spec: SpecRecord, channel: "x" | "y"): boolean {
+  const config = recordOf(spec.config) ?? {};
+  const configured = Object.keys(config).some(
+    (key) => key.startsWith("axis") && axisConfigCovers(key, channel) && hasKey(recordOf(config[key]), "titleLimit"),
+  );
+  return configured || encodingsOf(spec).some(
+    (encoding) => hasKey(recordOf(recordOf(encoding[channel])?.axis), "titleLimit"),
+  );
+}
+
+/** Whether the axis config named *key* applies to *channel*'s axes. */
+function axisConfigCovers(key: string, channel: "x" | "y"): boolean {
+  const others = channel === "x" ? ["axisY", "axisLeft", "axisRight"] : ["axisX", "axisTop", "axisBottom"];
+  return !others.some((prefix) => key.startsWith(prefix));
+}
+
+/** The encodings of *spec* and of every layer in it, however deep. */
+function encodingsOf(spec: SpecRecord): SpecRecord[] {
+  const found: SpecRecord[] = [];
+  const pending: unknown[] = [spec];
+  while (pending.length > 0) {
+    const view = recordOf(pending.pop());
+    if (!view) continue;
+    const encoding = recordOf(view.encoding);
+    if (encoding) found.push(encoding);
+    if (Array.isArray(view.layer)) pending.push(...view.layer);
+  }
+  return found;
+}
+
+/** Whether the author limited the chart title's length: in it, or in `config.title`. */
+function authorLimitsTitle(spec: SpecRecord): boolean {
+  return hasKey(recordOf(spec.title), "limit") || hasKey(recordOf(recordOf(spec.config)?.title), "limit");
+}
+
+/** The direction the chart title runs along, or undefined for a chart with none. */
+function titleDirection(spec: SpecRecord): "x" | "y" | undefined {
+  const title = spec.title;
+  if (title == null || title === "") return undefined;
+  const own = recordOf(title);
+  if (own && (own.text == null || own.text === "")) return undefined;
+  const orient = own?.orient ?? recordOf(recordOf(spec.config)?.title)?.orient;
+  return orient === "left" || orient === "right" ? "y" : "x";
 }
 
 /**
@@ -104,9 +225,7 @@ export function refitToContainer(
 /** Whether *spec*'s plot is sized from its container: a `fit` autosize. */
 export function fitsItsContainer(spec: Record<string, unknown> | null | undefined): boolean {
   if (!spec || typeof spec !== "object") return false;
-  const autosize = spec.autosize as string | { type?: unknown } | undefined;
-  const type = typeof autosize === "string" ? autosize : autosize?.type;
-  return type === "fit" || type === "fit-x" || type === "fit-y";
+  return isFit(autosizeTypeOf(spec));
 }
 
 /** The most fit passes one settle makes (settleFit). */

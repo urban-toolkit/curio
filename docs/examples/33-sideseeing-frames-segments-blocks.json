@@ -388,6 +388,8 @@
         "type": "curio.builtin/vis-vega",
         "x": 3459,
         "y": 0,
+        "width": 580,
+        "height": 350,
         "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"Each block's share of frames showing each label, side by side.\",\n  \"title\": \"Frames showing each label, per block (%)\",\n  \"mark\": \"bar\",\n  \"encoding\": {\n    \"x\": {\n      \"field\": \"block\",\n      \"type\": \"ordinal\",\n      \"title\": \"Block\"\n    },\n    \"xOffset\": {\n      \"field\": \"label\"\n    },\n    \"y\": {\n      \"field\": \"share\",\n      \"type\": \"quantitative\",\n      \"title\": \"Share of the block's frames (%)\"\n    },\n    \"color\": {\n      \"field\": \"label\",\n      \"type\": \"nominal\",\n      \"title\": \"Label\"\n    },\n    \"tooltip\": [\n      {\n        \"field\": \"block\"\n      },\n      {\n        \"field\": \"street\"\n      },\n      {\n        \"field\": \"from\"\n      },\n      {\n        \"field\": \"to\"\n      },\n      {\n        \"field\": \"label\"\n      },\n      {\n        \"field\": \"share\"\n      },\n      {\n        \"field\": \"frames\"\n      }\n    ]\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",

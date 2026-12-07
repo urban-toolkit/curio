@@ -193,6 +193,219 @@ describe("applyContainerSizing hands back what it was given", () => {
 });
 
 /**
+ * A fitted chart's titles are limited to its plot. Vega counts a title's whole
+ * length in the chart's margins and centers an axis title on its axis, so under
+ * a fit a title longer than the plot stuck out past both ends, the fit took
+ * that room from the plot, and every layout, one per hover with `resize: true`,
+ * made the plot smaller, down to nothing. Example 36's scatter did it in a
+ * node's default box: its y title is taller than its plot.
+ */
+describe("applyContainerSizing limits a fitted chart's titles to its plot", () => {
+  const WIDTH = { expr: "width" };
+  const HEIGHT = { expr: "height" };
+  const ALL = { axisX: { titleLimit: WIDTH }, axisY: { titleLimit: HEIGHT }, title: { limit: WIDTH } };
+
+  test("example 36's scatter limits its axis titles to the plot's sides and its title to its width", () => {
+    const temperature = "summer temperature, 2020 to 2024 (°C)";
+    const spec: Record<string, unknown> = {
+      $schema: "https://vega.github.io/schema/vega-lite/v6.json",
+      title: "Niterói's land: summer temperature against the share of green",
+      layer: [
+        {
+          mark: { type: "point", filled: true, opacity: 0.6 },
+          encoding: {
+            x: { field: "green share", type: "quantitative", title: "Share of the cell that is green" },
+            y: {
+              field: temperature,
+              type: "quantitative",
+              scale: { zero: false },
+              title: "Mean summer surface temperature, 2020 to 2024 (°C)",
+            },
+          },
+        },
+        {
+          mark: { type: "line", color: "#d62728", strokeWidth: 2 },
+          transform: [{ regression: temperature, on: "green share" }],
+          encoding: {
+            x: { field: "green share", type: "quantitative" },
+            y: { field: temperature, type: "quantitative" },
+          },
+        },
+      ],
+    };
+
+    applyContainerSizing(spec);
+
+    expect(spec.autosize).toEqual({ type: "fit", contains: "padding", resize: true });
+    expect(spec.config).toEqual(ALL);
+  });
+
+  test.each([
+    ["a plain string", "A title"],
+    ["lines", ["A title", "on two lines"]],
+    ["an object", { text: "A title", subtitle: "and its subtitle" }],
+  ])("a title given as %s is limited", (_kind, title) => {
+    const spec: Record<string, unknown> = { mark: "point", title };
+    applyContainerSizing(spec);
+    expect(spec.config).toEqual(ALL);
+  });
+
+  test("a chart with no title gets only the axis limits", () => {
+    const spec: Record<string, unknown> = { mark: "point" };
+    applyContainerSizing(spec);
+    expect(spec.config).toEqual({ axisX: { titleLimit: WIDTH }, axisY: { titleLimit: HEIGHT } });
+  });
+
+  test("a title with no text is no title", () => {
+    const spec: Record<string, unknown> = { mark: "point", title: { text: "" } };
+    applyContainerSizing(spec);
+    expect(spec.config).toEqual({ axisX: { titleLimit: WIDTH }, axisY: { titleLimit: HEIGHT } });
+  });
+
+  test("a chart fitted along x only limits its x axis titles and its title", () => {
+    const spec: Record<string, unknown> = { mark: "point", title: "A title", height: 300 };
+    applyContainerSizing(spec);
+    expect(spec.autosize).toEqual({ type: "fit-x", contains: "padding", resize: true });
+    expect(spec.config).toEqual({ axisX: { titleLimit: WIDTH }, title: { limit: WIDTH } });
+  });
+
+  test("a chart fitted along y only limits its y axis titles, and not a title along its top", () => {
+    const spec: Record<string, unknown> = { mark: "point", title: "A title", width: 400 };
+    applyContainerSizing(spec);
+    expect(spec.autosize).toEqual({ type: "fit-y", contains: "padding", resize: true });
+    expect(spec.config).toEqual({ axisY: { titleLimit: HEIGHT } });
+  });
+
+  test.each(["left", "right"])("a title at the %s runs along y, so the height limits it", (orient) => {
+    const spec: Record<string, unknown> = { mark: "point", title: { text: "A title", orient }, width: 400 };
+    applyContainerSizing(spec);
+    expect(spec.config).toEqual({ axisY: { titleLimit: HEIGHT }, title: { limit: HEIGHT } });
+  });
+
+  test("so does a title config.title puts at the left", () => {
+    const spec: Record<string, unknown> = { mark: "point", title: "A title", config: { title: { orient: "left" } } };
+    applyContainerSizing(spec);
+    expect(spec.config).toEqual({
+      axisX: { titleLimit: WIDTH },
+      axisY: { titleLimit: HEIGHT },
+      title: { orient: "left", limit: HEIGHT },
+    });
+  });
+
+  test("a title at the left of a chart fitted along x only is not limited", () => {
+    const spec: Record<string, unknown> = { mark: "point", title: { text: "A title", orient: "left" }, height: 300 };
+    applyContainerSizing(spec);
+    expect(spec.config).toEqual({ axisX: { titleLimit: WIDTH } });
+  });
+
+  test.each([
+    ["an object", { type: "fit" }, ALL],
+    ["a string", "fit", ALL],
+    ["a string along x", "fit-x", { axisX: { titleLimit: WIDTH }, title: { limit: WIDTH } }],
+    ["a string along y", "fit-y", { axisY: { titleLimit: HEIGHT } }],
+  ])("an author's own fit, written as %s, gets the limits too", (_kind, autosize, limits) => {
+    const spec: Record<string, unknown> = { mark: "point", title: "A title", width: 400, height: 300, autosize };
+    applyContainerSizing(spec);
+    expect(spec.autosize).toEqual(autosize);
+    expect(spec.config).toEqual(limits);
+  });
+
+  test("a chart with its own width and height and no fit gets no limits", () => {
+    const spec: Record<string, unknown> = { mark: "point", title: "A title", width: 420, height: 220 };
+    applyContainerSizing(spec);
+    expect(spec.config).toBeUndefined();
+  });
+
+  test.each(["pad", "none"])("an author's %s autosize gets no limits", (autosize) => {
+    const spec: Record<string, unknown> = { mark: "point", title: "A title", autosize };
+    applyContainerSizing(spec);
+    expect(spec.config).toBeUndefined();
+  });
+
+  test("a multi-view spec gets no limits", () => {
+    const spec: Record<string, unknown> = { title: "A title", vconcat: [{ mark: "point" }] };
+    applyContainerSizing(spec);
+    expect(spec.config).toBeUndefined();
+  });
+
+  const X_LIMIT = { axisX: { titleLimit: WIDTH } };
+  const Y_LIMIT = { axisY: { titleLimit: HEIGHT } };
+
+  test.each([
+    ["config.axis", { config: { axis: { titleLimit: 500 } } }, {}],
+    ["config.axisX", { config: { axisX: { titleLimit: 500 } } }, Y_LIMIT],
+    ["config.axisBottom", { config: { axisBottom: { titleLimit: 500 } } }, Y_LIMIT],
+    ["config.axisTop", { config: { axisTop: { titleLimit: 500 } } }, Y_LIMIT],
+    ["config.axisXQuantitative", { config: { axisXQuantitative: { titleLimit: 500 } } }, Y_LIMIT],
+    ["config.axisY", { config: { axisY: { titleLimit: 500 } } }, X_LIMIT],
+    ["config.axisLeft", { config: { axisLeft: { titleLimit: 500 } } }, X_LIMIT],
+    ["config.axisRight", { config: { axisRight: { titleLimit: 500 } } }, X_LIMIT],
+    ["config.axisYBand", { config: { axisYBand: { titleLimit: 500 } } }, X_LIMIT],
+    ["config.axisQuantitative", { config: { axisQuantitative: { titleLimit: 500 } } }, {}],
+    ["config.axisBand", { config: { axisBand: { titleLimit: 500 } } }, {}],
+    ["x's axis", { encoding: { x: { field: "a", axis: { titleLimit: 500 } } } }, Y_LIMIT],
+    ["y's axis", { encoding: { y: { field: "b", axis: { titleLimit: 500 } } } }, X_LIMIT],
+    [
+      "y's axis in a layer",
+      { layer: [{ mark: "point" }, { mark: "line", encoding: { y: { field: "b", axis: { titleLimit: 500 } } } }] },
+      X_LIMIT,
+    ],
+    [
+      "x's axis in a layer of a layer",
+      { layer: [{ layer: [{ mark: "point", encoding: { x: { field: "a", axis: { titleLimit: 500 } } } }] }] },
+      Y_LIMIT,
+    ],
+    ["x's axis, as 0, Vega's no limit", { encoding: { x: { field: "a", axis: { titleLimit: 0 } } } }, Y_LIMIT],
+  ])("a titleLimit the author set in %s keeps those axes' titles as the author wrote them", (_where, own, axisLimits) => {
+    const spec: Record<string, unknown> = { title: "A title", ...own };
+    const config = (own as Record<string, unknown>).config as Record<string, unknown> | undefined;
+
+    applyContainerSizing(spec);
+
+    // The author's config, then the limits Curio adds beside it: the title's,
+    // and those of the axes the author left unlimited.
+    expect(spec.config).toEqual({ ...config, title: { limit: WIDTH }, ...axisLimits });
+  });
+
+  test.each([
+    ["the title", { title: { text: "A title", limit: 600 } }, {}],
+    ["config.title", { title: "A title", config: { title: { limit: 600 } } }, { title: { limit: 600 } }],
+  ])("a limit the author set in %s keeps the title as the author wrote it", (_where, own, config) => {
+    const spec: Record<string, unknown> = { mark: "point", ...own };
+    applyContainerSizing(spec);
+    expect(spec.config).toEqual({ ...config, axisX: { titleLimit: WIDTH }, axisY: { titleLimit: HEIGHT } });
+  });
+
+  test("an axis the author hid is no limit of the author's", () => {
+    const spec: Record<string, unknown> = {
+      mark: "point",
+      encoding: { x: { field: "a", axis: null }, y: { field: "b" } },
+    };
+    applyContainerSizing(spec);
+    expect(spec.config).toEqual({ axisX: { titleLimit: WIDTH }, axisY: { titleLimit: HEIGHT } });
+  });
+
+  test("the author's other config stays, and the author's objects are left as they were", () => {
+    const axisX = { labelAngle: -45 };
+    const title = { fontSize: 18 };
+    const config = { axisX, title, background: "#fafafa" };
+    const spec: Record<string, unknown> = { mark: "point", title: "A title", config };
+
+    applyContainerSizing(spec);
+
+    expect(spec.config).toEqual({
+      axisX: { labelAngle: -45, titleLimit: WIDTH },
+      axisY: { titleLimit: HEIGHT },
+      title: { fontSize: 18, limit: WIDTH },
+      background: "#fafafa",
+    });
+    expect(config).toEqual({ axisX: { labelAngle: -45 }, title: { fontSize: 18 }, background: "#fafafa" });
+    expect(axisX).toEqual({ labelAngle: -45 });
+    expect(title).toEqual({ fontSize: 18 });
+  });
+});
+
+/**
  * #496: vega-lite reads the container's size into the width/height signals at
  * start and on window:resize only, and `view.resize()` never re-reads it, so a
  * chart kept its first width after a scrollbar appeared or the node was resized.

@@ -65,6 +65,8 @@ from .utils import (
     save_workflow_test_screenshot,
     assert_vega_canvas_rendered,
     assert_vega_charts_fit,
+    assert_vega_plot_holds_under_the_pointer,
+    assert_vega_titles_whole,
     assert_vega_node_empty_state,
     load_artifact_as_dict,
     execute_workflow_programmatically,
@@ -592,6 +594,24 @@ def _niteroi_summers_of(cells: list[dict]):
         expected = float(summers[int(cell["row"]), int(cell["column"])])
         assert abs(cell[SUMMER_2020_2024] - expected) <= 0.006, (cell, expected)
     return np.array([cell[SUMMER_2020_2024] for cell in cells], dtype=float)
+
+
+def _assert_scatter_holds_under_the_pointer(page, node_id: str, where: str) -> None:
+    """The scatter of examples 36 and 37 keeps its size while the pointer
+    moves over it, and shows its titles whole.
+
+    Its y title, "Mean summer surface temperature, 2020 to 2024 (°C)", and its
+    title are longer than the plot of a node's default box. A fitted chart is
+    laid out again on every update, a hover among them, and its titles once
+    stuck out past the plot and took their room from it at each layout: the
+    chart shrank under the pointer, move after move. A fitted chart's titles
+    are now limited to its plot, and the example gives its scatter a box that
+    holds them whole. Its view is kept from the page's start
+    (``KEEP_VEGA_VIEWS_INIT``, in ``workflow_page``)."""
+    frame_nodes(page, [node_id])
+    dismiss_toasts(page)
+    assert_vega_plot_holds_under_the_pointer(page, node_id, where)
+    assert_vega_titles_whole(page, where, [node_id])
 
 
 def _code_settings(spec, node_id: str) -> dict:
@@ -1535,6 +1555,14 @@ class TestWorkflowCanvas:
             os.path.basename(self.spec.filepath),
             [node.id for node in self.spec.nodes if node.type == "VIS_VEGA"],
         )
+        # Nor does any cut a title short. A chart fitted to its node limits its
+        # titles to its plot, so that a title longer than the plot cannot
+        # shrink it under the pointer, and the example gives its node the room.
+        assert_vega_titles_whole(
+            self.page,
+            os.path.basename(self.spec.filepath),
+            [node.id for node in self.spec.nodes if node.type == "VIS_VEGA"],
+        )
 
         # A map, plot or chart that drew nothing leaves a blank node, which in
         # the full-page frame above can stay under the budget. Each one is also
@@ -2045,6 +2073,7 @@ class TestWorkflowCanvas:
 
         assert_autark_map_drawn(page, GREEN_HEAT_MAP, timeout=60000, attach_as="the summer of 2024 under the parks")
         assert_vega_canvas_rendered(page, GREEN_HEAT_SCATTER)
+        _assert_scatter_holds_under_the_pointer(page, GREEN_HEAT_SCATTER, "Example 36's scatter")
         cells = _stored_rows(page, GREEN_HEAT_CELLS)
         heat = _niteroi_summers_of(cells)
         green = np.array([cell[GREEN_SHARE] for cell in cells], dtype=float)
@@ -2075,6 +2104,7 @@ class TestWorkflowCanvas:
 
         assert_autark_map_drawn(page, PARK_AREA_MAP, timeout=60000, attach_as="the park area within reach")
         assert_vega_canvas_rendered(page, PARK_AREA_SCATTER)
+        _assert_scatter_holds_under_the_pointer(page, PARK_AREA_SCATTER, "Example 37's scatter")
         cells = _stored_rows(page, PARK_AREA_CELLS)
         heat = _niteroi_summers_of(cells)
         with open(os.path.join(REPO_ROOT, *NITEROI_PARKS), encoding="utf-8") as handle:

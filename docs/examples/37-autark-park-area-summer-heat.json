@@ -63,6 +63,8 @@
         "type": "curio.builtin/vis-vega",
         "x": 1290,
         "y": 430,
+        "width": 700,
+        "height": 540,
         "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"title\": \"Niterói's land: summer temperature against park area within reach\",\n  \"layer\": [\n    {\n      \"mark\": {\n        \"type\": \"point\",\n        \"filled\": true,\n        \"opacity\": 0.6\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"park area within about 500 m (km²)\",\n          \"type\": \"quantitative\",\n          \"title\": \"Park area within about 500 m (km²)\"\n        },\n        \"y\": {\n          \"field\": \"summer temperature, 2020 to 2024 (°C)\",\n          \"type\": \"quantitative\",\n          \"scale\": {\n            \"zero\": false\n          },\n          \"title\": \"Mean summer surface temperature, 2020 to 2024 (°C)\"\n        }\n      }\n    },\n    {\n      \"mark\": {\n        \"type\": \"line\",\n        \"color\": \"#d62728\",\n        \"strokeWidth\": 2\n      },\n      \"transform\": [\n        {\n          \"regression\": \"summer temperature, 2020 to 2024 (°C)\",\n          \"on\": \"park area within about 500 m (km²)\"\n        }\n      ],\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"park area within about 500 m (km²)\",\n          \"type\": \"quantitative\"\n        },\n        \"y\": {\n          \"field\": \"summer temperature, 2020 to 2024 (°C)\",\n          \"type\": \"quantitative\"\n        }\n      }\n    }\n  ]\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
