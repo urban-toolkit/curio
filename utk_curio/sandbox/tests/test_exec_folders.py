@@ -280,7 +280,7 @@ def test_a_hard_link_to_a_file_the_account_does_not_own_is_refused(tree):
     with exec_folders.open_base(folder_path) as folder:
         folder.account = NOBODY
         with pytest.raises(exec_folders.NotARegularFile):
-            folder.open_fd("second.txt")
+            os.close(folder.open_fd("second.txt"))
         os.close(folder.open_fd("f.txt"))
         folder.account = os.stat(folder_path / "second.txt").st_uid
         os.close(folder.open_fd("second.txt"))

@@ -28,13 +28,13 @@ import re
 import shutil
 from pathlib import Path
 
+from utk_curio.sandbox.isolation import exec_folders
+
 # One definition each, in the module that reaches the folders node code
 # writes; the store's readers and the supervisor take them from here.
-from utk_curio.sandbox.isolation.exec_folders import (  # noqa: F401
-    NotARegularFile,
-    open_regular_file,
-    regular_file,
-)
+NotARegularFile = exec_folders.NotARegularFile
+open_regular_file = exec_folders.open_regular_file
+regular_file = exec_folders.regular_file
 
 #: The folder, in the sandbox's shared data directory, that holds every run's.
 OUTPUTS_DIRNAME = "outputs"
@@ -147,7 +147,7 @@ def keep_named_file(descriptor, scratch_dir, names, art_id, *, exec_uid=None) ->
     A file that cannot be moved or taken from the child raises, and the
     folder goes when it holds nothing.
     """
-    from utk_curio.sandbox.isolation import exec_folders, protocol
+    from utk_curio.sandbox.isolation import protocol
 
     if not isinstance(descriptor, dict) or descriptor.get("kind") != "str" or not names:
         return None
