@@ -147,13 +147,14 @@ describe("the framing", () => {
     expect(tall.eye[2] - flat.eye[2]).toBeCloseTo(234, 6);
   });
 
-  test("a country-sized extent is framed whole, and its ground lies within the camera's far plane", () => {
+  test("a country-sized extent is framed whole, each corner of its ground in view through the camera's matrix", () => {
     const { up, lookAt, eye, far } = framedOn([flatLayer(2.25e6, 1.5e6, 4.5e6, 3e6)]);
     expect(2 * Math.tan(FOVY / 2) * 1.6 * eye[2]).toBeGreaterThanOrEqual(4.5e6);
     expect(far).toBeGreaterThan(eye[2]);
     // autk-core's camera, given that view on the renderer's 960 by 600 pixels,
-    // shows each corner of the country's ground: in view, and between its near
-    // plane and its far plane.
+    // shows each corner of the country's ground in view. autk-core keeps a
+    // perspective camera's far plane at least four times its eye's height, so
+    // the ground below the eye always lies within it.
     const { Camera } = autkCoreBuild();
     const camera = new Camera();
     camera.resetCamera(up, lookAt, eye, far);

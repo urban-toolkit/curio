@@ -6,8 +6,8 @@
  * origin, bounds and height, both give the camera the same up, look-at, eye
  * and far plane, size it to the renderer's pixels and ask the map for a frame,
  * and neither moves a map with no origin yet. On autk-map's own camera, the
- * view it was given is the view it reads back, and the far plane of a country
- * framed whole lies past its ground. The stand-in renderer of `rendererAt`
+ * view it was given is the view it reads back, and a country framed whole has
+ * each corner of its ground in view. The stand-in renderer of `rendererAt`
  * sizes itself as autk-map's does, and a map Curio sizes to its canvas before
  * it frames it (`sizeToCanvas`) is sized as autk-map's own resize sizes it.
  */
@@ -134,18 +134,19 @@ describe("autk-map's fitBounds and the stand-in's", () => {
     expectNear(map.camera.getUp(), fitted.up);
   });
 
-  test("a country framed whole lies within the camera's far plane", () => {
+  test("a country-sized extent is framed whole, each corner of its ground in view through the camera's matrix", () => {
     const map = autkMap(480, 300, ORIGIN);
     map.fitBounds(inWorld([0, 0, 4.5e6, 3e6]), { height: 0 });
     const [, , eye] = map.camera.resetCamera.mock.calls[0];
-    // The whole width is in view, 8% to spare...
+    // The whole width is in view, 8% to spare.
     const across = 2 * Math.tan(map.camera.getFovyRadians() / 2) * (480 / 300) * eye[2];
     expect(across).toBeGreaterThanOrEqual(4.5e6);
-    // ...and the ground straight below is nearer than the far plane.
+    // autk-core keeps a perspective camera's far plane at least four times its
+    // eye's height, so the ground below the eye always lies within it.
     expect(map.camera.getFar()).toBeGreaterThan(eye[2]);
     // Through the matrix the map draws with, each corner of the country's
-    // ground is in view, and between the near plane and the far plane. The
-    // map draws its layers from its origin, the corners' place here.
+    // ground is in view. The map draws its layers from its origin, the
+    // corners' place here.
     const corners = [[0, 0, 0], [4.5e6, 0, 0], [4.5e6, 3e6, 0], [0, 3e6, 0]];
     expect(unseen(map.camera.getViewProjectionMatrix(), corners)).toEqual([]);
   });
