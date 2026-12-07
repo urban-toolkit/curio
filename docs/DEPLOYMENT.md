@@ -170,7 +170,7 @@ models=claude-haiku-4-5
 |---|---|
 | `api_key` | The endpoint's key. Required; a keyless server such as Ollama takes any placeholder. |
 | `models` | The models it offers, comma-separated. Required. |
-| `base_url` | Its URL. Leave it out for the provider's own endpoint. |
+| `base_url` | Its URL. Leave it out for the provider's own endpoint. For `anthropic` and `gemini`, the address before the API's version (`/v1`, `/v1beta`), which their SDKs add. |
 | `provider` | `openai_compatible` (the default), `anthropic` or `gemini`. |
 
 Lines starting with `#` or `;` are comments. Each section is a read-only

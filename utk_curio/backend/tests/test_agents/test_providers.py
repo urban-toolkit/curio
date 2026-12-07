@@ -1815,6 +1815,120 @@ class TestTheRealSDKs:
             assert "Reply with OK." in _json.dumps(sent["contents"])
             assert "tools" not in sent
 
+    def test_anthropic_a_base_url_of_the_endpoint_file_takes_its_turns_and_its_check(self, monkeypatch):
+        """An Anthropic section of ``--llm-endpoint-file`` may name a base
+        URL: a whole turn, a streamed turn and /monitor's check of its model
+        go there. With none, each client is made as before, at the SDK's own
+        address. A listing of the models, which API Settings asks with what a
+        person typed, asks the SDK's own address either way."""
+        import json as _json
+
+        import anthropic
+
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+
+        httpx = self._http("anthropic")
+        monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+
+        def event(kind, data):
+            return f"event: {kind}\ndata: {_json.dumps({'type': kind, **data})}\n\n"
+
+        whole = {"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-x",
+                 "stop_reason": "end_turn", "stop_sequence": None,
+                 "content": [{"type": "text", "text": "OK"}], "usage": {"input_tokens": 9, "output_tokens": 1}}
+        streamed = self._sse([
+            event("message_start", {"message": {**whole, "content": [], "stop_reason": None}}),
+            event("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}}),
+            event("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": "OK"}}),
+            event("content_block_stop", {"index": 0}),
+            event("message_delta", {"delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                                    "usage": {"output_tokens": 1}}),
+            event("message_stop", {}),
+        ])
+        listing = {"data": [{"type": "model", "id": "claude-x", "display_name": "Claude X",
+                             "created_at": "2026-01-01T00:00:00Z"}],
+                   "has_more": False, "first_id": "claude-x", "last_id": "claude-x"}
+        made: list = []
+        requests: list = []
+
+        def handler(request):
+            requests.append(request)
+            if request.method == "GET":
+                return httpx.Response(200, json=listing)
+            if _json.loads(request.content).get("stream"):
+                return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=streamed)
+            return httpx.Response(200, json=whole)
+
+        real = anthropic.Anthropic
+
+        def client(**kwargs):
+            made.append(kwargs)
+            return real(**{**kwargs, "max_retries": 0}, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+        monkeypatch.setattr(anthropic, "Anthropic", client)
+        go = [{"role": "user", "content": "go"}]
+        for base_url, host in (("https://anthropic.example.invalid", "anthropic.example.invalid"),
+                               ("", "api.anthropic.com")):
+            cfg = _cfg(api_type="anthropic", base_url=base_url, model="claude-x")
+            assert providers.run_chat_turn(cfg, go).text == "OK"
+            assert list(providers.stream_chat_turn(cfg, go)) == ["OK"]
+            assert providers.model_reply_outcome(cfg, seconds=15) == service_checks.online()
+            assert providers.list_provider_models(cfg) == ["claude-x"]
+            assert [(request.method, request.url.scheme, request.url.host, request.url.path)
+                    for request in requests] == [
+                ("POST", "https", host, "/v1/messages"),
+                ("POST", "https", host, "/v1/messages"),
+                ("POST", "https", host, "/v1/messages"),
+                ("GET", "https", "api.anthropic.com", "/v1/models"),
+            ]
+            at = {"base_url": base_url} if base_url else {}
+            assert made == [
+                {"api_key": "k", **at},
+                {"api_key": "k", **at},
+                {"api_key": "k", "timeout": 15, "max_retries": 0, **at},
+                {"api_key": "k", "timeout": 20.0},
+            ]
+            requests.clear()
+            made.clear()
+
+    def test_gemini_a_base_url_of_the_endpoint_file_takes_its_turns_and_its_check(self, monkeypatch):
+        """A Gemini section of ``--llm-endpoint-file`` may name a base URL:
+        a whole turn, a streamed turn and /monitor's check of its model go
+        there, in the API's version and on the model's key. With none they go
+        to the Gemini API's own address. A listing of the models, which API
+        Settings asks with what a person typed, asks that address either
+        way."""
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        def answer(request):
+            if request.method == "GET":
+                return gemini.listing(("models/gemini-x", ["generateContent"]))
+            if gemini.streamed(request):
+                return gemini.stream_of(gemini.reply({"text": "OK"}))
+            return gemini.answered(gemini.reply({"text": "OK"}))
+
+        requests = gemini.send_to(monkeypatch, answer)
+        go = [{"role": "user", "content": "go"}]
+        for base_url, host in (("https://gemini.example.invalid", "gemini.example.invalid"),
+                               ("", "generativelanguage.googleapis.com")):
+            cfg = _cfg(api_type="gemini", api_key="gemini-key", base_url=base_url, model="gemini-x")
+            assert providers.run_chat_turn(cfg, go).text == "OK"
+            assert list(providers.stream_chat_turn(cfg, go)) == ["OK"]
+            assert providers.model_reply_outcome(cfg, seconds=15) == service_checks.online()
+            assert providers.list_provider_models(cfg) == ["gemini-x"]
+            assert [(request.method, request.url.scheme, request.url.host, request.url.path)
+                    for request in requests] == [
+                ("POST", "https", host, "/v1beta/models/gemini-x:generateContent"),
+                ("POST", "https", host, "/v1beta/models/gemini-x:streamGenerateContent"),
+                ("POST", "https", host, "/v1beta/models/gemini-x:generateContent"),
+                ("GET", "https", "generativelanguage.googleapis.com", "/v1beta/models"),
+            ]
+            assert [gemini.key(request) for request in requests] == ["gemini-key"] * 4
+            requests.clear()
+
 
 # --- Reply schemas -----------------------------------------------------------
 

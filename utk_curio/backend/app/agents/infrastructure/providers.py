@@ -277,8 +277,12 @@ class ProviderConfig:
 
     ``api_type`` selects the backend: ``"anthropic"``, ``"gemini"``, or
     ``"openai_compatible"`` (the default, used by OpenAI, Ollama, vLLM, a
-    LiteLLM gateway, etc.). ``base_url`` applies only to the
-    openai-compatible backend; the others ignore it.
+    LiteLLM gateway, etc.). ``base_url`` is the openai-compatible backend's
+    endpoint. An Anthropic or Gemini turn, and /monitor's check of such a
+    model, go to it when it is set, as an Anthropic or Gemini section of
+    ``--llm-endpoint-file`` may set it, else to the provider's own API; a
+    user's configuration of either takes none (``llm_configs``), and a
+    listing of their models always asks the provider's own API.
 
     The rest say where the config came from (``provider_config.resolve_llm``):
     the LLM configuration's id and label, and ``source`` (``default``,
@@ -552,6 +556,18 @@ def _cache_breakpoints(kinds: list[str]) -> list[int]:
     shared = [at for at, kind in enumerate(kinds) if kind in _SHARED_SLOTS]
     handed = [at for at, kind in enumerate(kinds) if kind == _SKILLS_SLOT]
     return sorted({*shared[-1:], *handed[-1:]})
+
+
+def _anthropic_client(config: ProviderConfig, **settings):
+    """A client of Anthropic's SDK on *config*'s key, made with *settings*
+    (a limit, retries): for a turn or a check on an Anthropic section of
+    ``--llm-endpoint-file`` that names a base URL, at that URL, else where
+    the SDK sends by default."""
+    import anthropic
+
+    if config.base_url:
+        settings["base_url"] = config.base_url
+    return anthropic.Anthropic(api_key=config.api_key, **settings)
 
 
 def _anthropic_system(messages: list, not_given):
@@ -871,14 +887,16 @@ def _gemini_stopped(reason: str) -> None:
         raise ReplyWithheld(agent_text.message("turn.reply-stopped", reason=reason))
 
 
-def _gemini_client(config: ProviderConfig, seconds: float):
+def _gemini_client(config: ProviderConfig, seconds: float, base_url: str = ""):
     """A client of Gemini's SDK (google-genai) for one request on *config*'s
     key, to be closed once the request ends: the key goes in that request's
     own header, never in its URL. Each wait of the request is at most
     *seconds*. A configuration with no key sends one Google refuses, never
     a key of the server's environment, which the SDK reads when given none.
-    The request goes to the Gemini API, never Vertex AI, at
-    :data:`_GEMINI_BASE_URL` in :data:`_GEMINI_API_VERSION`."""
+    The request goes to the Gemini API, never Vertex AI, in
+    :data:`_GEMINI_API_VERSION`: at *base_url* when given, a turn's or a
+    check's on a Gemini section of ``--llm-endpoint-file`` that names one,
+    else at :data:`_GEMINI_BASE_URL`."""
     from google import genai
     from google.genai import types
 
@@ -886,7 +904,8 @@ def _gemini_client(config: ProviderConfig, seconds: float):
         api_key=(config.api_key or "").strip() or "no-key",
         vertexai=False,
         http_options=types.HttpOptions(
-            base_url=_GEMINI_BASE_URL, api_version=_GEMINI_API_VERSION, timeout=round(seconds * 1000),
+            base_url=base_url or _GEMINI_BASE_URL, api_version=_GEMINI_API_VERSION,
+            timeout=round(seconds * 1000),
         ),
     )
 
@@ -1265,7 +1284,7 @@ def _one_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice
     api_type = config.api_type
     if api_type == "anthropic":
         import anthropic
-        client = anthropic.Anthropic(api_key=config.api_key)
+        client = _anthropic_client(config)
         create_kwargs = {}
         if tools:
             create_kwargs = {"tools": _anthropic_tools(tools), "tool_choice": {"type": tool_choice}}
@@ -1290,7 +1309,7 @@ def _one_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice
     elif api_type == "gemini":
         contents = _gemini_contents(messages)
         asked = _gemini_config(messages, max_output_tokens, tools, tool_choice)
-        with _gemini_client(config, GEMINI_WAIT_S) as client:
+        with _gemini_client(config, GEMINI_WAIT_S, base_url=config.base_url) as client:
             response = _gemini_resent(
                 lambda: client.models.generate_content(model=config.model, contents=contents, config=asked)
             )
@@ -1682,7 +1701,7 @@ def _one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choi
     api_type = config.api_type
     if api_type == "anthropic":
         import anthropic
-        client = anthropic.Anthropic(api_key=config.api_key)
+        client = _anthropic_client(config)
         create_kwargs = {}
         if tools:
             create_kwargs = {"tools": _anthropic_tools(tools), "tool_choice": {"type": tool_choice}}
@@ -1715,7 +1734,7 @@ def _one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choi
         started = time.monotonic()
         # The client stays open while its stream is read, and closes it when
         # its reader stops.
-        with _gemini_client(config, GEMINI_WAIT_S) as client:
+        with _gemini_client(config, GEMINI_WAIT_S, base_url=config.base_url) as client:
             chunks = _gemini_resent(lambda: _gemini_begun(
                 client.models.generate_content_stream(model=config.model, contents=contents, config=asked),
                 usage_out,
@@ -2014,7 +2033,7 @@ def _ask_for_a_reply(config: ProviderConfig, messages: list, seconds: float) -> 
     if config.api_type == "anthropic":
         import anthropic
 
-        with anthropic.Anthropic(api_key=config.api_key, timeout=seconds, max_retries=0) as client:
+        with _anthropic_client(config, timeout=seconds, max_retries=0) as client:
             client.messages.create(
                 model=config.model,
                 system=_anthropic_system(messages, anthropic.NOT_GIVEN),
@@ -2024,7 +2043,7 @@ def _ask_for_a_reply(config: ProviderConfig, messages: list, seconds: float) -> 
     elif config.api_type == "gemini":
         contents = _gemini_contents(messages)
         asked = _gemini_config(messages, REPLY_CHECK_MAX_TOKENS, None, None)
-        with _gemini_client(config, seconds) as client:
+        with _gemini_client(config, seconds, base_url=config.base_url) as client:
             # No waits: a request Gemini turns down as busy is not sent again.
             response = _gemini_resent(
                 lambda: client.models.generate_content(model=config.model, contents=contents, config=asked), ()

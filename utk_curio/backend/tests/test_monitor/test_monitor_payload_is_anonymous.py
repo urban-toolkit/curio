@@ -215,8 +215,8 @@ def test_the_status_row_shows_codes_and_times_whatever_its_file_holds(client, mo
     hand with an address, a key and a sentence in it: the row shows codes,
     numbers and times alone, and nothing of the file's text. The AI row too:
     its models show their names, never their endpoint's name, address or
-    key, which hold "zqx" here, and a model named as an address shows as
-    ``other``."""
+    key, which hold "zqx" here, an Anthropic section's own base URL among
+    them, and a model named as an address shows as ``other``."""
     from datetime import datetime, timezone
 
     from utk_curio.backend.app.monitor import history
@@ -224,7 +224,9 @@ def test_the_status_row_shows_codes_and_times_whatever_its_file_holds(client, mo
 
     llm_deployment.offer(monkeypatch, llm_deployment.endpoint(
         "Zqx gateway", base_url="https://llm.zqx.example/v1", api_key="zqx-key",
-        models=("deepseek-chat", "https://models.zqx.example/v1/m")))
+        models=("deepseek-chat", "https://models.zqx.example/v1/m")), llm_deployment.endpoint(
+        "Zqx Anthropic", api_type="anthropic", base_url="https://anthropic.zqx.example",
+        api_key="zqx-anthropic-key", models=("claude-haiku-4-5",)))
     at = datetime(2026, 12, 4, 17, 5, tzinfo=timezone.utc)
     discovery = next(item.id for item in checks.roster() if item.group == checks.DISCOVERY)
     status.put_outcome(checks.LANGUAGE_MODELS, service_checks.offline(
@@ -265,9 +267,10 @@ def test_the_status_row_shows_codes_and_times_whatever_its_file_holds(client, mo
             for model in body["status"]["models"]] == [
         ("llm:deepseek-chat", "deepseek-chat", "offline", 502),
         ("llm:other", "other", "waiting", None),
+        ("llm:claude-haiku-4-5", "claude-haiku-4-5", "waiting", None),
     ]
     shown_models = _pop_status_row(body)
-    assert shown_models == {"deepseek-chat", "other"}
+    assert shown_models == {"deepseek-chat", "other", "claude-haiku-4-5"}
     offenders = []
 
     def walk(node, path_of):
