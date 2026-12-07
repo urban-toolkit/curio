@@ -1483,7 +1483,7 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     here, once, as with isolation off.
 
     Input is loaded from Python DuckDB, serialized to JSON, and embedded directly
-    in the script piped to `node --input-type=module` via stdin - no temp files.
+    in the script piped to `node --input-type=commonjs` via stdin - no temp files.
     The result arrives as a specially-prefixed stdout line and is stored in Python
     DuckDB, mirroring execute_code()'s behaviour exactly. Each raster read for
     the run is closed once Node has ended, whatever the run ends with.
