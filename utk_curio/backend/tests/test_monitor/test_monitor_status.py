@@ -261,7 +261,8 @@ class TestThePayload:
         performance counts them by its name."""
         llm_deployment.offer(
             monkeypatch,
-            llm_deployment.endpoint("First", base_url="https://one.invalid/v1", models=("deepseek-chat", "qwen3-coder")),
+            llm_deployment.endpoint("First", base_url="https://one.invalid/v1",
+                                    models=("deepseek-chat", "qwen3-coder")),
             llm_deployment.endpoint("Second", base_url="https://two.invalid/v1", models=("deepseek-chat",)),
         )
         status.put_outcome("llm:deepseek-chat", ONLINE, at=AT)

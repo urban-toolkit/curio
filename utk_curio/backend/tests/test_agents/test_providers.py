@@ -1751,7 +1751,10 @@ class TestTheRealSDKs:
         monkeypatch.setattr(anthropic, "Anthropic", client)
         cfg = _cfg(api_type="anthropic", model="claude-x")
         outcomes = [providers.model_reply_outcome(cfg, seconds=15) for _ in range(2)]
-        assert outcomes == [service_checks.online(), service_checks.offline(service_checks.HTTP_STATUS, http_status=529)]
+        assert outcomes == [
+            service_checks.online(),
+            service_checks.offline(service_checks.HTTP_STATUS, http_status=529),
+        ]
         assert len(seen) == 2
         assert [(kwargs["max_retries"], kwargs["timeout"]) for kwargs in made] == [(0, 15), (0, 15)]
         for sent in seen:
