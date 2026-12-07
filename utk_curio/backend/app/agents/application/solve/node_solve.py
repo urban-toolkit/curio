@@ -615,7 +615,7 @@ def _conclude(user_key, project_id, attachment_id, session_id, spec, node, label
         card_kind = "result"
     elif verdict == "infrastructure":
         text = (
-            f"Not verified: the sandbox was unreachable while solving {label!r}, so "
+            f"Not verified: the sandbox could not run code while solving {label!r}, so "
             "nothing was run, corrected, or written. Retry when it is back."
         )
         card_kind = "error"

@@ -6,6 +6,7 @@ from utk_curio.common import open_files
 from utk_curio.sandbox import metrics, run_place
 from utk_curio.sandbox.app import app
 from utk_curio.sandbox.app.auth import require_sandbox_token
+from utk_curio.sandbox.isolation import lifecycle
 import os
 
 from utk_curio.sandbox.app.worker import _worker_init, execute_code, execute_js_code, chdir_locked
@@ -148,7 +149,8 @@ def _isolation_label():
     except isolation_mode.IsolationUnavailable:
         # A hosted instance in this state never finishes booting (server.py
         # raises), so reaching here means a local launch asked for something
-        # unavailable. Say so rather than implying either mode.
+        # unavailable, or a hosted sandbox started past that check, whose
+        # runs /exec refuses. Say so rather than implying either mode.
         _resolved_isolation_label = 'unavailable'
     return _resolved_isolation_label
 
@@ -165,11 +167,12 @@ def _isolation_active_label():
     lazily, on the first ``/exec`` (``_isolated_runner`` below), and a later
     run that finds it exited starts it again
     (``_restart_the_zygote_if_it_died``); ``server.py`` hardens and lays out
-    the container's cgroups at boot but starts no zygote. A first spawn that
-    fails is not fatal by design - the
-    node still has to run - so the sandbox degrades to in-process and caches
-    that for the life of the process, while the resolved label goes on saying
-    ``fork``.
+    the container's cgroups at boot but starts no zygote. On a local launch a
+    first spawn that fails is not fatal by design - the node still has to run -
+    so the sandbox degrades to in-process and caches that for the life of the
+    process, while the resolved label goes on saying ``fork``. A hosted
+    instance refuses the run instead, and its next run tries the start again,
+    so it says ``pending`` until a start succeeds.
 
     - ``pending``: no node has executed yet, so there is nothing to report.
     - ``fork``: executions are being dispatched to the zygote.
@@ -198,7 +201,7 @@ def _memory_limit():
     """
     if _isolation_label() != 'fork':
         return 'none', None
-    from utk_curio.sandbox.isolation import lifecycle, node_cgroups
+    from utk_curio.sandbox.isolation import node_cgroups
 
     kind, reason = lifecycle.memory_limit()
     return kind, node_cgroups.REASONS.get(reason) if reason else None
@@ -231,7 +234,7 @@ def monitor():
     so the badge and the monitor page can never disagree about what this
     sandbox is doing.
     """
-    from utk_curio.sandbox.isolation import lifecycle, runner
+    from utk_curio.sandbox.isolation import runner
 
     payload = metrics.snapshot()
     payload['isolation'] = _isolation_label()
@@ -302,8 +305,14 @@ def get_artifact():
     A value that holds a raster or a bundle is read in a process of its own
     when this sandbox's isolation is on (``reads/geo_open.py``), and its
     envelope is the one that read writes (:func:`_envelope_read_in_a_child`).
+    A hosted instance whose isolated runner cannot start answers 503
+    ``runner-unavailable`` instead, as does any sandbox whose zygote exited
+    and cannot start again.
     """
     import traceback as _tb
+
+    from utk_curio.sandbox import reads
+
     art_id = request.args.get('fileName')
     if not art_id:
         abort(400, "fileName is required")
@@ -326,9 +335,18 @@ def get_artifact():
             isolation = _read_isolation()
             if isolation is not None:
                 return _envelope_read_in_a_child(art_id, session_id, isolation)
-            # The zygote could not be started after all, so this sandbox
-            # reads in its own process, as it runs nodes there.
+            # A local launch whose zygote could not be started reads in its
+            # own process, as it runs nodes there.
             data, total_rows = _envelope_here(art_id, session_id, max_rows)
+    except reads.ReadRefused as refused:
+        # A hosted instance whose isolated runner cannot start refuses the
+        # read, as does any sandbox whose zygote exited and cannot start
+        # again (_read_isolation), with its status and why.
+        return jsonify({
+            'error': refused.code,
+            'message': str(refused),
+            'fileName': art_id,
+        }), refused.status
     except Exception as e:
         # Surface the underlying exception in the response body so callers
         # see *why* the load failed instead of an empty 500 page.
@@ -469,11 +487,22 @@ def _read_isolation():
     """The ``runner.IsolationConfig`` this sandbox makes its reads of rasters
     with, in processes of their own, when its isolation is on, the zygote
     started again if it has died since (:func:`_restart_the_zygote_if_it_died`);
-    None when it reads in its own process."""
-    isolated = _isolated_runner()
+    None when it reads in its own process.
+
+    A hosted instance whose isolated runner cannot start refuses the read, as
+    ``/exec`` refuses a run, and so does any sandbox whose zygote exited and
+    cannot start again: ``reads.ReadRefused``, 503 ``runner-unavailable``,
+    saying why."""
+    from utk_curio.sandbox import reads
+
+    try:
+        isolated = _isolated_runner()
+    except RunnerUnavailable as refused:
+        raise reads.ReadRefused(503, 'runner-unavailable', str(refused)) from None
     if isolated is None:
         return None
-    _restart_the_zygote_if_it_died()
+    if not _restart_the_zygote_if_it_died():
+        raise reads.ReadRefused(503, 'runner-unavailable', RUNNER_UNAVAILABLE)
     return isolated[1]
 
 
@@ -614,10 +643,13 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
         mimetype=ARROW_IPC_MIME, headers=headers,
     )
 
-# Isolation is resolved once, on the first /exec or read of a raster, and
-# cached. Resolving per request would repeat the capability probe and the
-# warning on every node.
+# Isolation is resolved on the first /exec or read of a raster, and cached
+# once decided. Resolving per request would repeat the capability probe and
+# the warning on every node.
 # None means "not resolved yet"; False means "resolved to the in-process path".
+# A hosted instance whose zygote did not start, or whose platform cannot
+# isolate, keeps None, so its next run or read resolves and tries the start
+# again.
 _isolation_state = None
 _isolation_lock = __import__('threading').Lock()
 
@@ -649,28 +681,56 @@ geo_open.mark_server("sandbox", _reads_go_to_children)
 def _isolated_runner():
     """Return ``(callable, config)`` when isolation is active, else None.
 
-    Falls back to the in-process path, loudly, if the zygote cannot be started.
-    A hosted instance has already refused to boot in that situation
-    (``sandbox/server.py`` calls ``mode.resolve_mode`` at startup), so reaching
-    the fallback here means a local launch, where degrading beats failing.
+    A local launch falls back to the in-process path, loudly, when isolation
+    cannot be had or the zygote cannot be started: degrading beats failing
+    there. A hosted instance whose isolation resolves to fork never runs node
+    code in this process: where a local launch falls back, it raises
+    :class:`RunnerUnavailable`, which ``/exec`` answers as a refused run, and
+    it keeps nothing, so the next run tries the start again.
+    ``sandbox/server.py`` refuses to boot a hosted instance whose platform
+    cannot isolate (``mode.resolve_mode``), but the zygote first starts on the
+    first run, after the boot.
+
+    ``_isolation_lock`` serializes the start, so a burst of runs starts one
+    zygote. A run waits for the lock a second at a time, and when a start
+    fails meanwhile it is refused with it within a second: it neither starts
+    another nor waits through another run's start
+    (``lifecycle.hold_for_a_start``, which a start again after the zygote
+    exited waits with too).
+
+    Isolation that resolves off (``CURIO_ISOLATION=off``, which the launcher
+    also writes when it resolves ``auto``) runs node code in this process,
+    hosted or not, as the sandbox logged when it started and ``/version``
+    reports.
     """
     global _isolation_state
 
     if _isolation_state is not None:
         return _isolation_state or None
 
-    with _isolation_lock:
-        if _isolation_state is not None:
-            return _isolation_state or None
-
+    try:
+        held = lifecycle.hold_for_a_start(_isolation_lock, _failed_starts, lambda: _isolation_state is not None)
+    except lifecycle.FailedWhileWaiting:
+        raise RunnerUnavailable(RUNNER_UNAVAILABLE) from None
+    if not held:
+        return _isolation_state or None
+    try:
         from utk_curio.sandbox.isolation import mode as isolation_mode
 
+        hosted = isolation_mode.mode_from_environment()[1]
         try:
             resolved, reason = isolation_mode.resolve_from_environment()
         except isolation_mode.IsolationUnavailable as exc:
-            # server.py should have caught this at boot; if we somehow get here,
-            # do not silently run unisolated on a hosted instance.
+            # server.py refuses to boot a hosted instance in this state, and
+            # its runs are refused here too; a local launch runs them in
+            # process.
             print(f"[isolation] {exc}", file=sys.__stderr__, flush=True)
+            if hosted:
+                metrics.record_error(
+                    summary="Node isolation is unavailable",
+                    detail=f"{exc}\n\nNode runs are refused; each run asks again.",
+                )
+                raise RunnerUnavailable(ISOLATION_UNAVAILABLE) from None
             _isolation_state = False
             return None
 
@@ -680,7 +740,7 @@ def _isolated_runner():
             _isolation_state = False
             return None
 
-        from utk_curio.sandbox.isolation import lifecycle, runner
+        from utk_curio.sandbox.isolation import runner
 
         # Filesystem permissions are handled at startup, in sandbox/server.py,
         # not here. A misconfiguration has to fail the *boot*: raising from a
@@ -691,9 +751,21 @@ def _isolated_runner():
             lifecycle.ensure_running(
                 config,
                 exec_user=os.environ.get('CURIO_EXEC_USER') or None,
-                require_seccomp=isolation_mode.mode_from_environment()[1],
+                require_seccomp=hosted,
             )
-        except Exception as exc:  # noqa: BLE001 - degrade rather than 500
+        except Exception as exc:  # noqa: BLE001 - refuse or degrade, never a 500
+            if hosted:
+                print(
+                    f"[isolation] could not start the execution zygote, so this run "
+                    f"is refused and the next run tries again: {exc}",
+                    file=sys.__stderr__, flush=True,
+                )
+                metrics.record_error(
+                    summary="Could not start the execution zygote",
+                    detail=f"{exc}\n\nNode runs are refused until it starts; the next run tries again.",
+                )
+                _failed_starts.count += 1
+                raise RunnerUnavailable(RUNNER_UNAVAILABLE) from None
             print(
                 f"[isolation] could not start the execution zygote, falling back "
                 f"to in-process execution: {exc}",
@@ -718,10 +790,51 @@ def _isolated_runner():
         )
         _isolation_state = (runner.execute_isolated, config)
         return _isolation_state
+    finally:
+        _isolation_lock.release()
+
+
+class RunnerUnavailable(RuntimeError):
+    """A hosted instance cannot run node code now: its isolated runner did not
+    start, or its platform cannot isolate, and it runs node code nowhere else.
+    The message is what a refused run's stderr says."""
+
+
+#: What a run a hosted instance refuses says on its stderr when its isolated
+#: runner did not start.
+RUNNER_UNAVAILABLE = (
+    "Node code cannot run now: Curio could not start its isolated runner. "
+    "Try again in a moment, or tell the server's administrator."
+)
+
+#: What it says when its platform cannot isolate node code, which no start
+#: changes.
+ISOLATION_UNAVAILABLE = (
+    "Node code cannot run now: this Curio cannot isolate node code on its platform. "
+    "Tell the server's administrator."
+)
+
+
+# How many starts of the zygote failed on a hosted instance. A run reads it
+# before it waits for _isolation_lock: when it moved meanwhile, a start failed
+# while the run waited, and the run is refused with it.
+_failed_starts = lifecycle.StartFailures()
+
+
+def _refused_run(why):
+    """The reply to a run refused before any of the node's code ran, as
+    ``/exec`` answers every failure: at 200, with *why* on its stderr and no
+    output, marked as refused (``run_place.REFUSED``), so the backend reads
+    it as the sandbox's and not the node's."""
+    return {
+        'stdout': [], 'stderr': why, 'output': {'path': '', 'dataType': 'str'},
+        run_place.REFUSED: 'runner-unavailable',
+    }
 
 
 def _restart_the_zygote_if_it_died():
     """Start the execution zygote again when it has exited since it started.
+    Returns whether it runs: False when it exited and could not start again.
 
     Only the first isolated run starts it, and the runner that run resolved
     is kept, so a zygote that died used to stay dead: every isolated run
@@ -731,22 +844,27 @@ def _restart_the_zygote_if_it_died():
     imports.
 
     A start that fails is logged, never raised, and never sends node code to
-    this process: this run then fails as it would have, and the next one
-    tries again.
+    this process: the run or read that asked is refused, as one is when the
+    isolated runner did not start (``RUNNER_UNAVAILABLE``), and the next one
+    tries again. A run that waited while another's start failed is refused
+    with it, and the monitor records the failure once.
     """
-    from utk_curio.sandbox.isolation import lifecycle
-
     try:
         lifecycle.restart_if_exited()
-    except Exception as exc:  # noqa: BLE001 - this run reports the zygote missing
+    except lifecycle.FailedWhileWaiting:
+        # The run whose start failed logged it and recorded it.
+        return False
+    except Exception as exc:  # noqa: BLE001 - the run is refused, never a 500
         print(
             f"[isolation] could not restart the execution zygote: {exc}",
             file=sys.__stderr__, flush=True,
         )
         metrics.record_error(
             summary="Could not restart the execution zygote",
-            detail=f"{exc}\n\nIsolated node runs fail until it starts.",
+            detail=f"{exc}\n\nNode runs are refused until it starts; the next run tries again.",
         )
+        return False
+    return True
 
 
 @app.route('/artifact-meta', methods=['GET'])
@@ -1244,13 +1362,24 @@ def exec():
     launch_dir = os.environ.get('CURIO_LAUNCH_CWD', os.getcwd())
 
     print(f"[sandbox /exec] received  node={node_type}", file=sys.__stderr__, flush=True)
-    isolated = _isolated_runner()
-    metrics.record_dispatch(isolated is not None)
+    try:
+        isolated = _isolated_runner()
+    except RunnerUnavailable as refused:
+        # Nothing ran, so nothing is counted.
+        print(f"[sandbox /exec] refused  node={node_type}: {refused}", file=sys.__stderr__, flush=True)
+        return jsonify(_refused_run(str(refused)))
+    if isolated is None:
+        metrics.record_dispatch(False)
 
     def run():
         if isolated is not None:
             run_isolated, config = isolated
-            _restart_the_zygote_if_it_died()
+            if not _restart_the_zygote_if_it_died():
+                # Refused as a run whose runner did not start, and not counted.
+                print(f"[sandbox /exec] refused  node={node_type}: the execution zygote did not start again",
+                      file=sys.__stderr__, flush=True)
+                return _refused_run(RUNNER_UNAVAILABLE)
+            metrics.record_dispatch(True)
             # launch_dir is passed to both paths in the same position: it is the
             # child's working directory, so node code addressing a file relatively
             # finds it where the in-process path would.

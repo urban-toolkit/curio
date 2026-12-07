@@ -93,12 +93,11 @@ def install_refusal(user, *, noun: str = "packages") -> str | None:
        nodes import, and the disk it costs has no owner to account it to.
 
     There used to be a third: nobody may on a hosted instance that cannot scope
-    installs. That instance no longer exists. ``--deploy`` now requires isolated
-    node execution and refuses to start without it
-    (``cli/environment.py::_refuse_unisolated_deploy``), so a signed-in user's install
-    always lands in their own overlay. The rule had an escape hatch
-    (``--allow-shared-installs``) which went with it: a configuration nobody can
-    boot needs no flag to permit it.
+    installs. ``--deploy`` now requires isolated node execution and refuses to
+    start without it (``cli/environment.py::_refuse_unisolated_deploy``), so a
+    signed-in user's install lands in their own overlay, unless an operator
+    sets ``CURIO_ISOLATION=off``, when installs share one interpreter. The flag
+    that lifted the rule (``--allow-shared-installs``) went with it.
 
     ``None`` passes, as it does for :func:`can_manage_shared_catalog`: that is
     the launcher installing every manifest's dependencies at boot, which has no

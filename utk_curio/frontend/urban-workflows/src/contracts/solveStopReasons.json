@@ -8,7 +8,7 @@
     "answer": "the builder answered instead of writing code",
     "generation": "the builder could not run",
     "blocker": "something outside its code blocked it",
-    "infrastructure": "the sandbox was unreachable",
+    "infrastructure": "the sandbox could not run code",
     "not-executable": "the sandbox cannot run this kind of node",
     "source": "a source you must confirm",
     "passed": "it passed"
