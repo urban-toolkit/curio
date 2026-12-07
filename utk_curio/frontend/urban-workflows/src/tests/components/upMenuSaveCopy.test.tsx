@@ -3,7 +3,8 @@
  * copy of it to the visitor's projects (`handleSaveCopy`). The copy names the
  * dataflow it copies, so it gets that dataflow's saved outputs. A shared view
  * holds no project id (`loadSharedProject`), so the id is the one in the
- * route.
+ * route. The toast says the copy is saved, and, when the copy's answer says
+ * the files of its outputs could not be copied, says why, as a warning.
  *
  * The bar's children that need providers of their own are stubbed; what is
  * left is UpMenu's own code and its menus.
@@ -16,6 +17,7 @@ jest.mock("vega", () => ({}), { virtual: true });
 jest.mock("vega-lite", () => ({}), { virtual: true });
 
 let mockFlow: any = {};
+const mockShowToast = jest.fn();
 
 jest.mock("../../providers/FlowProvider", () => ({
   useFlowContext: () => mockFlow,
@@ -29,7 +31,7 @@ jest.mock("../../providers/FlowProvider", () => ({
   }),
 }));
 jest.mock("../../providers/ToastProvider", () => ({
-  useToastContext: () => ({ showToast: jest.fn() }),
+  useToastContext: () => ({ showToast: mockShowToast }),
 }));
 jest.mock("../../providers/UserProvider", () => ({
   useUserContext: () => ({ skipProjectPage: false }),
@@ -109,7 +111,7 @@ afterEach(() => {
   errorSpy.mockRestore();
 });
 
-test("saving a shared dataflow names it, by the id in its link, as the dataflow the copy copies", async () => {
+async function saveTheSharedDataflow() {
   render(
     <MemoryRouter initialEntries={[`/dataflow/${SHARED}`]}>
       <Routes>
@@ -122,10 +124,27 @@ test("saving a shared dataflow names it, by the id in its link, as the dataflow 
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Save dataflow" }));
   });
+}
+
+test("saving a shared dataflow names it, by the id in its link, as the dataflow the copy copies", async () => {
+  await saveTheSharedDataflow();
 
   expect(mockFlow.saveAsNewProject).toHaveBeenCalledTimes(1);
   expect(mockFlow.saveAsNewProject).toHaveBeenCalledWith("Chicago trips (copy)", SHARED);
   // A copy, never a save of the dataflow it copies.
   expect(mockFlow.saveDataflow).not.toHaveBeenCalled();
+  expect(screen.getByTestId("where").textContent).toBe("/dataflow/copy-1");
+  expect(mockShowToast).toHaveBeenCalledTimes(1);
+  expect(mockShowToast).toHaveBeenCalledWith("Saved a copy to your workspace", "info");
+});
+
+test("a copy whose outputs' files could not be copied says so in the toast, as a warning", async () => {
+  const notCopied = "The files of Chicago trips could not be copied: No space left on device.";
+  mockFlow.saveAsNewProject = jest.fn().mockResolvedValue({ id: "copy-1", files_not_copied: notCopied });
+
+  await saveTheSharedDataflow();
+
+  expect(mockShowToast).toHaveBeenCalledTimes(1);
+  expect(mockShowToast).toHaveBeenCalledWith(`Saved a copy to your workspace. ${notCopied}`, "warning");
   expect(screen.getByTestId("where").textContent).toBe("/dataflow/copy-1");
 });
