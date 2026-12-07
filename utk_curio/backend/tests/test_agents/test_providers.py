@@ -1596,6 +1596,207 @@ class TestTheRealSDKs:
             assert pieces == ["par", "t"], _ending
             assert finish == {}, _ending
 
+    # -- /monitor's check of one of Curio's own models (model_reply_outcome) --
+
+    @staticmethod
+    def _short_reply(finish_reason: str) -> dict:
+        return {"id": "chatcmpl-1", "object": "chat.completion", "created": 0, "model": "m",
+                "choices": [{"index": 0, "finish_reason": finish_reason,
+                             "message": {"role": "assistant", "content": "OK"}}],
+                "usage": {"prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11}}
+
+    def test_openai_the_monitors_reply_check_asks_once_for_a_short_streamed_reply(self, monkeypatch):
+        """/monitor's check of one of Curio's own models asks it as a turn is
+        asked, streamed, for "Reply with OK." with a cap of 32 output tokens
+        and no tools, on a client that sends nothing again, each read waiting
+        at most the check's limit. Online for a whole reply, and for one the
+        cap cut (``length``)."""
+        import openai
+
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+
+        reasons = iter(["stop", "length"])
+        waits: list = []
+
+        def respond(request):
+            waits.append(request.extensions["timeout"])
+            return self._openai_reply(request, self._short_reply(next(reasons)))
+
+        seen = self._openai(monkeypatch, respond)
+        # The settings the check makes its client with, before _openai puts the mock transport in.
+        made: list = []
+        sdk_client = openai.OpenAI
+
+        def client(**settings):
+            made.append(settings)
+            return sdk_client(**settings)
+
+        monkeypatch.setattr(openai, "OpenAI", client)
+        cfg = _cfg(base_url="http://endpoint.invalid/v1", model="deepseek-chat")
+        outcomes = [providers.model_reply_outcome(cfg, seconds=15) for _ in range(2)]
+        assert outcomes == [service_checks.online()] * 2
+        assert len(seen) == 2
+        assert [(settings["max_retries"], settings["timeout"].read) for settings in made] == [(0, 15), (0, 15)]
+        for sent in seen:
+            assert sent["model"] == "deepseek-chat"
+            assert [(message["role"], message["content"]) for message in sent["messages"]] == [
+                ("user", "Reply with OK.")]
+            assert (sent["max_tokens"], sent["stream"]) == (32, True)
+            assert "tools" not in sent
+        assert [wait["read"] for wait in waits] == [15, 15]
+
+    def test_openai_the_monitors_reply_check_sends_nothing_again(self, monkeypatch):
+        """A 502 and a 429, which a turn sends again, are asked once and read
+        Offline with their status; a stream that ends before the model
+        finished is a query issue; a model with no key is not asked."""
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+
+        httpx = self._http("openai")
+        monkeypatch.setattr(providers, "_RESEND_WAITS_S", (0.0, 0.0))
+        cut = self._sse([
+            'data: {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": '
+            '[{"index": 0, "delta": {"role": "assistant", "content": "O"}, "finish_reason": null}]}\n\n',
+            "data: [DONE]\n\n",
+        ])
+        answers = iter([
+            httpx.Response(502, json={"error": {"message": "Bad gateway"}}),
+            httpx.Response(429, headers={"retry-after": "0"}, json={"error": {"message": "Slow down"}}),
+            httpx.Response(200, headers={"content-type": "text/event-stream"}, content=cut),
+        ])
+        seen = self._openai(monkeypatch, lambda request: next(answers))
+        cfg = _cfg(base_url="http://endpoint.invalid/v1")
+        outcomes = [providers.model_reply_outcome(cfg, seconds=15) for _ in range(3)]
+        assert outcomes == [
+            service_checks.offline(service_checks.HTTP_STATUS, http_status=502),
+            service_checks.offline(service_checks.HTTP_STATUS, http_status=429),
+            service_checks.query_issue(service_checks.UNREADABLE),
+        ]
+        assert len(seen) == 3
+        keyless = providers.model_reply_outcome(_cfg(base_url="http://endpoint.invalid/v1", api_key=""), seconds=15)
+        assert keyless == service_checks.offline(service_checks.NO_ANSWER)
+        assert len(seen) == 3
+
+    def test_openai_an_error_a_gateway_sends_in_its_stream_reads_offline(self, monkeypatch, caplog):
+        """A gateway (LiteLLM) opens a 2xx stream, then sends an error event
+        in it when a model's server is down, and OpenAI's SDK raises it with
+        no status code. The check reads Offline with the HTTP status the
+        error names, as digits or a number, else no answer; the error's text,
+        which names the server behind the gateway, reaches no outcome and no
+        log."""
+        import json as _json
+        import logging
+
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+
+        httpx = self._http("openai")
+        codes = iter(["500", 503, "rate_limit_exceeded", "999", None])
+
+        def respond(request):
+            error = {"message": "litellm.APIConnectionError: Cannot connect to host deepseek.zqx.invalid:443",
+                     "type": None, "param": None, "code": next(codes)}
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=self._sse([
+                f"data: {_json.dumps({'error': error})}\n\n", "data: [DONE]\n\n"]))
+
+        seen = self._openai(monkeypatch, respond)
+        caplog.set_level(logging.INFO)
+        cfg = _cfg(base_url="http://endpoint.invalid/v1", model="deepseek-chat")
+        outcomes = [providers.model_reply_outcome(cfg, seconds=15) for _ in range(5)]
+        assert outcomes == [
+            service_checks.offline(service_checks.HTTP_STATUS, http_status=500),
+            service_checks.offline(service_checks.HTTP_STATUS, http_status=503),
+            service_checks.offline(service_checks.NO_ANSWER),
+            service_checks.offline(service_checks.NO_ANSWER),
+            service_checks.offline(service_checks.NO_ANSWER),
+        ]
+        assert len(seen) == 5
+        assert "zqx" not in repr(outcomes)
+        assert "zqx" not in caplog.text
+
+    def test_anthropic_the_monitors_reply_check_asks_once_within_its_limit(self, monkeypatch):
+        """One request of a client of the check's limit and no retry, for
+        "Reply with OK." with a cap of 32 and no tools: Online for a reply
+        the cap cut, Offline with the status of a server that turned it down,
+        asked once."""
+        import json as _json
+
+        import anthropic
+
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+
+        httpx = self._http("anthropic")
+        answers = iter([
+            httpx.Response(200, json={
+                "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-x",
+                "stop_reason": "max_tokens", "stop_sequence": None,
+                "content": [{"type": "text", "text": "OK"}], "usage": {"input_tokens": 9, "output_tokens": 32}}),
+            httpx.Response(529, json={"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}),
+        ])
+        made: list = []
+        seen: list = []
+
+        def handler(request):
+            seen.append(_json.loads(request.content))
+            return next(answers)
+
+        real = anthropic.Anthropic
+
+        def client(**kwargs):
+            made.append(kwargs)
+            return real(**kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+        monkeypatch.setattr(anthropic, "Anthropic", client)
+        cfg = _cfg(api_type="anthropic", model="claude-x")
+        outcomes = [providers.model_reply_outcome(cfg, seconds=15) for _ in range(2)]
+        assert outcomes == [service_checks.online(), service_checks.offline(service_checks.HTTP_STATUS, http_status=529)]
+        assert len(seen) == 2
+        assert [(kwargs["max_retries"], kwargs["timeout"]) for kwargs in made] == [(0, 15), (0, 15)]
+        for sent in seen:
+            assert (sent["model"], sent["max_tokens"]) == ("claude-x", 32)
+            assert not sent.get("stream")
+            assert "Reply with OK." in _json.dumps(sent["messages"])
+            assert "tools" not in sent and "thinking" not in sent
+
+    def test_gemini_the_monitors_reply_check_asks_once_within_its_limit(self, monkeypatch):
+        """One request on the model's key, each wait within the check's
+        limit, for "Reply with OK." with a cap of 32: Online for a reply the
+        cap cut, Offline with the status of a busy server, which a turn asks
+        again and the check does not, and a query issue for a reply Gemini
+        withheld."""
+        import json as _json
+
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        monkeypatch.setattr(providers, "_RESEND_WAITS_S", (0.0, 0.0))
+        answers = iter([
+            gemini.answered(gemini.reply(finish="MAX_TOKENS")),
+            gemini.refused(503, "UNAVAILABLE", "The model is overloaded."),
+            gemini.answered(gemini.reply(finish="SAFETY")),
+        ])
+        requests = gemini.send_to(monkeypatch, lambda request: next(answers))
+        cfg = _cfg(api_type="gemini", api_key="check-key", model="gemini-x")
+        outcomes = [providers.model_reply_outcome(cfg, seconds=15) for _ in range(3)]
+        assert outcomes == [
+            service_checks.online(),
+            service_checks.offline(service_checks.HTTP_STATUS, http_status=503),
+            service_checks.query_issue(service_checks.UNREADABLE),
+        ]
+        assert len(requests) == 3
+        for request in requests:
+            assert request.url.path == "/v1beta/models/gemini-x:generateContent"
+            assert gemini.key(request) == "check-key"
+            assert request.extensions["timeout"] == dict.fromkeys(("connect", "read", "write", "pool"), 15.0)
+            assert request.headers["x-server-timeout"] == "15"
+            sent = gemini.body(request)
+            assert sent["generationConfig"]["maxOutputTokens"] == 32
+            assert "Reply with OK." in _json.dumps(sent["contents"])
+            assert "tools" not in sent
+
 
 # --- Reply schemas -----------------------------------------------------------
 

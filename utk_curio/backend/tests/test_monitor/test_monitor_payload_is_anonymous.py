@@ -22,6 +22,7 @@ import re
 
 import pytest
 
+from utk_curio.backend import config
 from utk_curio.backend.app.common import service_checks
 from utk_curio.backend.app.discovery.application import source_checks
 from utk_curio.backend.app.discovery.application.catalog import DiscoveryCatalog
@@ -67,7 +68,10 @@ def _pop_status_row(body):
     """The status row's free text, popped by name: each item's name and the
     sources it stands for, and a Discovery item's id, its host. Each is held
     to the shipped sources' names and hosts, so no operator's, account's or
-    person's text can be one."""
+    person's text can be one. Then the AI row's: each model's name and id,
+    held to the endpoint file's models as LLM performance names them
+    (``public_model_name``), never its endpoint's name, address or key, and
+    its default mark, a bool. The names a model may show."""
     names, hosts = _shipped_sources()
     for item in body["status"]["items"]:
         assert "://" not in json.dumps(item), item
@@ -80,6 +84,17 @@ def _pop_status_row(body):
             assert shown in names | {host}, shown
         else:
             assert shown is None, shown
+    models = {llm_performance.public_model_name(model)
+              for endpoint in config.DEFAULT_LLM_ENDPOINTS for model in endpoint.models}
+    for model in body["status"]["models"]:
+        assert "://" not in json.dumps(model), model
+        name = model.pop("name")
+        assert name in models, name
+        model_id = model.pop("id")
+        assert re.fullmatch(rf"{re.escape(checks.MODEL_ID_PREFIX + name)}(?:#\d+)?", model_id), model_id
+        default = model.pop("default")
+        assert type(default) is bool, model
+    return models
 
 
 @pytest.fixture()
@@ -198,26 +213,36 @@ def test_every_string_leaf_is_a_timestamp_or_a_known_token(client, seeded):
 def test_the_status_row_shows_codes_and_times_whatever_its_file_holds(client, monkeypatch):
     """The row's outcomes, kept by its checks, and a file someone edited by
     hand with an address, a key and a sentence in it: the row shows codes,
-    numbers and times alone, and nothing of the file's text."""
+    numbers and times alone, and nothing of the file's text. The AI row too:
+    its models show their names, never their endpoint's name, address or
+    key, which hold "zqx" here, and a model named as an address shows as
+    ``other``."""
     from datetime import datetime, timezone
 
     from utk_curio.backend.app.monitor import history
     from utk_curio.backend.tests._support import llm_deployment
 
     llm_deployment.offer(monkeypatch, llm_deployment.endpoint(
-        "Zqx gateway", base_url="https://llm.zqx.example/v1", api_key="zqx-key", models=("zqx-model",)))
+        "Zqx gateway", base_url="https://llm.zqx.example/v1", api_key="zqx-key",
+        models=("deepseek-chat", "https://models.zqx.example/v1/m")))
     at = datetime(2026, 12, 4, 17, 5, tzinfo=timezone.utc)
     discovery = next(item.id for item in checks.roster() if item.group == checks.DISCOVERY)
     status.put_outcome(checks.LANGUAGE_MODELS, service_checks.offline(
         service_checks.ENDPOINTS, failed=1, of=2), at=at)
     status.put_outcome(checks.OVERPASS, service_checks.offline(service_checks.HTTP_STATUS, http_status=503), at=at)
     status.put_outcome(discovery, service_checks.query_issue(service_checks.NO_RESULTS), at=at)
+    status.put_outcome("llm:deepseek-chat", service_checks.offline(service_checks.HTTP_STATUS, http_status=502),
+                       at=at)
     status.finish_round(at=at)
     path = history._folder() / f"{status.NAME}.json"
     document = json.loads(path.read_text(encoding="utf-8"))
     document["items"][checks.NOMINATIM] = {
         "state": "down at https://zqx.example", "reason": "token zqx-secret", "httpStatus": "zqx",
         "lastOnline": "203.0.113.77", "lastChecked": "zqxprobe@probe.invalid", "since": "/Users/zqx",
+    }
+    document["items"]["llm:other"] = {
+        "state": "Cannot connect to host zqx-node-7", "reason": "zqx", "httpStatus": 9999,
+        "lastOnline": "zqxprobe@probe.invalid", "lastChecked": "203.0.113.77", "since": "/Users/zqx",
     }
     document["items"]["zqx.example"] = {"state": "online"}
     path.write_text(json.dumps(document), encoding="utf-8")
@@ -235,7 +260,14 @@ def test_the_status_row_shows_codes_and_times_whatever_its_file_holds(client, mo
     assert states[checks.OVERPASS] == ("offline", "http_status")
     assert states[discovery] == ("query_issue", "no_results")
     assert states[checks.NOMINATIM] == ("waiting", None)
-    _pop_status_row(body)
+    # The models by their names, the one named as an address as "other".
+    assert [(model["id"], model["name"], model["state"], model["httpStatus"])
+            for model in body["status"]["models"]] == [
+        ("llm:deepseek-chat", "deepseek-chat", "offline", 502),
+        ("llm:other", "other", "waiting", None),
+    ]
+    shown_models = _pop_status_row(body)
+    assert shown_models == {"deepseek-chat", "other"}
     offenders = []
 
     def walk(node, path_of):
