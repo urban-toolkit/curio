@@ -1328,7 +1328,8 @@ def read_for_the_backend():
     answered with a refusal is answered with its status and ``{error,
     message, meta}``; one that ended without a result, 500. A file outside
     the folders a read is made from, or named by a link, is refused, 403,
-    and nothing is read (``reads.file_the_backend_names``).
+    and nothing is read; a file that passes is read at the path its check
+    found, its folder's links followed (``reads.file_the_backend_names``).
     """
     from utk_curio.sandbox import reads
 

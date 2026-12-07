@@ -77,18 +77,22 @@ def file(path) -> dict:
 
 def file_the_backend_names(path) -> dict:
     """The input :func:`file` of *path*, a file the backend names for a read
-    (``/read``), read from the launch folder when relative, once it passes
-    two checks: its folder, its links followed, lies in one of
-    :func:`read_folders`, and its own name is no link. Raises
-    :class:`ReadRefused`, 403, for one that does not."""
+    (``/read``), read from the launch folder when relative: the file of that
+    name in its folder, its links followed, which is the path the read
+    stages. Its folder must lie in one of :func:`read_folders`, and the file
+    there must be no link. Raises :class:`ReadRefused`, 403, for one that
+    does not."""
     absolute = os.path.join(_launch_folder(), str(path))
     name = os.path.basename(absolute)
-    if os.path.islink(absolute):
-        raise ReadRefused(403, "a-link", f"{name} is a link, which a read does not follow.")
     folder = os.path.realpath(os.path.dirname(absolute))
-    if not any(_within(folder, accepted) for accepted in read_folders()):
-        raise ReadRefused(403, "outside-the-read-folders", f"{name} is not in a folder this sandbox reads from.")
-    return file(absolute)
+    if name in ("", os.curdir, os.pardir) or not any(_within(folder, accepted) for accepted in read_folders()):
+        raise ReadRefused(
+            403, "outside-the-read-folders", f"{name or path} is not in a folder this sandbox reads from.",
+        )
+    resolved = os.path.join(folder, name)
+    if os.path.islink(resolved):
+        raise ReadRefused(403, "a-link", f"{name} is a link, which a read does not follow.")
+    return file(resolved)
 
 
 def read_folders() -> list:
