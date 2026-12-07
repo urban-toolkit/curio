@@ -1676,12 +1676,20 @@ class CatalogMutations:
                 403,
             )
 
-    def unpublish_dataset(self, dataset_id: str, *, dataflow_id: str | None = None) -> dict[str, Any]:
+    def unpublish_dataset(
+        self, dataset_id: str, *, dataflow_id: str | None = None, keep_own_copy: bool = True,
+    ) -> dict[str, Any]:
         """Remove a dataset from the local Data Catalog directory.
 
         The dataset must exist in the committed catalog tree. Project refs keep
         ``imported`` / ``computed`` provenance; only ``publishedToHub`` is cleared.
-        The user's store copy (if any) is left intact.
+        The user's store copy is left as it is when its own manifest and data
+        file are there; else it is installed from the catalog first, and an
+        install that fails refuses the unpublish, in words that say why, which
+        then leaves the catalog's entry and what was kept for it as they were
+        (:meth:`_keep_the_publishers_copy`). A delete whose copy could not be
+        restored, which removes that copy next anyway, unpublishes with none
+        (*keep_own_copy* false).
         """
         from utk_curio.backend.app.datasets.infrastructure.storage import catalog_root
 
@@ -1730,14 +1738,8 @@ class CatalogMutations:
         # Before removing the catalog folder, ensure the user's own dataset store has
         # a copy so that the spec ref's dirName continues to resolve after unpublish.
         # This also preserves the manifest.json (and therefore the dataset title).
-        if self.user is not None:
-            try:
-                from utk_curio.backend.app.datasets.install.installer import (
-                    install_dataset_from_catalog,
-                )
-                install_dataset_from_catalog(self._paths._user_key(), dir_name, replace=False)
-            except Exception:  # noqa: BLE001
-                pass
+        if self.user is not None and keep_own_copy:
+            self._keep_the_publishers_copy(dataset_id, dir_name)
 
         # Remove the catalog directory tree, and what publishing kept for it
         # beside the accounts' folders; copies already added keep their own.
@@ -1762,6 +1764,33 @@ class CatalogMutations:
                 pass
 
         return {"id": dataset_id, "unpublished": True}
+
+    def _keep_the_publishers_copy(self, dataset_id: str, dir_name: str) -> None:
+        """The publisher's own copy of the published dataset *dir_name*, in
+        her store, kept for the unpublish: as it is when its own manifest and
+        data file are there, a later run's output among them; else installed
+        from the catalog's entry. An install that fails refuses the unpublish
+        with its words and status, before anything is removed."""
+        from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
+        from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+        from utk_curio.backend.app.datasets.install import carry
+        from utk_curio.backend.app.datasets.install.installer import InstallerError, install_dataset_from_catalog
+
+        user_key = self._paths._user_key()
+        own = dataset_dir(user_key, dir_name)
+        try:
+            whole = (own / load_dataset_manifest(own).data_file).is_file()
+        except (ManifestError, OSError, ValueError):
+            whole = False  # no copy of her own that reads: installed below
+        if whole:
+            return
+        try:
+            install_dataset_from_catalog(user_key, dir_name, replace=False)
+        except InstallerError as exc:
+            raise DatasetCatalogError(str(exc), exc.status) from exc
+        except Exception as exc:
+            logger.warning("The publisher's copy of %s could not be installed", dir_name, exc_info=True)
+            raise DatasetCatalogError(carry.files_not_copied(dataset_id), 500) from exc
 
     def delete_dataset(self, dataset_id: str) -> dict[str, Any]:
         """Permanently remove an account-level dataset from the user's catalog.
@@ -1794,6 +1823,11 @@ class CatalogMutations:
             # is nothing to unpublish, so continue to the account-store delete.
             if getattr(exc, "status", 400) == 403:
                 raise
+            if getattr(exc, "status", 400) != 404:
+                # The store's copy could not be restored, and step 3 removes it
+                # anyway: the catalog's entry goes without it.
+                with contextlib.suppress(DatasetCatalogError):
+                    self.unpublish_dataset(dataset_id, keep_own_copy=False)
 
         # 2. Remove the dataset's references from every dataflow that holds any
         #    (#176) — both the ``dataflow.datasets`` ref and node-level
