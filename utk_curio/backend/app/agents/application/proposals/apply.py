@@ -552,6 +552,10 @@ def _apply_package_draft(
             project_id=project_id,
         )
     except build_promotion.PromotionError as exc:
+        if exc.status == 403:
+            # Refused here, which a rebuild does not change: the refusal's
+            # words alone, and the card stays as it was.
+            raise AgentServiceError(str(exc), 403) from exc
         raise agents_store._mark_stale(
             user_key, project_id, proposal_id, spec, proposal, session_id,
             f"the reviewed build can no longer be applied ({exc}): ask the "
@@ -619,20 +623,7 @@ def _apply_package_draft(
             + ", ".join(str(lib) for lib in restart["libs"])
             + ": running nodes keep the previously loaded versions until then."
         )
-    # A declared library that installed but cannot be imported. Said here
-    # because this turn is what claims the package was installed: pip counts
-    # metadata as satisfaction, so without this the user reads "built and
-    # installed" and meets the failure later as a node's ImportError.
-    broken_imports = journal.get("importErrors")
-    if isinstance(broken_imports, dict) and broken_imports:
-        restart_line += (
-            " Warning: "
-            + "; ".join(
-                f"{lib} installed but cannot be imported ({reason})"
-                for lib, reason in sorted(broken_imports.items())
-            )
-            + ". Nodes needing it will fail until it is repaired."
-        )
+    restart_line += _broken_imports_line(journal)
     agents_store._log_applied_turn(
         user_key, project_id, session_id, attachment_id, proposal_id,
         f"Applied: package {name} built and installed"
@@ -656,6 +647,25 @@ def _apply_package_draft(
         **({"restartRecommended": restart} if isinstance(restart, dict)
            and restart.get("libs") else {}),
     }
+
+
+def _broken_imports_line(journal: dict) -> str:
+    """A declared library that installed but cannot be imported, for the
+    Apply's turn. Said there because that turn is what claims the package was
+    installed: pip counts metadata as satisfaction, so without this the user
+    reads "built and installed" and meets the failure later as a node's
+    ImportError."""
+    broken_imports = journal.get("importErrors")
+    if not isinstance(broken_imports, dict) or not broken_imports:
+        return ""
+    return (
+        " Warning: "
+        + "; ".join(
+            f"{lib} installed but cannot be imported ({reason})"
+            for lib, reason in sorted(broken_imports.items())
+        )
+        + ". Nodes needing it will fail until it is repaired."
+    )
 
 
 def _apply_project_install(

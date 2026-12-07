@@ -216,6 +216,31 @@ class TestCompile:
             destroy_workspace(ws)
 
 
+class TestWhereNodeCodeRunsConfined:
+    def test_no_compiler_starts(self, toolchain, node_code_runs_as, processes_started):
+        """Where node code runs confined as an execution account, a draft's
+        compile starts no process and says why."""
+        request = _request({"sources/a.tsx": "//A\n"}, ["sources/a.tsx"])
+        started = processes_started()
+        node_code_runs_as(4242)
+
+        result = _compile(request, toolchain=toolchain)
+
+        assert started == []
+        assert result.status == "failed" and result.bundle is None
+        assert "does not run a package's server code" in result.log_tail
+
+    def test_a_refused_compile_says_why_in_the_refusals_words_alone(self, toolchain, node_code_runs_as):
+        from utk_curio.backend.app.packages.infrastructure import server_code
+
+        request = _request({"sources/a.tsx": "//A\n"}, ["sources/a.tsx"])
+        node_code_runs_as(4242)
+
+        result = _compile(request, toolchain=toolchain)
+
+        assert result.log_tail == server_code.NOT_HERE
+
+
 class TestMaterializationSafety:
     def _workspace_with_cache(self, name: str, tgz: bytes, cached: str):
         ws = create_workspace("t")

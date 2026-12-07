@@ -394,6 +394,12 @@ def _new_template_checks(
     return None, reason, (source_grounding.source_payload(refs) if refs else None)
 
 
+def _build_details(details) -> str:
+    """*details* of a build that did not complete, on one line for a message
+    that ends them with its own period: each without a period of its own."""
+    return "; ".join(detail.removesuffix(".") for detail in details)
+
+
 def _mint_package_draft_apply(
     user_key: str, project_id: str, loop_ctx: dict, req: dict
 ) -> tuple[str, str, dict | None]:
@@ -441,9 +447,9 @@ def _mint_package_draft_apply(
         result = job.result
         details = ""
         if result is not None:
-            details = "; ".join(list(result.warnings)[:2] + list(result.policy_findings)[:3])
+            details = _build_details(list(result.warnings)[:2] + list(result.policy_findings)[:3])
         if not details:
-            details = "; ".join(e["message"] for e in job.events[-2:])
+            details = _build_details(e["message"] for e in job.events[-2:])
         return "refused", agent_text.message("mint.draft-build-incomplete", phase=job.phase, details=details), None
 
     result = job.result

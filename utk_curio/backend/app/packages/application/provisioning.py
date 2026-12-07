@@ -21,6 +21,7 @@ from utk_curio.backend.app.users.capabilities import package_install_refusal
 from utk_curio.backend.app.packages.infrastructure import (
     backend_runtime as packages_backend_runtime,
     pip_runner as packages_pip_runner,
+    server_code as packages_server_code,
 )
 from utk_curio.backend.app.packages.infrastructure.pip_runner import (
     PipInstallError,
@@ -119,7 +120,9 @@ def _declared_import_failures(
 
     destination, _reason = packages_backend_runtime.dep_destinations(manifest)
     failures: dict[str, str] = {}
-    if destination in ("overlay", "both"):
+    # No handler imports the overlay where this Curio runs no package's
+    # server code, so it is not asked about there.
+    if destination in ("overlay", "both") and packages_server_code.runs_here():
         overlay = packages_backend_runtime.overlay_dir_for(user_key, dir_name)
         if overlay.is_dir():
             failures.update(_import_failures_or_silence(deps, overlay_dir=overlay))
@@ -304,7 +307,9 @@ def provision_python_deps(user_key: str, dir_name: str, manifest) -> InstallOutc
     destination, _reason = packages_backend_runtime.dep_destinations(manifest)
     host_installed: list[str] = []
     failures: dict[str, str] = {}
-    if destination in ("overlay", "both"):
+    # The handlers' own libraries, which only they import: neither installed
+    # nor checked where this Curio runs no package's server code.
+    if destination in ("overlay", "both") and packages_server_code.runs_here():
         # Build only when there is something to build. ``build_overlay`` is
         # wipe-and-rebuild by design — right for a first build or a repair, and
         # wrong as the answer to "someone asked again". It is asked again a

@@ -37,9 +37,10 @@ def invoke_package_backend(dir_name: str, handler: str):
     ``dataflowId`` of the canvas that calls it: an editor the dataflow's owner
     invited then calls the owner's copy of a package the dataflow uses.
 
-    The memo's §6 status matrix: 404 unknown package/backend/handler, 403 is
-    impossible here by construction (an undeclared-permission backend cannot
-    install — the manifest loader refuses it), 409 digest drift, 413/422
+    The memo's §6 status matrix: 404 unknown package/backend/handler, 403
+    where this Curio runs no package's server code (``server_code``; an
+    undeclared-permission backend cannot install anywhere, as the manifest
+    loader refuses it), 409 digest drift, 413/422
     payload bounds, 503 no worker slot, 507 data dir over cap, 502 honest
     sanitized worker/contract failure. A well-formed ``ok: false`` reply
     (handler-error) returns 200 — the envelope IS the diagnosis."""

@@ -21,11 +21,13 @@ boundary, not a syscall one, and it is worth being precise about that.
 """
 from __future__ import annotations
 
+import os
 import sys
 
 import pytest
 
 from utk_curio.backend.app.packages.infrastructure import bounded_exec, pip_runner
+from utk_curio.common import llm_endpoint, node_code_environment
 
 
 class _Result:
@@ -117,3 +119,144 @@ class TestTheBuildDropsPrivileges:
         bounds = bounded_exec.bounds_of(cmd)
         assert bounds is not None and "drop" not in bounds
         assert bounds["rlimits"], "the limits still apply to a local run"
+
+
+def _confined_holding_the_backends_own(monkeypatch, node_code_runs_as) -> tuple[str, ...]:
+    """From then on, node code runs confined as the execution account 4242,
+    and this process holds every variable node code's environment leaves
+    out, whose names it returns."""
+    monkeypatch.setenv("CURIO_EXEC_USER", "curio-exec")
+    monkeypatch.setattr(pip_runner, "_resolve_exec_uid", lambda user: 4242)
+    monkeypatch.setattr(pip_runner, "_resolve_exec_gid", lambda user: 4242)
+    withheld = (*llm_endpoint.BACKEND_ONLY_VARIABLES, *node_code_environment.NOT_FOR_NODE_CODE)
+    for name in withheld:
+        monkeypatch.setenv(name, "the-backends-own")
+    node_code_runs_as(4242)
+    return withheld
+
+
+class TestTheImportCheckRunsAsNodeCode:
+    """The check, after pip installs into a tree, that the tree's libraries
+    import."""
+
+    INTERPRETER = "/opt/node-code/bin/python"
+
+    def test_where_node_code_runs_confined_it_runs_as_node_code_does(
+        self, runs, tmp_path, monkeypatch, node_code_runs_as,
+    ):
+        """Started as pip is, as the execution account, with node code's
+        environment, as node code starts."""
+        withheld = _confined_holding_the_backends_own(monkeypatch, node_code_runs_as)
+
+        pip_runner.import_failures_in(["humanize"], str(tmp_path), self.INTERPRETER)
+
+        assert runs, "the check never ran"
+        for cmd, kwargs in runs:
+            bounds = bounded_exec.bounds_of(cmd)
+            assert bounds is not None and bounds.get("drop") == [4242, 4242], cmd[:2]
+            assert bounded_exec.command_of(cmd)[:2] == [self.INTERPRETER, "-c"]
+            env = kwargs["env"]
+            assert [name for name in withheld if name in env] == []
+            assert {name: env.get(name) for name in node_code_environment.NODE_CODE_ENVIRONMENT} \
+                == node_code_environment.NODE_CODE_ENVIRONMENT
+            assert env["PYTHONPATH"].split(os.pathsep)[0] == str(tmp_path)
+
+    def test_with_no_execution_account_it_runs_as_before(self, runs, tmp_path, node_code_runs_as):
+        node_code_runs_as(None)
+
+        pip_runner.import_failures_in(["humanize"], str(tmp_path), self.INTERPRETER)
+
+        cmd, kwargs = runs[0]
+        assert bounded_exec.bounds_of(cmd) is None
+        assert cmd[:2] == [self.INTERPRETER, "-c"]
+        assert kwargs["env"]["PYTHONPATH"].split(os.pathsep)[0] == str(tmp_path)
+
+
+#: What pip says of a library with no wheel for this platform.
+_NO_WHEEL = ("ERROR: Could not find a version that satisfies the requirement "
+             "obscure-lib (from versions: none)")
+
+
+def _runs_of_pip(monkeypatch) -> list[dict]:
+    """From then on, the keywords of each run of pip, in the list it
+    returns: a dry run finds nothing to install, and an install with wheels
+    only finds no wheel, so its build follows."""
+    calls: list[dict] = []
+
+    def _run(cmd, **kwargs):
+        calls.append(kwargs)
+        if "--dry-run" in cmd:
+            return _Result(stdout='{"install": []}')
+        if "--only-binary=:all:" in cmd:
+            return _Result(returncode=1, stdout=_NO_WHEEL)
+        return _Result()
+
+    monkeypatch.setattr(pip_runner.subprocess, "run", _run)
+    return calls
+
+
+class TestPipRunsAsNodeCode:
+    """pip's runs into a tree: its dry run, its install and the build the
+    install falls back to."""
+
+    def test_where_node_code_runs_confined_each_starts_with_node_codes_environment(
+        self, tmp_path, monkeypatch, node_code_runs_as,
+    ):
+        """With node code's environment, as node code starts; the dry run
+        with the tree in front."""
+        withheld = _confined_holding_the_backends_own(monkeypatch, node_code_runs_as)
+        calls = _runs_of_pip(monkeypatch)
+
+        pip_runner._resolved_in_front({"obscure-lib": ""}, str(tmp_path))
+        pip_runner._install_to_target({"obscure-lib": ""}, str(tmp_path), None)
+
+        assert len(calls) == 3, "a dry run, an install and its build"
+        for kwargs in calls:
+            env = kwargs.get("env")
+            assert env is not None, "it started with this process's own environment"
+            assert [name for name in withheld if name in env] == []
+            assert {name: env.get(name) for name in node_code_environment.NODE_CODE_ENVIRONMENT} \
+                == node_code_environment.NODE_CODE_ENVIRONMENT
+        assert calls[0]["env"]["PYTHONPATH"].split(os.pathsep)[0] == str(tmp_path)
+
+    def test_where_node_code_runs_confined_a_streamed_install_starts_with_node_codes_environment(
+        self, tmp_path, monkeypatch, node_code_runs_as,
+    ):
+        """The install that streams its lines, and its build, likewise."""
+        withheld = _confined_holding_the_backends_own(monkeypatch, node_code_runs_as)
+        started: list[dict] = []
+
+        class _Streamed:
+            def __init__(self, cmd, **kwargs):
+                started.append(kwargs)
+                self.returncode = 1 if "--only-binary=:all:" in cmd else 0
+                self.stdout = iter([_NO_WHEEL + "\n"] if self.returncode else ["done\n"])
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+        monkeypatch.setattr(pip_runner.subprocess, "Popen", _Streamed)
+
+        pip_runner._install_to_target({"obscure-lib": ""}, str(tmp_path), lambda line: None)
+
+        assert len(started) == 2, "an install and its build"
+        for kwargs in started:
+            env = kwargs.get("env")
+            assert env is not None, "it started with this process's own environment"
+            assert [name for name in withheld if name in env] == []
+            assert {name: env.get(name) for name in node_code_environment.NODE_CODE_ENVIRONMENT} \
+                == node_code_environment.NODE_CODE_ENVIRONMENT
+
+    def test_with_no_execution_account_each_starts_as_before(self, tmp_path, monkeypatch, node_code_runs_as):
+        node_code_runs_as(None)
+        calls = _runs_of_pip(monkeypatch)
+
+        pip_runner._resolved_in_front({"obscure-lib": ""}, str(tmp_path))
+        pip_runner._install_to_target({"obscure-lib": ""}, str(tmp_path), None)
+
+        assert len(calls) == 3, "a dry run, an install and its build"
+        dry_run, install, build = calls
+        assert dry_run["env"]["PYTHONPATH"].split(os.pathsep)[0] == str(tmp_path)
+        assert {k: v for k, v in dry_run["env"].items() if k != "PYTHONPATH"} \
+            == {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        assert install.get("env") is None and build.get("env") is None

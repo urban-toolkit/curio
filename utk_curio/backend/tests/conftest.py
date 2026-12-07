@@ -206,6 +206,21 @@ def _no_open_dataflow_docs(monkeypatch):
     dataflow_docs.reset_for_tests()
 
 
+@pytest.fixture()
+def node_code_runs_as(monkeypatch):
+    """``node_code_runs_as(uid)``: from then on, node code runs with fork
+    isolation as the execution account *uid*, as on a hosted Curio; with
+    ``None``, with fork isolation and no execution account, as a launch on a
+    person's own computer may run it. Called in a test's body, after the
+    fixtures that install what the test needs. The account need not exist."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    def _as(uid):
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        monkeypatch.setattr(exec_folders, "confined_uid", lambda: uid)
+    return _as
+
+
 def _find_system_chrome() -> str | None:
     """Locate the system-installed Google Chrome executable.
 
