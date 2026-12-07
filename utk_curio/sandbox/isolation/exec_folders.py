@@ -755,13 +755,14 @@ def _link_entries(source: Folder, target: Folder) -> None:
 def _link_fixed_copy(source: Folder, target: Folder, name) -> None:
     """The file *name* of *source* put into *target* under the same name: a
     second name of it (:meth:`Folder.link_in`) when the file
-    :meth:`Folder.open_fd` opened is a fixed copy (:func:`fixed_copy`) and
-    the name made is of that file, else a copy of its own of what that
-    descriptor reads (:meth:`Folder.copy_in`). A file :meth:`Folder.open_fd`
-    refuses raises :class:`NotARegularFile`."""
+    :meth:`Folder.open_fd` opened is a fixed copy (:func:`fixed_copy`) on
+    *target*'s filesystem and the name made is of that file, else a copy of
+    its own of what that descriptor reads (:meth:`Folder.copy_in`), made
+    once. A file :meth:`Folder.open_fd` refuses raises
+    :class:`NotARegularFile`."""
     with source.open_file(name) as handle:
         checked = os.fstat(handle.fileno())
-        if fixed_copy(checked):
+        if fixed_copy(checked) and (target.dev is None or target.dev == checked.st_dev):
             target.link_in(source, name, name)
             linked = target.stat_entry(name)
             if linked is not None and (linked.st_dev, linked.st_ino) == (checked.st_dev, checked.st_ino):
@@ -836,13 +837,10 @@ def _make_base(path, *, account) -> None:
             missing.append(os.path.basename(above))
             above = top
     folder.account = account
-    try:
+    with contextlib.ExitStack() as made:
+        made.enter_context(folder)
         for name in reversed(missing):
-            made = folder.child(name, create=True, owner=None, group=None)
-            folder.close()
-            folder = made
-    finally:
-        folder.close()
+            folder = made.enter_context(folder.child(name, create=True, owner=None, group=None))
 
 
 def _opened_base(path, *, account, owner, group) -> Folder:
@@ -1176,10 +1174,12 @@ def statuses(folder: Folder, *, budget=None):
             yield entry.name, status
 
 
-def _listed(folder: Folder, budget):
+def _listed(folder: Folder, budget, unread=None):
     """The entries of *folder*, one at a time while it is open
     (:meth:`Folder.scan`), each counted against *budget* before it is read,
-    as :func:`statuses` counts them."""
+    as :func:`statuses` counts them. A folder that cannot be listed gives
+    what it gave until then, and counts one in *unread*, a list of one
+    number, when one is given."""
     listing = folder.scan()
     try:
         while budget is None or budget[0] >= 0:
@@ -1188,6 +1188,8 @@ def _listed(folder: Folder, budget):
             except StopIteration:
                 return
             except OSError:
+                if unread is not None:
+                    unread[0] += 1
                 return  # a folder that cannot be listed is left out
             if budget is not None:
                 budget[0] -= 1
@@ -1198,7 +1200,7 @@ def _listed(folder: Folder, budget):
         listing.close()
 
 
-def walk(folder: Folder, *, budget=None, too_deep_spends=False):
+def walk(folder: Folder, *, budget=None, too_deep_spends=False, unread=None):
     """*folder* and each folder and regular file below it, every level down,
     as ``(names, status)``: its names below *folder*, ``()`` for *folder*
     itself, which comes first, and its status, read without following a
@@ -1217,21 +1219,25 @@ def walk(folder: Folder, *, budget=None, too_deep_spends=False):
     *too_deep_spends*, for a budget of one walk's own, the first folder more
     than :data:`DEPTH` folders deep spends the budget instead, so the walk
     ends as one that read more than its budget; never for a budget walks
-    share, which one deep tree would spend for every walk after it.
+    share, which one deep tree would spend for every walk after it. With
+    *unread*, a list of one number, each folder it cannot open or list for
+    another reason than that it is gone or is not one a walk takes (a link,
+    another filesystem) counts one there, so a caller knows the walk did
+    not read all.
     """
     if folder.fd is None:
         own = os.stat(folder.path)
     else:
         own = os.fstat(folder.fd)
     yield (), own
-    yield from _walk_below(folder, (), budget, too_deep_spends)
+    yield from _walk_below(folder, (), budget, too_deep_spends, unread)
 
 
-def _walk_below(folder: Folder, names, budget, too_deep_spends):
+def _walk_below(folder: Folder, names, budget, too_deep_spends, unread=None):
     """:func:`walk` below *folder*, whose names are *names*: anything that is
     neither a folder nor a regular file is left out by its entry's type
     alone, unread."""
-    with contextlib.closing(_listed(folder, budget)) as listing:
+    with contextlib.closing(_listed(folder, budget, unread)) as listing:
         for entry in listing:
             found = (*names, entry.name)
             try:
@@ -1254,8 +1260,12 @@ def _walk_below(folder: Folder, names, budget, too_deep_spends):
                 continue  # more than DEPTH folders deep: left out, with what is in it
             try:
                 inner = folder.child(entry.name)
-            except OSError:
+            except (FileNotFoundError, LinkRefused):
                 continue  # no longer a folder there, or not one a walk takes
+            except OSError:
+                if unread is not None:
+                    unread[0] += 1
+                continue  # a folder that cannot be opened is left out
             with inner:
                 status = inner.opened
                 if status is None:
@@ -1264,7 +1274,7 @@ def _walk_below(folder: Folder, names, budget, too_deep_spends):
                     except OSError:
                         continue  # gone since it was listed
                 yield found, status
-                yield from _walk_below(inner, found, budget, too_deep_spends)
+                yield from _walk_below(inner, found, budget, too_deep_spends, unread)
 
 
 def make_link(folder: Folder, name, target) -> None:
