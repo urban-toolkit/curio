@@ -271,9 +271,9 @@ export function sizedOffCanvas(map: any): boolean {
  * (`ResizeEvents.resize`): its camera and its renderer to the canvas's size,
  * the renderer at the window's device pixel ratio, then its controls.
  * autk-map's types keep the map's `_resizeEvents` protected, as they keep its
- * `_isDestroyed` and `_terrainRenderPath`, which Curio reads too. The renderer
- * builds its GPU targets again, so a map that draws at its canvas's size is
- * left as it is. True when it sized the map.
+ * `_isDestroyed`, and its `_terrainRenderPath` private; Curio reads both of
+ * those too. The renderer builds its GPU targets again, so a map that draws
+ * at its canvas's size is left as it is. True when it sized the map.
  */
 export function sizeToCanvas(map: any): boolean {
     if (!sizedOffCanvas(map) || typeof map._resizeEvents?.resize !== 'function') return false;
