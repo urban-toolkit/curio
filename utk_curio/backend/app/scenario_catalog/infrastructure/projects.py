@@ -185,6 +185,7 @@ def copy_outputs(
     staged copy that never took its place is removed.
     """
     from utk_curio.backend.app.datasets.install import copy as dataset_copy
+    from utk_curio.backend.app.datasets.install.carry import FilesNotCopied
     from utk_curio.backend.app.datasets.install.installer import InstallerError
     from utk_curio.backend.app.projects import storage
 
@@ -216,7 +217,7 @@ def copy_outputs(
                 dataset_ids[node] = dataset_copy.place_staged_copy(ukey, copy).manifest.id
             restored = storage.readable_saved_outputs(ukey, target_id, refs)
             storage.record_outputs(ukey, target_id, [_manifest_entry(ref) for ref in restored])
-    except InstallerError as exc:
+    except (InstallerError, FilesNotCopied) as exc:
         logger.warning(
             "Could not copy the saved output of %s in %s into %s: %s", source, source_id, target_id, exc,
         )

@@ -20,8 +20,15 @@ its own id, with only the files they name; and it points each row's ``path``
 at the target's copy of its file (:func:`point_paths_at`). A copy that
 cannot finish first takes back all it put: the runs' folders, each
 collection it made, and the index of each collection it added rows to, as
-it was (:func:`_take_back`). One a full disk or another ``OSError`` stops
-raises :class:`FilesNotCopied`, whose words say so (:func:`files_not_copied`).
+it was (:func:`_take_back`), then raises :class:`FilesNotCopied`, whose words
+say so, with the reason of an ``OSError`` that stopped it, a full disk among
+the reasons (:func:`files_not_copied`).
+
+Every other copy of a dataset's files is one of this module's too: of a
+folder (:func:`copy_folder`), of a file (:func:`copy_file`) and of an open
+file into a folder reached by descriptor (:func:`copy_open_file`), each
+whole or not at all, and each raising :class:`FilesNotCopied` where it
+cannot finish (``test_dataset_copies_go_through_carry.py``).
 
 Publishing keeps the same for the published dataset in a companion folder
 (:func:`publish`, :func:`companion`) beside the accounts' folders, on the same
@@ -72,10 +79,11 @@ _FILE_MODE = 0o644
 
 
 class FilesNotCopied(DatasetCatalogError):
-    """The files the rows of a dataset need could not be copied, for the
-    reason of the ``OSError`` it is raised from, in the words a route
-    answers with (:func:`files_not_copied`), once the copy took back all it
-    put (:func:`into_account`, :func:`publish`)."""
+    """A dataset's files could not be copied, for the reason of the
+    ``OSError`` it is raised from, in the words a route answers with
+    (:func:`files_not_copied`), once the copy took back all it put
+    (:func:`into_account`, :func:`publish`, :func:`copy_folder`,
+    :func:`copy_file`, :func:`copy_open_file`)."""
 
     def __init__(self, name: str, error: BaseException | None = None):
         super().__init__(files_not_copied(name, error), 500)
@@ -90,6 +98,79 @@ def files_not_copied(name: str, error: BaseException | None = None) -> str:
     if isinstance(number, int) and number > 0:
         return f"The files of {name} could not be copied: {os.strerror(number)}."
     return f"The files of {name} could not be copied."
+
+
+def copy_folder(source, target, name: str, *, copy_function=None, ignore=None, manifest=None) -> None:
+    """Copy the dataset folder *source* to *target*, which is not there yet,
+    whole or not at all: each file by *copy_function*, ``shutil.copy2`` by
+    default, what *ignore* names left out (``shutil.copytree``), then, when
+    *manifest* is given, that manifest written in the copy
+    (``write_manifest``). A copy that cannot finish, for any reason, removes
+    what it made of *target* and raises :class:`FilesNotCopied`, naming the
+    dataset *name*, with the reason of the first ``OSError`` that stopped it:
+    ``shutil.copytree`` gathers its files' errors into one ``shutil.Error``,
+    which gives none."""
+    from utk_curio.backend.app.datasets.domain.manifest import write_manifest
+
+    copy = copy_function or shutil.copy2
+    first: list[OSError] = []
+
+    def copy_one(*args, **kwargs):
+        try:
+            return copy(*args, **kwargs)
+        except OSError as error:
+            first.append(error)
+            raise
+
+    there = os.path.lexists(target)
+    try:
+        shutil.copytree(source, target, copy_function=copy_one, ignore=ignore)
+        if manifest is not None:
+            write_manifest(manifest, Path(target))
+    except Exception as error:
+        if not there:
+            shutil.rmtree(target, ignore_errors=True)
+        raise FilesNotCopied(name, first[0] if first else error) from error
+
+
+def copy_file(source, target, name: str) -> None:
+    """Copy the file *source* to *target* whole or not at all: under a
+    temporary name beside it, then moved into place (``shutil.copyfile``).
+    One that cannot finish leaves *target* as it was, keeps nothing it wrote,
+    and raises :class:`FilesNotCopied`, naming the dataset *name*, with the
+    reason of an ``OSError`` that stopped it."""
+    target = Path(target)
+    partial = target.with_name(f".{target.name}.{uuid.uuid4().hex}.part")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, partial)
+        os.replace(partial, target)
+    except Exception as error:
+        raise FilesNotCopied(name, error) from error
+    finally:
+        with contextlib.suppress(OSError):  # gone already where the copy took its place
+            partial.unlink(missing_ok=True)
+
+
+def copy_open_file(handle, folder, part: str, name: str) -> None:
+    """What the open file *handle* reads, written into the folder *folder*,
+    reached by descriptor (``exec_folders.Folder``), as the new file *part*:
+    made anew there and handed to the folder's owner before a byte is
+    written (``Folder.create``). One that cannot finish removes what it
+    wrote and raises :class:`FilesNotCopied`, naming the dataset *name*, with
+    the reason of an ``OSError`` that stopped it."""
+    done = False
+    try:
+        folder.remove(part)
+        with os.fdopen(folder.create(part), "wb") as out:
+            shutil.copyfileobj(handle, out)
+        done = True
+    except Exception as error:
+        raise FilesNotCopied(name, error) from error
+    finally:
+        if not done:
+            with contextlib.suppress(OSError):  # what stays, the next copy of the file replaces
+                folder.remove(part)
 
 
 def companion(entry_name: str) -> Path:
@@ -482,18 +563,30 @@ def into_account(source, target_key: str, folders: Iterable[Path], *, name: str 
     (:func:`_carry_collection`); and each row's ``path`` pointed at its copy
     of the file (:func:`point_paths_at`). What it holds already stays. One
     copy into an account at a time, under its store's lock. A copy that
-    cannot finish, for any reason, first takes back all it put
-    (:func:`_take_back`); one an ``OSError`` stops, a full disk among the
-    reasons, then raises :class:`FilesNotCopied`, naming the dataset *name*,
-    by default the first folder's (:func:`_name_of`), and any other error
-    is raised as it is."""
+    cannot finish, for any reason, from the read of the folders' rows on,
+    first takes back all it put (:func:`_take_back`), then raises
+    :class:`FilesNotCopied`, naming the dataset *name*, by default the first
+    folder's (:func:`_name_of`), with the reason of an ``OSError`` that
+    stopped it, a full disk among the reasons."""
+    folders = [Path(folder) for folder in folders]
+    try:
+        _bring_in(source, target_key, folders)
+    except Exception as error:
+        if not isinstance(error, OSError):
+            logger.warning("What the rows of %s name could not be brought with them", _name_of(folders),
+                           exc_info=True)
+        raise FilesNotCopied(name or _name_of(folders), error) from error
+
+
+def _bring_in(source, target_key: str, folders: list) -> None:
+    """:func:`into_account`'s copy, which takes back all it put where it
+    cannot finish and raises what stopped it."""
     from utk_curio.backend.app.common.file_locks import exclusive_lock
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
     from utk_curio.backend.app.datasets.repositories import index as index_repo
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
-    folders = [Path(folder) for folder in folders]
     data_files = [file for folder in folders for file in _data_files(folder)]
     needs = _needs(data_files)
     if not needs.folders and not needs.files:
@@ -519,10 +612,8 @@ def into_account(source, target_key: str, folders: Iterable[Path], *, name: str 
                     index_repo.safe_upsert_from_dir(target_key, target)
             for file in data_files:
                 point_paths_at(file, target_key)
-        except Exception as error:
+        except Exception:
             _take_back(target_key, put)
-            if isinstance(error, OSError):
-                raise FilesNotCopied(name or _name_of(folders), error) from error
             raise
         for extended in put.extended:
             if extended.earlier is not None:
@@ -588,19 +679,21 @@ def publish(publisher_key: str | None, entry: Path, *, name: str | None = None) 
     only the files they name. With no publisher, an entry no account's runs
     made, only the records. It replaces what an earlier publish of it
     kept, once all of it is copied, that one set aside until the new one is
-    in place (:func:`_put_in_place`): a copy that cannot finish leaves the
-    earlier one as it was and keeps nothing of its own, and one an
-    ``OSError`` stops raises :class:`FilesNotCopied`, naming the dataset
-    *name*, by default the entry's own (:func:`_name_of`). The folders it
-    makes, the one of every companion among them, are 0755 by descriptor
-    whatever the creation mask (``exec_folders.open_base``)."""
+    in place (:func:`_put_in_place`): a copy that cannot finish, for any
+    reason, leaves the earlier one as it was, keeps nothing of its own, and
+    raises :class:`FilesNotCopied`, naming the dataset *name*, by default
+    the entry's own (:func:`_name_of`), with the reason of an ``OSError``
+    that stopped it. The folders it makes, the one of every companion among
+    them, are 0755 by descriptor whatever the creation mask
+    (``exec_folders.open_base``)."""
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
-    target = companion(entry.name)
-    staging = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.partial")
+    staging = None
     try:
+        target = companion(entry.name)
+        staging = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.partial")
         data_files = _data_files(entry)
         for file in data_files:
             media_records.write_record(file)
@@ -615,10 +708,12 @@ def publish(publisher_key: str | None, entry: Path, *, name: str | None = None) 
             if held is not None:
                 _carry_collection(held, staging / COLLECTIONS / held.name, wanted)
         _put_in_place(staging, target)
-    except OSError as error:
+    except Exception as error:
+        if not isinstance(error, OSError):
+            logger.warning("What the rows of %s name could not be kept for it", entry.name, exc_info=True)
         raise FilesNotCopied(name or _name_of([entry]), error) from error
     finally:
-        if staging.exists():
+        if staging is not None and staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
 
 

@@ -116,12 +116,6 @@ def _left_out_data_file(dir_name: str, manifest: DatasetManifest, src: Path) -> 
         raise InstallerError(str(exc)) from exc
 
 
-def _place_copy(source: Path, target: Path) -> None:
-    """Copy *source* to *target* whole or not at all: the install counts as
-    complete once its data file is there."""
-    write_whole(target, lambda partial: shutil.copyfile(source, partial))
-
-
 def write_whole(target: Path, write: Callable[[Path], object]) -> None:
     """Have *write* make the file at *target* under a temporary name in the
     same folder, then move it into place, so a reader that finds *target*
@@ -173,34 +167,23 @@ def install_dataset_from_catalog(
         shutil.rmtree(dest)
         replaced = True
 
-    try:
-        shutil.copytree(src, dest)
-    except shutil.Error as exc:
-        # copytree() raises shutil.Error (collecting per-file errors) even when
-        # individual files fail to copy.  Clean up the partial destination so
-        # that the next install attempt can start from scratch.
-        if dest.exists():
-            shutil.rmtree(dest, ignore_errors=True)
-        raise InstallerError(f"Failed to copy dataset files: {exc}") from exc
-    if fetched is not None:
-        try:
-            _place_copy(fetched, dest / manifest.data_file)
-        except OSError as exc:
-            shutil.rmtree(dest, ignore_errors=True)
-            raise InstallerError(f"Failed to copy dataset files: {exc}") from exc
-    # What its rows need beyond the table, which publishing kept for it: the
-    # files its nodes derived and the collections they came from (``carry``).
-    # An add that cannot bring them keeps none of it, and says why.
+    # Its folder, the file the pip package leaves out once fetched, and what
+    # its rows need beyond the table, which publishing kept for it: the files
+    # its nodes derived and the collections they came from (``carry``). An
+    # add that cannot copy them keeps none of it, and says why.
     from utk_curio.backend.app.datasets.install import carry
 
     name = manifest.name or dir_name
     try:
+        carry.copy_folder(src, dest, name)
+        if fetched is not None:
+            carry.copy_file(fetched, dest / manifest.data_file, name)
         carry.from_catalog(dir_name, user_key, dest, name=name)
     except Exception as error:
         shutil.rmtree(dest, ignore_errors=True)
         if isinstance(error, carry.FilesNotCopied):
             raise InstallerError(str(error), error.status) from error
-        logger.warning("What the rows of %s name could not be brought with it", dir_name, exc_info=True)
+        logger.warning("The files of %s could not be copied", dir_name, exc_info=True)
         raise InstallerError(carry.files_not_copied(name), 500) from error
 
     return _index(

@@ -2694,8 +2694,12 @@ def reconcile_guest_projects(user) -> int:
 
 def duplicate_project(user, project_id: str) -> ProjectDetail:
     """A copy of *project_id* under a new id, with every saved output its
-    source can still read (:func:`_copy_saved_outputs`)."""
+    source can still read (:func:`_copy_saved_outputs`). Where their files
+    cannot be copied, the copy has none of them, and its answer says why
+    (``files_not_copied``), as Save a copy's does."""
     import dataclasses
+
+    from utk_curio.backend.app.datasets.install.carry import FilesNotCopied
 
     src = repo.get_for_user(project_id, user.id)
     ukey = _user_dir_key(user)
@@ -2710,7 +2714,10 @@ def duplicate_project(user, project_id: str) -> ProjectDetail:
         thumbnail_accent=src.thumbnail_accent or "peach",
     )
     created = save_project(user, create_data, history_from=(ukey, project_id))
-    copied = _copy_saved_outputs(ukey, project_id, target_key=ukey, target_id=created.id, target_name=new_name)
+    try:
+        copied = _copy_saved_outputs(ukey, project_id, target_key=ukey, target_id=created.id, target_name=new_name)
+    except FilesNotCopied as refused:
+        return dataclasses.replace(created, outputs=[], files_not_copied=str(refused))
     return dataclasses.replace(created, outputs=copied)
 
 
@@ -2737,11 +2744,13 @@ def _copy_saved_outputs(
     they name, copied into its media folder under the same names, each file
     its own, the collections they name under their own ids, and each row's
     ``path`` pointed at its copy of the file, before any output is recorded.
-    Where those files cannot be copied, none of the datasets placed stays
-    and no output is recorded: it raises, in words that say so
-    (:func:`_carry_into`).
+    Where the outputs' files cannot be copied, their folders or what their
+    rows need, a full disk among the reasons, none of the datasets placed
+    stays and no output is recorded: it raises ``carry.FilesNotCopied``,
+    whose words name the copied dataflow and say why.
     """
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.datasets.install import copy as dataset_copy
     from utk_curio.backend.app.datasets.install.installer import (
         InstallerError,
@@ -2755,6 +2764,7 @@ def _copy_saved_outputs(
         with storage.spec_write_lock(source_key, source_id):
             spec = storage.read_spec(source_key, source_id)
             manifest = storage.read_manifest(source_key, source_id) or {}
+            name = manifest.get("name") or "the dataflow"
             refs = _output_refs_from_manifest(manifest)
             if only is not None:
                 refs = [ref for ref in refs if only.get(ref.node_id) == ref.filename]
@@ -2764,7 +2774,7 @@ def _copy_saved_outputs(
                     try:
                         staged.append(dataset_copy.stage_computed_copy(
                             source_key, computed, target_key=target_key, node_id=ref.node_id,
-                            dataflow_id=target_id, dataflow_name=target_name,
+                            dataflow_id=target_id, dataflow_name=target_name, name=name,
                         ))
                     except InstallerError as exc:
                         logger.warning(
@@ -2779,15 +2789,15 @@ def _copy_saved_outputs(
         if not entries:
             return []
         with storage.spec_write_lock(target_key, target_id):
-            while staged:
-                copy = staged.pop(0)
-                try:
-                    placed = dataset_copy.place_staged_copy(target_key, copy)
-                    placed_folders.append(placed.dest)
-                except InstallerError as exc:
-                    logger.warning("A copied output could not be put in place in %s: %s", target_id, exc)
-            if target_key != source_key and placed_folders:
-                _carry_into(source_key, target_key, placed_folders, manifest.get("name") or "the dataflow")
+            try:
+                while staged:
+                    copy = staged.pop(0)
+                    placed_folders.append(dataset_copy.place_staged_copy(target_key, copy, name=name).dest)
+                if target_key != source_key and placed_folders:
+                    carry.into_account(carry.Account(source_key), target_key, placed_folders, name=name)
+            except carry.FilesNotCopied:
+                _forget_placed(target_key, placed_folders)
+                raise
             refs = [
                 OutputRef(node_id=node, filename=entry["filename"], data_type=entry.get("data_type"))
                 for node, entry in entries.items()
@@ -2802,23 +2812,15 @@ def _copy_saved_outputs(
     return restored
 
 
-def _carry_into(source_key: str, target_key: str, placed: list, name: str) -> None:
-    """Bring into the account *target_key* what the rows of the datasets
-    *placed*, its copies of the account *source_key*'s, need beyond their
-    tables (``carry.into_account``). Where they cannot be brought, the
-    datasets placed are removed from its store and its index, and what
-    stopped it is raised: ``carry.FilesNotCopied``, whose words name the
-    copied dataflow *name*, where their files could not be copied."""
-    from utk_curio.backend.app.datasets.install import carry
+def _forget_placed(target_key: str, placed: list) -> None:
+    """Take the datasets *placed*, a copy's outputs that could not all be
+    copied (:func:`_copy_saved_outputs`), out of the store and the index of
+    the account *target_key*."""
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
-    try:
-        carry.into_account(carry.Account(source_key), target_key, placed, name=name)
-    except Exception:
-        for folder in placed:
-            shutil.rmtree(folder, ignore_errors=True)
-            index_repo.safe_forget(target_key, folder.name)
-        raise
+    for folder in placed:
+        shutil.rmtree(folder, ignore_errors=True)
+        index_repo.safe_forget(target_key, folder.name)
 
 
 # ---------------------------------------------------------------------------
