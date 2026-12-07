@@ -228,22 +228,29 @@ names it, `llm_performance.public_model_name`, then `#2` and on for a name
 given again), its name, whether it is Curio's default (the first section's
 first model) and its configuration (`deployment_model_configs`, never in its
 repr). After the items, a round asks each model for one short reply
-(`check_model`, through `agents`' `model_reply_outcome`): "Reply with OK.",
-at most `REPLY_CHECK_MAX_TOKENS` (32) output tokens, asked as a turn asks it,
-the OpenAI-compatible way through a turn's stream (`_openai_whole_turn` with
-`resend` off), Anthropic's and Gemini's by one request of a client of the
-check's limit, sent once and never counted (`_counted` is not on its way). A
-model whose check of an earlier round still runs reads timed out and gets no
-second one, as an endpoint's listing does. A reply that came whole, the cap's
-cut among them, reads online; a stream with no finish reason or a reply
+(`check_model`, through `agents`' `model_reply_outcome`): the section
+`reply-check` of the base entry's `model-checks.md`, "Reply with OK.", read
+before the request is made, at most `REPLY_CHECK_MAX_TOKENS` (32) output
+tokens, asked as a turn asks it, the OpenAI-compatible way through a turn's
+stream (`_openai_whole_turn` with `resend` off), Anthropic's and Gemini's by
+one request of a client of the check's limit, at the section's `base_url`
+when it names one, sent once and never counted (`_counted` is not on its
+way). Each read of the reply waits at most `CHECK_SECONDS` (15 s), and a
+check that has not returned `LISTING_GRACE_SECONDS` (5 s) later reads timed
+out, as does a model whose check of an earlier round still runs, which gets
+no second one, as an endpoint's listing does. A reply that came whole, the
+cap's cut among them, reads online; a stream with no finish reason or a reply
 Gemini withheld, a query issue; an error event a gateway sends inside a 2xx
-stream (OpenAI's `APIError` with no status), offline with the 4xx or 5xx its
-`code` names, else no answer (`_reply_outcome`). Each outcome goes to
-`status.json` by the model's id beside the items', and the route joins it
-with each model's requests, failed requests and input and output tokens over
-LLM performance's 7-day view (`llm_performance.snapshot`), 0 for a model with
-none. A model's chip, hover card and the diagnostics bundle's lines say its
-state in the status row's words (`statusWords.ts`).
+stream (OpenAI's `APIError` with no status), told before any status is read,
+offline with the 4xx or 5xx its `code` names as a number or as digits, else
+no answer, whatever other number it names (`_reply_outcome`). Each outcome
+goes to `status.json` by the model's id beside the items', and the route
+joins it with each model's requests, failed requests and input and output
+tokens over LLM performance's 7-day view (`llm_performance.snapshot`), 0 for
+a model with none. A model's chip, hover card and the diagnostics bundle's
+lines say its state in the status row's words (`statusWords.ts`), and the
+row's caption says the first check runs until a round has checked one of its
+models.
 
 The Usage tab (`MonitorUsage`, with its window switch, lines, deploy marks and
 tiles in `usageSeries.ts`) reads `GET /api/monitor/usage`: the rows

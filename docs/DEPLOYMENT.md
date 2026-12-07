@@ -127,7 +127,9 @@ Nominatim and Hugging Face are asked through the address policy above, web
 search as the agents ask it, and the language models at the endpoints of
 `--llm-endpoint-file`. The AI row then asks each model of that file for one
 short reply an hour, with at most 32 output tokens: 24 replies and under
-2,000 tokens a day for each model. No check counts against a user's rate
+2,000 tokens a day for each model, and one more reply at each start, whose
+first round runs at its first `/api/monitor`, which `deploy.yml` asks after
+every deploy. No check counts against a user's rate
 limit. GeoSampa's capabilities document is up to about 0.4 MB; the other
 answers are smaller. A start sends none of these until `/api/monitor` is
 first asked, as the monitor page does when opened.
@@ -824,7 +826,7 @@ It has two tabs. **Status**, `/monitor`, shows:
   backend, and the browser.
 
 The home process checks the status row's items and the AI row's models once
-an hour, each check at most 15 seconds long:
+an hour, each item's check at most 15 seconds long:
 
 - **Language models**: each endpoint of `--llm-endpoint-file` lists its
   models with its key, which spends no tokens.
@@ -838,11 +840,13 @@ an hour, each check at most 15 seconds long:
   one result or a listing of one key, read by the source's own code. A host
   of several sources reads Online only when every one does.
 - **Each model of the AI row**: one reply to "Reply with OK.", with at most
-  32 output tokens, asked as an agent's turn asks it and sent once. A reply
-  the cap cut reads Online; a reply that stops before the model finished,
-  or that the provider withholds, reads Query issue; an error a gateway
-  sends inside its answer reads Offline, with the HTTP status the error
-  names. These replies count in none of the page's figures.
+  32 output tokens, asked as an agent's turn asks it and sent once. Each read
+  of the reply waits at most 15 seconds, and a check not done in 20 seconds
+  reads Offline, timed out. A reply the cap cut reads Online; a reply that
+  stops before the model finished, or that the provider withholds, reads
+  Query issue; an error a gateway sends inside its answer reads Offline,
+  with the HTTP status the error names when it names one. These replies
+  count in none of the page's figures.
 
 A start sends nothing until `/api/monitor` is first asked, then checks every
 hour from then on. The monitor page asks it when opened, and so do the
@@ -984,7 +988,7 @@ flooding it cannot push real errors out of the log.
 | `/monitor` says the sandbox is unreachable | The sandbox process is down or not answering within 3s. The rest of the page stays current; check `docker compose logs curio`. |
 | `/monitor`'s status row says a service is **Offline** | It did not answer the last hourly check within 15 seconds, or answered with the HTTP status its hover card gives. Check that the server reaches the service; the row changes at the next check. For Language models, the card says how many endpoints of `--llm-endpoint-file` are offline, and an endpoint whose listing from an earlier check has not returned yet reads as timed out until it does. |
 | `/monitor`'s status row says a service has a **Query issue** | The service answers, but in a shape Curio cannot read, or with no results; for Language models, the endpoint lists no models. For a Discovery source, re-record the contract answers (`scripts/record_discovery_fixtures.py --only contracts`) and read the diff: its provider needs the change. |
-| `/monitor`'s AI row says a model is **Offline** | The model did not reply at the last hourly check: no answer within 15 seconds, or the HTTP status its hover card gives, which behind a gateway is the status the gateway's error for the model's server named. Language models can read Online meanwhile, as a gateway lists the models its settings name whether or not their servers answer. Check the server that serves the model; the row changes at the next check. |
+| `/monitor`'s AI row says a model is **Offline** | The model did not reply at the last hourly check: no answer, timed out (a read of the reply waited 15 seconds, or the check was not done in 20), or the HTTP status its hover card gives, which behind a gateway is the status the gateway's error for the model's server named. Language models can read Online meanwhile, as a gateway lists the models its settings name whether or not their servers answer. Check the server that serves the model; the row changes at the next check. |
 | `/monitor`'s AI row says a model has a **Query issue** | The model replied, but its reply stopped before the model finished, or the provider withheld it. Agent runs on that model can fail the same way. |
 
 ## Security checklist
