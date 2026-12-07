@@ -29,8 +29,9 @@ from utk_curio.backend.app.common.record_clock import utc_now
 from utk_curio.backend.app.common.safe_paths import PathTraversalError, validate_component
 from utk_curio.backend.app.datasets.domain.constants import NETCDF_SIGNATURES, TIFF_SIGNATURES
 from utk_curio.backend.app.datasets.domain.onnx_model import is_onnx_model
+from utk_curio.backend.app.datasets.infrastructure import storage
 from utk_curio.backend.app.datasets.infrastructure.catalog_utils import title_from_filename
-from utk_curio.backend.app.datasets.infrastructure.storage import catalog_root, dataset_dir
+from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
 
 
 def _validate_store_filename(safe_filename: str) -> str:
@@ -136,7 +137,9 @@ def install_dataset_from_catalog(
     replace: bool = False,
 ) -> InstallResult:
     """Copy ``<repo_root>/datasets/<dirName>/`` into the user's dataset store."""
-    src = catalog_root() / dir_name
+    # The Data Catalog's folder, asked for at each call: a test that moves it
+    # moves this read too.
+    src = storage.catalog_root() / dir_name
     if not src.is_dir():
         raise InstallerError(f"catalog has no dataset {dir_name}")
 
