@@ -38,7 +38,9 @@ const STEPS = 2;
  * flickers between two steps. *resetKey* names what beside the title can
  * change while neither box changes size, or can give room back: when it
  * changes, the header is measured anew from its first step, before the page
- * is drawn.
+ * is drawn. While the title is being edited or the header is not laid out,
+ * the steps stay as they are, and a new key waits until the title can be
+ * measured again.
  */
 export function useHeaderFit(header: HTMLElement | null, resetKey: string): HeaderFit {
   // How many steps the header takes: 0 none, 1 compact pills, 2 the tools aside too.
@@ -54,20 +56,35 @@ export function useHeaderFit(header: HTMLElement | null, resetKey: string): Head
     if (!header || typeof ResizeObserver === "undefined") return;
     const read = () => {
       const title = header.querySelector<HTMLElement>("[data-curio-node-title]");
-      setSeen(`${header.clientWidth}:${title ? title.clientWidth : 0}`);
+      // A title being edited reads apart from one 0 px wide, so its return
+      // measures again.
+      setSeen(`${header.clientWidth}:${title ? title.clientWidth : "editing"}`);
     };
     read();
     const observer = new ResizeObserver(read);
     observer.observe(header);
     // The box the title sits in, which stays while the title itself is
-    // replaced by its field and back (EditableNodeHeaderLabel).
+    // replaced by its field and back (EditableNodeHeaderLabel). That swap may
+    // change no size, so it is watched too.
     const titleBox = header.querySelector<HTMLElement>("[data-curio-node-title-box]");
-    if (titleBox) observer.observe(titleBox);
-    return () => observer.disconnect();
+    const swaps = typeof MutationObserver === "undefined" ? null : new MutationObserver(read);
+    if (titleBox) {
+      observer.observe(titleBox);
+      swaps?.observe(titleBox, { childList: true });
+    }
+    return () => {
+      observer.disconnect();
+      swaps?.disconnect();
+    };
   }, [header, resetKey]);
 
   useLayoutEffect(() => {
     if (!header) return;
+    // Nothing to measure while the title is being edited, its field in its
+    // place, or the header is not laid out (a minimized node): the steps stay
+    // as they are, and a new key waits for the next measure.
+    const title = header.querySelector<HTMLElement>("[data-curio-node-title]");
+    if (!title || header.clientWidth === 0) return;
     if (takenFor.current !== resetKey) {
       takenFor.current = resetKey;
       if (step !== 0) {
@@ -80,8 +97,6 @@ export function useHeaderFit(header: HTMLElement | null, resetKey: string): Head
       return;
     }
     if (step >= STEPS) return;
-    const title = header.querySelector<HTMLElement>("[data-curio-node-title]");
-    if (!title) return;
     const shown = title.clientWidth;
     const whole = title.scrollWidth;
     const floor = Math.min(TITLE_FLOOR_PX, whole);

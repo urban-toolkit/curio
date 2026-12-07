@@ -32,13 +32,19 @@ class FakeResizeObserver {
   }
 }
 
-function Header({ resetKey = "title" }: { resetKey?: string }) {
+/** A header; with *editing*, its title's field stands in the title's place,
+ *  as EditableNodeHeaderLabel's does. */
+function Header({ resetKey = "title", editing = false }: { resetKey?: string; editing?: boolean }) {
   const [header, setHeader] = useState<HTMLElement | null>(null);
   const { pillsCompact, toolsAside } = useHeaderFit(header, resetKey);
   return (
     <div ref={setHeader} data-testid="header">
       <span data-curio-node-title-box="true" data-testid="title-box">
-        <span data-curio-node-title="true">Mean accumulated shadow by scenario</span>
+        {editing ? (
+          <input aria-label="Node title" defaultValue="Mean accumulated shadow by scenario" />
+        ) : (
+          <span data-curio-node-title="true">Mean accumulated shadow by scenario</span>
+        )}
       </span>
       <span data-testid="pills" data-compact={pillsCompact ? "true" : "false"}>
         {pillsCompact ? "icon" : "VIZ PACKAGE"}
@@ -70,6 +76,8 @@ beforeAll(() => {
     get(this: HTMLElement) {
       if (this.dataset.testid === "header") return layout.header;
       if (this.hasAttribute("data-curio-node-title")) {
+        // A header not laid out (a minimized node's) lays out nothing in it.
+        if (layout.header === 0) return 0;
         const header = this.closest('[data-testid="header"]');
         const pills = header?.querySelector('[data-testid="pills"]');
         const tools = header?.querySelector('[data-testid="tools"]');
@@ -82,7 +90,8 @@ beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
     configurable: true,
     get(this: HTMLElement) {
-      return this.hasAttribute("data-curio-node-title") ? layout.whole : 0;
+      if (!this.hasAttribute("data-curio-node-title")) return 0;
+      return layout.header === 0 ? 0 : layout.whole;
     },
   });
 });
@@ -188,6 +197,39 @@ test("a new key, such as a new title or another run status, measures the header 
   // A shorter title that shows whole beside the whole pills.
   Object.assign(layout, { whole: 40, besideWhole: 40 });
   rerender(<Header resetKey="a shorter title" />);
+  expect(compactPills()).toBe(false);
+  expect(toolsAside()).toBe(false);
+});
+
+test("a new key while the title is edited keeps the steps, and the title's return measures the header anew", async () => {
+  const { rerender } = render(<Header />);
+  expect(toolsAside()).toBe(true);
+  // A run ends while the title is edited: its field stands in its place, and
+  // there is no title to measure.
+  rerender(<Header resetKey="title|done" editing />);
+  expect(compactPills()).toBe(true);
+  expect(toolsAside()).toBe(true);
+  // The edit ends with no size changed, and the header now has room for the
+  // title beside the whole pills: the title's return alone measures it anew.
+  layout.besideWhole = TITLE_FLOOR_PX + 80;
+  await act(async () => {
+    rerender(<Header resetKey="title|done" />);
+  });
+  expect(compactPills()).toBe(false);
+  expect(toolsAside()).toBe(false);
+});
+
+test("a new key while the header is not laid out keeps the steps until it is", () => {
+  const { rerender } = render(<Header />);
+  expect(toolsAside()).toBe(true);
+  // A run ends while the node is minimized, its header 0 px wide.
+  layout.header = 0;
+  rerender(<Header resetKey="title|done" />);
+  expect(compactPills()).toBe(true);
+  expect(toolsAside()).toBe(true);
+  // Opened again, its header has room for the title beside the whole pills.
+  layout.besideWhole = TITLE_FLOOR_PX + 80;
+  resize(340);
   expect(compactPills()).toBe(false);
   expect(toolsAside()).toBe(false);
 });
