@@ -317,7 +317,7 @@ class TestRealCapabilitiesOnThisHost(unittest.TestCase):
 # A run whose isolated runner cannot start, through the real /exec route.
 # ---------------------------------------------------------------------------
 
-#: The sandbox's token in these tests: a hosted instance always has one.
+#: What the backend's requests carry in these tests, as on a hosted instance.
 TOKEN = "hosted-runner-token"
 
 #: The session a JavaScript node's inputs are stored and read under.
@@ -336,6 +336,9 @@ CANNOT_ISOLATE = "cannot isolate node code on its platform"
 #: What the monitor names a failed start of the zygote.
 FAILED_START = "Could not start the execution zygote"
 
+#: What it names a failed start of the zygote after it exited.
+FAILED_RESTART = "Could not restart the execution zygote"
+
 
 def _marking(mark):
     """A node's code that leaves the file *mark* behind if it runs, and
@@ -345,7 +348,7 @@ def _marking(mark):
 
 class _Post:
     """One POST of a node's *code* to ``/exec``, as a hosted instance's
-    backend sends it, with the sandbox's token, on a thread of its own."""
+    backend sends it, on a thread of its own."""
 
     def __init__(self, code):
         self._answer = {}
@@ -477,18 +480,39 @@ def _raster_read(route, folder, monkeypatch):
     return {"query_string": {"fileName": _stored_with_rasters(dem, None, dem)}}
 
 
+def _within_wait(ask):
+    """What *ask* returns, asked on a thread of its own, as :class:`_Post`
+    sends a run: a failure, rather than a hang, when it does not answer
+    within WAIT seconds."""
+    answer = {}
+
+    def asking():
+        answer["value"] = ask()
+
+    thread = threading.Thread(target=asking, daemon=True)
+    thread.start()
+    thread.join(WAIT)
+    assert not thread.is_alive(), f"the sandbox did not answer within {WAIT} s"
+    assert "value" in answer, "the request raised instead of answering"
+    return answer["value"]
+
+
 def _read_route(route, **asked):
     """``(status, body)`` of *route*'s answer, as a hosted instance's backend
-    asks it, with the sandbox's token: *body* as bytes."""
+    asks it: *body* as bytes. Asked on a thread of its own, within WAIT
+    seconds."""
     from utk_curio.sandbox.app import app
     from utk_curio.sandbox.app.auth import TOKEN_HEADER
 
-    method = "POST" if route == "/read" else "GET"
-    response = app.test_client().open(route, method=method, headers={TOKEN_HEADER: TOKEN}, **asked)
-    try:
-        return response.status_code, response.get_data()
-    finally:
-        response.close()
+    def ask():
+        method = "POST" if route == "/read" else "GET"
+        response = app.test_client().open(route, method=method, headers={TOKEN_HEADER: TOKEN}, **asked)
+        try:
+            return response.status_code, response.get_data()
+        finally:
+            response.close()
+
+    return _within_wait(ask)
 
 
 def _reads_made_here(monkeypatch):
@@ -531,20 +555,23 @@ def _javascript_runs(monkeypatch):
 def _exec_js(file_path):
     """``(status, reply)`` of ``/execJs`` for a JavaScript node whose one
     circle gets the outputs *file_path* lists, as a hosted instance's backend
-    sends it, with the sandbox's token."""
+    sends it. Sent on a thread of its own, answered within WAIT seconds."""
     from utk_curio.sandbox.app import app
     from utk_curio.sandbox.app.auth import TOKEN_HEADER
 
-    response = app.test_client().post("/execJs", headers={TOKEN_HEADER: TOKEN}, json={
-        "code": "return 1;", "file_path": file_path, "nodeType": "curio.builtin/js-computation",
-        "dataType": "outputs", "session_id": SESSION, "save_dataset": False, "input_slots": [0],
-        "saved_paths": {},
-    })
-    try:
-        # The reply streams while the run runs (#889): read to its end here.
-        return response.status_code, json.loads(response.get_data(as_text=True))
-    finally:
-        response.close()
+    def send():
+        response = app.test_client().post("/execJs", headers={TOKEN_HEADER: TOKEN}, json={
+            "code": "return 1;", "file_path": file_path, "nodeType": "curio.builtin/js-computation",
+            "dataType": "outputs", "session_id": SESSION, "save_dataset": False, "input_slots": [0],
+            "saved_paths": {},
+        })
+        try:
+            # The reply streams while the run runs (#889): read to its end here.
+            return response.status_code, json.loads(response.get_data(as_text=True))
+        finally:
+            response.close()
+
+    return _within_wait(send)
 
 
 class TestAHostedInstanceRunsNodeCodeOnlyInItsIsolatedRunner:
@@ -556,9 +583,9 @@ class TestAHostedInstanceRunsNodeCodeOnlyInItsIsolatedRunner:
 
     @pytest.fixture(autouse=True)
     def hosted(self, workspace, monkeypatch):
-        """A hosted instance with the sandbox's token, asking for fork
-        isolation on a platform that has it, nothing resolved yet. Each test
-        says how the zygote's start goes. Yields the test's folder."""
+        """A hosted instance asking for fork isolation on a platform that has
+        it, nothing resolved yet. Each test says how the zygote's start goes.
+        Yields the test's folder."""
         from utk_curio.sandbox import metrics
         from utk_curio.sandbox.app import api
         from utk_curio.sandbox.app.auth import TOKEN_ENV
@@ -844,6 +871,106 @@ class TestAHostedInstanceRunsNodeCodeOnlyInItsIsolatedRunner:
 
         assert status == 200, body[:2000]
         assert "artifact.raster" in made, f"the raster was not read in the sandbox's own process: {made}"
+
+    def test_a_run_whose_runner_exited_and_cannot_start_again_is_refused(self, hosted, monkeypatch):
+        """The isolated runner started, then exited, and starting it again
+        fails: the run is refused as one whose runner could not start, at
+        200 with no output and marked as refused. Its code runs nowhere, the
+        run is not counted, and the monitor records why."""
+        from utk_curio.sandbox import metrics
+        from utk_curio.sandbox.app import api
+        from utk_curio.sandbox.isolation import lifecycle
+
+        isolated = []
+
+        def run_isolated(code, *_args, **_kwargs):
+            isolated.append(code)
+            return {"stdout": ["ran in the isolated runner"], "stderr": "", "output": {"path": "", "dataType": "str"}}
+
+        def restart():
+            raise lifecycle.ZygoteStartupError("the execution zygote exited with 1 before becoming ready")
+
+        monkeypatch.setattr(api, "_isolation_state", (run_isolated, object()))
+        monkeypatch.setattr(lifecycle, "restart_if_exited", restart)
+        mark = hosted / "ran"
+
+        status, reply = _exec(_marking(mark))
+
+        _assert_refused(status, reply)
+        assert isolated == [], "a run whose runner could not start again went to the runner"
+        assert not mark.exists(), "the node ran in the sandbox's own process"
+        counted = metrics.snapshot()
+        assert (counted["isolated"], counted["inProcess"]) == (0, 0), f"a refused run was counted: {counted}"
+        assert any(entry["summary"] == FAILED_RESTART for entry in metrics.errors()), metrics.errors()
+
+    def test_a_read_whose_runner_exited_and_cannot_start_again_is_refused(self, hosted, monkeypatch):
+        """A read of a raster, when the isolated runner exited and starting
+        it again fails, is refused as one whose runner could not start: 503
+        ``runner-unavailable``, saying why, and nothing is read."""
+        from utk_curio.sandbox import reads
+        from utk_curio.sandbox.app import api
+        from utk_curio.sandbox.isolation import lifecycle
+
+        def restart():
+            raise lifecycle.ZygoteStartupError("the execution zygote exited with 1 before becoming ready")
+
+        read_with = []
+
+        def read(kind, inputs, options, isolation):
+            # No zygote of these tests is up to read in: the read stands in.
+            read_with.append(isolation)
+            raise reads.ReadRefused(422, "unreadable", f"the read of a {kind} stood in")
+
+        monkeypatch.setattr(api, "_isolation_state", (lambda *_args, **_kwargs: None, object()))
+        monkeypatch.setattr(lifecycle, "restart_if_exited", restart)
+        monkeypatch.setattr(api, "_read", read)
+        asked = _raster_read("/raster", hosted, monkeypatch)
+        made = _reads_made_here(monkeypatch)
+
+        status, body = _read_route("/raster", **asked)
+
+        assert status == 503, body[:2000]
+        answer = json.loads(body)
+        assert answer["error"] == "runner-unavailable", answer
+        assert REFUSED in answer["message"], answer
+        assert read_with == [] and made == [], f"read after all: {read_with} {made}"
+
+    def test_a_javascript_node_whose_input_read_fails_for_its_own_reason_fails_as_the_nodes_own(
+        self, hosted, monkeypatch,
+    ):
+        """The control: a JavaScript node's input that holds a raster is read
+        in a process of its own, and that read fails for a reason of its
+        own, a raster that cannot be read. The run fails as the node's own:
+        why is on its stderr, with no mark, so the backend keeps it in the
+        node's journal as for any failed run. Node does not start."""
+        from utk_curio.sandbox import reads
+        from utk_curio.sandbox.app import worker
+        from utk_curio.sandbox.isolation import lifecycle
+
+        from .conftest import _raster, _stored_with_rasters
+
+        monkeypatch.setattr(lifecycle, "ensure_running", _Starts())
+        ran = _javascript_runs(monkeypatch)
+        worker._worker_init()
+        dem = _raster(hosted, "dem.tif", 4)
+        raster_id = _stored_with_rasters(dem, SESSION, dem)
+        read_with = []
+
+        def read(kind, inputs, options, isolation=None):
+            # No zygote of these tests is up to read in: the read in a
+            # process of its own stands in, and fails as a raster that
+            # cannot be read does.
+            read_with.append(isolation)
+            raise reads.ReadFailed("the raster dem.tif could not be read")
+
+        monkeypatch.setattr(reads, "read", read)
+
+        status, reply = _exec_js([{"path": raster_id}])
+
+        assert status == 200 and "the raster dem.tif could not be read" in reply["stderr"], reply
+        assert "refused" not in reply, f"a read that failed for its own reason was marked as refused: {reply}"
+        assert len(read_with) == 1 and read_with[0] is not None, f"not read in a process of its own: {read_with}"
+        assert ran == [], "Node started"
 
 
 if __name__ == "__main__":

@@ -172,6 +172,63 @@ class TestExecutionSeamWrite:
         listed = [entry for entry in monitor_errors.snapshot()["errors"] if entry["detail"] == refusal]
         assert listed == [], f"a run the sandbox refused was listed as the node's error: {listed}"
 
+    def test_a_run_the_sandbox_refused_is_not_counted_as_a_failed_python_run(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A run the sandbox refused before any of its code ran is no run of
+        the node's: neither the monitor's execution counters nor the Usage
+        tab's Python runs count it, as a run or as a failure."""
+        from utk_curio.backend.app.monitor import counters, history, usage
+
+        _user, token = user_and_token
+        # The Usage tab's files in this test's own folder, with nothing an
+        # earlier test left unwritten.
+        monkeypatch.setattr(history, "_folder", lambda: tmp_curio / "monitor")
+        usage.reset()
+
+        def python_runs():
+            usage.HISTORY.flush()
+            day = {each["key"]: each for each in usage.snapshot()["views"]["24h"]["measures"]}["node.python"]
+            counted = counters.snapshot()
+            return {"runs": counted["python"], "failures": counted["error"], "usage": (day["count"], day["failed"])}
+
+        self._fake_sandbox(monkeypatch, {
+            "stdout": [], "stderr": "Node code cannot run now: Curio could not start its isolated runner.",
+            "output": {"path": "", "dataType": "str"},
+            "refused": "runner-unavailable",
+        })
+        try:
+            before = python_runs()
+            r = self._post(client, token, {"nodeId": "node-5", "dataflowId": "proj-1"})
+            after = python_runs()
+        finally:
+            usage.reset()
+
+        assert r.status_code == 200
+        assert after == before, f"a run the sandbox refused was counted as a failed Python run: {before}, then {after}"
+
+    def test_a_javascript_run_whose_input_could_not_be_read_is_journaled_as_the_nodes_error(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The control: a JavaScript run that failed for a reason of its own,
+        an input the sandbox could not read, carries no mark, and the node's
+        journal keeps it as the node's error, as for any failed run."""
+        from utk_curio.backend.app.projects.services import _user_dir_key
+
+        user, token = user_and_token
+        failed = "This node's input could not be loaded: the raster dem.tif could not be read"
+        self._fake_sandbox(monkeypatch, {"stdout": [], "stderr": failed, "output": {"path": "", "dataType": "str"}})
+        r = client.post(
+            "/processJavaScriptCode",
+            json={"code": "return 1;", "nodeType": "curio.builtin/js-computation", "input": None,
+                  "saveOutputDataset": False, "nodeId": "node-6", "dataflowId": "proj-1"},
+            headers=_auth(token),
+        )
+        assert r.status_code == 200
+        record = runtime_journal.read_record(_user_dir_key(user), "proj-1", "node-6")
+        assert record is not None and record["status"] == "error", record
+        assert failed in record["stderrTail"], record
+
     def test_no_identity_no_journal(self, client, user_and_token, tmp_curio, monkeypatch):
         from utk_curio.backend.app.projects.services import _user_dir_key
 
