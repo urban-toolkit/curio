@@ -1297,8 +1297,9 @@ def exec_js():
     metrics.record_dispatch(False)
 
     def run():
-        # An input that holds a raster is prepared in a process of its own
-        # when this sandbox's isolation is on (worker._js_inputs_in_a_child).
+        # An input that holds a raster or a bundle is prepared whole in a
+        # process of its own when this sandbox's isolation is on
+        # (worker._js_inputs_hold_a_raster); any other is read here.
         return execute_js_code(
             code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,
             session_id=session_id, save_dataset=bool(save_dataset), input_slots=input_slots,

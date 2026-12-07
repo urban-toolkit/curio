@@ -1415,6 +1415,69 @@ def load_artifact(art_id, session_id=None, saved_paths=None):
         raise store_error
 
 
+#: The kinds of store row that hold other rows, whose ids ``value_json`` lists.
+_HOLDING_KINDS = ("outputs", "list_of_ids", "dict_of_ids")
+
+
+def artifact_holds_a_raster(art_id, session_id=None, saved_paths=None) -> bool:
+    """Whether :func:`load_artifact` of *art_id*, with the same *session_id*
+    and *saved_paths*, opens a raster or a bundle, which a server whose
+    isolation is on reads only in a process of its own
+    (``reads/geo_open.py``). Told where :func:`load_artifact` finds the
+    output, from the store's rows and a saved output's first bytes alone,
+    with no value read: a raster's row, or one that a tuple, list or dict
+    of outputs holds, at any depth (:func:`load_from_duckdb`); else the
+    rows of an output the owner's runs kept, under the kept session that
+    made it, or a saved output whose file is a bundle's ``bundle.json`` or
+    a raster (:func:`load_saved_output`). An output neither has holds none:
+    reading it fails as it always does."""
+    if not isinstance(art_id, str):
+        return False
+    try:
+        return _rows_hold_a_raster(art_id, session_id)
+    except Exception:  # noqa: BLE001 - any failure of the store's read, as load_artifact takes it
+        pass  # load_artifact reads a saved output next
+    saved = (saved_paths or {}).get(art_id)
+    if not saved:
+        return False
+    if saved.get("session"):
+        try:
+            return _rows_hold_a_raster(art_id, saved["session"])
+        except Exception:  # noqa: BLE001 - no row there either: reading it fails as it does
+            return False
+    try:
+        path = Path(saved.get("path")).resolve()
+    except (OSError, TypeError, ValueError):
+        return False
+    return path.is_file() and (path.name == "bundle.json" or saved_output_is_raster(path))
+
+
+def _rows_hold_a_raster(art_id, session_id) -> bool:
+    """Whether the store's row *art_id*, read under *session_id* as
+    :func:`load_from_duckdb` reads it, is a raster's or holds one, at any
+    depth, read from its kind and the ids it holds alone. Raises
+    ``KeyError`` for a row that is not there, or that the session may not
+    read."""
+    con = get_read_connection()
+    try:
+        row = con.execute(
+            "SELECT kind, session_id, CASE WHEN kind IN (?, ?, ?) THEN value_json END FROM artifacts WHERE id = ?",
+            [*_HOLDING_KINDS, art_id],
+        ).fetchone()
+    finally:
+        con.close()
+    if row is None or (session_id is not None and not session_may_read(row[1], session_id)):
+        raise KeyError(f"No artifact with id {art_id}")
+    kind, held = row[0], row[2]
+    if kind == "raster":
+        return True
+    if kind not in _HOLDING_KINDS:
+        return False
+    held = json.loads(held)
+    parts = held.values() if kind == "dict_of_ids" else held
+    return any(_rows_hold_a_raster(part, session_id) for part in parts)
+
+
 def stored_table_levels(art_id, session_id=None, saved_paths=None):
     """``(levels, resettable)`` of the plain table *art_id* as its file
     stores them (``codec.stored_index_levels``), read from the file's

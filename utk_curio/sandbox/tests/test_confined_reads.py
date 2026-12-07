@@ -329,14 +329,17 @@ def test_get_describes_a_raster_from_a_child(read_children):
     assert read_children.reads() == ["artifact.envelope"], "no child described the raster"
 
 
-def _js_run(file_path, input_slots):
+def _js_run(file_path, input_slots, *, data_type="outputs", saved_paths=None):
     """What ``/execJs`` answers for a JavaScript node whose circles get the
-    outputs *file_path* lists."""
+    outputs *file_path* lists, or whose one circle gets the output it names
+    when *data_type* is another, with the dataflow's saved outputs
+    *saved_paths*."""
     from utk_curio.sandbox.app import app
 
     response = app.test_client().post("/execJs", json={
         "code": "return 1;", "file_path": file_path, "nodeType": "curio.builtin/js-computation",
-        "dataType": "outputs", "session_id": "mine", "save_dataset": False, "input_slots": input_slots,
+        "dataType": data_type, "session_id": "mine", "save_dataset": False, "input_slots": input_slots,
+        "saved_paths": saved_paths or {},
     })
     try:
         assert response.status_code == 200, response.get_data(as_text=True)
@@ -388,6 +391,150 @@ def test_a_javascript_node_is_handed_the_same_inputs_with_isolation_on_and_off(r
     assert len(handed) == 2, handed
     assert handed[0] == handed[1], "the node was handed other inputs with isolation on"
     assert read_children.reads() == ["js.inputs"], "no one child prepared the node's inputs"
+
+
+def _recorded_js_runs(monkeypatch):
+    """``(handed, read)``: the JSON of the inputs each JavaScript run is
+    handed, and the id of each output this process reads from the store, in
+    order, as they happen."""
+    from utk_curio.sandbox.app import worker
+    from utk_curio.sandbox.util import js_inputs, parsers
+
+    handed, read = [], []
+    real_run, real_load = worker.run_js_script, parsers.load_from_duckdb
+
+    def recorded_run(code, inputs, **kwargs):
+        handed.append(kwargs.get("inputs_json") or js_inputs.inputs_json(inputs))
+        return real_run(code, inputs, **kwargs)
+
+    def recorded_load(art_id, *args, **kwargs):
+        read.append(art_id)
+        return real_load(art_id, *args, **kwargs)
+
+    monkeypatch.setattr(worker, "run_js_script", recorded_run)
+    monkeypatch.setattr(parsers, "load_from_duckdb", recorded_load)
+    return handed, read
+
+
+def _a_table():
+    import pandas as pd
+
+    return pd.DataFrame({"a": [1, 2]})
+
+
+def _a_geo_table():
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    return gpd.GeoDataFrame({"a": [1, 2]}, geometry=[Point(0, 0), Point(1, 1)], crs="EPSG:4326")
+
+
+def _a_json_value():
+    return {"a": [1, 2], "name": "rows"}
+
+
+@pytest.mark.parametrize("made", [_a_table, _a_geo_table, _a_json_value], ids=["a-table", "a-geo-table", "a-json-value"])
+def test_a_javascript_node_whose_input_holds_no_raster_has_it_read_here_once(read_children, monkeypatch, made):
+    """With isolation on, a JavaScript node whose input is a table, a geo
+    table or a JSON value has it read here, once, as with isolation off: no
+    child is started, and the node is handed what it is handed with
+    isolation off."""
+    from utk_curio.sandbox.app import api, worker
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    worker._worker_init()
+    art_id = save_to_duckdb(made(), session_id="mine")
+    handed, read = _recorded_js_runs(monkeypatch)
+
+    isolated = _js_run([{"path": art_id}], [0])
+    read_while_isolated = list(read)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    in_process = _js_run([{"path": art_id}], [0])
+
+    assert isolated["stderr"] == "", isolated
+    assert in_process["stderr"] == "", in_process
+    assert read_children.reads() == [], "a child read an input that holds no raster"
+    assert read_while_isolated == [art_id], f"with isolation on, the input was read here as {read_while_isolated}"
+    assert len(handed) == 2, handed
+    assert handed[0] == handed[1], "the node was handed other inputs with isolation on"
+
+
+def test_a_javascript_node_whose_one_input_names_a_raster_has_what_it_names_read_in_one_child(
+    read_children, monkeypatch,
+):
+    """With isolation on, a JavaScript node whose one input is a stored
+    bundle that names a table and a raster has the outputs it names read in
+    one child, neither of them here, and is handed what it is handed with
+    isolation off."""
+    from utk_curio.sandbox.app import api, worker
+
+    from .conftest import _raster, _stored_bundle, _stored_with_rasters
+
+    worker._worker_init()
+    dem = _raster(read_children.folder, "dem.tif", 4)
+    bundle_id = _stored_bundle({"path": _stored_with_rasters(dem, "mine", dem)})
+    handed, read = _recorded_js_runs(monkeypatch)
+
+    isolated = _js_run(bundle_id, [0], data_type="")
+    read_while_isolated = list(read)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    in_process = _js_run(bundle_id, [0], data_type="")
+
+    assert isolated["stderr"] == "", isolated
+    assert in_process["stderr"] == "", in_process
+    assert set(read_while_isolated) <= {bundle_id}, (
+        f"with isolation on, an output the bundle names was read here: {read_while_isolated}"
+    )
+    assert read_children.reads() == ["js.inputs"], "no one child read the outputs the bundle names"
+    assert len(handed) == 2, handed
+    assert handed[0] == handed[1], "the node was handed other inputs with isolation on"
+
+
+def _saved_bundle(folder, name):
+    """A dataflow's saved bundle *name* in *folder*, as an install leaves
+    one: two parts that are whole numbers, 7 and 8, and its ``bundle.json``,
+    whose path it returns."""
+    data = folder / "data"
+    (data / "parts").mkdir(parents=True)
+    parts = []
+    for index, value in enumerate((7, 8)):
+        (data / "parts" / f"0{index}_int.json").write_text(json.dumps({"value": value}), encoding="utf-8")
+        parts.append({"index": index, "kind": "int", "format": "json", "file": f"data/parts/0{index}_int.json"})
+    bundle = data / "bundle.json"
+    bundle.write_text(json.dumps({
+        "version": 1, "parentArtifactId": name, "container": "tuple", "parts": parts,
+    }), encoding="utf-8")
+    return bundle
+
+
+def test_a_javascript_node_whose_inputs_hold_a_saved_bundle_has_them_read_in_one_child(read_children, monkeypatch):
+    """With isolation on, a JavaScript node whose circles get a table and a
+    dataflow's saved bundle, though no part of it is a raster, has both read
+    in one child, the table not here, as this sandbox reads a bundle in a
+    process of its own; the node is handed what it is handed with isolation
+    off."""
+    from utk_curio.sandbox.app import api, worker
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    worker._worker_init()
+    table_id = save_to_duckdb(_a_table(), session_id="mine")
+    name = "1700000000000_5a7ed0b1"
+    bundle = _saved_bundle(read_children.folder / ".curio" / "users" / "1" / "datasets" / "computed.node@1", name)
+    saved = {name: {"path": str(bundle), "dataType": "outputs"}}
+    handed, read = _recorded_js_runs(monkeypatch)
+
+    isolated = _js_run([{"path": table_id}, {"path": name}], [0, 1], saved_paths=saved)
+    read_while_isolated = list(read)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    in_process = _js_run([{"path": table_id}, {"path": name}], [0, 1], saved_paths=saved)
+
+    assert isolated["stderr"] == "", isolated
+    assert in_process["stderr"] == "", in_process
+    assert table_id not in read_while_isolated, "with isolation on, the table was read here"
+    assert read_children.reads() == ["js.inputs"], "no one child read the node's inputs"
+    assert len(handed) == 2, handed
+    assert handed[0] == handed[1], "the node was handed other inputs with isolation on"
+    assert json.loads(handed[0])["input_1"] == [7, 8], handed[0]
 
 
 def test_every_read_kind_runs_the_same_function_in_a_child_and_in_process(read_children, monkeypatch):

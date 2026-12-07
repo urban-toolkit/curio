@@ -1382,6 +1382,50 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
     return result_json, user_log_lines, stderr_lines
 
 
+def _js_inputs_hold_a_raster(file_path, data_type, session_id=None, saved_paths=None) -> bool:
+    """Whether a JavaScript node's input, read as :func:`execute_js_code`
+    reads it here, opens a raster or a bundle, told from the request and the
+    store's rows alone, with no value read (``parsers.artifact_holds_a_raster``):
+    an element of its list that holds a Python node's raster
+    (``stored_inputs.python_rasters``) or names an output that holds one, or
+    the one output it names. A stored wrapper that one output turns out to
+    be is told as it is read (:func:`_wrapper_names_a_raster`). Bundled
+    text that is not a literal raises ``NotALiteral``, as the read does."""
+    from utk_curio.sandbox.util.parsers import artifact_holds_a_raster
+    from utk_curio.sandbox.util.stored_inputs import is_ref, python_rasters, ref_name
+
+    def holds(name):
+        return artifact_holds_a_raster(name, session_id=session_id, saved_paths=saved_paths)
+
+    if data_type == 'outputs' and (isinstance(file_path, list) or file_path):
+        elements = file_path if isinstance(file_path, list) else read_bundle(file_path)
+        try:
+            elements = list(elements)
+        except TypeError:
+            return False  # read here, it fails as it always did
+        return any(holds(ref_name(elem)) if is_ref(elem) else bool(python_rasters(elem)) for elem in elements)
+    return bool(file_path) and holds(file_path)
+
+
+def _wrapper_names_a_raster(value, session_id=None, saved_paths=None) -> bool:
+    """Whether *value*, a node's one input as its stored output holds it,
+    is a wrapper whose outputs, read as :func:`_expand_outputs_wrapper`
+    reads them, open a raster or a bundle (``parsers.artifact_holds_a_raster``),
+    told before any is read. A wrapper an element of which holds a Python
+    node's raster by its name fails first, as it always does
+    (``stored_inputs.refuse_rasters_by_name``)."""
+    from utk_curio.sandbox.util.parsers import artifact_holds_a_raster
+    from utk_curio.sandbox.util.stored_inputs import is_ref, names_outputs, ref_name, refuse_rasters_by_name
+
+    if not names_outputs(value):
+        return False
+    refuse_rasters_by_name(value["data"])
+    return any(
+        artifact_holds_a_raster(ref_name(item), session_id=session_id, saved_paths=saved_paths)
+        for item in value["data"] if is_ref(item)
+    )
+
+
 def _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_paths, isolation):
     """``(inputs, text)``: a JavaScript node's inputs prepared in a process
     of its own (``reads.read``, ``js.inputs``) under *isolation*, read as an
@@ -1431,10 +1475,12 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     in place as :func:`execute_code` reads them.
 
     read_isolation: what gives the ``runner.IsolationConfig`` this sandbox
-    reads rasters with in processes of their own, or None. When it gives one,
-    the node's whole input is prepared in one such process
-    (:func:`_js_inputs_in_a_child`), before Node starts, and none of it is
-    read here.
+    reads rasters with in processes of their own, or None. When it gives one
+    and the node's input holds a raster or a bundle
+    (:func:`_js_inputs_hold_a_raster`, :func:`_wrapper_names_a_raster`), the
+    whole input is prepared in one such process (:func:`_js_inputs_in_a_child`),
+    before Node starts, and none of it is read here. Any other input is read
+    here, once, as with isolation off.
 
     Input is loaded from Python DuckDB, serialized to JSON, and embedded directly
     in the script piped to `node --input-type=module` via stdin - no temp files.
@@ -1451,9 +1497,11 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     import time
     import traceback
 
+    from utk_curio.sandbox.reads.geo_open import ReadInAChild
     from utk_curio.sandbox.util.parsers import (
         load_artifact, save_to_duckdb, detect_kind,
     )
+    from utk_curio.sandbox.util.rasters import close_datasets
 
     t0 = time.perf_counter()
     cwd = launch_dir or os.getcwd()
@@ -1484,20 +1532,34 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                     ))
             elif file_path:
                 input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
+            if isolation is not None and _wrapper_names_a_raster(input_data, session_id, saved_paths):
+                raise ReadInAChild("raster")
             input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
 
+        def read_in_a_child():
+            return _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_paths, isolation)
+
         # A read's KeyError fails the run as execute_code's does: Node never
-        # starts. With isolation on, the whole input is read once, in one
-        # process of its own; else here, as this sandbox runs nodes here.
+        # starts. With isolation on, an input that holds a raster or a bundle
+        # is read whole, once, in one process of its own; any other input is
+        # read here, once, as this sandbox reads it with isolation off.
         isolation = read_isolation() if read_isolation is not None and file_path else None
         prepared = None
         try:
-            if isolation is not None:
-                prepared = _js_inputs_in_a_child(
-                    file_path, data_type, input_slots, session_id, saved_paths, isolation,
-                )
+            if isolation is not None and _js_inputs_hold_a_raster(file_path, data_type, session_id, saved_paths):
+                prepared = read_in_a_child()
             else:
-                load()
+                try:
+                    load()
+                except ReadInAChild:
+                    # A raster or a bundle met as the input was read here:
+                    # what was read goes, and the whole input is read in one
+                    # process of its own.
+                    if isolation is None:
+                        raise
+                    close_datasets(input_data)
+                    input_data = None
+                    prepared = read_in_a_child()
         except KeyError as refused:
             raise InputNotLoaded(refused) from None
 
@@ -1573,8 +1635,6 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     finally:
         # Node has ended, or never started: each raster read for the run is
         # closed, at any depth of its input.
-        from utk_curio.sandbox.util.rasters import close_datasets
-
         close_datasets(input_data)
     # No release here either: see the note in execute_code. The JS path is the
     # one where dropping the connection mid-flight actually bit, since several
