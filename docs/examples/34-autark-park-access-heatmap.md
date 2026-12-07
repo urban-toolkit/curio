@@ -65,7 +65,7 @@ rows and 30 columns over the area the document loads:
 
 The map draws the layers the data node hands on, by their table names, with the heatmap last. Its
 `getFnv`, `count.tip_parks`, names the band by its aggregate and table, `opacity` lets the streets
-show through the cells, and `legend` shows the band's range beside the map.
+show through the cells, and `legend` shows the band's range in the map's bottom right corner.
 
 ```json
 "map": { "layerRefs": [
