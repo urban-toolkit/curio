@@ -182,6 +182,21 @@ def test_code_held_in_a_string_and_other_names_of_zlib_are_no_call():
     assert _calls(source, "form.py") == Counter()
 
 
+def test_the_names_of_the_four_modules_that_do_not_decompress_are_no_call():
+    source = (
+        "import bz2\nimport gzip\nimport lzma\nimport zlib\n\n"
+        "def f(data):\n"
+        "    try:\n"
+        "        packer = zlib.compressobj(zlib.Z_BEST_SPEED, wbits=zlib.MAX_WBITS, memLevel=zlib.DEF_MEM_LEVEL)\n"
+        "        packed = (packer.compress(data), gzip.compress(data), bz2.compress(data), lzma.compress(data))\n"
+        "        return packed, zlib.crc32(data), zlib.adler32(data)\n"
+        "    except (zlib.error, gzip.BadGzipFile, lzma.LZMAError):\n"
+        "        return None\n"
+    )
+
+    assert _calls(source, "form.py") == Counter()
+
+
 def test_the_loader_a_json_dataset_gives_node_code_is_no_call():
     module = "backend/app/datasets/domain/catalog_item.py"
     source = (PACKAGE / module).read_text(encoding="utf-8")
