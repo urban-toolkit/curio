@@ -65,22 +65,29 @@ def _relay_sandbox_reply(resp, *, label, file_name, t0, error_prefix=None):
 
     ``resp`` must come from a ``stream=True`` call. ``error_prefix`` set means a
     non-2xx reply becomes ``"<prefix>: <reason>"`` with a 500, which is what the
-    JSON routes have always answered; unset, the sandbox's status and body pass
-    through, which is what the Arrow client reads (415 means "ask for JSON").
+    JSON routes have always answered: a refusal's own words
+    (:data:`RELAYED_REFUSALS`), else the reply's status in words, as ``404
+    Client Error``. The reply's status line, which names the address and what
+    the sandbox was asked, goes to this process's log alone. Unset, the
+    sandbox's status and body pass through, which is what the Arrow client
+    reads (415 means "ask for JSON").
     """
     if error_prefix is not None and not resp.ok:
+        refusal = failure = None
         try:
             refusal = _refusal_in(resp)
-            if refusal is not None:
-                message = f'{error_prefix}: {refusal}'
-            else:
+            if refusal is None:
                 resp.raise_for_status()
-                message = f'{error_prefix}: HTTP {resp.status_code}'
-        except Exception as e:
-            message = f'{error_prefix}: {str(e)}'
+        except Exception as e:  # noqa: BLE001 - logged below; the answer is the status
+            failure = e
         finally:
             resp.close()
-        return message, 500
+        if refusal is not None:
+            return f'{error_prefix}: {refusal}', 500
+        status = resp.status_code
+        print(f"[{label}] id={file_name} failed status={status} url={getattr(resp, 'url', '')} "
+              f"error={failure}", flush=True)
+        return f"{error_prefix}: {status} {'Client' if status < 500 else 'Server'} Error", 500
 
     forwarded = {
         k: v for k, v in resp.headers.items()

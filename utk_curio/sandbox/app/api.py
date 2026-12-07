@@ -591,11 +591,14 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
             'fileName': art_id,
         }), 415
     except Exception as e:
+        # The name of the failure alone: the backend relays this route's
+        # answer as it is, and what the read said of where it looked goes to
+        # this process's log, as /get's JSON failures do.
+        print(f"[sandbox /get arrow] failed  fileName={art_id}\n"
+              f"{_tb.format_exc()}", file=sys.__stderr__, flush=True)
         return jsonify({
             'error': type(e).__name__,
-            'message': str(e),
             'fileName': art_id,
-            'traceback': _tb.format_exc(),
         }), 500
 
     table_schema = parquet_file.schema_arrow
