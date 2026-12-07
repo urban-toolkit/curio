@@ -798,17 +798,23 @@ def _take_from_child(path):
     was made. Only the sandbox running as root can take it, and only then does
     a child run as another account. A file that cannot be taken, that is not
     a regular file (``output_files.open_regular_file``), or that has another
-    name than *path*, as the descriptor opened reads it, fails the persist
-    rather than stay writable or change what its other name holds, and its
-    name *path* is removed: no row names it yet.
+    name than *path* and is not yet one the store keeps
+    (``exec_folders.fixed_copy``, as a raster a node hands on as it was
+    staged is), fails the persist rather than stay writable, and its name
+    *path* is removed: no row names it yet.
     """
     import errno
+
+    from utk_curio.sandbox.isolation import exec_folders
 
     if os.geteuid() != 0:
         return
     try:
         with output_files.open_regular_file(path) as handle:
-            if os.fstat(handle.fileno()).st_nlink != 1:
+            status = os.fstat(handle.fileno())
+            if status.st_nlink != 1:
+                if exec_folders.fixed_copy(status):
+                    return  # one the store keeps already, as it was staged: kept as it is
                 raise OSError(errno.EPERM, "a file of several names")
             os.fchown(handle.fileno(), os.geteuid(), os.getegid())
             os.fchmod(handle.fileno(), STORED_FILE_MODE)
