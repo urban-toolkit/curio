@@ -1003,8 +1003,10 @@ export const NodeContainer = ({
                                     ? {
                                         marginLeft: "auto", flexShrink: 1, minWidth: 0,
                                         overflowX: "clip", justifyContent: "flex-end",
-                                        // Room for the last one's focus ring.
-                                        paddingRight: "3px",
+                                        // Room for the first and the last one's
+                                        // focus rings, the last one where it
+                                        // sits in any header.
+                                        paddingLeft: "3px", paddingRight: "3px", marginRight: "-3px",
                                     }
                                     : {}),
                             }}

@@ -39,8 +39,9 @@ const STEPS = 2;
  * change while neither box changes size, or can give room back: when it
  * changes, the header is measured anew from its first step, before the page
  * is drawn. While the title is being edited or the header is not laid out,
- * the steps stay as they are, and a new key waits until the title can be
- * measured again.
+ * the steps stay as they are, and a new key waits: the header is measured
+ * anew once the title is back or the header is laid out, which may be a
+ * frame after it shows again.
  */
 export function useHeaderFit(header: HTMLElement | null, resetKey: string): HeaderFit {
   // How many steps the header takes: 0 none, 1 compact pills, 2 the tools aside too.
