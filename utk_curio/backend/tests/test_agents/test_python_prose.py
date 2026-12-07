@@ -24,6 +24,11 @@ from pathlib import Path
 
 import pytest
 
+# The real native-tools trial, taken before ``conftest``'s
+# ``_endpoint_not_asked_about_tools`` puts its stand-in in each test, as the
+# trial's own tests take it (``test_tools_trial.py``).
+from utk_curio.backend.app.agents.infrastructure.providers import probe_native_tools as _REAL_PROBE
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
 AGENTS = REPO_ROOT / "agents"
 BASE = AGENTS / "agent.curio.builtin@1"
@@ -266,26 +271,36 @@ def test_the_title_call_sends_the_title_page(monkeypatch):
 def test_the_trial_and_the_monitors_check_send_the_model_checks_page(tmp_path, monkeypatch):
     """What the native-tools trial asks, the description of the one tool it
     offers, and what /monitor's check of a model asks are the sections of
-    ``model-checks.md``. With ``--dev`` an edit to the page reaches what the
-    trial and the check send, on an OpenAI-compatible endpoint and on
-    Gemini, and the tool keeps the name the code gives it."""
+    ``model-checks.md``, the trial's two with the tool's name written where
+    they say ``{tool}``, so what is sent reads as before. With ``--dev`` an
+    edit to the page reaches what the trial and the check send, on an
+    OpenAI-compatible endpoint and on Gemini, and the tool keeps the name the
+    code gives it. The trial is the real one, not the suite's stand-in
+    (``conftest``'s ``_endpoint_not_asked_about_tools``)."""
     from utk_curio.backend.app.agents.infrastructure import providers
     from utk_curio.backend.app.common import service_checks
     from utk_curio.backend.tests._support import gemini_transport as gemini
 
     _fresh_loader(monkeypatch)
     page = providers.CHECKS_PAGE
-    assert providers._trial_messages() == [{"role": "user", "content": _section(page, "native-tools-trial")}]
-    assert providers._trial_tool()["description"] == _section(page, "native-tools-trial-tool")
-    assert providers._reply_check_messages() == [{"role": "user", "content": _section(page, "reply-check")}]
+    assert tuple(_section(page, name) for name in ("native-tools-trial", "native-tools-trial-tool", "reply-check")) == (
+        "Call the {tool} tool.", "Answer this check by calling {tool}.", "Reply with OK.",
+    )
+    assert providers._trial_messages() == [{"role": "user", "content": "Call the ping tool."}]
+    assert providers._trial_tool() == {
+        "name": "ping",
+        "description": "Answer this check by calling ping.",
+        "parameters": {"type": "object", "properties": {}},
+    }
+    assert providers._reply_check_messages() == [{"role": "user", "content": "Reply with OK."}]
 
     base = _agents_copy(tmp_path, monkeypatch)
     _dev(monkeypatch)
     file = base / page
     text = file.read_text(encoding="utf-8")
     for old, new in (
-        ("Call the ping tool.", "Call the edited ping tool."),
-        ("Answer this check by calling ping.", "Answer this edited check by calling ping."),
+        ("Call the {tool} tool.", "Call the edited {tool} tool."),
+        ("Answer this check by calling {tool}.", "Answer this edited check by calling {tool}."),
         ("Reply with OK.", "Reply with EDITED."),
     ):
         assert text.count(old) == 1, old
@@ -302,14 +317,20 @@ def test_the_trial_and_the_monitors_check_send_the_model_checks_page(tmp_path, m
         return providers.ChatTurn(text="OK", stop_reason="stop")
 
     monkeypatch.setattr(providers, "_openai_whole_turn", whole_turn)
+    monkeypatch.setattr(providers, "probe_native_tools", _REAL_PROBE)
     config = providers.ProviderConfig(api_key="k", api_type="openai_compatible",
                                       base_url="http://endpoint.invalid/v1", model="m")
-    assert providers.probe_native_tools(config)[2] == providers.TRIAL_CALLED
-    assert providers.model_reply_outcome(config, seconds=15) == service_checks.online()
-    (trial, (tool,)), (check, offered) = sent
+    answer = providers.probe_native_tools(config)
+    ((trial, (tool,)),) = sent
     assert trial == [{"role": "user", "content": "Call the edited ping tool."}]
-    assert (tool["name"], tool["description"]) == ("ping", "Answer this edited check by calling ping.")
-    assert check == [{"role": "user", "content": "Reply with EDITED."}] and not offered
+    assert tool == {
+        "name": "ping",
+        "description": "Answer this edited check by calling ping.",
+        "parameters": {"type": "object", "properties": {}},
+    }
+    assert answer[2] == providers.TRIAL_CALLED
+    assert providers.model_reply_outcome(config, seconds=15) == service_checks.online()
+    assert sent[1:] == [([{"role": "user", "content": "Reply with EDITED."}], None)]
 
     requests = gemini.send_to(monkeypatch, lambda request: gemini.answered(gemini.reply({"text": "OK"})))
     on_gemini = providers.ProviderConfig(api_key="k", api_type="gemini", base_url="", model="gemini-x")
@@ -604,6 +625,30 @@ def test_no_moved_text_is_left_in_python(monkeypatch):
         if piece in literal
     })
     assert not left, "moved text still in Python:\n" + "\n".join(left[:40])
+
+
+def test_no_python_string_holds_a_model_checks_text(monkeypatch):
+    """The model checks' texts are shorter than the pieces the scan above
+    looks for, so each is looked for whole: as the page writes it and as it
+    is sent, the trial's tool named. No string in ``utk_curio/``'s Python
+    holds one."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    _fresh_loader(monkeypatch)
+    page = providers.CHECKS_PAGE
+    written = [_section(page, name) for name in ("native-tools-trial", "native-tools-trial-tool", "reply-check")]
+    sent = [
+        providers._trial_messages()[0]["content"],
+        providers._trial_tool()["description"],
+        providers._reply_check_messages()[0]["content"],
+    ]
+    assert sent == ["Call the ping tool.", "Answer this check by calling ping.", "Reply with OK."]
+    texts = sorted(set(written + sent))
+    assert len(texts) == 5, texts
+    python = _python_strings()
+    assert len(python) > 1000, "the scan found almost no Python strings"
+    left = sorted(f"{location}: {text!r}" for location, literal in python for text in texts if text in literal)
+    assert not left, "a model check's text is still in Python:\n" + "\n".join(left)
 
 
 def test_a_page_s_sections_are_read_strictly(tmp_path, monkeypatch):

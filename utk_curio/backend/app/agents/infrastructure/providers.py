@@ -162,7 +162,9 @@ what failed is read by its kind and status, never its text.
 
 The words the trial and the check send, the trial's tool's description among
 them, are sections of the base entry's :data:`CHECKS_PAGE`, read through
-``agent_text`` when they are sent, as every text a model reads is.
+``agent_text`` when they are sent, as every text a model reads is. The code
+writes the trial's tool's name, :data:`_TRIAL_TOOL_NAME`, where its two
+sections say ``{tool}``.
 
 The dispatch below was extracted verbatim from ``app/api/routes.py::_call_llm``
 (behavior-preserving) and is the seam a future LangChain adapter would sit behind.
@@ -250,11 +252,17 @@ _RETRY_AFTER_MAX_S = 60.0
 #: (google-generativeai) gave each request, and the limit Anthropic's SDK
 #: gives each of its own. Gemini's SDK has none of its own.
 GEMINI_WAIT_S = 600.0
-#: Where a Gemini request goes: the Gemini API's own address, in the version
-#: of its API the old SDK asked, named so no setting of the SDK's
-#: environment moves it.
+#: Where a Gemini request goes when no section of ``--llm-endpoint-file``
+#: names another place (:func:`_provider_base_url`): the Gemini API's own
+#: address, in the version of its API the old SDK asked, named so no setting
+#: of the SDK's environment moves it.
 _GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/"
 _GEMINI_API_VERSION = "v1beta"
+#: Where an Anthropic request goes when no section of the endpoint file
+#: names another place: the address Anthropic's SDK sends to by default,
+#: named so no setting of the SDK's environment (``ANTHROPIC_BASE_URL``)
+#: moves it.
+_ANTHROPIC_BASE_URL = "https://api.anthropic.com/"
 #: The finish reasons a whole Gemini turn is taken with, by their names: none
 #: given, the reply's end, and the output cap. The old SDK raised on any other.
 _GEMINI_WHOLE_REASONS = frozenset({"", "FINISH_REASON_UNSPECIFIED", "STOP", "MAX_TOKENS"})
@@ -278,11 +286,12 @@ class ProviderConfig:
     ``api_type`` selects the backend: ``"anthropic"``, ``"gemini"``, or
     ``"openai_compatible"`` (the default, used by OpenAI, Ollama, vLLM, a
     LiteLLM gateway, etc.). ``base_url`` is the openai-compatible backend's
-    endpoint. An Anthropic or Gemini turn, and /monitor's check of such a
-    model, go to it when it is set, as an Anthropic or Gemini section of
-    ``--llm-endpoint-file`` may set it, else to the provider's own API; a
-    user's configuration of either takes none (``llm_configs``), and a
-    listing of their models always asks the provider's own API.
+    endpoint. An Anthropic or Gemini request, a turn, /monitor's check of a
+    model and a listing of the models alike, goes to it only on a section of
+    ``--llm-endpoint-file`` (``on_deployment``), else to the provider's own
+    API (:func:`_provider_base_url`): a user's configuration of either
+    takes none (``llm_configs``), and API Settings' listing of their models,
+    which holds what a person typed, asks the provider's own API too.
 
     The rest say where the config came from (``provider_config.resolve_llm``):
     the LLM configuration's id and label, and ``source`` (``default``,
@@ -558,16 +567,30 @@ def _cache_breakpoints(kinds: list[str]) -> list[int]:
     return sorted({*shared[-1:], *handed[-1:]})
 
 
+def _provider_base_url(config: ProviderConfig) -> str:
+    """Where every Anthropic or Gemini request on *config* goes: a turn,
+    whole or streamed, /monitor's check of a model, and a listing of the
+    models. On a section of ``--llm-endpoint-file`` (``config.on_deployment``)
+    that names a ``base_url``, that URL, ending in one slash, so each SDK
+    keeps its path when it adds its own (``v1/messages``, ``v1beta/models``);
+    on any other configuration, a user's own and the one API Settings lists
+    models with among them, the provider's own API
+    (:data:`_ANTHROPIC_BASE_URL`, :data:`_GEMINI_BASE_URL`), whatever URL it
+    holds."""
+    named = (config.base_url or "").strip() if config.on_deployment else ""
+    if named:
+        return named.rstrip("/") + "/"
+    return _ANTHROPIC_BASE_URL if (config.api_type or "").strip() == "anthropic" else _GEMINI_BASE_URL
+
+
 def _anthropic_client(config: ProviderConfig, **settings):
     """A client of Anthropic's SDK on *config*'s key, made with *settings*
-    (a limit, retries): for a turn or a check on an Anthropic section of
-    ``--llm-endpoint-file`` that names a base URL, at that URL, else where
-    the SDK sends by default."""
+    (a limit, retries), for each request on Anthropic: a turn, whole or
+    streamed, /monitor's check of a model and a listing of the models, each
+    sent to :func:`_provider_base_url`."""
     import anthropic
 
-    if config.base_url:
-        settings["base_url"] = config.base_url
-    return anthropic.Anthropic(api_key=config.api_key, **settings)
+    return anthropic.Anthropic(api_key=config.api_key, base_url=_provider_base_url(config), **settings)
 
 
 def _anthropic_system(messages: list, not_given):
@@ -887,16 +910,15 @@ def _gemini_stopped(reason: str) -> None:
         raise ReplyWithheld(agent_text.message("turn.reply-stopped", reason=reason))
 
 
-def _gemini_client(config: ProviderConfig, seconds: float, base_url: str = ""):
+def _gemini_client(config: ProviderConfig, seconds: float):
     """A client of Gemini's SDK (google-genai) for one request on *config*'s
     key, to be closed once the request ends: the key goes in that request's
     own header, never in its URL. Each wait of the request is at most
     *seconds*. A configuration with no key sends one Google refuses, never
     a key of the server's environment, which the SDK reads when given none.
     The request goes to the Gemini API, never Vertex AI, in
-    :data:`_GEMINI_API_VERSION`: at *base_url* when given, a turn's or a
-    check's on a Gemini section of ``--llm-endpoint-file`` that names one,
-    else at :data:`_GEMINI_BASE_URL`."""
+    :data:`_GEMINI_API_VERSION`, at :func:`_provider_base_url`: a turn, a
+    check and a listing alike."""
     from google import genai
     from google.genai import types
 
@@ -904,7 +926,7 @@ def _gemini_client(config: ProviderConfig, seconds: float, base_url: str = ""):
         api_key=(config.api_key or "").strip() or "no-key",
         vertexai=False,
         http_options=types.HttpOptions(
-            base_url=base_url or _GEMINI_BASE_URL, api_version=_GEMINI_API_VERSION,
+            base_url=_provider_base_url(config), api_version=_GEMINI_API_VERSION,
             timeout=round(seconds * 1000),
         ),
     )
@@ -1309,7 +1331,7 @@ def _one_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice
     elif api_type == "gemini":
         contents = _gemini_contents(messages)
         asked = _gemini_config(messages, max_output_tokens, tools, tool_choice)
-        with _gemini_client(config, GEMINI_WAIT_S, base_url=config.base_url) as client:
+        with _gemini_client(config, GEMINI_WAIT_S) as client:
             response = _gemini_resent(
                 lambda: client.models.generate_content(model=config.model, contents=contents, config=asked)
             )
@@ -1734,7 +1756,7 @@ def _one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choi
         started = time.monotonic()
         # The client stays open while its stream is read, and closes it when
         # its reader stops.
-        with _gemini_client(config, GEMINI_WAIT_S, base_url=config.base_url) as client:
+        with _gemini_client(config, GEMINI_WAIT_S) as client:
             chunks = _gemini_resent(lambda: _gemini_begun(
                 client.models.generate_content_stream(model=config.model, contents=contents, config=asked),
                 usage_out,
@@ -1782,33 +1804,43 @@ def stream_chat_completion(
 #: trial's message, the description of the tool it offers, and the check's
 #: message.
 CHECKS_PAGE = "model-checks.md"
-#: The name of the one tool a native-tools trial offers. The tool does
-#: nothing: the trial only learns whether the model calls it.
+#: The name of the one tool a native-tools trial offers, which both of the
+#: trial's sections of :data:`CHECKS_PAGE` say where they hold ``{tool}``.
+#: The tool does nothing: the trial only learns whether the model calls it.
 _TRIAL_TOOL_NAME = "ping"
+
+
+def _checks_section(name: str, **values: str) -> str:
+    """The section *name* of :data:`CHECKS_PAGE`, each place it holds, such
+    as ``{tool}``, filled from *values*. Raises ``AgentTextError``, naming
+    the page and the section, when the section has no place for a value or
+    keeps one no value fills."""
+    where = f"{agent_text.PAGE_PREFIX}{CHECKS_PAGE}, section {name}"
+    return agent_text.fill(agent_text.section(CHECKS_PAGE, name), values, where)
 
 
 def _trial_tool() -> dict:
     """The one tool a native-tools trial offers, in the shape a run's tools
     are given, its description the section ``native-tools-trial-tool`` of
-    :data:`CHECKS_PAGE`."""
+    :data:`CHECKS_PAGE`, which names the tool."""
     return {
         "name": _TRIAL_TOOL_NAME,
-        "description": agent_text.section(CHECKS_PAGE, "native-tools-trial-tool"),
+        "description": _checks_section("native-tools-trial-tool", tool=_TRIAL_TOOL_NAME),
         "parameters": {"type": "object", "properties": {}},
     }
 
 
 def _trial_messages() -> list:
     """What a native-tools trial asks: the section ``native-tools-trial`` of
-    :data:`CHECKS_PAGE`."""
-    return [{"role": "user", "content": agent_text.section(CHECKS_PAGE, "native-tools-trial")}]
+    :data:`CHECKS_PAGE`, which names the tool."""
+    return [{"role": "user", "content": _checks_section("native-tools-trial", tool=_TRIAL_TOOL_NAME)}]
 
 
 def _reply_check_messages() -> list:
     """What /monitor's check of each of this Curio's own models asks it
     (:func:`model_reply_outcome`): the section ``reply-check`` of
     :data:`CHECKS_PAGE`, one short reply, capped as the trial is."""
-    return [{"role": "user", "content": agent_text.section(CHECKS_PAGE, "reply-check")}]
+    return [{"role": "user", "content": _checks_section("reply-check")}]
 
 
 #: The trial's output cap, and the room a model that thinks gets on top of it
@@ -1912,6 +1944,10 @@ def list_provider_models(config: ProviderConfig, *, timeout: float = 20.0,
     turned down with a 503 is sent again after each wait of
     :data:`_RESEND_WAITS_S`.
 
+    An Anthropic or Gemini listing asks where that provider's turns go
+    (:func:`_provider_base_url`); an OpenAI-compatible one asks ``base_url``
+    whenever it holds one.
+
     Raises :class:`ModelListingUnavailable` when the endpoint cannot answer. The
     caller decides what to do about that; ``model_catalog`` holds the fallback.
     """
@@ -1929,9 +1965,7 @@ def list_provider_models(config: ProviderConfig, *, timeout: float = 20.0,
 
     try:
         if api_type == "anthropic":
-            import anthropic
-
-            client = anthropic.Anthropic(api_key=config.api_key, timeout=timeout, **retries)
+            client = _anthropic_client(config, timeout=timeout, **retries)
             return sorted(
                 {m.id for m in client.models.list() if getattr(m, "id", None)}
             )
@@ -2043,7 +2077,7 @@ def _ask_for_a_reply(config: ProviderConfig, messages: list, seconds: float) -> 
     elif config.api_type == "gemini":
         contents = _gemini_contents(messages)
         asked = _gemini_config(messages, REPLY_CHECK_MAX_TOKENS, None, None)
-        with _gemini_client(config, seconds, base_url=config.base_url) as client:
+        with _gemini_client(config, seconds) as client:
             # No waits: a request Gemini turns down as busy is not sent again.
             response = _gemini_resent(
                 lambda: client.models.generate_content(model=config.model, contents=contents, config=asked), ()

@@ -172,7 +172,7 @@ models=claude-haiku-4-5
 |---|---|
 | `api_key` | The endpoint's key. Required; a keyless server such as Ollama takes any placeholder. |
 | `models` | The models it offers, comma-separated. Required. |
-| `base_url` | Its URL. Leave it out for the provider's own endpoint. For `anthropic` and `gemini`, the address before the API's version (`/v1`, `/v1beta`), which their SDKs add. |
+| `base_url` | Its URL. Leave it out for the provider's own endpoint. For `anthropic` and `gemini`, the API's root, without `/v1` or `/v1beta`, which each SDK adds after any path the URL holds; the section's agent turns, /monitor's checks and the listing of its models all go there. |
 | `provider` | `openai_compatible` (the default), `anthropic` or `gemini`. |
 
 Lines starting with `#` or `;` are comments. Each section is a read-only
@@ -826,10 +826,12 @@ It has two tabs. **Status**, `/monitor`, shows:
   backend, and the browser.
 
 The home process checks the status row's items and the AI row's models once
-an hour, each item's check at most 15 seconds long:
+an hour:
 
 - **Language models**: each endpoint of `--llm-endpoint-file` lists its
-  models with its key, which spends no tokens.
+  models with its key, which spends no tokens, at the section's `base_url`
+  (an `anthropic` or `gemini` section's included), else at the provider's own
+  API.
 - **Web search**: one search, as the agents' web search asks it.
 - **OpenStreetMap Overpass**: its status page.
 - **OpenStreetMap Nominatim**: its status endpoint, in the place search's
@@ -847,6 +849,12 @@ an hour, each item's check at most 15 seconds long:
   Query issue; an error a gateway sends inside its answer reads Offline,
   with the HTTP status the error names when it names one. These replies
   count in none of the page's figures.
+
+An endpoint's listing and a model's reply wait at most 15 seconds at each
+step, and one not done in 20 seconds reads Offline, timed out. Each request
+of the other checks ends within 15 seconds from when it may go: a host of
+several Discovery sources asks them one after another, and Nominatim's waits
+for its slot first.
 
 A start sends nothing until `/api/monitor` is first asked, then checks every
 hour from then on. The monitor page asks it when opened, and so do the
@@ -986,7 +994,7 @@ flooding it cannot push real errors out of the log.
 | A `docker compose` command stops on `env file .../.secrets/searxng.env not found` | The [web search](#web-search) overlay is in `COMPOSE_FILE` and the checkout has no key for it: make it (step 1). |
 | Nodes fail and you cannot see why | Open `/monitor`. The error log there holds the last failures with their tracebacks, and survives longer than `.curio/messages.log`, which is truncated on every launch. |
 | `/monitor` says the sandbox is unreachable | The sandbox process is down or not answering within 3s. The rest of the page stays current; check `docker compose logs curio`. |
-| `/monitor`'s status row says a service is **Offline** | It did not answer the last hourly check within 15 seconds, or answered with the HTTP status its hover card gives. Check that the server reaches the service; the row changes at the next check. For Language models, the card says how many endpoints of `--llm-endpoint-file` are offline, and an endpoint whose listing from an earlier check has not returned yet reads as timed out until it does. |
+| `/monitor`'s status row says a service is **Offline** | It did not answer the last hourly check in time (15 seconds a request; for Language models, 15 seconds at each step of an endpoint's listing, or 20 in all), or answered with the HTTP status its hover card gives. Check that the server reaches the service; the row changes at the next check. For Language models, the card says how many endpoints of `--llm-endpoint-file` are offline, and an endpoint whose listing from an earlier check has not returned yet reads as timed out until it does. |
 | `/monitor`'s status row says a service has a **Query issue** | The service answers, but in a shape Curio cannot read, or with no results; for Language models, the endpoint lists no models. For a Discovery source, re-record the contract answers (`scripts/record_discovery_fixtures.py --only contracts`) and read the diff: its provider needs the change. |
 | `/monitor`'s AI row says a model is **Offline** | The model did not reply at the last hourly check: no answer, timed out (a read of the reply waited 15 seconds, or the check was not done in 20), or the HTTP status its hover card gives, which behind a gateway is the status the gateway's error for the model's server named. Language models can read Online meanwhile, as a gateway lists the models its settings name whether or not their servers answer. Check the server that serves the model; the row changes at the next check. |
 | `/monitor`'s AI row says a model has a **Query issue** | The model replied, but its reply stopped before the model finished, or the provider withheld it. Agent runs on that model can fail the same way. |

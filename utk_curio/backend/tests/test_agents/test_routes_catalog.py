@@ -483,9 +483,9 @@ class TestProviderModels:
 
         The suite's stand-in endpoint URL is unroutable on purpose so a
         forgotten stub cannot reach anything - but that only protects the
-        OpenAI-compatible path. The Anthropic and Gemini SDKs ignore
-        ``base_url`` and always talk to their own hosts, so listing them needs
-        its own net. Each ``_fake_*`` helper below overrides these.
+        OpenAI-compatible path. An Anthropic or Gemini listing asked here
+        goes to the provider's own host whatever URL was typed, so listing
+        them needs its own net. Each ``_fake_*`` helper below overrides these.
         """
         import anthropic
         import openai
@@ -647,6 +647,35 @@ class TestProviderModels:
         assert seen["api_key"] == "sk-ant-typed"
         assert body["listable"] is True
         assert "claude-sonnet-5" in body["models"]
+
+    def test_a_typed_url_moves_no_anthropic_or_gemini_listing(self, client, user_and_token, monkeypatch):
+        # A user's own Anthropic or Gemini configuration takes no base URL, so
+        # a URL typed beside one is not where its listing goes: each asks the
+        # provider's own API.
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        _, token = user_and_token
+        seen = self._fake_anthropic(monkeypatch, models=["claude-sonnet-5"])
+        body = client.post(
+            self.URL,
+            headers=_auth(token),
+            json={"apiType": "anthropic", "baseUrl": "https://typed.example.test/", "apiKey": "sk-ant-typed"},
+        ).get_json()
+        assert body["models"] == ["claude-sonnet-5"]
+        assert seen["base_url"] == "https://api.anthropic.com/"
+
+        def answer(_request):
+            return gemini.listing(("models/gemini-2.0-flash", ["generateContent"]))
+
+        requests = gemini.send_to(monkeypatch, answer)
+        body = client.post(
+            self.URL,
+            headers=_auth(token),
+            json={"apiType": "gemini", "baseUrl": "https://typed.example.test/", "apiKey": "AIza-typed"},
+        ).get_json()
+        assert body["models"] == ["gemini-2.0-flash"]
+        assert [(request.url.host, request.url.path) for request in requests] == [
+            ("generativelanguage.googleapis.com", "/v1beta/models")]
 
     def test_gemini_offers_only_models_that_can_chat(
         self, client, user_and_token, monkeypatch

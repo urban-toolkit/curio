@@ -12,8 +12,10 @@ armed as for every test. Test addresses end in ``.invalid`` or ``.test``.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
+import shutil
 import stat
 import threading
 import types
@@ -888,15 +890,72 @@ class TestTheModelChecks:
                 thread.join(10)
         assert (listed, replied) == (service_checks.offline(service_checks.TIMED_OUT), ONLINE)
 
-    def test_a_check_that_raises_reads_offline_and_logs_its_kind_alone(self, caplog):
+    def test_a_check_that_raises_leaves_its_model_as_it_was_and_logs_its_kind_alone(self, monkeypatch, caplog):
+        """What a model's reply raises is raised again once its thread is
+        joined, so a round leaves the model as it was, as it leaves an item
+        whose check raises, and logs the kind alone."""
+        failure = RuntimeError("https://zqx.invalid/v1 with key zqx-secret")
+
         def raising(_config, *, seconds):
-            raise RuntimeError("https://zqx.invalid/v1 with key zqx-secret")
+            raise failure
+
+        model = _model()
+        with pytest.raises(RuntimeError) as raised:
+            checks.check_model(model, reply=raising, seconds=1)
+        assert raised.value is failure
+
+        monkeypatch.setattr(checks, "roster", _row())
+        status.put_outcome(model.id, ONLINE, at=AT)
+
+        def plan(_items):
+            return [(model, functools.partial(checks.check_model, model, reply=raising, seconds=1))]
 
         caplog.set_level(logging.WARNING)
-        outcome = checks.check_model(_model(), reply=raising, seconds=1)
-        assert outcome == service_checks.offline(service_checks.NO_ANSWER)
-        assert "RuntimeError" in caplog.text
+        assert status.run_round(checks_of=plan) is True
+        kept = status.read()["items"][model.id]
+        assert (kept["state"], kept["lastChecked"]) == ("online", AT_STAMP)
+        assert f"The status check of {model.id} failed with RuntimeError" in caplog.text
         assert "zqx" not in caplog.text
+
+    @pytest.mark.parametrize("old, new, kind", [
+        ("## reply-check", "## reply-checks", "AgentTextError"),
+        ("Reply with OK.", "Reply with {{no.such.field}}.", "PromptTemplateError"),
+    ], ids=["a-section-renamed", "a-marker-no-field-defines"])
+    def test_a_page_of_the_checks_words_that_cannot_be_read_sends_nothing_and_leaves_each_model_as_it_was(
+            self, tmp_path, monkeypatch, caplog, old, new, kind):
+        """The check's words are read before anything is asked, so a broken
+        ``model-checks.md`` sends nothing: each model's check raises, and the
+        round leaves the model as it was and logs the kind alone, never the
+        page or where it is. Read as under ``--dev``, from a copy of the base
+        entry."""
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        base = tmp_path / agent_text.base_dir().name
+        shutil.copytree(agent_text.base_dir(), base)
+        page = base / providers.CHECKS_PAGE
+        text = page.read_text(encoding="utf-8")
+        assert text.count(old) == 1, old
+        page.write_text(text.replace(old, new), encoding="utf-8")
+        monkeypatch.setattr(agent_text, "base_dir", lambda: base)
+        monkeypatch.setenv("CURIO_DEV", "1")
+
+        fake = _fake_chat(monkeypatch, {})
+        llm_deployment.offer(monkeypatch, llm_deployment.endpoint(
+            base_url=self.URL, models=("deepseek-chat", "qwen3-coder")))
+        listed = checks.models()
+        assert [model.id for model in listed] == ["llm:deepseek-chat", "llm:qwen3-coder"]
+        for model in listed:
+            status.put_outcome(model.id, ONLINE, at=AT)
+
+        caplog.set_level(logging.WARNING)
+        assert status.run_round(checks_of=_models_alone(monkeypatch)) is True
+        assert fake.made == fake.asked == []
+        held = status.read()["items"]
+        for model in listed:
+            assert (held[model.id]["state"], held[model.id]["lastChecked"]) == ("online", AT_STAMP)
+            assert f"The status check of {model.id} failed with {kind}" in caplog.text
+        assert "model-checks" not in caplog.text
+        assert str(tmp_path) not in caplog.text
 
     def test_a_whole_reply_reads_online_and_so_does_one_the_cap_cut(self, monkeypatch):
         """Asked as a turn asks, streamed, once and with no retry: "Reply

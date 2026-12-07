@@ -283,8 +283,8 @@ class TestStreaming:
                 return False
 
         class FakeClient:
-            def __init__(self, api_key):
-                seen["api_key"] = api_key
+            def __init__(self, api_key, base_url):
+                seen["api_key"], seen["base_url"] = api_key, base_url
                 self.messages = t.SimpleNamespace(stream=self._stream)
             def _stream(self, model, system, messages, max_tokens):
                 seen["model"], seen["system"], seen["messages"] = model, system, messages
@@ -301,6 +301,8 @@ class TestStreaming:
         assert out == ["a", "b"]
         assert seen["system"] == "sys"
         assert seen["messages"] == [{"role": "user", "content": "hi"}]
+        # A user's own configuration goes to Anthropic's own API, named.
+        assert seen["base_url"] == "https://api.anthropic.com/"
 
     def test_stopping_iteration_stops_consumption(self, monkeypatch):
         import types as t
@@ -366,7 +368,7 @@ class TestMaxOutputTokens:
         seen = {}
 
         class FakeClient:
-            def __init__(self, api_key):
+            def __init__(self, api_key, base_url):
                 self.messages = t.SimpleNamespace(create=self._create)
             def _create(self, model, system, messages, max_tokens):
                 seen["max_tokens"] = max_tokens
@@ -431,7 +433,7 @@ class TestUsageCapture:
                 return t.SimpleNamespace(usage=t.SimpleNamespace(input_tokens=3, output_tokens=5))
 
         class FakeClient:
-            def __init__(self, api_key):
+            def __init__(self, api_key, base_url):
                 self.messages = t.SimpleNamespace(stream=lambda **kw: FakeStream())
 
         monkeypatch.setitem(
@@ -817,7 +819,7 @@ class TestNativeToolsOnAnthropic:
                 return types.SimpleNamespace(content=content_blocks, usage=None)
 
         class FakeClient:
-            def __init__(self, api_key):
+            def __init__(self, api_key, base_url):
                 self.messages = types.SimpleNamespace(create=self._create, stream=self._stream)
 
             def _create(self, **kwargs):
@@ -991,6 +993,38 @@ class TestNativeToolsOnGemini:
         assert read["functionCall"] == {"name": "node__read", "args": {"nodeId": "n1"}}
         assert decoded(read.get("thoughtSignature", "")) == signature
         assert delegate == {"functionCall": {"name": "delegate", "args": {"capability": "node.content.generate"}}}
+
+
+#: Where an Anthropic request goes, by its configuration: whether it is a
+#: section of ``--llm-endpoint-file`` and the ``base_url`` it holds; then the
+#: host each request goes to, the path there before the SDK's own
+#: (``/v1/...``), and the ``base_url`` the SDK's client is made with.
+_ANTHROPIC_PLACES = [
+    (True, "https://gw.invalid/anthropic", "gw.invalid", "/anthropic", "https://gw.invalid/anthropic/"),
+    (True, "https://gw.invalid/anthropic/", "gw.invalid", "/anthropic", "https://gw.invalid/anthropic/"),
+    (True, "https://anthropic.example.invalid", "anthropic.example.invalid", "", "https://anthropic.example.invalid/"),
+    (True, "", "api.anthropic.com", "", "https://api.anthropic.com/"),
+    (False, "https://gw.invalid/anthropic", "api.anthropic.com", "", "https://api.anthropic.com/"),
+    (False, "", "api.anthropic.com", "", "https://api.anthropic.com/"),
+]
+#: Where a Gemini request goes, as :data:`_ANTHROPIC_PLACES` says, the path
+#: before google-genai's own (``/v1beta/...``).
+_GEMINI_PLACES = [
+    (True, "https://gw.invalid/gemini", "gw.invalid", "/gemini"),
+    (True, "https://gw.invalid/gemini/", "gw.invalid", "/gemini"),
+    (True, "https://gemini.example.invalid", "gemini.example.invalid", ""),
+    (True, "", "generativelanguage.googleapis.com", ""),
+    (False, "https://gw.invalid/gemini", "generativelanguage.googleapis.com", ""),
+    (False, "", "generativelanguage.googleapis.com", ""),
+]
+_PLACE_IDS = [
+    "a-section-with-a-path",
+    "a-section-with-a-path-and-a-slash",
+    "a-section-at-a-host",
+    "a-section-with-none",
+    "a-users-own-with-one",
+    "a-users-own-with-none",
+]
 
 
 class TestTheRealSDKs:
@@ -1815,12 +1849,16 @@ class TestTheRealSDKs:
             assert "Reply with OK." in _json.dumps(sent["contents"])
             assert "tools" not in sent
 
-    def test_anthropic_a_base_url_of_the_endpoint_file_takes_its_turns_and_its_check(self, monkeypatch):
-        """An Anthropic section of ``--llm-endpoint-file`` may name a base
-        URL: a whole turn, a streamed turn and /monitor's check of its model
-        go there. With none, each client is made as before, at the SDK's own
-        address. A listing of the models, which API Settings asks with what a
-        person typed, asks the SDK's own address either way."""
+    @pytest.mark.parametrize("on_deployment, base_url, host, prefix, made_at", _ANTHROPIC_PLACES, ids=_PLACE_IDS)
+    def test_anthropic_requests_go_to_a_sections_base_url_and_nowhere_else(
+            self, monkeypatch, on_deployment, base_url, host, prefix, made_at):
+        """Every Anthropic request on a section of ``--llm-endpoint-file``
+        that names a base URL goes there, any path the URL holds kept before
+        the SDK's own: a whole turn, a streamed turn, /monitor's check of its
+        model and the listing of its models. A section that names none, and
+        any other configuration, a user's own whatever URL it holds among
+        them, go to Anthropic's own API. The server's environment moves none
+        of them."""
         import json as _json
 
         import anthropic
@@ -1829,7 +1867,9 @@ class TestTheRealSDKs:
         from utk_curio.backend.app.common import service_checks
 
         httpx = self._http("anthropic")
-        monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://environment.invalid/elsewhere")
+        # A section's turns count on the monitor; this test's are none of its figures.
+        monkeypatch.setattr(providers.monitor_llm_performance, "record", lambda *args, **kwargs: None)
 
         def event(kind, data):
             return f"event: {kind}\ndata: {_json.dumps({'type': kind, **data})}\n\n"
@@ -1868,40 +1908,43 @@ class TestTheRealSDKs:
 
         monkeypatch.setattr(anthropic, "Anthropic", client)
         go = [{"role": "user", "content": "go"}]
-        for base_url, host in (("https://anthropic.example.invalid", "anthropic.example.invalid"),
-                               ("", "api.anthropic.com")):
-            cfg = _cfg(api_type="anthropic", base_url=base_url, model="claude-x")
-            assert providers.run_chat_turn(cfg, go).text == "OK"
-            assert list(providers.stream_chat_turn(cfg, go)) == ["OK"]
-            assert providers.model_reply_outcome(cfg, seconds=15) == service_checks.online()
-            assert providers.list_provider_models(cfg) == ["claude-x"]
-            assert [(request.method, request.url.scheme, request.url.host, request.url.path)
-                    for request in requests] == [
-                ("POST", "https", host, "/v1/messages"),
-                ("POST", "https", host, "/v1/messages"),
-                ("POST", "https", host, "/v1/messages"),
-                ("GET", "https", "api.anthropic.com", "/v1/models"),
-            ]
-            at = {"base_url": base_url} if base_url else {}
-            assert made == [
-                {"api_key": "k", **at},
-                {"api_key": "k", **at},
-                {"api_key": "k", "timeout": 15, "max_retries": 0, **at},
-                {"api_key": "k", "timeout": 20.0},
-            ]
-            requests.clear()
-            made.clear()
+        cfg = _cfg(api_type="anthropic", base_url=base_url, model="claude-x", on_deployment=on_deployment)
+        assert providers.run_chat_turn(cfg, go).text == "OK"
+        assert list(providers.stream_chat_turn(cfg, go)) == ["OK"]
+        assert providers.model_reply_outcome(cfg, seconds=15) == service_checks.online()
+        assert providers.list_provider_models(cfg) == ["claude-x"]
+        assert [(request.method, request.url.scheme, request.url.host, request.url.path)
+                for request in requests] == [
+            ("POST", "https", host, f"{prefix}/v1/messages"),
+            ("POST", "https", host, f"{prefix}/v1/messages"),
+            ("POST", "https", host, f"{prefix}/v1/messages"),
+            ("GET", "https", host, f"{prefix}/v1/models"),
+        ]
+        assert made == [
+            {"api_key": "k", "base_url": made_at},
+            {"api_key": "k", "base_url": made_at},
+            {"api_key": "k", "base_url": made_at, "timeout": 15, "max_retries": 0},
+            {"api_key": "k", "base_url": made_at, "timeout": 20.0},
+        ]
 
-    def test_gemini_a_base_url_of_the_endpoint_file_takes_its_turns_and_its_check(self, monkeypatch):
-        """A Gemini section of ``--llm-endpoint-file`` may name a base URL:
-        a whole turn, a streamed turn and /monitor's check of its model go
-        there, in the API's version and on the model's key. With none they go
-        to the Gemini API's own address. A listing of the models, which API
-        Settings asks with what a person typed, asks that address either
-        way."""
+    @pytest.mark.parametrize("on_deployment, base_url, host, prefix", _GEMINI_PLACES, ids=_PLACE_IDS)
+    def test_gemini_requests_go_to_a_sections_base_url_and_nowhere_else(
+            self, monkeypatch, on_deployment, base_url, host, prefix):
+        """Every Gemini request on a section of ``--llm-endpoint-file`` that
+        names a base URL goes there, in the API's version and on the model's
+        key, any path the URL holds kept before google-genai's own
+        (``/v1beta/...``): a whole turn, a streamed turn, /monitor's check of
+        its model and the listing of its models. A section that names none,
+        and any other configuration, a user's own whatever URL it holds among
+        them, go to the Gemini API's own address. The server's environment
+        moves none of them."""
         from utk_curio.backend.app.agents.infrastructure import providers
         from utk_curio.backend.app.common import service_checks
         from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "https://environment.invalid/elsewhere/")
+        # A section's turns count on the monitor; this test's are none of its figures.
+        monkeypatch.setattr(providers.monitor_llm_performance, "record", lambda *args, **kwargs: None)
 
         def answer(request):
             if request.method == "GET":
@@ -1912,22 +1955,20 @@ class TestTheRealSDKs:
 
         requests = gemini.send_to(monkeypatch, answer)
         go = [{"role": "user", "content": "go"}]
-        for base_url, host in (("https://gemini.example.invalid", "gemini.example.invalid"),
-                               ("", "generativelanguage.googleapis.com")):
-            cfg = _cfg(api_type="gemini", api_key="gemini-key", base_url=base_url, model="gemini-x")
-            assert providers.run_chat_turn(cfg, go).text == "OK"
-            assert list(providers.stream_chat_turn(cfg, go)) == ["OK"]
-            assert providers.model_reply_outcome(cfg, seconds=15) == service_checks.online()
-            assert providers.list_provider_models(cfg) == ["gemini-x"]
-            assert [(request.method, request.url.scheme, request.url.host, request.url.path)
-                    for request in requests] == [
-                ("POST", "https", host, "/v1beta/models/gemini-x:generateContent"),
-                ("POST", "https", host, "/v1beta/models/gemini-x:streamGenerateContent"),
-                ("POST", "https", host, "/v1beta/models/gemini-x:generateContent"),
-                ("GET", "https", "generativelanguage.googleapis.com", "/v1beta/models"),
-            ]
-            assert [gemini.key(request) for request in requests] == ["gemini-key"] * 4
-            requests.clear()
+        cfg = _cfg(api_type="gemini", api_key="gemini-key", base_url=base_url, model="gemini-x",
+                   on_deployment=on_deployment)
+        assert providers.run_chat_turn(cfg, go).text == "OK"
+        assert list(providers.stream_chat_turn(cfg, go)) == ["OK"]
+        assert providers.model_reply_outcome(cfg, seconds=15) == service_checks.online()
+        assert providers.list_provider_models(cfg) == ["gemini-x"]
+        assert [(request.method, request.url.scheme, request.url.host, request.url.path)
+                for request in requests] == [
+            ("POST", "https", host, f"{prefix}/v1beta/models/gemini-x:generateContent"),
+            ("POST", "https", host, f"{prefix}/v1beta/models/gemini-x:streamGenerateContent"),
+            ("POST", "https", host, f"{prefix}/v1beta/models/gemini-x:generateContent"),
+            ("GET", "https", host, f"{prefix}/v1beta/models"),
+        ]
+        assert [gemini.key(request) for request in requests] == ["gemini-key"] * 4
 
 
 # --- Reply schemas -----------------------------------------------------------
@@ -1964,7 +2005,7 @@ class TestReplySchemas:
         seen = {}
 
         class FakeClient:
-            def __init__(self, api_key):
+            def __init__(self, api_key, base_url):
                 self.messages = types.SimpleNamespace(create=self._create)
 
             def _create(self, **kwargs):

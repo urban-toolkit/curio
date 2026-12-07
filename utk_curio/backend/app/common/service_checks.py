@@ -21,8 +21,12 @@ from typing import Iterable
 #: client.
 USER_AGENT = "Curio (https://curio.urbantk.org) monitor"
 
-#: The longest one check takes: its requests, their redirects and the reads
-#: of their answers together.
+#: The longest a check's requests take, with their redirects and the reads of
+#: their answers, from when they may go: Nominatim's once its one-per-second
+#: slot comes, and a Discovery item's for each of its sources in turn. A
+#: check of an LLM endpoint or a model gives it to each wait of its SDK
+#: instead, and reads timed out once it has not returned a grace later
+#: (``monitor/checks.py``).
 CHECK_SECONDS = 15
 
 #: The site answered as the check expects.
@@ -38,7 +42,9 @@ STATES = (ONLINE, OFFLINE, QUERY_ISSUE)
 
 #: Offline: the site could not be reached.
 NO_ANSWER = "no_answer"
-#: Offline: no answer came within :data:`CHECK_SECONDS`.
+#: Offline: no answer came in time: within :data:`CHECK_SECONDS`, or, for an
+#: LLM endpoint or a model, before a wait of its SDK ran that long or before
+#: its check's grace ran out, or its check of an earlier round still runs.
 TIMED_OUT = "timed_out"
 #: Offline: the site answered with an HTTP status that is no answer
 #: (:attr:`Outcome.http_status`).
