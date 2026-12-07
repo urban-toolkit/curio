@@ -39,8 +39,8 @@ def invoke_backend_handler(user_key: str, dir_name: str, handler: str, payload: 
     dataflow uses runs as the owner's copy, with its pin, from her store, by
     the rule a run's modules follow; any other package from *user_key*'s.
 
-    Refused (403), before anything is read, where this Curio runs no
-    package's server code (``server_code.runs_here``)."""
+    Refused (403) before the package or its pin is read, where this Curio
+    runs no package's server code (``server_code.runs_here``)."""
     if not packages_server_code.runs_here():
         raise PackageServiceError(packages_server_code.REFUSAL, 403)
     package_key = _owners_store(owners, dir_name)

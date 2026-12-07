@@ -4,9 +4,9 @@ package's backend part, and the workers that compile and preview a draft.
 Where node code runs confined as an execution account
 (``exec_folders.confined_uid``), as on a hosted Curio, it runs none: no
 worker starts (``workspace.run_worker``), and a package with a backend part
-is refused, saying why, at every install, at Apply, in an agent's draft and
-at a handler's call. Anywhere else, a launch on a person's own computer
-among them, a package's server code runs.
+is refused, saying why, at every install, at Apply, in an agent's draft, at
+a handler's call and at a publish to the shared catalog. Anywhere else, a
+launch on a person's own computer among them, a package's server code runs.
 """
 
 from __future__ import annotations

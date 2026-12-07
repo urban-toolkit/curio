@@ -552,6 +552,10 @@ def _apply_package_draft(
             project_id=project_id,
         )
     except build_promotion.PromotionError as exc:
+        if exc.status == 403:
+            # Refused here, which a rebuild does not change: the refusal's
+            # words alone, and the card stays as it was.
+            raise AgentServiceError(str(exc), 403) from exc
         raise agents_store._mark_stale(
             user_key, project_id, proposal_id, spec, proposal, session_id,
             f"the reviewed build can no longer be applied ({exc}): ask the "
