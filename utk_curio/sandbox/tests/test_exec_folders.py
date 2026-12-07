@@ -316,6 +316,21 @@ def test_a_folder_made_with_no_mode_is_0755_whatever_the_creation_mask(tmp_path,
     assert stat.S_IMODE(os.stat(tmp_path / "made" / "new").st_mode) == 0o755
 
 
+@pytest.mark.parametrize("mask", [0o000, 0o277], ids=["umask-000", "umask-277"])
+def test_a_new_folder_for_a_run_is_0700_whatever_the_creation_mask(tmp_path, mask):
+    """A new folder for a run, its scratch folder, Node's home or pip's
+    folder, is ``0700`` whatever the creation mask, so the account it is
+    made for can write in it."""
+    previous = os.umask(mask)
+    try:
+        folder, path = exec_folders.new_folder(tmp_path / "base", "run-")
+        folder.close()
+    finally:
+        os.umask(previous)
+
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o700
+
+
 def test_a_folder_made_for_an_account_gets_its_mode_before_it_is_handed_over(tmp_path, monkeypatch):
     """A folder the module makes and hands to an account is given its mode
     while it is still this process's, then handed over, so setting the mode
@@ -589,19 +604,44 @@ def test_a_walk_gives_folders_and_regular_files_and_follows_no_link(tree):
     assert not opened
 
 
+def _replace_b_with_a_link(tree):
+    """The folder ``base/a/b`` moved out of ``a`` and a link to the test
+    folder's ``a/b`` put in its place, once."""
+    if not os.path.islink(tree / "base" / "a" / "b"):
+        os.rename(tree / "base" / "a" / "b", tree / "moved-b")
+        os.symlink(tree / "canary" / "a" / "b", tree / "base" / "a" / "b", target_is_directory=True)
+
+
 def test_a_walk_leaves_out_a_folder_replaced_by_a_link_after_it_was_listed(tree, monkeypatch):
     """A folder replaced by a link between the listing of the folder that
     holds it and the walk into it is left out, with what the link leads to."""
-    listed = exec_folders.Folder.entries
+    listed = exec_folders.Folder.scan
 
-    def entries(folder):
-        found = listed(folder)
-        if os.path.basename(folder.path) == "a" and not os.path.islink(tree / "base" / "a" / "b"):
-            os.rename(tree / "base" / "a" / "b", tree / "base" / "a" / "moved-b")
-            os.symlink(tree / "canary" / "a" / "b", tree / "base" / "a" / "b", target_is_directory=True)
-        return found
+    def scan(folder):
+        for entry in listed(folder):
+            if entry.name == "b":
+                _replace_b_with_a_link(tree)
+            yield entry
 
-    monkeypatch.setattr(exec_folders.Folder, "entries", entries)
+    monkeypatch.setattr(exec_folders.Folder, "scan", scan)
+    with exec_folders.open_base(tree / "base") as folder:
+        walked = _walked(folder)
+
+    assert walked == {(): stat.S_IFDIR, ("a",): stat.S_IFDIR}
+
+
+def test_a_walk_leaves_out_a_folder_replaced_by_a_link_after_its_status_was_read(tree, monkeypatch):
+    """A folder replaced by a link between the read of its status, which
+    says folder, and the walk's open of it is left out, with what the link
+    leads to."""
+    opened = exec_folders.Folder.child
+
+    def child(folder, name, **options):
+        if name == "b":
+            _replace_b_with_a_link(tree)
+        return opened(folder, name, **options)
+
+    monkeypatch.setattr(exec_folders.Folder, "child", child)
     with exec_folders.open_base(tree / "base") as folder:
         walked = _walked(folder)
 
@@ -619,6 +659,82 @@ def test_a_walk_ends_once_its_budget_is_spent(tree):
     assert first == [(), ("a",), ("a", "b")]
     assert budget[0] < 0
     assert second == [()]
+
+
+class _Counted:
+    """An ``os.scandir`` listing that keeps the name of each entry read from
+    it."""
+
+    def __init__(self, listing, read):
+        self._listing = listing
+        self._read = read
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self._listing.close()
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        entry = next(self._listing)
+        self._read.append(entry.name)
+        return entry
+
+    def close(self):
+        self._listing.close()
+
+
+def _count_reads(monkeypatch):
+    """The names of the entries every ``os.scandir`` listing gives from now
+    on, in the order they are read."""
+    real = os.scandir
+    read = []
+
+    def scandir(*args):
+        return _Counted(real(*args), read)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    return read
+
+
+def _many_files(folder, count):
+    """*folder* made, holding *count* empty files."""
+    folder.mkdir()
+    for index in range(count):
+        (folder / f"f{index:04d}").write_bytes(b"")
+    return folder
+
+
+def test_a_walk_reads_at_most_one_entry_past_its_budget(tmp_path, monkeypatch):
+    """A walk reads a folder one entry at a time and ends once its budget is
+    spent: of a folder of many more files than its budget, it reads the
+    entries its budget counts and one more, never the whole folder."""
+    many = _many_files(tmp_path / "many", 200)
+    read = _count_reads(monkeypatch)
+    budget = [10]
+
+    with exec_folders.open_base(many) as folder:
+        walked = list(_walked(folder, budget=budget))
+
+    assert len(read) <= 11, f"a walk with a budget of 10 read {len(read)} entries"
+    assert len(walked) == 11, "the walk gives the folder and the ten files its budget counts"
+    assert budget[0] < 0
+
+
+def test_a_walk_with_a_spent_budget_lists_nothing(tmp_path, monkeypatch):
+    """A walk whose budget is spent before it starts gives the folder
+    itself and reads no entry of it."""
+    many = _many_files(tmp_path / "many", 50)
+    read = _count_reads(monkeypatch)
+
+    with exec_folders.open_base(many) as folder:
+        walked = list(_walked(folder, budget=[-1]))
+
+    assert walked == [()]
+    assert read == [], f"a walk with a spent budget read {len(read)} entries"
 
 
 def test_a_link_is_made_in_the_folder_asked_for_in_place_of_nothing(tree):
