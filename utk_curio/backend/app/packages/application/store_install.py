@@ -202,6 +202,8 @@ def install_package_from_archive(
     5. Compute SHA-256 integrity of every shipped file and write
        ``integrity.json`` inside the package root.
     6. Atomically move the tmp dir to the final destination.
+    7. Pin the backend entry, or clear an old pin for a copy with none
+       (``backend_runtime.record_entry_pin``).
 
     Parameters
     ----------
@@ -323,6 +325,11 @@ def install_package_from_archive(
         except Exception:
             shutil.rmtree(staging_root, ignore_errors=True)
             raise
+    # Every install pins its backend entry here, once its files land, the copy
+    # a rollback puts back among them: a handler's call checks its entry
+    # against the pin (memo dev/91), and a copy with no backend part clears an
+    # old one (``backend_runtime.record_entry_pin``).
+    packages_backend_runtime.record_entry_pin(user_key, result.manifest.dir_name)
     if result.replaced_existing and take_back:  # once the store lock, a leaf the take-back takes, is let go
         take_back_what_it_replaced(user_key, result.replaced_libraries)
     return result
@@ -638,11 +645,6 @@ def _copy_one_from_catalog(user_key: str, dir_name: str, *, libraries: bool = Tr
     except InstallerError as exc:
         raise PackageServiceError(str(exc)) from exc
 
-    # memo dev/91: the catalog path is an install authority too — pin (or
-    # clear) the backend entry digest so promote-less installs stay
-    # verifiable and a reinstall never trips a stale pin.
-    packages_backend_runtime.record_entry_pin(user_key, dir_name)
-
     if not libraries:
         return InstallOutcome()
     try:
@@ -799,9 +801,6 @@ def install_from_catalog(user_key: str, dir_name: str, *, replace: bool) -> tupl
         for other in reversed(missing):
             _take_back(user_key, other)
         raise
-    # Same as the first copy in _ensure_user_store_install: a replaced backend
-    # entry keeps its old pin otherwise, and every invocation is refused.
-    packages_backend_runtime.record_entry_pin(user_key, dir_name)
     return result, brought
 
 

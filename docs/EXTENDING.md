@@ -718,7 +718,7 @@ I/O, speaking the versioned `curio.pkgbackend.v1` envelope; a capped persistent 
 rides `CURIO_PKG_DATA_DIR`. At build time a policy scan blocks the escape-hatch families
 (subprocess/ctypes/dynamic code/resident frameworks; undeclared network) and a **probing
 phase** loads every declared handler in a real sandbox worker - a failed probe blocks Apply
-exactly as a failed preview. Both install authorities pin the entry's digest; invocation
+exactly as a failed preview. Every install pins the entry's digest; invocation
 verify-on-read refuses drift with reinstall guidance. Every invocation appends an audit row
 (sizes and outcomes, never payloads) under `package-backend-ledger/`, archived by the
 operator pruning it; nothing expires it automatically.

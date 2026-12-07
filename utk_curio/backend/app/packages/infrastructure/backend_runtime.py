@@ -474,10 +474,10 @@ def _write_pins(path: Path, pins: dict) -> None:
 
 def record_entry_pin(user_key: str, dir_name: str) -> str | None:
     """Pin the installed package's backend entry digest (memo dev/91 §3.1) —
-    called by both install authorities (build promotion and the catalog
-    install) right after files land, so invocation-time verify-on-read has a
-    truth to check. Returns the recorded digest, or None (and clears any
-    stale pin) when the package declares no backend.
+    called by every install once its files land
+    (``store_install.install_package_from_archive``), so invocation-time
+    verify-on-read has a truth to check. Returns the recorded digest, or
+    None (and clears any stale pin) when the package declares no backend.
 
     Reads and writes the account's pins holding them (:func:`_pins_held`)."""
     try:

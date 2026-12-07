@@ -173,7 +173,7 @@ def promote(
             if installed_digest is not None:
                 _back_up_prior(user_key, journal, installed_digest)
             _install_artifact(user_key, journal, archive, replace=installed_digest is not None)
-        _pin_backend_entry(user_key, journal)
+        _note_backend_entry_pin(user_key, journal)
         _provision_dependencies(user_key, journal, manifest)
         _post_apply_probe(user_key, journal, manifest)
         if project_id is not None:
@@ -299,11 +299,12 @@ def _install_artifact(user_key: str, journal: dict[str, Any], archive: IO[bytes]
     _save_journal(user_key, journal)
 
 
-def _pin_backend_entry(user_key: str, journal: dict[str, Any]) -> None:
-    # memo dev/91: pin the backend entry digest at the install authority —
-    # invocation-time verify-on-read checks THIS truth (409 + reinstall on
-    # drift). A backend-less install clears any stale pin.
-    pinned = backend_runtime.record_entry_pin(user_key, journal["target"])
+def _note_backend_entry_pin(user_key: str, journal: dict[str, Any]) -> None:
+    # memo dev/91: the install pinned the backend entry digest
+    # (``store_install.install_package_from_archive``), the truth
+    # invocation-time verify-on-read checks (409 + reinstall on drift); the
+    # journal notes it. A backend-less install cleared any stale pin.
+    pinned = backend_runtime.pinned_entry_digest(user_key, journal["target"])
     if pinned is not None:
         journal["backendEntryDigest"] = pinned
         _save_journal(user_key, journal)
