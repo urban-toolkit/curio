@@ -304,8 +304,13 @@ def get_artifact():
     A value that holds a raster or a bundle is read in a process of its own
     when this sandbox's isolation is on (``reads/geo_open.py``), and its
     envelope is the one that read writes (:func:`_envelope_read_in_a_child`).
+    A hosted instance whose isolated runner cannot start answers 503
+    ``runner-unavailable`` instead.
     """
     import traceback as _tb
+
+    from utk_curio.sandbox import reads
+
     art_id = request.args.get('fileName')
     if not art_id:
         abort(400, "fileName is required")
@@ -328,9 +333,17 @@ def get_artifact():
             isolation = _read_isolation()
             if isolation is not None:
                 return _envelope_read_in_a_child(art_id, session_id, isolation)
-            # The zygote could not be started after all, so this sandbox
-            # reads in its own process, as it runs nodes there.
+            # A local launch whose zygote could not be started reads in its
+            # own process, as it runs nodes there.
             data, total_rows = _envelope_here(art_id, session_id, max_rows)
+    except reads.ReadRefused as refused:
+        # A hosted instance whose isolated runner cannot start refuses the
+        # read (_read_isolation), with its status and why.
+        return jsonify({
+            'error': refused.code,
+            'message': str(refused),
+            'fileName': art_id,
+        }), refused.status
     except Exception as e:
         # Surface the underlying exception in the response body so callers
         # see *why* the load failed instead of an empty 500 page.
@@ -471,8 +484,17 @@ def _read_isolation():
     """The ``runner.IsolationConfig`` this sandbox makes its reads of rasters
     with, in processes of their own, when its isolation is on, the zygote
     started again if it has died since (:func:`_restart_the_zygote_if_it_died`);
-    None when it reads in its own process."""
-    isolated = _isolated_runner()
+    None when it reads in its own process.
+
+    A hosted instance whose isolated runner cannot start refuses the read, as
+    ``/exec`` refuses a run: ``reads.ReadRefused``, 503
+    ``runner-unavailable``, saying why."""
+    from utk_curio.sandbox import reads
+
+    try:
+        isolated = _isolated_runner()
+    except RunnerUnavailable as refused:
+        raise reads.ReadRefused(503, 'runner-unavailable', str(refused)) from None
     if isolated is None:
         return None
     _restart_the_zygote_if_it_died()
@@ -616,12 +638,13 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
         mimetype=ARROW_IPC_MIME, headers=headers,
     )
 
-# Isolation is resolved once, on the first /exec or read of a raster, and
-# cached. Resolving per request would repeat the capability probe and the
-# warning on every node.
+# Isolation is resolved on the first /exec or read of a raster, and cached
+# once decided. Resolving per request would repeat the capability probe and
+# the warning on every node.
 # None means "not resolved yet"; False means "resolved to the in-process path".
 # A hosted instance whose zygote did not start, or whose platform cannot
-# isolate, keeps None, so its next run resolves and tries the start again.
+# isolate, keeps None, so its next run or read resolves and tries the start
+# again.
 _isolation_state = None
 _isolation_lock = __import__('threading').Lock()
 

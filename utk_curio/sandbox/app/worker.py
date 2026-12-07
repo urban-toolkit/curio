@@ -1480,7 +1480,10 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     (:func:`_js_inputs_hold_a_raster`, :func:`_wrapper_names_a_raster`), the
     whole input is prepared in one such process (:func:`_js_inputs_in_a_child`),
     before Node starts, and none of it is read here. Any other input is read
-    here, once, as with isolation off.
+    here, once, as with isolation off, and asks *read_isolation* nothing, so
+    its run starts no isolated runner. A hosted instance whose isolated runner
+    cannot start refuses a run whose input holds a raster or a bundle, as
+    ``/exec`` refuses a Python node's run.
 
     Input is loaded from Python DuckDB, serialized to JSON, and embedded directly
     in the script piped to `node --input-type=commonjs` via stdin - no temp files.
@@ -1497,7 +1500,8 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     import time
     import traceback
 
-    from utk_curio.sandbox.reads.geo_open import ReadInAChild
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.reads.geo_open import ReadInAChild, in_a_child_only
     from utk_curio.sandbox.util.parsers import (
         load_artifact, save_to_duckdb, detect_kind,
     )
@@ -1514,6 +1518,11 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     input_data = None
     try:
         from utk_curio.sandbox.util import input_names
+
+        def in_children():
+            # Whether this sandbox reads rasters only in processes of their
+            # own, which starts nothing (geo_open.in_a_child_only).
+            return read_isolation is not None and in_a_child_only("raster")
 
         def load():
             # Load input from Python DuckDB (same pattern as execute_code).
@@ -1532,21 +1541,27 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                     ))
             elif file_path:
                 input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
-            if isolation is not None and _wrapper_names_a_raster(input_data, session_id, saved_paths):
+            if in_children() and _wrapper_names_a_raster(input_data, session_id, saved_paths):
                 raise ReadInAChild("raster")
             input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
 
         def read_in_a_child():
+            # Only an input a process of its own reads asks for the isolated
+            # runner, which may start it. A local launch whose runner could
+            # not start reads the input here after all, as it runs nodes here.
+            isolation = read_isolation()
+            if isolation is None:
+                load()
+                return None
             return _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_paths, isolation)
 
         # A read's KeyError fails the run as execute_code's does: Node never
         # starts. With isolation on, an input that holds a raster or a bundle
         # is read whole, once, in one process of its own; any other input is
         # read here, once, as this sandbox reads it with isolation off.
-        isolation = read_isolation() if read_isolation is not None and file_path else None
         prepared = None
         try:
-            if isolation is not None and _js_inputs_hold_a_raster(file_path, data_type, session_id, saved_paths):
+            if file_path and in_children() and _js_inputs_hold_a_raster(file_path, data_type, session_id, saved_paths):
                 prepared = read_in_a_child()
             else:
                 try:
@@ -1555,7 +1570,7 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                     # A raster or a bundle met as the input was read here:
                     # what was read goes, and the whole input is read in one
                     # process of its own.
-                    if isolation is None:
+                    if read_isolation is None:
                         raise
                     close_datasets(input_data)
                     input_data = None
@@ -1620,10 +1635,17 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
             'output': output,
         }
 
-    except (NotALiteral, InputNotLoaded) as refused:
-        # A bundled input whose text is not a literal, or an input whose read
-        # raised a KeyError: Node never starts.
-        return {'stdout': [], 'stderr': str(refused), 'output': {'path': '', 'dataType': 'str'}}
+    except (NotALiteral, InputNotLoaded, reads.ReadRefused) as refused:
+        # A bundled input whose text is not a literal, an input whose read
+        # raised a KeyError, or a read the sandbox refused, as a hosted
+        # instance whose isolated runner cannot start refuses its reads:
+        # Node never starts.
+        reply = {'stdout': [], 'stderr': str(refused), 'output': {'path': '', 'dataType': 'str'}}
+        if getattr(refused, 'code', None) == 'runner-unavailable':
+            # Refused before any of the node's code ran, marked as /exec
+            # marks it, so the backend reads it as the sandbox's.
+            reply[run_place.REFUSED] = 'runner-unavailable'
+        return reply
     except subprocess.TimeoutExpired:
         return {'stdout': [], 'stderr': f'JavaScript execution timed out ({JS_TIMEOUT_SECONDS} s)',
                 'output': {'path': '', 'dataType': 'str'}}
