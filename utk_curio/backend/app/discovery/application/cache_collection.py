@@ -61,6 +61,10 @@ DEFAULT_FILE_CAP_GB = 4
 #: The files a refusal names at most; it counts the rest.
 NAMED_FILES = 3
 
+#: The most entries a read of an account's cached files takes: their size
+#: (:func:`used_bytes`) and a collection's count (:func:`cached_count`).
+CACHED_ENTRIES = 1_000_000
+
 
 def _gigabytes(env: str, default: float) -> int:
     raw = os.environ.get(env)
@@ -112,21 +116,49 @@ def cached_file(user_key: str, dataset_id: str, file_id: str, ext: str) -> Path 
 
 
 def cached_count(user_key: str, dataset_id: str) -> tuple[int, int]:
-    """How many of a collection's files are on this machine, and their bytes."""
-    folder = objects_dir(user_key, dataset_id, create=False)
-    if not folder.is_dir():
+    """How many of a collection's files are on this machine, and their bytes:
+    the regular files of its folder, read by descriptor without following a
+    link (``media_dirs.media_folder``), one entry at a time
+    (``exec_folders.statuses``), a file still being fetched (a ``.part``)
+    left out. Both are 0 when the folder is not there, or is not reached
+    without following a link. Of a folder that holds more than
+    :data:`CACHED_ENTRIES` entries, the files among the first
+    :data:`CACHED_ENTRIES` entries read count."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        folder = media_dirs.media_folder(user_key, "objects", dataset_id)
+    except (OSError, ValueError):  # no folder of its cached files
         return 0, 0
-    files = [p for p in folder.iterdir() if p.is_file() and not p.name.endswith(".part")]
-    return len(files), sum(p.stat().st_size for p in files)
+    count = total = 0
+    with folder:
+        for name, status in exec_folders.statuses(folder, budget=[CACHED_ENTRIES]):
+            if stat.S_ISREG(status.st_mode) and not name.endswith(".part"):
+                count += 1
+                total += status.st_size
+    return count, total
 
 
-def used_bytes(user_key: str) -> int:
-    """What this account's cached files take. A file still being fetched (a
-    ``.part``) counts in its cache's pending bytes instead (:func:`check_room`)."""
-    root = media_dirs.media_work_root(user_key) / "objects"
-    if not root.is_dir():
+def used_bytes(user_key: str) -> int | None:
+    """What this account's cached files take: the regular files below its
+    media folder's ``objects``, read by descriptor without following a link
+    (``exec_folders.walk``). A file still being fetched (a ``.part``) counts
+    in its cache's pending bytes instead (:func:`check_room`). None when
+    they hold more than :data:`CACHED_ENTRIES` entries, the most it reads,
+    or a folder more than ``exec_folders.DEPTH`` folders deep."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        objects = media_dirs.media_folder(user_key, "objects")
+    except (OSError, ValueError):  # no cached files
         return 0
-    return sum(p.stat().st_size for p in root.rglob("*") if p.is_file() and not p.name.endswith(".part"))
+    budget = [CACHED_ENTRIES]
+    total = 0
+    with objects:
+        for names, status in exec_folders.walk(objects, budget=budget, too_deep_spends=True):
+            if stat.S_ISREG(status.st_mode) and not names[-1].endswith(".part"):
+                total += status.st_size
+    return None if budget[0] < 0 else total
 
 
 def check_room(user_key: str, needed: int, *, caching: str | None = None) -> None:
@@ -137,13 +169,23 @@ def check_room(user_key: str, needed: int, *, caching: str | None = None) -> Non
     key of a cache or an add that holds its lock (the collection it writes,
     :func:`writing`, or an add's own, :func:`room_for`), *needed* becomes what
     it holds, in the same step, so two started together, in one process or in
-    two, cannot both pass.
+    two, cannot both pass. A cache whose size is not read whole
+    (:func:`used_bytes`) has no room.
     """
     cap = cap_bytes()
     with _room_held(user_key):
         reserved = _reserved(user_key)
         pending = sum(size for key, size in reserved.items() if key != caching)
-        if used_bytes(user_key) + pending + needed > cap:
+        used = used_bytes(user_key)
+        if used is None:
+            from utk_curio.sandbox.isolation.exec_folders import DEPTH
+
+            raise DownloadTooLarge(
+                f"caching these files needs {needed:,} bytes; this account's media cache holds more than "
+                f"{CACHED_ENTRIES:,} files and folders, or folders more than {DEPTH} deep, past which its size "
+                f"is not read, so it takes no more"
+            )
+        if used + pending + needed > cap:
             coming = f"; caches and adds running now have {pending:,} more to bring in" if pending else ""
             raise DownloadTooLarge(
                 f"caching these files needs {needed:,} bytes; this account's media cache is "

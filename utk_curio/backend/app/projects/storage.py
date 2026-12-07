@@ -51,15 +51,17 @@ from utk_curio.backend.app.projects.schemas import OutputRef
 # root moves under ``.curio/test/`` for a test rig.
 from utk_curio.backend.app.common.user_storage import (
     GUEST_KEY as _GUEST_KEY,
-    launch_dir as _launch_dir,
     user_key_segment as _user_key_segment,
     users_base as _users_base,
 )
 
 
 def _shared_data_dir() -> Path:
-    rel = os.environ.get("CURIO_SHARED_DATA", "./.curio/data/")
-    return (_launch_dir() / rel).resolve()
+    """The sandbox's shared data folder, read as the rest of the backend
+    reads it (``backend_runtime.shared_data_dir``)."""
+    from utk_curio.backend.app.packages.infrastructure import backend_runtime
+
+    return backend_runtime.shared_data_dir()
 
 
 # ---------------------------------------------------------------------------

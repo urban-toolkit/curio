@@ -70,12 +70,21 @@ def media_dir_for(user_key: str | None, *, kept: str | None = None, viewers_step
     if not user_key:
         return None
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
-    from utk_curio.backend.app.projects import visitor_copies
     from utk_curio.common.kept_sessions import new_session_id
 
     name = kept if kept is not None else media_dirs.kept_media_name(new_session_id())
-    visitor = None if viewers_step else visitor_copies.media_visitor(user_key)
-    return str(media_dirs.derived_root(user_key, visitor, kept=name))
+    return str(media_dirs.derived_root(user_key, run_visitor(user_key, viewers_step=viewers_step), kept=name))
+
+
+def run_visitor(user_key: str, *, viewers_step: bool = False) -> str | None:
+    """The hosted guest in whose own folder a run under *user_key* has its
+    folder (:func:`media_dir_for`): the guest it serves, in their request or
+    on a thread of its own (``visitor_copies.media_visitor``); none for a
+    dashboard viewer's step (*viewers_step*), whose folder is the account's
+    whoever it serves."""
+    from utk_curio.backend.app.projects import visitor_copies
+
+    return None if viewers_step else visitor_copies.media_visitor(user_key)
 
 
 def resolve_collections(

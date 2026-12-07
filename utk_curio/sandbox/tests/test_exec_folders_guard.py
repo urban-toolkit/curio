@@ -11,17 +11,16 @@ and ``utk_curio/common`` but their tests, and checks three rules:
    or to a function that walks a folder by path (:data:`WALKERS`), whatever
    folder it is given, is made outside the module only in the functions
    :data:`ALLOWED` lists, each with the number of references it holds and
-   what it does, and in those :data:`NOT_YET_MOVED` lists. A function
-   :data:`ALLOWED` lists makes no
-   filesystem call of its own: no call of ``os``, ``shutil``, ``glob`` or
-   ``tempfile`` that reaches a file or a folder (:data:`PURE` lists those
-   that do not), no pathlib method that does (:data:`PATHLIB`), no ``open``,
-   no ``send_file``, and no reader of a raster or a dataset as
+   what it does. A function :data:`ALLOWED` lists makes no filesystem call
+   of its own: no call of ``os``, ``shutil``, ``glob`` or ``tempfile`` that
+   reaches a file or a folder (:data:`PURE` lists those that do not), no
+   pathlib method that does (:data:`PATHLIB`), no ``open``, no
+   ``send_file``, and no reader of a raster or a dataset as
    ``test_raster_and_crs_readers`` finds them. It names a path for a run's
    request, or for the module to walk.
 2. **Hand-overs.** ``os.chown``, ``os.fchown``, ``os.lchown`` and
    ``shutil.chown`` are referred to only in the module and in the functions
-   :data:`HAND_OVERS` and :data:`NOT_YET_MOVED` list.
+   :data:`HAND_OVERS` lists.
 3. **The module's own calls.** Each of its functions makes the filesystem
    calls :data:`MODULE_CALLS` lists, as many as listed. Each ``os.open``
    passes ``O_NOFOLLOW``; each ``stat``, ``chown``, ``chmod`` and ``utime``
@@ -36,9 +35,10 @@ and ``utk_curio/common`` but their tests, and checks three rules:
    checks; :data:`MODULE_EXCEPTIONS` lists the other calls that differ, each
    with what it does.
 
-:data:`NOT_YET_MOVED` lists the sites the next change moves into the module.
-A listed function that is gone, or holds another count, fails the scan, so
-the list only shrinks.
+A function :data:`ALLOWED` or :data:`HAND_OVERS` lists that is gone, or
+holds another count, fails the scan, as does one that refers to a builder or
+hands something over and is not listed. So does a builder no module of the
+scan defines, and a walker its module does not define.
 
 A reference to a builder counts through its module's name, an alias of that
 module, an import of the builder by its name or another, relative imports
@@ -84,26 +84,26 @@ MODULE = "sandbox/isolation/exec_folders.py"
 BUILDERS = frozenset({
     "scratch_root", "scratch_base", "SCRATCH_SUBDIR",
     "user_work_dir", "make_scratch_dir", "prepare_user_work_dir",
-    "media_work_root", "media_work_dir", "derived_root",
-    "_homes", "_run_folders", "_media_roots", "run_folders", "run_folder_beside",
-    "objects_dir", "cached_file", "media_dir_for",
-    "run_folder", "_incoming_dir",
+    "media_work_root", "derived_root", "run_folder_beside",
+    "objects_dir", "cached_file", "media_dir_for", "path_for_child",
 })
 
 #: The functions that walk a folder by path, by name, with the module that
-#: defines each.
+#: defines each: the storage tab's, which open the folder they are given,
+#: an area's or the stores', by its path (``exec_folders.open_base``), then
+#: walk it by descriptor. Every other size and list of the folders node
+#: code writes walks by descriptor from the account's own folder.
 WALKERS = {
-    "folder_bytes": "backend/app/discovery/infrastructure/media_dirs.py",
-    "last_written": "backend/app/discovery/infrastructure/media_dirs.py",
     "_measure": "backend/app/monitor/storage.py",
+    "_user_store_sizes": "backend/app/monitor/storage.py",
 }
 
 #: The functions of other modules that have a walker's name, by module and
 #: name, with what each does: a reference that is certainly one of them is
-#: not a reference to a walker.
-NAMESAKES = {
-    ("sandbox/util/output_files.py", "folder_bytes"): "sizes a run's files in the store, by its artifact id",
-}
+#: not a reference to a walker. No module but a walker's own defines a
+#: function of a walker's name now; the tests of the scan name one of their
+#: own (:data:`FORM_NAMESAKES`).
+NAMESAKES = {}
 
 #: The calls that hand a file or a folder to an account.
 HAND_OVER_CALLS = frozenset({"os.chown", "os.fchown", "os.lchown", "shutil.chown"})
@@ -145,6 +145,9 @@ ALLOWED = {
     ("backend/app/agents/application/turns/grounding.py", "_session_collections"): (
         1, "names the media folder of an agent's run in the run's request",
     ),
+    ("backend/app/datasets/install/carry.py", "_run_file_in"): (
+        2, "names a run's file in an account's media folder for its node, in the rows of that account's copy",
+    ),
     ("backend/app/discovery/application/cache_collection.py", "cached_file"): (
         1, "names a cached file the module found, as a node's run names it",
     ),
@@ -160,17 +163,35 @@ ALLOWED = {
     ("backend/app/discovery/application/exec_collections.py", "resolve_exec_collections"): (
         1, "names a run's media folder in its request",
     ),
+    ("backend/app/discovery/infrastructure/media_dirs.py", "_accounts"): (
+        1, "names the folder of the accounts' work folders in exec-scratch, which the module lists",
+    ),
     ("backend/app/discovery/infrastructure/media_dirs.py", "derived_root"): (
         1, "names a run's own folder in an account's media folder",
-    ),
-    ("backend/app/discovery/infrastructure/media_dirs.py", "forget_run_folder"): (
-        1, "turns a listed run's folder into names below its account's media folder, which the module removes",
     ),
     ("backend/app/discovery/infrastructure/media_dirs.py", "media_work_root"): (
         1, "names an account's media folder, in its work folder",
     ),
     ("backend/app/execution/runner.py", "run_through_node"): (
         1, "names a fresh run's folder for the next node of a slice",
+    ),
+    ("backend/app/monitor/storage.py", "_roots"): (
+        1, "names exec-scratch among the areas the storage tab sizes, which the module walks",
+    ),
+    ("backend/app/monitor/storage.py", "_walk_everything"): (
+        2, "sizes each area and each store from its base, the way to exec-scratch checked for the execution account",
+    ),
+    ("sandbox/app/worker.py", "_node_home"): (
+        1, "has Node's home made in exec-scratch and filled by the module, and names it for Node",
+    ),
+    ("sandbox/app/worker.py", "_stage_package_modules"): (
+        1, "has a folder for a run's package modules made by the module, and names it for the run",
+    ),
+    ("sandbox/isolation/runner.py", "execute_isolated"): (
+        3, "has a run's scratch folder made and its work folder readied by the module, and names both for the run",
+    ),
+    ("sandbox/isolation/supervisor.py", "make_scratch_dir"): (
+        1, "has a run's scratch folder made in exec-scratch by the module, and names it for the run",
     ),
     ("sandbox/isolation/supervisor.py", "scratch_root"): (
         1, "names exec-scratch, beside the shared data folder, through the module",
@@ -183,65 +204,6 @@ ALLOWED = {
     ),
     ("sandbox/reads/__init__.py", "_read_in_a_child"): (
         1, "has a read's folder made, and names it for the read",
-    ),
-}
-
-#: The sites the next change moves into the module, by module and function:
-#: the references to a builder each holds, its hand-overs, and what it does.
-NOT_YET_MOVED = {
-    ("backend/app/datasets/install/carry.py", "point_paths_at"): (
-        1, 0, "writes the path of a run's file in an account's media folder into the rows of that account's copy",
-    ),
-    ("backend/app/discovery/application/cache_collection.py", "cached_count"): (
-        1, 0, "counts a collection's cached files by path",
-    ),
-    ("backend/app/discovery/application/cache_collection.py", "used_bytes"): (
-        1, 0, "sizes an account's cached files by path",
-    ),
-    ("backend/app/discovery/infrastructure/media_dirs.py", "_media_roots"): (
-        1, 0, "lists the accounts' media folders by path",
-    ),
-    ("backend/app/discovery/infrastructure/media_dirs.py", "_run_folders"): (
-        1, 0, "lists the runs' folders of a media folder by path",
-    ),
-    ("backend/app/discovery/infrastructure/media_dirs.py", "forget_gone_runs_thumbnails"): (
-        2, 0, "lists the runs' folders still there by path",
-    ),
-    ("backend/app/discovery/infrastructure/media_dirs.py", "run_folders"): (
-        2, 0, "lists every run's folder by path",
-    ),
-    ("backend/app/execution/node_exec.py", "_keep_run_output"): (
-        1, 0, "sizes a run's media folder by path",
-    ),
-    ("backend/app/monitor/storage.py", "_roots"): (
-        1, 0, "names exec-scratch for the monitor's sizes",
-    ),
-    ("backend/app/monitor/storage.py", "_user_store_sizes"): (
-        1, 0, "sizes each account's store by path",
-    ),
-    ("backend/app/monitor/storage.py", "_walk_everything"): (
-        1, 0, "sizes exec-scratch and the other areas by path",
-    ),
-    ("backend/app/runs/kept.py", "sweep_kept_media"): (
-        2, 0, "lists the runs' folders and their last writes by path",
-    ),
-    ("backend/app/runs/viewer.py", "_run_events.execute"): (
-        2, 0, "sizes a run's folder by path",
-    ),
-    ("sandbox/app/worker.py", "_node_home"): (
-        1, 0, "makes Node's home by path",
-    ),
-    ("sandbox/app/worker.py", "_stage_package_modules"): (
-        1, 0, "makes a folder for a run's package modules by path",
-    ),
-    ("sandbox/isolation/runner.py", "execute_isolated"): (
-        3, 0, "makes a run's scratch folder by path, and names its work folder",
-    ),
-    ("sandbox/isolation/supervisor.py", "make_scratch_dir"): (
-        1, 1, "makes a run's scratch folder by path and hands it to the execution account",
-    ),
-    ("sandbox/util/node_runtime.py", "link_duckdb_extensions"): (
-        0, 1, "makes the extensions' folders in Node's home by path and hands them to the execution account",
     ),
 }
 
@@ -262,18 +224,23 @@ MODULE_CALLS = {
     "Folder.copy_in": {"os.fdopen": 1},
     "Folder.create": {"os.open": 2},
     "Folder.entries": {"os.scandir": 1},
+    "Folder.folders": {".is_dir": 1},
     "Folder.link_in": {"os.fdopen": 1, "os.fstat": 1, "os.link": 2, "os.lstat": 1, "os.stat": 1},
     "Folder.open_fd": {"os.fstat": 1, "os.open": 1},
     "Folder.open_file": {"os.fdopen": 1},
     "Folder.remove": {"os.rmdir": 2},
     "Folder.rename_entry": {"os.replace": 2},
+    "Folder.scan": {"os.scandir": 1},
     "Folder.stat_entry": {"os.lstat": 1, "os.stat": 1},
     "Folder.take": {"os.fchmod": 2, "os.fchown": 2, "os.fstat": 2},
+    "_empty": {".is_dir": 1},
     "_link_docs": {"os.readlink": 2, "os.remove": 1, "os.replace": 1, "os.symlink": 4, "os.unlink": 1},
     "_link_entries": {".is_dir": 1, ".is_file": 1},
     "_opened_base": {"os.fstat": 3, "os.open": 3, "os.path.isdir": 1, "os.path.realpath": 1},
     "_set_mode": {"os.fchmod": 1},
     "_settle": {"os.fchown": 1},
+    "_walk_below": {".is_dir": 1, ".is_file": 1, ".stat": 2},
+    "make_link": {"os.symlink": 2},
     "new_folder": {"os.mkdir": 2},
     "open_base": {"os.makedirs": 1},
     "open_regular_file": {"open": 1},
@@ -282,7 +249,9 @@ MODULE_CALLS = {
     "prepare_account": {"os.fchown": 1, "os.fstat": 1},
     "prepare_holders": {"os.makedirs": 1},
     "regular_file": {"os.lstat": 1},
+    "statuses": {".stat": 1},
     "users_folder": {"os.fstat": 1},
+    "walk": {"os.fstat": 1, "os.stat": 1},
 }
 
 #: The module's calls that differ from rule 3, by function and call, with how
@@ -312,7 +281,7 @@ BUILDER_FORMS = {
     "relative-import": "from .media_dirs import derived_root\n\ndef f(key):\n    return derived_root(key, kept='k')\n",
     "lazy-import": "def f(key):\n    from .media_dirs import media_work_root\n\n    return media_work_root(key)\n",
     "not-called": "from .cache_collection import objects_dir\n\ndef f():\n    return objects_dir\n",
-    "own-module": "def run_folders():\n    return []\n\n\ndef f():\n    return run_folders()\n",
+    "own-module": "def media_work_root():\n    return []\n\n\ndef f():\n    return media_work_root()\n",
 }
 
 #: Each form of a hand-over the scan finds, in a function ``f``.
@@ -346,12 +315,28 @@ ALIAS_FORMS = {
     "call": {**CALL_FORMS, **{f"reader-{name}": source for name, source in FORMS.items()}},
 }
 
+#: The walkers the forms below name, as :data:`WALKERS` lists a walker: by
+#: name, with the module that defines each. Each reads by descriptor now;
+#: the forms need only its name and its module.
+FORM_WALKERS = {
+    "kept_bytes": "backend/app/discovery/infrastructure/media_dirs.py",
+    "last_written": "backend/app/discovery/infrastructure/media_dirs.py",
+    "_measure": "backend/app/monitor/storage.py",
+}
+
+#: The function of another module with a form walker's name that the forms
+#: below name, as :data:`NAMESAKES` lists one. No module defines it; the
+#: forms need only its name and its module.
+FORM_NAMESAKES = {
+    ("sandbox/util/output_files.py", "kept_bytes"): "a function of the store with a walker's name",
+}
+
 #: Each form of a reference to a walker the scan finds, in a function ``f``,
 #: with the module it is scanned as.
 WALKER_FORMS = {
     "module-name": ("backend/app/runs/form.py", (
         "from utk_curio.backend.app.discovery.infrastructure import media_dirs\n\ndef f(folder):\n"
-        "    return media_dirs.folder_bytes(folder)\n"
+        "    return media_dirs.kept_bytes(folder)\n"
     )),
     "import-as": ("backend/app/runs/form.py", (
         "import utk_curio.backend.app.discovery.infrastructure.media_dirs as dirs\n\ndef f(folder):\n"
@@ -359,10 +344,10 @@ WALKER_FORMS = {
     )),
     "dotted": ("backend/app/runs/form.py", (
         "import utk_curio.backend.app.discovery.infrastructure.media_dirs\n\ndef f(folder):\n"
-        "    return utk_curio.backend.app.discovery.infrastructure.media_dirs.folder_bytes(folder)\n"
+        "    return utk_curio.backend.app.discovery.infrastructure.media_dirs.kept_bytes(folder)\n"
     )),
     "from-import-as": ("backend/app/runs/form.py", (
-        "from utk_curio.backend.app.discovery.infrastructure.media_dirs import folder_bytes as size\n\n"
+        "from utk_curio.backend.app.discovery.infrastructure.media_dirs import kept_bytes as size\n\n"
         "def f(folder):\n    return size(folder)\n"
     )),
     "relative-import": ("backend/app/runs/form.py", (
@@ -382,7 +367,7 @@ WALKER_FORMS = {
         "from ..discovery.infrastructure.media_dirs import *\n\ndef f(folder):\n    return last_written(folder)\n"
     )),
     "an-unlisted-function-of-its-name": ("backend/app/runs/form.py", (
-        "from .elsewhere import folder_bytes\n\ndef f(folder):\n    return folder_bytes(folder)\n"
+        "from .elsewhere import kept_bytes\n\ndef f(folder):\n    return kept_bytes(folder)\n"
     )),
 }
 
@@ -391,17 +376,17 @@ WALKER_FORMS = {
 #: those modules, by path, and their source.
 RE_EXPORT_FORMS = {
     "by-its-name": (
-        "from .relay import folder_bytes\n\ndef f(folder):\n    return folder_bytes(folder)\n",
-        {"backend/app/runs/relay.py": "from ..discovery.infrastructure.media_dirs import folder_bytes\n"},
+        "from .relay import kept_bytes\n\ndef f(folder):\n    return kept_bytes(folder)\n",
+        {"backend/app/runs/relay.py": "from ..discovery.infrastructure.media_dirs import kept_bytes\n"},
     ),
     "renamed-there": (
         "from .relay import size\n\ndef f(folder):\n    return size(folder)\n",
-        {"backend/app/runs/relay.py": "from ..discovery.infrastructure.media_dirs import folder_bytes as size\n"},
+        {"backend/app/runs/relay.py": "from ..discovery.infrastructure.media_dirs import kept_bytes as size\n"},
     ),
     "assigned-there": (
         "from .relay import size\n\ndef f(folder):\n    return size(folder)\n",
         {"backend/app/runs/relay.py": (
-            "from ..discovery.infrastructure import media_dirs\n\nsize = media_dirs.folder_bytes\n"
+            "from ..discovery.infrastructure import media_dirs\n\nsize = media_dirs.kept_bytes\n"
         )},
     ),
     "its-module-imported-there": (
@@ -419,7 +404,7 @@ RE_EXPORT_FORMS = {
     "through-two-modules": (
         "from .outer import size\n\ndef f(folder):\n    return size(folder)\n",
         {
-            "backend/app/runs/inner.py": "from ..discovery.infrastructure.media_dirs import folder_bytes as length\n",
+            "backend/app/runs/inner.py": "from ..discovery.infrastructure.media_dirs import kept_bytes as length\n",
             "backend/app/runs/outer.py": "from .inner import length as size\n",
         },
     ),
@@ -427,24 +412,24 @@ RE_EXPORT_FORMS = {
 
 #: Functions that have a walker's name and are certainly not one, which the
 #: scan leaves out, in a function ``f`` of ``backend/app/runs/form.py``: one
-#: :data:`NAMESAKES` lists, and the module's own.
+#: :data:`FORM_NAMESAKES` lists, and the module's own.
 NOT_WALKER_FORMS = {
     "module-name": (
         "from utk_curio.sandbox.util import output_files\n\ndef f(art_id):\n"
-        "    return output_files.folder_bytes(art_id)\n"
+        "    return output_files.kept_bytes(art_id)\n"
     ),
     "by-its-name": (
-        "from utk_curio.sandbox.util.output_files import folder_bytes\n\ndef f(art_id):\n"
-        "    return folder_bytes(art_id)\n"
+        "from utk_curio.sandbox.util.output_files import kept_bytes\n\ndef f(art_id):\n"
+        "    return kept_bytes(art_id)\n"
     ),
     "own-function": "def _measure(path):\n    return 0\n\n\ndef f(path):\n    return _measure(path)\n",
     "import-as": (
         "import utk_curio.sandbox.util.output_files as stored\n\ndef f(art_id):\n"
-        "    return stored.folder_bytes(art_id)\n"
+        "    return stored.kept_bytes(art_id)\n"
     ),
     "dotted": (
         "import utk_curio.sandbox.util.output_files\n\ndef f(art_id):\n"
-        "    return utk_curio.sandbox.util.output_files.folder_bytes(art_id)\n"
+        "    return utk_curio.sandbox.util.output_files.kept_bytes(art_id)\n"
     ),
 }
 
@@ -486,10 +471,10 @@ def _imported_from(node, module):
     return ".".join([*package, *([node.module] if node.module else [])])
 
 
-def _namesake(module, name):
+def _namesake(module, name, namesakes):
     """Whether *name* of the module *module*, a dotted name, is a function
-    :data:`NAMESAKES` lists."""
-    return any(_dotted(path) == module and listed == name for path, listed in NAMESAKES)
+    *namesakes* lists, as :data:`NAMESAKES` does."""
+    return any(_dotted(path) == module and listed == name for path, listed in namesakes)
 
 
 def _alias_bindings(tree, module):
@@ -533,37 +518,37 @@ def _package_bindings():
 
 
 @functools.lru_cache(maxsize=None)
-def _walker_names(extra=frozenset()):
-    """The names that stand for a walker: each walker's own, and each name a
-    module of the package, or *extra*, gives one of them
-    (:func:`_alias_bindings`), followed from name to name until no new one
-    comes; a function :data:`NAMESAKES` lists, imported from its module,
-    gives none."""
+def _walker_names(extra, walkers, namesakes):
+    """The names that stand for a walker *walkers* names, as (name, module)
+    pairs: each walker's own, and each name a module of the package, or
+    *extra*, gives one of them (:func:`_alias_bindings`), followed from name
+    to name until no new one comes; a function *namesakes* lists, imported
+    from its module, gives none."""
     bindings = _package_bindings() | extra
-    names = set(WALKERS)
+    names = {name for name, _module in walkers}
     while True:
         found = {
             bound for source, held, bound in bindings
-            if held in names and not (source is not None and _namesake(source, held))
+            if held in names and not (source is not None and _namesake(source, held, namesakes))
         }
         if found <= names:
             return frozenset(names)
         names |= found
 
 
-def _namesakes_bound(tree, module, names):
+def _namesakes_bound(tree, module, names, walkers, namesakes):
     """What in *tree*, the module *module*, is certainly not a walker though
     it has a walker's name (*names*): the names an import binds to a
-    function :data:`NAMESAKES` lists, and the module's own functions of a
-    walker's name where it is not that walker's module, unless another
+    function *namesakes* lists, and the module's own functions of a walker's
+    name where it is not that walker's module (*walkers*), unless another
     import there binds the name too; and the names that stand for the module
-    of a function :data:`NAMESAKES` lists in every import that binds them,
-    with its dotted name."""
-    homes = {_dotted(path) for path, _name in NAMESAKES}
-    namesakes = {
+    of a function *namesakes* lists in every import that binds them, with
+    its dotted name."""
+    homes = {_dotted(path) for path, _name in namesakes}
+    left_out = {
         node.name for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name in names and WALKERS.get(node.name) != module
+        and node.name in names and walkers.get(node.name) != module
     }
     others, targets = set(), {}
     for node in ast.walk(tree):
@@ -580,9 +565,9 @@ def _namesakes_bound(tree, module, names):
                 bound = alias.asname or alias.name
                 targets.setdefault(bound, set()).add(f"{source}.{alias.name}")
                 if bound in names:
-                    (namesakes if _namesake(source, alias.name) else others).add(bound)
+                    (left_out if _namesake(source, alias.name, namesakes) else others).add(bound)
     modules = {bound: next(iter(held)) for bound, held in targets.items() if len(held) == 1 and held <= homes}
-    return namesakes - others, modules
+    return left_out - others, modules
 
 
 def _written(node):
@@ -596,15 +581,15 @@ def _written(node):
     return None
 
 
-def _walks(node, names, homes):
+def _walks(node, names, homes, namesakes):
     """Whether the attribute *node* is a reference to a walker: by its name
     (*names*), unless what it is an attribute of is certainly the module of
-    a function :data:`NAMESAKES` lists of that name, by a name *homes* binds
-    to that module or by the module's dotted name."""
+    a function *namesakes* lists of that name, by a name *homes* binds to
+    that module or by the module's dotted name."""
     if node.attr not in names:
         return False
     written = _written(node.value)
-    return written is None or not _namesake(homes.get(written, written), node.attr)
+    return written is None or not _namesake(homes.get(written, written), node.attr, namesakes)
 
 
 def _reaches_files(name):
@@ -631,22 +616,26 @@ def _filesystem_calls(call, bound):
     return names
 
 
-def _scan(source, module, others=None):
+def _scan(source, module, others=None, walkers=None, namesakes=None):
     """What each function of *source* holds, by kind and by ``(module,
     function)``, the function named with those it is nested in and
     ``<module>`` outside any: ``builder``, its references to a builder or a
-    walker; ``hand_over``, its hand-overs; ``call``, its filesystem calls, a
-    reader among them. Each is a :class:`Counter` by name. *source* and
-    *others*, modules of the package by path with their source, give names
-    to walkers as the package's own modules do (:func:`_walker_names`)."""
+    walker, the walkers *walkers* names (:data:`WALKERS` unless given) and
+    the functions of their names *namesakes* lists (:data:`NAMESAKES` unless
+    given) left out; ``hand_over``, its hand-overs; ``call``, its filesystem
+    calls, a reader among them. Each is a :class:`Counter` by name. *source*
+    and *others*, modules of the package by path with their source, give
+    names to walkers as the package's own modules do (:func:`_walker_names`)."""
+    walkers = WALKERS if walkers is None else walkers
+    namesakes = NAMESAKES if namesakes is None else namesakes
     tree = ast.parse(source)
     bound = _bindings(tree)
     builders = _builders_bound(tree)
     given = _alias_bindings(tree, module)
     for path, text in (others or {}).items():
         given |= _alias_bindings(ast.parse(text), path)
-    names = _walker_names(frozenset(given - _package_bindings()))
-    namesakes, homes = _namesakes_bound(tree, module, names)
+    names = _walker_names(frozenset(given - _package_bindings()), frozenset(walkers.items()), frozenset(namesakes))
+    left_out, homes = _namesakes_bound(tree, module, names, walkers, namesakes)
     found = {"builder": {}, "hand_over": {}, "call": {}}
 
     def count(kind, scope, name):
@@ -655,12 +644,12 @@ def _scan(source, module, others=None):
     def visit(node, scope):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             scope = [*scope, node.name]
-        elif isinstance(node, ast.Attribute) and (node.attr in BUILDERS or _walks(node, names, homes)):
+        elif isinstance(node, ast.Attribute) and (node.attr in BUILDERS or _walks(node, names, homes, namesakes)):
             count("builder", scope, node.attr)
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in builders:
             count("builder", scope, builders[node.id])
         elif (isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in names
-              and node.id not in namesakes):
+              and node.id not in left_out):
             count("builder", scope, node.id)
         if isinstance(node, (ast.Name, ast.Attribute)):
             for name in _qualified(node, bound) & HAND_OVER_CALLS:
@@ -824,7 +813,7 @@ def test_the_guard_finds_every_alias_form(kind, form):
 def test_the_guard_finds_every_reference_to_a_walker(form):
     module, source = WALKER_FORMS[form]
 
-    found = _scan(source, module)["builder"]
+    found = _scan(source, module, walkers=FORM_WALKERS, namesakes=FORM_NAMESAKES)["builder"]
 
     assert {where: sum(names.values()) for where, names in found.items()} == {(module, "f"): 1}
 
@@ -833,28 +822,57 @@ def test_the_guard_finds_every_reference_to_a_walker(form):
 def test_the_guard_finds_a_walker_through_other_modules(form):
     source, others = RE_EXPORT_FORMS[form]
 
-    found = _scan(source, "backend/app/runs/form.py", others)["builder"]
+    found = _scan(source, "backend/app/runs/form.py", others, walkers=FORM_WALKERS, namesakes=FORM_NAMESAKES)
+    found = found["builder"]
 
     assert {where: sum(names.values()) for where, names in found.items()} == {("backend/app/runs/form.py", "f"): 1}
 
 
 @pytest.mark.parametrize("form", list(NOT_WALKER_FORMS))
 def test_a_listed_namesake_or_a_modules_own_function_is_not_a_walker(form):
-    assert _scan(NOT_WALKER_FORMS[form], "backend/app/runs/form.py")["builder"] == {}
+    found = _scan(NOT_WALKER_FORMS[form], "backend/app/runs/form.py", walkers=FORM_WALKERS, namesakes=FORM_NAMESAKES)
+
+    assert found["builder"] == {}
 
 
-@pytest.mark.parametrize("name", sorted(WALKERS))
-def test_each_walker_is_a_function_of_its_module(name):
-    tree = ast.parse((PACKAGE / WALKERS[name]).read_text(encoding="utf-8"))
+def test_each_walker_is_a_function_of_its_module():
+    for name, module in [*WALKERS.items(), *FORM_WALKERS.items()]:
+        tree = ast.parse((PACKAGE / module).read_text(encoding="utf-8"))
 
-    assert name in {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+        assert name in {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}, (
+            f"{module} defines no function {name}"
+        )
 
 
-@pytest.mark.parametrize(("module", "name"), sorted(NAMESAKES))
-def test_each_namesake_is_a_function_of_its_module(module, name):
-    tree = ast.parse((PACKAGE / module).read_text(encoding="utf-8"))
+def test_each_namesake_is_a_function_of_its_module():
+    for module, name in sorted(NAMESAKES):
+        tree = ast.parse((PACKAGE / module).read_text(encoding="utf-8"))
 
-    assert name in {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+        assert name in {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}, (
+            f"{module} defines no function {name}"
+        )
+
+
+def test_each_builder_is_a_function_or_a_name_of_the_package():
+    """A builder is a function of a module the scan reads, or a name one of
+    them assigns at its top level: a name none defines guards nothing."""
+    defined = set()
+    for path in _modules():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        defined.update(
+            node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        )
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, ast.AnnAssign):
+                targets = [node.target]
+            else:
+                continue
+            defined.update(target.id for target in targets if isinstance(target, ast.Name))
+
+    for name in sorted(BUILDERS):
+        assert name in defined, f"no module the scan reads defines {name}"
 
 
 def test_the_guard_counts_each_reference():
@@ -893,13 +911,11 @@ def test_the_module_checks_find_each_call_that_follows_a_link():
 
 def test_paths_into_the_folders_node_code_writes_are_built_only_in_listed_functions():
     scanned = {path.relative_to(PACKAGE).as_posix() for path in _modules()}
-    for module in {MODULE, *(module for module, _function in [*ALLOWED, *NOT_YET_MOVED, *HAND_OVERS])}:
+    for module in {MODULE, *(module for module, _function in [*ALLOWED, *HAND_OVERS])}:
         assert module in scanned, f"the scan must reach {module}"
-    assert all(references or hand_overs for references, hand_overs, _does in NOT_YET_MOVED.values())
 
     found = {where: sum(names.values()) for where, names in _found()["builder"].items() if where[0] != MODULE}
     listed = {where: count for where, (count, _does) in ALLOWED.items()}
-    listed.update({where: count for where, (count, _hand_overs, _does) in NOT_YET_MOVED.items() if count})
 
     assert found == listed, f"(function, references found, references listed): {_differ(found, listed)}"
 
@@ -915,7 +931,6 @@ def test_the_listed_functions_make_no_filesystem_call():
 def test_hand_overs_are_made_only_in_the_module_and_listed_functions():
     found = {where: sum(names.values()) for where, names in _found()["hand_over"].items() if where[0] != MODULE}
     listed = {where: count for where, (count, _does) in HAND_OVERS.items()}
-    listed.update({where: count for where, (_builders, count, _does) in NOT_YET_MOVED.items() if count})
 
     assert found == listed, f"(function, hand-overs found, hand-overs listed): {_differ(found, listed)}"
 

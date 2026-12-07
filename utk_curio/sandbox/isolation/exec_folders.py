@@ -221,9 +221,11 @@ class Folder:
     (:meth:`open_fd`), None where none confines node code; where it is set,
     a folder made in it that cannot be given its mode raises. *dev* is its
     base's filesystem, *depth* how many folders below its base it is.
+    *opened* is its status as :meth:`child` opened it by descriptor, None
+    for a folder opened otherwise.
     """
 
-    def __init__(self, fd, path, *, owner=None, group=None, account=None, dev=None, depth=0):
+    def __init__(self, fd, path, *, owner=None, group=None, account=None, dev=None, depth=0, opened=None):
         self.fd = fd
         self.path = os.fspath(path)
         self.owner = owner
@@ -231,6 +233,7 @@ class Folder:
         self.account = account
         self.dev = dev
         self.depth = depth
+        self.opened = opened
 
     def __enter__(self):
         return self
@@ -259,7 +262,9 @@ class Folder:
         with contextlib.suppress(OSError):  # stays this process's
             os.fchown(fd, -1 if owner is None else owner, -1 if group is None else group)
 
-    def _open_folder(self, name) -> int:
+    def _open_folder(self, name) -> tuple:
+        """A descriptor of the folder *name* in this one, with its status
+        read from that descriptor."""
         if self.depth >= DEPTH:
             raise LinkRefused(errno.ELOOP, f"more than {DEPTH} folders deep: {self.at(name)}")
         try:
@@ -276,7 +281,7 @@ class Folder:
             if self.dev is not None and status.st_dev != self.dev:
                 raise LinkRefused(errno.EXDEV, f"on another filesystem: {self.at(name)}")
             kept = True
-            return fd
+            return fd, status
         finally:
             if not kept:
                 os.close(fd)
@@ -306,7 +311,7 @@ class Folder:
                 made = True
             except FileExistsError:
                 made = False  # there already: opened as it is
-        fd = self._open_folder(name)
+        fd, status = self._open_folder(name)
         if made:
             try:
                 _set_mode(fd, mode, self.at(name), strict=self.account is not None)
@@ -315,7 +320,7 @@ class Folder:
                 os.close(fd)
                 raise
         return Folder(fd, self.at(name), owner=owner, group=group, account=self.account, dev=self.dev,
-                      depth=self.depth + 1)
+                      depth=self.depth + 1, opened=status)
 
     def reach(self, names, *, create=False) -> "Folder":
         """The folder *names*, plain names one below the other, below this
@@ -400,9 +405,28 @@ class Folder:
 
     def entries(self) -> list:
         """What this folder holds, as ``os.DirEntry`` items sorted by name;
-        ask each with ``follow_symlinks=False``."""
+        ask each with ``follow_symlinks=False``. Read whole, for what must
+        see every entry while it removes or moves others (pip's take); a
+        walk, a list, a removal, a link and a copy of a tree read it one
+        entry at a time instead (:meth:`scan`)."""
         with os.scandir(self.path if self.fd is None else self.fd) as listing:
             return sorted(listing, key=lambda entry: entry.name)
+
+    def scan(self):
+        """What this folder holds, as ``os.DirEntry`` items in the order the
+        filesystem lists them, read one at a time, so no folder is ever held
+        whole: go through it while this folder is open, and ask each entry
+        with ``follow_symlinks=False``."""
+        with os.scandir(self.path if self.fd is None else self.fd) as listing:
+            yield from listing
+
+    def folders(self):
+        """The names of the folders this folder holds, one at a time while it
+        is open (:meth:`scan`): a link, and anything else that is not a
+        folder, left out."""
+        for entry in self.scan():
+            if entry.is_dir(follow_symlinks=False):
+                yield entry.name
 
     def rename_entry(self, name, into: "Folder", new_name) -> None:
         """Move *name* of this folder into the folder *into* as *new_name*,
@@ -499,34 +523,41 @@ class Folder:
         else:
             os.unlink(name, dir_fd=self.fd)
 
-    def remove(self, name) -> None:
+    def _unlinked(self, name) -> bool:
+        """Whether :meth:`_unlink` removed *name*: not when it was gone
+        already, nor when it stays."""
+        try:
+            self._unlink(name)
+        except OSError:
+            return False  # gone already, or it stays
+        return True
+
+    def remove(self, name) -> bool:
         """Remove *name* from this folder, wherever it leads: a file or a
-        link as it is, a folder with everything in it, walked by descriptor.
-        What cannot be removed stays, as ``shutil.rmtree(ignore_errors=True)``
-        leaves it."""
+        link as it is, a folder with everything in it, walked by descriptor
+        and read one entry at a time (:func:`_empty`). What cannot be removed
+        stays, as ``shutil.rmtree(ignore_errors=True)`` leaves it. Whether
+        this call removed *name*."""
         name = plain_name(name)
         status = self.stat_entry(name)
         if status is None:
-            return
+            return False
         if not stat.S_ISDIR(status.st_mode):
-            with contextlib.suppress(OSError):  # gone already, or it stays
-                self._unlink(name)
-            return
+            return self._unlinked(name)
         try:
             folder = self.child(name)
         except LinkRefused:
-            with contextlib.suppress(OSError):  # no longer a folder: removed as it is now
-                self._unlink(name)
-            return
+            return self._unlinked(name)  # no longer a folder: removed as it is now
         with folder:
-            for entry in folder.entries():
-                with contextlib.suppress(OSError):  # it stays, as the rest is removed
-                    folder.remove(entry.name)
-        with contextlib.suppress(OSError):  # not empty: what stays keeps it
+            _empty(folder)
+        try:
             if self.fd is None:
                 os.rmdir(self.at(name))
             else:
                 os.rmdir(name, dir_fd=self.fd)
+        except OSError:
+            return False  # not empty: what stays keeps it
+        return True
 
     def link_tree_in(self, source: "Folder", new_name) -> bool:
         """The folder *source*'s regular files given second names in a new
@@ -605,21 +636,42 @@ def _again(folder: Folder) -> Folder:
                   account=folder.account, dev=folder.dev, depth=folder.depth)
 
 
+def _empty(folder: Folder) -> None:
+    """Remove what *folder* holds, each entry as it is read
+    (:meth:`Folder.scan`): a folder with everything in it
+    (:meth:`Folder.remove`), anything else as it is. Read again once read
+    through, until a reading removes nothing: an entry a filesystem's
+    reading skips while others go is found by the next, and what cannot be
+    removed ends it."""
+    removed = True
+    while removed:
+        removed = False
+        with contextlib.closing(folder.scan()) as listing:
+            for entry in listing:
+                with contextlib.suppress(OSError):  # it stays, as the rest is removed
+                    if entry.is_dir(follow_symlinks=False):
+                        removed = folder.remove(entry.name) or removed
+                    else:
+                        removed = folder._unlinked(entry.name) or removed
+
+
 def _link_entries(source: Folder, target: Folder) -> None:
     """Each regular file of *source* linked into *target* (:meth:`Folder.link_in`),
-    each folder made there and filled the same way; links, anything else,
-    and files :meth:`Folder.open_fd` refuses left out."""
-    for entry in source.entries():
-        if entry.is_dir(follow_symlinks=False):
-            try:
-                inner = source.child(entry.name)
-            except LinkRefused:
-                continue  # no longer a folder: left out
-            with inner, target.child(entry.name, create=True) as made:
-                _link_entries(inner, made)
-        elif entry.is_file(follow_symlinks=False):
-            with contextlib.suppress(NotARegularFile):  # left out
-                target.link_in(source, entry.name, entry.name)
+    each folder made there and filled the same way, as *source* is read, one
+    entry at a time (:meth:`Folder.scan`); links, anything else, and files
+    :meth:`Folder.open_fd` refuses left out."""
+    with contextlib.closing(source.scan()) as listing:
+        for entry in listing:
+            if entry.is_dir(follow_symlinks=False):
+                try:
+                    inner = source.child(entry.name)
+                except LinkRefused:
+                    continue  # no longer a folder: left out
+                with inner, target.child(entry.name, create=True) as made:
+                    _link_entries(inner, made)
+            elif entry.is_file(follow_symlinks=False):
+                with contextlib.suppress(NotARegularFile):  # left out
+                    target.link_in(source, entry.name, entry.name)
 
 
 # -- the bases ------------------------------------------------------------
@@ -840,8 +892,10 @@ def _link_docs(work: Folder, target) -> None:
 
 def new_folder(base_path, prefix, *, owner=None, group=None) -> tuple[Folder, str]:
     """A new folder of a random name starting with *prefix* in the base
-    *base_path*, made ``0700`` and handed to *owner* and *group*: open, and
-    its path, for a process of that account."""
+    *base_path*, made ``0700`` whatever the creation mask where the platform
+    has descriptor-relative calls, then handed to *owner* and *group*, as
+    :meth:`Folder.child` makes one: open, and its path, for a process of
+    that account."""
     with open_base(base_path, account=confined_uid(), create=True) as base:
         for _attempt in range(100):
             name = f"{prefix}{uuid.uuid4().hex[:8]}"
@@ -855,7 +909,12 @@ def new_folder(base_path, prefix, *, owner=None, group=None) -> tuple[Folder, st
             folder = base.child(name)
             folder.owner, folder.group = owner, group
             if folder.fd is not None:
-                folder._hand_over(folder.fd, owner, group)
+                try:
+                    _set_mode(folder.fd, 0o700, folder.path, strict=folder.account is not None)
+                    folder._hand_over(folder.fd, owner, group)
+                except OSError:
+                    folder.close()
+                    raise
             return folder, folder.path
     raise FileExistsError(errno.EEXIST, f"no new folder in {base_path}")
 
@@ -896,8 +955,9 @@ def take_tree(source: Folder, target_path) -> list:
 
 def _copy_entry(source: Folder, target: Folder, name) -> None:
     """*name* of *source* copied into *target*, where the two are on
-    different filesystems: folders made, regular files copied, anything else
-    left out."""
+    different filesystems: folders made and copied as they are read, one
+    entry at a time (:meth:`Folder.scan`), regular files copied, anything
+    else left out."""
     status = source.stat_entry(name)
     if status is None:
         return
@@ -907,8 +967,9 @@ def _copy_entry(source: Folder, target: Folder, name) -> None:
         except LinkRefused:
             return
         with inner, target.child(name, create=True, owner=None, group=None) as made:
-            for entry in inner.entries():
-                _copy_entry(inner, made, entry.name)
+            with contextlib.closing(inner.scan()) as listing:
+                for entry in listing:
+                    _copy_entry(inner, made, entry.name)
     elif stat.S_ISREG(status.st_mode):
         with contextlib.suppress(NotARegularFile):  # left out
             with source.open_file(name) as handle:
@@ -931,3 +992,152 @@ def anchor_findings(shared_data_dir, account) -> list:
             f"{scratch_base(shared_data_dir)}, and no folder in it that holds the accounts' work "
             "folders, is the execution account's or can be written by it."
         ]
+
+
+# -- what a folder holds --------------------------------------------------
+
+
+def folders_in(path, *, account=None) -> list[str]:
+    """The names of the folders in the folder *path*, sorted, listed by
+    descriptor while it is open (:meth:`Folder.folders`): a link, and
+    anything else that is not a folder, is left out. *path* is opened as
+    :func:`open_base` opens it for *account*; none when it is not there or
+    is not a folder, or when :func:`open_base` refuses it
+    (:class:`LinkRefused`)."""
+    try:
+        with open_base(path, account=account) as folder:
+            return sorted(folder.folders())
+    except (FileNotFoundError, NotADirectoryError, LinkRefused):
+        return []
+
+
+def statuses(folder: Folder, *, budget=None):
+    """Each entry of *folder* still there when it is read, as ``(name,
+    status)``, its status read without following a link and without opening
+    it, one entry at a time while *folder* is open (:meth:`Folder.scan`), so
+    no folder is held whole. *budget*, a list of one number, counts the
+    entries read, so listings and walks may share it: it is looked at
+    before each entry is read, so a spent one, below zero, lists nothing,
+    and the listing ends once it is spent. A folder that cannot be listed
+    gives what it gave until then."""
+    with contextlib.closing(_listed(folder, budget)) as listing:
+        for entry in listing:
+            try:
+                status = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue  # gone since it was listed
+            yield entry.name, status
+
+
+def _listed(folder: Folder, budget):
+    """The entries of *folder*, one at a time while it is open
+    (:meth:`Folder.scan`), each counted against *budget* before it is read,
+    as :func:`statuses` counts them."""
+    listing = folder.scan()
+    try:
+        while budget is None or budget[0] >= 0:
+            try:
+                entry = next(listing)
+            except StopIteration:
+                return
+            except OSError:
+                return  # a folder that cannot be listed is left out
+            if budget is not None:
+                budget[0] -= 1
+                if budget[0] < 0:
+                    return
+            yield entry
+    finally:
+        listing.close()
+
+
+def walk(folder: Folder, *, budget=None, too_deep_spends=False):
+    """*folder* and each folder and regular file below it, every level down,
+    as ``(names, status)``: its names below *folder*, ``()`` for *folder*
+    itself, which comes first, and its status, read without following a
+    link and without opening a file: a folder's from the descriptor it was
+    opened by (:attr:`Folder.opened`), a file's from its entry.
+
+    Each folder is opened by descriptor from the one above it
+    (:meth:`Folder.child`), so a link, anything that is neither a folder nor
+    a regular file, a folder on another filesystem or more than
+    :data:`DEPTH` folders deep, and a folder that cannot be opened or listed
+    are left out, with what is in them. Each is read one entry at a time
+    while it is open (:meth:`Folder.scan`), never whole, so a walk holds two
+    descriptors for each level it is down. *budget*, a list of one number,
+    counts the entries read, so walks may share it: once it is spent, below
+    zero, the walk ends, and a walk with a spent one lists nothing. With
+    *too_deep_spends*, for a budget of one walk's own, the first folder more
+    than :data:`DEPTH` folders deep spends the budget instead, so the walk
+    ends as one that read more than its budget; never for a budget walks
+    share, which one deep tree would spend for every walk after it.
+    """
+    if folder.fd is None:
+        own = os.stat(folder.path)
+    else:
+        own = os.fstat(folder.fd)
+    yield (), own
+    yield from _walk_below(folder, (), budget, too_deep_spends)
+
+
+def _walk_below(folder: Folder, names, budget, too_deep_spends):
+    """:func:`walk` below *folder*, whose names are *names*: anything that is
+    neither a folder nor a regular file is left out by its entry's type
+    alone, unread."""
+    with contextlib.closing(_listed(folder, budget)) as listing:
+        for entry in listing:
+            found = (*names, entry.name)
+            try:
+                if entry.is_file(follow_symlinks=False):
+                    status = entry.stat(follow_symlinks=False)
+                elif entry.is_dir(follow_symlinks=False):
+                    status = None
+                else:
+                    continue  # neither a folder nor a regular file
+            except OSError:
+                continue  # gone since it was listed
+            if status is not None:
+                if stat.S_ISREG(status.st_mode):
+                    yield found, status
+                continue
+            if folder.depth >= DEPTH:
+                if too_deep_spends and budget is not None:
+                    budget[0] = -1  # the walk ends as one that read more than its budget
+                    return
+                continue  # more than DEPTH folders deep: left out, with what is in it
+            try:
+                inner = folder.child(entry.name)
+            except OSError:
+                continue  # no longer a folder there, or not one a walk takes
+            with inner:
+                status = inner.opened
+                if status is None:
+                    try:
+                        status = entry.stat(follow_symlinks=False)  # a folder opened by path
+                    except OSError:
+                        continue  # gone since it was listed
+                yield found, status
+                yield from _walk_below(inner, found, budget, too_deep_spends)
+
+
+def make_link(folder: Folder, name, target) -> None:
+    """A link *name* in *folder* to *target*, made by descriptor, in place
+    of nothing: a name that is there already raises ``FileExistsError``, and
+    one that is not a plain name :class:`LinkRefused`. The link is this
+    process's; what it leads to is not reached."""
+    name = plain_name(name)
+    if folder.fd is None:
+        os.symlink(target, folder.at(name))
+        return
+    os.symlink(target, name, dir_fd=folder.fd)
+
+
+# -- paths named for a run -------------------------------------------------
+
+
+def path_for_child(folder, *names) -> str:
+    """The path of *names*, one below the other, in the folder *folder*, for
+    a process that runs node code to open: a string named with no filesystem
+    call. Each of *names* is one plain name (:func:`plain_name`); anything
+    else raises :class:`LinkRefused`."""
+    return os.path.join(os.fspath(folder), *(plain_name(name) for name in names))

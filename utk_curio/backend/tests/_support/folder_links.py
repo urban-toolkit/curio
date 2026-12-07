@@ -175,6 +175,58 @@ class Reached:
         return [(name, args) for name, args, reached in self.calls if inside & reached]
 
 
+class Pulled:
+    """The names of the entries every listing of a folder hands out while it
+    records: ``os.scandir``'s one at a time, as each is read, and
+    ``os.listdir``'s all at once, as it returns them. Each listing is then
+    made as it was asked."""
+
+    def __init__(self, monkeypatch):
+        self.names = []
+        real_scandir, real_listdir = os.scandir, os.listdir
+
+        def scandir(*args, **kwargs):
+            return _Counted(real_scandir(*args, **kwargs), self.names)
+
+        def listdir(*args, **kwargs):
+            listed = real_listdir(*args, **kwargs)
+            self.names.extend(os.fsdecode(name) for name in listed)
+            return listed
+
+        monkeypatch.setattr(os, "scandir", scandir)
+        monkeypatch.setattr(os, "listdir", listdir)
+
+    def of(self, names) -> int:
+        """How many of the entries handed out so far are named one of *names*."""
+        wanted = set(names)
+        return sum(1 for name in self.names if name in wanted)
+
+
+class _Counted:
+    """A listing of ``os.scandir``'s that records the name of each entry as
+    it hands it out."""
+
+    def __init__(self, listing, names):
+        self._listing, self._names = listing, names
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self._listing.close()
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        entry = next(self._listing)
+        self._names.append(os.fsdecode(entry.name))
+        return entry
+
+    def close(self):
+        self._listing.close()
+
+
 def _reaches(name, args, kwargs) -> set:
     try:
         if name == "fchown":
