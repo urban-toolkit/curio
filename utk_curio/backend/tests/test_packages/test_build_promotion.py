@@ -652,3 +652,43 @@ class TestWhereNodeCodeRunsConfined:
 
         assert journal["status"] == "rolled-back", journal["rollback"]
         assert installed_package_digest("guest", "ai.test.demo@1") == base_digest
+
+
+class TestTheEntryPinFollowsEachInstall:
+    """Each install pins its backend entry as its files land, the copy a
+    rollback puts back among them: a handler's call checks its entry against
+    that pin."""
+
+    _PRIOR = "def handle(payload):\n    return {'copy': 'prior'}\n"
+    _DRAFT = "def handle(payload):\n    return {'copy': 'draft'}\n"
+
+    def test_after_a_rollback_the_prior_copys_handler_runs_against_its_own_pin(
+            self, tmp_curio, manifest_dict, make_archive):
+        """A prior copy with a backend part, then Apply of a draft whose entry
+        differs, then the rollback: the pin is the prior copy's entry again,
+        and a call of its handler answers as a route answers 200."""
+        from utk_curio.backend.app.packages.application.backend_invoke import invoke_backend_handler
+        from utk_curio.backend.app.packages.application.store_install import install_package_from_archive
+        from utk_curio.backend.app.packages.infrastructure import backend_runtime
+
+        prior = manifest_dict(kinds=[_kind()], version="0.9.0")
+        prior["permissions"] = ["server-code"]
+        prior["backend"] = {"entry": "backend/handler.py",
+                            "handlers": [{"name": "word-count", "timeoutClass": "quick"}]}
+        install_package_from_archive("guest", make_archive(
+            manifest=prior, sources={"demo-kind": {"Default.py": "def run():\n    return 1\n"}},
+            extra_files={"backend/handler.py": self._PRIOR.encode()},
+        ))
+        base_digest = installed_package_digest("guest", "ai.test.demo@1")
+        digest = _stage_backend_build(manifest_dict, entry_src=self._DRAFT)
+        promote("guest", target="ai.test.demo@1",
+                artifact_digest=digest, base_digest=base_digest)
+
+        journal = rollback("guest", digest, "registry activation failed")
+
+        assert journal["status"] == "rolled-back", journal["rollback"]
+        prior_entry = backend_runtime.entry_digest(self._PRIOR.encode())
+        assert backend_runtime.pinned_entry_digest("guest", "ai.test.demo@1") == prior_entry
+        called = invoke_backend_handler("guest", "ai.test.demo@1", "word-count", {})
+        assert called["reply"]["result"] == {"copy": "prior"}
+        assert called["entryDigest"] == prior_entry

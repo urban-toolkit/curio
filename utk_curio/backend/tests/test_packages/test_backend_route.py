@@ -156,9 +156,9 @@ def _counter_archive(manifest_dict, make_archive) -> bytes:
                         extra_files={"backend/handler.py": _HANDLER.encode()})
 
 
-def _upload(client, bearer, archive: bytes):
+def _upload(client, bearer, archive: bytes, *, replace: bool = False):
     return client.post(
-        "/api/packages/upload",
+        "/api/packages/upload" + ("?replace=true" if replace else ""),
         data={"file": (io.BytesIO(archive), "counter.curio.zip")},
         headers={"Authorization": f"Bearer {bearer}"},
         content_type="multipart/form-data",
@@ -238,3 +238,30 @@ class TestALaunchWithNoExecutionAccount:
 
         assert r.status_code == 200, r.get_data(as_text=True)
         assert r.get_json()["reply"]["result"] == {"words": 2}
+
+
+#: The counter's handler, changed: its count goes by another name.
+_CHANGED_HANDLER = _HANDLER.replace("'words'", "'count'")
+
+
+class TestTheEntryPinFollowsEachInstall:
+    """Each install pins its backend entry as its files land: a handler's
+    call checks its entry against that pin."""
+
+    def test_after_an_upload_replaces_the_package_its_changed_handler_runs(
+        self, client, installed_backend_pkg, manifest_dict, make_archive,
+    ):
+        from utk_curio.backend.app.packages.infrastructure import backend_runtime
+
+        bearer = installed_backend_pkg[1]
+        archive = make_archive(manifest=_backend_manifest(manifest_dict),
+                               extra_files={"backend/handler.py": _CHANGED_HANDLER.encode()})
+        uploaded = _upload(client, bearer, archive, replace=True)
+        assert uploaded.status_code == 201, uploaded.get_data(as_text=True)
+
+        r = client.post(f"/api/packages/{PKG}/backend/word-count",
+                        json={"payload": {"text": "a b"}}, headers=_auth(bearer))
+
+        assert r.status_code == 200, r.get_data(as_text=True)
+        assert r.get_json()["reply"]["result"] == {"count": 2}
+        assert r.get_json()["entryDigest"] == backend_runtime.entry_digest(_CHANGED_HANDLER.encode())
