@@ -1,8 +1,9 @@
 """Where code in ``utk_curio`` decompresses.
 
-Each call of ``zlib.decompress``, ``zlib.decompressobj``, ``gzip.decompress``
-or ``gzip.open`` in a module of the package, its tests left out, is made in a
-function :data:`ALLOWED` lists, as many times as it lists, with why it may:
+Each call of a name of ``zlib``, ``gzip``, ``bz2`` or ``lzma`` in a module of
+the package, its tests left out, but the few that do not decompress
+(:data:`NOT_DECOMPRESSING`), is made in a function :data:`ALLOWED` lists, as
+many times as it lists, with why it may:
 
 - ``common/json_zlib.py``'s ``decompressed``, the one read of a dict or list
   output's compressed JSON, a part at a time up to the limit it is given:
@@ -15,16 +16,17 @@ function :data:`ALLOWED` lists, as many times as it lists, with why it may:
 
 A function :data:`ALLOWED` lists that is gone, or holds another count, fails
 the scan, as does a call in a function it does not list. A call counts called
-or only named, through ``zlib`` or ``gzip``, an alias of either, and an import
-of the function by its name, by another or by a star, in a function or at the
-top of its module. Code held in a string is no call. It does not follow a
-function reached through ``importlib``, ``__import__``, ``sys.modules`` or
+or only named, through one of the modules, an alias of it, and an import of
+the name by itself, by another or by a star, in a function or at the top of
+its module. Code held in a string is no call. It does not follow a function
+reached through ``importlib``, ``__import__``, ``sys.modules`` or
 ``getattr``, nor code that ``eval`` or ``exec`` runs.
 """
 from __future__ import annotations
 
 import ast
 import functools
+import importlib
 import os
 from collections import Counter
 from pathlib import Path
@@ -35,12 +37,35 @@ from .test_raster_and_crs_readers import _bindings
 
 PACKAGE = Path(__file__).resolve().parents[2]
 
-#: The calls that decompress, by their qualified names.
-DECOMPRESSORS = frozenset({"zlib.decompress", "zlib.decompressobj", "gzip.decompress", "gzip.open"})
+#: The modules whose names decompress, which a name of theirs stands for
+#: even where no import binds it.
+MODULES = frozenset({"zlib", "gzip", "bz2", "lzma"})
 
-#: The modules they are in, which a name of theirs stands for even where no
-#: import binds it.
-MODULES = frozenset(name.split(".")[0] for name in DECOMPRESSORS)
+#: The names of those modules that do not decompress: what compresses, the
+#: checksums, the errors and the window size. The constants that start with
+#: ``Z_`` or ``DEF_`` do not either.
+NOT_DECOMPRESSING = frozenset({
+    "compress", "compressobj", "crc32", "adler32", "error", "MAX_WBITS", "BadGzipFile", "LZMAError",
+})
+
+
+def _decompresses(qualified):
+    """Whether *qualified*, a name of one of :data:`MODULES` after the
+    module's, as ``gzip.GzipFile``, may decompress: any but those that do
+    not."""
+    module, _, name = qualified.partition(".")
+    return (
+        module in MODULES and bool(name) and "." not in name
+        and name not in NOT_DECOMPRESSING and not name.startswith(("Z_", "DEF_"))
+    )
+
+
+@functools.lru_cache(maxsize=None)
+def _exported(module):
+    """The names a star import of *module* binds: its ``__all__``, else each
+    of its names that does not start with an underscore."""
+    imported = importlib.import_module(module)
+    return tuple(getattr(imported, "__all__", None) or [name for name in dir(imported) if not name.startswith("_")])
 
 #: Each function that decompresses, by its module and its name in it, with
 #: the number of calls it makes and why it may.
@@ -74,15 +99,13 @@ FORMS = {
 
 def _bound(tree):
     """What each name in *tree* may stand for, by every import that binds it
-    (``test_raster_and_crs_readers._bindings``), a star import of ``zlib`` or
-    ``gzip`` binding each of their decompressors."""
+    (``test_raster_and_crs_readers._bindings``), a star import of one of
+    :data:`MODULES` binding each name it exports."""
     bound = _bindings(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module in MODULES and any(a.name == "*" for a in node.names):
-            for name in DECOMPRESSORS:
-                module, function = name.split(".")
-                if module == node.module:
-                    bound.setdefault(function, set()).add(name)
+            for name in _exported(node.module):
+                bound.setdefault(name, set()).add(f"{node.module}.{name}")
     return bound
 
 
@@ -96,9 +119,9 @@ def _names(node, bound):
 
 
 def _calls(source, module):
-    """The calls of a decompressor *source*, the module *module*, makes, by
-    ``(module, function)``: the function named with those it is nested in,
-    ``<module>`` outside any."""
+    """The calls of a name that may decompress (:func:`_decompresses`)
+    *source*, the module *module*, makes, by ``(module, function)``: the
+    function named with those it is nested in, ``<module>`` outside any."""
     tree = ast.parse(source)
     bound = _bound(tree)
     found = Counter()
@@ -106,7 +129,7 @@ def _calls(source, module):
     def visit(node, scope):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             scope = [*scope, node.name]
-        elif isinstance(node, (ast.Name, ast.Attribute)) and _names(node, bound) & DECOMPRESSORS:
+        elif isinstance(node, (ast.Name, ast.Attribute)) and any(map(_decompresses, _names(node, bound))):
             found[module, ".".join(scope) or "<module>"] += 1
         for child in ast.iter_child_nodes(node):
             visit(child, scope)
