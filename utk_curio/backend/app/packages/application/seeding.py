@@ -598,7 +598,9 @@ def _seed_locked(user_key: str, dest_base: Path, plan: _SeedPlan) -> tuple[list[
     """One seeding pass over the user's STORE, holding the per-user seed lock.
 
     Everything about the fixture catalog arrived in *plan*; nothing in here
-    reads outside ``dest_base`` and the seed-state marker.
+    reads outside ``dest_base``, the seed-state marker and the account's
+    backend entry pins, which each swap records
+    (``backend_runtime.record_entry_pin``).
 
     Answers the packages seeded or refreshed, and, when it replaced a copy
     the store held (unless ``CURIO_RESEED_PACKAGES`` forced the pass), the
