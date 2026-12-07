@@ -199,6 +199,12 @@ ALLOWED = {
     ("sandbox/isolation/supervisor.py", "user_work_dir"): (
         1, "names an account's work folder in exec-scratch",
     ),
+    ("sandbox/reads/__init__.py", "_read_here"): (
+        1, "has a read's folder made, and names it for the read",
+    ),
+    ("sandbox/reads/__init__.py", "_read_in_a_child"): (
+        1, "has a read's folder made, and names it for the read",
+    ),
 }
 
 #: Each function outside the module that hands something to an account, with

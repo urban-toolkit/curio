@@ -416,6 +416,148 @@ class TestRequestEncoding(unittest.TestCase):
         raw.decode("utf-8")
 
 
+def read_manifest(**overrides):
+    """A well-formed manifest of a read that wrote one file."""
+    base = {"ok": True, "json": {"width": 4}, "files": [{"name": "raster.tif", "size": 12, "media_type": "image/tiff"}]}
+    base.update(overrides)
+    return json.dumps(base)
+
+
+def read_file(name="a.tif", size=1, media_type="image/tiff"):
+    return {"name": name, "size": size, "media_type": media_type}
+
+
+class TestReadManifests(unittest.TestCase):
+    """A read's child (``sandbox/reads``) names each file it wrote in its
+    folder once, with its size, or says why it refused; the parent takes
+    nothing else."""
+
+    def test_a_well_formed_read_manifest_is_taken_as_written(self):
+        self.assertEqual(protocol.parse_read_result(read_manifest()), {
+            "ok": True, "json": {"width": 4}, "files": [read_file("raster.tif", 12)],
+        })
+        self.assertEqual(protocol.parse_read_result(read_manifest(files=[])), {
+            "ok": True, "json": {"width": 4}, "files": [],
+        })
+
+    def test_a_read_names_only_flat_files_of_its_folder(self):
+        for name in [*TestFilenameEscapes.ESCAPES, None, 1]:
+            with self.subTest(name=name):
+                with self.assertRaises(ProtocolError):
+                    protocol.parse_read_result(read_manifest(files=[read_file(name)]))
+
+    def test_a_read_names_each_file_once_with_its_size_and_type(self):
+        cases = {
+            "a file named twice": [read_file(), read_file()],
+            "too many files": [read_file(f"f{index}.tif") for index in range(protocol.MAX_READ_FILES + 1)],
+            "files not in a list": {"name": "a.tif"},
+            "a file not an object": ["a.tif"],
+            "a negative size": [read_file(size=-1)],
+            "true as a size": [read_file(size=True)],
+            "a size as text": [read_file(size="1")],
+            "a size with a fraction": [read_file(size=1.5)],
+            "no media type": [{"name": "a.tif", "size": 1}],
+            "a long media type": [read_file(media_type="x" * (protocol.MAX_READ_WORD_CHARS + 1))],
+        }
+        for case, files in cases.items():
+            with self.subTest(case=case):
+                with self.assertRaises(ProtocolError):
+                    protocol.parse_read_result(read_manifest(files=files))
+
+    def test_a_read_that_refused_says_why_with_an_http_error_status(self):
+        refused = {"status": 422, "code": "unreadable", "message": "This raster could not be read.", "meta": None}
+        self.assertEqual(
+            protocol.parse_read_result(json.dumps({"ok": False, "refused": refused})),
+            {"ok": False, "refused": refused},
+        )
+        with self.assertRaises(ProtocolError):
+            protocol.parse_read_result(json.dumps({"ok": "true", "json": {}, "files": []}))
+        cases = {
+            "no refusal": None,
+            "a refusal as text": "unreadable",
+            "a status that is not an error": {**refused, "status": 200},
+            "a status past the HTTP errors": {**refused, "status": 600},
+            "true as a status": {**refused, "status": True},
+            "no code": {**refused, "code": ""},
+            "a long code": {**refused, "code": "x" * (protocol.MAX_READ_WORD_CHARS + 1)},
+            "words not as text": {**refused, "message": ["unreadable"]},
+            "meta as a list": {**refused, "meta": [1]},
+        }
+        for case, value in cases.items():
+            with self.subTest(case=case):
+                with self.assertRaises(ProtocolError):
+                    protocol.parse_read_result(json.dumps({"ok": False, "refused": value}))
+
+    def test_a_refusals_words_are_cut_to_the_cap(self):
+        refused = {"status": 500, "code": "MemoryError", "message": "x" * (protocol.MAX_STDERR_CHARS + 10)}
+        parsed = protocol.parse_read_result(json.dumps({"ok": False, "refused": refused}))
+        self.assertEqual(len(parsed["refused"]["message"]), protocol.MAX_STDERR_CHARS)
+
+    def test_a_read_manifest_that_is_not_a_json_object_is_refused(self):
+        for raw in ("", "[]", "not json", b"\xff\xfe", 7):
+            with self.subTest(raw=raw):
+                with self.assertRaises(ProtocolError):
+                    protocol.parse_read_result(raw)
+
+
+class TestReadFiles(unittest.TestCase):
+    """The parent opens a file a read's child left only as a regular file of
+    the read's folder, never through a link, and no larger than the
+    manifest said (``reads.ReadResult``, ``reads.read_result``)."""
+
+    def setUp(self):
+        self._folder = tempfile.TemporaryDirectory()
+        self.top = Path(self._folder.name)
+        self.folder = self.top / "read"
+        self.folder.mkdir()
+        self.elsewhere = self.top / "elsewhere.json"
+        self.elsewhere.write_text(json.dumps({"ok": True, "json": None, "files": []}), encoding="utf-8")
+
+    def tearDown(self):
+        self._folder.cleanup()
+
+    def test_a_file_the_read_wrote_is_read_up_to_its_size(self):
+        from utk_curio.sandbox import reads
+
+        (self.folder / "raster.tif").write_bytes(b"cells")
+        result = reads.ReadResult(str(self.folder), {}, [read_file("raster.tif", 5)])
+        with result.open("raster.tif") as handle:
+            self.assertEqual(handle.read(), b"cells")
+        self.assertEqual(b"".join(result.stream("raster.tif")), b"cells")
+
+    def test_a_file_that_is_a_link_is_not_opened(self):
+        from utk_curio.sandbox import reads
+
+        os.symlink(self.elsewhere, self.folder / "raster.tif")
+        result = reads.ReadResult(str(self.folder), {}, [read_file("raster.tif", 5)])
+        with self.assertRaises(OSError), result.open("raster.tif"):
+            pass
+
+    def test_a_manifest_that_is_a_link_fails_the_read(self):
+        from utk_curio.sandbox import reads
+        from utk_curio.sandbox.isolation.child import RESULT_FILENAME
+
+        os.symlink(self.elsewhere, self.folder / RESULT_FILENAME)
+        with self.assertRaises(reads.ReadFailed):
+            reads.read_result(str(self.folder))
+
+    def test_a_file_larger_than_the_manifest_said_is_not_opened(self):
+        from utk_curio.sandbox import reads
+
+        (self.folder / "raster.tif").write_bytes(b"cells")
+        result = reads.ReadResult(str(self.folder), {}, [read_file("raster.tif", 4)])
+        with self.assertRaises(reads.ReadFailed), result.open("raster.tif"):
+            pass
+
+    def test_a_file_the_manifest_did_not_name_is_not_opened(self):
+        from utk_curio.sandbox import reads
+
+        (self.folder / "other.tif").write_bytes(b"cells")
+        result = reads.ReadResult(str(self.folder), {}, [read_file("raster.tif", 5)])
+        with self.assertRaises(reads.ReadFailed), result.open("other.tif"):
+            pass
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -437,15 +579,17 @@ class NprocScalesWithParallelismTest(unittest.TestCase):
         return IsolationConfig.from_environment(env)
 
     def test_more_slots_means_more_processes(self):
-        """A JavaScript node's Node runs as the same account, so the budget
-        also holds the allowance of each Node slot (here the default's)."""
-        from utk_curio.common.exec_pool import js_parallelism
+        """A JavaScript node's Node runs as the same account, and so does
+        each read's child, so the budget also holds the allowance of each
+        Node slot and each read slot (here the defaults')."""
+        from utk_curio.common.exec_pool import js_parallelism, read_parallelism
         from utk_curio.sandbox.isolation import supervisor
 
         per_child = supervisor.DEFAULT_LIMITS["nproc"]
         node_slots = js_parallelism({})
-        self.assertEqual(self._config("2").limits["nproc"], per_child * (2 + node_slots))
-        self.assertEqual(self._config("8").limits["nproc"], per_child * (8 + node_slots))
+        read_slots = read_parallelism({})
+        self.assertEqual(self._config("2").limits["nproc"], per_child * (2 + node_slots + read_slots))
+        self.assertEqual(self._config("8").limits["nproc"], per_child * (8 + node_slots + read_slots))
 
     def test_an_operator_can_still_pin_it(self):
         from utk_curio.sandbox.isolation.runner import IsolationConfig

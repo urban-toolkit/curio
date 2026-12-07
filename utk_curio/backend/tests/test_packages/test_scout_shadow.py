@@ -921,16 +921,14 @@ def test_the_node_returns_the_shadow_raster_on_its_inputs_grid(workspace, tmp_pa
         shadow.close()
 
 
-def test_the_raster_is_one_the_autark_node_loads(workspace, tmp_path):
+def test_the_raster_is_one_the_autark_node_loads(workspace, tmp_path, raster_route):
     """What #718's raster route serves for the node's output: an EPSG CRS, a
     north-up grid, inside the Autark node's caps."""
     from rasterio.io import MemoryFile
 
-    from utk_curio.sandbox.util.rasters import serve_raster
-
     art_id, shadow = run_node(_open(_mosaic(tmp_path, "A")), workspace)
     try:
-        payload, meta = serve_raster(art_id, max_cells=2048 * 2048, max_side=8192)
+        payload, meta = raster_route(art_id, max_cells=2048 * 2048, max_side=8192)
         assert meta["crs"] == "EPSG:3395"
         a, b, c, d, e, f = meta["transform"]
         assert b == 0 and d == 0 and a > 0 and e < 0

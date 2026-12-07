@@ -1,0 +1,129 @@
+"""Where the sandbox and the backend open a raster or a dataset's file, or
+build a coordinate system from what a file says: these functions alone.
+
+Node code's helpers, a node run's inputs and each kind of read
+(``reads/kinds.py``) open through them. In a server whose isolation is on,
+the sandbox's or the backend's, a function of a kind :data:`IN_A_CHILD` names
+raises :class:`ReadInAChild` instead of opening, and the route makes that
+read in a process of its own (``reads.read``). Everywhere else, in a node
+run's child, in a read's child and in a server whose isolation is off, each
+function opens as it always did.
+
+A server marks itself as it starts (:func:`mark_server`): the sandbox's
+routes and the backend's app factory, each with what says whether its
+isolation is on.
+"""
+from __future__ import annotations
+
+import threading
+
+#: The kinds of read a server whose isolation is on makes in a child only:
+#: rasters, and bundles, whose parts can be rasters.
+IN_A_CHILD = frozenset({"raster", "bundle"})
+
+
+class ReadInAChild(BaseException):
+    """A read of *kind* asked of a server whose isolation is on, which makes
+    it in a process of its own.
+
+    Not an ``Exception``: a handler that turns each ``Exception`` into an
+    answer of its own passes it on to the route that sends the read to a
+    child, and a read nothing sends there fails instead of being made."""
+
+    def __init__(self, kind: str):
+        super().__init__(f"a read of a {kind} is made in a process of its own")
+        self.kind = kind
+
+
+_servers: dict = {}
+_servers_lock = threading.Lock()
+
+
+def mark_server(name: str, isolation_on) -> None:
+    """Mark this process as the server *name*, whose isolation is on while
+    ``isolation_on()`` says so."""
+    with _servers_lock:
+        _servers[name] = isolation_on
+
+
+def in_a_child_only(kind: str) -> bool:
+    """Whether a read of *kind* is made in a child only, here."""
+    if kind not in IN_A_CHILD:
+        return False
+    with _servers_lock:
+        marks = list(_servers.values())
+    return any(isolation_on() for isolation_on in marks)
+
+
+def require(kind: str) -> None:
+    """Raise :class:`ReadInAChild` for a read of *kind* that this process
+    makes in a child only (:func:`in_a_child_only`)."""
+    if in_a_child_only(kind):
+        raise ReadInAChild(kind)
+
+
+def raster(path, **options):
+    """The raster at *path*, opened with rasterio."""
+    require("raster")
+    import rasterio
+
+    return rasterio.open(path, **options)
+
+
+def copy_raster(dataset, path, **options) -> None:
+    """Write the open raster *dataset* to *path* with GDAL, its driver and
+    creation options as *options* name them."""
+    require("raster")
+    import rasterio.shutil
+
+    rasterio.shutil.copy(dataset, path, **options)
+
+
+def netcdf(path, **options):
+    """The NetCDF file at *path*, opened with xarray."""
+    require("raster")
+    import xarray
+
+    return xarray.open_dataset(path, **options)
+
+
+def geoframe(path, **options):
+    """The GeoParquet file at *path*, read as a GeoDataFrame."""
+    require("geoframe")
+    import geopandas
+
+    return geopandas.read_parquet(path, **options)
+
+
+def vector(path, **options):
+    """The GeoJSON, shapefile or GeoPackage layer at *path*, read with GDAL
+    as a GeoDataFrame."""
+    require("vector")
+    import geopandas
+
+    return geopandas.read_file(path, **options)
+
+
+def vector_info(path, **options):
+    """What GDAL says of the vector file at *path*: its layer's extent and
+    coordinate system among it."""
+    require("vector")
+    import pyogrio
+
+    return pyogrio.read_info(path, **options)
+
+
+def crs_to_wgs84_box(crs, box):
+    """*box*, ``[west, south, east, north]`` in the coordinate system *crs*
+    names (a file's own words for it), in longitude and latitude
+    (OGC:CRS84)."""
+    require("crs")
+    from pyproj import CRS, Transformer
+
+    west, south, east, north = box
+    source = CRS.from_user_input(crs)
+    target = CRS.from_user_input("OGC:CRS84")
+    if source.equals(target) or source.equals(CRS.from_epsg(4326)):
+        return [west, south, east, north]
+    transformer = Transformer.from_crs(source, target, always_xy=True)
+    return list(transformer.transform_bounds(west, south, east, north))
