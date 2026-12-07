@@ -2,9 +2,10 @@
 //
 // Python nodes need no template: app/worker.py::execute_code and
 // isolation/child.py exec their code directly.
-// Python reads this file, substitutes six placeholders, then pipes the
-// result to `node --input-type=commonjs` via stdin.  Placeholders (replaced
-// by Python before execution, never present in the running script):
+// Python reads this file, substitutes six placeholders in one pass over this
+// text alone, then pipes the result to `node --input-type=commonjs` via stdin.
+// Placeholders (replaced by Python before execution, never present in the
+// running script):
 //   DYNAMIC_IMPORTS      : user import statements rewritten as await import() calls
 //   INPUTS_JSON          : the inputs, {input_0: ..., input_1: ...}, as a JS literal
 //   INPUT_PARAMS         : the user function's parameters, one per input_k

@@ -1242,16 +1242,21 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
     if inputs_json is None:
         inputs_json = js_inputs.inputs_json(inputs)
 
-    # Build script from static template - no temp file written to disk.
+    # Build script from static template - no temp file written to disk. Every
+    # placeholder is filled in one pass over the template alone, so the text
+    # an input's value or the node's code holds reaches Node as written.
     template_path = pathlib.Path(__file__).parent.parent / 'util' / 'js_wrapper.mjs'
     template = template_path.read_text(encoding='utf-8')
-    script = (template
-              .replace('__INPUT_PARAMS__', ', '.join(params))
-              .replace('__INPUT_ARGS__', ', '.join(f'__inputs.{name}' for name in params))
-              .replace('__DYNAMIC_IMPORTS__', dynamic_imports_block)
-              .replace('__INPUTS_JSON__', inputs_json)
-              .replace('__OVERPASS_USER_AGENT__', json.dumps(OVERPASS_USER_AGENT))
-              .replace('__USER_CODE__', indented))
+    filled = {
+        '__INPUT_PARAMS__': ', '.join(params),
+        '__INPUT_ARGS__': ', '.join(f'__inputs.{name}' for name in params),
+        '__DYNAMIC_IMPORTS__': dynamic_imports_block,
+        '__INPUTS_JSON__': inputs_json,
+        '__OVERPASS_USER_AGENT__': json.dumps(OVERPASS_USER_AGENT),
+        '__USER_CODE__': indented,
+    }
+    placeholders = re.compile('|'.join(re.escape(placeholder) for placeholder in filled))
+    script = placeholders.sub(lambda found: filled[found.group(0)], template)
 
     # NODE_PATH is a belt-and-braces aid for any CJS require() autk-db's
     # worker threads perform (see node_runtime.node_env). cwd stays
