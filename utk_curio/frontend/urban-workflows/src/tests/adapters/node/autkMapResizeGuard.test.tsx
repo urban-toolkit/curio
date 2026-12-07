@@ -15,7 +15,8 @@
  * A run fits a map in terrain mode to its terrain at the size the map draws
  * at then. One the run's end sized to its canvas, or one a window resize
  * sized while the run loaded, is fit again for its canvas's size as the run
- * ends, and one drawn while hidden once it is first shown.
+ * ends, and one drawn while hidden once it is first shown. Its R key, pressed
+ * before its node's resize goes out, sizes it to its canvas, then fits it.
  *
  * The grammar is a stand-in that makes one real autk-map map on the node's
  * canvas, sized to it and following the window's resizes as autk-map's
@@ -421,4 +422,24 @@ test("a map in terrain mode drawn while hidden is fit to its terrain once it is 
   expect(sizes(mockMaps[0])).toEqual({ renderer: [A.width, A.height], canvas: [A.width, A.height] });
   expect(mockFits).toHaveLength(2);
   expect(mockFits[1]).toEqual([A.width, A.height]);
+});
+
+test("a map in terrain mode whose R key is pressed while it draws at another size than its canvas is fit to its terrain at its canvas's size", async () => {
+  mockInTerrainMode = true;
+  await mountNode().run();
+  const [map] = mockMaps;
+  expect(mockFits).toEqual([[A.width, A.height]]);
+
+  // The node is dragged to B, and the map's R key is pressed before the
+  // node's resize goes out, 150 ms after its size last changed.
+  resizeBody(B);
+  expect(sizes(map)).toEqual({ renderer: [A.width, A.height], canvas: [B.width, B.height] });
+  map.resetCamera();
+  expect(mockFits).toEqual([[A.width, A.height], [B.width, B.height]]);
+  expect(sizes(map)).toEqual({ renderer: [B.width, B.height], canvas: [B.width, B.height] });
+
+  // The node's resize, once it goes out, fits nothing again.
+  await settle();
+  expect(sizes(map)).toEqual({ renderer: [B.width, B.height], canvas: [B.width, B.height] });
+  expect(mockFits).toEqual([[A.width, A.height], [B.width, B.height]]);
 });
