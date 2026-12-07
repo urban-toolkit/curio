@@ -2008,7 +2008,8 @@ class TestWorkflowCanvas:
     def test_the_park_access_heatmap_is_drawn_and_reaches_python_with_varied_cells(self, loaded_workflow):
         """Example 34 as it ships: its heatmap counts, for each of its 900
         cells, the parks within about 150 m of the cell's center, from none to
-        dozens. The map draws it over the streets, and the Python step reads it
+        dozens. The map draws it over the streets beside its layer menu and
+        its legend, titled as the heatmap's layer, and the Python step reads it
         as a raster: its shares of the area by parks within reach cover the
         whole area and spread over at least four of their five classes, so the
         cells hold real, varied counts, not one value."""
@@ -2016,6 +2017,9 @@ class TestWorkflowCanvas:
         self._execute_all_playable_nodes()
 
         assert_autark_map_drawn(page, PARK_ACCESS_MAP, timeout=60000, attach_as="the park access heatmap")
+        heatmap = next(json.loads(node.content) for node in self.spec.nodes
+                       if node.id == PARK_ACCESS_MAP)["map"]["layerRefs"][-1]
+        assert_map_legend(page, PARK_ACCESS_MAP, heatmap["title"])
         shares = _stored_rows(page, PARK_ACCESS_SHARES)
         assert [row["parks within about 150 m"] for row in shares] == PARK_ACCESS_CLASSES, shares
         values = [row["share of the area"] for row in shares]
