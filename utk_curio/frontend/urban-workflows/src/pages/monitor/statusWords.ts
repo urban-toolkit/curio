@@ -293,10 +293,13 @@ export function modelUsedForLine(model: MonitorStatusModel): string {
 
 /** The line beside the AI row's heading: how many models are online, when
  *  the last check ran and what the figures cover, shorter in the drawer
- *  (*compact*); before the first check, that it is running. */
+ *  (*compact*); before the first check of its models, that it is running:
+ *  before the row's first round, and while every model still waits, as
+ *  models a new endpoint file named do until a round checks them. */
 export function aiCaption(status: MonitorStatus, now: Date, compact = false): string {
   const models = status.models ?? [];
-  if (!status.lastRound) {
+  const waiting = models.length > 0 && models.every((model) => model.state === "waiting");
+  if (!status.lastRound || waiting) {
     return compact ? `${FIRST_CHECK_RUNNING}; ${AI_FIGURES_COMPACT}` : `${FIRST_CHECK_RUNNING}. ${AI_FIGURES}`;
   }
   const online = models.filter((model) => model.state === "online").length;

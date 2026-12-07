@@ -215,6 +215,30 @@ describe("the AI row", () => {
     expect(screen.getByTestId("monitor-ai-caption").textContent).toBe("First check running; figures over 7 days");
   });
 
+  test("after a round, while every model still waits for its first check, the caption says it runs", () => {
+    // Models a new endpoint file named, which no round has checked yet; the
+    // status row's caption still counts its own items.
+    const named: MonitorStatus = { lastRound: CHECKED, items: ITEMS, models: [
+      { ...WAITING_MODEL, id: "llm:deepseek-chat", name: "deepseek-chat", default: true }, WAITING_MODEL,
+    ] };
+    const page = render(<AiRow status={named} now={NOW} />);
+    expect(screen.getByTestId("monitor-ai-caption").textContent).toBe(
+      "First check running. Tokens, requests and failed over the last 7 days."
+    );
+    expect(linesOf().map((line) => line.slice(0, 3))).toEqual([
+      ["deepseek-chat", "Curio default", "Waiting for the first check"],
+      ["mistral-small", "", "Waiting for the first check"],
+    ]);
+    page.unmount();
+    const drawer = render(<AiRow status={named} now={NOW} compact />);
+    expect(screen.getByTestId("monitor-ai-caption").textContent).toBe("First check running; figures over 7 days");
+    drawer.unmount();
+    render(<StatusRow status={named} now={NOW} />);
+    expect(screen.getByTestId("monitor-status-caption").textContent).toBe(
+      "2 of 2 online. Checked every hour; last check 17:05."
+    );
+  });
+
   test("with no model, as with no endpoint file, there is no AI row", () => {
     const absent = render(<AiRow status={{ lastRound: CHECKED, items: ITEMS }} now={NOW} />);
     expect(absent.container).toBeEmptyDOMElement();
