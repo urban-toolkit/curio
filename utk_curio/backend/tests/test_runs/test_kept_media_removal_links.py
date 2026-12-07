@@ -323,3 +323,30 @@ def test_a_runs_size_counts_the_folder_its_names_lead_to_only(confined):
 
     assert media_dirs.kept_bytes(KEY, media_dirs.derived_names(kept=RUN)) == len(b"own")
     assert media_dirs.kept_bytes(KEY, media_dirs.derived_names(VISITOR, kept=RUN)) == len(b"the guest's")
+
+
+def test_the_thumbnails_of_gone_runs_go_and_no_runs_folder_is_listed(confined, monkeypatch):
+    """The thumbnails of a run's folder that is gone go, and those of a
+    run's folder still there, the account's own or a hosted guest's, stay:
+    each run is looked up by its name, and none of the many runs' folders
+    of the account is listed."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    others = [f"k{index:031x}f" for index in range(MANY)]
+    for name in others:
+        (_media() / "kept" / name).mkdir(parents=True)
+    guests, gone = "k" + "0" * 31 + "3", "k" + "0" * 31 + "4"
+    (_media() / "kept" / RUN).mkdir(parents=True)
+    (_media() / "visitors" / VISITOR / "kept" / guests).mkdir(parents=True)
+    cache = media_dirs.media_cache_dir(KEY, COLLECTION)
+    for name in (RUN, guests, gone):
+        (cache / name).mkdir()
+        (cache / name / "0.jpg").write_bytes(b"thumbnail")
+    pulled = folder_links.Pulled(monkeypatch)
+
+    media_dirs.forget_gone_runs_thumbnails()
+
+    assert not os.path.lexists(cache / gone), "the thumbnails of a gone run's folder stayed"
+    assert (cache / RUN).is_dir() and (cache / guests).is_dir(), "the thumbnails of a run's folder still there went"
+    read = pulled.of(others)
+    assert read == 0, f"the cleanup listed {read} of the {MANY} runs' folders"
