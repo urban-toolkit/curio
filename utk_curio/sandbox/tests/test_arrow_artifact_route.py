@@ -1572,6 +1572,21 @@ class GeometryOptInTest(ArrowRouteTestCase):
         self.assertEqual(self.get(art_id).status_code, 200)
 
 
+class FailedReadTest(ArrowRouteTestCase):
+    def test_a_table_whose_file_could_not_be_read_is_answered_with_its_failure_and_id_alone(self):
+        """A stored table whose file is gone answers 500 with the name of its
+        failure and the artifact's id; the sandbox's log keeps the rest."""
+        art_id = parsers.save_to_duckdb(self.frame(), "node-1")
+        stored = parsers._resolve_stored_artifact_path(parsers._stored_artifact_rel_path(art_id))
+        stored.unlink()
+
+        response = self.get(art_id)
+        body = response.get_json()
+
+        self.assertEqual((response.status_code, sorted(body)), (500, ["error", "fileName"]), body)
+        self.assertNotIn(str(stored.parent), response.get_data(as_text=True))
+
+
 class ExposedHeadersTest(unittest.TestCase):
     """A header the browser cannot read may as well not have been sent.
 

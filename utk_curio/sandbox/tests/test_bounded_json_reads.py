@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import textwrap
 import zlib
+from pathlib import Path
 
 import pytest
 
@@ -227,6 +228,109 @@ def test_staging_an_input_named_as_a_wrapper_of_outputs_holding_more_json_than_t
     raised = _raised(lambda: runner._build_input_spec(art_id, "outputs", scratch, READER))
 
     assert (type(raised).__name__, LIMIT_WORDS in str(raised)) == ("ReadRefused", True), repr(raised)
+
+
+def _staged(call, scratch):
+    """The input spec *call* staged into *scratch* with the JSON its file
+    holds, or what it raised, in words."""
+    try:
+        spec = call()
+    except Exception as exc:  # noqa: BLE001 - what it raised is what a test reads
+        return repr(exc)
+    return spec, json.loads((scratch / spec["file"]).read_text(encoding="utf-8"))
+
+
+def test_staging_a_saved_output_kept_compressed_stages_the_json_it_holds(store, scratch):
+    from utk_curio.sandbox.util import staging
+
+    saved = {"path": str(_saved(store, VALUE)), "dataType": "dict"}
+
+    staged = _staged(lambda: staging.stage_saved_output(saved, scratch, name=NAME), scratch)
+
+    assert staged == ({"kind": "json", "file": "in.json"}, VALUE), staged
+
+
+def test_staging_a_saved_output_kept_compressed_holding_more_json_than_the_limit_is_refused_naming_it(
+    store, scratch, small_limit,
+):
+    from utk_curio.sandbox.util import staging
+
+    saved = {"path": str(_saved(store, LARGE)), "dataType": "list"}
+
+    raised = _raised(lambda: staging.stage_saved_output(saved, scratch, name=NAME))
+
+    assert (type(raised).__name__, LIMIT_WORDS in str(raised)) == ("ReadRefused", True), repr(raised)
+
+
+#: The words a run in a process of its own fails in when its list or dict
+#: output holds more JSON than the limit.
+KEPT_TOO_MUCH = f"This node's output holds more than {LIMIT_WORDS} of JSON, more than Curio keeps."
+
+
+def _handed_back(folder, value):
+    """The descriptor of a list or dict output a run in a process of its own
+    hands back: *value*'s JSON, written in *folder* as its child writes it."""
+    handed = folder / "output.json"
+    handed.write_text(json.dumps(value), encoding="utf-8")
+    return {"kind": "list" if isinstance(value, list) else "dict", "path": str(handed)}
+
+
+def _kept(art_id):
+    """Whether the store holds a row for *art_id*."""
+    from utk_curio.sandbox.util import staging
+
+    return _raised(lambda: staging._read_row(art_id, READER)) is None
+
+
+def test_a_list_output_handed_back_holding_more_json_than_the_limit_is_refused_naming_it_and_not_kept(
+    store, small_limit,
+):
+    from utk_curio.sandbox.util import staging
+
+    descriptor = _handed_back(store, LARGE)
+
+    raised = _raised(lambda: staging.persist_output(descriptor, node_id="n", session_id=READER, art_id=OTHER))
+
+    assert (str(raised), _kept(OTHER)) == (KEPT_TOO_MUCH, False), repr(raised)
+
+
+def test_a_dict_output_handed_back_below_the_limit_is_kept_as_before(store, small_limit):
+    from utk_curio.sandbox.util import staging
+
+    art_id = staging.persist_output(_handed_back(store, VALUE), node_id="n", session_id=READER, art_id=OTHER)
+
+    assert (art_id, _get(art_id).get("data")) == (OTHER, VALUE)
+
+
+def test_a_run_in_a_process_of_its_own_whose_list_output_holds_more_json_than_the_limit_fails_in_words_naming_it(
+    store, small_limit, monkeypatch,
+):
+    from utk_curio.sandbox.isolation import runner, supervisor
+
+    class Zygote:
+        """The zygote's half of an isolated run whose child hands back
+        :data:`LARGE` as its output, and runs nothing."""
+
+        def __init__(self, socket_path):
+            self.socket_path = socket_path
+
+        def run(self, request, wall_timeout=None):
+            _handed_back(Path(request["scratch_dir"]), LARGE)
+            return 0, None, False
+
+    monkeypatch.setattr(supervisor, "ZygoteClient", Zygote)
+    monkeypatch.setattr(supervisor, "read_child_manifest", lambda scratch_dir: {
+        "ok": True, "stdout": [], "stderr": "", "imports": [], "outputFiles": [],
+        "output": {"kind": "list", "path": str(Path(scratch_dir) / "output.json")},
+    })
+    config = runner.IsolationConfig(socket_path=str(store / "exec.sock"), limits={}, wall_timeout=5)
+
+    result = runner.execute_isolated(
+        "    return list(range(300_000))\n", None, "curio.builtin/python-computation", "",
+        session_id=READER, config=config,
+    )
+
+    assert (result["stderr"], result["output"]["path"]) == (KEPT_TOO_MUCH, ""), result["stderr"][-300:]
 
 
 def test_a_run_in_this_process_whose_input_holds_more_json_than_the_limit_fails_in_words_naming_it(
