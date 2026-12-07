@@ -98,8 +98,8 @@ def test_cached_files_copied_for_the_owner_take_no_link(confined, tmp_path, monk
 
 def test_a_run_folder_carried_into_an_account_takes_no_link(confined, tmp_path, monkeypatch):
     """A copy of a dataset into another account brings the runs' folders its
-    rows name as second names of their regular files only: a link to a file
-    and a link to a folder in a run's folder are left out."""
+    rows name as copies of their regular files only: a link to a file and a
+    link to a folder in a run's folder are left out."""
     from utk_curio.backend.app.datasets.install import carry
 
     folder = elsewhere(tmp_path)
@@ -136,9 +136,9 @@ def test_a_run_folder_is_carried_in_without_following_a_link_at_kept(confined, t
 
 
 def test_publishing_takes_no_link_into_the_published_copy(confined, tmp_path, monkeypatch):
-    """Publishing a dataset keeps the runs' folders its rows name as second
-    names of their regular files only: what a link in a run's folder leads to
-    is not among what publishing keeps."""
+    """Publishing a dataset keeps the runs' folders its rows name as fixed
+    copies of their regular files only: what a link in a run's folder leads
+    to is not among what publishing keeps."""
     from utk_curio.backend.app.datasets.install import carry
 
     folder = elsewhere(tmp_path)
