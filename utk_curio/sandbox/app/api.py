@@ -6,6 +6,7 @@ from utk_curio.common import open_files
 from utk_curio.sandbox import metrics, run_place
 from utk_curio.sandbox.app import app
 from utk_curio.sandbox.app.auth import require_sandbox_token
+from utk_curio.sandbox.isolation import lifecycle
 import os
 
 from utk_curio.sandbox.app.worker import _worker_init, execute_code, execute_js_code, chdir_locked
@@ -200,7 +201,7 @@ def _memory_limit():
     """
     if _isolation_label() != 'fork':
         return 'none', None
-    from utk_curio.sandbox.isolation import lifecycle, node_cgroups
+    from utk_curio.sandbox.isolation import node_cgroups
 
     kind, reason = lifecycle.memory_limit()
     return kind, node_cgroups.REASONS.get(reason) if reason else None
@@ -233,7 +234,7 @@ def monitor():
     so the badge and the monitor page can never disagree about what this
     sandbox is doing.
     """
-    from utk_curio.sandbox.isolation import lifecycle, runner
+    from utk_curio.sandbox.isolation import runner
 
     payload = metrics.snapshot()
     payload['isolation'] = _isolation_label()
@@ -487,8 +488,9 @@ def _read_isolation():
     None when it reads in its own process.
 
     A hosted instance whose isolated runner cannot start refuses the read, as
-    ``/exec`` refuses a run: ``reads.ReadRefused``, 503
-    ``runner-unavailable``, saying why."""
+    ``/exec`` refuses a run, and so does any sandbox whose zygote exited and
+    cannot start again: ``reads.ReadRefused``, 503 ``runner-unavailable``,
+    saying why."""
     from utk_curio.sandbox import reads
 
     try:
@@ -497,7 +499,8 @@ def _read_isolation():
         raise reads.ReadRefused(503, 'runner-unavailable', str(refused)) from None
     if isolated is None:
         return None
-    _restart_the_zygote_if_it_died()
+    if not _restart_the_zygote_if_it_died():
+        raise reads.ReadRefused(503, 'runner-unavailable', RUNNER_UNAVAILABLE)
     return isolated[1]
 
 
@@ -689,7 +692,9 @@ def _isolated_runner():
     ``_isolation_lock`` serializes the start, so a burst of runs starts one
     zygote. A run waits for the lock a second at a time, and when a start
     fails meanwhile it is refused with it within a second: it neither starts
-    another nor waits through another run's start.
+    another nor waits through another run's start
+    (``lifecycle.hold_for_a_start``, which a start again after the zygote
+    exited waits with too).
 
     Isolation that resolves off (``CURIO_ISOLATION=off``, which the launcher
     also writes when it resolves ``auto``) runs node code in this process,
@@ -701,20 +706,13 @@ def _isolated_runner():
     if _isolation_state is not None:
         return _isolation_state or None
 
-    failed_before = _failed_starts.count
-    # The lock serves its waiters in no fixed order, so a waiting run asks
-    # between tries whether the start it waited for is done.
-    while not _isolation_lock.acquire(timeout=1):
-        if _isolation_state is not None:
-            return _isolation_state or None
-        if _failed_starts.count != failed_before:
-            raise RunnerUnavailable(RUNNER_UNAVAILABLE)
     try:
-        if _isolation_state is not None:
-            return _isolation_state or None
-        if _failed_starts.count != failed_before:
-            raise RunnerUnavailable(RUNNER_UNAVAILABLE)
-
+        held = lifecycle.hold_for_a_start(_isolation_lock, _failed_starts, lambda: _isolation_state is not None)
+    except lifecycle.FailedWhileWaiting:
+        raise RunnerUnavailable(RUNNER_UNAVAILABLE) from None
+    if not held:
+        return _isolation_state or None
+    try:
         from utk_curio.sandbox.isolation import mode as isolation_mode
 
         hosted = isolation_mode.mode_from_environment()[1]
@@ -740,7 +738,7 @@ def _isolated_runner():
             _isolation_state = False
             return None
 
-        from utk_curio.sandbox.isolation import lifecycle, runner
+        from utk_curio.sandbox.isolation import runner
 
         # Filesystem permissions are handled at startup, in sandbox/server.py,
         # not here. A misconfiguration has to fail the *boot*: raising from a
@@ -815,21 +813,26 @@ ISOLATION_UNAVAILABLE = (
 )
 
 
-class _Count:
-    """A count that its readers and writers change in place."""
-
-    def __init__(self):
-        self.count = 0
-
-
 # How many starts of the zygote failed on a hosted instance. A run reads it
 # before it waits for _isolation_lock: when it moved meanwhile, a start failed
 # while the run waited, and the run is refused with it.
-_failed_starts = _Count()
+_failed_starts = lifecycle.StartFailures()
+
+
+def _refused_run(why):
+    """The reply to a run refused before any of the node's code ran, as
+    ``/exec`` answers every failure: at 200, with *why* on its stderr and no
+    output, marked as refused (``run_place.REFUSED``), so the backend reads
+    it as the sandbox's and not the node's."""
+    return {
+        'stdout': [], 'stderr': why, 'output': {'path': '', 'dataType': 'str'},
+        run_place.REFUSED: 'runner-unavailable',
+    }
 
 
 def _restart_the_zygote_if_it_died():
     """Start the execution zygote again when it has exited since it started.
+    Returns whether it runs: False when it exited and could not start again.
 
     Only the first isolated run starts it, and the runner that run resolved
     is kept, so a zygote that died used to stay dead: every isolated run
@@ -839,22 +842,27 @@ def _restart_the_zygote_if_it_died():
     imports.
 
     A start that fails is logged, never raised, and never sends node code to
-    this process: this run then fails as it would have, and the next one
-    tries again.
+    this process: the run or read that asked is refused, as one is when the
+    isolated runner did not start (``RUNNER_UNAVAILABLE``), and the next one
+    tries again. A run that waited while another's start failed is refused
+    with it, and the monitor records the failure once.
     """
-    from utk_curio.sandbox.isolation import lifecycle
-
     try:
         lifecycle.restart_if_exited()
-    except Exception as exc:  # noqa: BLE001 - this run reports the zygote missing
+    except lifecycle.FailedWhileWaiting:
+        # The run whose start failed logged it and recorded it.
+        return False
+    except Exception as exc:  # noqa: BLE001 - the run is refused, never a 500
         print(
             f"[isolation] could not restart the execution zygote: {exc}",
             file=sys.__stderr__, flush=True,
         )
         metrics.record_error(
             summary="Could not restart the execution zygote",
-            detail=f"{exc}\n\nIsolated node runs fail until it starts.",
+            detail=f"{exc}\n\nNode runs are refused until it starts; the next run tries again.",
         )
+        return False
+    return True
 
 
 @app.route('/artifact-meta', methods=['GET'])
@@ -1355,21 +1363,21 @@ def exec():
     try:
         isolated = _isolated_runner()
     except RunnerUnavailable as refused:
-        # The run's own answer, as /exec answers every failure: at 200, with
-        # why on its stderr and no output, marked as refused, so the backend
-        # reads it as the sandbox's and not the node's. Nothing ran, so
-        # nothing is counted.
+        # Nothing ran, so nothing is counted.
         print(f"[sandbox /exec] refused  node={node_type}: {refused}", file=sys.__stderr__, flush=True)
-        return jsonify({
-            'stdout': [], 'stderr': str(refused), 'output': {'path': '', 'dataType': 'str'},
-            run_place.REFUSED: 'runner-unavailable',
-        })
-    metrics.record_dispatch(isolated is not None)
+        return jsonify(_refused_run(str(refused)))
+    if isolated is None:
+        metrics.record_dispatch(False)
 
     def run():
         if isolated is not None:
             run_isolated, config = isolated
-            _restart_the_zygote_if_it_died()
+            if not _restart_the_zygote_if_it_died():
+                # Refused as a run whose runner did not start, and not counted.
+                print(f"[sandbox /exec] refused  node={node_type}: the execution zygote did not start again",
+                      file=sys.__stderr__, flush=True)
+                return _refused_run(RUNNER_UNAVAILABLE)
+            metrics.record_dispatch(True)
             # launch_dir is passed to both paths in the same position: it is the
             # child's working directory, so node code addressing a file relatively
             # finds it where the in-process path would.

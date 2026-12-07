@@ -35,9 +35,9 @@ from utk_curio.sandbox.isolation import node_cgroups
 
 _lock = threading.Lock()
 _process = None
-_socket_path = None
 # ensure_running's arguments for the zygote it last started, so
-# restart_if_exited starts the next one the same way.
+# restart_if_exited starts the next one the same way, and a start while it
+# runs answers the socket it was started with.
 _started_with = None
 # The memory limit the running zygote's children have, (kind, reason), once
 # one started; memory_limit() reads it.
@@ -377,10 +377,11 @@ def ensure_running(config, *, exec_user=None, require_seccomp=True, memory_limit
 def _start(config, *, exec_user, require_seccomp, memory_limit):
     """:func:`ensure_running`'s start, under ``_lock``, which its caller
     holds."""
-    global _process, _socket_path, _started_with, _memory
+    global _process, _started_with, _memory
 
     if _process is not None and _process.poll() is None:
-        return _socket_path
+        # Set with the process it started, and never taken back.
+        return _started_with[0].socket_path
 
     if _process is not None:
         # Died since last time. Say so; the next launch is a fresh start,
@@ -429,24 +430,56 @@ def _start(config, *, exec_user, require_seccomp, memory_limit):
         kind, reason = node_cgroups.ADDRESS_SPACE, (said or {}).get("reason") or "places"
 
     _process = process
-    _socket_path = socket_path
     _started_with = (config, exec_user, require_seccomp, memory_limit)
     _memory = (kind, reason)
     print(node_memory_line(kind, reason, memory_mb), file=sys.stderr, flush=True)
     return socket_path
 
 
-class _Count:
-    """A count that its readers and writers change in place."""
+class StartFailures:
+    """How many starts of one kind of the zygote failed: its first start
+    (``sandbox/app/api.py``'s ``_isolated_runner``) or its start again after
+    it exited (:func:`restart_if_exited`). Read and counted in place, on the
+    object, by the runs that wait for such a start (:func:`hold_for_a_start`)."""
 
     def __init__(self):
         self.count = 0
 
 
-# How many restarts of the zygote failed. A run reads it before it waits for
-# _lock: when it moved meanwhile, a restart failed while the run waited, and
-# the run starts no other.
-_failed_restarts = _Count()
+class FailedWhileWaiting(ZygoteStartupError):
+    """A start of the zygote failed while this run waited for it."""
+
+
+def hold_for_a_start(lock, failures, done):
+    """Take *lock*, which a start of the zygote holds while it runs, for a
+    run that may start the zygote itself.
+
+    The lock serves its waiters in no fixed order, so the run takes it a
+    second at a time. Between tries, and once it holds it, the run asks
+    first whether the start it waited for is done (*done*), then whether a
+    start *failures* counts failed since the run came. Returns True holding
+    *lock*, for the run to start the zygote; False, without it, once the
+    start is done. Raises :class:`FailedWhileWaiting`, without it, once a
+    start failed: a run that waited while a start failed is refused with it
+    within a second, and neither starts another nor waits through another
+    run's start.
+    """
+    failed_before = failures.count
+    while True:
+        held = lock.acquire(timeout=1)
+        started, failed = done(), failures.count != failed_before
+        if held and not (started or failed):
+            return True
+        if held:
+            lock.release()
+        if started:
+            return False
+        if failed:
+            raise FailedWhileWaiting("a start of the execution zygote failed while this run waited for it")
+
+
+# How many starts of the zygote again after it exited failed.
+_failed_restarts = StartFailures()
 
 
 def restart_if_exited():
@@ -456,20 +489,20 @@ def restart_if_exited():
     runner, so without this a zygote that died stayed dead. Does nothing
     while it runs, before its first start and after :func:`shutdown`. Raises
     :class:`ZygoteStartupError` when the new one does not start, and when a
-    restart failed while this run waited for the lock: the runs that found
-    the zygote gone together try one restart between them, as a burst of
-    runs before its first start tries one start.
+    restart failed while this run waited for it (:func:`hold_for_a_start`):
+    the runs that found the zygote gone together try one restart between
+    them, as a burst of runs before its first start tries one start.
     """
-    failed_before = _failed_restarts.count
-    with _lock:
+    found = _process
+    # Between tries a waiting run reads which process runs, never its poll
+    # (below): a restart that succeeded meanwhile put another in its place.
+    if not hold_for_a_start(_lock, _failed_restarts, lambda: _process is not found):
+        return
+    try:
         # Under the lock, so two runs never ask at once: ``Popen.poll``
         # answers None while another thread is inside it, as if still alive.
         if _process is None or _started_with is None or _process.poll() is None:
             return
-        if _failed_restarts.count != failed_before:
-            raise ZygoteStartupError(
-                "the execution zygote's restart failed while this run waited for it"
-            )
         config, exec_user, require_seccomp, memory_limit = _started_with
         # In the same hold as the check, so the runs that found the zygote
         # gone together start one zygote between them.
@@ -479,6 +512,8 @@ def restart_if_exited():
         except Exception:
             _failed_restarts.count += 1
             raise
+    finally:
+        _lock.release()
 
 
 def _wait_for_ready(process, socket_path):

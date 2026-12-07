@@ -1643,8 +1643,9 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     except (NotALiteral, InputNotLoaded, reads.ReadRefused) as refused:
         # A bundled input whose text is not a literal, an input whose read
         # raised a KeyError, or a read the sandbox refused, as a hosted
-        # instance whose isolated runner cannot start refuses its reads:
-        # Node never starts.
+        # instance whose isolated runner cannot start refuses its reads, and
+        # any sandbox whose zygote exited and cannot start again: Node never
+        # starts.
         reply = {'stdout': [], 'stderr': str(refused), 'output': {'path': '', 'dataType': 'str'}}
         if getattr(refused, 'code', None) == 'runner-unavailable':
             # Refused before any of the node's code ran, marked as /exec
