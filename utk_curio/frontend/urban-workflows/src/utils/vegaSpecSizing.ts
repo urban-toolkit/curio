@@ -123,27 +123,34 @@ function isFit(type: unknown): type is "fit" | "fit-x" | "fit-y" {
  * length there, the `width` or the `height` signal, and so is the chart title
  * along its side: the width at the top or bottom, the height at the left or
  * right. A title that fits is drawn as before. A longer one is cut with an
- * ellipsis, as Vega cuts a long axis label, and never sticks out. A limit the
- * author set wherever it applies keeps that title as the author wrote it. The
- * limits go into a copy of the spec's `config`, and the author's own objects
- * stay as they are.
+ * ellipsis, as Vega cuts a long axis label, and never sticks out. The limits go
+ * into a copy of the spec's `config`, and the author's own objects stay as they
+ * are. Left as the author wrote them:
+ *
+ * - the titles of a channel's axes when the author limited them where Curio's
+ *   limit would override theirs (authorLimitsAxisTitles), and a chart title
+ *   with a limit of its own or in `config.title`;
+ * - a channel's axis titles the author turned across their axis
+ *   (titlesTurnedAcross);
+ * - every title of a spec faceted by its encoding (facetedByItsEncoding).
  */
 function limitTitlesToThePlot(spec: SpecRecord): void {
   const type = autosizeTypeOf(spec);
-  if (!isFit(type)) return;
+  if (!isFit(type) || facetedByItsEncoding(spec)) return;
   const fits = { x: type !== "fit-y", y: type !== "fit-x" };
   const config: SpecRecord = { ...recordOf(spec.config) };
   let limited = false;
-  if (fits.x && !authorLimitsAxisTitles(spec, "x")) {
+  if (fits.x && !authorLimitsAxisTitles(spec, "x") && !titlesTurnedAcross(spec, "x")) {
     config.axisX = { ...recordOf(config.axisX), titleLimit: { expr: "width" } };
     limited = true;
   }
-  if (fits.y && !authorLimitsAxisTitles(spec, "y")) {
+  if (fits.y && !authorLimitsAxisTitles(spec, "y") && !titlesTurnedAcross(spec, "y")) {
     config.axisY = { ...recordOf(config.axisY), titleLimit: { expr: "height" } };
     limited = true;
   }
-  const along = titleDirection(spec);
-  if (along && fits[along] && !authorLimitsTitle(spec)) {
+  const title = chartTitleOf(spec);
+  const along = title === undefined ? undefined : titleDirection(spec, title);
+  if (along && fits[along] && !hasKey(recordOf(title), "limit") && !hasKey(recordOf(config.title), "limit")) {
     config.title = { ...recordOf(config.title), limit: { expr: along === "x" ? "width" : "height" } };
     limited = true;
   }
@@ -151,24 +158,59 @@ function limitTitlesToThePlot(spec: SpecRecord): void {
 }
 
 /**
- * Whether the author limited the titles of *channel*'s axes: in an axis config
- * that covers them (`axis`, `axisX`, `axisBottom`, `axisQuantitative`, ...) or
- * in the axis of an encoding of that channel, the spec's own or a layer's.
+ * The axis configs whose `titleLimit` Curio's, in `axisX` or `axisY`, would
+ * override: Vega-Lite ranks `axisX` and `axisY` above the sides' configs and
+ * `axis`, and writes a limit given as an expression into each axis. A limit in
+ * an encoding's axis, or in a type's config (`axisQuantitative`, `axisXBand`,
+ * ...), ranks above Curio's and wins on its own axes, so Curio's still limits
+ * the others.
  */
+const AXIS_CONFIGS_CURIO_OVERRIDES = {
+  x: ["axis", "axisBottom", "axisTop", "axisX"],
+  y: ["axis", "axisLeft", "axisRight", "axisY"],
+} as const;
+
+/** Whether the author limited *channel*'s axis titles where Curio's limit would override theirs. */
 function authorLimitsAxisTitles(spec: SpecRecord, channel: "x" | "y"): boolean {
-  const config = recordOf(spec.config) ?? {};
-  const configured = Object.keys(config).some(
-    (key) => key.startsWith("axis") && axisConfigCovers(key, channel) && hasKey(recordOf(config[key]), "titleLimit"),
-  );
-  return configured || encodingsOf(spec).some(
-    (encoding) => hasKey(recordOf(recordOf(encoding[channel])?.axis), "titleLimit"),
-  );
+  const config = recordOf(spec.config);
+  return AXIS_CONFIGS_CURIO_OVERRIDES[channel].some((key) => hasKey(recordOf(config?.[key]), "titleLimit"));
 }
 
-/** Whether the axis config named *key* applies to *channel*'s axes. */
-function axisConfigCovers(key: string, channel: "x" | "y"): boolean {
-  const others = channel === "x" ? ["axisY", "axisLeft", "axisRight"] : ["axisX", "axisTop", "axisBottom"];
-  return !others.some((prefix) => key.startsWith(prefix));
+/**
+ * Whether *channel*'s axis titles are turned across their axis: an x title
+ * upright, a y title level. Such a title adds its length to one margin once and
+ * cannot shrink the plot, so a limit to the plot's length would only cut it.
+ *
+ * The angles are those the encodings' axes set, the spec's own and its
+ * layers', which rank above any config; else those `axisX` or `axisY`, the
+ * default side's config (`axisBottom`, `axisLeft`) and `axis` set. Every one
+ * must be across. An angle along the axis or slanted, one from an expression
+ * or a type's config, or none at all, keeps the limit: a title cut for nothing
+ * is better than a plot that shrinks.
+ */
+function titlesTurnedAcross(spec: SpecRecord, channel: "x" | "y"): boolean {
+  const across = (angle: unknown) =>
+    typeof angle === "number" && (((angle - (channel === "x" ? 90 : 0)) % 180) + 180) % 180 === 0;
+  const config = recordOf(spec.config);
+  const inEncodings = encodingsOf(spec)
+    .map((encoding) => recordOf(recordOf(encoding[channel])?.axis)?.titleAngle)
+    .filter((angle) => angle !== undefined);
+  const inConfig = (channel === "x" ? ["axisX", "axisBottom", "axis"] : ["axisY", "axisLeft", "axis"])
+    .map((key) => recordOf(config?.[key])?.titleAngle)
+    .filter((angle) => angle !== undefined);
+  const angles = inEncodings.length > 0 ? inEncodings : inConfig;
+  return angles.length > 0 && angles.every(across);
+}
+
+/**
+ * Whether *spec* is faceted by its encoding (`row`, `column` or `facet`):
+ * Vega-Lite makes it a grid of views, as a multi-view spec is, where `width`
+ * and `height` are not a cell's plot. It gets no limits, as a multi-view spec
+ * gets none.
+ */
+function facetedByItsEncoding(spec: SpecRecord): boolean {
+  const encoding = recordOf(spec.encoding);
+  return !!encoding && ["row", "column", "facet"].some((channel) => encoding[channel] != null);
 }
 
 /** The encodings of *spec* and of every layer in it, however deep. */
@@ -185,18 +227,30 @@ function encodingsOf(spec: SpecRecord): SpecRecord[] {
   return found;
 }
 
-/** Whether the author limited the chart title's length: in it, or in `config.title`. */
-function authorLimitsTitle(spec: SpecRecord): boolean {
-  return hasKey(recordOf(spec.title), "limit") || hasKey(recordOf(recordOf(spec.config)?.title), "limit");
+/**
+ * The chart's title as Vega-Lite takes it: the spec's own, else the first
+ * layer's that has one, depth first, the layers in their order. Undefined for
+ * a chart with none.
+ */
+function chartTitleOf(spec: SpecRecord): unknown {
+  const pending: unknown[] = [spec];
+  while (pending.length > 0) {
+    const view = recordOf(pending.pop());
+    if (!view) continue;
+    if (hasTitleText(view.title)) return view.title;
+    if (Array.isArray(view.layer)) pending.push(...[...view.layer].reverse());
+  }
+  return undefined;
 }
 
-/** The direction the chart title runs along, or undefined for a chart with none. */
-function titleDirection(spec: SpecRecord): "x" | "y" | undefined {
-  const title = spec.title;
-  if (title == null || title === "") return undefined;
-  const own = recordOf(title);
-  if (own && (own.text == null || own.text === "")) return undefined;
-  const orient = own?.orient ?? recordOf(recordOf(spec.config)?.title)?.orient;
+/** Whether *title* has text, as Vega-Lite asks it: a string, lines, or an object's `text`. */
+function hasTitleText(title: unknown): boolean {
+  return !!(typeof title === "string" || Array.isArray(title) ? title : recordOf(title)?.text);
+}
+
+/** The direction the chart's *title* runs along: y at the left or the right, else x. */
+function titleDirection(spec: SpecRecord, title: unknown): "x" | "y" {
+  const orient = recordOf(title)?.orient ?? recordOf(recordOf(spec.config)?.title)?.orient;
   return orient === "left" || orient === "right" ? "y" : "x";
 }
 

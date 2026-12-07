@@ -62,7 +62,7 @@
         "id": "green-heat-scatter",
         "type": "curio.builtin/vis-vega",
         "x": 1290,
-        "y": 430,
+        "y": 335,
         "width": 700,
         "height": 540,
         "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"title\": \"Niterói's land: summer temperature against the share of green\",\n  \"layer\": [\n    {\n      \"mark\": {\n        \"type\": \"point\",\n        \"filled\": true,\n        \"opacity\": 0.6\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"green share\",\n          \"type\": \"quantitative\",\n          \"title\": \"Share of the cell that is green\"\n        },\n        \"y\": {\n          \"field\": \"summer temperature, 2020 to 2024 (°C)\",\n          \"type\": \"quantitative\",\n          \"scale\": {\n            \"zero\": false\n          },\n          \"title\": \"Mean summer surface temperature, 2020 to 2024 (°C)\"\n        }\n      }\n    },\n    {\n      \"mark\": {\n        \"type\": \"line\",\n        \"color\": \"#d62728\",\n        \"strokeWidth\": 2\n      },\n      \"transform\": [\n        {\n          \"regression\": \"summer temperature, 2020 to 2024 (°C)\",\n          \"on\": \"green share\"\n        }\n      ],\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"green share\",\n          \"type\": \"quantitative\"\n        },\n        \"y\": {\n          \"field\": \"summer temperature, 2020 to 2024 (°C)\",\n          \"type\": \"quantitative\"\n        }\n      }\n    }\n  ]\n}",

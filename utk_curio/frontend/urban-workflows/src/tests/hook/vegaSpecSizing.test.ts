@@ -331,40 +331,146 @@ describe("applyContainerSizing limits a fitted chart's titles to its plot", () =
   const X_LIMIT = { axisX: { titleLimit: WIDTH } };
   const Y_LIMIT = { axisY: { titleLimit: HEIGHT } };
 
+  /** The author's config with Curio's limits merged into its objects, as applyContainerSizing merges them. */
+  function withLimits(config: Record<string, unknown> | undefined, limits: Record<string, unknown>) {
+    const merged: Record<string, unknown> = { ...config };
+    for (const [key, value] of Object.entries(limits)) {
+      merged[key] = { ...(merged[key] as Record<string, unknown> | undefined), ...(value as Record<string, unknown>) };
+    }
+    return merged;
+  }
+
+  function configOf(own: Record<string, unknown>): Record<string, unknown> | undefined {
+    return own.config as Record<string, unknown> | undefined;
+  }
+
+  // Vega-Lite ranks axisX and axisY above the sides' configs and `axis`, and
+  // writes a limit given as an expression into each axis, so Curio's limit
+  // there would override the author's: Curio leaves those axes alone.
   test.each([
     ["config.axis", { config: { axis: { titleLimit: 500 } } }, {}],
     ["config.axisX", { config: { axisX: { titleLimit: 500 } } }, Y_LIMIT],
     ["config.axisBottom", { config: { axisBottom: { titleLimit: 500 } } }, Y_LIMIT],
     ["config.axisTop", { config: { axisTop: { titleLimit: 500 } } }, Y_LIMIT],
-    ["config.axisXQuantitative", { config: { axisXQuantitative: { titleLimit: 500 } } }, Y_LIMIT],
     ["config.axisY", { config: { axisY: { titleLimit: 500 } } }, X_LIMIT],
     ["config.axisLeft", { config: { axisLeft: { titleLimit: 500 } } }, X_LIMIT],
     ["config.axisRight", { config: { axisRight: { titleLimit: 500 } } }, X_LIMIT],
-    ["config.axisYBand", { config: { axisYBand: { titleLimit: 500 } } }, X_LIMIT],
-    ["config.axisQuantitative", { config: { axisQuantitative: { titleLimit: 500 } } }, {}],
-    ["config.axisBand", { config: { axisBand: { titleLimit: 500 } } }, {}],
-    ["x's axis", { encoding: { x: { field: "a", axis: { titleLimit: 500 } } } }, Y_LIMIT],
-    ["y's axis", { encoding: { y: { field: "b", axis: { titleLimit: 500 } } } }, X_LIMIT],
-    [
-      "y's axis in a layer",
-      { layer: [{ mark: "point" }, { mark: "line", encoding: { y: { field: "b", axis: { titleLimit: 500 } } } }] },
-      X_LIMIT,
-    ],
-    [
-      "x's axis in a layer of a layer",
-      { layer: [{ layer: [{ mark: "point", encoding: { x: { field: "a", axis: { titleLimit: 500 } } } }] }] },
-      Y_LIMIT,
-    ],
-    ["x's axis, as 0, Vega's no limit", { encoding: { x: { field: "a", axis: { titleLimit: 0 } } } }, Y_LIMIT],
+    ["config.axisX, as 0, Vega's no limit", { config: { axisX: { titleLimit: 0 } } }, Y_LIMIT],
   ])("a titleLimit the author set in %s keeps those axes' titles as the author wrote them", (_where, own, axisLimits) => {
     const spec: Record<string, unknown> = { title: "A title", ...own };
-    const config = (own as Record<string, unknown>).config as Record<string, unknown> | undefined;
 
     applyContainerSizing(spec);
 
     // The author's config, then the limits Curio adds beside it: the title's,
     // and those of the axes the author left unlimited.
-    expect(spec.config).toEqual({ ...config, title: { limit: WIDTH }, ...axisLimits });
+    expect(spec.config).toEqual(withLimits(configOf(own), { title: { limit: WIDTH }, ...axisLimits }));
+  });
+
+  // An encoding's axis and a type's config rank above axisX and axisY, so the
+  // author's limit there wins on its own axes over Curio's, which still limits
+  // the axes the author's does not reach: a nominal x, another layer's y.
+  test.each([
+    ["config.axisXQuantitative", { config: { axisXQuantitative: { titleLimit: 500 } } }],
+    ["config.axisYBand", { config: { axisYBand: { titleLimit: 500 } } }],
+    ["config.axisQuantitative", { config: { axisQuantitative: { titleLimit: 500 } } }],
+    ["config.axisBand", { config: { axisBand: { titleLimit: 500 } } }],
+    ["x's axis", { encoding: { x: { field: "a", axis: { titleLimit: 500 } } } }],
+    ["y's axis", { encoding: { y: { field: "b", axis: { titleLimit: 500 } } } }],
+    [
+      "y's axis in a layer",
+      { layer: [{ mark: "point" }, { mark: "line", encoding: { y: { field: "b", axis: { titleLimit: 500 } } } }] },
+    ],
+    [
+      "x's axis in a layer of a layer",
+      { layer: [{ layer: [{ mark: "point", encoding: { x: { field: "a", axis: { titleLimit: 500 } } } }] }] },
+    ],
+    ["x's axis, as 0, Vega's no limit", { encoding: { x: { field: "a", axis: { titleLimit: 0 } } } }],
+  ])("a titleLimit the author set in %s outranks Curio's on its own axes, so Curio still limits the rest", (_where, own) => {
+    const spec: Record<string, unknown> = { title: "A title", ...own };
+
+    applyContainerSizing(spec);
+
+    expect(spec.config).toEqual(withLimits(configOf(own), ALL));
+  });
+
+  test.each([
+    ["a string", { layer: [{ mark: "point", title: "A title" }, { mark: "line" }] }, ALL],
+    ["lines", { layer: [{ mark: "point", title: ["A title", "on two lines"] }, { mark: "line" }] }, ALL],
+    ["a layer of a layer's", { layer: [{ layer: [{ mark: "point" }, { mark: "line", title: "A title" }] }] }, ALL],
+    ["at the left", { layer: [{ mark: "point", title: { text: "A title", orient: "left" } }] }, { ...ALL, title: { limit: HEIGHT } }],
+    [
+      "the first layer's, though a later one's sits at the left",
+      { layer: [{ mark: "point", title: "First" }, { mark: "line", title: { text: "Second", orient: "left" } }] },
+      ALL,
+    ],
+    ["under the spec's own empty one", { title: "", layer: [{ mark: "point", title: "A title" }] }, ALL],
+  ])("a title a layer holds is the chart's, as Vega-Lite takes it, and is limited: %s", (_kind, own, limits) => {
+    const spec: Record<string, unknown> = { ...own };
+    applyContainerSizing(spec);
+    expect(spec.config).toEqual(limits);
+  });
+
+  test("the spec's own title comes before its layers'", () => {
+    const spec: Record<string, unknown> = {
+      title: { text: "Its own", orient: "left" },
+      layer: [{ mark: "point", title: "A layer's" }],
+    };
+    applyContainerSizing(spec);
+    expect(spec.config).toEqual({ ...ALL, title: { limit: HEIGHT } });
+  });
+
+  test("a limit the author set on a layer's title keeps the title as the author wrote it", () => {
+    const spec: Record<string, unknown> = { layer: [{ mark: "point", title: { text: "A title", limit: 300 } }] };
+    applyContainerSizing(spec);
+    expect(spec.config).toEqual({ ...X_LIMIT, ...Y_LIMIT });
+  });
+
+  test.each(["row", "column", "facet"])("a spec faceted by its encoding's %s, a grid of views, gets no limits", (channel) => {
+    const spec: Record<string, unknown> = {
+      mark: "point",
+      title: "A title",
+      encoding: { [channel]: { field: "c" }, x: { field: "a" }, y: { field: "b" } },
+    };
+    applyContainerSizing(spec);
+    expect(spec.config).toBeUndefined();
+  });
+
+  // A title turned across its axis adds its length to one margin once and
+  // cannot shrink the plot, so it is left whole.
+  test.each([
+    ["y's axis sets level", { encoding: { y: { field: "b", axis: { titleAngle: 0 } } } }, X_LIMIT],
+    ["y's axis sets level, upside down", { encoding: { y: { field: "b", axis: { titleAngle: 180 } } } }, X_LIMIT],
+    ["config.axisY sets level", { config: { axisY: { titleAngle: 0 } } }, X_LIMIT],
+    ["config.axisLeft sets level", { config: { axisLeft: { titleAngle: 0 } } }, X_LIMIT],
+    ["config.axis sets level, which leaves x's along its axis", { config: { axis: { titleAngle: 0 } } }, X_LIMIT],
+    ["x's axis sets upright", { encoding: { x: { field: "a", axis: { titleAngle: 90 } } } }, Y_LIMIT],
+    ["x's axis sets upright, the other way", { encoding: { x: { field: "a", axis: { titleAngle: -90 } } } }, Y_LIMIT],
+    [
+      "one layer's y axis sets level, on the axis the layers share",
+      { layer: [{ mark: "point", encoding: { y: { field: "b", axis: { titleAngle: 0 } } } }, { mark: "line", encoding: { y: { field: "b" } } }] },
+      X_LIMIT,
+    ],
+  ])("an axis title %s is not limited", (_where, own, axisLimits) => {
+    const spec: Record<string, unknown> = { title: "A title", ...own };
+    applyContainerSizing(spec);
+    expect(spec.config).toEqual(withLimits(configOf(own), { title: { limit: WIDTH }, ...axisLimits }));
+  });
+
+  test.each([
+    ["y's axis sets upright, as Vega draws it", { encoding: { y: { field: "b", axis: { titleAngle: -90 } } } }],
+    ["y's axis sets slanted", { encoding: { y: { field: "b", axis: { titleAngle: -45 } } } }],
+    ["x's axis sets slanted", { encoding: { x: { field: "a", axis: { titleAngle: 30 } } } }],
+    [
+      "y's axis sets upright over a level config.axis",
+      { config: { axis: { titleAngle: 0 } }, encoding: { y: { field: "b", axis: { titleAngle: -90 } } } },
+    ],
+    ["config.axisY sets upright beside a level config.axis", { config: { axis: { titleAngle: 0 }, axisY: { titleAngle: 270 } } }],
+    ["y's axis sets one from an expression", { encoding: { y: { field: "b", axis: { titleAngle: { expr: "angle" } } } } }],
+    ["a type's config sets level", { config: { axisQuantitative: { titleAngle: 0 } } }],
+  ])("an axis title whose angle %s keeps its limit", (_where, own) => {
+    const spec: Record<string, unknown> = { title: "A title", ...own };
+    applyContainerSizing(spec);
+    expect(spec.config).toEqual(withLimits(configOf(own), ALL));
   });
 
   test.each([
