@@ -97,9 +97,12 @@ def read_folders() -> list:
     runs and stages from by link (``hardening.HARDLINK_SOURCES``, under the
     launch folder), the store, the folders of each account's files and of
     fetched files where the server keeps its state (``CURIO_STATE_DIR``, its
-    test rig's when ``CURIO_TESTING`` is on), and the Data Catalog
-    (``CURIO_CATALOG_ROOT``, and the shipped ``datasets/``)."""
+    test rig's when ``CURIO_TESTING`` is on), the Data Catalog
+    (``CURIO_CATALOG_ROOT``, and the shipped ``datasets/``), and the folders
+    of Workspace data and of Curio's sample data
+    (``data_roots.data_root_dirs``)."""
     from utk_curio import shipped
+    from utk_curio.common.data_roots import data_root_dirs
     from utk_curio.sandbox.isolation import hardening
     from utk_curio.sandbox.util.parsers import _shared_data_dir
 
@@ -114,6 +117,7 @@ def read_folders() -> list:
         states.append(os.path.join(state, "test"))
     folders += [os.path.join(top, name) for top in states for name in ("users", "fetched")]
     folders += [str(_shared_data_dir()), str(shipped.path("datasets"))]
+    folders += [str(root) for root in data_root_dirs()]
     if os.environ.get("CURIO_CATALOG_ROOT", "").strip():
         folders.append(os.path.expanduser(os.environ["CURIO_CATALOG_ROOT"].strip()))
     return [os.path.realpath(os.path.join(launch, folder)) for folder in folders]
