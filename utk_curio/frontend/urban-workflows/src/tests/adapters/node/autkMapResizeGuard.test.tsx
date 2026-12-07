@@ -6,15 +6,18 @@
  *
  * A node dragged from A to B and back to A within those 150 ms is back at the
  * size it last sent. A map its run made while it was at B draws at B, on a
- * canvas laid out at A: the node still sends the resize, so the map draws at
- * its canvas's size. With its map at its canvas's size, a node back at A
- * sends nothing.
+ * canvas laid out at A, and so does one another node's resize sized while it
+ * was at B: the node still sends the resize, so the map draws at its canvas's
+ * size. A node that settles while its run still loads holds only the last
+ * run's maps, so the run sizes each map it made to its canvas as it ends.
+ * With its map at its canvas's size, a node back at A sends nothing.
  *
  * The grammar is a stand-in that makes one real autk-map map on the node's
  * canvas, sized to it and following the window's resizes as autk-map's
- * `init()` does, which jsdom cannot run: it asks for WebGPU. jsdom lays
- * nothing out, so the node's body measures the size each test gives it, and
- * a map's canvas the size the node gave the element the canvas fills.
+ * `init()` does, which jsdom cannot run: it asks for WebGPU. A test can hold
+ * its run before it makes its map and once it made it. jsdom lays nothing
+ * out, so the node's body measures the size each test gives it, and a map's
+ * canvas the size the node gave the element the canvas fills.
  */
 import React from 'react';
 import * as path from 'path';
@@ -59,6 +62,8 @@ const { AutkMap: mockAutkMap } = require(path.resolve(
 const mockMaps: any[] = [];
 /** What a run waits for before it makes its map. */
 let mockBeforeTheMap: Promise<void> = Promise.resolve();
+/** What a run waits for once it made its map, before it ends. */
+let mockAfterTheMap: Promise<void> = Promise.resolve();
 /** Told once a run made its map. */
 let mockMapMade: () => void = () => undefined;
 
@@ -77,6 +82,7 @@ const mockAutkGrammar = jest.fn().mockImplementation((targets: Record<string, st
     Object.assign(grammar, grammarThatRan(spec, map));
     map.draw();
     mockMapMade();
+    await mockAfterTheMap;
   });
   grammar.destroy = jest.fn(() => {
     for (const map of grammar.maps ?? []) map.destroy();
@@ -182,9 +188,47 @@ function mountNode(): { run: () => Promise<void>; start: () => Promise<void> } {
   };
 }
 
+/**
+ * Mount the node and start its run, which waits before it makes its map and
+ * again once it made it: `makeMap()` lets it make its map, at the size the
+ * node is laid out at then, and waits until it has; `end()` lets it end and
+ * waits until it has.
+ */
+async function startHeldRun(): Promise<{ makeMap: () => Promise<void>; end: () => Promise<void> }> {
+  let goOn!: () => void;
+  mockBeforeTheMap = new Promise<void>((resolve) => { goOn = resolve; });
+  let finish!: () => void;
+  mockAfterTheMap = new Promise<void>((resolve) => { finish = resolve; });
+  const made = new Promise<void>((resolve) => { mockMapMade = resolve; });
+  const node = mountNode();
+  let running!: Promise<void>;
+  await act(async () => {
+    running = node.start();
+    // Until the run reaches the grammar, which waits before it makes its map.
+    for (let i = 0; i < 500 && !reachedTheGrammar(); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  });
+  expect(reachedTheGrammar()).toBe(true);
+  return {
+    makeMap: () => act(async () => {
+      goOn();
+      await made;
+    }),
+    end: () => act(async () => {
+      finish();
+      await running;
+    }),
+  };
+}
+
+/** Wait past the 150 ms the node waits for its size to settle, and for the resize it then sends or drops. */
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
+
 beforeEach(() => {
   mockMaps.length = 0;
   mockBeforeTheMap = Promise.resolve();
+  mockAfterTheMap = Promise.resolve();
   mockMapMade = () => undefined;
   mockAutkGrammar.mockClear();
   host = null;
@@ -269,5 +313,37 @@ test("a node back at the size it last sent sends no resize while its map draws a
     window.removeEventListener('resize', sent);
   }
   expect(sent).not.toHaveBeenCalled();
+  expect(sizes(map)).toEqual({ renderer: [A.width, A.height], canvas: [A.width, A.height] });
+});
+
+test("a map whose node settles back at the size it last sent while its run still loads draws at its canvas's size once the run ends", async () => {
+  const run = await startHeldRun();
+  // The node is dragged to B, and its run makes its map meanwhile, at B...
+  resizeBody(B);
+  await run.makeMap();
+  expect(sizes(mockMaps[0])).toEqual({ renderer: [B.width, B.height], canvas: [B.width, B.height] });
+  // ...and it settles back at A while the run still loads: the resize it
+  // would send is the one it last sent, and the node holds no map of this
+  // run yet to find drawing at another size.
+  resizeBody(A);
+  await settle();
+  expect(sizes(mockMaps[0])).toEqual({ renderer: [B.width, B.height], canvas: [A.width, A.height] });
+
+  // As the run ends, it sizes its map to its canvas.
+  await run.end();
+  expect(sizes(mockMaps[0])).toEqual({ renderer: [A.width, A.height], canvas: [A.width, A.height] });
+});
+
+test("a map another node's resize sized while its node was dragged draws at its canvas's size once the node settles back at the size it last sent", async () => {
+  const node = mountNode();
+  await node.run();
+  const [map] = mockMaps;
+  // The node is dragged to B, where another node's resize sizes its map...
+  resizeBody(B);
+  window.dispatchEvent(new Event('resize'));
+  expect(sizes(map)).toEqual({ renderer: [B.width, B.height], canvas: [B.width, B.height] });
+  // ...and it settles back at A, the size it last sent.
+  resizeBody(A);
+  await settle();
   expect(sizes(map)).toEqual({ renderer: [A.width, A.height], canvas: [A.width, A.height] });
 });

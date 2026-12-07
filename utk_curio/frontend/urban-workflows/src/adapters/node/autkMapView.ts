@@ -21,9 +21,12 @@
  * `fitBounds` fits the size the map's renderer draws at, which autk-map sets
  * to its canvas only as the map starts and on a window resize, and a node
  * sends that resize only once its size has settled (autkGrammarBehavior). A
- * map framed before then, its node just dragged or a pane just opened beside
- * it, is first sized to its canvas with autk-map's own resize
- * (`sizeToCanvas`), so it is framed at the size it is shown at.
+ * map whose node was just dragged, or beside which a pane just opened, can
+ * draw at another size until then: a run sizes each map it made to its canvas
+ * as it ends, before it sets the map's view (`sizeMapsToCanvas`), and a map
+ * framed later, on its R key or once first shown, is sized first too, each
+ * with autk-map's own resize (`sizeToCanvas`), so it is framed at the size it
+ * is shown at.
  *
  * A framed map is then turned by the `camera` of its own `map` entry, as
  * autk-grammar turns the maps it draws by itself, through the grammar's own
@@ -270,6 +273,16 @@ export function sizedOffCanvas(map: any): boolean {
 export function sizeToCanvas(map: any): void {
     if (!sizedOffCanvas(map) || typeof map._resizeEvents?.resize !== 'function') return;
     map._resizeEvents.resize();
+}
+
+/**
+ * Size each map of *grammar* to its canvas (`sizeToCanvas`) as its run ends,
+ * before its view is set: a resize of its node that came while the run
+ * loaded found only the maps of the run before, and was dropped when none of
+ * them drew at another size than its canvas.
+ */
+export function sizeMapsToCanvas(grammar: unknown): void {
+    for (const map of grammarMaps(grammar)) sizeToCanvas(map);
 }
 
 /**

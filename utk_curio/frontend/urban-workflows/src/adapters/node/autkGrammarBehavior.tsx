@@ -78,7 +78,7 @@ import {
 } from './autkRasters';
 import { applyComputeBlocks } from './autkComputeBlocks';
 import { checkedPasses } from './autkComputeScopes';
-import { attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, sizedOffCanvas, type MapView } from './autkMapView';
+import { attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, sizedOffCanvas, sizeMapsToCanvas, type MapView } from './autkMapView';
 import { destroyFailedGrammar, grammarMaps, trackMaps } from './autkMapDrawing';
 import {
     layOutPanes, lightViews, linksAtHand, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries, plotEntryOf, plotKey,
@@ -1691,6 +1691,11 @@ export const useAutkGrammarBehavior = (
                 // the person (reportMapProblem).
                 attachSpecCameras(grammar, spec, applyCamera, playCameraMotion);
                 try {
+                    // The node's resize may have come while the run loaded,
+                    // when it saw only the last run's maps: each map of this
+                    // run is sized to its canvas before its view is set
+                    // (autkMapView).
+                    sizeMapsToCanvas(grammar);
                     if (keepView && keptViewsRef.current) keepMapViews(grammar, keptViewsRef.current, panes, reportMapProblem);
                     else frameMaps(grammar, reportMapProblem);
                 } catch (err) {
@@ -2637,6 +2642,8 @@ export const useAutkGrammarBehavior = (
             // textures, so drop it, unless a map of the node's draws at another
             // size than its canvas: one made, or sized by another node's resize,
             // while this node was at a size it has left since (sizedOffCanvas).
+            // A commit while a run loads sees only the last run's maps; the run
+            // sizes its own as it ends (sizeMapsToCanvas).
             if (w === lastW && h === lastH && !grammarMaps(grammarRef.current).some(sizedOffCanvas)) return;
             lastW = w; lastH = h;
             window.dispatchEvent(new Event('resize'));
