@@ -82,6 +82,68 @@ def _bundle_files(bundle: Path) -> list[tuple[Path, Path]]:
     return files
 
 
+def _publish_data(
+    dest: Path, path_value: str, local_path: Path, bundle_files: list[tuple[Path, Path]] | None, *, live: bool,
+) -> str:
+    """Write a dataset's data into the published entry *dest*, in place of
+    what its ``data/`` held: the data of the dataset whose path is
+    *path_value*, read at *local_path*. A bundle's files are
+    *bundle_files* (:func:`_bundle_files`); a dict or list output kept
+    compressed gives the JSON it holds, read up to the limit; any other
+    file is copied with its decode sidecar, a live output's (*live*) the
+    one its row keeps. Returns the data file's place in *dest*."""
+    # The published file keeps the name the dataset's path gives it. A
+    # bundle's is its bundle.json, and a dict or list output, which is
+    # kept compressed as ``<id>.json.zlib``, is published as the JSON it
+    # holds, ``<id>.json``, as its install writes it
+    # (``bundle.install_node_output``).
+    file_name = Path(str(path_value)).name
+    compressed = bundle_files is None and local_path.name.endswith(".json.zlib")
+    if bundle_files is not None:
+        file_name = local_path.name
+    elif compressed:
+        file_name = file_name.removesuffix(".zlib")
+    # A dict or list output's JSON is read before the entry is emptied,
+    # so one that cannot be read leaves the last publish whole: one that
+    # holds too much, or whose compressed data is cut short or is not
+    # zlib's, is refused in words.
+    held_json = b""
+    if compressed:
+        try:
+            held_json = json_zlib_bytes(local_path)
+        except JsonTooLarge as exc:
+            raise DatasetCatalogError(
+                f"This output holds more than {exc.limit} of JSON, more than a publish copies.", 400,
+            ) from exc
+        except zlib.error as exc:
+            raise DatasetCatalogError(f"Could not decompress this output to publish it: {exc}", 500) from exc
+    # Publishing again replaces what the entry held: a node's output is a
+    # new file each run, so the last publish's file, its sidecars and a
+    # bundle's parts would otherwise stay, and every later add copy them.
+    shutil.rmtree(dest / "data", ignore_errors=True)
+    (dest / "data").mkdir(parents=True, exist_ok=True)
+    if bundle_files is not None:
+        for source, place in bundle_files:
+            (dest / place).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, dest / place)
+    elif compressed:
+        (dest / "data" / file_name).write_bytes(held_json)
+    else:
+        from utk_curio.backend.app.datasets.install.bundle import output_decode_sidecar
+        from utk_curio.backend.app.datasets.install.installer import copy_decode_sidecar, write_decode_sidecar
+
+        shutil.copy2(local_path, dest / "data" / file_name)
+        # A parquet's list and dict columns are JSON text in the file; the
+        # sidecar beside it names them, so every install of the published
+        # copy decodes them (#700). A live output's is the one its row in
+        # the store keeps, as its Install writes it.
+        if live:
+            write_decode_sidecar(dest / "data" / file_name, output_decode_sidecar(local_path))
+        else:
+            copy_decode_sidecar(local_path, dest / "data" / file_name)
+    return f"data/{file_name}"
+
+
 def remote_provenance(raw: object, file_bytes: bytes) -> dict[str, Any] | None:
     """The ``discoverySource`` block for a file a person downloaded themselves, or
     None when the client stated no remote origin.
@@ -767,56 +829,7 @@ class CatalogMutations:
             raise DatasetCatalogError(
                 "Cannot publish a dataset whose data file is not available on disk"
             )
-        # The published file keeps the name the dataset's path gives it. A
-        # bundle's is its bundle.json, and a dict or list output, which is
-        # kept compressed as ``<id>.json.zlib``, is published as the JSON it
-        # holds, ``<id>.json``, as its install writes it
-        # (``bundle.install_node_output``).
-        file_name = Path(str(path_value)).name
-        compressed = bundle_files is None and local_path.name.endswith(".json.zlib")
-        if bundle_files is not None:
-            file_name = local_path.name
-        elif compressed:
-            file_name = file_name.removesuffix(".zlib")
-        # A dict or list output's JSON is read before the entry is emptied,
-        # so one that cannot be read leaves the last publish whole: one that
-        # holds too much, or whose compressed data is cut short or is not
-        # zlib's, is refused in words.
-        held_json = b""
-        if compressed:
-            try:
-                held_json = json_zlib_bytes(local_path)
-            except JsonTooLarge as exc:
-                raise DatasetCatalogError(
-                    f"This output holds more than {exc.limit} of JSON, more than a publish copies.", 400,
-                ) from exc
-            except zlib.error as exc:
-                raise DatasetCatalogError(f"Could not decompress this output to publish it: {exc}", 500) from exc
-        # Publishing again replaces what the entry held: a node's output is a
-        # new file each run, so the last publish's file, its sidecars and a
-        # bundle's parts would otherwise stay, and every later add copy them.
-        shutil.rmtree(dest / "data", ignore_errors=True)
-        (dest / "data").mkdir(parents=True, exist_ok=True)
-        if bundle_files is not None:
-            for source, place in bundle_files:
-                (dest / place).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, dest / place)
-        elif compressed:
-            (dest / "data" / file_name).write_bytes(held_json)
-        else:
-            from utk_curio.backend.app.datasets.install.bundle import output_decode_sidecar
-            from utk_curio.backend.app.datasets.install.installer import copy_decode_sidecar, write_decode_sidecar
-
-            shutil.copy2(local_path, dest / "data" / file_name)
-            # A parquet's list and dict columns are JSON text in the file; the
-            # sidecar beside it names them, so every install of the published
-            # copy decodes them (#700). A live output's is the one its row in
-            # the store keeps, as its Install writes it.
-            if live:
-                write_decode_sidecar(dest / "data" / file_name, output_decode_sidecar(local_path))
-            else:
-                copy_decode_sidecar(local_path, dest / "data" / file_name)
-        data_file = f"data/{file_name}"
+        data_file = _publish_data(dest, path_value, local_path, bundle_files, live=live)
 
         # ── Resolve the published title ───────────────────────────────────────
         # The hub manifest is the title other dataflows see, so it must never be
