@@ -37,7 +37,8 @@ and ``utk_curio/common`` but their tests, and checks three rules:
 
 A function :data:`ALLOWED` or :data:`HAND_OVERS` lists that is gone, or
 holds another count, fails the scan, as does one that refers to a builder or
-hands something over and is not listed.
+hands something over and is not listed. So does a builder no module of the
+scan defines, and a walker its module does not define.
 
 A reference to a builder counts through its module's name, an alias of that
 module, an import of the builder by its name or another, relative imports
@@ -83,17 +84,19 @@ MODULE = "sandbox/isolation/exec_folders.py"
 BUILDERS = frozenset({
     "scratch_root", "scratch_base", "SCRATCH_SUBDIR",
     "user_work_dir", "make_scratch_dir", "prepare_user_work_dir",
-    "media_work_root", "media_work_dir", "derived_root",
-    "_homes", "_run_folders", "_media_roots", "run_folder_beside",
-    "objects_dir", "cached_file", "media_dir_for",
-    "run_folder", "_incoming_dir", "path_for_child",
+    "media_work_root", "derived_root", "run_folder_beside",
+    "objects_dir", "cached_file", "media_dir_for", "path_for_child",
 })
 
 #: The functions that walk a folder by path, by name, with the module that
-#: defines each. None is left: the sizes and lists of the folders node code
-#: writes walk by descriptor now (``exec_folders.walk``). The tests of the
-#: scan name walkers of their own (:data:`FORM_WALKERS`).
-WALKERS = {}
+#: defines each: the storage tab's, which open the folder they are given,
+#: an area's or the stores', by its path (``exec_folders.open_base``), then
+#: walk it by descriptor. Every other size and list of the folders node
+#: code writes walks by descriptor from the account's own folder.
+WALKERS = {
+    "_measure": "backend/app/monitor/storage.py",
+    "_user_store_sizes": "backend/app/monitor/storage.py",
+}
 
 #: The functions of other modules that have a walker's name, by module and
 #: name, with what each does: a reference that is certainly one of them is
@@ -174,6 +177,9 @@ ALLOWED = {
     ),
     ("backend/app/monitor/storage.py", "_roots"): (
         1, "names exec-scratch among the areas the storage tab sizes, which the module walks",
+    ),
+    ("backend/app/monitor/storage.py", "_walk_everything"): (
+        2, "sizes each area and each store from its base, the way to exec-scratch checked for the execution account",
     ),
     ("sandbox/app/worker.py", "_node_home"): (
         1, "has Node's home made in exec-scratch and filled by the module, and names it for Node",
@@ -837,6 +843,28 @@ def test_each_namesake_is_a_function_of_its_module():
         assert name in {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}, (
             f"{module} defines no function {name}"
         )
+
+
+def test_each_builder_is_a_function_or_a_name_of_the_package():
+    """A builder is a function of a module the scan reads, or a name one of
+    them assigns at its top level: a name none defines guards nothing."""
+    defined = set()
+    for path in _modules():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        defined.update(
+            node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        )
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, ast.AnnAssign):
+                targets = [node.target]
+            else:
+                continue
+            defined.update(target.id for target in targets if isinstance(target, ast.Name))
+
+    for name in sorted(BUILDERS):
+        assert name in defined, f"no module the scan reads defines {name}"
 
 
 def test_the_guard_counts_each_reference():
