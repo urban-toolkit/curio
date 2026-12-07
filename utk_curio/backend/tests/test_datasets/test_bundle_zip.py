@@ -120,6 +120,34 @@ def test_chicago_loop_layers_exports_as_a_zip_of_its_four_layers_named_by_their_
     assert _download(client, token, CHICAGO).data == resp.data
 
 
+@pytest.mark.parametrize("read", ["left-unread", "read-to-its-end"])
+def test_a_zips_folder_is_gone_once_its_download_exists(client, user_and_token, tmp_path, monkeypatch, read):
+    """A zip export is written for its download alone, in a folder of its
+    own, and that folder is gone once the response exists: before any of the
+    zip is read, so a download left partway leaves nothing behind, and after
+    it is read to its end. The download is the same zip, under the same
+    name and type."""
+    import tempfile
+
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+
+    with client.get(
+        f"/api/datasets/{CHICAGO}/download", headers=auth_headers(user_and_token[1]), buffered=False,
+    ) as resp:
+        if read == "read-to-its-end":
+            resp.get_data()
+            # As a server ends a response it has sent whole.
+            resp.close()
+        assert sorted(path.name for path in temp.glob("curio-export-*")) == [], (
+            f"the zip's folder is still there ({read})"
+        )
+        names = _zip(resp)[0]
+        assert "Chicago Loop Layers.zip" in resp.headers["Content-Disposition"]
+    assert names == [*CHICAGO_FILES, "bundle.json"]
+
+
 def test_a_computed_bundle_with_a_number_exports_saved_and_live(client, user_and_token):
     from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
     from utk_curio.sandbox.util.parsers import save_to_duckdb

@@ -171,9 +171,9 @@ def write(data, path: str) -> None:
         if getattr(data, "driver", None) == "GTiff" and os.path.isfile(str(data.name)):
             shutil.copyfile(data.name, path)
             return
-        import rasterio.shutil
+        from utk_curio.sandbox.reads import geo_open
 
-        rasterio.shutil.copy(data, path, driver="GTiff")
+        geo_open.copy_raster(data, path, driver="GTiff")
         return
     # Whole before the file is opened, so a value JSON refuses leaves none.
     text = json.dumps(_json_safe_value(data), ensure_ascii=False, default=_json_default)

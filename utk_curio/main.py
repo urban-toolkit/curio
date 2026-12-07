@@ -248,6 +248,14 @@ def main():
         ),
     )
     parser.add_argument(
+        "--read-parallelism", type=int, default=None, metavar="N",
+        help=(
+            "How many reads of stored rasters the sandbox makes at once, each "
+            "in a process of its own (sets CURIO_READ_PARALLELISM). Defaults "
+            "to the CPUs the sandbox can use, from 2 to 8."
+        ),
+    )
+    parser.add_argument(
         "--package-workers", type=int, default=None, metavar="N",
         help=(
             "How many package backend handlers run at once (sets "
@@ -589,6 +597,7 @@ def main():
         proxy_hops=args.proxy_hops,
         package_workers=args.package_workers,
         js_parallelism=args.js_parallelism,
+        read_parallelism=args.read_parallelism,
         js_registry_url=args.js_registry_url,
         js_block_unpinned=args.js_block_unpinned,
         shared_guest_name=args.shared_guest_name,

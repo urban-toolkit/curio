@@ -1793,10 +1793,11 @@ Node process's own (`worker._node_home`: `supervisor.make_scratch_dir`, `0700`
 and the account's), removed once the run has killed Node and what it started.
 That folder holds a link to each of Curio's DuckDB extensions where
 duckdb-wasm looks ([below](#duckdb-extensions-come-from-this-instance)). Each
-isolated child's `RLIMIT_NPROC` counts every thread of the account, Node's too,
-so the budget the children share holds 256 for each Node slot as well as for
-each isolated one (`runner.IsolationConfig.from_environment`,
-`common/exec_pool.js_parallelism`).
+isolated child's `RLIMIT_NPROC` counts every thread of the account, Node's and
+each read's child's too, so the budget the children share holds 256 for each
+Node slot and each read slot as well as for each isolated one
+(`runner.IsolationConfig.from_environment`, `common/exec_pool.js_parallelism`,
+`common/exec_pool.read_parallelism`).
 
 > [!IMPORTANT]
 > **Implementation status.** The confinement code runs in CI. Three jobs cover

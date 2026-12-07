@@ -174,6 +174,22 @@ def build_namespace_template():
     }
 
 
+#: What a read's child reads rasters and vector files with
+#: (``sandbox/reads``), imported once here, so each child holds it from the
+#: fork instead of importing it again.
+READERS = ("rasterio", "rasterio.shutil", "pyogrio")
+
+
+def _import_readers():
+    """Import :data:`READERS`. An install without one of them still serves:
+    a read that needs it fails as it fails in process."""
+    import importlib
+
+    for name in READERS:
+        with contextlib.suppress(Exception):
+            importlib.import_module(name)
+
+
 def _release_import_time_duckdb():
     """Close the connection ``import duckdb`` opened, before anything forks.
 
@@ -295,6 +311,7 @@ class Zygote:
 
     def warm_up(self):
         self.namespace_template = build_namespace_template()
+        _import_readers()
         _import_pyseccomp()
         _release_import_time_duckdb()
 

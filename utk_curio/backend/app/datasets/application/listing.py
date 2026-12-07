@@ -906,8 +906,9 @@ class CatalogListing:
         A dataset of several parts, a bundle, a live output of several parts
         or a layer group, exports as one zip of its parts
         (``bundle_export``), written to a folder of its own that the answer
-        names as ``cleanup``, for the route to remove once it is sent. A live
-        output is read only if the caller may read it, as a single one is.
+        names as ``cleanup``, for the route to remove as soon as its response
+        holds the zip open. A live output is read only if the caller may read
+        it, as a single one is.
         """
         from utk_curio.backend.app.datasets.application import bundle_export
 

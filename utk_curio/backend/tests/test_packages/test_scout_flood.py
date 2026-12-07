@@ -1450,14 +1450,12 @@ def test_both_scenarios_at_the_dataflows_corners_give_scouts_median_and_mean(wor
     assert found == SCOUT_DEPTHS[period]
 
 
-def test_the_depth_is_a_raster_autark_loads(workspace, monkeypatch):
+def test_the_depth_is_a_raster_autark_loads(workspace, monkeypatch, raster_route):
     """The calculator's depth is what #718's raster route serves the Autark
     node, at its own size, inside its caps: SCOUT's whole grid, SCOUT's cells
     for the NbS scenario."""
     import numpy as np
     from rasterio.io import MemoryFile
-
-    from utk_curio.sandbox.util.rasters import serve_raster
 
     _profile, cells, _tags, _metrics = run_scout(workspace / "s", monkeypatch, *CASES["scout-2020-all"])
     monkeypatch.chdir(workspace)
@@ -1466,7 +1464,7 @@ def test_the_depth_is_a_raster_autark_loads(workspace, monkeypatch):
         stored = depth.read(1)
     finally:
         depth.close()
-    payload, meta = serve_raster(art_id, max_cells=AUTARK_MAX_CELLS, max_side=AUTARK_MAX_SIDE)
+    payload, meta = raster_route(art_id, max_cells=AUTARK_MAX_CELLS, max_side=AUTARK_MAX_SIDE)
     assert meta["crs"] == "EPSG:4326" and (meta["width"], meta["height"], meta["count"]) == (2592, 2064, 1)
     a, b, c, d, e, f = meta["transform"]
     assert b == 0 and d == 0 and a > 0 and e < 0
