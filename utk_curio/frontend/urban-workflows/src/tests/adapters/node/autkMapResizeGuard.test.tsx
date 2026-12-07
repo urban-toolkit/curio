@@ -17,10 +17,10 @@
  * A run fits a map in terrain mode to its terrain at the size the map draws
  * at then. One the run's end sized to its canvas, or one a window resize
  * sized while the run loaded, is fit again for its canvas's size as the run
- * ends, and one drawn while hidden once it is first shown; one a window
- * resize while the run loaded left at its size keeps its fit. Its R key,
- * pressed before its node's resize goes out, sizes it to its canvas, then
- * fits it.
+ * ends, and one drawn while hidden once it is first shown; one no window
+ * resize reached while the run loaded, or one a resize left at its size,
+ * keeps its fit. Its R key, pressed before its node's resize goes out, sizes
+ * it to its canvas, then fits it.
  *
  * The grammar is a stand-in that makes one real autk-map map on the node's
  * canvas, sized to it and following the window's resizes as autk-map's
@@ -416,6 +416,12 @@ test("a map another node's resize sized while its node was dragged draws at its 
   resizeBody(A);
   await settle();
   expect(sizes(map)).toEqual({ renderer: [A.width, A.height], canvas: [A.width, A.height] });
+});
+
+test("a map in terrain mode its run made at the size it is shown at, with no resize while it loaded, keeps the fit its run gave it", async () => {
+  mockInTerrainMode = true;
+  await mountNode().run();
+  expect(mockFits).toEqual([[A.width, A.height]]);
 });
 
 test("a map in terrain mode its run made while its node was dragged is fit to its terrain again for its canvas's size as the run ends", async () => {
