@@ -649,6 +649,27 @@ def test_a_walk_leaves_out_a_folder_replaced_by_a_link_after_its_status_was_read
     assert walked == {(): stat.S_IFDIR, ("a",): stat.S_IFDIR}
 
 
+def test_a_walk_gives_a_folders_status_as_it_opened_it(tree, monkeypatch):
+    """A walk gives each folder's status from the folder it opened: a folder
+    put in place of another between the listing and the open is given with
+    its own status, never the one its name had when it was listed."""
+    opened = exec_folders.Folder.child
+
+    def child(folder, name, **options):
+        if name == "b" and not os.path.lexists(tree / "moved-b"):
+            os.rename(tree / "base" / "a" / "b", tree / "moved-b")
+            (tree / "base" / "a" / "b").mkdir()
+        return opened(folder, name, **options)
+
+    monkeypatch.setattr(exec_folders.Folder, "child", child)
+    with exec_folders.open_base(tree / "base") as folder:
+        given = dict(exec_folders.walk(folder))
+    put_in, moved = os.lstat(tree / "base" / "a" / "b"), os.lstat(tree / "moved-b")
+
+    assert given[("a", "b")].st_ino == put_in.st_ino != moved.st_ino
+    assert ("a", "b", "f.txt") not in given, "the walk read the folder it did not open"
+
+
 def test_a_walk_ends_once_its_budget_is_spent(tree):
     """A walk counts each entry it looks at against its budget, which walks
     may share, and ends once the budget is spent."""
