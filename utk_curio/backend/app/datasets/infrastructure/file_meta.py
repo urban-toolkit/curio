@@ -15,8 +15,9 @@ logger = logging.getLogger(__name__)
 #: JSON and GeoJSON are counted by parsing the whole document, so a file above
 #: this size is left uncounted rather than loaded into memory. CSV streams and
 #: has no such bound. A dict or list output's ``.json.zlib`` is read as at
-#: most this much JSON (:func:`json_zlib_bytes`).
-MAX_PARSED_COUNT_BYTES = 256 * 1024 * 1024
+#: most this much JSON (:func:`json_zlib_bytes`). The size is the one every
+#: read of such a file in a server reads with (``json_zlib.MAX_JSON_BYTES``).
+MAX_PARSED_COUNT_BYTES = json_zlib.MAX_JSON_BYTES
 
 #: A ``.json.zlib`` file holds more JSON than :data:`MAX_PARSED_COUNT_BYTES`
 #: (``common/json_zlib.py``). ``limit`` names that size in words.
@@ -32,7 +33,8 @@ def json_zlib_bytes(path: Path) -> bytes:
     compressed data is cut short or is not zlib's raises ``zlib.error``. A
     dataset's row count, and a dict or list output's publish, install,
     preview and Export, read such a file through this; the zip of an
-    output's parts reads its parts with the same limit (``bundle_export``)."""
+    output's parts, and of a layer group's JSON layers, reads them with the
+    same limit (``bundle_export``)."""
     return json_zlib.decompressed(path, MAX_PARSED_COUNT_BYTES)
 
 

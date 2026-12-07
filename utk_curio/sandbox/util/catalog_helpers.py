@@ -134,6 +134,10 @@ def _with_layer_type(frame, layer_type: str):
 
 
 def _read_json(path: str):
+    """The JSON value the file at *path* holds, compressed with zlib or
+    plain, as node code reads it (``curio_load_data``): decompressed whole,
+    in the node's own process, whose memory budget bounds it. A read in a
+    server reads it with :func:`_read_json_up_to`."""
     import zlib
 
     with open(path, "rb") as handle:
@@ -143,6 +147,27 @@ def _read_json(path: str):
     except zlib.error:
         pass  # plain .json: the bytes are already the document
     return json.loads(raw.decode("utf-8"))
+
+
+#: The first byte of the zlib stream a list or dict output is kept as: JSON
+#: never starts with it.
+_ZLIB_FIRST_BYTE = b"\x78"
+
+
+def _read_json_up_to(path: str, limit: int):
+    """The JSON value the file at *path* holds, as a read in a server reads
+    it: zlib's stream, told by its first byte, decompressed up to *limit*
+    bytes (``json_zlib.decompressed``, which raises ``JsonTooLarge`` for
+    one that holds more and ``zlib.error`` for one cut short), and plain
+    JSON as it is."""
+    from utk_curio.common import json_zlib
+
+    with open(path, "rb") as handle:
+        compressed = handle.read(1) == _ZLIB_FIRST_BYTE
+    if compressed:
+        return json.loads(json_zlib.decompressed(path, limit).decode("utf-8"))
+    with open(path, "rb") as handle:
+        return json.loads(handle.read().decode("utf-8"))
 
 
 def read_bundle_part(file_path: str, part: dict):
@@ -311,12 +336,14 @@ def _read_onnx(path: str):
     return ort.InferenceSession(path, sess_options=options, providers=["CPUExecutionProvider"])
 
 
-def read_dataset(path: str, fmt: str | None, *, layer_type: str | None = None):
+def read_dataset(path: str, fmt: str | None, *, layer_type: str | None = None, json_limit: int | None = None):
     """The value a dataset at *path* holds, read the way *fmt* is read.
 
     *layer_type* is the Autark layer a Discovery download is (``buildings``,
     say); it is set as the frame's ``metadata`` so an Autark node draws the
-    frame as that layer.
+    frame as that layer. *json_limit* is the most a read in a server
+    decompresses of a JSON dataset (:func:`_read_json_up_to`); node code
+    passes none and reads it whole (:func:`_read_json`).
     """
     fmt = _format_of(path, fmt)
     if fmt == "csv":
@@ -336,7 +363,7 @@ def read_dataset(path: str, fmt: str | None, *, layer_type: str | None = None):
             frame = _with_layer_type(frame, layer_type)
         return frame
     if fmt == "json":
-        return _read_json(path)
+        return _read_json(path) if json_limit is None else _read_json_up_to(path, json_limit)
     if fmt == "geotiff":
         from utk_curio.sandbox.reads import geo_open
 

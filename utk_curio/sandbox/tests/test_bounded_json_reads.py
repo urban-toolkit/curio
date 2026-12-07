@@ -54,7 +54,7 @@ def small_limit(monkeypatch):
     """The sandbox reads at most :data:`LIMIT` of a dict or list output's JSON."""
     from utk_curio.sandbox.util import parsers
 
-    monkeypatch.setattr(parsers, "MAX_JSON_BYTES", LIMIT, raising=False)
+    monkeypatch.setattr(parsers, "MAX_JSON_BYTES", LIMIT)
 
 
 def _raised(call):

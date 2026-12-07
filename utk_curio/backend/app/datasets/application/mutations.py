@@ -1084,7 +1084,7 @@ class CatalogMutations:
                             node_type=item.get("producerNodeType"),
                         )
                     except InstallerError as exc:
-                        raise DatasetCatalogError(str(exc)) from exc
+                        raise DatasetCatalogError(str(exc), exc.status) from exc
                     if result is None:
                         raise DatasetCatalogError(
                             "Computed output file is not available. Run the dataflow node first.",

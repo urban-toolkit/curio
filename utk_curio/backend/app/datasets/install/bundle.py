@@ -384,8 +384,9 @@ def _holds_bundle(dest: Path, bundle_spec: dict[str, Any]) -> bool:
 def _held_json(source: Path, what: str) -> bytes:
     """The JSON the ``.json.zlib`` file *source* holds, for the install of
     *what*, ``this output`` or ``a part of this output``: up to the size
-    ``file_meta.json_zlib_bytes`` reads. One that holds more, or whose
-    compressed data is cut short or is not zlib's, is refused in words."""
+    ``file_meta.json_zlib_bytes`` reads. One that holds more is refused in
+    words, and one whose compressed data is cut short or is not zlib's in
+    words too, with a status of 500, as its publish and its Export answer."""
     import zlib
 
     from utk_curio.backend.app.datasets.infrastructure.file_meta import JsonTooLarge, json_zlib_bytes
@@ -397,7 +398,7 @@ def _held_json(source: Path, what: str) -> bytes:
             f"{what.capitalize()} holds more than {exc.limit} of JSON, more than an install keeps."
         ) from exc
     except zlib.error as exc:
-        raise InstallerError(f"Could not decompress {what} to install it: {exc}") from exc
+        raise InstallerError(f"Could not decompress {what} to install it: {exc}", 500) from exc
 
 
 def install_computed_bundle_for_node(

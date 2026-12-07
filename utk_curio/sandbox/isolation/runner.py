@@ -31,6 +31,7 @@ from utk_curio.sandbox import metrics, run_place
 from utk_curio.sandbox.isolation import protocol, supervisor
 from utk_curio.sandbox.isolation.protocol import ProtocolError
 from utk_curio.sandbox.isolation.supervisor import IsolatedExecutionError
+from utk_curio.sandbox.reads import ReadRefused
 from utk_curio.sandbox.util.stored_inputs import NotALiteral, read_bundle
 
 # Per-session import statements, the isolated counterpart of
@@ -294,6 +295,10 @@ def execute_isolated(
         except KeyError as exc:
             # Matches load_from_duckdb: a missing or foreign artifact.
             return _failure(f"This node's input could not be loaded: {exc}")
+        except ReadRefused as refused:
+            # A stored list or dict that holds more JSON than the sandbox
+            # reads, or that cannot be decompressed (parsers._held_json).
+            return _failure(f"This node's input could not be loaded: {refused}")
         except NotALiteral as refused:
             # A bundled input whose text is not a literal: nothing of it read.
             return _failure(str(refused))

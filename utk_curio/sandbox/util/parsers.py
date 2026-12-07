@@ -16,6 +16,7 @@ from pathlib import Path
 
 #DuckDB imports:
 import io
+from utk_curio.common import json_zlib
 from utk_curio.common.kept_sessions import is_kept_session
 from utk_curio.sandbox.util.db import get_connection, get_read_connection, init_db
 # Value <-> bytes conversion lives in codec.py, which deliberately has no access
@@ -606,9 +607,34 @@ def _write_json_artifact(art_id, value):
     return rel_path
 
 
+#: The most JSON this sandbox reads of a dict or list output's compressed
+#: file (:func:`_held_json`), read when a read is made: the size every read of
+#: one in a server reads with (``json_zlib.MAX_JSON_BYTES``).
+MAX_JSON_BYTES = json_zlib.MAX_JSON_BYTES
+
+
 def _read_json_artifact(rel_path):
-    payload = _resolve_stored_artifact_path(rel_path).read_bytes()
-    return json.loads(zlib.decompress(payload).decode("utf-8"))
+    return json.loads(_held_json(_resolve_stored_artifact_path(rel_path)).decode("utf-8"))
+
+
+def _held_json(path):
+    """The JSON the compressed file *path* of a dict or list output holds,
+    decompressed up to :data:`MAX_JSON_BYTES` of it (``json_zlib.decompressed``).
+    Every read of one in this sandbox's process, or the backend's, reads it
+    so: ``/get``, a run's input in process and its staging for a run of its
+    own, and the outputs a wrapper names. One that holds more is refused, 400,
+    in words that name the limit, and one whose compressed JSON is cut short
+    or is not zlib's, 500, in words too (``reads.ReadRefused``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    try:
+        return json_zlib.decompressed(path, MAX_JSON_BYTES)
+    except json_zlib.JsonTooLarge as exc:
+        raise ReadRefused(
+            400, "too-large", f"This output holds more than {exc.limit} of JSON, more than Curio reads.",
+        ) from exc
+    except zlib.error as exc:
+        raise ReadRefused(500, "unreadable", f"Could not decompress this output to read it: {exc}") from exc
 
 
 def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
@@ -1203,7 +1229,9 @@ def load_saved_output(path, name):
     from the dataset's own folder (two levels up, :func:`_load_bundle`).
 
     Raises ``KeyError`` when the file is not there or cannot be read, so
-    callers treat it exactly like a missing artifact.
+    callers treat it exactly like a missing artifact, but for a dict or list
+    output's compressed JSON that holds more than the limit or cannot be
+    decompressed, which is refused in words (:func:`_held_json`).
     """
     missing = KeyError(f"No artifact with id {name}")
     try:
@@ -1243,7 +1271,9 @@ def saved_output_is_raster(path) -> bool:
 
 def _decode_output_file(path, name, missing):
     """The value the output file at *path* holds, the output being called
-    *name*; ``missing`` raised for bytes this cannot decode."""
+    *name*; ``missing`` raised for bytes this cannot decode. A dict or list
+    output's compressed JSON is read up to the limit, and one that holds more
+    or cannot be decompressed is refused in words (:func:`_held_json`)."""
     with open(path, "rb") as handle:
         header = handle.read(64)
 
@@ -1265,16 +1295,17 @@ def _decode_output_file(path, name, missing):
         except Exception:
             raise missing
 
-    payload = path.read_bytes()
     # dict/list artifacts are stored zlib-compressed (see _write_json_artifact);
-    # an installed copy of one keeps those bytes.
+    # an installed copy of one keeps those bytes. They are read up to the
+    # limit, and refused in words when they hold more or cannot be
+    # decompressed (_held_json).
     if path.name.endswith(".json.zlib") or header[:1] == b"\x78":
         try:
-            return json.loads(zlib.decompress(payload).decode("utf-8"))
-        except Exception:
-            pass
+            return json.loads(_held_json(path).decode("utf-8"))
+        except ValueError:
+            raise missing
     try:
-        value = json.loads(payload.decode("utf-8"))
+        value = json.loads(path.read_bytes().decode("utf-8"))
     except Exception:
         raise missing
     if _is_bundle_description(value, name):
@@ -1399,7 +1430,9 @@ def load_artifact(art_id, session_id=None, saved_paths=None):
     saved output's own file can (:func:`load_saved_output`), read in place.
     When neither has it, the store's error is the one raised: for a missing
     artifact that is the familiar "No artifact with id", and for a locked
-    database it keeps the real diagnostic.
+    database it keeps the real diagnostic. A saved output refused in words,
+    one whose compressed JSON holds more than the limit or cannot be
+    decompressed (:func:`_held_json`), is refused with them.
     """
     try:
         return load_from_duckdb(art_id, session_id=session_id)

@@ -1,12 +1,21 @@
 """A dict or list output's JSON, which the store keeps compressed as
-``<id>.json.zlib``, read decompressed a part at a time up to a limit: by the
-backend's reads of such a file (``file_meta.json_zlib_bytes``) and by the
-read that writes the zip of an output's parts (``sandbox/reads/kinds.py``)."""
+``<id>.json.zlib``, read decompressed a part at a time up to a limit. Every
+read of such a file in the backend's process or the sandbox server's reads
+it through :func:`decompressed`, with :data:`MAX_JSON_BYTES`: the backend's
+(``file_meta.json_zlib_bytes``), the sandbox's (``parsers._held_json``), and
+the reads that write the zip of a dataset's parts (``sandbox/reads/kinds.py``).
+``sandbox/tests/test_decompress_guard.py`` keeps every other decompression
+of the package to the few places it lists."""
 
 from __future__ import annotations
 
 import zlib
 from pathlib import Path
+
+#: The most JSON a read of a dict or list output's compressed file holds:
+#: 256 MiB. ``file_meta.MAX_PARSED_COUNT_BYTES`` and
+#: ``parsers.MAX_JSON_BYTES`` take their value from it.
+MAX_JSON_BYTES = 256 * 1024 * 1024
 
 #: How much of a compressed file :func:`decompressed` reads at a time.
 READ_BYTES = 1024 * 1024
