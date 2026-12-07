@@ -230,11 +230,13 @@ def test_the_anchor_and_its_way_must_be_closed_to_the_execution_account(status, 
     assert (exec_folders.why_open_to(status, NOBODY, {77}, next_owner=next_owner) is None) is closed
 
 
-def test_a_walk_to_a_base_checks_every_folder_on_its_way(tmp_path):
+def test_a_walk_to_a_base_checks_every_folder_on_its_way(tmp_path, monkeypatch):
     """Walked for an execution account, a base opens when every folder on
     its way is closed to that account; one of the account's on the way is
     refused, the message naming it and why, and the sandbox's start finds
-    it too."""
+    it too. The system's ``fs.protected_hardlinks`` reads 1 here, so the
+    start finds nothing else."""
+    monkeypatch.setattr(exec_folders, "protected_hardlinks", lambda: 1, raising=False)
     mine = os.stat(tmp_path).st_uid
     previous = os.umask(0o022)
     try:
@@ -257,8 +259,9 @@ def test_a_walk_to_a_base_checks_every_folder_on_its_way(tmp_path):
 
 def test_isolated_runs_need_protected_hardlinks(tmp_path, monkeypatch):
     """The sandbox's start finds a system whose ``fs.protected_hardlinks``
-    is 0, read through one function of the module, and nothing where it is
-    1 or cannot be read. That function reads the setting's file."""
+    is 0, read through one function of the module, in words that say how
+    to set it and keep it, and nothing where it is 1 or cannot be read. That
+    function reads the setting's file."""
     read = getattr(exec_folders, "protected_hardlinks", None)
     found = {}
     previous = os.umask(0o022)
@@ -270,6 +273,10 @@ def test_isolated_runs_need_protected_hardlinks(tmp_path, monkeypatch):
         os.umask(previous)
 
     assert len(found[0]) == 1 and "fs.protected_hardlinks" in found[0][0], found
+    assert found[0] == [
+        "fs.protected_hardlinks is 0 on this system: isolated runs need it at 1 (on the host: "
+        "sysctl -w fs.protected_hardlinks=1, and a file in /etc/sysctl.d to keep it)."
+    ], found
     assert (found[1], found[None]) == ([], []), found
     setting = tmp_path / "protected_hardlinks"
     setting.write_text("0\n", encoding="utf-8")
@@ -396,6 +403,45 @@ def test_a_fixed_copy_of_several_names_is_not_moved_in(tree):
     assert refused, "a fixed copy of several names was moved in"
     assert (after.st_uid, stat.S_IMODE(after.st_mode), after.st_nlink) == (before.st_uid, 0o644, 2)
     assert not os.path.lexists(tree / "base" / "a" / "b" / "m.txt")
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o664], ids=["read-by-none", "written-by-its-group"])
+def test_a_file_of_several_names_is_not_moved_in(tree, mode):
+    """A file of several names that is no fixed copy is refused by a move
+    too, whoever's it is, and its other name keeps its owner, its mode and
+    its place."""
+    moved = tree / "server.txt"
+    os.chmod(moved, mode)
+    other = tree / "source" / "other.txt"
+    os.link(moved, other)
+    before = os.lstat(other)
+    refused = False
+
+    with exec_folders.open_base(tree / "base") as base, base.reach(["a", "b"]) as folder:
+        folder.owner = NOBODY
+        try:
+            folder.move_in(moved, "m.txt")
+        except exec_folders.NotARegularFile:
+            refused = True
+
+    after = os.lstat(other)
+    assert refused, "a file of several names was moved in"
+    assert (after.st_uid, stat.S_IMODE(after.st_mode), after.st_nlink) == (before.st_uid, mode, 2)
+    assert not os.path.lexists(tree / "base" / "a" / "b" / "m.txt")
+
+
+def test_a_base_made_with_the_folders_above_it_makes_each_0755(tmp_path):
+    """A base made where the folders above it are not there yet makes each
+    of them, and the base, readable by every account and written by this
+    process alone, under the creation mask 000 too."""
+    previous = os.umask(0)
+    try:
+        exec_folders.open_base(tmp_path / "a" / "b" / "c", create=True).close()
+    finally:
+        os.umask(previous)
+
+    made = [tmp_path / "a", tmp_path / "a" / "b", tmp_path / "a" / "b" / "c"]
+    assert [oct(stat.S_IMODE(os.lstat(folder).st_mode)) for folder in made] == [oct(0o755)] * 3
 
 
 def test_isolation_off_runs_the_same_functions(tree, monkeypatch):

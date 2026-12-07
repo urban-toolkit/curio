@@ -25,22 +25,28 @@ the colour its code names and returns the row it derived, as
 - Save a copy into another account points each row's ``path`` at the copy's
   file, and leaves the source account's dataset as it was;
 - alice's Apply of bob's request for his own computed dataset shows her its
-  overlay.
+  overlay;
+- where the disk has no room for the files, a publish, Save a copy and an
+  Apply each say so, and leave no entry, dataset or run's folder of theirs,
+  a publish again keeping the last one's.
 
 Names main lacks are imported inside the tests, so the module imports there
 and each test fails on its own.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import json
+import os
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from utk_curio.backend.tests._support import folder_links
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers, create_project
 
 CODE = "curio.builtin/python-computation"
@@ -572,3 +578,152 @@ def test_the_owners_apply_of_an_editors_computed_dataset_shows_her_its_overlay(c
         "alice's copy of bob's dataset reads no overlay: "
         f"{_read(client, people.tokens['alice'], row['image_url']).status_code}"
     )
+
+
+# -- A copy that finds no room ------------------------------------------------
+
+#: How each action that copies a dataset's files ends what it says when the
+#: disk has no room for them.
+NO_ROOM = f" could not be copied: {os.strerror(errno.ENOSPC)}."
+
+
+def _full_disk(_folder, _handle, _new_name, *, mode=None):
+    """``exec_folders.Folder.copy_in`` where the disk has no room left."""
+    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+
+def _published_folder():
+    """The folder that holds what publishing keeps for each published
+    dataset."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    return carry.companion(f"{SURVEY}@1").parent
+
+
+def _no_run_folder(user) -> bool:
+    """Whether the media folder of *user* holds no run's folder."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    runs = media_dirs.media_work_root(_key(user)) / "kept"
+    return not runs.is_dir() or not any(runs.iterdir())
+
+
+def _publish_answer(client, token, project_id):
+    resp = client.post("/api/datasets/publish", data=json.dumps(
+        {"datasetId": _computed(project_id), "dataflowId": project_id},
+    ), headers=auth_headers(token))
+    return resp.status_code, str((resp.get_json() or {}).get("error", ""))
+
+
+def test_a_first_publish_whose_files_find_no_room_says_so_and_leaves_nothing(client, people, draw, monkeypatch):
+    """alice publishes her red overlay where the disk has no room for its
+    files: the publish answers why, and the shared catalog holds no entry of
+    it and nothing kept for it."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    draw.source = _photos(client, people.tokens["alice"])[:2]
+    project_id = create_project(client, people.tokens["alice"], name="Street overlays")
+    _draw(client, draw, people.tokens["alice"], project_id, "red")
+    monkeypatch.setattr(exec_folders.Folder, "copy_in", _full_disk)
+
+    status, said = _publish_answer(client, people.tokens["alice"], project_id)
+
+    assert (status, said.startswith("The files of "), said.endswith(NO_ROOM)) == (500, True, True), (status, said)
+    held = sorted(path.name for path in people.catalog.iterdir())
+    assert held == [f"{SURVEY}@1"], f"a publish that failed left its entry in the shared catalog: {held}"
+    kept = sorted(path.name for path in _published_folder().iterdir()) if _published_folder().is_dir() else []
+    assert kept == [], f"a publish that failed kept files for it: {kept}"
+
+
+def test_publishing_again_where_its_files_find_no_room_keeps_the_last_publish(client, people, draw, monkeypatch):
+    """alice publishes her red overlay, draws Draw blue and publishes again
+    where the disk has no room for its files: the publish answers why, the
+    shared catalog keeps her red publish's entry and what was kept for it,
+    and bob, adding it after, reads the red overlay."""
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.sandbox.isolation import exec_folders
+
+    alice = _published_by_alice(client, people, draw)
+    entry = people.catalog / f"{alice.published}@1"
+    kept = carry.companion(entry.name)
+    before = (folder_links.snapshot(entry), folder_links.snapshot(kept))
+    _draw(client, draw, people.tokens["alice"], alice.project, "blue")
+    copy_in = exec_folders.Folder.copy_in
+    monkeypatch.setattr(exec_folders.Folder, "copy_in", _full_disk)
+
+    status, said = _publish_answer(client, people.tokens["alice"], alice.project)
+
+    monkeypatch.setattr(exec_folders.Folder, "copy_in", copy_in)
+    assert (status, said.startswith("The files of "), said.endswith(NO_ROOM)) == (500, True, True), (status, said)
+    assert (folder_links.snapshot(entry), folder_links.snapshot(kept)) == before, (
+        "a publish that failed changed the last publish's entry or what was kept for it"
+    )
+    held = sorted(path.name for path in people.catalog.iterdir())
+    assert held == sorted([f"{SURVEY}@1", entry.name]), held
+    _added_by_bob(client, people, alice.published)
+    assert _reads(client, people.tokens["bob"], alice.row["image_url"], "red"), "bob's add reads no red overlay"
+
+
+def test_save_a_copy_whose_files_find_no_room_says_so_and_keeps_none_of_them(client, people, draw, monkeypatch):
+    """alice saves a copy of bob's dataflow into her account where the disk
+    has no room for its files: the copy is made, its answer says why its
+    output did not come, and her account holds no dataset and no run's
+    folder of it."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.sandbox.isolation import exec_folders
+
+    project_id = _first_save(client, draw, people.tokens["bob"], "Bob's overlays")[0]
+    shared = client.get(f"/api/projects/{project_id}/shared")
+    assert shared.status_code == 200, shared.get_data(as_text=True)
+    monkeypatch.setattr(exec_folders.Folder, "copy_in", _full_disk)
+    name = "Bob's overlays (copy)"
+
+    resp = client.post("/api/projects", data=json.dumps({
+        "name": name, "copy_of": project_id, "outputs": shared.get_json()["outputs"],
+        "spec": {"dataflow": {"name": name, "nodes": [{"id": "draw", "type": CODE}], "edges": []}},
+    }), headers=auth_headers(people.tokens["alice"]))
+
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    copy = resp.get_json()
+    warned = {warning["node_id"]: warning["reason"] for warning in copy["dataset_install_warnings"]}
+    assert (copy["outputs"], warned) == ([], {"draw": f"The files of Bob's overlays{NO_ROOM}"}), (
+        copy["outputs"], warned,
+    )
+    assert not dataset_dir(_key(people.alice), f"{_computed(copy['id'])}@1").exists(), (
+        "a copy whose files found no room left its dataset"
+    )
+    listing = client.get("/api/datasets/catalog?includeHub=true", headers=auth_headers(people.tokens["alice"]))
+    assert listing.status_code == 200, listing.get_data(as_text=True)
+    assert _computed(copy["id"]) not in {item["id"] for item in listing.get_json()["items"]}
+    assert _no_run_folder(people.alice), "a copy whose files found no room left a run's folder"
+
+
+def test_an_apply_whose_files_find_no_room_says_so_and_keeps_none_of_them(client, people, draw, monkeypatch):
+    """bob asks alice to add his Draw output where the disk has no room for
+    its files: her Apply answers why, and her account holds no copy of his
+    dataset and no run's folder of it."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.projects import access
+    from utk_curio.sandbox.isolation import exec_folders
+
+    bobs_project = create_project(client, people.tokens["bob"], name="Bob's overlays")
+    _draw(client, draw, people.tokens["bob"], bobs_project, "red")
+    hers = create_project(client, people.tokens["alice"], name="Street overlays")
+    access.add_editor(people.alice, hers, "bob")
+    asked = client.post(f"/api/dataflows/{hers}/datasets/requests", json={"datasetId": _computed(bobs_project)},
+                        headers=auth_headers(people.tokens["bob"]))
+    assert asked.status_code == 201, asked.get_data(as_text=True)
+    request = asked.get_json()["request"]
+    monkeypatch.setattr(exec_folders.Folder, "copy_in", _full_disk)
+
+    applied = client.post(f"/api/dataflows/{hers}/datasets/requests/{request['proposalId']}/apply",
+                          headers=auth_headers(people.tokens["alice"]))
+
+    said = str((applied.get_json() or {}).get("error", ""))
+    assert (applied.status_code, "The files of " in said, said.endswith(NO_ROOM)) == (409, True, True), (
+        applied.status_code, said,
+    )
+    assert not dataset_dir(_key(people.alice), f"{_computed(bobs_project)}@1").exists(), (
+        "an Apply whose files found no room left her copy of his dataset"
+    )
+    assert _no_run_folder(people.alice), "an Apply whose files found no room left a run's folder"
