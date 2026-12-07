@@ -137,8 +137,9 @@ def test_a_hosted_instance_that_cannot_isolate_refuses_at_launch(monkeypatch):
     """Fail-closed, and now one process earlier: the launcher raises instead of
     the sandbox refusing to start after everything else is already up.
 
-    Only for an EXPLICIT request. The --deploy default degrades instead, which
-    is what keeps `curio.py start --deploy` working on Windows and macOS.
+    Only for an explicit request. With none set, or `auto`, a --deploy start
+    that cannot isolate refuses earlier, in `_refuse_unisolated_deploy`, unless
+    it runs under `--testing`.
     """
     from utk_curio.sandbox.isolation import mode as isolation_mode
 

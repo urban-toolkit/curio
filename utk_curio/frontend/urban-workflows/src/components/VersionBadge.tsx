@@ -5,8 +5,9 @@ import { backendUrl } from "../utils/backendUrl";
  * How node code is being executed, in the words the docs use.
  *
  * The backend reports the mode the sandbox *resolved*, not the one it was
- * asked for: `auto` resolves to `off`, and a `fork` the platform cannot
- * support degrades to `off`. It also reports what execution actually did,
+ * asked for: `auto` resolves to `off` on a local launch and, with `--deploy`,
+ * is decided as if unset; a `fork` the platform cannot support degrades to
+ * `off` on a local launch. It also reports what execution actually did,
  * which is not the same question -- see `resolveIsolationKey` below. Anything
  * unrecognised is treated as unknown rather than guessed at -- claiming a
  * boundary that is not there is the one failure mode worth avoiding here.
