@@ -223,7 +223,7 @@ jobs:
           if grep -q -e 'protected_hardlinks' utk_curio/sandbox/isolation/exec_folders.py 2>/dev/null; then
             hardlinks="$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null || true)"
             if [ "$hardlinks" = 0 ]; then
-              echo "::error::fs.protected_hardlinks is 0 on this host, and the sandbox's isolated runs need it at 1. Set it on the host: sysctl -w fs.protected_hardlinks=1, and a file in /etc/sysctl.d to keep it"
+              echo "::error::fs.protected_hardlinks is 0 on this host, and the sandbox's isolated runs need it at 1. Set it on the host: sysctl -w fs.protected_hardlinks=1, and a file in /etc/sysctl.d to keep it."
               exit 1
             fi
           fi
@@ -784,7 +784,7 @@ jobs:
             if grep -q -e 'protected_hardlinks' utk_curio/sandbox/isolation/exec_folders.py 2>/dev/null; then
               hardlinks="$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null || true)"
               if [ "$hardlinks" = 0 ]; then
-                echo "::error::fs.protected_hardlinks is 0 on this host, and the sandbox's isolated runs need it at 1. Set it on the host: sysctl -w fs.protected_hardlinks=1, and a file in /etc/sysctl.d to keep it"
+                echo "::error::fs.protected_hardlinks is 0 on this host, and the sandbox's isolated runs need it at 1. Set it on the host: sysctl -w fs.protected_hardlinks=1, and a file in /etc/sysctl.d to keep it."
                 exit 1
               fi
             fi
