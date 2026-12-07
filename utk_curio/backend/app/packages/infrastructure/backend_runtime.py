@@ -270,10 +270,17 @@ def user_node_overlay_dir(user_key: str) -> Path:
     could write to would let node code plant a module that shadows a later
     import.
     """
+    return shared_data_dir().parent / _USER_NODE_OVERLAY_SUBDIR / "users" / str(user_key)
+
+
+def shared_data_dir() -> Path:
+    """The sandbox's shared data folder, ``CURIO_SHARED_DATA`` from the
+    launch folder, resolved: beside it are the accounts' node libraries
+    (:func:`user_node_overlay_dir`) and ``exec-scratch``, where pip installs
+    for the execution account (``pip_runner._install_into``)."""
     launch_dir = Path(os.environ.get("CURIO_LAUNCH_CWD", os.getcwd())).resolve()
     shared_data = os.environ.get("CURIO_SHARED_DATA", "./.curio/data/")
-    return ((launch_dir / shared_data).resolve().parent
-            / _USER_NODE_OVERLAY_SUBDIR / "users" / str(user_key))
+    return (launch_dir / shared_data).resolve()
 
 
 def _dep_route(has_backend: bool, has_warm_python: bool) -> tuple[str, str]:

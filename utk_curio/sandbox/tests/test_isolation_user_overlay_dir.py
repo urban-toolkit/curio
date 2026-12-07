@@ -119,6 +119,32 @@ class TestPreparingIt(unittest.TestCase):
             self.assertFalse(mode & stat.S_IWOTH, "and must not be able to write it")
             self.assertNotEqual(os.stat(path).st_uid, 12345)
 
+    @posix_only
+    def test_the_libraries_parents_have_a_fixed_mode_whatever_the_umask(self):
+        """``exec-overlays/`` and ``exec-overlays/users/``, which hold every
+        account's node libraries, are 0755 whatever the creation mask: a run
+        reads its account's libraries, and only the server writes the
+        folders that hold them."""
+        import tempfile
+
+        from utk_curio.sandbox.isolation import hardening
+
+        previous = os.umask(0)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                shared = os.path.join(tmp, "data")
+                hardening.prepare_scratch_root(shared)
+                path = supervisor.user_overlay_dir(shared, "7")
+                supervisor.prepare_user_overlay_dir(path)
+                users = os.path.dirname(path)
+                modes = {
+                    os.path.relpath(folder, tmp): oct(stat.S_IMODE(os.stat(folder).st_mode))
+                    for folder in (os.path.dirname(users), users)
+                }
+        finally:
+            os.umask(previous)
+        self.assertEqual(set(modes.values()), {oct(0o755)}, modes)
+
 
 class TestTheBackendAndTheSandboxAgree(unittest.TestCase):
     """The backend writes this tree and the sandbox reads it, in two processes

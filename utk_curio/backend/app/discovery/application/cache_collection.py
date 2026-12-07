@@ -29,9 +29,11 @@ Catalog ships, the account's copy of it, never the catalog's
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import shutil
+import stat
 import threading
 import uuid
 from contextlib import contextmanager
@@ -85,14 +87,28 @@ def cached_name(file_id: str, ext: str) -> str:
 
 
 def objects_dir(user_key: str, dataset_id: str, *, create: bool = True) -> Path:
+    """The folder of a collection's cached files, by path, as a node's run
+    names it; with *create* made first, by descriptor
+    (``media_dirs.media_folder``)."""
     if create:
-        return media_dirs.media_work_dir(user_key, "objects", dataset_id)
+        media_dirs.media_folder(user_key, "objects", dataset_id, create=True).close()
     return media_dirs.media_work_root(user_key) / "objects" / dataset_id
 
 
+def cached_names(user_key: str, dataset_id: str, file_id: str, ext: str) -> tuple[str, ...] | None:
+    """Where a collection's cached file is below *user_key*'s media folder,
+    as names (``objects``, the collection, the file), when it is there as a
+    regular file, looked up by descriptor without following a link
+    (``media_dirs.media_file_status``); None otherwise."""
+    names = ("objects", dataset_id, cached_name(file_id, ext))
+    return names if media_dirs.media_file_status(user_key, *names) is not None else None
+
+
 def cached_file(user_key: str, dataset_id: str, file_id: str, ext: str) -> Path | None:
-    path = objects_dir(user_key, dataset_id, create=False) / cached_name(file_id, ext)
-    return path if path.is_file() else None
+    """The path of a collection's cached file, as a node's run names it,
+    when it is there (:func:`cached_names`); None otherwise."""
+    names = cached_names(user_key, dataset_id, file_id, ext)
+    return None if names is None else objects_dir(user_key, dataset_id, create=False) / names[-1]
 
 
 def cached_count(user_key: str, dataset_id: str) -> tuple[int, int]:
@@ -217,50 +233,53 @@ def _cache(user_key, dataset, provider, *, items, progress, cancelled, describe)
     # The files are those the collection's index lists, which every reader of
     # it reads, wherever what the cache reads of them is written.
     index = _index_columns(dataset["path"], _READ)
-    target = objects_dir(user_key, dataset["id"])
-    _drop_parts(target)
-    todo = []
-    for row in index[["file_id", "relpath", "ext", "bytes"]].itertuples(index=False):
-        existing = target / cached_name(row.file_id, row.ext)
-        if existing.is_file() and existing.stat().st_size == int(row.bytes):
-            continue
-        todo.append(row)
-    check_sizes(todo)
-    needed = sum(int(r.bytes) for r in todo)
-    check_room(user_key, needed, caching=dataset["id"])
-    ceiling = file_cap_bytes()
-    done_bytes = 0
-    try:
-        for count, row in enumerate(todo, start=1):
-            if cancelled is not None and cancelled():
-                raise Cancelled()
-            final = target / cached_name(row.file_id, row.ext)
-            part = final.with_name(final.name + ".part")
-            # Opened before the fetch: when another cache writes it, it stays theirs.
-            handle = _open_part(part, row.relpath)
-            landed = False
-            try:
-                with handle:
-                    provider.stream(
-                        row.relpath,
-                        handle.write,
-                        max_bytes=int(row.bytes) + 1024 * 1024,
-                        ceiling=ceiling,
-                    )
-                land(part, final, user_key, dataset["id"], int(row.bytes))
-                landed = True
-            finally:
-                if not landed:
-                    part.unlink(missing_ok=True)
-            media_dirs.grant_to_child(final)
-            done_bytes += int(row.bytes)
-            if items is not None:
-                items(count, len(todo))
-            if progress is not None:
-                progress(done_bytes, needed)
-    finally:
-        # What landed is read even when the cache stops partway.
-        _read_cached_details(user_key, dataset, describe)
+    # The collection's folder, open while the cache runs: each file is made
+    # in it, handed to the node that reads it before a byte is written, and
+    # put in place, by descriptor, following no link.
+    with media_dirs.media_folder(user_key, "objects", dataset["id"], create=True) as target:
+        _drop_parts(target)
+        todo = []
+        for row in index[["file_id", "relpath", "ext", "bytes"]].itertuples(index=False):
+            existing = target.stat_entry(cached_name(row.file_id, row.ext))
+            if existing is not None and stat.S_ISREG(existing.st_mode) and existing.st_size == int(row.bytes):
+                continue
+            todo.append(row)
+        check_sizes(todo)
+        needed = sum(int(r.bytes) for r in todo)
+        check_room(user_key, needed, caching=dataset["id"])
+        ceiling = file_cap_bytes()
+        done_bytes = 0
+        try:
+            for count, row in enumerate(todo, start=1):
+                if cancelled is not None and cancelled():
+                    raise Cancelled()
+                name = cached_name(row.file_id, row.ext)
+                part = name + ".part"
+                # Made before the fetch: when another cache writes it, it stays theirs.
+                handle = _open_part(target, part, row.relpath)
+                landed = False
+                try:
+                    with handle:
+                        provider.stream(
+                            row.relpath,
+                            handle.write,
+                            max_bytes=int(row.bytes) + 1024 * 1024,
+                            ceiling=ceiling,
+                        )
+                    land(functools.partial(target.rename_entry, part, target, name), user_key, dataset["id"],
+                         int(row.bytes))
+                    landed = True
+                finally:
+                    if not landed:
+                        target.remove(part)
+                done_bytes += int(row.bytes)
+                if items is not None:
+                    items(count, len(todo))
+                if progress is not None:
+                    progress(done_bytes, needed)
+        finally:
+            # What landed is read even when the cache stops partway.
+            _read_cached_details(user_key, dataset, describe)
     return {"cached": len(todo), "bytes": done_bytes, "total": len(index)}
 
 
@@ -372,12 +391,13 @@ def room_for(user_key: str, needed: int):
         lock.unlink(missing_ok=True)
 
 
-def land(part: Path, final: Path, user_key: str, key: str, size: int) -> None:
-    """Put a file in place, and take its *size* off what the cache or add
-    *key* holds, in the same step and in every process's count:
-    :func:`check_room` never counts it twice."""
+def land(put: Callable[[], None], user_key: str, key: str, size: int) -> None:
+    """Put a file in place with *put*, a rename in the folder it lands in,
+    and take its *size* off what the cache or add *key* holds, in the same
+    step and in every process's count: :func:`check_room` never counts it
+    twice."""
     with _room_held(user_key):
-        os.replace(part, final)
+        put()
         reserved = _read_room(user_key)
         if key in reserved:
             reserved[key] = max(0, reserved[key] - size)
@@ -443,21 +463,25 @@ def _give_back(user_key: str, key: str) -> None:
             _keep(user_key, reserved)
 
 
-def _drop_parts(folder: Path) -> None:
-    """Remove what a cache that never ended left half fetched. Called holding
-    the collection's claim and its lock, so no cache in any process is
-    writing one."""
-    for part in folder.glob("*.part"):
-        part.unlink(missing_ok=True)
+def _drop_parts(folder) -> None:
+    """Remove what a cache that never ended left half fetched in the
+    collection's folder *folder*, open by descriptor. Called holding the
+    collection's claim and its lock, so no cache in any process is writing
+    one."""
+    for entry in folder.entries():
+        if entry.name.endswith(".part"):
+            folder.remove(entry.name)
 
 
-def _open_part(part: Path, relpath: str):
-    """A new file for one fetch: never one another cache writes, even in
-    another process, since it must not exist yet."""
+def _open_part(folder, name: str, relpath: str):
+    """A new file *name* in the collection's folder *folder* for one fetch,
+    the node's before a byte is written: never one another cache writes,
+    even in another process, since it must not exist yet."""
     try:
-        return part.open("xb")
+        fd = folder.create(name)
     except FileExistsError:
         raise CacheRunning(f"another cache is writing {relpath}") from None
+    return os.fdopen(fd, "wb")
 
 
 # ── what a cached file says about itself ───────────────────────────────────
@@ -515,10 +539,14 @@ def _read_cached_details(user_key: str, dataset: dict[str, Any], describe=None) 
         if into is None:
             return
         found = {}
-        for row in _unread(_index_columns(into, _READ)):
-            path = cached_file(user_key, dataset["id"], row.file_id, row.ext)
-            if path is not None and path.stat().st_size == int(row.bytes):
-                found[row.file_id] = probing.probe(row.kind, path)
+        rows = list(_unread(_index_columns(into, _READ)))
+        folder = _cached_files_folder(user_key, dataset["id"]) if rows else None
+        if folder is not None:
+            with folder:
+                for row in rows:
+                    details = _probe_cached(folder, row)
+                    if details is not None:
+                        found[row.file_id] = details
         record_details(str(into), found)
         if found and describe is not None:
             written = dict(dataset, path=str(into))
@@ -527,6 +555,35 @@ def _read_cached_details(user_key: str, dataset: dict[str, Any], describe=None) 
         logging.getLogger(__name__).warning(
             "Could not record the details of %s's cached files", dataset.get("id"), exc_info=True
         )
+
+
+def _cached_files_folder(user_key: str, dataset_id: str):
+    """The folder of a collection's cached files, open by descriptor
+    (``media_dirs.media_folder``); None when it is not there or is not
+    reached without following a link."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        return media_dirs.media_folder(user_key, "objects", dataset_id)
+    except (FileNotFoundError, exec_folders.LinkRefused, PathTraversalError):
+        return None
+
+
+def _probe_cached(folder, row) -> dict[str, Any] | None:
+    """What the cached file of *row* in the folder *folder* says of itself
+    (``probe.probe``), read from the file opened by descriptor
+    (``exec_folders.Folder.open_fd``) when it is whole; None when it is not
+    there, not whole, or not a file the server opens."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        handle = folder.open_file(cached_name(row.file_id, row.ext))
+    except (FileNotFoundError, exec_folders.LinkRefused, exec_folders.NotARegularFile):
+        return None
+    with handle:
+        if os.fstat(handle.fileno()).st_size != int(row.bytes):
+            return None
+        return probing.probe(row.kind, handle)
 
 
 def _index_columns(path, columns):

@@ -13,6 +13,7 @@ writes its table itself, already in WGS84, and the file is moved in as it is.
 
 from __future__ import annotations
 
+import functools
 import json
 import shutil
 import time
@@ -157,7 +158,7 @@ class ServiceAcquire:
         ratelimit.limiter.check(self.user_key, manifest.dir_name, manifest.requests_per_minute)
         service = self._service_for(manifest)
         if spec.is_collection:
-            incoming = self._incoming_dir()
+            incoming = self._work_dir()
             try:
                 answer = service.load(spec, values, incoming, stage=stage, cancelled=cancelled)
                 # Said in the dataset's description and in the finished job's message.
@@ -323,22 +324,20 @@ class ServiceAcquire:
                 title=label, discovery_source=provenance, row_count=len(rows),
                 collection=block, description=description + ".",
             )
-            target = cache_collection.objects_dir(self.user_key, dataset["id"])
-            for row, image in zip(rows, answer.images):
-                final = target / cache_collection.cached_name(row["file_id"], row["ext"])
-                cache_collection.land(image.path, final, self.user_key, room, image.size)
-                media_dirs.grant_to_child(final)
+            # Each image moves from the folder it was fetched into, the
+            # server's own, into the collection's folder, by descriptor: the
+            # node's before it is in place.
+            with media_dirs.media_folder(self.user_key, "objects", dataset["id"], create=True) as target:
+                for row, image in zip(rows, answer.images):
+                    name = cache_collection.cached_name(row["file_id"], row["ext"])
+                    cache_collection.land(functools.partial(target.move_in, image.path, name), self.user_key,
+                                          room, image.size)
         return dataset
 
-    def _incoming_dir(self) -> Path:
-        """Where a service's files arrive: under the media root, on the same
-        disk as the folder a node reads them from, so they move in by rename."""
-        from utk_curio.backend.app.discovery.infrastructure import media_dirs
-
-        return media_dirs.media_work_dir(self.user_key, "incoming", f"svc{uuid.uuid4().hex[:16]}")
-
     def _work_dir(self) -> Path:
-        """A fresh folder under the user's own tree, removed when the add ends."""
+        """A fresh folder under the user's own tree, removed when the add
+        ends: a service's files arrive there, beside the folder a node reads
+        them from on the same disk, so they move in by rename."""
         path = (
             users_base() / user_key_segment(self.user_key) / "discovery" / "tmp"
             / f"svc{uuid.uuid4().hex[:16]}"

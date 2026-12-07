@@ -11,7 +11,11 @@ source's root), and only then is anything read. What is served:
 - ``original``: the file itself, when a browser can show or play its format.
 
 Every type is decided from the file's own first bytes against an allowlist, so
-a file named ``.jpg`` that holds HTML is refused rather than served.
+a file named ``.jpg`` that holds HTML is refused rather than served. A file is
+opened once: the open file whose first bytes were read is the one served or
+drawn. A file in a media folder, a collection's cached file or one a run
+derived, is found and opened there by descriptor, following no link
+(``media_dirs.media_folder``).
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ import os
 import tempfile
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -109,7 +113,9 @@ index_cache = _IndexCache()
 class Located:
     dataset_id: str
     row: IndexRow
-    #: A readable path on this machine, or None for an uncached bucket file.
+    #: A readable path on this machine of a source's file, read in place;
+    #: None for a file in a media folder (:attr:`held`) and for a bucket file
+    #: that is not on this machine.
     local: Path | None
     provider: Any
     #: Why a file of a bucket read in place is not readable: the bucket's
@@ -119,6 +125,12 @@ class Located:
     #: run's folder, and that folder's name (:func:`_locate_derived`).
     store: str | None = None
     kept: str | None = None
+    #: For a file in a media folder, a collection's cached file or one a run
+    #: derived: the store whose media folder holds it, and the folders and
+    #: the name below that folder, by which it is opened (:func:`_open_held`).
+    held: tuple[str, tuple[str, ...]] | None = None
+    #: The file :func:`thumbnail` opened to draw from, while it draws.
+    opened: Any = None
 
 
 def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None) -> Located:
@@ -139,9 +151,11 @@ def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None) -
     (``DiscoveryService.collection``) has its cached files read from that
     store's media folder, and nothing else of it. A bucket this deployment
     mounts is read in place (``S3Storage.local_path``), and its copies cached
-    before are not read, also while its mount is down.
+    before are not read, also while its mount is down. A file in a media
+    folder is found there by descriptor, following no link: one that is a
+    link, or anything else that is not a regular file, is not found.
     """
-    from utk_curio.backend.app.discovery.application import bucket_mount_sources, cache_collection
+    from utk_curio.backend.app.discovery.application import bucket_mount_sources
     from utk_curio.sandbox.util.collections import DERIVED_ID_RE
 
     item, manifest = service.collection(dataset_id)
@@ -158,8 +172,7 @@ def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None) -
     if manifest.is_service:
         # A service's files came down with its collection, into the objects
         # folder a bucket's cached files use; there is no source to read.
-        local = cache_collection.cached_file(service.collection_store(item), dataset_id, row.file_id, row.ext)
-        return Located(dataset_id=dataset_id, row=row, local=Path(local) if local else None, provider=None)
+        return _cached(service.collection_store(item), dataset_id, row, None)
     provider = service._storage_for(manifest)
     local = provider.local_path(row.relpath)
     if local is not None:
@@ -171,8 +184,18 @@ def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None) -
             else f"{row.relpath} was not found in its bucket"
         )
         return Located(dataset_id=dataset_id, row=row, local=None, provider=provider, problem=problem)
-    local = cache_collection.cached_file(service.collection_store(item), dataset_id, row.file_id, row.ext)
-    return Located(dataset_id=dataset_id, row=row, local=Path(local) if local else None, provider=provider)
+    return _cached(service.collection_store(item), dataset_id, row, provider)
+
+
+def _cached(store: str, dataset_id: str, row: IndexRow, provider) -> Located:
+    """The collection's file *row* as its cached copy in *store*'s media
+    folder, when one is there (``cache_collection.cached_names``); else as a
+    file that is not on this machine."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+
+    names = cache_collection.cached_names(store, dataset_id, row.file_id, row.ext)
+    return Located(dataset_id=dataset_id, row=row, local=None, provider=provider,
+                   held=None if names is None else (store, names))
 
 
 def _locate_derived(
@@ -194,7 +217,9 @@ def _locate_derived(
     read goes through a dataflow, in its owner's store for an editor she
     invited, when one of that dataflow's saved outputs records the folder
     (:func:`_owners_store_through`): the files her saved results name,
-    which his canvas shows."""
+    which his canvas shows. Each is looked in by descriptor, following no
+    link (``media_dirs.media_file_status``): a link where the file belongs,
+    or anything else that is not a regular file, is not found."""
     from utk_curio.sandbox.util.collections import derived_id, derived_relpath, derived_type
 
     source = rows.get(source_id)
@@ -208,42 +233,46 @@ def _locate_derived(
         raise ResourceNotFound(f"{file_id!r} names no file a node derives from a {source.kind}")
     if kept is None:
         raise ResourceNotFound(f"{file_id!r} names no run's folder; run the node that makes it again")
-    relpath = derived_relpath(folder, dataset_id, source_id, t_ms, ext, tag)
-    found = next(
-        ((store, root / relpath) for store, root in _run_folder_candidates(service, kept)
-         if (root / relpath).is_file()),
-        None,
-    )
+    parts = Path(derived_relpath(folder, dataset_id, source_id, t_ms, ext, tag)).parts
+    found = None
+    for store, names in _run_folder_candidates(service, kept):
+        status = media_dirs.media_file_status(store, *names, *parts)
+        if status is not None:
+            found = (store, (*names, *parts), status)
+            break
     if found is None and service.dataflow_id and service.user is not None:
         # Asked only on a miss: the canvas names its dataflow on every read.
         owner = _owners_store_through(service, kept)
-        if owner is not None and (media_dirs.derived_root(owner, kept=kept) / relpath).is_file():
-            found = (owner, media_dirs.derived_root(owner, kept=kept) / relpath)
+        names = (*media_dirs.derived_names(kept=kept), *parts)
+        status = media_dirs.media_file_status(owner, *names) if owner is not None else None
+        if status is not None:
+            found = (owner, names, status)
     if found is None:
         raise ResourceNotFound("this file has not been made; run the node that makes it again")
-    store, path = found
-    stat = path.stat()
+    store, names, status = found
     row = IndexRow(
         file_id=file_id, relpath=f"{source.relpath}@{file_id.split('@', 1)[1]}", ext=ext, kind=kind,
-        bytes=stat.st_size, mtime=str(stat.st_mtime_ns),
+        bytes=status.st_size, mtime=str(status.st_mtime_ns),
     )
-    return Located(dataset_id=dataset_id, row=row, local=path, provider=None, store=store, kept=kept)
+    return Located(dataset_id=dataset_id, row=row, local=None, provider=None, store=store, kept=kept,
+                   held=(store, names))
 
 
-def _run_folder_candidates(service, kept: str) -> list[tuple[str, Path]]:
-    """``(store, folder)``: where the run's folder *kept* may be in the
-    reader's own media folder, in the order it is looked for: a hosted
-    guest's in their own folder, then the account's, where an example's
-    dashboard's steps derive for every visitor; never another visitor's.
-    Read through a dataflow by an editor its owner invited, the owner's is
-    looked in after these (:func:`_owners_store_through`)."""
+def _run_folder_candidates(service, kept: str) -> list[tuple[str, tuple[str, ...]]]:
+    """``(store, folders)``: where the run's folder *kept* may be in the
+    reader's own media folder, as the folders below it, in the order it is
+    looked for: a hosted guest's in their own folder, then the account's,
+    where an example's dashboard's steps derive for every visitor; never
+    another visitor's. Read through a dataflow by an editor its owner
+    invited, the owner's is looked in after these
+    (:func:`_owners_store_through`)."""
     from utk_curio.backend.app.projects import visitor_copies
 
     try:
         visitor = visitor_copies.media_visitor(service.user_key)
-        folders = [(service.user_key, media_dirs.derived_root(service.user_key, kept=kept))]
+        folders = [(service.user_key, media_dirs.derived_names(kept=kept))]
         if visitor:
-            folders.insert(0, (service.user_key, media_dirs.derived_root(service.user_key, visitor, kept=kept)))
+            folders.insert(0, (service.user_key, media_dirs.derived_names(visitor, kept=kept)))
     except ValueError:
         raise ResourceNotFound(f"{kept!r} is not the name of a run's folder") from None
     return folders
@@ -295,23 +324,55 @@ def _listed_folders(service, dataflow_id: str) -> set[str]:
 # ── what is served ─────────────────────────────────────────────────────────
 
 
-def original(found: Located) -> tuple[Path, str]:
-    """The file itself and its sniffed type, when a browser can use it."""
+def original(found: Located):
+    """The file itself, open to read from its start, and its sniffed type,
+    when a browser can use it. It is opened once: the type is read from the
+    open file, which is the one served; the caller closes it."""
+    handle = _open(found)
+    done = False
+    try:
+        kind = sniff(handle.read(32))
+        if kind not in BROWSER_TYPES:
+            raise MediaUnavailable(f"{found.row.relpath} is not a format a browser shows")
+        handle.seek(0)
+        done = True
+        return handle, kind
+    finally:
+        if not done:
+            handle.close()
+
+
+def _open(found: Located):
+    """The file *found* names, open to read: one in a media folder by
+    descriptor (:func:`_open_held`), a source's by its path. A bucket file
+    that is not on this machine is not opened."""
+    if found.held is not None:
+        return _open_held(found)
     if found.local is None:
         raise MediaUnavailable(
             found.problem
             or f"{found.row.relpath} is in a bucket and not on this machine; cache the collection's files first"
         )
-    with found.local.open("rb") as handle:
-        kind = sniff(handle.read(32))
-    if kind not in BROWSER_TYPES:
-        raise MediaUnavailable(f"{found.row.relpath} is not a format a browser shows")
-    return found.local, kind
+    return found.local.open("rb")
+
+
+def _open_held(found: Located):
+    """The file in a media folder *found* names (:attr:`Located.held`), open
+    to read: reached by descriptor, following no link, and only a regular
+    file the server opens there (``media_dirs.open_media_file``). Anything
+    else is not found, as a file that is not there."""
+    store, names = found.held
+    try:
+        return media_dirs.open_media_file(store, *names)
+    except FileNotFoundError:
+        raise ResourceNotFound(f"{found.row.relpath} is not there now") from None
 
 
 def thumbnail(service, found: Located, *, variant: str = "thumb") -> Path:
     """A cached JPEG for the file, drawn on first request, keyed by the
-    file's size and time. A file a run derived is keyed by where it is too,
+    file's size and time: for a file in a media folder, those of the file
+    opened to draw it, which is opened first and is the one drawn. A file a
+    run derived is keyed by where it is in its store's media folder too,
     and cached in a folder named after its run's, in the media cache of the
     store whose media folder holds that run's (:func:`_locate_derived`): one
     id names a file in each run's folder, and two runs' thumbnails of it
@@ -319,20 +380,31 @@ def thumbnail(service, found: Located, *, variant: str = "thumb") -> Path:
     (``media_dirs.forget_kept``)."""
     from utk_curio.sandbox.util.collections import DERIVED_ID_RE
 
-    where = f":{found.local}" if DERIVED_ID_RE.match(found.row.file_id) else ""
-    stamp = hashlib.sha1(f"{found.row.bytes}:{found.row.mtime}{where}".encode()).hexdigest()[:10]
-    cache = media_dirs.media_cache_dir(found.store or service.user_key, found.dataset_id)
-    if found.kept:
-        cache = cache / found.kept
-        cache.mkdir(exist_ok=True)
-    target = cache / f"{found.row.file_id}-{variant}-{stamp}.jpg"
-    if target.is_file():
+    _drawn_kind(found, variant)
+    opened = _open_held(found) if found.held is not None else None
+    try:
+        if opened is None:
+            stamp = f"{found.row.bytes}:{found.row.mtime}"
+        else:
+            status = os.fstat(opened.fileno())
+            where = ":" + "/".join(found.held[1]) if DERIVED_ID_RE.match(found.row.file_id) else ""
+            stamp = f"{status.st_size}:{status.st_mtime_ns}{where}"
+        stamp = hashlib.sha1(stamp.encode()).hexdigest()[:10]
+        cache = media_dirs.media_cache_dir(found.store or service.user_key, found.dataset_id)
+        if found.kept:
+            cache = cache / found.kept
+            cache.mkdir(exist_ok=True)
+        target = cache / f"{found.row.file_id}-{variant}-{stamp}.jpg"
+        if target.is_file():
+            return target
+        _render(found if opened is None else replace(found, opened=opened), variant, target)
+        for stale in cache.glob(f"{found.row.file_id}-{variant}-*.jpg"):
+            if stale != target:
+                stale.unlink(missing_ok=True)
         return target
-    _render(found, variant, target)
-    for stale in cache.glob(f"{found.row.file_id}-{variant}-*.jpg"):
-        if stale != target:
-            stale.unlink(missing_ok=True)
-    return target
+    finally:
+        if opened is not None:
+            opened.close()
 
 
 def _render(found: Located, variant: str, target: Path) -> None:
@@ -355,9 +427,9 @@ def _render(found: Located, variant: str, target: Path) -> None:
 
 
 def _source_path(found: Located) -> tuple[Path, bool]:
-    """A local copy to draw from: the file, or a temporary fetch of it. An
-    image or a raster of a bucket whose mount is down is fetched, as one of a
-    bucket that does not mount is."""
+    """A local copy of a source's file to draw from: the file, or a
+    temporary fetch of it. An image or a raster of a bucket whose mount is
+    down is fetched, as one of a bucket that does not mount is."""
     if found.local is not None:
         return found.local, False
     if found.row.kind not in ("image", "frame", "raster") or found.row.bytes > MAX_REMOTE_THUMB_SOURCE_BYTES:
@@ -376,48 +448,67 @@ def _source_path(found: Located) -> tuple[Path, bool]:
     return Path(handle.name), True
 
 
-def _draw(found: Located, variant: str):
+def _drawn_kind(found: Located, variant: str) -> str:
+    """The kind of *found*'s file, when it has a picture of *variant*.
+    Refused before the file is opened, read or fetched otherwise: only a
+    video has a poster, and a ``files`` resource's file has no preview."""
     from utk_curio.sandbox.util.collections import DRAWN
 
     kind = found.row.kind
     if variant == "poster" and kind != "video":
         raise MediaUnavailable("only a video has a poster")
     if kind not in DRAWN:
-        # Refused before the file is read or fetched: a ``files`` resource's
-        # file has no preview.
         raise CapabilityUnsupported(f"no preview for a {kind}")
+    return kind
+
+
+def _draw(found: Located, variant: str):
+    """The picture of *found*'s file: drawn from the file :func:`thumbnail`
+    opened, from a file in a media folder opened here by descriptor
+    (:func:`_open_held`), or from a source's file by its path."""
+    kind = _drawn_kind(found, variant)
+    if found.opened is not None:
+        return _drawn(kind, found.opened)
+    if found.held is not None:
+        with _open_held(found) as handle:
+            return _drawn(kind, handle)
     path, temporary = _source_path(found)
     try:
-        if kind in ("image", "frame"):
-            return _image(path, kind)
-        if kind == "raster":
-            return _raster(path)
-        if kind == "video":
-            return _poster(path)
-        if kind == "audio":
-            return _spectrogram(path)
+        return _drawn(kind, path)
     finally:
         if temporary:
             path.unlink(missing_ok=True)
+
+
+def _drawn(kind: str, source):
+    """The picture of a *kind* file, *source* a path or a file open to read."""
+    if kind in ("image", "frame"):
+        return _image(source, kind)
+    if kind == "raster":
+        return _raster(source)
+    if kind == "video":
+        return _poster(source)
+    if kind == "audio":
+        return _spectrogram(source)
     raise CapabilityUnsupported(f"no preview for a {kind}")
 
 
-def _image(path: Path, kind: str = "image"):
+def _image(source: Path, kind: str = "image"):
     from PIL import ImageOps
 
-    with open_image(path, kind) as image:
+    with open_image(source, kind) as image:
         image.draft("RGB", (THUMB_EDGE, THUMB_EDGE))
         if image.width * image.height > MAX_THUMB_SOURCE_PIXELS:
             raise MediaUnavailable("the image is too large to preview")
         return ImageOps.exif_transpose(image).convert("RGB")
 
 
-def _raster(path: Path):
+def _raster(source: Path):
     import numpy as np
     from PIL import Image
     from rasterio.enums import Resampling
 
-    with open_raster(path) as src:
+    with open_raster(source) as src:
         scale = max(src.width, src.height) / THUMB_EDGE
         width = max(1, int(src.width / max(scale, 1)))
         height = max(1, int(src.height / max(scale, 1)))
@@ -442,8 +533,8 @@ def _raster(path: Path):
     return Image.fromarray(np.transpose(pixels, (1, 2, 0)), mode="RGB")
 
 
-def _poster(path: Path):
-    with open_container(path, "video") as container:
+def _poster(source: Path):
+    with open_container(source, "video") as container:
         stream = container.streams.video[0]
         duration = None
         if stream.duration is not None and stream.time_base is not None:
@@ -457,7 +548,7 @@ def _poster(path: Path):
     raise MediaUnavailable("the video has no frame to show")
 
 
-def _spectrogram(path: Path, *, seconds: float = 60.0):
+def _spectrogram(source: Path, *, seconds: float = 60.0):
     """A log-magnitude spectrogram of the first minute, drawn in viridis-like tones."""
     import av
     import numpy as np
@@ -465,7 +556,7 @@ def _spectrogram(path: Path, *, seconds: float = 60.0):
 
     samples = []
     rate = None
-    with open_container(path, "audio") as container:
+    with open_container(source, "audio") as container:
         stream = container.streams.audio[0]
         resampler = av.AudioResampler(format="flt", layout="mono", rate=16000)
         rate = 16000
