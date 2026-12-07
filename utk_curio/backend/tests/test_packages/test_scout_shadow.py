@@ -113,7 +113,7 @@ DIFFERENCE_MAP_DOCUMENT = {"map": {"layerRefs": [{
     "colorMapInterpolator": "interpolateRdBu",
     "colorMapCenter": 0,
     "title": "Shadow change (minutes)",
-}], "showUi": {"legend": False}}}
+}]}}
 #: Towers removed's map of the buildings its lever hands on, the map the lever
 #: edits on: picked by building_id, colored by height up to the rasterizers'
 #: Maximum height.
@@ -126,7 +126,7 @@ BUILDINGS_MAP_DOCUMENT = {"map": {"layerRefs": [{
     "colorMapInterpolator": "interpolateViridis",
     "colorMapRange": [0, 550],
     "title": "Building height (m)",
-}], "showUi": {"legend": False}}}
+}]}}
 #: The color range both scenarios' shadow maps share, in minutes: from 0 to a
 #: whole summer day of shadow, the most Deep Umbra's output stands for in any
 #: season.

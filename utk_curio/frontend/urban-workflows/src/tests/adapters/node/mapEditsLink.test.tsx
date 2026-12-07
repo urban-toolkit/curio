@@ -68,6 +68,7 @@ import {
   drawnExports, drawnMaps, grammarRuns, heldDraws, inputsByPath, nodeInput, resetAutkNodeMocks,
 } from "../../_support/autkNodeMocks";
 import { stubWebGpu, unstubWebGpu } from "../../_support/autkNode";
+import { withFitBounds } from "../../_support/autkMapFit";
 
 const LOADER = "buildings";
 const NODE = "interaction";
@@ -426,7 +427,10 @@ test("the link taken off, the node drops the picks that came from the map, and s
   expect(screen.queryByTestId("interaction-remove-picked")).toBeNull();
 });
 
-/** A map as autk-map draws it, its camera where a run leaves it, its layers drawn relative to *origin*. */
+/**
+ * A map as autk-map draws it, its camera where a run leaves it, its layers
+ * drawn relative to *origin*, and its `fitBounds` (_support/autkMapFit).
+ */
 function fakeMap(origin: number[] = [1000, 2000]) {
   const camera: any = {
     eye: [0, 0, 10000],
@@ -446,7 +450,7 @@ function fakeMap(origin: number[] = [1000, 2000]) {
   });
   // autk-map's own reset, which puts the camera 10,000 units above the origin.
   const ownReset = jest.fn();
-  return {
+  return withFitBounds({
     camera,
     ownReset,
     renderer: { pixelWidth: 960, pixelHeight: 600 },
@@ -457,7 +461,7 @@ function fakeMap(origin: number[] = [1000, 2000]) {
     requestRender: jest.fn(),
     updateRenderInfo: jest.fn(),
     destroy: jest.fn(),
-  };
+  });
 }
 
 test("the map keeps the view it was zoomed to when an edit draws it again, a Remove at the layer's edge included, and after Commit edits", async () => {
@@ -538,7 +542,8 @@ function layOutCanvases(): () => void {
  * as autk-map 5's vector layers do. The layer manager finds a document's
  * layer by its id (`searchByLayerId`), and the map's own `setSkipped` reaches
  * that layer's, as autk-map 5's does. Neither adds to a layer's set or
- * toggles a position in it.
+ * toggles a position in it. The map frames itself with autk-map 5's
+ * `fitBounds` (_support/autkMapFit).
  */
 function projectingMap() {
   const span = SIZE * 1000;
@@ -579,7 +584,7 @@ function projectingMap() {
     camera.lookAt = [...lookAt];
     camera.eye = [...eye];
   });
-  return {
+  return withFitBounds({
     camera,
     canvas: document.getElementById(`autk-grammar-map-${MAP}`),
     renderer: { pixelWidth: SIZE, pixelHeight: SIZE, cssWidth: SIZE, cssHeight: SIZE },
@@ -617,7 +622,7 @@ function projectingMap() {
       layers = [];
       origin = undefined;
     }),
-  };
+  });
 }
 
 /**

@@ -1,5 +1,5 @@
 /**
- * autk-db refuses a table in which a row's geometry is missing (5.0.0-rc.2
+ * autk-db refuses a table in which a row's geometry is missing (5.0.0
  * throws on a first row with none, as 4 did). Every path
  * that hands autk-db a table gives such a row an empty geometry instead: a
  * node's inputs, through `loadableFeatures` (`loadableSource`, tested in

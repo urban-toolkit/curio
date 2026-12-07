@@ -109,7 +109,7 @@ class mockAutkDb {
     this.rasters.add(`${this.workspace}.${params.outputTableName}`);
     return Promise.resolve({ source: "geotiff", type: "raster", name: params.outputTableName });
   }
-  // As autk-db 5.0.0-rc.2's getRaster gives a GeoTIFF table of the current
+  // As autk-db 5.0.0's getRaster gives a GeoTIFF table of the current
   // workspace: its bands labelled by their ids, at the extent its corners take
   // in the workspace's CRS.
   getRaster(name: string) {

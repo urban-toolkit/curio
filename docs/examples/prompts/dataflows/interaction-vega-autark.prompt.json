@@ -4,7 +4,7 @@
   "version": 1,
   "source": {
     "path": "docs/examples/dataflows/interaction-vega-autark.json",
-    "sha256": "e9837bac4825a04193c1683c31cbe1577821cfb30735092f4544331859c1acf7",
+    "sha256": "71b12c557c78888d9ea58da748751b8d1de6d3a0d92e89fc744590cba0d092df",
     "walkthrough": null
   },
   "prompt": "Read the accessibility score polygons from docs/examples/data/access_score.geojson in this checkout, keep coverage, the average attribute count, the neighborhood name and the geometry, clean and flatten the attribute counts, and compute a weighted accessibility score per neighborhood in a Python step. Fan the result out to two linked views: an Autark map coloured by the accessibility score and a Vega-Lite plot of accessibility by neighborhood, with selections travelling between them.",

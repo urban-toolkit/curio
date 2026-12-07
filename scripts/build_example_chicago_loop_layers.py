@@ -149,8 +149,7 @@ LOOP_MAP = {
             {"dataRef": layer("cta_stations"), "isColorMap": True, "getFnv": "ada",
              "getFnvType": "categorical", "colorMapInterpolator": "schemeSet1",
              "title": "CTA station", "isPick": True},
-        ],
-        "showUi": {"legend": False},
+        ]
     }
 }
 

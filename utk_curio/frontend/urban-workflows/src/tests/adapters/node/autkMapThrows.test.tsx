@@ -52,6 +52,7 @@ import { drawnMaps, grammarRuns, resetAutkNodeMocks, showToast } from '../../_su
 import { lastSelection, mountAutkNode, stubWebGpu, unstubWebGpu } from '../../_support/autkNode';
 import { grammarThatRan } from '../../_support/autkGrammarMaps';
 import { grammarApplyCamera } from '../../_support/autkApplyCamera';
+import { withFitBounds } from '../../_support/autkMapFit';
 
 const mockApplyCamera = jest.fn(grammarApplyCamera());
 
@@ -64,8 +65,9 @@ type View = { eye: number[]; lookAt: number[]; up: number[] };
 /**
  * The map the stand-in grammar draws, as autk-map 5 holds one: its canvas
  * laid out at 960 by 600 (*shown*), its one layer 100 by 50 units from its
- * origin, a camera that keeps the view `resetCamera` sets, and autk-map's own
- * `resetCamera`, which looks 10,000 units straight down on the origin.
+ * origin, a camera that keeps the view `resetCamera` sets, its `fitBounds`
+ * (_support/autkMapFit), and autk-map's own `resetCamera`, which looks 10,000
+ * units straight down on the origin.
  */
 function shownMap(shown = { width: 960, height: 600 }) {
   const camera: any = {
@@ -80,7 +82,7 @@ function shownMap(shown = { width: 960, height: 600 }) {
   camera.resetCamera = jest.fn((up: number[], lookAt: number[], eye: number[]) => {
     camera.view = { eye: [...eye], lookAt: [...lookAt], up: [...up] };
   });
-  const map: any = {
+  const map: any = withFitBounds({
     camera,
     renderer: { pixelWidth: 1920, pixelHeight: 1200 },
     canvas: {
@@ -91,7 +93,7 @@ function shownMap(shown = { width: 960, height: 600 }) {
     requestRender: jest.fn(),
     updateRenderInfo: jest.fn(),
     destroy: jest.fn(),
-  };
+  });
   map.resetCamera = jest.fn(() => camera.resetCamera([0, 1, 0], [0, 0, 0], [0, 0, 10000]));
   return map;
 }

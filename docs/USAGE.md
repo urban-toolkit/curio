@@ -1576,8 +1576,10 @@ interaction dot of its own, which links that view alone (see
   the layerRef's `colorMapInterpolator` (reds without one) from the band's lowest
   value to its highest, and a cell with no value is clear: the raster's nodata,
   or 0 when the GeoTIFF names no nodata. The layers listed after a raster in
-  `layerRefs`, parks and roads included, are drawn over it. A raster with
-  a `colorMapInterpolator` shows its legend, with that scheme and range;
+  `layerRefs`, parks and roads included, are drawn over it. A raster shows its
+  legend when it sets `"legend": true` or a key of its scale
+  (`colorMapInterpolator`, `colorMapRange`, `colorMapCenter`,
+  `colorMapReverse` or `colorMapDomain`);
   `"isColorMap": false` hides the legend and keeps the colours. It is drawn at
   its own size, cell for cell, up to 4096 by 4096 cells and 8192 on a side. A
   larger one is not drawn and the node says so:
@@ -2148,7 +2150,7 @@ a table is.
   "map": {
     "layerRefs": [
       {"dataRef": "tip_roads"},
-      {"dataRef": "park_access", "getFnv": "count.tip_parks", "title": "Parks within about 150 m", "opacity": 0.6}
+      {"dataRef": "park_access", "getFnv": "count.tip_parks", "title": "Parks within about 150 m", "opacity": 0.6, "legend": true}
     ]
   }
 }
