@@ -78,6 +78,9 @@ export interface ProjectDetail extends ProjectSummary {
   spec: Record<string, unknown> | null;
   outputs: OutputRef[];
   dataset_install_warnings?: DatasetInstallWarning[];
+  /** Why a copy's outputs did not come, where their files could not be
+   *  copied (Save a copy); absent or null otherwise. */
+  files_not_copied?: string | null;
 }
 
 export interface SaveBody {

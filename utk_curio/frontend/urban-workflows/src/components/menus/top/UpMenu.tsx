@@ -264,7 +264,13 @@ export default function UpMenu() {
             // outputs. A shared view holds no project id: ``shareId`` is the
             // route's then.
             const detail = await saveAsNewProject(`${sourceName} (copy)`, shareId);
-            showToast("Saved a copy to your workspace", "info");
+            // Where the files of its outputs could not be copied, the copy
+            // has none of them, and the toast says why.
+            if (detail?.files_not_copied) {
+                showToast(`Saved a copy to your workspace. ${detail.files_not_copied}`, "warning");
+            } else {
+                showToast("Saved a copy to your workspace", "info");
+            }
             navigate(`/dataflow/${detail.id}`);
         } catch (err: any) {
             console.error("Save a copy failed:", err);
