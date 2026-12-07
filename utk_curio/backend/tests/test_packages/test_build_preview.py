@@ -291,3 +291,17 @@ class TestOperatorPreviewPolicy:
         monkeypatch.setenv("CURIO_BUILD_PREVIEW_POLICY", "yolo")
         result = _preview(_request(), b"//A", None)
         assert result.status == "failed"
+
+
+class TestWhereNodeCodeRunsConfined:
+    def test_no_preview_runner_starts(self, runner, node_code_runs_as, processes_started):
+        """Where node code runs confined as an execution account, a draft's
+        preview starts no process and says why."""
+        started = processes_started()
+        node_code_runs_as(4242)
+
+        result = _preview(_request(), b"//A", runner)
+
+        assert started == []
+        assert result.status == "failed"
+        assert "does not run a package's server code" in result.reasons[0]

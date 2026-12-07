@@ -235,6 +235,49 @@ class TestProbingPhase:
         assert job.result.backend is None
 
 
+# ── where node code runs confined ────────────────────────────────────────────
+class TestWhereNodeCodeRunsConfined:
+    def test_a_draft_with_a_backend_part_is_refused_before_any_workspace(
+            self, tmp_curio, manifest_dict, monkeypatch, node_code_runs_as):
+        """An agent's draft with a backend part is refused, saying why, before
+        a workspace exists or any worker starts."""
+        from utk_curio.backend.app.packages.builder import pipeline
+
+        made, workers = [], []
+        real_create_workspace = pipeline.create_workspace
+        real_run_worker = backend_runtime.run_worker
+
+        def _create_workspace(build_id):
+            made.append(build_id)
+            return real_create_workspace(build_id)
+
+        def _run_worker(*args, **kwargs):
+            workers.append(args)
+            return real_run_worker(*args, **kwargs)
+
+        monkeypatch.setattr(pipeline, "create_workspace", _create_workspace)
+        monkeypatch.setattr(backend_runtime, "run_worker", _run_worker)
+        node_code_runs_as(4242)
+
+        job = run_build("guest", _backend_request(manifest_dict),
+                        toolchain=None, preview_runner=None, probe_limits=FAST)
+
+        assert job.phase == "failed", job.to_payload()
+        assert "does not run a package's server code" in _fail_message(job)
+        assert made == [] and workers == []
+
+    def test_a_draft_without_one_builds(self, tmp_curio, manifest_dict, node_code_runs_as):
+        request = parse_build_request({
+            "mode": "create", "manifest": manifest_dict(),
+            "files": {"starters/demo-kind/Default.py": {"text": "return input_0\n"}},
+        })
+        node_code_runs_as(4242)
+
+        job = run_build("guest", request, toolchain=None, preview_runner=None)
+
+        assert job.phase == "ready", job.to_payload()
+
+
 # ── the install-authority entry pin ──────────────────────────────────────────
 class TestEntryPin:
     def test_pin_round_trip_and_drift_detection(self, tmp_curio, manifest_dict,

@@ -267,6 +267,40 @@ def raster_route():
     return _serve
 
 
+@pytest.fixture()
+def node_code_runs_as(monkeypatch):
+    """``node_code_runs_as(uid)``: from then on, node code runs with fork
+    isolation as the execution account *uid*, as on a hosted Curio; with
+    ``None``, with fork isolation and no execution account, as a launch on a
+    person's own computer may run it. Called in a test's body, after the
+    fixtures that install what the test needs. The account need not exist."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    def _as(uid):
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        monkeypatch.setattr(exec_folders, "confined_uid", lambda: uid)
+    return _as
+
+
+@pytest.fixture()
+def processes_started(monkeypatch):
+    """``processes_started()``: from then on, the command of each process
+    this one starts, in the list it returns. Each process still starts."""
+    import subprocess
+
+    def _record():
+        started: list[list[str]] = []
+
+        class _Recorded(subprocess.Popen):
+            def __init__(self, args, *rest, **kwargs):
+                started.append([str(arg) for arg in args] if isinstance(args, (list, tuple)) else [str(args)])
+                super().__init__(args, *rest, **kwargs)
+
+        monkeypatch.setattr(subprocess, "Popen", _Recorded)
+        return started
+    return _record
+
+
 def write_fake_tool(directory, name: str, source: str):
     """Write an executable stand-in for a pinned build tool, cross-platform.
 
