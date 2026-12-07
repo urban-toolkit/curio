@@ -23,7 +23,7 @@ import type {
   MonitorUsageStats,
   MonitorUsageView,
 } from "../api/monitorApi";
-import { statusCaption, statusSummary } from "../pages/monitor/statusWords";
+import { AI_HEADING, aiCaption, aiSummary, statusCaption, statusSummary } from "../pages/monitor/statusWords";
 import { MEASURES } from "../pages/monitor/usageSeries";
 
 /** An issue comment nobody wants to scroll past. Older entries are summarised. */
@@ -188,6 +188,16 @@ export function toMarkdown({ monitor, storage, errors, llm, openFiles, usage }: 
         "",
         ...statusSummary(monitor.status, now)
       );
+      // The AI row, as the page shows it under the status row: none without models.
+      if (monitor.status.models?.length) {
+        lines.push(
+          "",
+          `### ${AI_HEADING}`,
+          `_${aiCaption(monitor.status, now)}_`,
+          "",
+          ...aiSummary(monitor.status, now)
+        );
+      }
     }
   } else {
     lines.push("_The monitor payload was unavailable when this was captured._");
