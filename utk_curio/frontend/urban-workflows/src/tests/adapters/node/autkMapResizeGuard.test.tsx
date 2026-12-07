@@ -15,8 +15,10 @@
  * A run fits a map in terrain mode to its terrain at the size the map draws
  * at then. One the run's end sized to its canvas, or one a window resize
  * sized while the run loaded, is fit again for its canvas's size as the run
- * ends, and one drawn while hidden once it is first shown. Its R key, pressed
- * before its node's resize goes out, sizes it to its canvas, then fits it.
+ * ends, and one drawn while hidden once it is first shown; one a window
+ * resize while the run loaded left at its size keeps its fit. Its R key,
+ * pressed before its node's resize goes out, sizes it to its canvas, then
+ * fits it.
  *
  * The grammar is a stand-in that makes one real autk-map map on the node's
  * canvas, sized to it and following the window's resizes as autk-map's
@@ -407,6 +409,20 @@ test("a map in terrain mode a window resize sized while its run loaded is fit to
 
   await run.end();
   expect(mockFits).toEqual([[A.width, A.height], [B.width, B.height]]);
+});
+
+test("a map in terrain mode another node's resize left at its size while its run loaded keeps the fit its run gave it", async () => {
+  mockInTerrainMode = true;
+  const run = await startHeldRun();
+  // The run makes its map at A and fits it to its terrain; another node's
+  // resize comes while the run still loads, and leaves the map at A.
+  await run.makeMap();
+  window.dispatchEvent(new Event('resize'));
+  expect(sizes(mockMaps[0])).toEqual({ renderer: [A.width, A.height], canvas: [A.width, A.height] });
+  expect(mockFits).toEqual([[A.width, A.height]]);
+
+  await run.end();
+  expect(mockFits).toEqual([[A.width, A.height]]);
 });
 
 test("a map in terrain mode drawn while hidden is fit to its terrain once it is first shown, for the size it is shown at", async () => {
