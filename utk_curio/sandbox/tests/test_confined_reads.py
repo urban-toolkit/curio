@@ -11,9 +11,10 @@ The tests after them test the reader itself (``sandbox/reads``): a read runs
 its kind's function in a child and in the server's own process alike, a
 sandbox whose isolation is on opens no raster itself, nor lets a route open
 one, a raster GDAL cannot open is refused alike with isolation off, a file a
-read made that cannot be opened is answered as a failed read, and the
+read made that cannot be opened is answered as a failed read, a read's
+folder goes as soon as the file a route streams from it is open, and the
 backend's read is made only of a file in the folders reads come from, at the
-path its check passed. The last five need no zygote.
+path its check passed. The last six need no zygote.
 """
 from __future__ import annotations
 
@@ -652,6 +653,33 @@ def test_a_reads_file_that_cannot_be_opened_answers_read_failed(tmp_path, made):
     assert status == 500
     assert response.get_json()["error"] == "read-failed"
     assert not folder.exists(), "the read's folder is still there"
+
+
+def test_a_streamed_reads_folder_is_gone_once_its_response_exists(tmp_path):
+    """A route's answer of a file its read made is streamed from that file,
+    open, and the read's folder is gone once the response exists, before
+    any of it is sent: a response that ends early leaves nothing behind. The
+    response still sends the whole file."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+
+    folder = tmp_path / "read"
+    folder.mkdir()
+    # Three chunks of a streamed read.
+    cells = bytes(range(256)) * (2 * reads.CHUNK_BYTES // 256 + 1)
+    (folder / reads.RASTER_FILE).write_bytes(cells)
+    result = reads.ReadResult(
+        str(folder), None, [{"name": reads.RASTER_FILE, "size": len(cells), "media_type": "image/tiff"}],
+    )
+
+    with api.app.test_request_context("/raster"):
+        response = api._streamed(result, reads.RASTER_FILE, mimetype="image/tiff")
+    try:
+        assert not folder.exists(), "the read's folder is still there once its response exists"
+        assert response.mimetype == "image/tiff"
+        assert b"".join(response.response) == cells
+    finally:
+        response.close()
 
 
 def _recorded_extents(monkeypatch):
