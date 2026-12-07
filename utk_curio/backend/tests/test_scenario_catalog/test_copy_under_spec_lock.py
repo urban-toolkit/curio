@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import json
+import os
 import shutil
 import threading
 import time
@@ -335,8 +337,8 @@ def test_a_copy_that_fails_says_to_try_again_and_leaves_the_store_as_it_was(
 ):
     """The saved output cannot be read as it is copied, or the disk fills up
     during the copy. The drop answers 409 and says to try again, naming the
-    node and its project and no path on the server, and leaves nothing
-    half-copied in the account's store."""
+    node and its project and no path on the server, and the reason when the
+    disk is full, and leaves nothing half-copied in the account's store."""
     client = file_db_app.test_client()
     source, target = _source_and_target(client, TOKEN)
     _save_outputs(client, TOKEN, source, {"load": "id,height\n1,10\n"})
@@ -363,5 +365,50 @@ def test_a_copy_that_fails_says_to_try_again_and_leaves_the_store_as_it_was(
     assert resp.status_code == 409, resp.get_data(as_text=True)
     error = resp.get_json()["error"]
     assert "load" in error and "Shadows" in error and "try again" in error.lower(), error
+    if failure == "disk full":
+        assert "No space left on device" in error, error
     assert load.name not in error and str(store) not in error, error
     assert sorted(entry.name for entry in store.iterdir() if entry.is_dir()) == folders
+
+
+#: Each drop whose copy finds the account's store full, by the id
+#: ``test_dataset_copies_go_through_carry.py`` names it by: the saved outputs
+#: it drops.
+FULL_STORE_DROPS = {"scenario-drop": [{"source": "load", "node": "loader-1"}]}
+
+
+@pytest.mark.parametrize("drop", list(FULL_STORE_DROPS))
+def test_a_drop_whose_store_is_full_says_why_and_keeps_nothing(
+    file_db_app, owner_id, monkeypatch, drop,  # noqa: F811
+):
+    """The account's store has no room left at its lowest write as the drop
+    copies the saved output of load. The drop answers 409 in its own words,
+    with the reason a full disk gives, naming the node and its dataflow and
+    no path on the server, and leaves the store as it was, with no folder of
+    the copy waiting in it. The fault was met: a drop that wrote nothing
+    where the disk is full proves nothing."""
+    from utk_curio.backend.app.datasets.infrastructure.file_meta import write_file_meta
+    from utk_curio.backend.tests._support.full_disk import NoRoom
+
+    client = file_db_app.test_client()
+    source, target = _source_and_target(client, TOKEN)
+    _save_outputs(client, TOKEN, source, {"load": "id,height\n1,10\n"})
+    load = dataset_dir(str(owner_id), f"{computed_dataset_id('load', source)}@1")
+    # Its counts, which a read writes beside the data file: the file the copy
+    # writes anew rather than links.
+    write_file_meta(load / json.loads((load / "manifest.json").read_text(encoding="utf-8"))["dataFile"], 1, None)
+    store = user_datasets_dir(str(owner_id))
+    folders = sorted(entry.name for entry in store.iterdir() if entry.is_dir())
+    full = NoRoom(monkeypatch).fill(store)
+
+    resp = _copy(client, TOKEN, source, target, FULL_STORE_DROPS[drop])
+
+    assert full.failed, "the drop wrote nothing where the disk had no room"
+    assert resp.status_code == 409, resp.get_data(as_text=True)
+    error = resp.get_json()["error"]
+    assert error == (
+        f"The saved output of load in Shadows could not be copied: {os.strerror(errno.ENOSPC)}. Try again in a moment."
+    ), error
+    assert load.name not in error and str(store) not in error, error
+    assert sorted(entry.name for entry in store.iterdir() if entry.is_dir()) == folders
+    assert [entry.name for entry in store.iterdir() if entry.name.startswith(".copy-")] == []
