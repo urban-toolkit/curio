@@ -9,8 +9,10 @@
  * canvas laid out at A, and so does one another node's resize sized while it
  * was at B: the node still sends the resize, so the map draws at its canvas's
  * size. A node that settles while its run still loads holds only the last
- * run's maps, so the run sizes each map it made to its canvas as it ends.
- * With its map at its canvas's size, a node back at A sends nothing.
+ * run's maps, so the run sizes each map it made to its canvas as it ends,
+ * before it puts back the view of the map before it on a node that keeps its
+ * view (`keepsView`). With its map at its canvas's size, a node back at A
+ * sends nothing.
  *
  * A run fits a map in terrain mode to its terrain at the size the map draws
  * at then. One the run's end sized to its canvas, or one a window resize
@@ -24,10 +26,10 @@
  * canvas, sized to it and following the window's resizes as autk-map's
  * `init()` does, which jsdom cannot run: it asks for WebGPU. In terrain mode,
  * the map's terrain is a stand-in whose fit records the size the map draws
- * at. A test can hold the run before it makes its map and once it made it.
- * jsdom lays nothing out, so the node's body measures the size each test
- * gives it, and a map's canvas the size the node gave the element the canvas
- * fills.
+ * at. A test can hold a run before it makes its map and once it made it, on a
+ * node mounted for it or on one whose last run has ended. jsdom lays nothing
+ * out, so the node's body measures the size each test gives it, and a map's
+ * canvas the size the node gave the element the canvas fills.
  */
 import React from 'react';
 import * as path from 'path';
@@ -127,7 +129,7 @@ jest.mock(
 );
 jest.mock('@urban-toolkit/autk-compute', () => ({ ComputeGpgpu: jest.fn() }), { virtual: true });
 
-import { useAutkGrammarBehavior } from '../../../adapters/node/autkGrammarBehavior';
+import { useAutkGrammarBehavior, type AutkBehaviorOptions } from '../../../adapters/node/autkGrammarBehavior';
 import { __resetWebGpuSupportCache } from '../../../utils/webgpuSupport';
 
 const MAP = JSON.stringify({ map: { layerRefs: [{ dataRef: 'input_0' }] } });
@@ -189,11 +191,18 @@ const sizes = (map: any) => ({
   canvas: [map.canvas.offsetWidth, map.canvas.offsetHeight],
 });
 
-/** Whether the node's run has reached the grammar's own run. */
-const reachedTheGrammar = (): boolean =>
-  mockAutkGrammar.mock.results.some((result) => (result.value?.run?.mock?.calls?.length ?? 0) > 0);
+/** How many of the node's runs have reached the grammar's own run. */
+const runsAtTheGrammar = (): number =>
+  mockAutkGrammar.mock.results.filter((result) => (result.value?.run?.mock?.calls?.length ?? 0) > 0).length;
 
-function mountNode(): { run: () => Promise<void>; start: () => Promise<void> } {
+/** Whether the node's run has reached the grammar's own run. */
+const reachedTheGrammar = (): boolean => runsAtTheGrammar() > 0;
+
+/** The node on the page: `run()` runs it to its end, `start()` starts a run. */
+type MountedNode = { run: () => Promise<void>; start: () => Promise<void> };
+
+/** Mount the node, its hook given *options*, its third argument (`keepsView` among them). */
+function mountNode(options: AutkBehaviorOptions = {}): MountedNode {
   let apply: (spec: string) => Promise<void> = async () => { };
   const setOutput = jest.fn();
   const setCode = jest.fn();
@@ -201,6 +210,7 @@ function mountNode(): { run: () => Promise<void>; start: () => Promise<void> } {
     const behavior = useAutkGrammarBehavior(
       { nodeId: 'map-1', input: { path: 'art-1', dataType: 'geodataframe' }, defaultCode: '{}' } as any,
       { output: { code: '', content: '' }, setOutput, setCode, templateData: {} } as any,
+      options,
     );
     apply = behavior.applyGrammar as (spec: string) => Promise<void>;
     return <div ref={(el) => { host = el; }}>{behavior.contentComponent}</div>;
@@ -215,27 +225,29 @@ function mountNode(): { run: () => Promise<void>; start: () => Promise<void> } {
 }
 
 /**
- * Mount the node and start its run, which waits before it makes its map and
- * again once it made it: `makeMap()` lets it make its map, at the size the
- * node is laid out at then, and waits until it has; `end()` lets it end and
- * waits until it has.
+ * Mount the node, or take *mounted*, a node whose last run has ended, and
+ * start its run, which waits before it makes its map and again once it made
+ * it: `makeMap()` lets it make its map, at the size the node is laid out at
+ * then, and waits until it has; `end()` lets it end and waits until it has.
  */
-async function startHeldRun(): Promise<{ makeMap: () => Promise<void>; end: () => Promise<void> }> {
+async function startHeldRun(mounted?: MountedNode): Promise<{ makeMap: () => Promise<void>; end: () => Promise<void> }> {
   let goOn!: () => void;
   mockBeforeTheMap = new Promise<void>((resolve) => { goOn = resolve; });
   let finish!: () => void;
   mockAfterTheMap = new Promise<void>((resolve) => { finish = resolve; });
   const made = new Promise<void>((resolve) => { mockMapMade = resolve; });
-  const node = mountNode();
+  const node = mounted ?? mountNode();
+  // The node's runs that reached the grammar before this one: none on a node mounted for it.
+  const before = runsAtTheGrammar();
   let running!: Promise<void>;
   await act(async () => {
     running = node.start();
     // Until the run reaches the grammar, which waits before it makes its map.
-    for (let i = 0; i < 500 && !reachedTheGrammar(); i += 1) {
+    for (let i = 0; i < 500 && runsAtTheGrammar() === before; i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
   });
-  expect(reachedTheGrammar()).toBe(true);
+  expect(runsAtTheGrammar()).toBe(before + 1);
   return {
     makeMap: () => act(async () => {
       goOn();
@@ -360,6 +372,36 @@ test("a map whose node settles back at the size it last sent while its run still
   // As the run ends, it sizes its map to its canvas.
   await run.end();
   expect(sizes(mockMaps[0])).toEqual({ renderer: [A.width, A.height], canvas: [A.width, A.height] });
+});
+
+test("a map whose node keeps its view and settles back at the size it last sent while its run still loads draws at its canvas's size once the run ends, at the view of the map before it", async () => {
+  // A node that keeps its maps' view from run to run, as one a Map Editor
+  // node feeds does. Its first run draws at A, and that map is zoomed and
+  // panned.
+  const node = mountNode({ keepsView: true });
+  await node.run();
+  const [first] = mockMaps;
+  first.camera.resetCamera([0, 1, 0], [120, -80, 0], [120, -80, 2500]);
+  const view = { eye: first.camera.getEye(), lookAt: first.camera.getLookAt() };
+
+  // Its next run is held. The node is dragged to B, where the run makes its
+  // map, and settles back at A while the run still loads: the resize it
+  // would send is the one it last sent, and the node holds no map of this
+  // run yet to find drawing at another size.
+  const run = await startHeldRun(node);
+  resizeBody(B);
+  await run.makeMap();
+  const second = mockMaps[1];
+  expect(sizes(second)).toEqual({ renderer: [B.width, B.height], canvas: [B.width, B.height] });
+  resizeBody(A);
+  await settle();
+  expect(sizes(second)).toEqual({ renderer: [B.width, B.height], canvas: [A.width, A.height] });
+
+  // As the run ends, it sizes its map to its canvas and puts back the view.
+  await run.end();
+  expect(sizes(second)).toEqual({ renderer: [A.width, A.height], canvas: [A.width, A.height] });
+  expect(second.camera.getEye()).toEqual(view.eye);
+  expect(second.camera.getLookAt()).toEqual(view.lookAt);
 });
 
 test("a map another node's resize sized while its node was dragged draws at its canvas's size once the node settles back at the size it last sent", async () => {
