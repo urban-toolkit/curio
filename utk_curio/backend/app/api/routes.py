@@ -70,8 +70,12 @@ def _relay_sandbox_reply(resp, *, label, file_name, t0, error_prefix=None):
     """
     if error_prefix is not None and not resp.ok:
         try:
-            resp.raise_for_status()
-            message = f'{error_prefix}: HTTP {resp.status_code}'
+            refusal = _refusal_in(resp)
+            if refusal is not None:
+                message = f'{error_prefix}: {refusal}'
+            else:
+                resp.raise_for_status()
+                message = f'{error_prefix}: HTTP {resp.status_code}'
         except Exception as e:
             message = f'{error_prefix}: {str(e)}'
         finally:
@@ -101,6 +105,22 @@ def _relay_sandbox_reply(resp, *, label, file_name, t0, error_prefix=None):
         mimetype=resp.headers.get("Content-Type", "application/octet-stream"),
         headers=forwarded,
     )
+
+
+def _refusal_in(resp):
+    """The message of a read the sandbox refused because it could not run
+    code (503 ``runner-unavailable``, ``sandbox/app/api.py``), which says why
+    in the words its user reads; None for any other reply."""
+    if resp.status_code != 503:
+        return None
+    try:
+        body = resp.json()
+    except ValueError:
+        # Not the refusal's JSON: the reply's status says what failed.
+        return None
+    if not isinstance(body, dict) or body.get('error') != 'runner-unavailable':
+        return None
+    return str(body.get('message') or '') or None
 
 
 from utk_curio.backend.app.users.dependencies import require_auth, get_current_token

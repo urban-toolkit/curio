@@ -306,7 +306,8 @@ def get_artifact():
     when this sandbox's isolation is on (``reads/geo_open.py``), and its
     envelope is the one that read writes (:func:`_envelope_read_in_a_child`).
     A hosted instance whose isolated runner cannot start answers 503
-    ``runner-unavailable`` instead.
+    ``runner-unavailable`` instead, as does any sandbox whose zygote exited
+    and cannot start again.
     """
     import traceback as _tb
 
@@ -339,7 +340,8 @@ def get_artifact():
             data, total_rows = _envelope_here(art_id, session_id, max_rows)
     except reads.ReadRefused as refused:
         # A hosted instance whose isolated runner cannot start refuses the
-        # read (_read_isolation), with its status and why.
+        # read, as does any sandbox whose zygote exited and cannot start
+        # again (_read_isolation), with its status and why.
         return jsonify({
             'error': refused.code,
             'message': str(refused),

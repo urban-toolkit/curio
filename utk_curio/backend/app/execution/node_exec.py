@@ -1385,8 +1385,8 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     output = response_json['output']
     # The sandbox refused the run before any of the node's code ran. The page
     # reads why on its stderr, as for a failed run, but it is no outcome of
-    # the node's: neither its journal nor the error list takes it, and the
-    # sandbox recorded why.
+    # the node's: neither its journal, the error list nor the monitor's
+    # counts of runs take it, and the sandbox recorded why.
     sandbox_refused = bool(response_json.get(run_place.REFUSED))
     if not (isinstance(output, dict) and output.get("path")):
         # No output: no row names what the run derived.
@@ -1430,16 +1430,19 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     # record_runtime_outcome returns early whenever node/dataflow/user is
     # missing, which is every execution from an unsaved canvas. Counters placed
     # in there would silently under-count exactly the runs a new user makes.
-    ok = bool(isinstance(output, dict) and output.get("path"))
-    ran_ms = (time.perf_counter() - t0) * 1000.0
-    _monitor_counters.record_execution(
-        language=language,
-        node_type=run.node_type,
-        ok=ok,
-        duration_ms=ran_ms,
-    )
-    # The same run in the Usage tab's history, kept across restarts.
-    _monitor_usage.record(f"node.{language}", ms=ran_ms, failed=not ok)
+    # A run the sandbox refused ran none of the node's code: it is no run of
+    # the node's language to count, and no failure of one.
+    if not sandbox_refused:
+        ok = bool(isinstance(output, dict) and output.get("path"))
+        ran_ms = (time.perf_counter() - t0) * 1000.0
+        _monitor_counters.record_execution(
+            language=language,
+            node_type=run.node_type,
+            ok=ok,
+            duration_ms=ran_ms,
+        )
+        # The same run in the Usage tab's history, kept across restarts.
+        _monitor_usage.record(f"node.{language}", ms=ran_ms, failed=not ok)
     if not sandbox_refused and not (isinstance(output, dict) and output.get("path")):
         # Same canonical predicate as above: an EMPTY output path. A non-empty
         # stderr is NOT the predicate, because benign warnings land there too
