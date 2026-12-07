@@ -35,7 +35,9 @@ the colour its code names and returns the row it derived, as
   add, an Apply of a folder and of a collection, Save a copy into its own
   account and into another, a Duplicate, and an unpublish, where the receiving store has
   no room at its lowest write, answers with its status, in words that end
-  with the reason and name no path, and keeps nothing of itself;
+  with the reason and name no path, and keeps nothing of itself, and so do a
+  publish, an Apply of a folder and Save a copy into another account whose
+  runs' folders alone find no room;
 - unpublishing leaves the publisher's newer output in her store as it is.
 
 Names main lacks are imported inside the tests, so the module imports there
@@ -1172,16 +1174,45 @@ def _an_unpublish(client, people, draw, full):
                            left=left + _strays(user_datasets_dir(alices)))
 
 
+class _StoreWithRoom:
+    """No room (``_support/full_disk.NoRoom``) for an action whose first
+    folder to fill is the store that receives the dataset's folder: that
+    store keeps its room, and only the folders after it, where the runs'
+    folders the dataset's rows name go, have none."""
+
+    def __init__(self, full):
+        self._full = full
+
+    def fill(self, _store, *folders):
+        return self._full.fill(*folders)
+
+
+def _with_room_in_the_store(act):
+    """*act* where the store that receives the dataset's folder has room, so
+    the copy of the folder lands and the copy of its runs' folders finds
+    none."""
+    def acted(client, people, draw, full):
+        return act(client, people, draw, _StoreWithRoom(full))
+
+    return acted
+
+
 #: Each action that copies a dataset's files, by its test id: what it does,
-#: and the status it answers where they find no room.
+#: and the status it answers where they find no room. An id that ends in
+#: ``-runs-folders`` is its action where only the folder the runs' folders go
+#: to has none. ``test_dataset_copies_go_through_carry.py`` names, for each
+#: function that copies a dataset's files, these ids and the scenario drop's.
 ACTIONS = {
     "publish": (_a_first_publish, 500),
     "publish-again": (_a_publish_again, 500),
+    "publish-runs-folders": (_with_room_in_the_store(_a_first_publish), 500),
     "add": (_an_add, 500),
     "apply-folder": (_an_apply_of_a_folder, 409),
+    "apply-folder-runs-folders": (_with_room_in_the_store(_an_apply_of_a_folder), 409),
     "apply-collection": (_an_apply_of_a_collection, 409),
     "save-a-copy-own-account": (_save_a_copy_into_its_own_account, 201),
     "save-a-copy-another-account": (_save_a_copy_into_another_account, 201),
+    "save-a-copy-another-account-runs-folders": (_with_room_in_the_store(_save_a_copy_into_another_account), 201),
     "duplicate": (_a_duplicate, 201),
     "unpublish": (_an_unpublish, 500),
 }
@@ -1195,8 +1226,9 @@ def test_each_action_that_copies_a_datasets_files_says_why_where_the_disk_is_ful
     receives them has no room left at its lowest write, answers with its
     status, in words that end with the reason and name no path, and keeps
     nothing of itself: an unpublish keeps the entry and what was kept for
-    it. The fault was met: an action that wrote nothing where the disk is
-    full proves nothing."""
+    it. So does each whose runs' folders alone find no room. The fault was
+    met: an action that wrote nothing where the disk is full proves
+    nothing."""
     from utk_curio.backend.tests._support.full_disk import NoRoom
 
     act, status = ACTIONS[action]
