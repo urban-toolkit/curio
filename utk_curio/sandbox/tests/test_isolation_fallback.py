@@ -320,6 +320,9 @@ class TestRealCapabilitiesOnThisHost(unittest.TestCase):
 #: The sandbox's token in these tests: a hosted instance always has one.
 TOKEN = "hosted-runner-token"
 
+#: The session a JavaScript node's inputs are stored and read under.
+SESSION = "hosted-runner"
+
 #: The longest one request or one wait may take before its test fails, rather
 #: than hangs.
 WAIT = 60
@@ -451,6 +454,97 @@ def _assert_refused(status, reply, said=REFUSED):
     assert said in reply["stderr"], reply
     assert reply.get("refused") == "runner-unavailable", f"the reply does not say the run was refused: {reply}"
     assert reply["stdout"] == [] and reply["output"] == {"path": "", "dataType": "str"}, reply
+
+
+def _raster_read(route, folder, monkeypatch):
+    """The keywords of *route*'s request to read a raster: ``/get`` and
+    ``/raster`` of one stored as a Python node's output, ``/read`` of a
+    dataset's extent from a GeoTIFF in the Data Catalog's folder."""
+    from .conftest import _raster, _stored_with_rasters
+
+    if route == "/read":
+        # Only the launch folder's catalog is among the folders reads come from.
+        for name in ("CURIO_STATE_DIR", "CURIO_CATALOG_ROOT", "CURIO_TESTING"):
+            monkeypatch.delenv(name, raising=False)
+        catalog = folder / "datasets"
+        catalog.mkdir(exist_ok=True)
+        _raster(catalog, "cells.tif", 4).close()
+        return {"json": {
+            "kind": "dataset.extent", "files": [{"path": str(catalog / "cells.tif")}],
+            "options": {"format": "geotiff"},
+        }}
+    dem = _raster(folder, "dem.tif", 4)
+    return {"query_string": {"fileName": _stored_with_rasters(dem, None, dem)}}
+
+
+def _read_route(route, **asked):
+    """``(status, body)`` of *route*'s answer, as a hosted instance's backend
+    asks it, with the sandbox's token: *body* as bytes."""
+    from utk_curio.sandbox.app import app
+    from utk_curio.sandbox.app.auth import TOKEN_HEADER
+
+    method = "POST" if route == "/read" else "GET"
+    response = app.test_client().open(route, method=method, headers={TOKEN_HEADER: TOKEN}, **asked)
+    try:
+        return response.status_code, response.get_data()
+    finally:
+        response.close()
+
+
+def _reads_made_here(monkeypatch):
+    """The reads this process makes itself from now on, in order: each kind
+    of read it runs (``reads/kinds.py``), and each raster it opens with
+    rasterio."""
+    import rasterio
+
+    from utk_curio.sandbox.reads import kinds
+
+    made = []
+
+    def recording(name, read):
+        def recorded(*args, **kwargs):
+            made.append(name)
+            return read(*args, **kwargs)
+        return recorded
+
+    for name, read in list(kinds.KINDS.items()):
+        monkeypatch.setitem(kinds.KINDS, name, recording(name, read))
+    monkeypatch.setattr(rasterio, "open", recording("rasterio.open", rasterio.open))
+    return made
+
+
+def _javascript_runs(monkeypatch):
+    """The inputs each JavaScript run is handed, its Node stood in: each run
+    returns 1."""
+    from utk_curio.sandbox.app import worker
+
+    ran = []
+
+    def run_js_script(code, inputs, **_kwargs):
+        ran.append(inputs)
+        return json.dumps({"success": True, "value": 1, "logs": []}), [], []
+
+    monkeypatch.setattr(worker, "run_js_script", run_js_script)
+    return ran
+
+
+def _exec_js(file_path):
+    """``(status, reply)`` of ``/execJs`` for a JavaScript node whose one
+    circle gets the outputs *file_path* lists, as a hosted instance's backend
+    sends it, with the sandbox's token."""
+    from utk_curio.sandbox.app import app
+    from utk_curio.sandbox.app.auth import TOKEN_HEADER
+
+    response = app.test_client().post("/execJs", headers={TOKEN_HEADER: TOKEN}, json={
+        "code": "return 1;", "file_path": file_path, "nodeType": "curio.builtin/js-computation",
+        "dataType": "outputs", "session_id": SESSION, "save_dataset": False, "input_slots": [0],
+        "saved_paths": {},
+    })
+    try:
+        # The reply streams while the run runs (#889): read to its end here.
+        return response.status_code, json.loads(response.get_data(as_text=True))
+    finally:
+        response.close()
 
 
 class TestAHostedInstanceRunsNodeCodeOnlyInItsIsolatedRunner:
@@ -630,6 +724,126 @@ class TestAHostedInstanceRunsNodeCodeOnlyInItsIsolatedRunner:
         _assert_refused(status, reply)
         assert not mark.exists(), "the node ran in the sandbox's own process"
         assert starts.count == 0, "a run that waited while a start failed started the zygote"
+
+    @pytest.mark.parametrize("route", ["/get", "/raster", "/read"])
+    def test_a_read_of_a_raster_is_refused_when_the_runner_cannot_start(self, hosted, monkeypatch, route):
+        """``/get`` and ``/raster`` of a stored raster, and ``/read`` of a
+        dataset's extent, read it in a process of their own. When the
+        isolated runner cannot start, the read is refused: 503
+        ``runner-unavailable``, saying why, with no traceback, and nothing is
+        read in the sandbox's own process."""
+        from utk_curio.sandbox.isolation import lifecycle
+
+        starts = _Starts(True)
+        monkeypatch.setattr(lifecycle, "ensure_running", starts)
+        asked = _raster_read(route, hosted, monkeypatch)
+        made = _reads_made_here(monkeypatch)
+
+        status, body = _read_route(route, **asked)
+
+        assert status == 503, body[:2000]
+        answer = json.loads(body)
+        assert answer["error"] == "runner-unavailable", answer
+        assert REFUSED in answer["message"], answer
+        assert "traceback" not in answer, answer
+        assert made == [], f"read in the sandbox's own process: {made}"
+        assert starts.count == 1, "the read did not try the start"
+
+    def test_the_read_after_a_refused_one_tries_the_start_again(self, hosted, monkeypatch):
+        """A read refused because the isolated runner could not start keeps
+        nothing: the next read tries the start again, and once the runner
+        starts, the read goes to a process of its own."""
+        from utk_curio.sandbox import reads
+        from utk_curio.sandbox.app import api
+        from utk_curio.sandbox.isolation import lifecycle
+
+        starts = _Starts(True, False)
+        monkeypatch.setattr(lifecycle, "ensure_running", starts)
+        asked = _raster_read("/raster", hosted, monkeypatch)
+        read_with = []
+
+        def read(kind, inputs, options, isolation):
+            # No zygote of these tests is up to read in: the read stands in.
+            read_with.append(isolation)
+            raise reads.ReadRefused(422, "unreadable", f"the read of a {kind} stood in")
+
+        monkeypatch.setattr(api, "_read", read)
+
+        first, first_body = _read_route("/raster", **asked)
+        second, second_body = _read_route("/raster", **asked)
+
+        assert first == 503, first_body[:2000]
+        assert starts.count == 2, "the read after a refused one did not try the start again"
+        assert second == 422, second_body[:2000]
+        assert len(read_with) == 1 and read_with[0] is not None, f"the read did not go to a process of its own: {read_with}"
+
+    def test_a_javascript_node_whose_input_holds_no_raster_runs_and_starts_nothing(self, hosted, monkeypatch):
+        """A JavaScript node's input that holds no raster is read in the
+        sandbox's own process, as with isolation off: the node runs on a
+        hosted instance whose isolated runner cannot start, and no start is
+        tried for it."""
+        import pandas as pd
+
+        from utk_curio.sandbox.app import worker
+        from utk_curio.sandbox.isolation import lifecycle
+        from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+        starts = _Starts(True)
+        monkeypatch.setattr(lifecycle, "ensure_running", starts)
+        ran = _javascript_runs(monkeypatch)
+        worker._worker_init()
+        table_id = save_to_duckdb(pd.DataFrame({"a": [1, 2]}), session_id=SESSION)
+
+        status, reply = _exec_js([{"path": table_id}])
+
+        assert starts.count == 0, "a JavaScript node whose input holds no raster started the isolated runner"
+        assert status == 200 and reply["stderr"] == "", reply
+        assert len(ran) == 1, "the node did not run"
+
+    def test_a_javascript_node_whose_input_holds_a_raster_is_refused_when_the_runner_cannot_start(
+        self, hosted, monkeypatch,
+    ):
+        """A JavaScript node's input that holds a raster is read in a process
+        of its own. When the isolated runner cannot start, the run is refused
+        as a Python node's is: at 200, saying why on its stderr, with no
+        traceback, marked as refused, and Node does not start."""
+        from utk_curio.sandbox.app import worker
+        from utk_curio.sandbox.isolation import lifecycle
+
+        from .conftest import _raster, _stored_with_rasters
+
+        starts = _Starts(True)
+        monkeypatch.setattr(lifecycle, "ensure_running", starts)
+        ran = _javascript_runs(monkeypatch)
+        worker._worker_init()
+        dem = _raster(hosted, "dem.tif", 4)
+        raster_id = _stored_with_rasters(dem, SESSION, dem)
+
+        status, reply = _exec_js([{"path": raster_id}])
+
+        assert "Traceback" not in reply["stderr"], reply
+        _assert_refused(status, reply)
+        assert ran == [], "Node started"
+        assert starts.count == 1, "the run did not try the start"
+
+    def test_a_local_launch_whose_runner_cannot_start_reads_a_raster_in_process(self, hosted, monkeypatch):
+        """The control: a local launch whose isolated runner cannot start
+        reads a stored raster in its own process, as it runs nodes there."""
+        from utk_curio.sandbox.app import api
+        from utk_curio.sandbox.isolation import lifecycle
+        from utk_curio.sandbox.reads import geo_open
+
+        monkeypatch.setenv("CURIO_NO_AUTH", "1")
+        monkeypatch.setattr(lifecycle, "ensure_running", _Starts(True))
+        # Only this sandbox's isolation says where it reads.
+        monkeypatch.setattr(geo_open, "_servers", {"sandbox": api._reads_go_to_children})
+        asked = _raster_read("/raster", hosted, monkeypatch)
+        made = _reads_made_here(monkeypatch)
+
+        status, body = _read_route("/raster", **asked)
+
+        assert status == 200, body[:2000]
+        assert "artifact.raster" in made, f"the raster was not read in the sandbox's own process: {made}"
 
 
 if __name__ == "__main__":
