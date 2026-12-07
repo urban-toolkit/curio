@@ -37,10 +37,10 @@ export const ISOLATION_LABELS: Record<string, { label: string; title: string }> 
       "code is running with the sandbox's full privileges.",
   },
   // Configured for isolation, not delivering it. The confined child is started
-  // on the first node run, and a failure there is not fatal -- the node still
-  // has to execute -- so the sandbox falls back to running it in-process and
-  // stays that way. `isolation` keeps reporting `fork`, which is why this
-  // state cannot be read off it.
+  // on the first node run; on a local launch a failure there is not fatal, so
+  // the sandbox runs the node in-process and stays that way while `isolation`
+  // keeps reporting `fork`. A hosted instance refuses the run instead and
+  // reports `pending`.
   degraded: {
     label: "not isolated",
     title:
@@ -56,8 +56,9 @@ export const ISOLATION_LABELS: Record<string, { label: string; title: string }> 
  *
  * `isolation` is the mode the sandbox RESOLVED and `isolation_active` is what
  * execution actually did, so only the second can reveal a stack that resolved
- * `fork` and is running in-process anyway. An explicit `off` there overrides
- * the resolved mode; nothing else does.
+ * `fork` and is running in-process anyway. An `off` there on a stack that
+ * resolved `fork` shows it degraded; nothing else does. A stack that resolved
+ * `off` reports `off` there too once a node has run, which is no failure.
  *
  * Deliberately narrow. `pending` means no node has run yet, which is the
  * normal state on a freshly loaded page and is not evidence of anything, and
@@ -69,7 +70,7 @@ export const ISOLATION_LABELS: Record<string, { label: string; title: string }> 
 export const resolveIsolationKey = (
   isolation: string,
   isolationActive: string,
-): string => (isolationActive === "off" ? "degraded" : isolation);
+): string => (isolation === "fork" && isolationActive === "off" ? "degraded" : isolation);
 
 const VersionBadge: React.FC = () => {
   const [version, setVersion] = useState<string>("");
