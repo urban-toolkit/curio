@@ -281,9 +281,10 @@ def point_paths_at(data_file: Path, target_key: str) -> bool:
     a run's own folder (``<media>/kept/<name>/...``) at the same file of that
     folder in the media folder of the account *target_key*, which holds the
     copy's files under the same names: a node of that account reading a row
-    opens its own copy (:func:`_run_file_in`). A value whose place in the
-    run's folder is not plain names is left as it was. Written as a new file
-    renamed over it (:func:`_write_over`). Whether it changed."""
+    opens its own copy (:func:`_run_file_in`). A value whose place leaves
+    the run's folder, or holds a name that is not a plain one, is left as it
+    was. Written as a new file renamed over it (:func:`_write_over`).
+    Whether it changed."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -317,17 +318,38 @@ def _run_file_in(target_key: str, kept: str, place: str) -> str | None:
     """The path of the file at *place* in the run's folder *kept* in the
     media folder of the account *target_key* (``media_dirs.derived_root``),
     for its node to open, named with no filesystem call
-    (``exec_folders.path_for_child``). *place* is the file's names below the
-    folder, ``/`` or ``\\`` between them, an empty or a ``.`` name left out;
-    None when another is not a plain name."""
+    (``exec_folders.path_for_child``). *place* is the file's place below the
+    folder (:func:`_names_in`); None when it leaves the folder, or one of its
+    names is not a plain one."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.isolation import exec_folders
 
-    names = [name for name in re.split(r"[/\\]", place) if name not in ("", ".")]
+    names = _names_in(place)
+    if names is None:
+        return None  # a place outside the run's folder: the value is left as it was
     try:
         return exec_folders.path_for_child(media_dirs.derived_root(target_key, kept=kept), *names)
     except exec_folders.LinkRefused:  # the value is left as it was
         return None
+
+
+def _names_in(place: str) -> list | None:
+    """The names of *place*, a file's place below a folder, one below the
+    other: ``/`` between them, or this system's own separator (``os.sep``,
+    ``os.altsep``), an empty or a ``.`` name left out, and a ``..`` taking
+    off the name before it. None when a ``..`` would leave the folder."""
+    for separator in (os.sep, os.altsep):
+        if separator and separator != "/":
+            place = place.replace(separator, "/")
+    names: list = []
+    for name in place.split("/"):
+        if name == "..":
+            if not names:
+                return None
+            names.pop()
+        elif name not in ("", "."):
+            names.append(name)
+    return names
 
 
 def into_account(source, target_key: str, folders: Iterable[Path]) -> None:
