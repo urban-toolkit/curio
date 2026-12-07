@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,21 @@ logger = logging.getLogger(__name__)
 #: this size is left uncounted rather than loaded into memory. CSV streams and
 #: has no such bound.
 MAX_PARSED_COUNT_BYTES = 256 * 1024 * 1024
+
+
+def _json_value(path: Path) -> Any:
+    """The JSON value the file at *path* holds. A dict or list output is kept
+    compressed, as ``<id>.json.zlib``: up to :data:`MAX_PARSED_COUNT_BYTES`
+    of it is read decompressed, and a larger one is not counted."""
+    if not path.name.endswith(".json.zlib"):
+        with path.open("r", encoding="utf-8") as fh:
+            return json.load(fh)
+    inflate = zlib.decompressobj()
+    with path.open("rb") as fh:
+        text = inflate.decompress(fh.read(), MAX_PARSED_COUNT_BYTES)
+    if inflate.unconsumed_tail:
+        raise ValueError(f"{path.name} holds more than {MAX_PARSED_COUNT_BYTES} bytes of JSON")
+    return json.loads(text.decode("utf-8"))
 
 
 def count_file(path: Path, fmt: str) -> tuple[int | None, int | None]:
@@ -33,8 +49,7 @@ def count_file(path: Path, fmt: str) -> tuple[int | None, int | None]:
                 count = sum(1 for _ in reader)
             return count, None
         if fmt == "json":
-            with path.open("r", encoding="utf-8") as fh:
-                data = json.load(fh)
+            data = _json_value(path)
             if isinstance(data, list):
                 return len(data), None
             return 1, None

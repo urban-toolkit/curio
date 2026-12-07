@@ -18,7 +18,7 @@ and ``utk_curio/common`` but their tests, and checks three rules:
    that do not), no pathlib method that does (:data:`PATHLIB`), no ``open``,
    no ``send_file``, and no reader of a raster or a dataset as
    ``test_raster_and_crs_readers`` finds them. It names a path for a run's
-   request, or for the module to walk.
+   request, or for the module to walk, or for a check that refuses it.
 2. **Hand-overs.** ``os.chown``, ``os.fchown``, ``os.lchown`` and
    ``shutil.chown`` are referred to only in the module and in the functions
    :data:`HAND_OVERS` and :data:`NOT_YET_MOVED` list.
@@ -144,6 +144,9 @@ RELATIVE = frozenset({
 ALLOWED = {
     ("backend/app/agents/application/turns/grounding.py", "_session_collections"): (
         1, "names the media folder of an agent's run in the run's request",
+    ),
+    ("backend/app/common/own_folders.py", "_never_served"): (
+        1, "names exec-scratch, beside the shared data folder, through the module, among the folders /file/ never serves",
     ),
     ("backend/app/discovery/application/cache_collection.py", "cached_file"): (
         1, "names a cached file the module found, as a node's run names it",

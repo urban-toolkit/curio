@@ -112,6 +112,7 @@ __all__ = [
     "safe_child",
     "is_within",
     "real_path_within",
+    "within_any",
     "resolve_base",
 ]
 
@@ -270,9 +271,15 @@ def real_path_within(path: Union[str, Path], bases: Iterable[Union[str, Path]]) 
     base is resolved on every call, as :func:`is_within` resolves it.
     """
     real = Path(path).resolve()
-    if any(_resolved_within(real, Path(base).resolve()) for base in bases):
-        return real
-    return None
+    return real if within_any(real, bases) else None
+
+
+def within_any(real: Path, bases: Iterable[Union[str, Path]]) -> bool:
+    """Whether the real path *real*, every link on it followed already, is
+    the same as, or nested inside, one of *bases*. *real* is not resolved
+    again, so the path checked is the path its caller found; each base is
+    resolved on every call, as :func:`is_within` resolves it."""
+    return any(_resolved_within(real, Path(base).resolve()) for base in bases)
 
 
 def resolve_base(base: Union[str, Path]) -> Path:

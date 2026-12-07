@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import shutil
+import zlib
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,30 @@ _CLIENT_DISCOVERY_KEYS = ("sourceId", "sourceName", "resourceId", "resourceUrl")
 #: What an editor is told who would publish a dataset of the dataflow's owner,
 #: one the dataflow lists and the editor reads.
 OWNERS_DATASET_PUBLISH_REFUSAL = "Only the dataflow's owner can publish this dataset."
+
+
+def _bundle_files(bundle: Path) -> list[tuple[Path, Path]]:
+    """The files the bundle at the real path *bundle* is published as, each
+    with its place in the published entry: its ``data/bundle.json``, each
+    part it lists that is in its folder's ``data/``, at its place there, and
+    the files read beside each (``files_read_beside``): the files an install
+    of it keeps. A file that is not its folder's ``data/bundle.json`` is not
+    published as a bundle."""
+    from utk_curio.sandbox.util.catalog_helpers import files_read_beside, listed_bundle_parts
+
+    if bundle.name != "bundle.json" or bundle.parent.name != "data":
+        raise DatasetCatalogError("A bundle is published from its folder's data/bundle.json.", 400)
+    folder = bundle.parent.parent
+    files = [(bundle, Path("data", bundle.name))]
+    files += [(beside, Path("data", beside.name)) for beside in files_read_beside(bundle)]
+    for listed in listed_bundle_parts(bundle):
+        part = listed[1]
+        place = part.relative_to(folder) if part.is_relative_to(folder) else None
+        if place is None or place.parts[0] != "data":
+            continue
+        files.append((part, place))
+        files += [(beside, place.parent / beside.name) for beside in files_read_beside(part)]
+    return files
 
 
 def remote_provenance(raw: object, file_bytes: bytes) -> dict[str, Any] | None:
@@ -720,6 +745,13 @@ class CatalogMutations:
         # refusal that runs after it has already damaged the entry it refused
         # to touch (#222).
         self._assert_can_publish_to(dest, catalog_id)
+        # A bundle's shape is checked, and its files found, before anything
+        # is written for it.
+        bundle_files = (
+            _bundle_files(local_path)
+            if local_path is not None and str(item.get("format")) == "bundle"
+            else None
+        )
         (dest / "data").mkdir(parents=True, exist_ok=True)
 
         # Copy data file into the catalog data/ subdirectory. A publishable
@@ -730,23 +762,28 @@ class CatalogMutations:
             raise DatasetCatalogError(
                 "Cannot publish a dataset whose data file is not available on disk"
             )
-        # The published file keeps the name the dataset's path gives it.
+        # The published file keeps the name the dataset's path gives it. A
+        # bundle's is its bundle.json, and a dict or list output, which is
+        # kept compressed as ``<id>.json.zlib``, is published as the JSON it
+        # holds, ``<id>.json``, as its install writes it
+        # (``bundle.install_node_output``).
         file_name = Path(str(path_value)).name
+        compressed = bundle_files is None and local_path.name.endswith(".json.zlib")
+        if bundle_files is not None:
+            file_name = local_path.name
+        elif compressed:
+            file_name = file_name.removesuffix(".zlib")
         # Publishing again replaces what the entry held: a node's output is a
         # new file each run, so the last publish's file, its sidecars and a
         # bundle's parts would otherwise stay, and every later add copy them.
         shutil.rmtree(dest / "data", ignore_errors=True)
         (dest / "data").mkdir(parents=True, exist_ok=True)
-        if str(item.get("format")) == "bundle":
-            # A bundle's data file is data/bundle.json plus a data/parts/* subtree.
-            # Copy the whole data/ dir so the published entry's parts resolve;
-            # copying only bundle.json leaves the parts it references missing.
-            for child in local_path.parent.iterdir():
-                target = dest / "data" / child.name
-                if child.is_dir():
-                    shutil.copytree(child, target, dirs_exist_ok=True)
-                else:
-                    shutil.copy2(child, target)
+        if bundle_files is not None:
+            for source, place in bundle_files:
+                (dest / place).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, dest / place)
+        elif compressed:
+            (dest / "data" / file_name).write_bytes(zlib.decompress(local_path.read_bytes()))
         else:
             from utk_curio.backend.app.datasets.install.installer import copy_decode_sidecar
 

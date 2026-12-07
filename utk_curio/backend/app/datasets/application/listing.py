@@ -312,12 +312,13 @@ class CatalogListing:
                     continue
                 resolved = self._paths._resolve_computed_output_path(item)
                 if resolved:
-                    # If the resolved file is a parquet but the stored format
-                    # differs (e.g. legacy "json" artifact), update the format
-                    # so the loader snippet uses the right reader.
-                    resolved_ext = Path(resolved).suffix.lower()
-                    if resolved_ext in SUPPORTED_SUFFIXES:
-                        item["format"] = SUPPORTED_SUFFIXES[resolved_ext]
+                    # A live output's format is its stored file's, whatever
+                    # data type the request named for it: a dict or list
+                    # output is kept as ``<id>.json.zlib``, the JSON it holds.
+                    if resolved.endswith(".json.zlib"):
+                        item["format"] = "json"
+                    elif Path(resolved).suffix.lower() in SUPPORTED_SUFFIXES:
+                        item["format"] = SUPPORTED_SUFFIXES[Path(resolved).suffix.lower()]
                     item["path"] = resolved
                     item["loaderSnippet"] = loader_snippet(
                         item["format"], resolved, dataset_id=item.get("id")
@@ -977,7 +978,7 @@ class CatalogListing:
         # named, as before, by the path the dataset names when that leads to
         # the same file.
         named = str(item.get("path") or "")
-        if not named or named.startswith("curio://") or os.path.realpath(named) != resolved:
+        if not named or named.startswith("curio://") or Path(os.path.realpath(named)) != Path(resolved):
             named = resolved
         extension = _download_extension(Path(named), fmt)
         return {

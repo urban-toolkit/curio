@@ -483,14 +483,14 @@ class DatasetPreviewService:
         # ``data/parts/00_x.parquet``), and ``bundle_path`` is
         # ``<id>@1/data/bundle.json`` — so resolve against the dataset dir
         # (two levels up), matching the loader snippet's dirname(dirname(path)).
-        root = bundle_path.parent.parent.resolve()
+        dataset_folder = bundle_path.parent.parent.resolve()
         parts_payload: list[dict[str, Any]] = []
         for part in spec.get("parts") or []:
             if not isinstance(part, dict):
                 continue
             # First page only (offset 0) — the tab bar just needs each part's
             # label, format and totalRows; deeper pages are fetched per part.
-            parts_payload.append(self._preview_one_part(part, root, row_limit, 0, item))
+            parts_payload.append(self._preview_one_part(part, dataset_folder, row_limit, 0, item))
 
         part_count = len(parts_payload)
         schema = item.get("schema") or {
@@ -512,13 +512,13 @@ class DatasetPreviewService:
         }
 
     def _preview_one_part(
-        self, part: dict[str, Any], root: Path, row_limit: int, offset: int, item: dict[str, Any]
+        self, part: dict[str, Any], dataset_folder: Path, row_limit: int, offset: int, item: dict[str, Any]
     ) -> dict[str, Any]:
         """Preview a single bundle part at ``offset``, tagged with its label/format/kind.
 
         Shared by the bundle overview (offset 0 for every part) and per-part
-        pagination (a single part at an arbitrary offset). *root* is the
-        dataset's folder, resolved. The part is read only when its file is a
+        pagination (a single part at an arbitrary offset). *dataset_folder*
+        is the dataset's folder, resolved. The part is read only when its file is a
         regular file inside that folder, not a link, the rule staging and
         ``curio_load_data`` find parts by (``catalog_helpers.bundle_part_file``);
         any other shows as not available.
@@ -527,7 +527,7 @@ class DatasetPreviewService:
 
         label = str(part.get("label") or f"Part {part.get('index', 0)}")
         fmt = str(part.get("format") or "json")
-        part_path = bundle_part_file(root, part.get("file"))
+        part_path = bundle_part_file(dataset_folder, part.get("file"))
         sub_item = {**item, "format": fmt}
         if part_path is not None:
             if fmt == "csv":
@@ -597,8 +597,8 @@ class DatasetPreviewService:
         if not isinstance(part, dict):
             return not_found
 
-        root = bundle_path.parent.parent.resolve()
-        preview = self._preview_one_part(part, root, row_limit, offset, item)
+        dataset_folder = bundle_path.parent.parent.resolve()
+        preview = self._preview_one_part(part, dataset_folder, row_limit, offset, item)
         return {**preview, "bundle": True, "partIndex": part_index}
 
     def _preview_csv(self, path: Path, row_limit: int, offset: int, item: dict[str, Any]) -> dict[str, Any]:
