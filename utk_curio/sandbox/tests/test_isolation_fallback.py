@@ -8,10 +8,21 @@ would ship unnoticed.
 
 ``resolve_mode`` takes its capabilities as an argument precisely so the whole
 decision table can be driven from any host.
+
+At run time the rule holds too: a hosted instance whose isolated runner cannot
+start refuses the run, and its next run tries the start again, while a local
+launch still runs the node in process
+(``TestAHostedInstanceRunsNodeCodeOnlyInItsIsolatedRunner``).
 """
 
+import json
 import sys
+import textwrap
+import threading
+import time
 import unittest.mock
+
+import pytest
 
 from utk_curio.sandbox.isolation import mode
 from utk_curio.sandbox.isolation.mode import IsolationUnavailable
@@ -300,6 +311,266 @@ class TestRealCapabilitiesOnThisHost(unittest.TestCase):
         """Whatever machine this runs on, a local launch must always work."""
         resolved, _reason = mode.resolve_mode("auto", hosted=False)
         self.assertIn(resolved, (mode.OFF, mode.FORK))
+
+
+# ---------------------------------------------------------------------------
+# A run whose isolated runner cannot start, through the real /exec route.
+# ---------------------------------------------------------------------------
+
+#: The sandbox's token in these tests: a hosted instance always has one.
+TOKEN = "hosted-runner-token"
+
+#: The longest one request or one wait may take before its test fails, rather
+#: than hangs.
+WAIT = 60
+
+#: What the refusal a run gets says, in part.
+REFUSED = "could not start its isolated runner"
+
+#: What the monitor names a failed start of the zygote.
+FAILED_START = "Could not start the execution zygote"
+
+
+def _marking(mark):
+    """A node's code that leaves the file *mark* behind if it runs, and
+    returns 1."""
+    return f"with open({str(mark)!r}, 'w') as mark:\n    mark.write('ran')\nreturn 1\n"
+
+
+class _Post:
+    """One POST of a node's *code* to ``/exec``, as a hosted instance's
+    backend sends it, with the sandbox's token, on a thread of its own."""
+
+    def __init__(self, code):
+        self._answer = {}
+        self._thread = threading.Thread(target=self._send, args=(code,), daemon=True)
+        self._thread.start()
+
+    def _send(self, code):
+        from utk_curio.sandbox.app import app
+        from utk_curio.sandbox.app.auth import TOKEN_HEADER
+
+        response = app.test_client().post(
+            "/exec",
+            headers={TOKEN_HEADER: TOKEN},
+            json={
+                "code": textwrap.indent(code, "    "),
+                "file_path": "",
+                "nodeType": "curio.builtin/python-computation",
+                "dataType": "",
+                "session_id": "hosted-runner",
+                "save_dataset": False,
+            },
+        )
+        # The reply streams while the run runs (#889): read to its end here.
+        self._answer["reply"] = (response.status_code, response.get_data(as_text=True))
+
+    def join(self):
+        self._thread.join(WAIT)
+
+    def answer(self):
+        """``(status, reply)``, or a failure when no answer came within WAIT
+        seconds."""
+        self.join()
+        assert not self._thread.is_alive(), f"/exec did not answer within {WAIT} s"
+        assert "reply" in self._answer, "/exec raised instead of answering"
+        status, body = self._answer["reply"]
+        return status, json.loads(body)
+
+
+def _exec(code):
+    return _Post(code).answer()
+
+
+class _Starts:
+    """``lifecycle.ensure_running``'s stand-in, which counts the starts: the
+    k-th start fails when the k-th of *fails* is true, and starts after the
+    last of them succeed."""
+
+    def __init__(self, *fails):
+        self.fails = list(fails)
+        self.count = 0
+
+    def __call__(self, config, **_kwargs):
+        from utk_curio.sandbox.isolation import lifecycle
+
+        self.count += 1
+        if self.fails and self.fails.pop(0):
+            raise lifecycle.ZygoteStartupError(
+                "the execution zygote exited with 1 before becoming ready"
+            )
+        return config.socket_path
+
+
+class _CountedLock:
+    """A lock that says how many threads wait for it."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._count = threading.Lock()
+        self.waiting = 0
+
+    def __enter__(self):
+        with self._count:
+            self.waiting += 1
+        self._lock.acquire()
+        with self._count:
+            self.waiting -= 1
+        return self
+
+    def __exit__(self, *_exc):
+        self._lock.release()
+        return False
+
+
+def _assert_refused(status, reply):
+    assert status == 200, reply
+    assert "error" not in reply, f"the refusal is not the run's own answer: {reply}"
+    assert REFUSED in reply["stderr"], reply
+    assert reply["stdout"] == [] and reply["output"] == {"path": "", "dataType": "str"}, reply
+
+
+class TestAHostedInstanceRunsNodeCodeOnlyInItsIsolatedRunner:
+    """A hosted instance asks for fork isolation, and the zygote first starts
+    on its first run, after the boot. When the runner cannot start, the run is
+    refused, as ``/exec`` answers every failure: at 200, with why on its
+    stderr. Its code does not run, and the monitor records why. The next run
+    tries the start again. A local launch still runs the node in process."""
+
+    @pytest.fixture(autouse=True)
+    def hosted(self, workspace, monkeypatch):
+        """A hosted instance with the sandbox's token, asking for fork
+        isolation on a platform that has it, nothing resolved yet. Each test
+        says how the zygote's start goes. Yields the test's folder."""
+        from utk_curio.sandbox import metrics
+        from utk_curio.sandbox.app import api
+        from utk_curio.sandbox.app.auth import TOKEN_ENV
+        from utk_curio.sandbox.isolation import lifecycle
+
+        monkeypatch.setenv(TOKEN_ENV, TOKEN)
+        monkeypatch.setenv("CURIO_NO_AUTH", "0")
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        monkeypatch.setattr(mode, "capabilities", lambda *_args, **_kwargs: LINUX_FULL)
+        monkeypatch.setattr(api, "_isolation_state", None)
+        # No zygote of these tests is ever up, so none is started again.
+        monkeypatch.setattr(lifecycle, "restart_if_exited", lambda: None)
+        mode.reset_warning_state()
+        metrics.reset()
+        yield workspace
+        metrics.reset()
+        mode.reset_warning_state()
+
+    def test_a_run_whose_isolated_runner_cannot_start_is_refused(self, hosted, monkeypatch):
+        from utk_curio.sandbox import metrics
+        from utk_curio.sandbox.app import api
+        from utk_curio.sandbox.isolation import lifecycle
+
+        monkeypatch.setattr(lifecycle, "ensure_running", _Starts(True))
+        mark = hosted / "ran"
+
+        status, reply = _exec(_marking(mark))
+
+        assert not mark.exists(), "the node ran in the sandbox's own process"
+        assert metrics.snapshot()["inProcess"] == 0, metrics.snapshot()
+        _assert_refused(status, reply)
+        assert any(entry["summary"] == FAILED_START for entry in metrics.errors()), metrics.errors()
+        assert api._isolation_active_label() == "pending", "a refused run reads as one run in process"
+
+    def test_the_run_after_a_refused_one_tries_the_start_again(self, hosted, monkeypatch):
+        from utk_curio.sandbox.isolation import lifecycle, runner
+
+        starts = _Starts(True, False)
+        monkeypatch.setattr(lifecycle, "ensure_running", starts)
+        isolated = []
+
+        def run_isolated(code, *_args, **_kwargs):
+            isolated.append(code)
+            return {"stdout": ["ran in the isolated runner"], "stderr": "", "output": {"path": "", "dataType": "str"}}
+
+        monkeypatch.setattr(runner, "execute_isolated", run_isolated)
+
+        _exec("return 1\n")
+        status, reply = _exec("return 2\n")
+
+        assert starts.count == 2, "the run after a refused one did not try the zygote's start again"
+        assert isolated == [textwrap.indent("return 2\n", "    ")], (
+            f"the run after the start did not go to the isolated runner: {isolated}"
+        )
+        assert status == 200 and reply["stdout"] == ["ran in the isolated runner"], reply
+
+    def test_a_run_on_a_platform_that_cannot_isolate_is_refused(self, hosted, monkeypatch):
+        from utk_curio.sandbox import metrics
+        from utk_curio.sandbox.isolation import lifecycle
+
+        monkeypatch.setattr(mode, "capabilities", lambda *_args, **_kwargs: LINUX_NO_SECCOMP)
+        starts = _Starts()
+        monkeypatch.setattr(lifecycle, "ensure_running", starts)
+        mark = hosted / "ran"
+
+        status, reply = _exec(_marking(mark))
+
+        assert not mark.exists(), "the node ran in the sandbox's own process"
+        assert metrics.snapshot()["inProcess"] == 0, metrics.snapshot()
+        assert starts.count == 0, "a platform that cannot isolate started the zygote"
+        _assert_refused(status, reply)
+        assert any("pyseccomp" in entry["detail"] for entry in metrics.errors()), metrics.errors()
+
+    def test_a_local_launch_whose_isolated_runner_cannot_start_runs_the_node_in_process(self, hosted, monkeypatch):
+        from utk_curio.sandbox import metrics
+        from utk_curio.sandbox.isolation import lifecycle
+
+        monkeypatch.setenv("CURIO_NO_AUTH", "1")
+        monkeypatch.setattr(lifecycle, "ensure_running", _Starts(True))
+        mark = hosted / "ran"
+
+        status, reply = _exec(_marking(mark))
+
+        assert status == 200 and reply["stderr"] == "", reply
+        assert reply["output"]["dataType"] == "int", reply
+        assert mark.exists(), "a local launch did not run the node in process"
+        assert any(
+            entry["summary"] == FAILED_START and "fell back" in entry["detail"] for entry in metrics.errors()
+        ), metrics.errors()
+
+    def test_runs_that_wait_while_the_start_fails_are_refused_with_it(self, hosted, monkeypatch):
+        """Two runs arrive while one start of the zygote runs, and it fails:
+        both are refused, and the second does not start the zygote again."""
+        from utk_curio.sandbox.app import api
+        from utk_curio.sandbox.isolation import lifecycle
+
+        starting, failing = threading.Event(), threading.Event()
+        starts = []
+
+        def held_start(config, **_kwargs):
+            starts.append(config)
+            starting.set()
+            failing.wait(WAIT)
+            raise lifecycle.ZygoteStartupError("the execution zygote did not become ready")
+
+        lock = _CountedLock()
+        monkeypatch.setattr(api, "_isolation_lock", lock)
+        monkeypatch.setattr(lifecycle, "ensure_running", held_start)
+
+        posts = [_Post(_marking(hosted / "first"))]
+        try:
+            assert starting.wait(WAIT), "the first run never tried the zygote's start"
+            posts.append(_Post(_marking(hosted / "second")))
+            deadline = time.monotonic() + WAIT
+            while lock.waiting < 1:
+                assert time.monotonic() < deadline, "the second run never waited for the start"
+                time.sleep(0.01)
+        finally:
+            # Both runs end before the test does, whatever it found.
+            failing.set()
+            for post in posts:
+                post.join()
+        answers = [post.answer() for post in posts]
+
+        assert not (hosted / "second").exists(), "a run that waited for the start ran in the sandbox's own process"
+        assert not (hosted / "first").exists(), "the node ran in the sandbox's own process"
+        assert len(starts) == 1, "a run that waited while the start failed started the zygote again"
+        for status, reply in answers:
+            _assert_refused(status, reply)
 
 
 if __name__ == "__main__":
