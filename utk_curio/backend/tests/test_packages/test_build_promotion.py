@@ -609,3 +609,46 @@ class TestOverlayRoutingAndPostApplyProbe:
         journal = promote("guest", target="ai.test.demo@1", artifact_digest=digest)
         assert journal["status"] == "awaiting-activation"
         assert journal["overlay"]["libs"] == ["ovl-dep==1.0"]
+
+
+class TestWhereNodeCodeRunsConfined:
+    """Where node code runs confined as an execution account, Apply refuses a
+    reviewed build with a backend part; a rollback still puts back the copy
+    the store held."""
+
+    _OK_ENTRY = "def handle(payload):\n    return {'ok': True}\n"
+
+    def test_applying_a_backend_part_is_refused_and_nothing_lands(
+            self, tmp_curio, manifest_dict, node_code_runs_as):
+        digest = _stage_backend_build(manifest_dict, entry_src=self._OK_ENTRY)
+        node_code_runs_as(4242)
+
+        with pytest.raises(PromotionError) as exc:
+            promote("guest", target="ai.test.demo@1", artifact_digest=digest)
+
+        assert exc.value.status == 403
+        assert "does not run a package's server code" in str(exc.value)
+        assert not package_dir("guest", "ai.test.demo@1").exists()
+
+    def test_a_rollback_puts_back_a_prior_copy_with_a_backend_part(
+            self, tmp_curio, manifest_dict, make_archive, node_code_runs_as):
+        from utk_curio.backend.app.packages.application.store_install import install_package_from_archive
+
+        prior = manifest_dict(kinds=[_kind()])
+        prior["permissions"] = ["server-code"]
+        prior["backend"] = {"entry": "backend/handler.py",
+                            "handlers": [{"name": "word-count", "timeoutClass": "quick"}]}
+        install_package_from_archive("guest", make_archive(
+            manifest=prior, sources={"demo-kind": {"Default.py": "def run():\n    return 1\n"}},
+            extra_files={"backend/handler.py": self._OK_ENTRY.encode()},
+        ))
+        base_digest = installed_package_digest("guest", "ai.test.demo@1")
+        digest = _stage_build(manifest_dict, version="1.1.0", body="return 2\n")
+        promote("guest", target="ai.test.demo@1",
+                artifact_digest=digest, base_digest=base_digest)
+        node_code_runs_as(4242)
+
+        journal = rollback("guest", digest, "registry activation failed")
+
+        assert journal["status"] == "rolled-back", journal["rollback"]
+        assert installed_package_digest("guest", "ai.test.demo@1") == base_digest

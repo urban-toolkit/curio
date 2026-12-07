@@ -5,6 +5,7 @@ envelope IS the diagnosis; only worker/contract failures are 5xx)."""
 
 from __future__ import annotations
 
+import io
 import json
 
 import pytest
@@ -137,3 +138,103 @@ class TestUninstallSweepsBackendResidue:
         assert rt.pinned_entry_digest(user_key, PKG) is None
         ledger = rt._ledger_dir(user_key, PKG)
         assert ledger.is_dir() and list(ledger.glob("*.jsonl"))  # survives
+
+
+#: What a hosted Curio answers for a package with a backend part.
+_REFUSED = "does not run a package's server code"
+
+
+def _account_key(client, user) -> str:
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    with client.application.app_context():
+        return _user_dir_key(user)
+
+
+def _counter_archive(manifest_dict, make_archive) -> bytes:
+    return make_archive(manifest=_backend_manifest(manifest_dict),
+                        extra_files={"backend/handler.py": _HANDLER.encode()})
+
+
+def _upload(client, bearer, archive: bytes):
+    return client.post(
+        "/api/packages/upload",
+        data={"file": (io.BytesIO(archive), "counter.curio.zip")},
+        headers={"Authorization": f"Bearer {bearer}"},
+        content_type="multipart/form-data",
+    )
+
+
+class TestWhereNodeCodeRunsConfined:
+    """Where node code runs confined as an execution account, Curio runs no
+    package's server code: a package with a backend part is refused at its
+    install and at a handler's call, saying why, and no worker starts."""
+
+    def test_a_zip_with_a_backend_part_is_refused_and_nothing_lands(
+        self, client, user_and_token, tmp_curio, manifest_dict, make_archive, node_code_runs_as,
+    ):
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        user, bearer = user_and_token
+        key = _account_key(client, user)
+        archive = _counter_archive(manifest_dict, make_archive)
+        node_code_runs_as(4242)
+
+        r = _upload(client, bearer, archive)
+
+        assert r.status_code == 400, r.get_data(as_text=True)
+        assert _REFUSED in r.get_json()["error"]
+        assert not package_dir(key, PKG).exists()
+
+    def test_an_installed_packages_handler_is_refused_and_no_worker_starts(
+        self, client, installed_backend_pkg, monkeypatch, node_code_runs_as,
+    ):
+        from utk_curio.backend.app.packages.infrastructure import backend_runtime
+
+        bearer = installed_backend_pkg[1]
+        workers = []
+        real_run_worker = backend_runtime.run_worker
+
+        def _recorded(*args, **kwargs):
+            workers.append(args)
+            return real_run_worker(*args, **kwargs)
+
+        monkeypatch.setattr(backend_runtime, "run_worker", _recorded)
+        node_code_runs_as(4242)
+
+        r = client.post(f"/api/packages/{PKG}/backend/word-count",
+                        json={"payload": {"text": "a b"}}, headers=_auth(bearer))
+
+        assert r.status_code == 403, r.get_data(as_text=True)
+        assert _REFUSED in r.get_json()["error"]
+        assert workers == []
+
+
+class TestALaunchWithNoExecutionAccount:
+    """Fork isolation with no execution account, as on a person's own
+    computer: a package with a backend part installs and its handlers run."""
+
+    def test_a_zip_with_a_backend_part_installs(
+        self, client, user_and_token, tmp_curio, manifest_dict, make_archive, node_code_runs_as,
+    ):
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        user, bearer = user_and_token
+        key = _account_key(client, user)
+        archive = _counter_archive(manifest_dict, make_archive)
+        node_code_runs_as(None)
+
+        r = _upload(client, bearer, archive)
+
+        assert r.status_code == 201, r.get_data(as_text=True)
+        assert package_dir(key, PKG).is_dir()
+
+    def test_an_installed_packages_handler_runs(self, client, installed_backend_pkg, node_code_runs_as):
+        bearer = installed_backend_pkg[1]
+        node_code_runs_as(None)
+
+        r = client.post(f"/api/packages/{PKG}/backend/word-count",
+                        json={"payload": {"text": "a b"}}, headers=_auth(bearer))
+
+        assert r.status_code == 200, r.get_data(as_text=True)
+        assert r.get_json()["reply"]["result"] == {"words": 2}
