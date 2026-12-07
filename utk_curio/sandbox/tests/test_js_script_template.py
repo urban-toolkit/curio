@@ -21,10 +21,9 @@ def test_an_input_whose_value_holds_the_scripts_placeholders_reaches_the_node_as
 
     value = {"each": list(PLACEHOLDERS), "within": f"a {' b '.join(PLACEHOLDERS)} c"}
 
-    result, _logs, stderr = run_js_script(
-        "return input_0;", {"input_0": value}, cwd=".", node_type="curio.builtin/js-computation",
-    )
+    ran = run_js_script("return input_0;", {"input_0": value}, cwd=".", node_type="curio.builtin/js-computation")
 
+    result, stderr = ran[0], ran[2]
     assert result is not None, "Node returned no result:\n" + "\n".join(stderr)
     run = json.loads(result)
     assert run["success"], run.get("error")
