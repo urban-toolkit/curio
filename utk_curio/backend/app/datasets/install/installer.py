@@ -190,12 +190,18 @@ def install_dataset_from_catalog(
             raise InstallerError(f"Failed to copy dataset files: {exc}") from exc
     # What its rows need beyond the table, which publishing kept for it: the
     # files its nodes derived and the collections they came from (``carry``).
+    # An add that cannot bring them keeps none of it, and says why.
     from utk_curio.backend.app.datasets.install import carry
 
+    name = manifest.name or dir_name
     try:
-        carry.from_catalog(dir_name, user_key, dest)
-    except (OSError, ValueError):
+        carry.from_catalog(dir_name, user_key, dest, name=name)
+    except Exception as error:
+        shutil.rmtree(dest, ignore_errors=True)
+        if isinstance(error, carry.FilesNotCopied):
+            raise InstallerError(str(error), error.status) from error
         logger.warning("What the rows of %s name could not be brought with it", dir_name, exc_info=True)
+        raise InstallerError(carry.files_not_copied(name), 500) from error
 
     return _index(
         user_key,

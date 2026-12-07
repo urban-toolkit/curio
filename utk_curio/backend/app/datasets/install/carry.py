@@ -17,9 +17,11 @@ and Save a copy and Apply a copy of its own of each file, handed to the
 execution account as the folder's other files are. It puts each collection
 they name that the shared catalog does not hold in the target's store under
 its own id, with only the files they name; and it points each row's ``path``
-at the target's copy of its file (:func:`point_paths_at`). A copy whose
-files cannot be copied raises, having taken back the runs' folders it put,
-and its caller says so in words (:func:`files_not_copied`).
+at the target's copy of its file (:func:`point_paths_at`). A copy that
+cannot finish first takes back all it put: the runs' folders, each
+collection it made, and the index of each collection it added rows to, as
+it was (:func:`_take_back`). One a full disk or another ``OSError`` stops
+raises :class:`FilesNotCopied`, whose words say so (:func:`files_not_copied`).
 
 Publishing keeps the same for the published dataset in a companion folder
 (:func:`publish`, :func:`companion`) beside the accounts' folders, on the same
@@ -43,6 +45,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
+from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+
 logger = logging.getLogger(__name__)
 
 #: In Curio's state folder, beside the accounts' folders: one companion
@@ -62,6 +66,30 @@ _FIXED_MARK = ".fixed-copies"
 #: The temporary name a start's fixed copy has, beside the file it replaces,
 #: and the one it has while it is written (``exec_folders.Folder.copy_in``).
 _FIXED_PART_RE = re.compile(r"^\.fixed\.[0-9a-f]{32}(\.part)?$")
+#: The mode of each file a copy or a publish writes of its own: read by
+#: every account, written by the server's alone, whatever the creation mask.
+_FILE_MODE = 0o644
+
+
+class FilesNotCopied(DatasetCatalogError):
+    """The files the rows of a dataset need could not be copied, for the
+    reason of the ``OSError`` it is raised from, in the words a route
+    answers with (:func:`files_not_copied`), once the copy took back all it
+    put (:func:`into_account`, :func:`publish`)."""
+
+    def __init__(self, name: str, error: BaseException | None = None):
+        super().__init__(files_not_copied(name, error), 500)
+
+
+def files_not_copied(name: str, error: BaseException | None = None) -> str:
+    """The words a publish, an add, Save a copy or an owner's Apply answers
+    with when the files the rows of *name* need could not be copied: with the
+    reason an ``OSError`` *error* gives by its number, and with none for any
+    other, so they name no path of the server."""
+    number = error.errno if isinstance(error, OSError) else None
+    if isinstance(number, int) and number > 0:
+        return f"The files of {name} could not be copied: {os.strerror(number)}."
+    return f"The files of {name} could not be copied."
 
 
 def companion(entry_name: str) -> Path:
@@ -125,6 +153,29 @@ class _Needs:
 
     folders: set[str] = field(default_factory=set)
     files: dict[str, set[str]] = field(default_factory=dict)
+
+
+@dataclass
+class _Extended:
+    """A collection an account held whose index a copy added rows to: its
+    store folder, its index, and a second name of the index it replaced,
+    None where none could be made, with that index's *table*."""
+
+    folder: Path
+    index: Path
+    earlier: Path | None
+    table: object
+
+
+@dataclass
+class _Put:
+    """What a copy into an account put there, for it to take back when it
+    cannot finish (:func:`_take_back`): the runs' folders it put, by name,
+    the collections it made, by store folder, and those it added rows to."""
+
+    folders: list = field(default_factory=list)
+    made: list = field(default_factory=list)
+    extended: list = field(default_factory=list)
 
 
 def _held(store: Path, dataset_id: str) -> Path | None:
@@ -214,16 +265,38 @@ def _bring_folder(source, name: str, into, *, mode=None) -> bool:
         return into.copy_tree_in(folder, name, mode=mode)
 
 
+def _new_file(path, flags) -> int:
+    """``open``'s opener of a file a copy or a publish writes of its own,
+    made anew at :data:`_FILE_MODE` whatever the creation mask, following no
+    link."""
+    fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), _FILE_MODE)
+    done = False
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, _FILE_MODE)
+        done = True
+        return fd
+    finally:
+        if not done:
+            os.close(fd)
+
+
 def _write_over(path: Path, table) -> None:
     """Write the Arrow *table* as the parquet file *path*: a new file renamed
     over it, never a write into it, since a copy's file may be a second name
-    of its source's (``datasets/install/copy.py``)."""
+    of its source's (``datasets/install/copy.py``). The file is
+    :data:`_FILE_MODE`, and the folders that hold it, made where they are
+    not there, ``0755`` by descriptor (``exec_folders.open_base``), whatever
+    the creation mask."""
     import pyarrow.parquet as pq
 
-    path.parent.mkdir(parents=True, exist_ok=True)
+    from utk_curio.sandbox.isolation import exec_folders
+
+    exec_folders.open_base(path.parent, create=True).close()
     partial = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.partial")
     try:
-        pq.write_table(table, partial)
+        with open(partial, "xb", opener=_new_file) as handle:
+            pq.write_table(table, handle)
         os.replace(partial, path)
     finally:
         partial.unlink(missing_ok=True)
@@ -259,15 +332,20 @@ def _write_carried_manifest(source: Path, target: Path) -> None:
     discovered = manifest.get("discoverySource")
     if isinstance(discovered, dict):
         manifest["discoverySource"] = {**discovered, "narrowed": True}
-    target.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    with open(target, "x", encoding="utf-8", opener=_new_file) as handle:
+        handle.write(json.dumps(manifest, indent=2))
 
 
-def _carry_collection(source: Path, target: Path, wanted: set[str]) -> bool:
+def _carry_collection(source: Path, target: Path, wanted: set[str], put: _Put | None = None) -> bool:
     """The collection in the store folder *source*, with only its rows of the
     files *wanted*, put in the store folder *target*: copied there under a
-    temporary name and renamed when *target* holds none, else the rows it
-    lacks added to its index. Its files stay in their source, read with the
-    reading account's own access. Whether it changed."""
+    temporary name and renamed when *target* holds none, its folders
+    ``0755`` and its files :data:`_FILE_MODE` whatever the creation mask,
+    else the rows it lacks added to its index. Its files stay in their
+    source, read with the reading account's own access. *put*, when given,
+    records a collection made, and one whose index it added rows to, with a
+    second name of the index it replaced (:func:`_take_back`). Whether it
+    changed."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -285,20 +363,35 @@ def _carry_collection(source: Path, target: Path, wanted: set[str]) -> bool:
         extra = _only(rows, lacking)
         if extra.num_rows == 0:
             return False
+        if put is not None:
+            put.extended.append(_Extended(target, index, _second_name(index), held))
         _write_over(index, pa.concat_tables([held, extra], promote_options="permissive"))
         return True
     # The folders that hold it, each made 0755 by descriptor when it is not there.
     exec_folders.open_base(target.parent, create=True).close()
     staging = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.partial")
     try:
-        staging.mkdir()
+        exec_folders.open_base(staging, create=True).close()
         _write_carried_manifest(source / "manifest.json", staging / "manifest.json")
         _write_over(staging / manifest.data_file, rows)
         os.replace(staging, target)
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
+    if put is not None:
+        put.made.append(target)
     return True
+
+
+def _second_name(index: Path) -> Path | None:
+    """A second name of the file *index*, beside it, that keeps it while a
+    copy replaces it (:func:`_take_back`); None where none can be made."""
+    earlier = index.with_name(f".{index.name}.{uuid.uuid4().hex[:8]}.earlier")
+    try:
+        os.link(index, earlier)
+    except OSError:
+        return None  # put back from the table read instead
+    return earlier
 
 
 def point_paths_at(data_file: Path, target_key: str) -> bool:
@@ -377,7 +470,7 @@ def _names_in(place: str) -> list | None:
     return names
 
 
-def into_account(source, target_key: str, folders: Iterable[Path]) -> None:
+def into_account(source, target_key: str, folders: Iterable[Path], *, name: str | None = None) -> None:
     """Bring into the account *target_key* what the rows of the dataset
     folders *folders*, its copies of the *source*'s (an :class:`Account` or a
     :class:`Companion`), need beyond their tables: the runs' folders they
@@ -389,69 +482,102 @@ def into_account(source, target_key: str, folders: Iterable[Path]) -> None:
     (:func:`_carry_collection`); and each row's ``path`` pointed at its copy
     of the file (:func:`point_paths_at`). What it holds already stays. One
     copy into an account at a time, under its store's lock. A copy that
-    cannot finish, a full disk among the reasons, raises its ``OSError``
-    once it has taken back the runs' folders it put (:func:`_take_back`)."""
+    cannot finish, for any reason, first takes back all it put
+    (:func:`_take_back`); one an ``OSError`` stops, a full disk among the
+    reasons, then raises :class:`FilesNotCopied`, naming the dataset *name*,
+    by default the first folder's (:func:`_name_of`), and any other error
+    is raised as it is."""
     from utk_curio.backend.app.common.file_locks import exclusive_lock
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
     from utk_curio.backend.app.datasets.repositories import index as index_repo
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
-    data_files = [file for folder in folders for file in _data_files(Path(folder))]
+    folders = [Path(folder) for folder in folders]
+    data_files = [file for folder in folders for file in _data_files(folder)]
     needs = _needs(data_files)
     if not needs.folders and not needs.files:
         return
     store = user_datasets_dir(target_key)
     store.mkdir(parents=True, exist_ok=True)
     with exclusive_lock(store / _LOCK_NAME, namespace=_LOCK_NAMESPACE, key=target_key):
-        put: list = []
+        put = _Put()
         try:
             if needs.folders:
                 # The folder of its runs' folders, made and handed to the
                 # execution user as a node finds it, reached following no link.
                 with media_dirs.media_folder(target_key, KEPT_MEDIA, create=True) as kept:
-                    for name in sorted(needs.folders):
-                        if _bring_folder(source, name, kept):
-                            put.append(name)
+                    for run_name in sorted(needs.folders):
+                        if _bring_folder(source, run_name, kept):
+                            put.folders.append(run_name)
             for dataset_id, wanted in sorted(needs.files.items()):
                 held = None if _shared(dataset_id) else source.collection(dataset_id)
                 if held is None:
                     continue
                 target = dataset_dir(target_key, held.name)
-                if _carry_collection(held, target, wanted):
+                if _carry_collection(held, target, wanted, put):
                     index_repo.safe_upsert_from_dir(target_key, target)
             for file in data_files:
                 point_paths_at(file, target_key)
-        except OSError:
+        except Exception as error:
             _take_back(target_key, put)
+            if isinstance(error, OSError):
+                raise FilesNotCopied(name or _name_of(folders), error) from error
             raise
+        for extended in put.extended:
+            if extended.earlier is not None:
+                extended.earlier.unlink(missing_ok=True)
 
 
-def _take_back(target_key: str, names) -> None:
-    """Remove the runs' folders *names* that a copy into the account
-    *target_key* put in its media folder and could not finish
-    (:func:`into_account`), by descriptor (``exec_folders.Folder.remove``).
-    What cannot be removed stays where nothing names it, for the sweep of
-    such folders (``kept.sweep_kept_media``)."""
+def _name_of(folders: list) -> str:
+    """The name the words of a copy of the dataset folders *folders* give
+    it: the first one's own, as its manifest names it, else its folder's."""
+    from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
+
+    if not folders:
+        return "the dataset"
+    try:
+        return load_dataset_manifest(folders[0]).name or folders[0].name
+    except (ManifestError, OSError, ValueError):
+        return folders[0].name
+
+
+def _take_back(target_key: str, put: _Put) -> None:
+    """Take back what a copy into the account *target_key* put and could not
+    finish (:func:`into_account`), *put*: each collection it made, from its
+    store and its index of datasets; the index of each collection it added
+    rows to, put back as it was, the collection kept; and the runs' folders
+    it put in its media folder, by descriptor
+    (``exec_folders.Folder.remove``). What cannot be removed stays where
+    nothing names it, for the sweep of such folders
+    (``kept.sweep_kept_media``)."""
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
-    if not names:
+    for made in put.made:
+        shutil.rmtree(made, ignore_errors=True)
+        index_repo.safe_forget(target_key, made.name)
+    for extended in put.extended:
+        try:
+            if extended.earlier is not None:
+                os.replace(extended.earlier, extended.index)
+                # Still there where the index was not replaced yet: the rename did nothing.
+                extended.earlier.unlink(missing_ok=True)
+            else:
+                _write_over(extended.index, extended.table)
+        except OSError:
+            logger.warning("The index of %s could not be put back as it was", extended.folder.name, exc_info=True)
+        index_repo.safe_upsert_from_dir(target_key, extended.folder)
+    if not put.folders:
         return
     with contextlib.suppress(OSError, ValueError):  # what stays, the sweep of unnamed folders removes
         with media_dirs.media_folder(target_key, KEPT_MEDIA) as kept:
-            for name in names:
-                kept.remove(name)
+            for run_name in put.folders:
+                kept.remove(run_name)
 
 
-def files_not_copied(name: str, error: OSError) -> str:
-    """The words a publish, Save a copy or an owner's Apply answers with when
-    the files the rows of *name* need could not be copied, for the reason
-    *error* gives."""
-    return f"The files of {name} could not be copied: {error.strerror or error}."
-
-
-def publish(publisher_key: str | None, entry: Path) -> None:
+def publish(publisher_key: str | None, entry: Path, *, name: str | None = None) -> None:
     """Keep for the published dataset *entry*, a folder of the shared
     catalog, what its rows need beyond its table, in its companion
     (:func:`companion`): every data file's record of the runs' folders its
@@ -461,36 +587,59 @@ def publish(publisher_key: str | None, entry: Path) -> None:
     collection the rows name that the shared catalog does not hold, with
     only the files they name. With no publisher, an entry no account's runs
     made, only the records. It replaces what an earlier publish of it
-    kept, once all of it is copied: a copy that cannot finish raises its
-    ``OSError`` and leaves the earlier one as it was. The folders it makes,
-    the one of every companion among them, are 0755 by descriptor whatever
-    the creation mask (``exec_folders.open_base``)."""
+    kept, once all of it is copied, that one set aside until the new one is
+    in place (:func:`_put_in_place`): a copy that cannot finish leaves the
+    earlier one as it was and keeps nothing of its own, and one an
+    ``OSError`` stops raises :class:`FilesNotCopied`, naming the dataset
+    *name*, by default the entry's own (:func:`_name_of`). The folders it
+    makes, the one of every companion among them, are 0755 by descriptor
+    whatever the creation mask (``exec_folders.open_base``)."""
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
-    data_files = _data_files(entry)
-    for file in data_files:
-        media_records.write_record(file)
-    needs = _needs(data_files) if publisher_key else _Needs()
-    source = Account(publisher_key) if publisher_key else None
     target = companion(entry.name)
     staging = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.partial")
     try:
+        data_files = _data_files(entry)
+        for file in data_files:
+            media_records.write_record(file)
+        needs = _needs(data_files) if publisher_key else _Needs()
+        source = Account(publisher_key) if publisher_key else None
         if needs.folders:
             with exec_folders.open_base(staging / KEPT_MEDIA, create=True) as kept:
-                for name in sorted(needs.folders):
-                    _bring_folder(source, name, kept, mode=exec_folders.FIXED_MODE)
+                for run_name in sorted(needs.folders):
+                    _bring_folder(source, run_name, kept, mode=exec_folders.FIXED_MODE)
         for dataset_id, wanted in sorted(needs.files.items()):
             held = None if _shared(dataset_id) else source.collection(dataset_id)
             if held is not None:
                 _carry_collection(held, staging / COLLECTIONS / held.name, wanted)
-        shutil.rmtree(target, ignore_errors=True)
-        if staging.exists():
-            os.replace(staging, target)
+        _put_in_place(staging, target)
+    except OSError as error:
+        raise FilesNotCopied(name or _name_of([entry]), error) from error
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
+
+
+def _put_in_place(staging: Path, target: Path) -> None:
+    """The companion *staging* put in place of *target*, the earlier one
+    moved beside it first and removed once the new one is in place, or put
+    back where the new one cannot be; with nothing staged, the earlier one
+    is removed."""
+    aside = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.earlier")
+    had = os.path.lexists(target)
+    if had:
+        os.replace(target, aside)
+    try:
+        if staging.exists():
+            os.replace(staging, target)
+    except OSError:
+        if had:
+            os.replace(aside, target)
+        raise
+    if had:
+        shutil.rmtree(aside, ignore_errors=True)
 
 
 def unpublish(entry_name: str) -> None:
@@ -499,13 +648,18 @@ def unpublish(entry_name: str) -> None:
     shutil.rmtree(companion(entry_name), ignore_errors=True)
 
 
-def from_catalog(entry_name: str, target_key: str, dest: Path) -> None:
+def from_catalog(entry_name: str, target_key: str, dest: Path, *, name: str | None = None) -> None:
     """Bring into the account *target_key* what the rows of *dest*, its copy
     of the published dataset *entry_name*, need beyond their table, from
-    what publishing kept for it (:func:`publish`)."""
-    root = companion(entry_name)
+    what publishing kept for it (:func:`publish`), as :func:`into_account`
+    brings it, naming the dataset *name* where it cannot. An entry whose
+    name no published dataset has holds nothing kept."""
+    try:
+        root = companion(entry_name)
+    except ValueError:
+        return  # not a published dataset's name: nothing was kept for it
     if root.is_dir():
-        into_account(Companion(root), target_key, [dest])
+        into_account(Companion(root), target_key, [dest], name=name)
 
 
 @dataclass
@@ -513,9 +667,10 @@ class _Fixed:
     """What a start did to the files publishing kept: how many it made fixed
     copies, how many names of accounts' runs' folders it pointed at them,
     how many published datasets name no publisher it reads, and how many
-    published datasets and files it left for the next start; and which
-    accounts' runs' folders it took the temporary names a stopped start left
-    out of (:func:`_point_at`)."""
+    published datasets, files and folders it left for the next start, a
+    folder it could not open or list among them; and which accounts' runs'
+    folders it took the temporary names a stopped start left out of
+    (:func:`_point_at`)."""
 
     files: int = 0
     names: int = 0
@@ -672,8 +827,9 @@ def _fix_run_folder(entry_dir: Path, name: str, publisher: str | None, others, f
     accounts' runs' folders *others* pointed at the copy (:func:`_fix_file`).
     The folder is walked whole by descriptor, each file done as the walk
     reads it, so one start does a folder of any size; as an add, it leaves
-    out what is more than ``exec_folders.DEPTH`` folders deep. A temporary
-    name a stopped start left goes."""
+    out what is more than ``exec_folders.DEPTH`` folders deep. A folder in it
+    the walk cannot open or list counts as left for the next start. A
+    temporary name a stopped start left goes."""
     from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
@@ -685,13 +841,15 @@ def _fix_run_folder(entry_dir: Path, name: str, publisher: str | None, others, f
     with run:
         # What publishing kept before is second names of what node code wrote.
         run.account = exec_folders.confined_uid()
-        for names, status in exec_folders.walk(run):
+        unread = [0]
+        for names, status in exec_folders.walk(run, unread=unread):
             if not names or not stat.S_ISREG(status.st_mode):
                 continue  # the folder itself, or one in it
             if _FIXED_PART_RE.match(names[-1]):
                 _remove(run, names)
             elif _unfixed(status, publisher, name, names):
                 _fix_file(run, names, status, others, fixed)
+        fixed.left += unread[0]
 
 
 def _unfixed(status, publisher: str | None, name: str, names) -> bool:

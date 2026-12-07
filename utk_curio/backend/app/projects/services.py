@@ -656,12 +656,14 @@ def _to_summary(
 
 def _to_detail(
     p, spec=None, outputs=None, dataset_install_warnings=None, spec_revision=None,
-    categories=None,
+    categories=None, files_not_copied=None,
 ) -> ProjectDetail:
     """*spec_revision* is the project's write counter (memo dev/124) — the
     number a client holds as its basis, which counts every write rather than
     only client saves. ``None`` falls back to the database column, for a
-    caller that has no user key to read the counter with."""
+    caller that has no user key to read the counter with. *files_not_copied*
+    is why a copy's outputs did not come, where their files could not be
+    copied."""
     return ProjectDetail(
         id=p.id,
         name=p.name,
@@ -678,6 +680,7 @@ def _to_detail(
         dataset_install_warnings=dataset_install_warnings or [],
         categories=categories or {},
         scenarios=scenarios.scenario_summaries(spec),
+        files_not_copied=files_not_copied,
     )
 
 
@@ -1251,8 +1254,9 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     # Copied once the new dataflow is committed: a copy waits for the copied
     # dataflow's spec lock, and none is waited for holding a write (#909).
     copied: List[OutputRef] = []
+    not_copied: Optional[str] = None
     if copied_from is not None:
-        from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+        from utk_curio.backend.app.datasets.install.carry import FilesNotCopied
 
         source_id, source_key = copied_from
         reason = OUTPUT_NOT_FOUND
@@ -1260,8 +1264,10 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
             copied = _copy_saved_outputs(
                 source_key, source_id, target_key=ukey, target_id=project_id, target_name=data.name, only=to_copy,
             )
-        except DatasetCatalogError as refused:
-            reason = str(refused)  # the files the outputs need could not be copied: no output came
+        except FilesNotCopied as refused:
+            # The files the outputs need could not be copied: no output came,
+            # and the copy's answer says why once, for the toast it shows.
+            reason = not_copied = str(refused)
         except Exception:  # noqa: BLE001 - as an install, a copy never blocks the create
             logger.exception("The saved outputs of %s could not be copied into %s", source_id, project_id)
         brought = {ref.node_id for ref in copied}
@@ -1272,7 +1278,8 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     return _to_detail(project, spec=effective_spec, outputs=persisted_refs + copied,
                       dataset_install_warnings=install_warnings,
                       spec_revision=storage.spec_revision(ukey, project_id),
-                      categories=_categories(user, project_id, effective_spec))
+                      categories=_categories(user, project_id, effective_spec),
+                      files_not_copied=not_copied)
 
 
 @owner_calls.operation("projects.write-created")
@@ -2798,21 +2805,20 @@ def _copy_saved_outputs(
 def _carry_into(source_key: str, target_key: str, placed: list, name: str) -> None:
     """Bring into the account *target_key* what the rows of the datasets
     *placed*, its copies of the account *source_key*'s, need beyond their
-    tables (``carry.into_account``). Where their files cannot be copied, the
-    datasets placed are removed from its store and its index, and it raises
-    a ``DatasetCatalogError`` whose words say so, naming the copied dataflow
-    *name* (``carry.files_not_copied``)."""
-    from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+    tables (``carry.into_account``). Where they cannot be brought, the
+    datasets placed are removed from its store and its index, and what
+    stopped it is raised: ``carry.FilesNotCopied``, whose words name the
+    copied dataflow *name*, where their files could not be copied."""
     from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
     try:
-        carry.into_account(carry.Account(source_key), target_key, placed)
-    except OSError as error:
+        carry.into_account(carry.Account(source_key), target_key, placed, name=name)
+    except Exception:
         for folder in placed:
             shutil.rmtree(folder, ignore_errors=True)
             index_repo.safe_forget(target_key, folder.name)
-        raise DatasetCatalogError(carry.files_not_copied(name, error), 500) from error
+        raise
 
 
 # ---------------------------------------------------------------------------

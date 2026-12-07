@@ -282,10 +282,12 @@ def _copy(from_key: str, to_key: str, dir_name: str) -> Path | None:
     store *to_key*, whole or not at all, and index it there, with the files
     its rows need (``carry.into_account``); None when that store holds it
     already. Raises when the first store no longer holds it, and, having
-    taken the copy back, when the files its rows need cannot be copied, in
-    words that say so (``carry.files_not_copied``)."""
+    taken the copy back, when its folder or the files its rows need cannot
+    be copied, in words that say so and name no path
+    (``carry.files_not_copied``)."""
     from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+    from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
     if not from_key:
@@ -298,24 +300,26 @@ def _copy(from_key: str, to_key: str, dir_name: str) -> Path | None:
     target = dataset_dir(to_key, dir_name)
     if (target / "manifest.json").is_file():
         return None
-    user_datasets_dir(to_key).mkdir(parents=True, exist_ok=True)
+    name = manifest.name or dir_name
     staging = target.with_name(f".{dir_name}.{uuid.uuid4().hex[:8]}.copy")
     try:
+        user_datasets_dir(to_key).mkdir(parents=True, exist_ok=True)
         shutil.copytree(source, staging)
         os.replace(staging, target)
+    except OSError as error:
+        raise DatasetCatalogError(carry.files_not_copied(name, error), 500) from error
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
     index_repo.safe_upsert_from_dir(to_key, target)
     # What its rows need beyond the table: the files his nodes derived and the
-    # collections they came from (``datasets/install/carry.py``).
-    from utk_curio.backend.app.datasets.install import carry
-
+    # collections they came from (``datasets/install/carry.py``), which says
+    # why where they cannot be copied.
     try:
-        carry.into_account(carry.Account(from_key), to_key, [target])
-    except OSError as error:
+        carry.into_account(carry.Account(from_key), to_key, [target], name=name)
+    except Exception:
         _forget_copy(to_key, target)
-        raise DatasetCatalogError(carry.files_not_copied(manifest.name or dir_name, error), 500) from error
+        raise
     return target
 
 

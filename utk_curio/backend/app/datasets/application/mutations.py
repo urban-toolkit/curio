@@ -838,11 +838,6 @@ class CatalogMutations:
         # The data's name in the entry, and a dict or list output's JSON, are
         # read before anything is written (:func:`_data_to_publish`).
         file_name, held_json = _data_to_publish(path_value, local_path, bundle_files)
-        # Publishing again replaces what the entry held: a node's output is a
-        # new file each run, so the last publish's file, its sidecars and a
-        # bundle's parts would otherwise stay, and every later add copy them.
-        earlier = _set_aside(dest)
-        data_file = _publish_data(dest, file_name, local_path, bundle_files, held_json, live=live)
 
         # ── Resolve the published title ───────────────────────────────────────
         # The hub manifest is the title other dataflows see, so it must never be
@@ -861,8 +856,9 @@ class CatalogMutations:
         publish_title = publish_title or catalog_id
         item["title"] = publish_title
 
-        # ── Write manifest.json with all fields ───────────────────────────────
-        from utk_curio.backend.app.datasets.domain.manifest import DatasetManifest, write_manifest
+        # ── manifest.json with all fields ─────────────────────────────────────
+        from utk_curio.backend.app.datasets.domain.manifest import DatasetManifest, replace_manifest
+        from utk_curio.backend.app.datasets.install import carry
 
         now = iso_from_timestamp()
         manifest_obj = DatasetManifest(
@@ -874,7 +870,7 @@ class CatalogMutations:
             publisher=str(self.user) if self.user else "Data Catalog",
             license=item.get("license") or "MIT",
             tags=item.get("tags") or [],
-            data_file=data_file,
+            data_file=f"data/{file_name}",
             major=1,
             source_label="Computed" if publish_is_computed else "Data Catalog",
             row_count=item.get("rowCount"),
@@ -895,13 +891,31 @@ class CatalogMutations:
             upstream_inputs=item.get("upstreamInputs"),
             dataflow_categories=self._declared_dataflow_categories(item),
         )
-        write_manifest(manifest_obj, dest)
 
-        # ── What its rows need beyond the table ──────────────────────────────
-        # The files its nodes derived and the collections they came from, kept
+        # ── Write the entry, whole or not at all ─────────────────────────────
+        # Publishing again replaces what the entry held: a node's output is a
+        # new file each run, so the last publish's file, its sidecars and a
+        # bundle's parts would otherwise stay, and every later add copy them.
+        # Its data, its manifest, and what its rows need beyond the table (the
+        # files its nodes derived and the collections they came from, kept
         # beside the accounts' folders while it is published, so an account
-        # that adds it reads them (``install/carry.py``).
-        _keep_for_published(self._paths._user_key() if self.user is not None else None, dest, earlier, publish_title)
+        # that adds it reads them: ``install/carry.py``) are written in one
+        # go. Where any of it fails, the entry is put back as the publish found
+        # it, and a file that could not be written is said in words.
+        publisher_key = self._paths._user_key() if self.user is not None else None
+        earlier = None
+        try:
+            earlier = _set_aside(dest)
+            _publish_data(dest, file_name, local_path, bundle_files, held_json, live=live)
+            replace_manifest(manifest_obj, dest)
+            carry.publish(publisher_key, dest, name=publish_title)
+        except Exception as error:
+            if earlier is not None:
+                _put_back(dest, earlier)
+            if isinstance(error, OSError):
+                raise DatasetCatalogError(carry.files_not_copied(publish_title, error), 500) from error
+            raise
+        _drop_set_aside(dest)
 
         item["dirName"] = dir_name
         item["updatedAt"] = iso_from_timestamp()
@@ -1010,7 +1024,7 @@ class CatalogMutations:
                 result = install_dataset_from_catalog(user_key, dir_name)
                 data_path = resolve_installed_data_path(user_key, result.manifest)
             except InstallerError as exc:
-                raise DatasetCatalogError(str(exc)) from exc
+                raise DatasetCatalogError(str(exc), exc.status) from exc
             item["path"] = data_path.as_posix()
             data_path.stat()  # a data file gone mid-install still raises OSError
             item["sizeBytes"] = data_size_bytes(result.manifest.format, data_path)
@@ -1998,72 +2012,69 @@ def _resolve_computed_install_title(
     return None
 
 
-#: The end of the name of a published entry's ``data`` folder while a publish
-#: that replaces it keeps it beside the entry (:func:`_set_aside`).
+#: The end of the names a publish that replaces a published entry keeps its
+#: manifest and its ``data`` folder under, beside the entry, until it is
+#: whole (:func:`_set_aside`).
 _SET_ASIDE = ".earlier"
 
 
-def _set_aside(dest: Path) -> tuple[bytes | None, Path | None]:
+def _set_aside(dest: Path) -> tuple[Path | None, Path | None]:
     """What a publish replaces in the shared catalog's entry *dest*, kept
-    until what its rows need is kept too (:func:`_keep_for_published`): the
-    bytes of its manifest, None for a first publish, and its ``data`` folder,
-    moved beside the entry, None where there is none to keep. A first
-    publish's ``data`` folder is emptied instead."""
+    beside it until the publish is whole (:func:`_drop_set_aside`) or put
+    back where it fails (:func:`_put_back`): a second name of its manifest,
+    None for a first publish, whose ``data`` folder is emptied instead, and
+    its ``data`` folder, moved aside, None where there is none to keep."""
     import os
     import uuid
 
+    named = f".{dest.name}.{uuid.uuid4().hex[:8]}"
+    manifest = dest.with_name(f"{named}.manifest{_SET_ASIDE}")
     try:
-        manifest = (dest / "manifest.json").read_bytes()
+        os.link(dest / "manifest.json", manifest)
     except FileNotFoundError:
-        manifest = None  # a first publish
+        shutil.rmtree(dest / "data", ignore_errors=True)
+        return None, None  # a first publish
     data = dest / "data"
-    if manifest is None or not data.is_dir():
-        shutil.rmtree(data, ignore_errors=True)
+    if not data.is_dir():
         return manifest, None
-    aside = dest.with_name(f".{dest.name}.{uuid.uuid4().hex[:8]}{_SET_ASIDE}")
-    os.replace(data, aside)
+    aside = dest.with_name(f"{named}{_SET_ASIDE}")
+    try:
+        os.replace(data, aside)
+    except OSError:
+        manifest.unlink(missing_ok=True)
+        raise
     return manifest, aside
 
 
-def _keep_for_published(publisher_key: str | None, dest: Path, earlier, name: str) -> None:
-    """Keep what the rows of the published entry *dest* need beyond its
-    table (``carry.publish``), then remove what publishes of it set aside
-    (:func:`_set_aside`). Where its files cannot be copied, the entry is put
-    back as the publish found it, *earlier*, none after a first publish
-    (:func:`_put_back`), and the publish fails with words that say so,
-    naming the dataset *name*."""
-    from utk_curio.backend.app.datasets.install import carry
-
-    try:
-        carry.publish(publisher_key, dest)
-    except OSError as error:
-        try:
-            _put_back(dest, earlier)
-        except OSError:
-            logger.warning("The entry %s could not be put back as it was", dest.name, exc_info=True)
-        raise DatasetCatalogError(carry.files_not_copied(name, error), 500) from error
-    for path in dest.parent.iterdir():
-        if path.name.startswith(f".{dest.name}.") and path.name.endswith(_SET_ASIDE):
-            shutil.rmtree(path, ignore_errors=True)
-
-
-def _put_back(dest: Path, earlier) -> None:
+def _put_back(dest: Path, earlier: tuple[Path | None, Path | None]) -> None:
     """The shared catalog's entry *dest* as a publish found it, *earlier*
     (:func:`_set_aside`): removed after a first publish, else its ``data``
-    folder and its manifest put back in place of the publish's."""
+    folder and its manifest put back in place of the publish's. What cannot
+    be put back is logged, and stays as the publish left it."""
     import os
-    import uuid
 
     manifest, aside = earlier
-    if manifest is None:
-        shutil.rmtree(dest, ignore_errors=True)
-        return
-    shutil.rmtree(dest / "data", ignore_errors=True)
-    if aside is not None:
-        os.replace(aside, dest / "data")
-    partial = dest / f".manifest.json.{uuid.uuid4().hex}.part"
     try:
-        partial.write_bytes(manifest)
-        os.replace(partial, dest / "manifest.json")
-    finally:
-        partial.unlink(missing_ok=True)
+        if manifest is None:
+            shutil.rmtree(dest, ignore_errors=True)
+            return
+        shutil.rmtree(dest / "data", ignore_errors=True)
+        if aside is not None:
+            os.replace(aside, dest / "data")
+        os.replace(manifest, dest / "manifest.json")
+        # Still there where the manifest was not replaced yet: the rename did nothing.
+        manifest.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("The entry %s could not be put back as it was", dest.name, exc_info=True)
+
+
+def _drop_set_aside(dest: Path) -> None:
+    """Remove what publishes of the shared catalog's entry *dest* set aside
+    beside it (:func:`_set_aside`), once one is whole."""
+    for path in dest.parent.iterdir():
+        if not (path.name.startswith(f".{dest.name}.") and path.name.endswith(_SET_ASIDE)):
+            continue
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)
