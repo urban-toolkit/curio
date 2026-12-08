@@ -28,6 +28,9 @@ RASTER_FILE = "raster.tif"
 ENVELOPE_FILE = "envelope.json"
 #: The file ``js.inputs`` writes: a JavaScript node's inputs as JSON.
 INPUTS_FILE = "inputs.json"
+#: The file ``js.result`` writes: the value a JavaScript node's result line
+#: holds, as JSON.
+RESULT_VALUE_FILE = "value.json"
 #: The file ``bundle.zip`` writes.
 ZIP_FILE = "bundle.zip"
 #: The file ``geo.preview`` and ``json.preview`` write: a page of a

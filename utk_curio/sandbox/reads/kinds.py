@@ -3,8 +3,9 @@
 process when its isolation is off, the same function either way.
 
 *values* are the read's inputs as its child rebuilt them (``reads.artifact``,
-``reads.node_input``, ``reads.file``), *options* the read's plain JSON, and
-*folder* the read's own folder, where it writes its files. Each returns
+``reads.node_input``, ``reads.file``, and ``reads.held`` as its file's path),
+*options* the read's plain JSON, and *folder* the read's own folder, where it
+writes its files. Each returns
 ``(answer, files)``: the JSON the read answers with, and each file it wrote
 in *folder* as ``(name, media type)``. A refusal is raised as
 ``rasters.RasterRefused`` or ``reads.ReadRefused``, with the status a route
@@ -98,6 +99,52 @@ def js_dataset(values, options, folder):
         return None, []
     made = serialize_output(frame, folder)
     return made, [(made["file"], "application/vnd.apache.parquet")]
+
+
+def js_result(values, options, folder):
+    """A JavaScript node's result line of another layout than its wrapper
+    writes (``worker._js_result``), the file *values* holds, parsed here.
+    Answers what it tells of its run but its value (:func:`result_told`).
+    Its value, when the line holds one, is written as JSON
+    (``reads.RESULT_VALUE_FILE``), which the server keeps unparsed when it
+    is a list or dict. None, with no file, for text that is no JSON
+    object."""
+    from utk_curio.sandbox.reads import RESULT_VALUE_FILE, geo_open
+
+    geo_open.require("json")
+    try:
+        with open(values[0], encoding="utf-8") as handle:
+            run_result = json.load(handle)
+    except ValueError:
+        return None, []
+    if not isinstance(run_result, dict):
+        return None, []
+    if "value" not in run_result:
+        return result_told(run_result), []
+    with open(os.path.join(folder, RESULT_VALUE_FILE), "w", encoding="utf-8") as handle:
+        json.dump(run_result["value"], handle, ensure_ascii=False, separators=(",", ":"))
+    return result_told(run_result), [(RESULT_VALUE_FILE, "application/json")]
+
+
+def result_told(run_result) -> dict:
+    """What the JSON object *run_result* of a JavaScript node's result line
+    of another layout tells of its run but its value: whether it succeeded,
+    and its logs and its error when the line holds them, as text, a log
+    line or an error that is not text as its JSON. The same whether the
+    line was parsed in a read (:func:`js_result`) or by the server
+    (``worker._js_result``)."""
+    told = {"success": bool(run_result.get("success"))}
+    logs = run_result.get("logs")
+    if logs is not None:
+        told["logs"] = [_as_text(line) for line in (logs if isinstance(logs, list) else [logs])]
+    if run_result.get("error") is not None:
+        told["error"] = _as_text(run_result["error"])
+    return told
+
+
+def _as_text(value) -> str:
+    """*value* as text: itself when it is text, else its JSON."""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
 def json_wrapper(values, options, folder):
@@ -435,6 +482,7 @@ KINDS = {
     "artifact.envelope": artifact_envelope,
     "js.inputs": js_inputs,
     "js.dataset": js_dataset,
+    "js.result": js_result,
     "json.wrapper": json_wrapper,
     "dataset.extent": dataset_extent,
     "bundle.zip": bundle_zip,

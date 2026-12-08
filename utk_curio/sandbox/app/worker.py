@@ -23,6 +23,7 @@ connection guard in util/db.py, not by a lock of its own.
 import collections
 import contextlib
 import os
+import re
 import sys
 import threading
 import time
@@ -39,6 +40,7 @@ from utk_curio.sandbox.util.node_runtime import (
     node_modules_dir,
     resolve_pkg_entry_url,
 )
+from utk_curio.sandbox.util.js_inputs import JSON_NUMBER, JSON_STRING, JSON_WORDS
 from utk_curio.sandbox.util.secrets import make_curio_secret
 from utk_curio.sandbox.util.stored_inputs import InputNotLoaded, NotALiteral, raster_from_output, read_bundle
 
@@ -1544,38 +1546,63 @@ _RESULT_STARTS = {
     False: ('{"success":false,"logs":', ',"error":'),
 }
 
+#: A result line's logs as Curio's wrapper writes them: a list of strings.
+_LOGS = re.compile(rf'\[(?:{JSON_STRING}(?:,{JSON_STRING})*+)?\]')
+#: A result line's error as Curio's wrapper writes it: a string.
+_ERROR = re.compile(JSON_STRING)
+#: A result line's value that is no list or dict: one string, number or word.
+_SCALAR = re.compile(rf'(?:{JSON_STRING}|{JSON_NUMBER}|{JSON_WORDS})')
+#: JSON's white space, as ``str.strip`` takes it.
+_JSON_SPACES = ' \t\n\r'
 
-def _js_result(text):
+#: The most of a result line of another layout than its wrapper's, in
+#: characters, that the sandbox server parses itself, as it parses a stored
+#: wrapper's JSON (``staging.WRAPPER_PARSED_HERE``): a longer one is parsed
+#: only in a read of its own (:func:`_js_result_read`).
+RESULT_PARSED_HERE = 1 << 20
+
+
+def _js_result(text, read_isolation=None):
     """``(run_result, kept)`` of the result line *text* of a JavaScript run,
     what follows its prefix: ``run_result`` its ``success``, ``logs`` and
     ``error`` or ``value``, and ``kept`` a value that is a list or dict as
-    ``(kind, its JSON)``, which stays the text Node wrote, unparsed; else
-    None. A line as Curio's wrapper writes it has only its logs, its error
+    ``(kind, its JSON)``, which stays text, unparsed here; else None. A
+    line as Curio's wrapper writes it has only its logs, its error
     and a value that is no list or dict parsed here (:func:`_wrapper_result`).
     A line of another layout, which a run's code can print itself, is parsed
-    here whole, up to the most a run's manifest holds, in characters
-    (``protocol.MAX_MANIFEST_BYTES``). Raises ``ValueError`` for a line past
-    that, and for one that is no JSON object."""
+    here up to :data:`RESULT_PARSED_HERE`, and a longer one only in a read
+    of its own (:func:`_js_result_read`), under *read_isolation*; either
+    way its logs and its error are text (``kinds.result_told``). Raises
+    ``ValueError`` for a line that is no JSON object, and
+    ``reads.ReadRefused`` for one that read refused or could not make."""
     import json
 
-    from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
+    from utk_curio.sandbox.reads.kinds import result_told
 
     found = _wrapper_result(text)
     if found is not None:
         return found
-    if len(text) > MAX_MANIFEST_BYTES:
-        raise ValueError("a result line of another layout, longer than Curio parses here")
+    if len(text) > RESULT_PARSED_HERE:
+        return _js_result_read(text, read_isolation)
     run_result = json.loads(text)
     if not isinstance(run_result, dict):
         raise ValueError("a result line that is no JSON object")
-    return run_result, None
+    told = result_told(run_result)
+    if 'value' in run_result:
+        told['value'] = run_result['value']
+    return told, None
 
 
 def _wrapper_result(text):
     """:func:`_js_result` of a line as Curio's wrapper writes it, its logs
     first (:data:`_RESULT_STARTS`); None for a line of any other layout.
     Its logs are a list of strings, in whose JSON a ``]`` followed by the
-    key outside a string is their end: the first one."""
+    key outside a string is their end: the first one. Each part is what the
+    wrapper writes before any of it is parsed: the logs a list of strings
+    (:data:`_LOGS`), an error a string (:data:`_ERROR`), and the value a
+    list or dict, kept as its text, or one string, number or word
+    (:func:`_value_part`), white space around the error and the value
+    left out."""
     import json
 
     for success, (start, key) in _RESULT_STARTS.items():
@@ -1586,24 +1613,99 @@ def _wrapper_result(text):
     end = text.find(']' + key, len(start))
     if end < 0:
         return None
-    rest = text[end + 1 + len(key):-1]
+    logs, rest = text[len(start):end + 1], text[end + 1 + len(key):-1].strip(_JSON_SPACES)
+    if _LOGS.fullmatch(logs) is None:
+        return None
     try:
-        logs = json.loads(text[len(start):end + 1])
-        if not (isinstance(logs, list) and all(isinstance(line, str) for line in logs)):
-            return None
         if not success:
-            error = json.loads(rest)
-            return ({'success': False, 'logs': logs, 'error': error}, None) if isinstance(error, str) else None
-        if rest[:1] in ('[', '{'):
-            return {'success': True, 'logs': logs}, ('list' if rest[0] == '[' else 'dict', rest)
-        return {'success': True, 'logs': logs, 'value': json.loads(rest)}, None
+            if _ERROR.fullmatch(rest) is None:
+                return None
+            return {'success': False, 'logs': json.loads(logs), 'error': json.loads(rest)}, None
+        kept, value = _value_part(rest)
+        run_result = {'success': True, 'logs': json.loads(logs)}
+        if kept is None:
+            run_result['value'] = value
+        return run_result, kept
     except ValueError:
         return None
 
 
+def _value_part(text):
+    """``(kept, value)`` of a result line's value, *text* its JSON, white
+    space around it left out: a list or dict kept as ``(kind, its text)``,
+    unparsed, its value None; else one string, number or word
+    (:data:`_SCALAR`) parsed as its value, with nothing kept. Raises
+    ``ValueError`` for any other text."""
+    import json
+
+    if text[:1] in ('[', '{'):
+        return ('list' if text[0] == '[' else 'dict', text), None
+    if _SCALAR.fullmatch(text) is None:
+        raise ValueError("a value that is no list, dict, string, number or word")
+    return None, json.loads(text)
+
+
+def _js_result_read(text, read_isolation):
+    """:func:`_js_result` of the result line *text* of another layout than
+    the wrapper's, past :data:`RESULT_PARSED_HERE`, parsed by the read
+    ``js.result``, in a process of its own under *read_isolation*'s
+    ``runner.IsolationConfig`` while this sandbox parses a node's JSON only
+    there (``geo_open.in_a_child_only``), else here, the same function
+    either way. Its answer holds the run's ``success``, ``logs`` and
+    ``error`` as text, which this process parses; its value comes as the
+    JSON the read wrote of it, read here as a line's value is
+    (:func:`_value_part`), up to :data:`MAX_RESULT_LINE`. Raises
+    ``ValueError`` for a line that is no JSON object, and
+    ``reads.ReadRefused`` when the read is refused or cannot be made, or
+    the value holds more than Curio keeps."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.reads import RESULT_VALUE_FILE
+    from utk_curio.sandbox.reads.geo_open import in_a_child_only
+    from utk_curio.sandbox.util.parsers import output_past_the_limit
+
+    isolation = read_isolation() if read_isolation is not None and in_a_child_only("json") else None
+    try:
+        result = reads.read("js.result", [reads.held(text.encode("utf-8"))], isolation=isolation)
+        try:
+            told, held = result.json, None
+            if RESULT_VALUE_FILE in result.files:
+                with result.open(RESULT_VALUE_FILE) as handle:
+                    held = handle.read(MAX_RESULT_LINE + 1)
+        finally:
+            result.close()
+    except reads.ReadFailed as failed:
+        raise reads.ReadRefused(500, "read-failed", str(failed)) from None
+    except OSError:
+        raise reads.ReadRefused(
+            500, "read-failed", "The value this node's result line holds could not be read.",
+        ) from None
+    run_result = _told_result(told)
+    if held is None:
+        return run_result, None
+    if len(held) > MAX_RESULT_LINE:
+        raise output_past_the_limit(MAX_RESULT_LINE)
+    kept, value = _value_part(held.decode("utf-8").strip(_JSON_SPACES))
+    if kept is None:
+        run_result['value'] = value
+    return run_result, kept
+
+
+def _told_result(told):
+    """The ``run_result`` the read ``js.result`` answered, *told*, once it
+    holds what that read answers (``kinds.result_told``): ``success``, a
+    bool, and the ``logs``, a list of strings, and the ``error``, a string,
+    when the line held them. Raises ``ValueError`` for None, which that read
+    answers for a line that is no JSON object, and for anything else."""
+    if not (isinstance(told, dict) and isinstance(told.get('success'), bool)
+            and isinstance(told.get('logs', []), list) and all(isinstance(line, str) for line in told.get('logs', []))
+            and isinstance(told.get('error', ''), str) and set(told) <= {'success', 'logs', 'error'}):
+        raise ValueError("a result line that is no JSON object, or a read's answer of another kind")
+    return dict(told)
+
+
 def _keep_js_value(kind, text, node_type, session_id):
     """Keep the list or dict a JavaScript node returned, *kind*, *text* its
-    JSON as Node wrote it, unparsed, compressed as the store keeps a Python
+    JSON (:func:`_js_result`), unparsed, compressed as the store keeps a Python
     node's (``parsers._keep_json_artifact``): its id. One whose JSON holds
     more than :data:`MAX_RESULT_LINE` bytes is refused as a Python node's
     output of that size is (``parsers.output_past_the_limit``)."""
@@ -1625,9 +1727,10 @@ def _keep_js_value(kind, text, node_type, session_id):
 
 def _may_be_a_table(kind, text):
     """Whether the list or dict a JavaScript node returned, *text* its JSON
-    as Node wrote it, may be a table (``parsers.js_value_to_saveable_frame``),
-    told without parsing it: a list whose first element is an object, or a
-    dict that names a FeatureCollection."""
+    (:func:`_js_result`), may be a table
+    (``parsers.js_value_to_saveable_frame``), told without parsing it: a
+    list whose first element is an object, or a dict that names a
+    FeatureCollection."""
     return text.startswith('[{') if kind == 'list' else '"FeatureCollection"' in text
 
 
@@ -1688,8 +1791,8 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     Input is loaded from Python DuckDB, serialized to JSON, and embedded directly
     in the script piped to `node --input-type=commonjs` via stdin - no temp files.
     The result arrives as a specially-prefixed stdout line (:func:`_js_result`)
-    and is stored in Python DuckDB: a list or dict as the JSON Node wrote,
-    unparsed (:func:`_keep_js_value`), the table it is, when the node saves it,
+    and is stored in Python DuckDB: a list or dict as its JSON, unparsed
+    here (:func:`_keep_js_value`), the table it is, when the node saves it,
     made by a read (:func:`_js_dataset`), and any other value as execute_code()
     stores it. Each raster read for the run is closed once Node has ended,
     whatever the run ends with.
@@ -1810,10 +1913,15 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
             return {'stdout': [], 'stderr': err, 'output': {'path': '', 'dataType': 'str'}}
 
         try:
-            run_result, kept = _js_result(result_json)
+            run_result, kept = _js_result(result_json, read_isolation)
         except ValueError:
             return {'stdout': [], 'stderr': 'Node.js returned malformed result JSON.',
                     'output': {'path': '', 'dataType': 'str'}}
+        except reads.ReadRefused as refused:
+            # The read that parses a result line of another layout was
+            # refused, or could not be made: the run fails in its words, as
+            # Node has run, never marked as refused before it ran.
+            return {'stdout': [], 'stderr': str(refused), 'output': {'path': '', 'dataType': 'str'}}
 
         if not run_result.get('success'):
             return {
