@@ -58,6 +58,9 @@ def package_seed_lock(user_key: str, *, shared: bool = False):
     Never hold it across provider calls, network access, dependency
     installation, subprocess execution, package-backend invocation, or project
     writes, and never acquire another store lock underneath it — it is a leaf.
+    Its one exception is the account's backend pins
+    (``backend_runtime._pins_held``), which a seed pass takes under it to pin
+    each copy it puts in place, and which takes no lock beneath it.
     """
     base = user_packages_dir(user_key)
     base.mkdir(parents=True, exist_ok=True)

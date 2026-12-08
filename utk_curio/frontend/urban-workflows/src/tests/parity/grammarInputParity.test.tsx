@@ -62,7 +62,7 @@ jest.mock("@urban-toolkit/autk-grammar", () => ({
 }), { virtual: true });
 jest.mock("@urban-toolkit/autk-db", () => ({
   AutkDb: jest.fn(),
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395",
+  DEFAULT_WORKSPACE_CRS: "EPSG:3395",
 }), { virtual: true });
 
 import { useVegaBehavior } from "../../adapters/node/vegaBehavior";

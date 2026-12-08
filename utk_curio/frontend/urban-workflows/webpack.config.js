@@ -1,3 +1,4 @@
+const fs = require("fs");
 const path = require("path");
 const webpack = require("webpack");
 const HtmlWebpackPlugin = require("html-webpack-plugin");
@@ -8,6 +9,17 @@ const IconChunksAsWritten = require("./webpack/iconChunks");
 // resolve that package from `utk-ts/node_modules`, which may be incomplete. Pin the Vega/D3
 // stack to this app's node_modules so hoisted transitive deps (vega-util, d3-format, …) always resolve.
 const nm = (...segments) => path.join(__dirname, "node_modules", ...segments);
+
+// webpack resolves a module's imports from the module's real path
+// (resolve.symlinks), so an alias keyed by a file must name its real path,
+// or a symlinked node_modules would never match it.
+const realPath = (file) => {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    return file;
+  }
+};
 
 module.exports = {
   entry: "./src/index.tsx",
@@ -68,6 +80,16 @@ module.exports = {
       // path, so it is listed, and the index still comes from "module".
       "@fortawesome/free-solid-svg-icons": nm("@fortawesome", "free-solid-svg-icons"),
       "@fortawesome/free-brands-svg-icons": nm("@fortawesome", "free-brands-svg-icons"),
+      // monaco-editor sanitizes the HTML of its hovers and suggestions with a
+      // copy of DOMPurify of its own (3.2.7 in monaco-editor 0.55.1), which
+      // Dependabot cannot see. This sends it to the dompurify package, at the
+      // floor package.json's overrides set (tests/bundling/monacoDompurify.test.ts).
+      // Monaco then uses the package's one shared instance: it removes every
+      // hook after each call, and a setConfig call would override the config
+      // it passes. Code of Curio's own that needs DOMPurify should make an
+      // instance of its own, with DOMPurify(window).
+      [realPath(nm("monaco-editor", "esm", "vs", "base", "browser", "dompurify", "dompurify.js"))]:
+        nm("dompurify", "dist", "purify.es.mjs"),
     },
   },
   devtool: "source-map",
@@ -130,8 +152,8 @@ module.exports = {
         type: 'asset/resource',
       },
       {
-        // autk-db picks DuckDB's worker and wasm from a copy of
-        // import.meta.url, which webpack cannot follow; this writes the URLs
+        // autk-db picks DuckDB's worker and wasm beside a base URL,
+        // import.meta.url by default, which webpack cannot follow; this writes the URLs
         // out so they are emitted as assets. See webpack/autkDbDuckdbAssets.js.
         test: /[\\/]@urban-toolkit[\\/]autk-db[\\/]dist[\\/]browser\.js$/,
         use: [require.resolve('./webpack/autkDbDuckdbAssets.js')],

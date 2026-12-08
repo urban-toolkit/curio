@@ -29,6 +29,7 @@ from utk_curio.backend.app.monitor import counters as _monitor_counters
 from utk_curio.backend.app.monitor import errors as _monitor_errors
 from utk_curio.backend.app.monitor import usage as _monitor_usage
 from utk_curio.backend.config import CURIO_DEFAULT_SAVE_NODE_OUTPUT
+from utk_curio.sandbox import run_place
 
 # The sandbox round trip for one node run, in seconds. It was 120 historically;
 # bumped so legitimate long-running nodes (large CSV loads, heavy spatial ops,
@@ -101,16 +102,59 @@ def parse_input_slots(raw) -> tuple[int, ...] | None:
     return slots if all(0 <= s <= 255 for s in slots) else None
 
 
+def _named_output(req_input: dict) -> str | None:
+    """The stored output *req_input* names it was read from: its
+    ``filename``, else its ``path``, the first that is not blank, as
+    ``executionInputRef`` (``utils/flowOutputRef.ts``) tells one; None when
+    it names none."""
+    for key in ('filename', 'path'):
+        name = req_input.get(key)
+        if isinstance(name, str) and name.strip():
+            return name
+    return None
+
+
+def _element_ref(element):
+    """An element of an ``outputs`` bundle as a run reads it: one that names
+    its stored output only by a ``filename``, as a Data Pool of one layer
+    read from one artifact hands it on to one circle of several, is read by
+    that name, as a run on the server hands it on (``{path}``); any other
+    element is read as it is."""
+    if not isinstance(element, dict):
+        return element
+    path = element.get('path')
+    if isinstance(path, str) and path.strip():
+        return element
+    name = element.get('filename')
+    if not isinstance(name, str) or not name.strip():
+        return element
+    return {'path': name, **({'dataType': element['dataType']} if 'dataType' in element else {})}
+
+
 def parse_input_ref(req_input: dict | None) -> dict:
-    """Normalize the input reference field from execution requests. A reference
-    that names no type (an output a dataflow saved before outputs carried
-    theirs restores as its path alone) is read by its path, as any is."""
+    """Normalize the input reference field from execution requests.
+
+    An input that names its stored output is read by that name, whatever it
+    also holds inline, as a play posts it (``executionInputRef``): a Data
+    Pool's several layers read from one artifact name it, and a run on the
+    server that reuses the pool's output hands them on inline beside it. A
+    ``filename`` names it before a ``path``, unless it is blank. An
+    ``outputs`` bundle that names none is its ``data``, read element by
+    element, which must be a list (:func:`outputs_data_problem`), each element
+    by the same rule (:func:`_element_ref`). A reference that names no type
+    (an output a dataflow saved before outputs carried theirs restores as its
+    path alone) is read by its path, as any is."""
     result = {'path': '', 'dataType': ''}
     if not req_input:
         return result
     data_type = req_input.get('dataType') or ''
-    if data_type == 'outputs' and 'data' in req_input:
-        result['path'] = req_input['data']
+    name = _named_output(req_input)
+    if name is not None:
+        result['path'] = name
+        result['dataType'] = data_type if data_type != 'outputs' else 'file'
+    elif data_type == 'outputs' and 'data' in req_input:
+        data = req_input['data']
+        result['path'] = [_element_ref(element) for element in data] if isinstance(data, list) else data
         result['dataType'] = 'outputs'
     elif 'filename' in req_input:
         result['path'] = req_input['filename']
@@ -127,15 +171,41 @@ MAX_SAVED_INPUTS = 64
 
 def input_names(input_ref: dict) -> list[str]:
     """The output names a run's input ref reads: its one name, or, for a node
-    with several inputs (``outputs``), each element's."""
+    with several inputs (``outputs``), each element's, once."""
     path = (input_ref or {}).get('path')
     if isinstance(path, str):
         return [path] if path else []
+    return list(dict.fromkeys(element_names(input_ref)))
+
+
+def element_names(input_ref: dict) -> list[str]:
+    """The output name each element of a run's ``outputs`` input ref reads,
+    in its place: a name two elements read is there twice, and an element
+    that names none adds none."""
+    path = (input_ref or {}).get('path')
     names = []
     for elem in path if isinstance(path, (list, tuple)) else []:
         name = elem.get('path') if isinstance(elem, dict) else elem
-        if isinstance(name, str) and name and name not in names:
+        if isinstance(name, str) and name:
             names.append(name)
+    return names
+
+
+def inline_raster_names(input_ref: dict) -> list[str]:
+    """The outputs the elements a run's ``outputs`` input holds inline read a
+    raster from: the ``artifact`` each Python node's raster among them names
+    (``stored_inputs.python_rasters``), as a Data Pool hands one on. The
+    raster is read from that output (``staging.stage_outputs_list``), so the
+    run reads it as one of its inputs."""
+    from utk_curio.sandbox.util.stored_inputs import is_ref, python_rasters
+
+    path = (input_ref or {}).get('path')
+    names = []
+    for elem in path if isinstance(path, list) else []:
+        for envelope in [] if is_ref(elem) else python_rasters(elem):
+            name = envelope.get('artifact')
+            if isinstance(name, str) and name and name not in names:
+                names.append(name)
     return names
 
 
@@ -218,10 +288,29 @@ def inline_rows_problem(run: "NodeRun", *, language: str) -> str | None:
     raw = run.input
     if not isinstance(raw, dict) or 'data' not in raw or raw.get('dataType') == 'outputs':
         return None
-    if any(isinstance(raw.get(key), str) and raw[key].strip() for key in ('filename', 'path')):
+    if _named_output(raw) is not None:
         return None
     read = (input_names_read if language == 'python' else input_names_read_js)(run.code or '')
     return INLINE_ROWS_MESSAGE.format(name=input_name(read[0])) if read else None
+
+
+#: What a run answers when its input says it holds several inputs but its
+#: ``data`` is no list of them (:func:`outputs_data_problem`).
+OUTPUTS_DATA_MESSAGE = (
+    "This node's input says it holds several inputs, but its data is not a list of them, "
+    "so this node does not run."
+)
+
+
+def outputs_data_problem(raw) -> str | None:
+    """:data:`OUTPUTS_DATA_MESSAGE` when *raw*, a run's input, is an
+    ``outputs`` bundle that names no stored output and whose ``data`` is no
+    list, which no run reads as several inputs; None otherwise."""
+    if not isinstance(raw, dict) or raw.get('dataType') != 'outputs' or 'data' not in raw:
+        return None
+    if _named_output(raw) is not None or isinstance(raw['data'], list):
+        return None
+    return OUTPUTS_DATA_MESSAGE
 
 
 def _foreign_wrapped(dataflow_id: str | None, wrapped: list[str] | None, saved_inputs: dict) -> bool:
@@ -837,7 +926,6 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
     run's own folder, *media_dir*, whose files count in its size, and the
     folders the outputs it read name (*names*, the saved ones among them
     *saved*, ``kept.folders_named_by``), since its rows may hand on theirs."""
-    from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.runs import kept
 
     if not (isinstance(output, dict) and output.get("path")):
@@ -854,11 +942,28 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
             kept_on, run.node_id, key, kept_run.session_id, output,
             private_to=private_to, made_by=kept_run.made_by,
             media_folders=kept.folders_named_by(kept_on, names, saved=saved),
-            media_bytes=media_dirs.folder_bytes(media_dir),
+            media_bytes=_run_folder_bytes(user, run, media_dir),
         )
     except Exception as e:  # noqa: BLE001 - the run's reply goes out either way
         print(f"[node_exec] could not keep the output of node {run.node_id}: "
               f"{e.__class__.__name__}: {e}", flush=True)
+
+
+def _run_folder_bytes(user, run: NodeRun, media_dir: str | None) -> int | None:
+    """The bytes of the files a run derived in its own folder, *media_dir*,
+    reached by its names in the media folder it was made in
+    (``exec_collections.media_dir_for``, ``media_dirs.kept_bytes``): 0 for
+    a run with no such folder, a JavaScript run's."""
+    from utk_curio.backend.app.discovery.application.exec_collections import run_visitor
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.util.collections import kept_of
+
+    name = kept_of(media_dir)
+    if name is None:
+        return 0
+    user_key = exec_user_key(user)
+    visitor = run_visitor(user_key, viewers_step=run.kept_media is not None)
+    return media_dirs.kept_bytes(user_key, media_dirs.derived_names(visitor, kept=name))
 
 
 @dataclass(frozen=True)
@@ -887,16 +992,25 @@ def _input_access(user, session_token, run: NodeRun, input_ref: dict) -> _InputA
     # dataflow.
     visitor = _hosted_guests_play(user, session_token, run)
     kept_on = (run.kept_on or run.dataflow_id) if visitor is None else visitor.copy
+    # The outputs a raster held inline is read from count among the inputs:
+    # resolved and checked as they are.
     names = input_names(input_ref)
+    names += [name for name in inline_raster_names(input_ref) if name not in names]
     saved_inputs = resolve_saved_inputs(names, run.dataflow_id)
     # What a wrapper among the inputs names is read for the run too, so it is
     # resolved and checked as the inputs are. A run whose wrapper the sandbox
-    # cannot describe is not kept.
+    # cannot describe is not kept, nor is one whose input holds a value of its
+    # own, which its key does not hold (``kept.holds_inline``).
+    from utk_curio.backend.app.runs import kept
+
     wrapped = wrapped_input_names(user, run, input_ref, saved_inputs, kept_on=kept_on)
     names += [name for name in wrapped or [] if name not in names]
     if wrapped:
         saved_inputs = {**resolve_saved_inputs(wrapped, run.dataflow_id), **saved_inputs}
-    kept_run = None if wrapped is None else _kept_run(user, run, names, saved_inputs, kept_on=kept_on)
+    kept_run = (
+        None if wrapped is None or kept.holds_inline(run.input)
+        else _kept_run(user, run, names, saved_inputs, kept_on=kept_on)
+    )
     if kept_run is None:
         saved_inputs = {
             **saved_inputs,
@@ -1104,10 +1218,10 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     label = _LABELS[language]
     tag = label.lstrip('/')
     input_ref = parse_input_ref(run.input)
-    inline_rows = inline_rows_problem(run, language=language)
-    if inline_rows:
+    refused = outputs_data_problem(run.input) or inline_rows_problem(run, language=language)
+    if refused:
         return {
-            'stdout': [], 'stderr': inline_rows, 'input': input_ref,
+            'stdout': [], 'stderr': refused, 'input': input_ref,
             'output': {'path': '', 'dataType': 'str'},
         }, 200
     access = _input_access(user, session_token, run, input_ref)
@@ -1269,6 +1383,11 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     stdout = response_json['stdout']
     stderr = response_json['stderr']
     output = response_json['output']
+    # The sandbox refused the run before any of the node's code ran. The page
+    # reads why on its stderr, as for a failed run, but it is no outcome of
+    # the node's: neither its journal, the error list nor the monitor's
+    # counts of runs take it, and the sandbox recorded why.
+    sandbox_refused = bool(response_json.get(run_place.REFUSED))
     if not (isinstance(output, dict) and output.get("path")):
         # No output: no row names what the run derived.
         _forget_run_folder(run, user_key, media_dir)
@@ -1297,30 +1416,34 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         user, run, access.names, owners=owners, journal_on=journal_on,
         dataset_ids=list(dataset_paths or {}), collection_ids=list(collections or {}),
     )
-    record_runtime_outcome(
-        user,
-        node_id=run.node_id,
-        dataflow_id=journal_on,
-        code=run.code, stdout=stdout, stderr=stderr, output=output,
-        duration_ms=(time.perf_counter() - t0) * 1000.0,
-        reads=run_reads, secrets=exec_secrets,
-    )
+    if not sandbox_refused:
+        record_runtime_outcome(
+            user,
+            node_id=run.node_id,
+            dataflow_id=journal_on,
+            code=run.code, stdout=stdout, stderr=stderr, output=output,
+            duration_ms=(time.perf_counter() - t0) * 1000.0,
+            reads=run_reads, secrets=exec_secrets,
+        )
 
     # Deliberately a SIBLING of the journal call, not a line inside it:
     # record_runtime_outcome returns early whenever node/dataflow/user is
     # missing, which is every execution from an unsaved canvas. Counters placed
     # in there would silently under-count exactly the runs a new user makes.
-    ok = bool(isinstance(output, dict) and output.get("path"))
-    ran_ms = (time.perf_counter() - t0) * 1000.0
-    _monitor_counters.record_execution(
-        language=language,
-        node_type=run.node_type,
-        ok=ok,
-        duration_ms=ran_ms,
-    )
-    # The same run in the Usage tab's history, kept across restarts.
-    _monitor_usage.record(f"node.{language}", ms=ran_ms, failed=not ok)
-    if not (isinstance(output, dict) and output.get("path")):
+    # A run the sandbox refused ran none of the node's code: it is no run of
+    # the node's language to count, and no failure of one.
+    if not sandbox_refused:
+        ok = bool(isinstance(output, dict) and output.get("path"))
+        ran_ms = (time.perf_counter() - t0) * 1000.0
+        _monitor_counters.record_execution(
+            language=language,
+            node_type=run.node_type,
+            ok=ok,
+            duration_ms=ran_ms,
+        )
+        # The same run in the Usage tab's history, kept across restarts.
+        _monitor_usage.record(f"node.{language}", ms=ran_ms, failed=not ok)
+    if not sandbox_refused and not (isinstance(output, dict) and output.get("path")):
         # Same canonical predicate as above: an EMPTY output path. A non-empty
         # stderr is NOT the predicate, because benign warnings land there too
         # and logging those as errors would bury the real ones.

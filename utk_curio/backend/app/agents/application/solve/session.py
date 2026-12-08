@@ -372,12 +372,15 @@ def solve_attachment_stream(
         # dev/132 (closes dev/131 F4): the acting user, so a dataset that arrives
         # DURING the session can still be resolved to a sandbox path.
         solve_user = agents_spec_reads._acting_user()
+        # And the session of whoever asked, which each of the batch's runs carries.
+        solve_token = agents_spec_reads._acting_token()
         events = _solve_events(
             user_key, project_id, attachment_id, config, targets, nodes_by_id,
             manifest, coord, session_id, solve_execution_id, stop,
             spec=spec, verify=verify,
             grounding_base=solve_ground, collections=solve_collections,
             catalog_rows=solve_catalog_rows, acting_user=solve_user,
+            artifact_session=solve_token,
             retry_of=retry_of if isinstance(retry_of, str) else None,
             # Who asked, as the room names them, read here: the job's thread holds no request.
             room_asker=agents_room.asker(),
@@ -420,6 +423,7 @@ def _solve_events(
     retry_of: str | None = None,
     catalog_rows: list | None = None,
     acting_user=None,
+    artifact_session: str | None = None,
     room_asker: agents_room.Asker | None = None,
 ):
     """The solve batch stream (dev/63 → dev/118 → dev/131): one
@@ -432,7 +436,8 @@ def _solve_events(
         session_id, solve_execution_id, stop,
         spec=spec, verify=verify,
         grounding_base=grounding_base, dataset_paths=dataset_paths, collections=collections,
-        retry_of=retry_of, catalog_rows=catalog_rows, acting_user=acting_user, room_asker=room_asker,
+        retry_of=retry_of, catalog_rows=catalog_rows, acting_user=acting_user,
+        artifact_session=artifact_session, room_asker=room_asker,
     )
     yield from batch.events()
 

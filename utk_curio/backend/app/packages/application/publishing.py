@@ -9,12 +9,15 @@ from __future__ import annotations
 from pathlib import Path
 
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+from utk_curio.backend.app.packages.domain.manifest import ManifestError
 from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
+from utk_curio.backend.app.packages.infrastructure import server_code as packages_server_code
 from utk_curio.backend.app.packages.repositories import (
     catalog_dir as packages_catalog_dir,
     publisher_record,
 )
 from utk_curio.backend.app.packages.repositories.archive import InstallResult
+from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.repositories.store import package_dir
 from utk_curio.backend.app.packages.application import model_packages as packages_model_packages
 from utk_curio.backend.app.packages.application import store_install as packages_store_install
@@ -36,6 +39,19 @@ def _refuse_replacing_someone_elses(catalog: Path, dir_name: str, user_key: str)
         raise PackageServiceError(NOT_THE_PUBLISHER_REPLACE_MESSAGE, 403)
 
 
+def _refuse_server_code(source: Path) -> None:
+    """The package in *source* is refused (403), saying why, when it has a
+    backend part and this Curio runs no package's server code
+    (``server_code.refusal_for``)."""
+    try:
+        manifest = load_package_manifest(source)
+    except (ManifestError, OSError, ValueError):
+        return  # a manifest that does not read is refused by the publish's own read, saying why
+    refusal = packages_server_code.refusal_for(manifest)
+    if refusal:
+        raise PackageServiceError(refusal, 403)
+
+
 def publish_installed_to_catalog(
     user_key: str, dir_name: str, *, replace: bool,
 ) -> tuple[InstallResult, Path]:
@@ -50,7 +66,8 @@ def publish_installed_to_catalog(
     no recorded owner, so nothing could tell a package the user authored from
     one that shipped with the deployment (see repositories/publisher_record.py).
     A model package whose weights its ``fetch`` names is refused, saying why
-    (``model_packages.refuse_fetched_weights``).
+    (``model_packages.refuse_fetched_weights``), and so is a package with a
+    backend part where this Curio runs no package's server code (403).
     InstallerError propagates for the route to answer.
     """
     if not PACKAGE_DIR_RE.match(dir_name):
@@ -58,6 +75,7 @@ def publish_installed_to_catalog(
     source = package_dir(user_key, dir_name)
     if not source.is_dir():
         raise PackageServiceError(f"package {dir_name} is not installed", 404)
+    _refuse_server_code(source)
     packages_model_packages.refuse_fetched_weights_in(source, "{name} cannot be published")
     catalog = packages_catalog_dir.catalog_root()
     _refuse_replacing_someone_elses(catalog, dir_name, user_key)

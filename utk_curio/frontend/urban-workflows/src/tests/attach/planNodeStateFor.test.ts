@@ -80,7 +80,7 @@ describe("a landed plan's rows read their state from the plan's agent", () => {
   // and every tab read, where no stream speaks.
   describe("what the last Solve said of its nodes, after a reload and in every tab", () => {
     const OUT_OF_TIME = "the batch's time budget (45 min) was spent; Retry continues from here";
-    const OUTAGE = "not verified (sandbox unreachable): connection refused; nothing was run or written; Retry when the sandbox is back";
+    const OUTAGE = "not verified (the sandbox could not run code): connection refused; nothing was run or written; Retry when the sandbox is back";
     const NO_BUILDER = "no installed agent declares node.content.generate";
     const reloaded = (nodeRuns: Record<string, string>, nodeReasons: Record<string, string>, extra = {}) =>
       agent({

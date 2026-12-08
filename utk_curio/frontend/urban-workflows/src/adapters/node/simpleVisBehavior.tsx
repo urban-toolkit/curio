@@ -10,6 +10,7 @@ import { useFlowContext } from '../../providers/FlowProvider';
 import { useAgentsDataflowId } from '../../providers/agents/useAgentsDataflowId';
 import { useToastContext } from '../../providers/ToastProvider';
 import { fetchData } from '../../services/api';
+import { refusalIn } from '../../services/refusedReads';
 import { formatDate, mapTypes } from '../../utils/formatters';
 import { ICodeDataContent } from '../../types';
 import { resolveImageColumns } from '../../utils/imageColumns';
@@ -259,7 +260,8 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
           try {
             parsedInput = await fetchData(parsedInput.path);
           } catch (err) {
-            showToast('Error fetching data. Please try again.', 'error');
+            // A read the server refused in words says them; any other, these.
+            showToast(refusalIn(err) ?? 'Error fetching data. Please try again.', 'error');
             return;
           }
         }

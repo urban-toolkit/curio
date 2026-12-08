@@ -62,8 +62,10 @@ def _refuse_unisolated_deploy(exec_user, blockers):
     installs; the warning was easy to miss and the gate was a rule nobody
     could see from the command they typed.
 
-    ``CURIO_TESTING`` is exempt: the e2e and stress rigs run accounts without
-    isolation deliberately, on one machine, with users they create themselves.
+    ``CURIO_TESTING`` and an explicit ``CURIO_ISOLATION=off`` are exempt: the
+    e2e and stress rigs run accounts without isolation deliberately, on one
+    machine, with users they create themselves, and ``off`` is the operator's
+    documented way to turn isolation off.
     """
     raise SystemExit(
         "Refusing to start: --deploy needs isolated node execution, and "
@@ -76,7 +78,7 @@ def _refuse_unisolated_deploy(exec_user, blockers):
         "and run it as the single-user tool it then is."
     )
 
-def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_port, no_project=False, deploy=False, with_examples=False, reseed=False, allow_publish=True, testing=False, catalog_root=None, exec_memory_mb=None, exec_timeout=None, exec_parallelism=None, agent_search_url=None, backend_url=None, discovery_root=None, save_node_outputs=None, solve_max_attempts=None, solve_node_budget=None, solve_session_deadline=None, solve_batch_deadline=None, validation_exec_timeout=None, validation_node_limit=None, discovery_max_download_mb=None, media_cache_max_gb=None, media_cache_max_file_gb=None, db_pool_size=None, db_pool_overflow=None, db_pool_timeout=None, proxy_hops=None, package_workers=None, js_parallelism=None, js_registry_url=None, js_block_unpinned=None, shared_guest_name=None, shared_guest_username=None, guest_packages=None, collab_origins=None, collab_namespace=None, log_to_stdout=None, packages_root=None, llm_endpoint_file=None, model_weights_dir=None, monitor_dir=None, bucket_mounts_dir=None, bucket_mount_socket=None):
+def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_port, no_project=False, deploy=False, with_examples=False, reseed=False, allow_publish=True, testing=False, catalog_root=None, exec_memory_mb=None, exec_timeout=None, exec_parallelism=None, agent_search_url=None, backend_url=None, discovery_root=None, save_node_outputs=None, solve_max_attempts=None, solve_node_budget=None, solve_session_deadline=None, solve_batch_deadline=None, validation_exec_timeout=None, validation_node_limit=None, discovery_max_download_mb=None, media_cache_max_gb=None, media_cache_max_file_gb=None, db_pool_size=None, db_pool_overflow=None, db_pool_timeout=None, proxy_hops=None, package_workers=None, js_parallelism=None, read_parallelism=None, js_registry_url=None, js_block_unpinned=None, shared_guest_name=None, shared_guest_username=None, guest_packages=None, collab_origins=None, collab_namespace=None, log_to_stdout=None, packages_root=None, llm_endpoint_file=None, model_weights_dir=None, monitor_dir=None, bucket_mounts_dir=None, bucket_mount_socket=None):
     """Sets the environment variables for Backend and Sandbox."""
     os.environ["FLASK_BACKEND_HOST"] = backend_host
     os.environ["FLASK_BACKEND_PORT"] = str(backend_port)
@@ -178,12 +180,13 @@ def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_
     # interpreter every user's nodes import from. Anything else is a local
     # launch, where one user owns the interpreter already.
     #
-    # Conditional on actually being able to, because a DEFAULT must never be
-    # the reason an instance will not boot: --deploy has to work on Windows and
-    # macOS too, where there is no fork isolation to be had. A pre-set
-    # CURIO_ISOLATION is a request rather than a default, so `fork` there still
-    # fails closed. The version badge reports whichever way this went, so a
-    # deployment that quietly declined is visible rather than assumed.
+    # Where the host cannot isolate, a --deploy start refuses
+    # (_refuse_unisolated_deploy), but for a test rig (CURIO_TESTING), which
+    # runs accounts without isolation on purpose. A pre-set CURIO_ISOLATION is
+    # a request rather than a default, so `fork` there still fails closed and
+    # `off` turns isolation off; `auto` asks for no mode in particular, so it
+    # is decided as if none were set. The version badge reports whichever way
+    # this went.
     #
     # RESOLVED here, not passed through. 'auto' is a request, not an answer,
     # and it used to be decided inside the sandbox - which left every other
@@ -195,7 +198,7 @@ def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_
 
     exec_user = _discover_exec_user()
     requested = os.environ.get("CURIO_ISOLATION", "").strip()
-    if not requested:
+    if not requested or requested.lower() == isolation_mode.AUTO:
         blockers = isolation_mode.missing_requirements(
             isolation_mode.capabilities(), hosted=hosted,
         )
@@ -293,6 +296,7 @@ def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_
         ("CURIO_PROXY_HOPS", proxy_hops),
         ("CURIO_PACKAGE_WORKERS", package_workers),
         ("CURIO_JS_PARALLELISM", js_parallelism),
+        ("CURIO_READ_PARALLELISM", read_parallelism),
         ("CURIO_JS_REGISTRY_URL", js_registry_url),
         ("CURIO_SHARED_GUEST_NAME", shared_guest_name),
         ("CURIO_SHARED_GUEST_USERNAME", shared_guest_username),

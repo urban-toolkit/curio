@@ -32,6 +32,7 @@ from utk_curio.backend.app.agents.infrastructure.providers import (
     ProviderConfig,
 )
 from utk_curio.backend.tests._support import gemma4_vllm
+from utk_curio.backend.tests._support import llm_deployment
 from utk_curio.backend.tests._support.agent_routes import READER, _auth, _write_reader
 from utk_curio.backend.tests.test_agents import test_document_proposals as document_proposals
 from utk_curio.backend.tests.test_agents import test_plan_scenario_routes as scenario_routes
@@ -696,6 +697,42 @@ class TestTheFallback:
         assert _run(client, h, project, att)["reply"] == "Fenced."
         assert offered == [True, False]
         remembered = model_catalog.remembered_chat_capabilities(key, *endpoint)
+        assert remembered["tools"] is False and "tools are not supported" in remembered["reason"]
+        # The next run starts fenced.
+        _run(client, h, project, att)
+        assert offered == [True, False, False]
+
+    @pytest.mark.parametrize("api_type", ["anthropic", "gemini"])
+    def test_a_gateway_sections_refusal_is_remembered_and_its_next_run_starts_fenced(
+        self, client, user_and_token, project, monkeypatch, api_type
+    ):
+        """On an Anthropic or Gemini section of the endpoint file at a base
+        URL of its own, a gateway's, which the table does not know and no
+        trial asks: the first run is offered native tools, and once the
+        fenced call after their refusal succeeds, the refusal is recorded and
+        the next run starts fenced."""
+        user, token = user_and_token
+        h = _auth(token)
+        from utk_curio.backend.app.projects.services import _user_dir_key
+
+        key = _user_dir_key(user)
+        section = llm_deployment.change_first(
+            monkeypatch, api_type=api_type, base_url=f"https://gw.invalid/{api_type}")
+        offered = []
+
+        def _fake(config, messages, max_output_tokens=None, usage_out=None, **kwargs):
+            if messages[0].get("content") == titles.title_prompt():
+                return "Title"
+            offered.append(bool(kwargs.get("tools")))
+            if kwargs.get("tools"):
+                raise NativeToolsRefused("tools are not supported for this model")
+            return "Fenced."
+
+        monkeypatch.setattr(providers, "run_chat_turn", _fake)
+        att = _attach(client, h, project, CHAT)
+        assert _run(client, h, project, att)["reply"] == "Fenced."
+        assert offered == [True, False]
+        remembered = model_catalog.remembered_chat_capabilities(key, api_type, section.base_url, "test-model")
         assert remembered["tools"] is False and "tools are not supported" in remembered["reason"]
         # The next run starts fenced.
         _run(client, h, project, att)

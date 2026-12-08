@@ -80,7 +80,7 @@ import { ICodeData } from "types";
 import { NodeRunControls } from "./nodes/NodeRunControls";
 import { NodeResizeHandle } from "./nodes/NodeResizeHandle";
 import { NodeDeleteTool } from "./nodes/NodeDeleteTool";
-import { useHeaderPillsFit } from "./nodes/useHeaderPillsFit";
+import { useHeaderFit } from "./nodes/useHeaderFit";
 import { useSharedView } from "../hook/useSharedView";
 import { NodeHeaderSlotContext } from "./editing/nodeHeaderSlot";
 import { resolveSaveOutputDataset, showsSaveOutputToggle } from "../utils/saveOutputDataset";
@@ -421,11 +421,21 @@ export const NodeContainer = ({
     const nodeHeaderBandPx = 36;
     // Where the header holds the editor's tab switchers (nodeHeaderSlot).
     const [tabSlot, setTabSlot] = useState<HTMLElement | null>(null);
-    // A narrow node shows its title before its whole pills (useHeaderPillsFit).
+    // A narrow node shows its title before its whole pills, and before the
+    // room its hidden tools keep in the row (useHeaderFit). The key names
+    // what beside the title can change while no box the hook watches changes
+    // size: the title, the pills, the executed mark and the run status.
     const [header, setHeader] = useState<HTMLElement | null>(null);
-    const pillsCompact = useHeaderPillsFit(
+    const { pillsCompact, toolsAside } = useHeaderFit(
         header,
-        [headerKindLabel, hasPackageMetaHeader, !!consumerSource, !!producerDataset].join("|"),
+        [
+            headerKindLabel,
+            hasPackageMetaHeader,
+            !!consumerSource,
+            !!producerDataset,
+            nodeExecStatus[nodeId] === "executed",
+            output?.code ?? "",
+        ].join("|"),
     );
     // Play, the Save output toggle and the status, each in its place in the
     // header.
@@ -900,6 +910,8 @@ export const NodeContainer = ({
                         boxSizing: "border-box",
                         width: "100%",
                         flexShrink: 0,
+                        // Hidden tools set aside stay in the header (Node.css).
+                        ...(toolsAside ? { position: "relative" } : {}),
                         ...((data.suggestionType != "none" && data.suggestionType != undefined) ? {pointerEvents: "none"} : {})
                         }}>
                         {/* Play first, as a notebook cell has it. */}
@@ -920,6 +932,7 @@ export const NodeContainer = ({
                                 updateDataNode(nodeId, { ...data, title: label });
                             }}
                             onConfigure={() => setConfigOpen(true)}
+                            toolsAside={toolsAside}
                         />
 
                         {hasPackageMetaHeader && packageDescriptor?.package ? (
@@ -962,14 +975,42 @@ export const NodeContainer = ({
                         {/* The run status, at the right, which pushes the
                             tools (the editor's tabs, Save output, the icons
                             and, on the canvas, Minimize and Delete node)
-                            right after it. */}
-                        <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", flexShrink: 0 }}>
+                            right after it. In a header whose tools step
+                            aside, it gives way to them while they show
+                            (Node.css). */}
+                        <span
+                            className={toolsAside ? "curio-node-gives-way" : undefined}
+                            style={{ marginLeft: "auto", display: "flex", alignItems: "center", flexShrink: 0 }}
+                        >
                             {sendCodeToWidgets != undefined ? (
                                 <NodeRunControls {...runControls} part="status" />
                             ) : null}
                         </span>
 
-                        <span className="curio-node-tools" style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+                        {/* In a header too narrow for its title beside them, the
+                            tools step aside (useHeaderFit): out of the row
+                            while hidden (Node.css). Shown, they are in the
+                            row, at its right end in place of the run status
+                            and the executed mark, and the title takes only the
+                            room they leave (EditableNodeHeaderLabel); with too
+                            little, they are cut from their start, so Minimize
+                            and Delete node stay in the node. */}
+                        <span
+                            className={toolsAside ? "curio-node-tools curio-node-tools-aside" : "curio-node-tools"}
+                            style={{
+                                display: "flex", alignItems: "center", gap: "4px", flexShrink: 0,
+                                ...(toolsAside
+                                    ? {
+                                        marginLeft: "auto", flexShrink: 1, minWidth: 0,
+                                        overflowX: "clip", justifyContent: "flex-end",
+                                        // Room for the first and the last one's
+                                        // focus rings, the last one where it
+                                        // sits in any header.
+                                        paddingLeft: "3px", paddingRight: "3px", marginRight: "-3px",
+                                    }
+                                    : {}),
+                            }}
+                        >
                             <span ref={setTabSlot} className="curio-node-tabs" style={{ display: "flex" }} />
                             {sendCodeToWidgets != undefined ? (
                                 <NodeRunControls {...runControls} part="save" />

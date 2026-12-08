@@ -1,36 +1,26 @@
 /**
- * A raster a source after compute makes (a heatmap with `after: 'compute'`) is
- * made in autk-grammar's own run, in autk-db's raster store, which the whole
- * page shares, keyed by workspace and table (`autk.noise`), and read when the
- * run's map draws it. A node whose run makes one holds the page's raster turn
- * (`oneRasterAtATime`) from the run's start to its end (`runInRasterTurn`,
- * `makesRasterAfterCompute`), so another node's run or raster load waits, and
- * the run's own raster loads (`withRasterSources`) are told the turn is held
- * (`{ held: true }`), so nothing waits on itself. A run that makes no raster
- * after compute takes no turn.
+ * Two Autark nodes on one page can make a raster of the same name at once:
+ * two documents can each make a heatmap `noise`, in their run after its
+ * passes (`after: 'compute'`) or in their data section's load. autk-db 5 keeps
+ * a raster's cells in a store of each database, keyed by workspace and table
+ * (autkDbRasterStore.test.ts), and each node's run and each load goes on a
+ * database of its own, so each node hands on and draws its own raster, and
+ * neither waits for the other: a node takes no turn on the page.
  *
- * The runs and loads are stand-ins that a test interleaves: each makes its
- * raster in one page-wide store, then waits where the test says, then reads
- * the store as its map would. The functions this change adds are read off the
- * module as it is, so a build without them fails each case on its own.
+ * The databases are stand-ins that keep their rasters as autk-db 5 keeps
+ * them, a store each, keyed by workspace and table; a test holds one of them
+ * once it stored its raster, to interleave two nodes.
  */
 const mockFetchRaster = jest.fn();
 jest.mock("../../../services/api", () => ({
   fetchRaster: (...args: any[]) => mockFetchRaster(...args),
+  fetchData: jest.fn(),
 }));
 
-import * as rasters from "../../../adapters/node/autkRasters";
-
-const { CURIO_RASTER_SOURCE, oneRasterAtATime, withRasterSources } = rasters;
-const { makesRasterAfterCompute, runInRasterTurn } = rasters as any;
+import { readBackAfterCompute } from "../../../adapters/node/autkHandOn";
+import { grammarRaster } from "../../../adapters/node/autkLayerMaterialize";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-const ticks = async (count: number) => {
-  for (let i = 0; i < count; i += 1) await tick();
-};
-
-/** autk-db's raster store, which every node of the page shares. */
-const store = new Map<string, string>();
 
 /** A gate a test opens: `shut` settles once `open` is called. */
 function gate(): { shut: Promise<void>; open: () => void } {
@@ -42,130 +32,81 @@ function gate(): { shut: Promise<void>; open: () => void } {
 }
 
 /**
- * A grammar whose run makes the raster `autk.noise` after its passes, its
- * cells *cells*, says so (*made*), waits for *drawn*, then draws it: what it
- * drew is what the store held then.
+ * A node's database, whose rasters are kept in a store of its own: each
+ * raster it makes holds *cells*, and is held after it is stored until *held*
+ * settles.
  */
-function makingNoise(cells: string, made: () => void, drawn: Promise<void>) {
-  const result: { drew?: string } = {};
-  const grammar = {
-    run: jest.fn(async () => {
-      await tick();
-      store.set("autk.noise", cells);
-      made();
-      await drawn;
-      await tick();
-      result.drew = store.get("autk.noise");
-    }),
-  };
-  return { grammar, result };
-}
-
-/** A raster on the input, as a node hands it to its grammar. */
-const RASTER_SOURCE = {
-  type: CURIO_RASTER_SOURCE,
-  outputTableName: "input_0",
-  geotiffArrayBuffer: new ArrayBuffer(4),
-  load: { coordinateFormat: "EPSG:3395", maxRasterCells: 1, resampleMethod: "nearest" },
-  grid: { crs: "EPSG:3395", width: 1, height: 1, originX: 0, originY: 1, resX: 1, resY: -1 },
-  cells: 1,
-};
-
-/** A node's database, whose loadGeoTiff puts *cells* in the page's store as `autk.input_0`. */
-function pageDb(cells: string) {
+function nodeDb(cells: string, held: Promise<void> = Promise.resolve()) {
+  const store = new Map<string, string>();
   return {
-    loadGeoTiff: jest.fn(async () => {
+    /** Make the raster *table* in the default workspace, as autk-db's buildHeatmap does. */
+    make: async (table: string) => {
       await tick();
-      store.set("autk.input_0", cells);
+      store.set(`autk.${table}`, cells);
+      await held;
+    },
+    // getRaster queries its table first, then reads the store.
+    getRaster: jest.fn(async (table: string) => {
+      await tick();
+      return {
+        type: "FeatureCollection",
+        bbox: [0, 0, 2, 1],
+        features: [{ type: "Feature", geometry: null, properties: { cells: store.get(`autk.${table}`), rasterResX: 2, rasterResY: 1, bands: [] } }],
+      };
     }),
-    getRaster: jest.fn(async () => ({
-      type: "FeatureCollection",
-      bbox: [0, 0, 1, 1],
-      features: [{ type: "Feature", geometry: null, properties: { cells: store.get("autk.input_0"), bands: [] } }],
-    })),
-    getLayer: jest.fn(),
+    getWorkspaceConfiguration: () => ({ crs: "EPSG:3395" }),
   };
 }
 
-/** autk-grammar's data adapter, as a stand-in that loads nothing of its own. */
-const adapterLoadingNothing = (): any => ({ resolveSource: jest.fn(async (db: any) => db) });
+/** A heatmap a document makes; after its passes when *after* is set. */
+const heatmap = (after?: "compute") => ({
+  type: "heatmap", outputTableName: "noise", joinDataRef: "copied", near: { distance: 600 },
+  grid: { rows: 1, columns: 2 }, ...(after ? { after } : {}),
+});
 
-beforeEach(() => store.clear());
+/** autk-grammar's data adapter, as a stand-in that makes a heatmap in the database it is handed. */
+const makingAdapter = () => ({ resolveSource: jest.fn(async (db: any, source: any) => db.make(source.outputTableName)) });
 
-describe("a run that makes a raster after its passes holds the page's raster turn", () => {
-  const HEATMAP_AFTER = [
-    { type: "heatmap", outputTableName: "noise", joinDataRef: "copied", near: { distance: 600 }, grid: { rows: 2, columns: 3 }, after: "compute" },
-  ];
+/** What autk-grammar's enterWorkspace does to a database here: nothing, for the default workspace. */
+const enterWorkspace = async () => undefined;
 
-  test("two nodes' runs that make a raster of one name, interleaved, each draw their own", async () => {
-    expect(typeof makesRasterAfterCompute).toBe("function");
-    expect(typeof runInRasterTurn).toBe("function");
-    const turn = { held: makesRasterAfterCompute(HEATMAP_AFTER) };
-    expect(turn.held).toBe(true);
+const cellsOf = (collection: any) => collection.features[0].properties.cells;
 
-    const drawFirst = gate();
+describe("two nodes that make a raster of one name at once", () => {
+  test("two nodes' runs that make a raster of one name after their passes, interleaved, each hand on their own", async () => {
     const firstMade = gate();
-    const first = makingNoise("first", firstMade.open, drawFirst.shut);
-    const second = makingNoise("second", () => undefined, Promise.resolve());
-    const runs = [runInRasterTurn(first.grammar, {}, turn)];
-    // The first run made its raster and waits to draw it; the second starts.
-    await firstMade.shut;
-    runs.push(runInRasterTurn(second.grammar, {}, turn));
-    await ticks(5);
-    // The second waits for the first's turn, so the store holds the first's raster still.
-    expect(store.get("autk.noise")).toBe("first");
-    drawFirst.open();
-    await Promise.all(runs);
+    const first = nodeDb("first", firstMade.shut);
+    const second = nodeDb("second");
+    const after = [heatmap("compute")];
 
-    expect([first.result.drew, second.result.drew]).toEqual(["first", "second"]);
+    // The first run makes its raster and is held there; the second run makes
+    // its own, and its node reads it back as the run ends.
+    const firstRun = first.make("noise");
+    await second.make("noise");
+    const secondRead = await readBackAfterCompute(second, enterWorkspace, after, {});
+    firstMade.open();
+    await firstRun;
+    const firstRead = await readBackAfterCompute(first, enterWorkspace, after, {});
+
+    expect(cellsOf(firstRead.get("noise")!.geojson)).toBe("first");
+    expect(cellsOf(secondRead.get("noise")!.geojson)).toBe("second");
   });
 
-  test("another node's raster load waits for the run's turn, and the run's own raster load does not wait on it", async () => {
-    expect(typeof runInRasterTurn).toBe("function");
-    const turn = { held: true };
-    const own = withRasterSources(adapterLoadingNothing(), undefined, turn);
-    const other = withRasterSources(adapterLoadingNothing());
-    const ownDb = pageDb("own");
-    const otherDb = pageDb("other");
-    const seen: { ownLoaded?: boolean; otherBefore?: boolean } = {};
-    let otherLoad: Promise<unknown> = Promise.resolve();
+  test("two nodes' loads that make a raster of one name at once each read their own, and neither waits for the other", async () => {
+    const firstMade = gate();
+    const first = nodeDb("first", firstMade.shut);
+    const second = nodeDb("second");
+    const adapter = makingAdapter();
 
-    const run = {
-      run: async () => {
-        // The run's own raster, loaded inside the turn the run holds: at once.
-        seen.ownLoaded = await Promise.race([
-          own.resolveSource(ownDb, RASTER_SOURCE).then(() => true),
-          ticks(20).then(() => false),
-        ]);
-        // Another node's raster load starts: it waits for the run's turn.
-        let otherDone = false;
-        otherLoad = other.resolveSource(otherDb, RASTER_SOURCE).then(() => {
-          otherDone = true;
-        });
-        await ticks(5);
-        seen.otherBefore = otherDone;
-      },
-    };
-    await runInRasterTurn(run, {}, turn);
-    await otherLoad;
+    const loadingFirst = grammarRaster(first, heatmap(), adapter);
+    // The second load makes and reads its raster while the first's is held.
+    const secondRaster = await grammarRaster(second, heatmap(), adapter);
+    firstMade.open();
+    const firstRaster = await loadingFirst;
 
-    expect(seen).toEqual({ ownLoaded: true, otherBefore: false });
-    expect((await ownDb.getLayer("input_0")).features[0].properties.cells).toBe("own");
-    expect((await otherDb.getLayer("input_0")).features[0].properties.cells).toBe("other");
-  });
-
-  test("guard: a run that makes no raster after its passes takes no turn, and runs while another holds it", async () => {
-    expect(typeof makesRasterAfterCompute).toBe("function");
-    expect(typeof runInRasterTurn).toBe("function");
-    const turn = { held: makesRasterAfterCompute([{ type: "sql", outputTableName: "t", query: "SELECT 1", after: "compute" }]) };
-    expect(turn.held).toBe(false);
-
-    const holderDone = gate();
-    const holder = oneRasterAtATime(() => holderDone.shut);
-    const grammar = { run: jest.fn(async () => undefined) };
-    await runInRasterTurn(grammar, {}, turn);
-    expect(grammar.run).toHaveBeenCalledTimes(1);
-    holderDone.open();
-    await holder;
+    expect(cellsOf(firstRaster.geojson)).toBe("first");
+    expect(cellsOf(secondRaster.geojson)).toBe("second");
+    // Each with the grid its cells lie on.
+    expect(firstRaster.geojson.grid).toMatchObject({ crs: "EPSG:3395", width: 2, height: 1 });
   });
 });

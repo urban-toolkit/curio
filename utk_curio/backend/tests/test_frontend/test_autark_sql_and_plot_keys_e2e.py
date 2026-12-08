@@ -11,9 +11,9 @@ three nodes:
   ``colorMapRange`` [0, 100], its axes titled by ``axisLabels`` and its y
   ticks formatted by ``tickFormats``: the zone with no riders is drawn in the
   scheme's first color and the zone with 100 in its last, the titles read
-  "Zone" and "Riders" and show (autk-plot leaves an axis title's fill to the
-  page, and an axis of d3 fills its group with none), and every number of the
-  y axis has one decimal;
+  "Zone" and "Riders" and show (an axis of d3 fills its group with none, and
+  autk-plot fills each title with the text color over it), and every number of
+  the y axis has one decimal;
 - a bar chart that selects its last row with ``selection``, in the page's
   ``markColor`` and ``highlightColor``: one bar in the highlight color, the
   others in the mark color. Nothing comes into it, so the node keeps the

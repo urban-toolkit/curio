@@ -980,3 +980,82 @@ def test_a_model_packages_weights_run_as_the_exec_user(model_folder):
     relief, given_the_source = printed(result).splitlines()[-2:]
     assert relief == "24.0", relief
     assert given_the_source == "False", "the child was handed the package's own folder, not a staged copy"
+
+
+# ---------------------------------------------------------------------------
+# A shipped raster example's reads, each in a process of its own
+# ---------------------------------------------------------------------------
+
+#: The quad-cities flood example's depth with NbS for 2020 to 2050, as it ships.
+FLOOD_DEPTH_ID = "data.scout.flood-depth-2020-2050-nbs"
+FLOOD_DEPTH = LAUNCH_DIR + "/datasets/" + FLOOD_DEPTH_ID + "@1/data/flood-depth-2020-2050-nbs.tif"
+#: The example's region, west, south, east and north: SCOUT's whole grid.
+FLOOD_REGION = (-90.6879323, 41.4150156, -90.4252158, 41.6242105)
+#: What the example's maps ask ``/raster`` for: the most an Autark node loads.
+AUTARK_MAX_CELLS = 4096 * 4096
+AUTARK_MAX_SIDE = 8192
+#: How a GeoTIFF starts, in either byte order.
+TIFF_STARTS = (b"II*\x00", b"MM\x00*")
+
+
+def _file_of(path, payload=None, *, timeout=180):
+    """``(status, headers, body)`` of a call of the sandbox that answers with
+    a file: a GET, or a POST of the JSON *payload*."""
+    headers = {"X-Curio-Sandbox-Token": TOKEN} if TOKEN else {}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(BASE_URL + path, data=data, headers=headers,
+                                     method="GET" if data is None else "POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, response.headers, response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.headers, exc.read()
+
+
+def test_a_shipped_raster_examples_reads_are_made_as_the_exec_user_within_a_reads_budget():
+    """The quad-cities flood example's depth, as its loader reads it, is
+    served to its map whole, as the map asks for it, and its Export as a zip
+    is made: each read in a process of its own, as the execution user,
+    within a read's memory budget."""
+    import io
+    import urllib.parse
+    import zipfile
+
+    body = textwrap.indent(textwrap.dedent("""
+        src = curio_load_data(%r, bounds=%r)
+        print(src.width, src.height, src.crs.to_epsg())
+        return src
+    """ % (FLOOD_DEPTH_ID, FLOOD_REGION)).strip("\n"), "    ")
+    loaded = assert_ran(_request("/exec", {
+        "code": body + "\n",
+        "file_path": "",
+        "nodeType": NODE_TYPE,
+        "dataType": "",
+        "user_key": USER_KEY,
+        "save_dataset": False,
+        "dataset_paths": {FLOOD_DEPTH_ID: FLOOD_DEPTH},
+    }), "loading the example's flood depth")
+    assert loaded["output"]["dataType"] == "raster", loaded["output"]
+    width, height, epsg = printed(loaded).splitlines()[-1].split()
+
+    status, headers, served = _file_of("/raster?" + urllib.parse.urlencode({
+        "fileName": loaded["output"]["path"], "maxCells": AUTARK_MAX_CELLS, "maxSide": AUTARK_MAX_SIDE,
+    }))
+    assert status == 200, served[:500]
+    assert served[:4] in TIFF_STARTS, served[:16]
+    meta = json.loads(headers.get("X-Curio-Raster"))
+    assert [str(meta["width"]), str(meta["height"]), meta["crs"]] == [width, height, "EPSG:" + epsg], meta
+
+    status, _headers, zipped = _file_of("/read", {
+        "kind": "bundle.zip",
+        "files": [{"path": FLOOD_DEPTH}],
+        "options": {"of": "layers", "layers": [{"name": "Depth with NbS", "format": "geotiff"}]},
+    })
+    assert status == 200, zipped[:500]
+    with zipfile.ZipFile(io.BytesIO(zipped)) as archive:
+        tifs = [name for name in archive.namelist() if name.endswith(".tif")]
+        assert len(tifs) == 1, archive.namelist()
+        assert archive.read(tifs[0])[:4] in TIFF_STARTS

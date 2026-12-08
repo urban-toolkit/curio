@@ -1649,6 +1649,30 @@ class TestSameBatchReuse:
         assert outcome["attempts"][0]["reuseRetried"] is True
         assert "reusedNodes" not in outcome["attempts"][0]  # the counted result ran whole
 
+    def test_a_retried_slice_carries_the_askers_session(self, app, tmp_curio):
+        """When a reused output is gone, the round runs its whole slice again:
+        the first attempt's run and both runs of the retry carry the asker's
+        session, as Run node's do."""
+        node_t, spec = self._chain()
+        calls: list[dict] = []
+
+        def _exec(endpoint, payload):
+            calls.append(payload)
+            if payload["file_path"] == "art-gone":
+                return {"stdout": [], "stderr": "KeyError: artifact 'art-gone' could not be loaded",
+                        "output": {"path": "", "dataType": "str"}}
+            return {"stdout": [], "stderr": "", "output": {"path": "art-x", "dataType": "dataframe"}}
+
+        _, outcome, _ = _rounds(
+            app, node_t, replies=["df = input_0[0]\nreturn df.describe()"], exec_fn=_exec, spec=spec,
+            prior_outputs_fn=lambda: {"a": {"path": "art-gone", "dataType": "dataframe"}},
+            artifact_session="tok",
+        )
+        assert outcome["verdict"] == "pass" and outcome["attempts"][0]["reuseRetried"] is True
+        # The target alone against the vanished output, then the whole slice.
+        assert [c["file_path"] for c in calls] == ["art-gone", "", "art-x"]
+        assert [c.get("session_id") for c in calls] == ["tok", "tok", "tok"]
+
     def test_a_real_failure_with_reuse_is_the_candidates_own(self, app, tmp_curio):
         node_t, spec = self._chain()
         exec_fn = _Exec(fail_markers=("bad_stats",), stderr="NameError: bad_stats")
@@ -2083,7 +2107,32 @@ class TestVerifiedSolve:
         body = self._solve(client, token, ctx)
         load = body["results"][ctx["load"]]
         assert load["status"] == "pending" and load["verdict"] == "infrastructure"
-        assert "sandbox unreachable" in load["reason"]
+        assert "the sandbox could not run code" in load["reason"]
+        assert self._node_content(ctx, ctx["load"]) == ""
+        assert body["builderSession"]["nodeRuns"][ctx["load"]] == "pending"
+        assert body["builderSession"]["phase"] == "applied"
+
+    def test_a_run_the_sandbox_refused_leaves_the_node_pending_never_failed(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The sandbox refused the run before any of its code ran, as a
+        hosted Curio whose isolated runner cannot start does: the node stays
+        pending, as for an outage, and its reason says the sandbox could not
+        run code."""
+        user, token = user_and_token
+        ctx = self._setup(client, user, token, monkeypatch, dl_replies=[self.LOADER], with_stats=False)
+        refusal = "Node code cannot run now: Curio could not start its isolated runner."
+
+        def _refusing(endpoint, payload):
+            ctx["exec_payloads"].append(payload)
+            return {"stdout": [], "stderr": refusal, "output": {"path": "", "dataType": "str"},
+                    "refused": "runner-unavailable"}
+
+        monkeypatch.setattr("utk_curio.backend.app.execution.runner._http_exec", _refusing)
+        body = self._solve(client, token, ctx)
+        load = body["results"][ctx["load"]]
+        assert load["status"] == "pending" and load["verdict"] == "infrastructure", load
+        assert "the sandbox could not run code" in load["reason"], load["reason"]
         assert self._node_content(ctx, ctx["load"]) == ""
         assert body["builderSession"]["nodeRuns"][ctx["load"]] == "pending"
         assert body["builderSession"]["phase"] == "applied"
@@ -2750,6 +2799,18 @@ class TestSolveNode:
         base = f"/api/agents/projects/{ctx['pid']}/attachments/{ctx['att']}/solve-node"
         assert client.post(base, json={}, headers=_auth(token)).status_code == 400
         assert client.post(base, json={"nodeId": "ghost"}, headers=_auth(token)).status_code == 404
+
+    def test_solve_this_node_runs_carry_the_askers_session(self, client, user_and_token, tmp_curio, monkeypatch):
+        """Each run of Solve this node carries the session of whoever asked,
+        as Run node's do, the run of its correction among them."""
+        user, token = user_and_token
+        bad = 'import pandas as pd\ndataset_path = curio_data_path("{DATASET}")\ndf = pd.read_csv(dataset_path, sep="|||")\nbad_sep()\nreturn df'
+        ctx = self._setup(client, user, token, monkeypatch, content=bad, child_replies=[self.LOADER],
+                          exec_outcomes={"bad_sep": "Traceback: ParserError: bad separator"})
+        done = self._solve_node(client, token, ctx)[-1][1]
+        assert done["verdict"] == "pass" and done["rounds"] == 2, done
+        assert len(ctx["payloads"]) == 2  # the current code, then its correction
+        assert [payload.get("session_id") for payload in ctx["payloads"]] == [token, token]
 
 
 class TestValidationKnowsTheAccount:

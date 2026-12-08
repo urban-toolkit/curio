@@ -14,6 +14,10 @@
  * The grammar is a stand-in that draws one real autk-map map on the node's
  * canvas, as autk-grammar does (`new AutkMap(canvas)`, then `draw()`, which
  * draws on demand), and keeps it as autk-grammar does (`grammarThatRan`).
+ * Its `destroy()` destroys that map and keeps none, as autk-grammar's does,
+ * which also stops each plot of width `'auto'` the run drew following its
+ * element: the node lets a grammar go once it destroyed its maps, before its
+ * next run makes a grammar, and as it leaves the page.
  * jsdom has no WebGPU, so the map's frames are counted instead of rendered.
  */
 import React from 'react';
@@ -45,6 +49,11 @@ jest.mock('../../../JavaScriptInterpreter', () => ({
   JavaScriptInterpreter: class { },
 }));
 
+// autk-map 5 requires autk-core's package, whose CommonJS entry loads its ES
+// build: it gets autk-core's own CommonJS build, as the other tests of
+// Autark's builds do.
+jest.mock('@urban-toolkit/autk-core', () => require('../../_support/autkComputeStandIns').autkCoreBuild(), { virtual: true });
+
 // The autk-map build the app bundles, as CommonJS.
 const { AutkMap: mockAutkMap } = require(path.resolve(
   __dirname, '../../../../node_modules/@urban-toolkit/autk-map/dist/autk-map.umd.cjs',
@@ -67,8 +76,14 @@ const mockAutkGrammar = jest.fn().mockImplementation((targets: Record<string, st
     map.draw();
     if (mockHold) await mockHold;
   });
+  grammar.destroy = jest.fn(() => {
+    for (const map of grammar.maps ?? []) map.destroy();
+    if (Array.isArray(grammar.maps)) grammar.maps.length = 0;
+  });
   return grammar;
 });
+/** The grammar the node made for its run *index* (0 for its first). */
+const mockGrammar = (index: number): any => mockAutkGrammar.mock.results[index]?.value;
 jest.mock(
   '@urban-toolkit/autk-grammar',
   () => ({
@@ -132,6 +147,9 @@ async function frames(ms = 150): Promise<void> {
 beforeEach(() => {
   mockDrawn.length = 0;
   mockHold = null;
+  // Each test counts only the grammars its own node made: mockGrammar(0) is
+  // its first. mockClear keeps the stand-in's implementation.
+  mockAutkGrammar.mockClear();
   __resetWebGpuSupportCache();
   Object.defineProperty(navigator, 'gpu', {
     configurable: true,
@@ -188,6 +206,39 @@ test('a re-run destroys the map it replaces, and the new map draws', async () =>
   expect(second.frames).toBeGreaterThanOrEqual(1);
 });
 
+test('a re-run lets the grammar it replaces go once it destroyed its map, before it makes its own, and the new map draws', async () => {
+  const node = mountNode();
+  await node.run();
+  const [first] = mockDrawn;
+  const replaced = mockGrammar(0);
+  const destroyed = jest.spyOn(first.map, 'destroy');
+  const tornDown = jest.fn();
+  first.map.onDestroy(tornDown);
+
+  await node.run();
+  expect(mockAutkGrammar).toHaveBeenCalledTimes(2);
+  expect(replaced.destroy).toHaveBeenCalledTimes(1);
+  // The node destroyed the map first; the grammar's own destroy() of it did nothing more.
+  expect(destroyed.mock.invocationCallOrder[0]).toBeLessThan(replaced.destroy.mock.invocationCallOrder[0]);
+  expect(tornDown).toHaveBeenCalledTimes(1);
+  expect(replaced.destroy.mock.invocationCallOrder[0]).toBeLessThan(mockAutkGrammar.mock.invocationCallOrder[1]);
+  expect(mockGrammar(1).destroy).not.toHaveBeenCalled();
+
+  // The new map, on a canvas of its own, still draws.
+  const second = mockDrawn[1];
+  expect(second.map.canvas).not.toBe(first.map.canvas);
+  expect(node.canvases()).toHaveLength(1);
+  expect(node.canvases()[0]).toBe(second.map.canvas);
+  expect(second.map._isDestroyed).toBe(false);
+  await frames();
+  const drawnSoFar = second.frames;
+  expect(drawnSoFar).toBeGreaterThanOrEqual(1);
+  second.map.requestRender();
+  await frames();
+  expect(second.frames).toBe(drawnSoFar + 1);
+  expect(node.lastOutput()).toMatchObject({ code: 'success' });
+});
+
 test('a node that leaves the page destroys its map', async () => {
   const node = mountNode();
   await node.run();
@@ -198,6 +249,16 @@ test('a node that leaves the page destroys its map', async () => {
   const left = drawn.frames;
   await frames();
   expect(drawn.frames).toBe(left);
+});
+
+test('a node that leaves the page lets its grammar go', async () => {
+  const node = mountNode();
+  await node.run();
+  const grammar = mockGrammar(0);
+  expect(grammar.destroy).not.toHaveBeenCalled();
+
+  node.unmount();
+  expect(grammar.destroy).toHaveBeenCalledTimes(1);
 });
 
 test('a map its run made after the node left is destroyed at once', async () => {

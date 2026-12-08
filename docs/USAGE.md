@@ -107,6 +107,7 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 | `--monitor-dir PATH` | `.curio/monitor/` | Where the monitor page keeps its histories, the Usage tab's figures and the open files of the last 90 days, across restarts, readable by the backend's own account alone. Name a folder outside `.curio` when your deploys delete it. See [DEPLOYMENT.md](DEPLOYMENT.md#the-monitor-page) |
 | `--backend-processes N` | 1 | How many backend processes serve, each keeping the dataflows it owns. Above 1 they serve behind nginx on the backend's host and port, which sends each request to the process that owns its dataflow; nginx must be on `PATH`, and `--dev` runs one. See [DEPLOYMENT.md](DEPLOYMENT.md#3-build-and-run) |
 | `--js-parallelism N` | half the host's cores, from 2 to 16 | How many JavaScript nodes the sandbox runs at once |
+| `--read-parallelism N` | the CPUs the sandbox can use, from 2 to 8 | With isolation on, how many stored rasters the sandbox reads at once for the page, for JavaScript nodes' inputs, for a dataset's extent and for zip exports. Each read runs in a process of its own with a memory budget of 1024 MB |
 | `--package-workers N` | half the host's cores, from 2 to 8 | How many package backend handlers run at once |
 | `--js-registry-url URL` | none | The npm registry a package build fetches JavaScript dependencies from: every request, and every redirect the registry answers with, stays at this URL or under it. Without one, a build that needs a JavaScript dependency is refused |
 | `--js-block-unpinned` / `--no-js-block-unpinned` | off | Whether a package build refuses a JavaScript dependency without a pinned version, rather than warning |
@@ -435,6 +436,34 @@ A node's table, such as a Data Pool's, shows a duration column (`timedelta64`)
 in days, hours, minutes and seconds, such as `25 min 30 s`, and hovering a cell
 shows the count it holds and its unit, such as `1530000000 microseconds`, which
 is what charts and the next node read.
+A node's table shows its index as its first columns, under the index's name,
+such as `borough` for a table from `groupby('borough')`. An index with no name
+shows as `index`, or `level_0`, `level_1`, ... when it has several levels, as
+`reset_index` names them. A level whose name a column has shows as
+`level_<n>`, for level n. Row numbers do not show: an index with no name
+whose labels are integers, such as 0, 1, 2, ... or what a filter, a sort or a
+slice leaves of them. An index with a name always shows. The next Python node
+gets the index as the index, but row numbers start again from 0. A CSV export
+writes the table as it shows. A level of periods, intervals, complex numbers or
+geometries reads back as the text of each value, such as `2024-01`, `(0, 2]`
+or `POINT (0 0)`. A level of integers with a missing value reads back as
+floats, as a column of such integers does.
+The next Python node gets each column under its own label, such as the number
+`0`, a tuple from `pivot_table`, or `status` beside `Status`, and two columns
+of one label stay two columns. Labels that read back as one label, such as
+`1` and `1.0`, reach the next node as their text, `"1"` and `"1.0"`. The table
+shows each label as its text. It adds `_1`, `_2`, ... to a name that a column
+before it has, compared with no case in the letters A to Z, such as `status_1`
+beside `Status`, and shows an empty label as `C<n>`, for column n. A CSV export
+has one header row, with the names that the table shows.
+A column of periods (`dt.to_period('M')`) reads back as periods. A column of
+intervals of numbers, or of times in milliseconds, microseconds or nanoseconds,
+reads back as intervals. A column of intervals of times in seconds, of zoned
+times in milliseconds or of durations reads back as the text of each interval,
+and so does one of zoned times in any unit with pyarrow 24.
+The table, the map's GeoJSON and a JavaScript node show the text of each
+period and interval, such as `2024-01` or `(0, 2]`, and a missing one as
+`null`.
 In the code or spec, **Ctrl+Z** (Cmd+Z on a Mac) undoes your own typing in that
 node, and **Ctrl+Shift+Z** or **Ctrl+Y** redoes it. When others have the
 dataflow open, their typing shows as they type, with each person's cursor in
@@ -818,6 +847,14 @@ In code and in a Vega-Lite or Autark spec, each input is a chip:
    open, with its input when the circles above it close up. Drag a
    column's tag where a column name goes; it is written
    `[!! input_1.population !!]`. Click the chevron again to close the list.
+   In a Python node, an index level, such as `borough` and `mode` after
+   `groupby(['borough', 'mode'])`, has a key mark before its name, on its tag
+   and on its chip, and so does an index level of a frame in a dict of frames.
+   The node holds it as its index, not as a column. Its tooltip says to read
+   it after `input_1.reset_index()`, or, when `reset_index()` makes no column
+   of that name, with `input_1.index.get_level_values(0)`, by its place in
+   the index. In a JavaScript node and in a spec, it is a column like the
+   others.
 4. An input that carries several layers (an upstream Autark node's tables and
    rasters, or a Python node's dict of frames or rasters) lists a line for each layer:
    the layer's tag, `[!! input_1:table_osm_roads !!]`, then that layer's
@@ -906,7 +943,9 @@ in edge order.
 In JavaScript, a table's dates and timestamps read as ISO text, such as
 `"2024-05-01"` and `"2024-05-01T08:30:00"`, and its durations as counts of
 their unit, such as microseconds for a `timedelta64[us]` column; a missing
-timestamp reads as `"NaT"`, and a missing date or duration as `null`.
+timestamp reads as `"NaT"`, and a missing date or duration as `null`. A
+table's index reads as its first columns, and each column under its name, as
+the node's table shows them. A period or an interval reads as its text.
 
 [Example 26](examples/26-several-inputs.md) wires several inputs into each of
 these node kinds, with a tuple on one of them.
@@ -1537,8 +1576,10 @@ interaction dot of its own, which links that view alone (see
   the layerRef's `colorMapInterpolator` (reds without one) from the band's lowest
   value to its highest, and a cell with no value is clear: the raster's nodata,
   or 0 when the GeoTIFF names no nodata. The layers listed after a raster in
-  `layerRefs`, parks and roads included, are drawn over it. A raster with
-  a `colorMapInterpolator` shows its legend, with that scheme and range;
+  `layerRefs`, parks and roads included, are drawn over it. A raster shows its
+  legend when it sets `"legend": true` or a key of its scale
+  (`colorMapInterpolator`, `colorMapRange`, `colorMapCenter`,
+  `colorMapReverse` or `colorMapDomain`);
   `"isColorMap": false` hides the legend and keeps the colours. It is drawn at
   its own size, cell for cell, up to 4096 by 4096 cells and 8192 on a side. A
   larger one is not drawn and the node says so:
@@ -2023,6 +2064,8 @@ several bands fails the node, as a raster layer's `getFnv` does.
 A `geotiff` source loads a raster from a GeoTIFF file. `geotiffFileUrl` is the
 file's path from the folder Curio was started from, as a Python node opens a
 file (`docs/examples/data/...` reads the example data Curio ships), or a URL.
+With isolated node execution (`--deploy`, or `CURIO_ISOLATION=fork`), a path
+reads only the example data Curio ships; any other file is read by its URL.
 The file's first image is read, its bands named `band_1`, `band_2`, and so on,
 and a cell holding the file's no-data value has no value. `coordinateFormat`
 is the file's CRS, EPSG:4326 unless the source says otherwise. A file of more
@@ -2109,7 +2152,7 @@ a table is.
   "map": {
     "layerRefs": [
       {"dataRef": "tip_roads"},
-      {"dataRef": "park_access", "getFnv": "count.tip_parks", "title": "Parks within about 150 m", "opacity": 0.6}
+      {"dataRef": "park_access", "getFnv": "count.tip_parks", "title": "Parks within about 150 m", "opacity": 0.6, "legend": true}
     ]
   }
 }

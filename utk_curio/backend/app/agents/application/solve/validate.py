@@ -190,6 +190,7 @@ def validate_node_stream(
         home_session_id=home_session_id,
         # Captured here, in the request: the rounds validate on a thread.
         acting_user=agents_spec_reads._acting_user(),
+        artifact_session=agents_spec_reads._acting_token(),
         room_asker=agents_room.asker(),
         by=by,
         stopped=stopped,
@@ -254,6 +255,7 @@ def _validate_events(
     home_attachment_id: str | None = None,
     home_session_id: str | None = None,
     acting_user=None,
+    artifact_session: str | None = None,
     room_asker: agents_room.Asker | None = None,
     by: str = agents_node_work.BY_ROW,
     stopped=None,
@@ -292,6 +294,7 @@ def _validate_events(
                 collections_fn=lambda codes: agents_grounding._exec_collections(project_id, user_key, *codes),
                 exec_user_key=user_key,
                 acting_user=acting_user,
+                artifact_session=artifact_session,
                 # The datasets the loader it builds reads join its dataflow.
                 joins_the_dataflow=True,
                 secrets_fn=agents_grounding._exec_secrets_resolver(

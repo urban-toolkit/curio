@@ -33,12 +33,11 @@ import shutil
 import signal
 import socket
 import sys
-import tempfile
-import uuid
 
 from utk_curio import shipped
-from utk_curio.sandbox.isolation import protocol
+from utk_curio.sandbox.isolation import exec_folders, protocol
 from utk_curio.sandbox.isolation.child import RESULT_FILENAME
+from utk_curio.sandbox.util import output_files
 
 # Scratch directories sit BESIDE the shared data dir, not inside it.
 #
@@ -55,13 +54,10 @@ from utk_curio.sandbox.isolation.child import RESULT_FILENAME
 # denied by the *path* instead -- the store is unreachable, the scratch
 # directory is the child's own -- which is a property of the directories, not
 # of the file. See hardening.HARDLINK_SOURCES.
-SCRATCH_SUBDIR = "exec-scratch"
-
-
 def scratch_root(shared_data_dir):
-    """The directory holding every execution's scratch directory."""
-    return os.path.join(os.path.dirname(os.path.abspath(shared_data_dir)),
-                        SCRATCH_SUBDIR)
+    """The directory holding every execution's scratch directory
+    (``exec_folders.scratch_base``)."""
+    return exec_folders.scratch_base(shared_data_dir)
 
 DEFAULT_LIMITS = {
     "memory_mb": 4096,
@@ -90,17 +86,6 @@ MIN_EXEC_MEMORY_MB = 64
 # Wall-clock allowance. Separate from cpu_seconds because a node that blocks on
 # I/O burns no CPU and would otherwise hang until the backend's own deadline.
 DEFAULT_WALL_TIMEOUT_SECONDS = 300
-
-def usable_cpus():
-    """How many CPUs this process may run on: its affinity mask, else the
-    host's count."""
-    affinity = getattr(os, "sched_getaffinity", None)
-    if affinity is not None:
-        try:
-            return max(1, len(affinity(0)))
-        except OSError:
-            pass
-    return os.cpu_count() or 1
 
 # How long past the child's own deadline the parent waits before deciding
 # the zygote itself has stopped responding. Only a liveness backstop: the
@@ -265,13 +250,10 @@ def user_work_dir(shared_data_dir, user_key):
     per user, persistent, writable, owned by the execution user, and nothing
     else is reachable through it.
     """
-    return os.path.join(
-        os.path.dirname(os.path.abspath(shared_data_dir)),
-        SCRATCH_SUBDIR, "users", str(user_key),
-    )
+    return os.path.join(scratch_root(shared_data_dir), exec_folders.USERS, str(user_key))
 
 
-#: #332: the per-user node-library tree, sibling to SCRATCH_SUBDIR. The backend
+#: #332: the per-user node-library tree, sibling to ``exec-scratch``. The backend
 #: writes it; an isolated child reads it and nothing more. Spelled in
 #: ``packages.backend_runtime`` too - one of the two has to be the definition
 #: and the backend owns overlay paths, but the sandbox must not import the
@@ -353,57 +335,37 @@ def prepare_user_work_dir(path, *, exec_uid=None):
     to nothing. A link left by another install (a virtual environment rebuilt
     elsewhere) is pointed at this one's; a ``docs`` of the user's own that is
     not a link is left alone.
+
+    All of it by descriptor, from ``exec-scratch/users``, following no link
+    (``exec_folders.prepare_account``): a link, or anything else that is not
+    a folder, where the work directory belongs is removed, and a work
+    directory made in its place.
     """
-    os.makedirs(path, exist_ok=True)
     if sys.platform == "win32":
+        os.makedirs(path, exist_ok=True)
         return path
-    with contextlib.suppress(OSError):
-        os.chmod(path, 0o700)
-        if exec_uid is not None and os.getuid() == 0:
-            os.chown(path, exec_uid, -1)
-
     docs = shipped.path("docs")
-    if docs.is_dir():
-        _link(os.path.join(path, "docs"), str(docs))
-    return path
-
-
-def _link(link, target):
-    """Make *link* a symlink to *target*, unless something that is not a
-    symlink holds its name. A symlink to elsewhere is replaced in one rename,
-    so a run reading through it never finds it missing."""
-    if not os.path.islink(link):
-        if not os.path.lexists(link):
-            with contextlib.suppress(OSError):
-                os.symlink(target, link)
-        return
-    with contextlib.suppress(OSError):
-        if os.readlink(link) == target:
-            return
-        temporary = f"{link}.{uuid.uuid4().hex}"
-        try:
-            os.symlink(target, temporary)
-            os.replace(temporary, link)
-        finally:
-            if os.path.lexists(temporary):
-                os.unlink(temporary)
+    return exec_folders.prepare_account(
+        path,
+        owner=exec_uid if exec_uid is not None and os.getuid() == 0 else None,
+        docs=str(docs) if docs.is_dir() else None,
+    )
 
 
 def make_scratch_dir(shared_data_dir, *, exec_uid=None):
-    """Create a private scratch directory for one execution.
+    """Create a private scratch directory for one execution, and return its
+    path for the run's request.
 
     0700, and owned by the execution user when we are root and one was
     configured. Group and other get nothing: two concurrent executions may
     belong to different Curio users, and while both children run as the same
     uid (so this is not a boundary between them), there is no reason to widen
-    it further.
+    it further. A new folder of a random name in :func:`scratch_root`, made
+    and handed over by descriptor (``exec_folders.new_folder``).
     """
-    root = scratch_root(shared_data_dir)
-    os.makedirs(root, exist_ok=True)
-    path = tempfile.mkdtemp(prefix="exec-", dir=root)
-    os.chmod(path, 0o700)
-    if exec_uid is not None and hasattr(os, "chown") and os.getuid() == 0:
-        os.chown(path, exec_uid, -1)
+    owner = exec_uid if exec_uid is not None and hasattr(os, "getuid") and os.getuid() == 0 else None
+    folder, path = exec_folders.new_folder(exec_folders.scratch_base(shared_data_dir), "exec-", owner=owner)
+    folder.close()
     return path
 
 
@@ -412,15 +374,20 @@ def read_child_manifest(scratch_dir):
 
     Anything here is attacker-controlled, so it goes through
     ``protocol.parse_child_result`` with the scratch directory supplied, which
-    is what makes the containment check run against real paths.
+    is what makes the containment check run against real paths. It is read
+    only as a regular file (``output_files.open_regular_file``).
     """
     path = os.path.join(scratch_dir, RESULT_FILENAME)
-    if not os.path.exists(path):
+    if not os.path.lexists(path):
         raise IsolatedExecutionError(
             "the child produced no result manifest, which usually means it was "
             "killed before it finished"
         )
-    with open(path, "rb") as handle:
+    try:
+        handle = output_files.open_regular_file(path)
+    except OSError as exc:
+        raise IsolatedExecutionError("the child's result manifest is not a regular file") from exc
+    with handle:
         raw = handle.read(protocol.MAX_MANIFEST_BYTES + 1)
     return protocol.parse_child_result(raw, scratch_dir=scratch_dir)
 
@@ -459,63 +426,79 @@ def classify_child_death(exit_code, signal_number, timed_out, *, memory=None):
     return "unknown"
 
 
+#: What a node run whose child died is told, by the branch
+#: :func:`classify_child_death` names, and ``budget`` for an ``oom`` its place
+#: stopped at its budget. A bare "killed by signal 9" tells a data scientist
+#: nothing, so each names the limit that fired and what to do next. Filled by
+#: :func:`describe_death`.
+NODE_DEATH_WORDS = {
+    "timeout": (
+        "This node was stopped after {wall_timeout}s. It is still counted "
+        "as a failure rather than a partial result. If the work genuinely "
+        "needs longer, raise --exec-timeout; if it is stuck, look for an "
+        "unbounded loop or a wait on something that never arrives."
+    ),
+    "budget": (
+        "This node used more than its memory budget of {memory_mb} MB "
+        "(--exec-memory-mb), so it was stopped.{peak} Try selecting fewer "
+        "columns or filtering rows before returning."
+    ),
+    "oom": (
+        "This node was killed by the operating system. The usual cause is "
+        "exceeding the memory limit of {memory_mb} MB. Try selecting fewer "
+        "columns or filtering rows before returning, or raise "
+        "--exec-memory-mb."
+    ),
+    "cpu": (
+        "This node used up its CPU allowance of {cpu_seconds}s "
+        "of CPU time, which counts the time of all its threads. Raise "
+        "--exec-timeout if the work is genuinely this heavy."
+    ),
+    "signal": "This node was killed by signal {signal_number}.",
+    "refused": (
+        "The sandbox could not confine this execution, so it refused to run "
+        "the node rather than run it unprotected. Check the sandbox log for "
+        "the failing step."
+    ),
+    "exit": (
+        "This node's process exited with status {exit_code} without "
+        "reporting a result. If it called os._exit or crashed a C "
+        "extension, that would do it."
+    ),
+    "unknown": "This node's process ended without reporting a result.",
+}
+
+
+def describe_death(exit_code, signal_number, timed_out, *, wall_timeout, limits, memory=None, words):
+    """The sentence *words* give a child that died without a result, by the
+    branch :func:`classify_child_death` names, ``budget`` in place of ``oom``
+    when the run's place said it stopped the child at its budget: one table
+    of words per kind of run (:data:`NODE_DEATH_WORDS`, a read's in
+    ``sandbox/reads``). Each is filled with the run's ``wall_timeout``, the
+    ``memory_mb`` and ``cpu_seconds`` of its *limits*, the ``signal_number``
+    and ``exit_code`` it ended with, and ``peak``, the peak its place reached
+    where the kernel can say it, as a sentence of its own. *memory* is what
+    the run's place said of it, as for :func:`classify_child_death`."""
+    reason = classify_child_death(exit_code, signal_number, timed_out, memory=memory)
+    if reason == "oom" and memory is not None:
+        reason = "budget"
+    peak_bytes = memory.get("peak_bytes") if memory is not None else None
+    return words[reason].format(
+        wall_timeout=wall_timeout, memory_mb=limits.get("memory_mb"), cpu_seconds=limits.get("cpu_seconds"),
+        signal_number=signal_number, exit_code=exit_code,
+        peak=f" Its peak was {peak_bytes // (1024 * 1024)} MB." if isinstance(peak_bytes, int) else "",
+    )
+
+
 def describe_child_death(exit_code, signal_number, timed_out, *, wall_timeout,
                          limits, memory=None):
-    """Turn an abnormal child exit into a sentence a user can act on.
-
-    A bare "killed by signal 9" tells a data scientist nothing. Each branch
-    names the limit that fired and what to do next. *memory* is what the
-    run's place said of it, as for :func:`classify_child_death`.
+    """Turn an abnormal exit of a node run's child into a sentence a user can
+    act on (:data:`NODE_DEATH_WORDS`). *memory* is what the run's place said
+    of it, as for :func:`classify_child_death`.
     """
-    reason = classify_child_death(exit_code, signal_number, timed_out, memory=memory)
-    if reason == "timeout":
-        return (
-            f"This node was stopped after {wall_timeout}s. It is still counted "
-            "as a failure rather than a partial result. If the work genuinely "
-            "needs longer, raise --exec-timeout; if it is stuck, look for an "
-            "unbounded loop or a wait on something that never arrives."
-        )
-    if reason == "oom" and memory is not None:
-        return _over_its_budget(limits.get("memory_mb"), memory.get("peak_bytes"))
-    if reason == "oom":
-        memory_mb = limits.get("memory_mb")
-        return (
-            "This node was killed by the operating system. The usual cause is "
-            f"exceeding the memory limit of {memory_mb} MB. Try selecting fewer "
-            "columns or filtering rows before returning, or raise "
-            "--exec-memory-mb."
-        )
-    if reason == "cpu":
-        return (
-            f"This node used up its CPU allowance of {limits.get('cpu_seconds')}s "
-            "of CPU time, which counts the time of all its threads. Raise "
-            "--exec-timeout if the work is genuinely this heavy."
-        )
-    if reason == "signal":
-        return f"This node was killed by signal {signal_number}."
-    if reason == "refused":
-        return (
-            "The sandbox could not confine this execution, so it refused to run "
-            "the node rather than run it unprotected. Check the sandbox log for "
-            "the failing step."
-        )
-    if reason == "exit":
-        return (
-            f"This node's process exited with status {exit_code} without "
-            "reporting a result. If it called os._exit or crashed a C "
-            "extension, that would do it."
-        )
-    return "This node's process ended without reporting a result."
-
-
-def _over_its_budget(memory_mb, peak_bytes):
-    """What a node stopped at its memory budget is told: the budget, and the
-    peak its place reached where the kernel can say it."""
-    peak = f" Its peak was {peak_bytes // (1024 * 1024)} MB." if isinstance(peak_bytes, int) else ""
-    return (
-        f"This node used more than its memory budget of {memory_mb} MB "
-        f"(--exec-memory-mb), so it was stopped.{peak} Try selecting fewer "
-        "columns or filtering rows before returning."
+    return describe_death(
+        exit_code, signal_number, timed_out, wall_timeout=wall_timeout, limits=limits, memory=memory,
+        words=NODE_DEATH_WORDS,
     )
 
 

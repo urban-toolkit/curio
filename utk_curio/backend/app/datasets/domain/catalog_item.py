@@ -229,19 +229,32 @@ def loader_snippet(
             "    df = pd.read_parquet(dataset_path)\n"
             "# Restore object columns (dict/list cells) that were JSON-encoded\n"
             "# on save; the column list lives in a <file>.decode.json sidecar.\n"
+            "# It names each column by its name in the file, which is not always\n"
+            "# its label: the label 0 is the column \"0\", and status beside\n"
+            "# Status is the column \"status_1\". So each column is found by its\n"
+            "# place among the file's columns that are not index levels.\n"
             "_meta_path = dataset_path + \".decode.json\"\n"
             "if os.path.exists(_meta_path):\n"
             "    with open(_meta_path) as _meta_file:\n"
-            "        _encoded_cols = json.load(_meta_file).get(\"encoded_object_columns\", [])\n"
-            "    for _col in _encoded_cols:\n"
-            "        if _col in df.columns:\n"
-            "            df[_col] = df[_col].apply(lambda _v: json.loads(_v) if isinstance(_v, str) and _v else _v)"
+            "        _encoded_cols = {str(_c) for _c in json.load(_meta_file).get(\"encoded_object_columns\", [])}\n"
+            "    _schema = pq.read_schema(dataset_path)\n"
+            "    _key = json.loads((_schema.metadata or {}).get(b\"pandas\", b\"{}\"))\n"
+            "    _index_cols = {_c for _c in _key.get(\"index_columns\", []) if isinstance(_c, str)}\n"
+            "    _fields = [_n for _n in _schema.names if _n not in _index_cols]\n"
+            "    if len(_fields) != len(df.columns):\n"
+            "        _fields = [str(_c) for _c in df.columns]\n"
+            "    for _pos, _name in enumerate(_fields):\n"
+            "        if _name in _encoded_cols:\n"
+            "            df.isetitem(_pos, df.iloc[:, _pos].apply(lambda _v: json.loads(_v) if isinstance(_v, str) and _v else _v))"
         )
         if layer_type in AUTARK_LAYER_TYPES:
             code += f"\ndf.metadata = {{\"layerType\": {json.dumps(layer_type)}}}"
         return {
             "language": "python",
-            "imports": ["import os", "import json", "import pandas as pd", "import geopandas as gpd"],
+            "imports": [
+                "import os", "import json", "import pandas as pd", "import geopandas as gpd",
+                "import pyarrow.parquet as pq",
+            ],
             "pathVariable": "dataset_path",
             "code": code,
             "returnVariable": "df",

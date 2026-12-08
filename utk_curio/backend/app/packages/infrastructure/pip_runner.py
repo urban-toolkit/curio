@@ -53,10 +53,8 @@ import logging
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import uuid
 from dataclasses import dataclass
@@ -66,6 +64,7 @@ from typing import Callable, Iterable, Mapping, Optional
 
 from utk_curio.backend.app.common import shared_budgets
 from utk_curio.backend.app.common.file_locks import exclusive_lock
+from utk_curio.common import node_code_environment
 
 from .bounded_exec import bounded_argv
 
@@ -163,6 +162,41 @@ def _bounded(cmd: list[str]) -> list[str]:
     return bounded_argv(cmd, bounds) if bounds is not None else list(cmd)
 
 
+def _node_code_env() -> dict[str, str] | None:
+    """Where node code runs confined as an execution account
+    (``exec_folders.confined_uid``), node code's environment
+    (``node_code_environment.for_node_code``), which pip and the check after
+    it start with there; None anywhere else, where they start with this
+    process's own."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    if exec_folders.confined_uid() is None:
+        return None
+    return node_code_environment.for_node_code(os.environ)
+
+
+def _as_node_code(cmd: list[str], *, in_front: str | None = None,
+                  pip: bool = True) -> tuple[list[str], dict[str, str] | None]:
+    """How *cmd* starts: its arguments, and its environment, None for this
+    process's own. *cmd* is a run of pip into a tree or, with *pip* False,
+    the import check after it; *in_front* is a tree that goes first on its
+    ``PYTHONPATH``.
+
+    Where node code runs confined as an execution account
+    (``exec_folders.confined_uid``), each starts as node code does: bounded
+    and as that account (:func:`_bounded`), with node code's environment
+    (:func:`_node_code_env`). Anywhere else each starts as before: pip
+    bounded and the import check not, with this process's environment."""
+    node_env = _node_code_env()
+    args = _bounded(cmd) if pip or node_env is not None else list(cmd)
+    if in_front is None:
+        return args, node_env
+    env = dict(os.environ) if node_env is None else node_env
+    existing = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = f"{in_front}{os.pathsep}{existing}" if existing else str(in_front)
+    return args, env
+
+
 def _pip_account() -> tuple[int, int] | None:
     """``(uid, gid)`` of the account pip runs as when it is not this
     process's: the execution account :func:`_bounded` drops to, which
@@ -171,39 +205,6 @@ def _pip_account() -> tuple[int, int] | None:
         return None
     drop = (_pip_bounds() or {}).get("drop")
     return (int(drop[0]), int(drop[1])) if drop else None
-
-
-def _place_installed(staging: Path, target: Path) -> None:
-    """Move what pip installed into *staging* into *target*, item by item, as
-    pip's own ``--target`` moves them: an item *target* already holds stays
-    as it is, since pip replaces one only with ``--upgrade``, which Curio
-    never passes. Each item moved becomes this process's, with no write for
-    group or others (:func:`_make_own`), so the account pip ran as cannot
-    write it."""
-    target.mkdir(parents=True, exist_ok=True)
-    for name in sorted(os.listdir(staging)):
-        placed = target / name
-        if os.path.lexists(placed):
-            log.warning("%s already exists; left as it is, as pip's --target leaves it", placed)
-            continue
-        shutil.move(str(staging / name), str(placed))
-        _make_own(placed)
-
-
-def _make_own(path: Path) -> None:
-    """*path*, and everything under it, this process's, with no write for
-    group or others. A link is given to it as a link, never followed."""
-    uid, gid = os.getuid(), os.getgid()
-    paths = [str(path)]
-    if path.is_dir() and not path.is_symlink():
-        for root, dirs, files in os.walk(path):
-            paths.extend(os.path.join(root, name) for name in dirs + files)
-    for current in paths:
-        os.chown(current, uid, gid, follow_symlinks=False)
-        if not os.path.islink(current):
-            mode = stat.S_IMODE(os.lstat(current).st_mode)
-            if mode & 0o022:
-                os.chmod(current, mode & ~0o022)
 
 
 def _looks_like_no_wheel(output: str) -> bool:
@@ -950,12 +951,13 @@ def _run_target_probe(names, search_path,
     None means "no answer", never "all fine" — same contract as
     :func:`_run_probe`, so the caller can fall back rather than report a clean
     bill of health it did not earn.
+
+    Where node code runs confined as an execution account
+    (``exec_folders.confined_uid``), the check runs as node code does:
+    started as pip is, as that account, with node code's environment
+    (:func:`_as_node_code`). Anywhere else it runs as this process, with
+    this process's environment.
     """
-    env = dict(os.environ)
-    existing = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = (
-        f"{search_path}{os.pathsep}{existing}" if existing else str(search_path)
-    )
     payload = json.dumps({"names": names, "nonLibrary": sorted(_NON_LIBRARY_MODULES)})
     # The WORKER's interpreter, not this process's. An overlay exists to be
     # imported by a backend handler, and handlers run under
@@ -972,10 +974,11 @@ def _run_target_probe(names, search_path,
     # rather than inheriting a pin meant for handlers, which would answer for
     # an interpreter nothing imports the tree from.
     interpreter = interpreter or sandbox_interpreter()
+    args, env = _as_node_code([interpreter, "-c", _TARGET_PROBE_SRC], in_front=search_path, pip=False)
 
     try:
         proc = subprocess.run(
-            [interpreter, "-c", _TARGET_PROBE_SRC],
+            args,
             input=payload,
             capture_output=True,
             text=True,
@@ -1171,7 +1174,7 @@ def install_python_deps_to_target(
     them (``backend_runtime.user_node_overlay_dir``), and a package's handler
     overlay sits in the account's own 0700 store. pip then installs into a
     folder the account owns, and this process moves what it installed into
-    *target_dir* and makes it its own (:func:`_place_installed`).
+    *target_dir* and makes it its own (:func:`_install_into`).
 
     With *in_front*, *target_dir* is a tree node code imports in front of this
     interpreter, an account's own node libraries, and the image's libraries
@@ -1190,20 +1193,41 @@ def install_python_deps_to_target(
 def _install_into(
     deps: Mapping[str, str], target_dir: str, on_line: Optional[Callable[[str], None]], *, no_deps: bool = False,
 ) -> InstallReport:
-    """:func:`_install_to_target` into *target_dir*, through a folder of the
-    execution account's where pip runs as that account, for
-    :func:`install_python_deps_to_target`, which holds the tree's lock."""
+    """:func:`_install_to_target` into *target_dir*, for
+    :func:`install_python_deps_to_target`, which holds the tree's lock.
+
+    Where pip runs as the execution account (:func:`_pip_account`), it
+    installs into a new folder of that account's (``exec_folders.pip_folder``):
+    where node code runs confined, in ``exec-scratch``, beside the shared
+    data folder (``backend_runtime.shared_data_dir``), where the accounts'
+    work folders are, on the filesystem of the trees it installs for; in the
+    system's temporary folder anywhere else. What it put there is then moved
+    into *target_dir* and made this process's own, with no write for group or
+    others, by descriptor, following no link (``exec_folders.take_tree``): an
+    item *target_dir* already holds stays as it is, as pip's own ``--target``
+    leaves it, since pip replaces one only with ``--upgrade``, which Curio
+    never passes, and a link, a file of several names, or anything else that
+    is neither a folder nor a regular file is left out. The folder is removed
+    after."""
     account = _pip_account()
     if account is None:
         return _install_to_target(deps, target_dir, on_line, no_deps=no_deps)
-    staging = tempfile.mkdtemp(prefix="curio-pip-target-")
+    from utk_curio.sandbox.isolation import exec_folders
+
+    from .backend_runtime import shared_data_dir
+
+    folder, staging = exec_folders.pip_folder(shared_data_dir(), owner=account[0], group=account[1])
     try:
-        os.chown(staging, *account)
-        report = _install_to_target(deps, staging, on_line, no_deps=no_deps)
-        _place_installed(Path(staging), Path(target_dir))
+        with folder:
+            report = _install_to_target(deps, staging, on_line, no_deps=no_deps)
+            for name in exec_folders.take_tree(folder, target_dir):
+                log.warning("%s already exists; left as it is, as pip's --target leaves it",
+                            os.path.join(target_dir, name))
         return report
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        with contextlib.suppress(OSError):  # what stays is the account's own folder
+            with exec_folders.open_base(os.path.dirname(staging), account=exec_folders.confined_uid()) as base:
+                base.remove(os.path.basename(staging))
 
 
 def _install_in_front(
@@ -1263,16 +1287,14 @@ def _resolved_in_front(deps: Mapping[str, str], target_dir: str) -> list[tuple[s
     only first, then, where one has no wheel, with builds, whose metadata a
     build backend makes."""
     specs = [_spec_argv(name, spec) for name, spec in sorted(deps.items())]
-    env = dict(os.environ)
-    existing = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = f"{target_dir}{os.pathsep}{existing}" if existing else str(target_dir)
     base = [sys.executable, "-m", "pip", "install", "--no-input", "--dry-run", "--quiet", "--report", "-"]
 
     def dry_run(cmd):
         log.info("Running %s", " ".join(cmd))
+        args, env = _as_node_code(cmd, in_front=target_dir)
         try:
             return subprocess.run(
-                _bounded(cmd), capture_output=True, text=True, env=env, timeout=_PIP_TIMEOUT_SECONDS,
+                args, capture_output=True, text=True, env=env, timeout=_PIP_TIMEOUT_SECONDS,
             )
         except subprocess.TimeoutExpired as exc:
             raise PipInstallError(
@@ -1298,7 +1320,9 @@ def _install_to_target(
     """``pip install --target`` *target_dir* for
     :func:`install_python_deps_to_target`, which holds the tree's lock:
     wheels only, then a build where a dependency has no wheel. With
-    *no_deps*, the requirements alone, none of what they need."""
+    *no_deps*, the requirements alone, none of what they need. Where node
+    code runs confined, each run starts as node code does
+    (:func:`_as_node_code`)."""
     specs = [_spec_argv(name, spec) for name, spec in sorted(deps.items())]
     base = [sys.executable, "-m", "pip", "install", "--no-input",
             "--target", str(target_dir), *(["--no-deps"] if no_deps else [])]
@@ -1309,9 +1333,10 @@ def _install_to_target(
     # execution user exists.
     cmd = [*base, WHEEL_ONLY_ARG, *specs]
     log.info("Running %s", " ".join(cmd))
+    args, env = _as_node_code(cmd)
     if on_line is not None:
         proc = subprocess.Popen(
-            _bounded(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
         )
         last_lines: list[str] = []
         if proc.stdout is not None:
@@ -1351,7 +1376,7 @@ def _install_to_target(
         return InstallReport(installed=specs, skipped=[])
     try:
         proc = subprocess.run(
-            _bounded(cmd), capture_output=True, text=True, timeout=_PIP_TIMEOUT_SECONDS,
+            args, capture_output=True, text=True, timeout=_PIP_TIMEOUT_SECONDS, env=env,
         )
     except subprocess.TimeoutExpired as exc:
         raise PipInstallError(
@@ -1389,9 +1414,10 @@ def _install_to_target_allowing_builds(base, specs, deps, *, on_line=None):
     """
     cmd = [*base, *specs]
     log.info("Running %s", " ".join(cmd))
+    args, env = _as_node_code(cmd)
     if on_line is not None:
         proc = subprocess.Popen(
-            _bounded(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
         )
         last_lines: list[str] = []
         if proc.stdout is not None:
@@ -1418,7 +1444,7 @@ def _install_to_target_allowing_builds(base, specs, deps, *, on_line=None):
 
     try:
         proc = subprocess.run(
-            _bounded(cmd), capture_output=True, text=True, timeout=_PIP_TIMEOUT_SECONDS,
+            args, capture_output=True, text=True, timeout=_PIP_TIMEOUT_SECONDS, env=env,
         )
     except subprocess.TimeoutExpired as exc:
         raise PipInstallError(

@@ -39,6 +39,7 @@ from utk_curio.sandbox.util.node_runtime import (
     resolve_pkg_entry_url,
 )
 from utk_curio.sandbox.util.secrets import make_curio_secret
+from utk_curio.sandbox.util.stored_inputs import InputNotLoaded, NotALiteral, raster_from_output, read_bundle
 
 _globals_cache: dict = {}
 
@@ -370,7 +371,7 @@ def _worker_init():
     }
 
 
-def _resolve_outputs_elem(elem, session_id=None, saved_paths=None):
+def _resolve_outputs_elem(elem, session_id=None, saved_paths=None, *, raster_from=None):
     """Resolve one element of an 'outputs' bundle to its concrete Python value.
 
     An 'outputs' input - from a node's several input circles, or a Data Pool's
@@ -383,7 +384,9 @@ def _resolve_outputs_elem(elem, session_id=None, saved_paths=None):
       * an inline `{'dataType', 'data'}` envelope (e.g. a Data Pool layer
         `{'dataType':'geodataframe','data':<FeatureCollection>,'layerName':...}`
         wired straight into a code node): reconstructed with `parseInput`
-        (``stored_inputs.read_element``);
+        (``stored_inputs.read_element``), each Python node's raster in it
+        read by *raster_from*, which a request's list is read with
+        (``stored_inputs.raster_from_output``);
       * any other already-concrete value, used as-is.
     Distinguishing on the keys keeps refs loading while letting inline values flow
     through instead of raising KeyError('path'). A ref that is a saved output
@@ -397,7 +400,7 @@ def _resolve_outputs_elem(elem, session_id=None, saved_paths=None):
 
     if is_ref(elem):
         return read_stored(load_artifact(ref_name(elem), session_id=session_id, saved_paths=saved_paths))
-    return read_element(elem)
+    return read_element(elem, raster_from=raster_from)
 
 
 def _expand_outputs_wrapper(input_data, session_id=None, saved_paths=None):
@@ -501,6 +504,11 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
     """
     Execute user code in-process using pre-loaded library globals.
 
+    file_path:  the node's input: an output's id, or for a bundled input
+                (*data_type* ``outputs``) the list of its references and
+                inline values, taken as it is, or the text of that list, read
+                as the literal it is (``stored_inputs.read_bundle``).
+
     session_id: Bearer token of the requesting session. Artifacts are stored and
                 loaded scoped to this session so concurrent sessions never share
                 execution state - even if they share the same user account.
@@ -557,6 +565,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
     import warnings
 
     from utk_curio.sandbox.isolation.supervisor import cleanup_scratch
+    from utk_curio.sandbox.reads import ReadRefused
     from utk_curio.sandbox.util.package_modules import importable
     from utk_curio.sandbox.util import input_names, output_files
     from utk_curio.sandbox.util.codec import detect_kind
@@ -634,19 +643,35 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 # the file Curio ships (util/user_code.py).
                 exec(compile_user_code(code, os.getcwd()), ns)
 
-                # Load input from DuckDB.
+                # Load input from DuckDB. What its read raises as a KeyError,
+                # or refuses in words (a list or dict output's JSON past the
+                # limit, or one that cannot be decompressed:
+                # parsers._held_json), fails the node with that message
+                # alone, before its code runs.
                 input_data = ''
-                if data_type == 'outputs':
-                    file_path_list = eval(file_path, {'__builtins__': {}})
-                    input_data = [
-                        _resolve_outputs_elem(elem, session_id=session_id, saved_paths=saved_paths)
-                        for elem in file_path_list
-                    ]
-                elif file_path:
-                    # The store, or a saved output of the dataflow, read in
-                    # place (#407).
-                    input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
-                input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
+                try:
+                    if data_type == 'outputs':
+                        # The list the request carries, taken as it is. The
+                        # text of a list, from a caller that sends it as text,
+                        # is read as the literal it is
+                        # (stored_inputs.read_bundle), never as an expression.
+                        # Each Python node's raster an element holds is read
+                        # from the output it was read from.
+                        file_path_list = file_path if isinstance(file_path, list) else read_bundle(file_path)
+                        raster_from = raster_from_output(session_id=session_id, saved_paths=saved_paths)
+                        input_data = [
+                            _resolve_outputs_elem(
+                                elem, session_id=session_id, saved_paths=saved_paths, raster_from=raster_from,
+                            )
+                            for elem in file_path_list
+                        ]
+                    elif file_path:
+                        # The store, or a saved output of the dataflow, read in
+                        # place (#407).
+                        input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
+                    input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
+                except (KeyError, ReadRefused) as refused:
+                    raise InputNotLoaded(refused) from None
                 # A raster an Autark node handed on arrives as a rasterio
                 # dataset, as a Python node's raster does.
                 from utk_curio.sandbox.util.rasters import python_raster_dir, rasters_for_python
@@ -685,6 +710,12 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 result = {'path': result_path, 'dataType': out_kind}
                 t_save = time.perf_counter()
 
+        except (NotALiteral, InputNotLoaded) as refused:
+            # A bundled input whose text is not a literal, or an input whose
+            # read raised a KeyError or was refused in words: the node fails
+            # with the message alone, as on the isolated path, before its code
+            # runs.
+            captured_stderr.write(str(refused))
         except BaseException:
             captured_stderr.write(traceback.format_exc())
 
@@ -724,50 +755,6 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
             'stderr': redact_text(captured_stderr.getvalue(), secrets),
             'output': result,
         }
-
-
-def _to_js_value(obj):
-    """Convert a Python value to a JSON-serializable form for JS consumption.
-
-    DataFrames → list of row dicts, GeoDataFrames → GeoJSON FeatureCollection -
-    matching what the old JS loadFromDuckdb returned to user code. A frame's
-    times, dates and durations go as the JSON route sends them, ISO text and
-    counts of a unit (``parsers.temporal_columns_for_json``): ``json.dumps``
-    and ``to_json()`` refuse a Timestamp, a Timedelta and a date.
-    """
-    import json
-    import pandas as pd
-    import geopandas as gpd
-
-    from utk_curio.sandbox.util.parsers import temporal_columns_for_json
-
-    if obj is None:
-        return None
-    if isinstance(obj, bool):
-        return obj
-    if isinstance(obj, (int, float, str)):
-        return obj
-    if isinstance(obj, gpd.GeoDataFrame):
-        fc = json.loads(temporal_columns_for_json(obj).to_json())
-        # A frame's layer name rides as the FeatureCollection's own `name`, so
-        # a layer chip finds it (curio_layer in util/js_wrapper.mjs), and so do
-        # the workspace its table is in and its layer type, as a layer record
-        # names them: a chip finds a table of another workspace by its key, and
-        # an Autark node's data section loads it there (autkDataCompile.ts
-        # inputTablesFrom).
-        meta = obj.__dict__.get('metadata')
-        if isinstance(meta, dict):
-            for key in ('name', 'workspace', 'layerType'):
-                if isinstance(meta.get(key), str) and meta[key]:
-                    fc[key] = meta[key]
-        return fc
-    if isinstance(obj, pd.DataFrame):
-        return temporal_columns_for_json(obj).to_dict(orient='records')
-    if isinstance(obj, (list, tuple)):
-        return [_to_js_value(item) for item in obj]
-    if isinstance(obj, dict):
-        return {k: _to_js_value(v) for k, v in obj.items()}
-    return str(obj)
 
 
 def _js_value_to_saveable_frame(value):
@@ -1058,17 +1045,22 @@ def _node_home(account):
     account's, removed once the run has ended it and every process it
     started. It holds a link to each of Curio's DuckDB extensions where
     duckdb-wasm looks (``node_runtime.link_duckdb_extensions``), and a node's
-    own files go there through ``os.tmpdir()``. None without the drop: Node
-    then keeps the sandbox's HOME and TMPDIR."""
+    own files go there through ``os.tmpdir()``. Made, handed over and filled
+    by descriptor, beside the runs' scratch folders
+    (``exec_folders.new_folder``). None without the drop: Node then keeps
+    the sandbox's HOME and TMPDIR."""
     if account is None:
         yield None
         return
-    from utk_curio.sandbox.isolation import supervisor
+    from utk_curio.sandbox.isolation import exec_folders, supervisor
     from utk_curio.sandbox.util.parsers import _shared_data_dir
 
-    home = supervisor.make_scratch_dir(str(_shared_data_dir()), exec_uid=account[0])
+    folder, home = exec_folders.new_folder(
+        exec_folders.scratch_base(str(_shared_data_dir())), "exec-", owner=account[0],
+    )
     try:
-        link_duckdb_extensions(home, uid=account[0], gid=account[1])
+        with folder:
+            link_duckdb_extensions(folder, uid=account[0], gid=account[1])
         yield home
     finally:
         supervisor.cleanup_scratch(home)
@@ -1145,7 +1137,7 @@ def _end_node_run(proc, threads, stop, node_type, mark, since):
               f"node={node_type}", file=sys.__stderr__, flush=True)
 
 
-def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None):
+def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, inputs_json=None):
     """Run JavaScript in one Node.js subprocess, the way a JS node runs.
 
     The code is wrapped by ``util/js_wrapper.mjs`` with each of *inputs*,
@@ -1153,7 +1145,9 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None):
     code reads and *inputs* lacks is a parameter too, undefined), its bare
     package imports are resolved against *node_modules* (default: the
     sandbox's, ``node_runtime.node_modules_dir``), and it runs under the JS
-    slot, once more if Node died in its own HTTP parser.
+    slot, once more if Node died in its own HTTP parser. The inputs go to
+    Node as ``js_inputs.inputs_json`` writes them, or as *inputs_json*, that
+    JSON already made of them (:func:`_js_inputs_in_a_child`).
 
     :func:`execute_js_code` runs Node through this. Returns
     ``(result_json, user_log_lines, stderr_lines)``: the
@@ -1209,8 +1203,8 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None):
         return f"'{url}'" if url else quoted_source
 
     # Rewrite static `import` statements to dynamic `await import()` calls
-    # so user code runs inside a CJS IIFE (--input-type=commonjs), which
-    # lets autk-db's eval'd Worker threads use require() without errors.
+    # so user code runs inside a CJS IIFE (--input-type=commonjs), where it
+    # can also call require().
     named_re = re.compile(
         r'^import\s+(.*?)\s+from\s+([\'"][^\'"]+[\'"])\s*;?\s*$', re.MULTILINE)
     bare_re  = re.compile(
@@ -1247,6 +1241,7 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None):
 
     # The inputs as an inline JS literal, and one parameter per input_k: each
     # one given, and each the code reads (util/input_names.py).
+    from utk_curio.sandbox.util import js_inputs
     from utk_curio.sandbox.util.input_names import INPUT_NAME_RE, input_name, input_names_read_js
 
     inputs = {name: value for name, value in dict(inputs or {}).items() if INPUT_NAME_RE.match(name)}
@@ -1254,18 +1249,24 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None):
         set(inputs) | {input_name(k) for k in input_names_read_js(code)},
         key=lambda name: int(INPUT_NAME_RE.match(name).group(1)),
     )
-    inputs_json = json.dumps({name: _to_js_value(value) for name, value in inputs.items()})
+    if inputs_json is None:
+        inputs_json = js_inputs.inputs_json(inputs)
 
-    # Build script from static template - no temp file written to disk.
+    # Build script from static template - no temp file written to disk. Every
+    # placeholder is filled in one pass over the template alone, so the text
+    # an input's value or the node's code holds reaches Node as written.
     template_path = pathlib.Path(__file__).parent.parent / 'util' / 'js_wrapper.mjs'
     template = template_path.read_text(encoding='utf-8')
-    script = (template
-              .replace('__INPUT_PARAMS__', ', '.join(params))
-              .replace('__INPUT_ARGS__', ', '.join(f'__inputs.{name}' for name in params))
-              .replace('__DYNAMIC_IMPORTS__', dynamic_imports_block)
-              .replace('__INPUTS_JSON__', inputs_json)
-              .replace('__OVERPASS_USER_AGENT__', json.dumps(OVERPASS_USER_AGENT))
-              .replace('__USER_CODE__', indented))
+    filled = {
+        '__INPUT_PARAMS__': ', '.join(params),
+        '__INPUT_ARGS__': ', '.join(f'__inputs.{name}' for name in params),
+        '__DYNAMIC_IMPORTS__': dynamic_imports_block,
+        '__INPUTS_JSON__': inputs_json,
+        '__OVERPASS_USER_AGENT__': json.dumps(OVERPASS_USER_AGENT),
+        '__USER_CODE__': indented,
+    }
+    placeholders = re.compile('|'.join(re.escape(placeholder) for placeholder in filled))
+    script = placeholders.sub(lambda found: filled[found.group(0)], template)
 
     # NODE_PATH is a belt-and-braces aid for any CJS require() autk-db's
     # worker threads perform (see node_runtime.node_env). cwd stays
@@ -1391,10 +1392,91 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None):
     return result_json, user_log_lines, stderr_lines
 
 
+def _js_inputs_hold_a_raster(file_path, data_type, session_id=None, saved_paths=None) -> bool:
+    """Whether a JavaScript node's input, read as :func:`execute_js_code`
+    reads it here, opens a raster or a bundle, told from the request and the
+    store's rows alone, with no value read (``parsers.artifact_holds_a_raster``):
+    an element of its list that holds a Python node's raster
+    (``stored_inputs.python_rasters``) or names an output that holds one, or
+    the one output it names. A stored wrapper that one output turns out to
+    be is told as it is read (:func:`_wrapper_names_a_raster`). Bundled
+    text that is not a literal raises ``NotALiteral``, as the read does."""
+    from utk_curio.sandbox.util.parsers import artifact_holds_a_raster
+    from utk_curio.sandbox.util.stored_inputs import is_ref, python_rasters, ref_name
+
+    def holds(name):
+        return artifact_holds_a_raster(name, session_id=session_id, saved_paths=saved_paths)
+
+    if data_type == 'outputs' and (isinstance(file_path, list) or file_path):
+        elements = file_path if isinstance(file_path, list) else read_bundle(file_path)
+        try:
+            elements = list(elements)
+        except TypeError:
+            return False  # read here, it fails as it always did
+        return any(holds(ref_name(elem)) if is_ref(elem) else bool(python_rasters(elem)) for elem in elements)
+    return bool(file_path) and holds(file_path)
+
+
+def _wrapper_names_a_raster(value, session_id=None, saved_paths=None) -> bool:
+    """Whether *value*, a node's one input as its stored output holds it,
+    is a wrapper whose outputs, read as :func:`_expand_outputs_wrapper`
+    reads them, open a raster or a bundle (``parsers.artifact_holds_a_raster``),
+    told before any is read. A wrapper an element of which holds a Python
+    node's raster by its name fails first, as it always does
+    (``stored_inputs.refuse_rasters_by_name``)."""
+    from utk_curio.sandbox.util.parsers import artifact_holds_a_raster
+    from utk_curio.sandbox.util.stored_inputs import is_ref, names_outputs, ref_name, refuse_rasters_by_name
+
+    if not names_outputs(value):
+        return False
+    refuse_rasters_by_name(value["data"])
+    return any(
+        artifact_holds_a_raster(ref_name(item), session_id=session_id, saved_paths=saved_paths)
+        for item in value["data"] if is_ref(item)
+    )
+
+
+def _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_paths, isolation):
+    """``(inputs, text)``: a JavaScript node's inputs prepared in a process
+    of its own (``reads.read``, ``js.inputs``) under *isolation*, read as an
+    isolated Python node's are, and the JSON the run hands Node: *text*, and
+    *inputs* read from it, ``{"input_k": value}``. Its read slot is given
+    back before Node takes a JavaScript slot. Raises ``KeyError`` for an
+    input that is not there for the session, and :class:`InputNotLoaded`
+    for one that could not be read."""
+    import json
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.util.input_names import INPUT_NAME_RE
+
+    try:
+        result = reads.read(
+            "js.inputs",
+            [reads.node_input(file_path, data_type, session_id=session_id, saved_paths=saved_paths)],
+            {"slots": list(input_slots) if input_slots else None, "dataType": data_type or ""},
+            isolation=isolation,
+        )
+    except (reads.ReadRefused, reads.ReadFailed) as failed:
+        raise InputNotLoaded(failed) from None
+    try:
+        with result.open(reads.INPUTS_FILE) as handle:
+            text = handle.read().decode("utf-8")
+        inputs = json.loads(text)
+    except (OSError, ValueError, reads.ReadFailed) as unread:
+        raise InputNotLoaded(f"its inputs as prepared could not be read: {unread}") from None
+    finally:
+        result.close()
+    if not isinstance(inputs, dict) or not all(isinstance(name, str) and INPUT_NAME_RE.match(name) for name in inputs):
+        raise InputNotLoaded("its inputs as prepared are not the node's inputs")
+    return inputs, text
+
+
 def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, session_id=None, save_dataset=True,
-                    input_slots=None, saved_paths=None):
+                    input_slots=None, saved_paths=None, read_isolation=None):
     """
     Execute user JavaScript code in an isolated Node.js subprocess.
+
+    file_path: the node's input, as :func:`execute_code` takes it.
 
     input_slots: the wired circles, in circle order: the value on circle k is
     the code's ``input_k``, as in :func:`execute_code`.
@@ -1402,10 +1484,22 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     saved_paths: the inputs that are saved outputs of the run's dataflow, read
     in place as :func:`execute_code` reads them.
 
+    read_isolation: what gives the ``runner.IsolationConfig`` this sandbox
+    reads rasters with in processes of their own, or None. When it gives one
+    and the node's input holds a raster or a bundle
+    (:func:`_js_inputs_hold_a_raster`, :func:`_wrapper_names_a_raster`), the
+    whole input is prepared in one such process (:func:`_js_inputs_in_a_child`),
+    before Node starts, and none of it is read here. Any other input is read
+    here, once, as with isolation off, and asks *read_isolation* nothing, so
+    its run starts no isolated runner. A hosted instance whose isolated runner
+    cannot start refuses a run whose input holds a raster or a bundle, as
+    ``/exec`` refuses a Python node's run.
+
     Input is loaded from Python DuckDB, serialized to JSON, and embedded directly
-    in the script piped to `node --input-type=module` via stdin - no temp files.
+    in the script piped to `node --input-type=commonjs` via stdin - no temp files.
     The result arrives as a specially-prefixed stdout line and is stored in Python
-    DuckDB, mirroring execute_code()'s behaviour exactly.
+    DuckDB, mirroring execute_code()'s behaviour exactly. Each raster read for
+    the run is closed once Node has ended, whatever the run ends with.
 
     Returns {'stdout': [str, ...], 'stderr': str, 'output': {'path': str, 'dataType': str}}
     """
@@ -1416,9 +1510,12 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     import time
     import traceback
 
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.reads.geo_open import ReadInAChild, in_a_child_only
     from utk_curio.sandbox.util.parsers import (
         load_artifact, save_to_duckdb, detect_kind,
     )
+    from utk_curio.sandbox.util.rasters import close_datasets
 
     t0 = time.perf_counter()
     cwd = launch_dir or os.getcwd()
@@ -1428,29 +1525,88 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     # below so the substituted code is what gets parsed and run.
     code = code.replace(_SANDBOX_BACKEND_URL_TOKEN, backend_base_url())
 
+    input_data = None
     try:
-        # Load input from Python DuckDB (same pattern as execute_code).
-        input_data = None
-        if data_type == 'outputs' and file_path:
-            file_path_list = eval(file_path, {'__builtins__': {}})
-            input_data = [_resolve_outputs_elem(elem, session_id=session_id, saved_paths=saved_paths)
-                          for elem in file_path_list]
-        elif file_path:
-            input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
-        input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
+        from utk_curio.sandbox.util import input_names
+
+        def in_children():
+            # Whether this sandbox reads rasters only in processes of their
+            # own, which starts nothing (geo_open.in_a_child_only).
+            return read_isolation is not None and in_a_child_only("raster")
+
+        def load():
+            # Load input from Python DuckDB (same pattern as execute_code).
+            nonlocal input_data
+            if data_type == 'outputs' and (isinstance(file_path, list) or file_path):
+                # The list as it comes, an empty one included, and text read
+                # as a literal, each Python node's raster an element holds
+                # read from the output it was read from, as execute_code
+                # reads them. Each element joins the list as it is read.
+                file_path_list = file_path if isinstance(file_path, list) else read_bundle(file_path)
+                raster_from = raster_from_output(session_id=session_id, saved_paths=saved_paths)
+                input_data = []
+                for elem in file_path_list:
+                    input_data.append(_resolve_outputs_elem(
+                        elem, session_id=session_id, saved_paths=saved_paths, raster_from=raster_from,
+                    ))
+            elif file_path:
+                input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
+            if in_children() and _wrapper_names_a_raster(input_data, session_id, saved_paths):
+                raise ReadInAChild("raster")
+            input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
+
+        def read_in_a_child():
+            # Only an input a process of its own reads asks for the isolated
+            # runner, which may start it. A local launch whose runner could
+            # not start reads the input here after all, as it runs nodes here.
+            isolation = read_isolation()
+            if isolation is None:
+                load()
+                return None
+            return _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_paths, isolation)
+
+        # A read's KeyError, or a read refused in words, fails the run as
+        # execute_code's does: Node never starts, and the run says the words
+        # a node whose input could not be loaded says, then the read's. A
+        # sandbox that cannot run code refuses the read as it is, marked
+        # below as /exec marks it. With isolation on, an input that holds a
+        # raster or a bundle is read whole, once, in one process of its own;
+        # any other input is read here, once, as this sandbox reads it with
+        # isolation off.
+        prepared = None
+        try:
+            if file_path and in_children() and _js_inputs_hold_a_raster(file_path, data_type, session_id, saved_paths):
+                prepared = read_in_a_child()
+            else:
+                try:
+                    load()
+                except ReadInAChild:
+                    # A raster or a bundle met as the input was read here:
+                    # what was read goes, and the whole input is read in one
+                    # process of its own.
+                    if read_isolation is None:
+                        raise
+                    close_datasets(input_data)
+                    input_data = None
+                    prepared = read_in_a_child()
+        except KeyError as refused:
+            raise InputNotLoaded(refused) from None
+        except reads.ReadRefused as refused:
+            if refused.code == 'runner-unavailable':
+                raise
+            raise InputNotLoaded(refused) from None
 
         # Each wired circle k is the code's input_k (util/input_names.py), as
         # in a Python node; old names and old chips are told the new ones.
-        from utk_curio.sandbox.util import input_names
-
         refused = input_names.legacy_input_problem(code, javascript=True)
-        inputs = input_names.split_inputs(input_data, input_slots, data_type)
+        inputs = prepared[0] if prepared else input_names.split_inputs(input_data, input_slots, data_type)
         refused = refused or input_names.missing_input(code, inputs, javascript=True)
         if refused:
             return {'stdout': [], 'stderr': refused, 'output': {'path': '', 'dataType': 'str'}}
 
         result_json, user_log_lines, stderr_lines = run_js_script(
             code, inputs, cwd=cwd, node_type=node_type, t0=t0,
+            **({'inputs_json': prepared[1]} if prepared else {}),
         )
 
         stderr_text = '\n'.join(stderr_lines)
@@ -1497,6 +1653,18 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
             'output': output,
         }
 
+    except (NotALiteral, InputNotLoaded, reads.ReadRefused) as refused:
+        # A bundled input whose text is not a literal, an input whose read
+        # raised a KeyError, or a read the sandbox refused, as a hosted
+        # instance whose isolated runner cannot start refuses its reads, and
+        # any sandbox whose zygote exited and cannot start again: Node never
+        # starts.
+        reply = {'stdout': [], 'stderr': str(refused), 'output': {'path': '', 'dataType': 'str'}}
+        if getattr(refused, 'code', None) == 'runner-unavailable':
+            # Refused before any of the node's code ran, marked as /exec
+            # marks it, so the backend reads it as the sandbox's.
+            reply[run_place.REFUSED] = 'runner-unavailable'
+        return reply
     except subprocess.TimeoutExpired:
         return {'stdout': [], 'stderr': f'JavaScript execution timed out ({JS_TIMEOUT_SECONDS} s)',
                 'output': {'path': '', 'dataType': 'str'}}
@@ -1505,6 +1673,10 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                 'output': {'path': '', 'dataType': 'str'}}
     except Exception:
         return {'stdout': [], 'stderr': traceback.format_exc(), 'output': {'path': '', 'dataType': 'str'}}
+    finally:
+        # Node has ended, or never started: each raster read for the run is
+        # closed, at any depth of its input.
+        close_datasets(input_data)
     # No release here either: see the note in execute_code. The JS path is the
     # one where dropping the connection mid-flight actually bit, since several
     # Autark loads finish at once.

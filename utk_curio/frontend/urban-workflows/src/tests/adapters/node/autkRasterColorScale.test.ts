@@ -1,28 +1,33 @@
 /**
  * autk-map colors a raster with one color scale, built once for the whole
- * raster (urban-toolkit/autark#118, which Curio installs from vendor/autark/
- * until Autark releases it).
+ * raster (urban-toolkit/autark#118, in autk-map 5.0.0).
  *
  * autk-map 4.1.1 built a d3 scale for every cell, through autk-core's
  * `ColorMap.getColor`, which kept the page busy for seconds while a map drew a
- * raster as large as SCOUT's flood grid. autk-map's build carries autk-core
- * and d3 inside it and exports no `ColorMap`, so the builder cannot be spied
- * on. Each scale is built from the layer's colormap interpolator, which
- * `loadRaster` reads once per scale it builds: once per cell through
+ * raster as large as SCOUT's flood grid. Both of autk-core's color builders
+ * build their scale with `ColorMap.buildInterpolator`: once per cell through
  * `getColor` in 4.1.1, once per raster through `getColorFunction` in
- * autark#118. The first tests count those reads on the build the app bundles;
- * the others check that every cell keeps the color `getColor` gives it.
+ * autark#118. autk-map 5 requires autk-core's package, so the builder is
+ * spied on where autk-map calls it. The first tests count the scales
+ * `loadRaster` builds on the build the app bundles; the others check that
+ * every cell keeps the color `getColor` gives it.
  */
 import * as path from "path";
 
 const AUTARK = path.resolve(__dirname, "../../../../node_modules/@urban-toolkit");
+// autk-map 5 requires autk-core's package, whose CommonJS entry loads its ES
+// build: it gets autk-core's own CommonJS build, as the other tests of
+// Autark's builds do.
+jest.mock("@urban-toolkit/autk-core", () => require("../../_support/autkComputeStandIns").autkCoreBuild(), { virtual: true });
 // The autk-map build the app bundles, as CommonJS. A raster layer is colored
 // without WebGPU, which only drawing it asks for.
 const { LayerManager } = require(path.join(AUTARK, "autk-map/dist/autk-map.umd.cjs"));
-// autk-core from npm, whose getColor gives the color of one cell.
-const { ColorMap, ColorMapDomainStrategy, ColorMapInterpolator } = require(
-    path.join(AUTARK, "autk-core/dist/autk-core.umd.cjs"),
-);
+// autk-core as autk-map requires it, whose getColor gives the color of one cell.
+const { ColorMap, ColorMapDomainStrategy, ColorMapInterpolator } = require("@urban-toolkit/autk-core");
+
+afterEach(() => {
+    jest.restoreAllMocks();
+});
 
 /** The colormap's domain; every value of the rasters below falls inside it. */
 const DOMAIN: [number, number] = [-40, 40];
@@ -40,18 +45,11 @@ function ramp(width: number, height: number): Float32Array {
     return values;
 }
 
-/**
- * A raster layer of *values* in Reds over DOMAIN, made as autk-map makes one,
- * and how many times its colormap's interpolator has been read.
- */
+/** A raster layer of *values* in Reds over DOMAIN, made as autk-map makes one. */
 function rasterLayer(width: number, height: number, values: Float32Array) {
-    const reads = { count: 0 };
     const config = {
         domainSpec: { type: ColorMapDomainStrategy.USER, params: DOMAIN },
-        get interpolator() {
-            reads.count += 1;
-            return ColorMapInterpolator.SEQ_REDS;
-        },
+        interpolator: ColorMapInterpolator.SEQ_REDS,
     };
     const layer = new LayerManager().addLayer(
         { id: "raster", zIndex: 0, typeLayer: "raster" },
@@ -68,16 +66,17 @@ function rasterLayer(width: number, height: number, values: Float32Array) {
             raster: values,
         },
     );
-    return { layer, reads };
+    return { layer };
 }
 
 describe("autk-map's raster colors", () => {
     test.each(SIZES)("a %i by %i raster is colored with one color scale, built once for the raster", (width, height) => {
         const values = ramp(width, height);
-        const { layer, reads } = rasterLayer(width, height, values);
-        reads.count = 0;
+        const { layer } = rasterLayer(width, height, values);
+        // From here on: the layer was made, and may have colored its raster then.
+        const built = jest.spyOn(ColorMap, "buildInterpolator");
         layer.loadRaster(values);
-        expect({ cells: values.length, colorScalesBuilt: reads.count })
+        expect({ cells: values.length, colorScalesBuilt: built.mock.calls.length })
             .toEqual({ cells: width * height, colorScalesBuilt: 1 });
     });
 

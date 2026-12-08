@@ -23,7 +23,7 @@ jest.mock("../../../services/api", () => ({ fetchData: jest.fn() }));
 // Virtual, as the other suites mock Autark: keyed by the package's name.
 jest.mock("@urban-toolkit/autk-db", () => ({
   DEFAULT_WORKSPACE_NAME: "autk",
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395",
+  DEFAULT_WORKSPACE_CRS: "EPSG:3395",
   AutkDb: jest.fn().mockImplementation(() => new mockAutkDb()),
 }), { virtual: true });
 // The grammar's data entry with its own `enterWorkspace` and `tableKey`, and a
@@ -67,14 +67,16 @@ const mockCreateDataAdapter = jest.fn((...args: any[]) => {
   // Every other source as the grammar's own adapter loads it.
   const grammar = jest.requireActual("@urban-toolkit/autk-grammar/data").createDataAdapter(...args);
   return {
-    // As autk-grammar 5's adapter loads a geotiff source: autk-db's loadGeoTiff,
-    // with every key of the source but its type and its workspace, in its workspace.
+    // As autk-grammar 5.7.0's adapter loads a geotiff source: autk-db's
+    // loadGeoTiff, with every key of the source but its type and its
+    // workspace, its `coordinateFormat` as autk-db 5's `sourceCrs`, in its
+    // workspace.
     resolveSource: jest.fn(async (db: any, source: any) => {
       mockResolved.push({ db, source });
       if (source.type !== "geotiff") return grammar.resolveSource(db, source);
-      const { type: _type, workspace, ...params } = source;
+      const { type: _type, workspace, coordinateFormat, ...params } = source;
       await jest.requireActual("@urban-toolkit/autk-grammar/data").enterWorkspace(db, workspace);
-      await db.loadGeoTiff(params);
+      await db.loadGeoTiff(coordinateFormat === undefined ? params : { ...params, sourceCrs: coordinateFormat });
       return db;
     }),
   };
@@ -97,7 +99,7 @@ class mockAutkDb {
     return (this.layers.get(this.workspace) ?? []).map((name) => ({ name, type: "polygons", source: "geojson", columns: [] }));
   }
   getLayer() { return Promise.resolve(JSON.parse(JSON.stringify(EXTENT))); }
-  getWorkspaceConfiguration() { return { coordinateFormat: "EPSG:3395", precisionGrid: 0.01 }; }
+  getWorkspaceConfiguration() { return { crs: "EPSG:3395", precisionGrid: 0.01 }; }
   loadGeoTiff(params: any) {
     if (mockFileMissing) {
       return Promise.reject(new Error(`Failed to fetch GeoTIFF from ${params.geotiffFileUrl}: HTTP 404`));
@@ -107,7 +109,7 @@ class mockAutkDb {
     this.rasters.add(`${this.workspace}.${params.outputTableName}`);
     return Promise.resolve({ source: "geotiff", type: "raster", name: params.outputTableName });
   }
-  // As autk-db 4.1.1's getRaster gives a GeoTIFF table of the current
+  // As autk-db 5.0.0's getRaster gives a GeoTIFF table of the current
   // workspace: its bands labelled by their ids, at the extent its corners take
   // in the workspace's CRS.
   getRaster(name: string) {
@@ -157,7 +159,7 @@ const BACKEND = "http://backend.test:5002";
 /** The grid the raster's cells lie on, over its extent, north up. */
 const GRID = { crs: "EPSG:3395", width: 4, height: 3, originX: -4802000, originY: -2589000, resX: 5500, resY: -5000 };
 
-const IMPORT_AUTK_DB = "import { AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT } from '@urban-toolkit/autk-db';";
+const IMPORT_AUTK_DB = "import { AutkDb, DEFAULT_WORKSPACE_CRS } from '@urban-toolkit/autk-db';";
 const IMPORT_GRAMMAR_DATA = "import { createDataAdapter } from '@urban-toolkit/autk-grammar/data';";
 
 /** The grammar data entry's own `enterWorkspace` and `tableKey`, which the sandbox's code imports. */
@@ -180,7 +182,7 @@ async function sandboxLoad(sources: any[]): Promise<any[]> {
   // in this file to a generator, whose constructor is plain Function.
   const AsyncFunction = new Function("return (async () => {}).constructor")();
   return new AsyncFunction(
-    "AutkDb", "DEFAULT_WORKSPACE_COORDINATE_FORMAT", "createDataAdapter", "enterWorkspace", "tableKey", body,
+    "AutkDb", "DEFAULT_WORKSPACE_CRS", "createDataAdapter", "enterWorkspace", "tableKey", body,
   )(mockAutkDb, "EPSG:3395", mockCreateDataAdapter, enterWorkspace, tableKey);
 }
 
@@ -213,10 +215,10 @@ describe("the sandbox's loader", () => {
     expect(mockResolved.map(({ source }) => source)).toEqual([SOURCES[0], { ...GEOTIFF, geotiffFileUrl: url }]);
     expect(mockResolved[0].db).toBeInstanceOf(mockAutkDb);
     expect(mockResolved[1].db).toBe(mockResolved[0].db);
-    // autk-db is handed the source's own keys: the file's CRS, the most cells
-    // it decodes and how it shrinks a larger raster.
+    // autk-db is handed the source's own keys: the file's CRS (its
+    // `sourceCrs`), the most cells it decodes and how it shrinks a larger raster.
     expect(mockLoaded).toEqual([{
-      geotiffFileUrl: url, outputTableName: "lst", coordinateFormat: "EPSG:4326",
+      geotiffFileUrl: url, outputTableName: "lst", sourceCrs: "EPSG:4326",
       maxRasterCells: 200, resampleMethod: "nearest",
     }]);
   });

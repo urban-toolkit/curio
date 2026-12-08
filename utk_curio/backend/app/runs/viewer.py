@@ -94,6 +94,7 @@ from utk_curio.backend.app.runs.kept import (
     digest,
     folders_named_by,
     forget_sessions,
+    forget_unkept,
     keep,
     kept_reply,
     packages_fingerprint,
@@ -565,7 +566,9 @@ def _run_events(
     """The run's thread: drive the engine with :func:`execute`, keep what
     each step makes, pass each event on as a viewer receives it. A step in
     *tainted* is built on what a page sent: what it makes is kept for that
-    page alone (*private_to*).
+    page alone (*private_to*). What a step makes that is too big for the
+    dashboard to keep (``kept.keep``) goes at the run's end
+    (``kept.forget_unkept``), once its later steps have read it.
 
     What the run keeps is kept on *kept_on*, a hosted guest's own copy of
     the dataflow on that guest's dashboard, else the dataflow. Each step runs
@@ -588,6 +591,12 @@ def _run_events(
 
     kept_on = kept_on or project_id
     packages = packages_fingerprint(user_key)
+    # The steps whose outputs are too big to keep (``kept.keep``), by their
+    # output's name: ``(session, run's folder)``. The run's later steps still
+    # read them, so they go at its end, and a later step that reads one names
+    # its folder, which its rows may hand on.
+    unkept: dict = {}
+    unkept_lock = threading.Lock()
 
     def execute(step, code, input_ref):
         jobs.hold_point()
@@ -630,11 +639,20 @@ def _run_events(
             # Its rows may hand on the rows it read, which name the files
             # earlier steps derived: those folders stay while this output does.
             read = node_exec.input_names(node_exec.parse_input_ref(call.input)) if call.input else []
+            folders = folders_named_by(kept_on, read, saved=node_exec.resolve_saved_inputs(read, project_id))
+            with unkept_lock:
+                folders |= {unkept[name][1] for name in read if name in unkept}
             ids = keep(
                 kept_on, step.node_id, key, session_id, output, private,
-                media_folders=folders_named_by(kept_on, read, saved=node_exec.resolve_saved_inputs(read, project_id)),
-                media_bytes=media_dirs.folder_bytes(media_dirs.derived_root(user_key, kept=kept_media)),
+                media_folders=folders,
+                # A viewer's step derives in the account's own folder of
+                # runs, whoever it serves (exec_collections.media_dir_for).
+                media_bytes=media_dirs.kept_bytes(user_key, media_dirs.derived_names(kept=kept_media)),
             )
+            if ids is None:
+                with unkept_lock:
+                    unkept[str(output["path"])] = (session_id, kept_media)
+                return reply
             return {**reply, "artifactIds": ids}
         forget_sessions([session_id])
         media_dirs.forget_kept(user_key, [kept_media])
@@ -675,6 +693,9 @@ def _run_events(
             monitor_usage.record("run", ms=(time.perf_counter() - started) * 1000.0, failed=True)
         raise
     finally:
+        with unkept_lock:
+            going = list(unkept.values())
+        forget_unkept(kept_on, user_key, going)
         prune_quietly()
 
 
@@ -731,14 +752,17 @@ def _tab_result_problem(value) -> Optional[str]:
     layer itself. A layer named by an output's id is refused: the steps below
     read the result in a kept session, which reads what any kept run made,
     and the sandbox reads each output such a result names
-    (``worker._expand_outputs_wrapper``)."""
+    (``worker._expand_outputs_wrapper``). So is a Python node's raster, which
+    a layer holds by its name (``stored_inputs.python_rasters``)."""
+    from utk_curio.sandbox.util.stored_inputs import python_rasters
+
     if not isinstance(value, dict) or value.get("dataType") not in TAB_RESULT_KINDS:
         kinds = " or ".join(sorted(TAB_RESULT_KINDS))
         return f"A page's result of a step must be an object whose dataType is {kinds}."
     if not isinstance(value.get("data"), (dict, list)):
         return "A page's result of a step must carry its data."
     if value.get("dataType") == "outputs" and isinstance(value["data"], list) and not all(
-        isinstance(layer, dict) and "path" not in layer for layer in value["data"]
+        isinstance(layer, dict) and "path" not in layer and not python_rasters(layer) for layer in value["data"]
     ):
         return "A page's result of a step must hold its layers, not name outputs."
     return None
@@ -749,7 +773,8 @@ def keep_tab_result(project_id: str, run_id: str, node_id: str, token: Optional[
     of the steps that run left to it, for that page alone: the server cannot
     check what a browser sends. It is written to the sandbox as it came, never
     run. Answers ``{"output", "artifactIds"}``; the page's next start names
-    the output as that step's (``browserOutputs``)."""
+    the output as that step's (``browserOutputs``). A result too big for
+    the dashboard to keep (``kept.keep``) is refused, its session forgotten."""
     known = _known_run(project_id, run_id, token)
     if node_id not in known.get("browserSteps", ()):
         raise RunError("That step is not one this run left to the page.", 409)
@@ -779,7 +804,11 @@ def keep_tab_result(project_id: str, run_id: str, node_id: str, token: Optional[
     }).encode("utf-8")).hexdigest()
     # On the dataflow the run keeps on: a hosted guest's copy, on theirs.
     kept_on = known.get("keptOn") or project_id
-    return {"output": output, "artifactIds": keep(kept_on, node_id, key, session_id, output, private_to)}
+    ids = keep(kept_on, node_id, key, session_id, output, private_to)
+    if ids is None:
+        forget_sessions([session_id])
+        raise RunError("The page's result is too big for this dashboard to keep.", 413)
+    return {"output": output, "artifactIds": ids}
 
 
 def _tab_outputs(project_id: str, browser_outputs, token: Optional[str]) -> dict:

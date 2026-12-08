@@ -33,7 +33,8 @@ class TestItRefuses:
         with pytest.raises(netguard.NetworkAccessDenied) as exc:
             socket.getaddrinfo("example.org", 443)
         message = str(exc.value)
-        assert "contract" in message and "externalapi" in message
+        assert "fake transport" in message and "recorded answer" in message
+        assert "scripts/record_discovery_fixtures.py" in message
 
     def test_it_is_not_an_Exception(self):
         """The property the broad handlers in agents/ depend on not having.
@@ -79,17 +80,11 @@ class TestItAllows:
 
 
 @pytest.mark.contract
-def test_the_contract_marker_lifts_the_guard():
-    """Not a real contract test - it asserts the opt-out works at all.
-
-    ``_is_local`` still says no; what changed is that the guard is not armed
-    for this node. Nothing is actually sent.
-    """
-    assert not netguard._is_local("example.org")
-    assert netguard._allowed is True
-
-
 @pytest.mark.externalapi
-def test_the_externalapi_marker_lifts_the_guard():
-    """Deselected unless --longrun, so it is also proof the exclusion works."""
-    assert netguard._allowed is True
+def test_no_mark_lifts_the_guard():
+    """Both marks stay registered and lift nothing: a test that carries them
+    is refused a lookup of a public name like any other test. No flag
+    deselects them, so this runs in CI's backend suite like any other."""
+    assert not netguard._is_local("example.org")
+    with pytest.raises(netguard.NetworkAccessDenied):
+        socket.getaddrinfo("example.org", 443)

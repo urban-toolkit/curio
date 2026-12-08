@@ -58,11 +58,17 @@ class DiscoveryTransportError(ProviderError):
     """The portal could not be reached, or did not answer usefully.
 
     *unanswered* when it gave no answer this time: it could not be reached,
-    or it answered 408, 429 or a 5xx (:func:`_unanswered`)."""
+    or it answered 408, 429 or a 5xx (:func:`_unanswered`). *portal_status*
+    is the status of a portal's answer that is not a 2xx, and *timed_out*
+    says no answer came before the request's deadline: what a source's check
+    reads (``application/source_checks.py``), never this error's text."""
 
-    def __init__(self, message: str = "", *, unanswered: bool = False) -> None:
+    def __init__(self, message: str = "", *, unanswered: bool = False, portal_status: int | None = None,
+                 timed_out: bool = False) -> None:
         super().__init__(message)
         self.unanswered = unanswered
+        self.portal_status = portal_status
+        self.timed_out = timed_out
 
 
 def _unanswered(status: int) -> bool:
@@ -132,7 +138,7 @@ class HttpDiscoveryTransport:
         except egress.EgressDeadlinePassed as exc:
             # No answer came in time: none this time, as a portal not reached.
             failure = DiscoveryTransportError(f"could not reach {_host(url)}: {_redact(str(exc), keys)}",
-                                              unanswered=True)
+                                              unanswered=True, timed_out=True)
         except egress.EgressRefused as exc:
             if not keys:
                 raise
@@ -149,7 +155,7 @@ class HttpDiscoveryTransport:
             raise failure
         if not (200 <= result.status < 300):
             raise DiscoveryTransportError(f"{_host(url)} answered {result.status}",
-                                          unanswered=_unanswered(result.status))
+                                          unanswered=_unanswered(result.status), portal_status=result.status)
         if result.truncated:
             raise DiscoveryTransportError(
                 f"{_host(url)} returned more than {MAX_METADATA_BYTES} bytes of metadata"
@@ -215,7 +221,7 @@ class HttpDiscoveryTransport:
         except egress.EgressDeadlinePassed as exc:
             # No answer came in time: none this time, as a portal not reached.
             failure = DiscoveryTransportError(f"could not download from {_host(url)}: {_redact(str(exc), keys)}",
-                                              unanswered=True)
+                                              unanswered=True, timed_out=True)
         except egress.EgressTooLarge as exc:
             if not keys:
                 raise DownloadTooLarge(str(exc)) from exc
@@ -243,7 +249,7 @@ class HttpDiscoveryTransport:
             # caller discards what it wrote, as the recorded transport has
             # always refused one.
             raise DiscoveryTransportError(f"{_host(url)} answered {result.status}",
-                                          unanswered=_unanswered(result.status))
+                                          unanswered=_unanswered(result.status), portal_status=result.status)
         if keys:
             # What a dataset records as where it came from, and the audit:
             # the URL as the provider built it, or the final one with the
@@ -304,7 +310,8 @@ class FixtureDiscoveryTransport:
         if error == "too-large":
             raise DownloadTooLarge(f"recorded as oversized: {url}")
         if error:
-            raise DiscoveryTransportError(f"recorded as {error}: {url}", unanswered=True)
+            raise DiscoveryTransportError(f"recorded as {error}: {url}", unanswered=True,
+                                          timed_out=error == "timeout")
         return entry
 
     def json_get(self, url, *, credential=None, headers=None):
@@ -314,7 +321,8 @@ class FixtureDiscoveryTransport:
         entry = self._entry(url)
         status = int(entry.get("status", 200))
         if not (200 <= status < 300):
-            raise DiscoveryTransportError(f"{_host(url)} answered {status}", unanswered=_unanswered(status))
+            raise DiscoveryTransportError(f"{_host(url)} answered {status}", unanswered=_unanswered(status),
+                                          portal_status=status)
         body = (self.root / entry["file"]).read_text(encoding="utf-8")
         return body, dict(entry.get("headers") or {})
 
@@ -328,7 +336,8 @@ class FixtureDiscoveryTransport:
         entry = self._entry(f"{url} {byte_range}" if byte_range else url)
         status = int(entry.get("status", 200))
         if not (200 <= status < 300):
-            raise DiscoveryTransportError(f"{_host(url)} answered {status}", unanswered=_unanswered(status))
+            raise DiscoveryTransportError(f"{_host(url)} answered {status}", unanswered=_unanswered(status),
+                                          portal_status=status)
         recorded = dict(entry.get("headers") or {})
         # The headers are seen before the body, as the real transport sees them.
         if before_body is not None:

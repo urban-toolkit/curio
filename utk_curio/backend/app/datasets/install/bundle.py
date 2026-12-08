@@ -18,6 +18,7 @@ from utk_curio.backend.app.datasets.install.installer import (
     _link_or_copy,
     _names_one_output,
     computed_dataset_id,
+    decode_sidecar_beside,
     drop_other_files,
     install_computed_file_for_node,
     output_install_lock,
@@ -92,6 +93,16 @@ def decode_sidecar_of(path_ref: str) -> str | None:
     return _decode_sidecar_text(row[4])
 
 
+def output_decode_sidecar(source: Path) -> str | None:
+    """The ``.decode.json`` a copy of a live output's file *source*, the
+    store's, carries: for a parquet the one its artifact's row keeps
+    (:func:`decode_sidecar_of`), else the one beside it, if any. Its Install
+    and its publish write it beside their copy."""
+    return (
+        decode_sidecar_of(source.stem) if source.suffix.lower() == ".parquet" else None
+    ) or decode_sidecar_beside(source)
+
+
 def _write_frame_sidecar(data_file: Path, meta_json: Any) -> None:
     """Write a frame part's ``.decode.json`` sidecar, the one a single saved
     frame carries beside its file, so the part reloads with its metadata and
@@ -153,7 +164,7 @@ def _resolve_artifact_source(art_id: str, kind: str, value_str: str | None) -> P
     # part's data (#180). Kept in step with ``PATH_BEARING_KINDS``' other reader,
     # ``output_paths._resolve_duckdb_artifact_path``.
     if value_str and kind in PATH_BEARING_KINDS:
-        from utk_curio.backend.app.projects.storage import _launch_dir
+        from utk_curio.backend.app.common.user_storage import launch_dir as _launch_dir
         from utk_curio.backend.app.datasets.infrastructure.output_paths import _shared_data_dir
 
         shared = _shared_data_dir()
@@ -370,6 +381,26 @@ def _holds_bundle(dest: Path, bundle_spec: dict[str, Any]) -> bool:
     return all((dest / part["file"]).is_file() for part in bundle_spec["parts"])
 
 
+def _held_json(source: Path, what: str) -> bytes:
+    """The JSON the ``.json.zlib`` file *source* holds, for the install of
+    *what*, ``this output`` or ``a part of this output``: up to the size
+    ``file_meta.json_zlib_bytes`` reads. One that holds more is refused in
+    words, and one whose compressed data is cut short or is not zlib's in
+    words too, with a status of 500, as its publish and its Export answer."""
+    import zlib
+
+    from utk_curio.backend.app.datasets.infrastructure.file_meta import JsonTooLarge, json_zlib_bytes
+
+    try:
+        return json_zlib_bytes(source)
+    except JsonTooLarge as exc:
+        raise InstallerError(
+            f"{what.capitalize()} holds more than {exc.limit} of JSON, more than an install keeps."
+        ) from exc
+    except zlib.error as exc:
+        raise InstallerError(f"Could not decompress {what} to install it: {exc}", 500) from exc
+
+
 def install_computed_bundle_for_node(
     user_key: str,
     parts: list[BundlePart],
@@ -498,10 +529,11 @@ def install_computed_bundle_for_node(
                 if source.name.endswith(".json.zlib"):
                     # list/dict artifacts are stored zlib-compressed, but the bundle
                     # part is declared as plain .json: decompress into the part file
-                    # so preview/loader json.load gets real JSON, not compressed bytes.
-                    import zlib
-
-                    write_whole(dest_file, lambda f: f.write_bytes(zlib.decompress(source.read_bytes())))
+                    # so preview/loader json.load gets real JSON, not compressed bytes,
+                    # up to the size ``json_zlib_bytes`` reads.
+                    write_whole(
+                        dest_file, lambda f, stored=source: f.write_bytes(_held_json(stored, "a part of this output")),
+                    )
                 else:
                     # The store's own file under a second name, as a single
                     # output's is (installer.install_computed_file_for_node).
@@ -641,11 +673,9 @@ def install_node_output(
         # dict/list artifacts are written zlib-compressed. Hard-linking those
         # bytes under a ``format: json`` manifest produced a dataset whose data
         # file is compressed garbage to every plain-JSON consumer (Export, and
-        # the generated ``json.load`` loader snippet). Decompress once, here -
-        # exactly what install_computed_bundle_for_node already does per part.
-        import zlib
-
-        file_bytes = zlib.decompress(src.read_bytes())
+        # the generated ``json.load`` loader snippet). Decompress once, here,
+        # up to the size ``json_zlib_bytes`` reads.
+        file_bytes = _held_json(src, "this output")
         store_name = f"{src.name[: -len('.json.zlib')]}.json"
         fmt = "json"
     else:

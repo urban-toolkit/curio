@@ -19,7 +19,7 @@ import json
 import re
 
 from utk_curio.backend.app.common.egress_policy import on_base
-from utk_curio.backend.app.discovery.domain.errors import ProviderError, ResourceNotFound
+from utk_curio.backend.app.discovery.domain.errors import NoResults, ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.resource import (
     DownloadTarget,
     DiscoveryField,
@@ -98,18 +98,40 @@ class CkanProvider(BaseProvider):
         """
         return str(self.option("landingBase", self.base))
 
-    def search(self, query: SearchQuery) -> SearchPage:
-        limit = max(1, min(int(query.limit or 20), 50))
-        start = _offset(query.cursor)
-        action = self.option("searchAction", "package_search")
-        url = f"{self.api}/{action}?rows={limit}&start={start}"
-        if query.text.strip():
-            url += f"&q={self.q(query.text.strip())}"
-        payload = _json(self.transport.json_get(url))
+    def _search_url(self, rows: int, start: int) -> str:
+        return f"{self.api}/{self.option('searchAction', 'package_search')}?rows={rows}&start={start}"
+
+    def _packages_of(self, payload) -> list:
+        """The packages of a package search's answer, as :meth:`search` and
+        :meth:`check` read them."""
         result = payload.get("result") if isinstance(payload, dict) else None
         packages = (result or {}).get("results") if isinstance(result, dict) else None
         if not isinstance(packages, list):
             raise ProviderError(f"{self.manifest.name} returned no result list")
+        return packages
+
+    def check(self) -> None:
+        """The package search for one package, read as :meth:`search` reads
+        it: :class:`NoResults` when it holds none, ``ProviderError`` when the
+        package has no id or no resource list. Whether its files are of a
+        format the source offers is not asked: a package of PDFs alone still
+        shows the search answers."""
+        packages = self._packages_of(_json(self.transport.json_get(self._search_url(1, 0))))
+        if not packages:
+            raise NoResults(f"{self.manifest.name} listed no package")
+        package = packages[0]
+        if not isinstance(package, dict) or not _package_id(package) or not isinstance(package.get("resources"), list):
+            raise ProviderError(f"{self.manifest.name} listed a package with no id or no resources")
+
+    def search(self, query: SearchQuery) -> SearchPage:
+        limit = max(1, min(int(query.limit or 20), 50))
+        start = _offset(query.cursor)
+        url = self._search_url(limit, start)
+        if query.text.strip():
+            url += f"&q={self.q(query.text.strip())}"
+        payload = _json(self.transport.json_get(url))
+        packages = self._packages_of(payload)
+        result = payload.get("result")
 
         rows: list[DiscoveryResource] = []
         for package in packages:
@@ -125,7 +147,7 @@ class CkanProvider(BaseProvider):
     def _rows_for(self, package, fmt_filter: str | None) -> list[DiscoveryResource]:
         if not isinstance(package, dict):
             return []
-        package_id = str(package.get("id") or package.get("name") or "")
+        package_id = _package_id(package)
         out = []
         for resource in package.get("resources") or []:
             if not isinstance(resource, dict):
@@ -243,6 +265,11 @@ class CkanProvider(BaseProvider):
             declared_format=chosen,
             filename_hint=str(match.get("name") or package.get("title") or resource_id),
         )
+
+
+def _package_id(package: dict) -> str:
+    """A package's id, or its name where it has none."""
+    return str(package.get("id") or package.get("name") or "")
 
 
 def _format_of(resource: dict) -> str | None:

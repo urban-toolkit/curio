@@ -35,6 +35,7 @@ from utk_curio.backend.app.execution.workflow_spec import (
 )
 from utk_curio.backend.app.execution.code_references import CodeReferenceError
 from utk_curio.common import redaction
+from utk_curio.sandbox import run_place
 
 SANDBOX_CONNECT_TIMEOUT_S = 30
 SANDBOX_GET_TIMEOUT_S = int(os.environ.get("CURIO_E2E_SANDBOX_GET_TIMEOUT", "300"))
@@ -228,18 +229,30 @@ def _http_exec(endpoint: str, payload: dict) -> dict:
     return body
 
 
-def _resolve_input(spec: WorkflowSpec, node_id: str, outputs: dict) -> tuple[str, str]:
+def _resolve_input(spec: WorkflowSpec, node_id: str, outputs: dict) -> tuple[str | list, str]:
     """Mirror ``process_python_code``'s input resolution (single upstream =
-    direct ref; fan-in = stringified outputs list the worker evals back)."""
+    direct ref; fan-in = the outputs list itself, which the sandbox takes as
+    it is, as Play sends it). One upstream that hands on a bundle sends the
+    list a pass-through node gathered, or names the output that holds one (a
+    tuple its node returned) by its id, as a file, as Play names a reference
+    to a stored output (``node_exec.parse_input_ref``): the sandbox reads it
+    by its id on every path, and an ``outputs`` wrapper it holds as the list
+    it holds."""
     upstreams = spec.upstream_nodes(node_id)
     if not upstreams:
         return "", ""
     if len(upstreams) == 1:
         up = outputs.get(upstreams[0]) or {}
         if up.get("dataType") == "outputs":
-            return str(up.get("path")), "outputs"
+            path = up.get("path")
+            if isinstance(path, list):
+                return path, "outputs"
+            from utk_curio.backend.app.execution.node_exec import parse_input_ref
+
+            ref = parse_input_ref({"path": path, "dataType": "outputs"})
+            return ref["path"], ref["dataType"]
         return up.get("path", ""), up.get("dataType", "")
-    return str([outputs[uid] for uid in upstreams if uid in outputs]), "outputs"
+    return [outputs[uid] for uid in upstreams if uid in outputs], "outputs"
 
 
 def _picked_values(spec: WorkflowSpec, node, outputs: dict, session_id: str | None) -> dict:
@@ -691,6 +704,16 @@ def run_through_node(
             # the run's keys, and never empty.
             report["infrastructure"] = redaction.kept_line(sent_keys(str(exc)), secrets, 300).strip() or type(exc).__name__
             report["error"] = f"sandbox unreachable: {report['infrastructure']}"
+            return report
+        if result.get(run_place.REFUSED):
+            # The sandbox refused the run before any of the node's code ran:
+            # infrastructure too, never the node, and no outcome of the
+            # node's for its journal. Why is on the reply's stderr.
+            report["infrastructure"] = (
+                redaction.kept_line(str(result.get("stderr") or ""), secrets, 300).strip()
+                or str(result[run_place.REFUSED])
+            )
+            report["error"] = f"the sandbox refused the run: {report['infrastructure']}"
             return report
         duration_ms = int((time.monotonic() - t0) * 1000)
         out = result.get("output") or {}

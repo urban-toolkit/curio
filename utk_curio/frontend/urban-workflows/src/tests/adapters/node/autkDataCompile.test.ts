@@ -135,10 +135,10 @@ describe("compileDataSpecToAutkDbJs", () => {
         // through autk-grammar's own data adapter.
         const imports = code.match(/^import [^\n]*$/gm) ?? [];
         expect(imports).toEqual([
-            "import { AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT } from '@urban-toolkit/autk-db';",
+            "import { AutkDb, DEFAULT_WORKSPACE_CRS } from '@urban-toolkit/autk-db';",
             "import { createDataAdapter } from '@urban-toolkit/autk-grammar/data';",
         ]);
-        expect(code.startsWith("import { AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT } from '@urban-toolkit/autk-db';")).toBe(true);
+        expect(code.startsWith("import { AutkDb, DEFAULT_WORKSPACE_CRS } from '@urban-toolkit/autk-db';")).toBe(true);
     });
 
     it("inlines the spec and the expected table list", () => {

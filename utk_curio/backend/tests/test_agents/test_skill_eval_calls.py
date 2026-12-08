@@ -257,3 +257,24 @@ def test_what_a_landed_call_wrote_is_scrubbed_then_cut_as_a_changes_texts_are(
     pieces = {secret[at:at + 8] for at in range(len(secret) - 7)}
     texts = json.dumps(shown) + json.dumps(kept)
     assert not [piece for piece in pieces if piece in texts], "a part of the endpoint's key reached the grader"
+
+
+def test_a_model_call_that_raises_still_hands_its_caller_what_it_spent(monkeypatch):
+    """A model call that raises, such as a reply its provider withheld after
+    the model wrote it, still spent tokens: the worker's seam hands its caller
+    the call's usage whether the call returns or raises, so a failed turn's
+    tokens reach the run's ledger and ``run.json``."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+    from utk_curio.tools import skill_eval_worker
+
+    def _withheld(config, messages, max_output_tokens=None, usage_out=None, **kwargs):
+        usage_out.update(inputTokens=10, outputTokens=7)
+        raise providers.ReplyWithheld("withheld")
+
+    _taken_off_after(monkeypatch)
+    monkeypatch.setattr(providers, "run_chat_turn", _withheld)
+    skill_eval_worker._Seams().install()
+    spent: dict = {}
+    with pytest.raises(providers.ReplyWithheld):
+        providers.run_chat_turn(types.SimpleNamespace(), [{"role": "user", "content": "go"}], None, spent)
+    assert spent == {"inputTokens": 10, "outputTokens": 7}

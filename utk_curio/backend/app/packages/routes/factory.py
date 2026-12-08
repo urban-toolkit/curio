@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from flask import jsonify, request, send_file
 
+from utk_curio.common.sent_files import folder_removed_once_open
 from utk_curio.backend.app.users.dependencies import require_auth
 from utk_curio.backend.app.packages.application import (
     factory_install as packages_factory_install,
@@ -60,8 +61,9 @@ def factory_publish_catalog():
 @_map_package_errors
 def factory_build():
     """Validate a draft and return the produced ``.curio.zip``, written to a
-    file and streamed from it, which is removed once the response is sent: a
-    model package carries its weights."""
+    file in a folder of its own and streamed from it: a model package carries
+    its weights. The folder goes as soon as the response holds the file open
+    (``sent_files.folder_removed_once_open``)."""
     built, cleanup = packages_factory_install.build_draft_for_download(
         user_key(), request.get_json(silent=True) or {},
     )
@@ -70,7 +72,7 @@ def factory_build():
     except Exception:
         cleanup()
         raise
-    response.call_on_close(cleanup)
+    folder_removed_once_open(response, cleanup)
     response.headers["Content-Disposition"] = f'attachment; filename="{built.filename}"'
     response.headers["X-Curio-Package-Dir"] = built.manifest.dir_name
     response.headers["X-Curio-Package-Version"] = built.manifest.version

@@ -29,7 +29,7 @@ const META: RasterMeta = {
 describe("planForMeta", () => {
   test("a raster loads at its own size, nearest, in its own CRS", () => {
     expect(planForMeta("input_0", META)).toEqual({
-      load: { coordinateFormat: "EPSG:32616", maxRasterCells: 40 * 30, resampleMethod: "nearest" },
+      load: { sourceCrs: "EPSG:32616", maxRasterCells: 40 * 30, resampleMethod: "nearest" },
       grid: { crs: "EPSG:32616", width: 40, height: 30, originX: 447000, originY: 4637000, resX: 30, resY: -30 },
       cells: 1200,
     });
@@ -76,7 +76,7 @@ describe("planForGrid", () => {
   test("a collection's grid loads at its own size, nearest, in its CRS", () => {
     const grid = { crs: "epsg:4326", width: 3, height: 2, originX: -87.75, originY: 41.875, resX: 0.03125, resY: -0.015625 };
     expect(planForGrid("input_1", grid)).toEqual({
-      load: { coordinateFormat: "EPSG:4326", maxRasterCells: 6, resampleMethod: "nearest" },
+      load: { sourceCrs: "EPSG:4326", maxRasterCells: 6, resampleMethod: "nearest" },
       grid,
       cells: 6,
     });
@@ -97,7 +97,7 @@ test("a raster within the cap of 4096 by 4096 cells is not oversize", () => {
   expect(oversizeSentence("input_0", 2592, 2064)).toBeNull();
   expect(oversizeSentence("input_0", 4097, 4096)).not.toBeNull();
   expect(planForMeta("input_0", { ...META, width: 2592, height: 2064 })).toEqual({
-    load: { coordinateFormat: "EPSG:32616", maxRasterCells: 2592 * 2064, resampleMethod: "nearest" },
+    load: { sourceCrs: "EPSG:32616", maxRasterCells: 2592 * 2064, resampleMethod: "nearest" },
     grid: { crs: "EPSG:32616", width: 2592, height: 2064, originX: 447000, originY: 4637000, resX: 30, resY: -30 },
     cells: 2592 * 2064,
   });

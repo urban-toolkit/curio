@@ -62,6 +62,16 @@ def test_the_columns_keep_the_frames_own_order_geometry_included():
     assert parseOutput(frame)["columns"] == ["geometry", "accessibility", "neighborhood_name"]
 
 
+def test_a_geodataframe_names_no_index_levels():
+    # A geo table's envelope shows no index: its features hold its columns
+    # alone. So it names no index level, and no chip of its columns carries
+    # an index level's mark.
+    out = parseOutput(_frame().set_index("zip"))
+
+    assert "zip" not in out["columns"]
+    assert "indexColumns" not in out
+
+
 # --- D3, D17: the baseline payload -------------------------------------------
 
 def test_a_geodataframe_is_a_feature_collection_with_geometry():

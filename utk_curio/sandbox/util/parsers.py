@@ -2,6 +2,7 @@ import geopandas as gpd
 import pandas as pd
 import contextlib
 import json
+import math
 import re
 import zlib
 import os
@@ -15,6 +16,7 @@ from pathlib import Path
 
 #DuckDB imports:
 import io
+from utk_curio.common import json_zlib
 from utk_curio.common.kept_sessions import is_kept_session
 from utk_curio.sandbox.util.db import get_connection, get_read_connection, init_db
 # Value <-> bytes conversion lives in codec.py, which deliberately has no access
@@ -43,10 +45,17 @@ from utk_curio.sandbox.util.codec import (
     cannot_hand_on,
     is_geospatial_frame,
     detect_kind,
+    holds_only_row_numbers,
+    index_as_columns,
+    index_levels,
     kept_table_metadata,
     make_json_safe,
     restore_table_metadata,
+    rows_numbered_from_0,
     safe_json_loads,
+    periods_and_intervals_as_text,
+    stored_index_levels,
+    text_of_each_value,
 )
 
 
@@ -68,11 +77,11 @@ def parse_primitive(data_type, data_value):
     except (ValueError, SyntaxError):
         return data_value
 
-def parse_list(data_type, data_value):
+def parse_list(data_type, data_value, *, raster_from=None):
     values = []
     for elem in data_value:
         if type(elem) == dict and 'dataType' in elem:
-            values.append(parseInput(elem))
+            values.append(parseInput(elem, raster_from=raster_from))
         else:
             values.append(elem)
     return values
@@ -99,14 +108,8 @@ def parse_geodataframe(data_value):
 
     return gdf
 
-def parse_raster(data_value):
-    # rasterio is optional — provided by raster-capable packages
-    # (curio.weather, ai.utk.uhvi), not by curio.builtin.
-    import rasterio
-    return rasterio.open(data_value)
-
 # Parsing Functions
-def parseInput(parsed_json):
+def parseInput(parsed_json, *, raster_from=None):
     # parsed_json = json.loads(input_str)
 
     data_type = parsed_json.get('dataType')
@@ -115,22 +118,28 @@ def parseInput(parsed_json):
     if data_type in ['int', 'float', 'bool', 'dict', 'str']:
         return parse_primitive(data_type, data_value)
     elif data_type == 'list':
-        return parse_list(data_type, data_value)
+        return parse_list(data_type, data_value, raster_from=raster_from)
     elif data_type == 'dataframe':
         # With the part label its envelope carries beside its rows (parseOutput).
         return restore_table_metadata(parse_dataframe(data_value), parsed_json.get('metadata'))
     elif data_type == 'geodataframe':
         return parse_geodataframe(data_value)
     elif data_type == 'raster':
-        # A path is a Python node's raster. Anything else is the collection an
-        # Autark node hands on, kept as its envelope: a Python node gets it as
-        # a rasterio dataset (util/rasters.rasters_for_python), a JavaScript
-        # node as the JSON it is.
+        # A file's name is a Python node's raster, which raster_from reads
+        # from the output the envelope names (stored_inputs.raster_from_output)
+        # or from the file staged for it (child.rebuild_input). Anything else
+        # is the collection an Autark node hands on, kept as its envelope: a
+        # Python node gets it as a rasterio dataset
+        # (util/rasters.rasters_for_python), a JavaScript node as the JSON it is.
         if isinstance(data_value, str):
-            return parse_raster(data_value)
+            if raster_from is None:
+                from utk_curio.sandbox.util.stored_inputs import STORED_RASTER_BY_NAME
+
+                raise KeyError(STORED_RASTER_BY_NAME)
+            return raster_from(parsed_json)
         return parsed_json
     elif data_type == 'outputs':
-        return tuple(parseInput(elem) for elem in data_value)
+        return tuple(parseInput(elem, raster_from=raster_from) for elem in data_value)
 
     return None
 
@@ -160,7 +169,7 @@ def restore_parquet_sidecar(frame, path, *, geometry_col=None):
     _frame_metadata, encoded_object_columns = _read_parquet_sidecar_meta(path)
     if encoded_object_columns:
         frame = _restore_frame_from_parquet(
-            frame, encoded_object_columns, geometry_col=geometry_col
+            frame, encoded_object_columns, geometry_col=geometry_col, source=path
         )
     return frame
 
@@ -176,7 +185,7 @@ def load_dataset_parquet(path):
         frame = gpd.read_parquet(path)
         geometry_col = active_geometry_name(frame)
     except Exception:
-        frame = pd.read_parquet(path)
+        frame = rows_numbered_from_0(pd.read_parquet(path))
         geometry_col = None
 
     frame_metadata, _encoded = _read_parquet_sidecar_meta(path)
@@ -189,17 +198,110 @@ def load_dataset_parquet(path):
     return frame
 
 
+def _json_cell(value):
+    """One cell of a table as the JSON route sends it: as
+    :func:`_make_serializable` gives it, with each NaN and infinity in it
+    as ``None``.
+
+    JSON has no such number, and the page's ``JSON.parse`` refuses the whole
+    body for one bare ``Infinity``. One walk does both steps, so a table of
+    finite cells pays for no second pass. A shapely geometry with a
+    coordinate that is not finite is ``None``, as in a geometry column
+    (:func:`finite_geojson`). A time goes as its ISO text at once. A cell
+    that is not a number, a time, a text or a container goes to
+    :func:`_make_serializable` as before."""
+    if isinstance(value, (str, int)):
+        return value
+    if isinstance(value, (float, np.floating)):
+        return float(value) if math.isfinite(value) else None
+    if isinstance(value, pd.Timestamp):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {key: _json_cell(sub) for key, sub in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_cell(sub) for sub in value]
+    if isinstance(value, np.ndarray):
+        return [_json_cell(sub) for sub in value.tolist()]
+    if isinstance(value, set):
+        return [_json_cell(sub) for sub in sorted(value, key=repr)]
+    if getattr(value, "__geo_interface__", None) is not None:
+        geometry = _json_cell(dict(value.__geo_interface__))
+        return None if _has_lost_coordinate(geometry) else geometry
+    return _make_serializable(value)
+
+
+#: The GeoJSON geometry types whose ``coordinates`` hold numbers.
+_COORDINATE_TYPES = frozenset({
+    "Point", "MultiPoint", "LineString", "MultiLineString", "Polygon", "MultiPolygon",
+})
+
+
+def _has_lost_coordinate(geometry):
+    """Whether *geometry*, a GeoJSON geometry read with each NaN and
+    infinity as ``None``, has a coordinate that is ``None``. A geometry
+    with such a coordinate is not valid GeoJSON, and a reader such as
+    ``GeoDataFrame.from_features`` refuses it."""
+    if not isinstance(geometry, dict):
+        return False
+    if geometry.get("type") == "GeometryCollection":
+        return any(_has_lost_coordinate(part) for part in geometry.get("geometries") or [])
+    if geometry.get("type") not in _COORDINATE_TYPES:
+        return False
+    pending = [geometry.get("coordinates")]
+    while pending:
+        coordinates = pending.pop()
+        if coordinates is None:
+            return True
+        if isinstance(coordinates, list):
+            pending.extend(coordinates)
+    return False
+
+
+def finite_geojson(text):
+    """The GeoJSON *text* that ``to_json()`` wrote, read as a dict that
+    strict JSON can hold.
+
+    ``to_json()`` writes a bare ``Infinity`` for an infinite property or
+    coordinate, and ``NaN`` for a NaN coordinate. Each one reads as ``None``.
+    A geometry with such a coordinate becomes ``null``: the feature and its
+    properties stay, as for a missing geometry. A property that holds a
+    geometry gets the same rule, whatever its label or its column's dtype:
+    a secondary geometry column, or an ``object`` column of shapely
+    geometries. The check of the geometries runs only when the text holds
+    such a token, so a finite table pays for no pass over its features."""
+    tokens = []
+
+    def not_a_number(token):
+        tokens.append(token)
+        return None
+
+    collection = json.loads(text, parse_constant=not_a_number)
+    if tokens:
+        for feature in collection.get("features") or []:
+            if _has_lost_coordinate(feature.get("geometry")):
+                feature["geometry"] = None
+            properties = feature.get("properties") or {}
+            for name, value in properties.items():
+                if _has_lost_coordinate(value):
+                    properties[name] = None
+    return collection
+
+
 def normalize_dataframe_for_json(df):
-    """Convert DataFrame cells to JSON-safe Python values."""
+    """Convert DataFrame cells to JSON-safe Python values: a NaN or an
+    infinity as ``None``, also inside a list or a dict a cell holds."""
     normalized = df.copy()
 
     for col in normalized.columns:
+        if isinstance(normalized[col].dtype, (pd.PeriodDtype, pd.IntervalDtype)):
+            # As text, as the Arrow route sends it (arrow_page_batch).
+            normalized[col] = text_of_each_value(normalized[col])
         if _is_duration_column(normalized[col]):
             # A count of its unit, as the Arrow route's int64 cell reads.
             normalized[col] = _duration_ticks(normalized[col])
         if normalized[col].dtype == object:
             normalized[col] = normalized[col].apply(safe_json_loads)
-        normalized[col] = normalized[col].apply(_make_serializable)
+        normalized[col] = normalized[col].apply(_json_cell)
 
     return normalized.astype(object).where(pd.notnull(normalized), None)
 
@@ -231,7 +333,7 @@ def temporal_columns_for_json(frame):
     text and a missing one as ``"NaT"``, a date as its ISO text, a duration
     as a count of its unit, and a missing date or duration as ``None``.
 
-    What a JavaScript node gets of a table (``worker._to_js_value``), whose
+    What a JavaScript node gets of a table (``js_inputs.to_js_value``), whose
     ``json.dumps`` refuses a Timestamp, a Timedelta and a date. Every other
     column stays as it is, its NaN and its JSON-looking text included, and a
     frame without such a column is *frame* itself: what a node got of it
@@ -339,7 +441,12 @@ def _raster_described(dataset):
 
 
 # Output Functions
-def parseOutput(output):
+def parseOutput(output, stored_levels=None):
+    """*output* as the JSON route sends it. *stored_levels*, for a plain
+    table read from a stored file, is what that file stores of its index
+    levels (:func:`stored_table_levels`): the envelope names them when they
+    fit the table read (``codec.index_levels``), which a read of its first
+    rows cannot tell by itself."""
     import math
     json_output = {'data': '', 'dataType': ''}
     if isinstance(output, float) and not math.isfinite(output):
@@ -363,11 +470,22 @@ def parseOutput(output):
         )
         json_output['dataType'] = type(output).__name__
     elif isinstance(output, pd.DataFrame) and not is_geospatial_frame(output):
-        clean_df = normalize_dataframe_for_json(output)
+        levels, resettable = index_levels(output, stored_levels)
+        # Its index levels as its first columns, as the Arrow route reads
+        # them from the stored file (codec.index_as_columns).
+        table = index_as_columns(output, levels)
+        clean_df = normalize_dataframe_for_json(table)
         json_output['data'] = clean_df.to_dict(orient='list')
         json_output['dataType'] = 'dataframe'
-        json_output['schema'] = _frame_schema(output)
-        json_output['columns'] = _frame_columns(output)
+        json_output['schema'] = _frame_schema(table)
+        json_output['columns'] = _frame_columns(table)
+        # Which of those columns are its index levels, ``[]`` for row
+        # numbers: the next node holds them as its index, not as columns,
+        # and the chips in its header say so. And which of them its
+        # ``reset_index()`` makes a column of that name, which their words
+        # say how to read.
+        json_output['indexColumns'] = levels
+        json_output['resettableIndexColumns'] = resettable
         # The label of the bundle part it was read from, which a plain table
         # keeps alone (codec.kept_table_metadata), beside its rows: Data
         # Export's Part dropdown names the part by it.
@@ -375,12 +493,14 @@ def parseOutput(output):
         if kept_table:
             json_output['metadata'] = kept_table
     elif is_geospatial_frame(output):
-        gdf = fix_json_strings(output)
+        # A period or an interval as its text, as the Arrow route sends it
+        # (arrow_page_batch): ``to_json`` refuses a Period.
+        gdf = fix_json_strings(periods_and_intervals_as_text(output))
         # `is_geospatial_frame` guarantees an active column, so `.to_json()`,
         # `.crs` and `.geometry` are all safe from here on. A GeoDataFrame
         # without one took the `dataframe` branch above.
         active = active_geometry_name(output)
-        geojson_dict = json.loads(gdf.to_json())
+        geojson_dict = finite_geojson(gdf.to_json())
         # geopandas ≥1.0 removed the non-standard 'crs' key from to_json() output
         # (deprecated since 0.9, following RFC 7946). Re-inject it so that
         # JavaScript consumers (e.g. the autk-grammar behavior) can determine
@@ -487,9 +607,34 @@ def _write_json_artifact(art_id, value):
     return rel_path
 
 
+#: The most JSON this sandbox reads of a dict or list output's compressed
+#: file (:func:`_held_json`), read when a read is made: the size every read of
+#: one in a server reads with (``json_zlib.MAX_JSON_BYTES``).
+MAX_JSON_BYTES = json_zlib.MAX_JSON_BYTES
+
+
 def _read_json_artifact(rel_path):
-    payload = _resolve_stored_artifact_path(rel_path).read_bytes()
-    return json.loads(zlib.decompress(payload).decode("utf-8"))
+    return json.loads(_held_json(_resolve_stored_artifact_path(rel_path)).decode("utf-8"))
+
+
+def _held_json(path):
+    """The JSON the compressed file *path* of a dict or list output holds,
+    decompressed up to :data:`MAX_JSON_BYTES` of it (``json_zlib.decompressed``).
+    Every read of one in this sandbox's process, or the backend's, reads it
+    so: ``/get``, a run's input in process and its staging for a run of its
+    own, and the outputs a wrapper names. One that holds more is refused, 400,
+    in words that name the limit, and one whose compressed JSON is cut short
+    or is not zlib's, 500, in words too (``reads.ReadRefused``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    try:
+        return json_zlib.decompressed(path, MAX_JSON_BYTES)
+    except json_zlib.JsonTooLarge as exc:
+        raise ReadRefused(
+            400, "too-large", f"This output holds more than {exc.limit} of JSON, more than Curio reads.",
+        ) from exc
+    except zlib.error as exc:
+        raise ReadRefused(500, "unreadable", f"Could not decompress this output to read it: {exc}") from exc
 
 
 def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
@@ -744,9 +889,10 @@ def load_from_duckdb(art_id, session_id=None):
         elif kind == 'dict':
             result = _read_json_artifact(v_str) if v_str else json.loads(v_json)
         elif kind == 'dataframe':
-            result = pd.read_parquet(_parquet_source(v_str, blob))
+            source = _parquet_source(v_str, blob)
+            result = pd.read_parquet(source)
             frame_meta, encoded_object_columns = _parse_parquet_meta(v_json)
-            result = _restore_frame_from_parquet(result, encoded_object_columns)
+            result = _restore_frame_from_parquet(result, encoded_object_columns, source=source)
             result = restore_table_metadata(result, frame_meta)
         elif kind == 'geodataframe':
             result = gpd.read_parquet(_parquet_source(v_str, blob))
@@ -760,8 +906,9 @@ def load_from_duckdb(art_id, session_id=None):
             if frame_meta:
                 result.__dict__['metadata'] = frame_meta
         elif kind == 'raster':
-            import rasterio  # optional dep — see parse_raster
-            result = rasterio.open(v_str)
+            from utk_curio.sandbox.reads import geo_open
+
+            result = geo_open.raster(v_str)
         elif kind == 'list_of_ids':
             child_ids = json.loads(v_json)
             con.close()                       # close before recursing — one conn per call
@@ -792,8 +939,9 @@ def load_from_duckdb(art_id, session_id=None):
 # same word on both sides, so it passes through.
 #
 # Needed because the two writers disagree: a GeoDataFrame goes through pandas
-# ``to_parquet`` and carries ``b'pandas'`` metadata, while a DataFrame is
-# written by DuckDB's ``COPY TO PARQUET``, which carries none. Rather than
+# ``to_parquet`` and carries ``b'pandas'`` metadata with every dtype, while a
+# DataFrame is written by DuckDB's ``COPY TO PARQUET``, whose ``b'pandas'``
+# key, when it has one, names its index and its column labels alone. Rather than
 # make the client guess from Arrow types -- where a mistake is silent and
 # per-column -- the translation lives here, next to ``_frame_schema``, with a
 # test comparing both kinds against what the JSON path actually sends.
@@ -808,7 +956,54 @@ _ARROW_DTYPE_NAMES = {
 }
 
 
+#: The pyarrow types that pandas gives its periods and intervals, in which a
+#: stored table holds them (``codec._arrow_typed_columns``). Arrow JS reads
+#: such a column as the values that pyarrow stores, a number for a period
+#: and the two ends of an interval, so the Arrow route sends each value as
+#: its text, as the JSON route does.
+_SENT_AS_TEXT = frozenset({"pandas.period", "pandas.interval"})
+
+
+def _sent_as_text(arrow_type):
+    import pyarrow as pa
+
+    return isinstance(arrow_type, pa.ExtensionType) and arrow_type.extension_name in _SENT_AS_TEXT
+
+
+def arrow_page_schema(schema):
+    """*schema*, a stored table's Arrow schema, as the Arrow route sends
+    it: each column of periods or intervals as text
+    (:func:`arrow_page_batch`). The schema's metadata stays."""
+    import pyarrow as pa
+
+    for position, field in enumerate(schema):
+        if _sent_as_text(field.type):
+            schema = schema.set(position, pa.field(field.name, pa.string()))
+    return schema
+
+
+def arrow_page_batch(batch, schema):
+    """*batch*, rows of a stored table, as the Arrow route sends them under
+    *schema* (:func:`arrow_page_schema`): each period or interval as its
+    text, as the JSON route sends it (:func:`normalize_dataframe_for_json`).
+    *batch* itself when it has no such column."""
+    import pyarrow as pa
+
+    if not any(_sent_as_text(field.type) for field in batch.schema):
+        return batch
+    columns = [
+        pa.array(text_of_each_value(column.to_pandas()), type=pa.string())
+        if _sent_as_text(field.type) else column
+        for column, field in zip(batch.columns, batch.schema)
+    ]
+    return pa.RecordBatch.from_arrays(columns, schema=schema)
+
+
 def _dtype_name_for(arrow_type):
+    if _sent_as_text(arrow_type):
+        # period[M], interval[int64, right]: the dtype the column reads back
+        # as, which the JSON route names.
+        return str(arrow_type.to_pandas_dtype())
     name = str(arrow_type)
     if name in _ARROW_DTYPE_NAMES:
         return _ARROW_DTYPE_NAMES[name]
@@ -835,14 +1030,17 @@ def arrow_frame_schema(table):
     Two sources, because the two writers differ: a GeoDataFrame reaches
     parquet through pandas ``to_parquet`` and carries ``b'pandas'`` metadata,
     which is authoritative; a DataFrame is written by DuckDB's ``COPY TO
-    PARQUET``, which carries none, so its dtypes are derived from the Arrow
-    types instead.
+    PARQUET``, so its dtypes are derived from the Arrow types instead, its
+    index levels' among them. Its ``b'pandas'`` key names its index levels
+    and its column labels alone, and gives them no dtype
+    (``codec._as_stored``).
     """
     # A pyarrow Schema or anything carrying one (a Table): the streamed route
     # has only the parquet file's schema, and reads no rows to answer this.
     schema = getattr(table, "schema", table)
     named = {}
-    raw = (schema.metadata or {}).get(b"pandas")
+    metadata = schema.metadata or {}
+    raw = metadata.get(b"pandas") if b"geo" in metadata else None
     if raw:
         try:
             named = {
@@ -901,7 +1099,10 @@ def open_tabular_arrow_from_duckdb(art_id, session_id=None, *, allow_geometry=Fa
 
     Raises:
         KeyError: artifact does not exist or belongs to a different session.
-        ValueError: artifact kind is not tabular (caller should map to 415).
+        ValueError: artifact kind is not tabular, or the table has no
+            columns, whose file holds only its row numbers
+            (``codec.holds_only_row_numbers``): the caller maps it to 415,
+            and the page reads the table from the JSON route instead.
     """
     import pyarrow.parquet as pq
     con = get_read_connection()
@@ -933,6 +1134,12 @@ def open_tabular_arrow_from_duckdb(art_id, session_id=None, *, allow_geometry=Fa
         # pre_buffer off: it reads a whole row group's column chunks ahead,
         # which is most of what a streamed fetch would otherwise hold.
         parquet_file = pq.ParquetFile(_parquet_source(v_str, blob), pre_buffer=False)
+        if holds_only_row_numbers(parquet_file.schema_arrow):
+            # A table with no columns: the stream would carry the row
+            # numbers no reader shows, and the page takes a stream with no
+            # columns for a broken one.
+            parquet_file.close()
+            raise ValueError("Arrow IPC sends no table with no columns")
         frame_metadata, encoded_object_columns = _parse_parquet_meta(v_json)
         return parquet_file, kind, frame_metadata, encoded_object_columns
     finally:
@@ -947,6 +1154,12 @@ def load_tabular_preview_from_duckdb(art_id, max_rows, session_id=None):
 
     Returns ``(preview_df, total_rows)`` for DataFrame artifacts, ``None`` for
     non-DataFrame artifacts so callers can fall back to the full loader.
+
+    An index level the file keeps as JSON text is decoded, or kept as its
+    text, as its whole column in the file decides
+    (``codec.level_holds_labels``, which scans that column a batch at a
+    time), as a read of the whole table does: a dict past the first rows
+    keeps it as text.
     """
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -976,7 +1189,9 @@ def load_tabular_preview_from_duckdb(art_id, max_rows, session_id=None):
         table = pa.Table.from_batches(batches, schema=parquet_file.schema_arrow)
         preview = table.to_pandas()
         _, encoded_object_columns = _parse_parquet_meta(v_json)
-        preview = _restore_frame_from_parquet(preview, encoded_object_columns)
+        preview = _restore_frame_from_parquet(
+            preview, encoded_object_columns, source=parquet_file.schema_arrow, whole=parquet_file,
+        )
         return preview, total_rows
     finally:
         try:
@@ -1014,7 +1229,9 @@ def load_saved_output(path, name):
     from the dataset's own folder (two levels up, :func:`_load_bundle`).
 
     Raises ``KeyError`` when the file is not there or cannot be read, so
-    callers treat it exactly like a missing artifact.
+    callers treat it exactly like a missing artifact, but for a dict or list
+    output's compressed JSON that holds more than the limit or cannot be
+    decompressed, which is refused in words (:func:`_held_json`).
     """
     missing = KeyError(f"No artifact with id {name}")
     try:
@@ -1028,40 +1245,67 @@ def load_saved_output(path, name):
     return _decode_output_file(path, name, missing)
 
 
+def _is_parquet(header, path) -> bool:
+    """Whether a saved output's file is Parquet, by its first bytes or by
+    its name."""
+    return header[:4] == b"PAR1" or path.name.endswith(".parquet")
+
+
+def _is_raster(header) -> bool:
+    """Whether a saved output's file is a raster, by its first bytes: a
+    GeoTIFF or a VRT."""
+    return header[:4] in _TIFF_SIGNATURES or header.lstrip().startswith(_VRT_START)
+
+
+def saved_output_is_raster(path) -> bool:
+    """Whether the saved output's file at *path* holds a raster, told as
+    :func:`_decode_output_file` tells one, without opening it as one."""
+    path = Path(path)
+    try:
+        with open(path, "rb") as handle:
+            header = handle.read(64)
+    except OSError:
+        return False
+    return not _is_parquet(header, path) and _is_raster(header)
+
+
 def _decode_output_file(path, name, missing):
     """The value the output file at *path* holds, the output being called
-    *name*; ``missing`` raised for bytes this cannot decode."""
+    *name*; ``missing`` raised for bytes this cannot decode. A dict or list
+    output's compressed JSON is read up to the limit, and one that holds more
+    or cannot be decompressed is refused in words (:func:`_held_json`)."""
     with open(path, "rb") as handle:
         header = handle.read(64)
 
     # Parquet, by magic or by name. ``load_dataset_parquet`` reads GeoParquet as
     # a GeoDataFrame and restores the ``.decode.json`` sidecar, so object columns
     # come back as objects rather than JSON strings.
-    if header[:4] == b"PAR1" or path.name.endswith(".parquet"):
+    if _is_parquet(header, path):
         try:
             return load_dataset_parquet(path)
         except Exception:
             raise missing
 
     # A raster, by its first bytes: what load_from_duckdb returns for one.
-    if header[:4] in _TIFF_SIGNATURES or header.lstrip().startswith(_VRT_START):
-        try:
-            import rasterio  # optional dep - see parse_raster
+    if _is_raster(header):
+        from utk_curio.sandbox.reads import geo_open
 
-            return rasterio.open(str(path))
+        try:
+            return geo_open.raster(str(path))
         except Exception:
             raise missing
 
-    payload = path.read_bytes()
     # dict/list artifacts are stored zlib-compressed (see _write_json_artifact);
-    # an installed copy of one keeps those bytes.
+    # an installed copy of one keeps those bytes. They are read up to the
+    # limit, and refused in words when they hold more or cannot be
+    # decompressed (_held_json).
     if path.name.endswith(".json.zlib") or header[:1] == b"\x78":
         try:
-            return json.loads(zlib.decompress(payload).decode("utf-8"))
-        except Exception:
-            pass
+            return json.loads(_held_json(path).decode("utf-8"))
+        except ValueError:
+            raise missing
     try:
-        value = json.loads(payload.decode("utf-8"))
+        value = json.loads(path.read_bytes().decode("utf-8"))
     except Exception:
         raise missing
     if _is_bundle_description(value, name):
@@ -1108,9 +1352,11 @@ def _load_bundle(bundle, data_dir, missing):
     the bundle's own folder: this read has no session check, so a part named
     anywhere else is not followed. A part that is not there, cannot be read,
     or is the install's placeholder for a value it could not find makes the
-    whole output missing, never a shorter one, and so does a container that a
-    bundle cannot be.
+    whole output missing, never a shorter one, and so does a container that
+    a bundle cannot be. A server whose isolation is on reads a bundle in a
+    process of its own (``reads/geo_open.py``).
     """
+    from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util.catalog_helpers import (
         bundle_container,
         listed_bundle_parts,
@@ -1118,6 +1364,7 @@ def _load_bundle(bundle, data_dir, missing):
     )
     from utk_curio.sandbox.util.rasters import close_datasets
 
+    geo_open.require("bundle")
     try:
         bundle = bundle.resolve()
         bundle.relative_to(data_dir)
@@ -1183,7 +1430,9 @@ def load_artifact(art_id, session_id=None, saved_paths=None):
     saved output's own file can (:func:`load_saved_output`), read in place.
     When neither has it, the store's error is the one raised: for a missing
     artifact that is the familiar "No artifact with id", and for a locked
-    database it keeps the real diagnostic.
+    database it keeps the real diagnostic. A saved output refused in words,
+    one whose compressed JSON holds more than the limit or cannot be
+    decompressed (:func:`_held_json`), is refused with them.
     """
     try:
         return load_from_duckdb(art_id, session_id=session_id)
@@ -1197,6 +1446,105 @@ def load_artifact(art_id, session_id=None, saved_paths=None):
             except KeyError:
                 pass
         raise store_error
+
+
+#: The kinds of store row that hold other rows, whose ids ``value_json`` lists.
+_HOLDING_KINDS = ("outputs", "list_of_ids", "dict_of_ids")
+
+
+def artifact_holds_a_raster(art_id, session_id=None, saved_paths=None) -> bool:
+    """Whether :func:`load_artifact` of *art_id*, with the same *session_id*
+    and *saved_paths*, opens a raster or a bundle, which a server whose
+    isolation is on reads only in a process of its own
+    (``reads/geo_open.py``). Told where :func:`load_artifact` finds the
+    output, from the store's rows and a saved output's first bytes alone,
+    with no value read: a raster's row, or one that a tuple, list or dict
+    of outputs holds, at any depth (:func:`load_from_duckdb`); else the
+    rows of an output the owner's runs kept, under the kept session that
+    made it, or a saved output whose file is a bundle's ``bundle.json`` or
+    a raster (:func:`load_saved_output`). An output neither has holds none:
+    reading it fails as it always does."""
+    if not isinstance(art_id, str):
+        return False
+    try:
+        return _rows_hold_a_raster(art_id, session_id)
+    except Exception:  # noqa: BLE001 - any failure of the store's read, as load_artifact takes it
+        pass  # load_artifact reads a saved output next
+    saved = (saved_paths or {}).get(art_id)
+    if not saved:
+        return False
+    if saved.get("session"):
+        try:
+            return _rows_hold_a_raster(art_id, saved["session"])
+        except Exception:  # noqa: BLE001 - no row there either: reading it fails as it does
+            return False
+    try:
+        path = Path(saved.get("path")).resolve()
+    except (OSError, TypeError, ValueError):
+        return False
+    return path.is_file() and (path.name == "bundle.json" or saved_output_is_raster(path))
+
+
+def _rows_hold_a_raster(art_id, session_id) -> bool:
+    """Whether the store's row *art_id*, read under *session_id* as
+    :func:`load_from_duckdb` reads it, is a raster's or holds one, at any
+    depth, read from its kind and the ids it holds alone. Raises
+    ``KeyError`` for a row that is not there, or that the session may not
+    read."""
+    con = get_read_connection()
+    try:
+        row = con.execute(
+            "SELECT kind, session_id, CASE WHEN kind IN (?, ?, ?) THEN value_json END FROM artifacts WHERE id = ?",
+            [*_HOLDING_KINDS, art_id],
+        ).fetchone()
+    finally:
+        con.close()
+    if row is None or (session_id is not None and not session_may_read(row[1], session_id)):
+        raise KeyError(f"No artifact with id {art_id}")
+    kind, held = row[0], row[2]
+    if kind == "raster":
+        return True
+    if kind not in _HOLDING_KINDS:
+        return False
+    held = json.loads(held)
+    parts = held.values() if kind == "dict_of_ids" else held
+    return any(_rows_hold_a_raster(part, session_id) for part in parts)
+
+
+def stored_table_levels(art_id, session_id=None, saved_paths=None):
+    """``(levels, resettable)`` of the plain table *art_id* as its file
+    stores them (``codec.stored_index_levels``), read from the file's
+    ``pandas`` key alone, the file found as :func:`load_artifact` finds the
+    table: the store's, else a saved output's own file, or the store's
+    under the kept session that made the output (*saved_paths*). The Arrow
+    route opens the store's file so (:func:`open_tabular_arrow_from_duckdb`).
+    None when neither holds the file of a plain table with columns: the
+    JSON route then judges the table it read (``codec.index_levels``)."""
+    import pyarrow.parquet as pq
+
+    def from_store(session):
+        parquet_file = open_tabular_arrow_from_duckdb(art_id, session_id=session)[0]
+        try:
+            return stored_index_levels(parquet_file.schema_arrow)
+        finally:
+            parquet_file.close()
+
+    try:
+        return from_store(session_id)
+    except ValueError:
+        # The store's row holds another kind, or a table with no columns.
+        return None
+    except Exception:  # noqa: BLE001 - no row this session may read, or no readable store
+        pass  # as load_artifact does, the saved output comes next
+    saved = (saved_paths or {}).get(art_id)
+    if not saved:
+        return None
+    try:
+        if saved.get("session"):
+            return from_store(saved["session"])
+        return stored_index_levels(pq.read_schema(saved["path"]))
+    except Exception:  # noqa: BLE001 - no table's file there either
+        return None
 
 
 #: The kinds whose ``value_str`` names the file this store wrote the value to,

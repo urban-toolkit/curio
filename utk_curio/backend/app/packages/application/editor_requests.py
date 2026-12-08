@@ -210,7 +210,6 @@ def apply(flow, request: dict[str, Any]) -> dict[str, Any]:
     copied = own is not None and _copy_into(str(request["store"]), owner_key, dir_name)
     try:
         if copied:
-            packages_backend_runtime.record_entry_pin(owner_key, dir_name)
             manifest = load_package_manifest(package_dir(owner_key, dir_name))
             packages_provisioning.provision_python_deps(owner_key, dir_name, manifest)
         installed = packages_project_packages.install_to_project(owner_key, flow.project_id, dir_name)

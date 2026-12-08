@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import shutil
 
+import openai
 import pytest
 
 from utk_curio.backend.app.agents.domain import builtin
@@ -19,6 +20,10 @@ from utk_curio.backend.tests._support.agent_routes import (
     _auth,
     _write_def,
 )
+
+#: The OpenAI SDK's own client, as this module found it, before any test's
+#: stand-in took its place.
+_SDK_OPENAI = openai.OpenAI
 
 
 def _default_coords() -> list[str]:
@@ -483,21 +488,20 @@ class TestProviderModels:
 
         The suite's stand-in endpoint URL is unroutable on purpose so a
         forgotten stub cannot reach anything - but that only protects the
-        OpenAI-compatible path. The Anthropic and Gemini SDKs ignore
-        ``base_url`` and always talk to their own hosts, so listing them needs
-        its own net. Each ``_fake_*`` helper below overrides these.
+        OpenAI-compatible path. An Anthropic or Gemini listing asked here
+        goes to the provider's own host whatever URL was typed, so listing
+        them needs its own net. Each ``_fake_*`` helper below overrides these.
         """
         import anthropic
-        import google.generativeai as genai
         import openai
+        from google import genai
 
         def _boom(*_a, **_k):
             raise AssertionError("this test reached a real provider SDK")
 
         monkeypatch.setattr(openai, "OpenAI", _boom)
         monkeypatch.setattr(anthropic, "Anthropic", _boom)
-        monkeypatch.setattr(genai, "configure", _boom)
-        monkeypatch.setattr(genai, "list_models", _boom)
+        monkeypatch.setattr(genai, "Client", _boom)
 
     @pytest.fixture(autouse=True)
     def _fresh_store(self, tmp_path, monkeypatch):
@@ -572,29 +576,25 @@ class TestProviderModels:
 
     @staticmethod
     def _fake_gemini(monkeypatch, *, models=(), raises=None):
-        """Stand in for ``google.generativeai.list_models()``.
+        """Stand in for Gemini's models endpoint, asked through Gemini's own
+        SDK over a mock transport (``_support/gemini_transport.py``),
+        recording the key the listing went out on.
 
         *models* is a list of ``(name, methods)`` pairs because the real listing
         mixes chat models with embedding and tuning-only ones, and filtering
         those out is the part worth testing.
         """
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
         seen = {}
 
-        def _configure(**kwargs):
-            seen.update(kwargs)
-
-        def _list_models():
+        def _answer(request):
+            seen["api_key"] = gemini.key(request)
             if raises is not None:
                 raise raises
-            return [
-                type("M", (), {"name": n, "supported_generation_methods": ms})()
-                for n, ms in models
-            ]
+            return gemini.listing(*models)
 
-        import google.generativeai as genai
-
-        monkeypatch.setattr(genai, "configure", _configure)
-        monkeypatch.setattr(genai, "list_models", _list_models)
+        gemini.send_to(monkeypatch, _answer)
         return seen
 
     # -- the live path ----------------------------------------------------
@@ -653,12 +653,41 @@ class TestProviderModels:
         assert body["listable"] is True
         assert "claude-sonnet-5" in body["models"]
 
+    def test_a_typed_url_moves_no_anthropic_or_gemini_listing(self, client, user_and_token, monkeypatch):
+        # A user's own Anthropic or Gemini configuration takes no base URL, so
+        # a URL typed beside one is not where its listing goes: each asks the
+        # provider's own API.
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        _, token = user_and_token
+        seen = self._fake_anthropic(monkeypatch, models=["claude-sonnet-5"])
+        body = client.post(
+            self.URL,
+            headers=_auth(token),
+            json={"apiType": "anthropic", "baseUrl": "https://typed.example.test/", "apiKey": "sk-ant-typed"},
+        ).get_json()
+        assert body["models"] == ["claude-sonnet-5"]
+        assert seen["base_url"] == "https://api.anthropic.com/"
+
+        def answer(_request):
+            return gemini.listing(("models/gemini-2.0-flash", ["generateContent"]))
+
+        requests = gemini.send_to(monkeypatch, answer)
+        body = client.post(
+            self.URL,
+            headers=_auth(token),
+            json={"apiType": "gemini", "baseUrl": "https://typed.example.test/", "apiKey": "AIza-typed"},
+        ).get_json()
+        assert body["models"] == ["gemini-2.0-flash"]
+        assert [(request.url.host, request.url.path) for request in requests] == [
+            ("generativelanguage.googleapis.com", "/v1beta/models")]
+
     def test_gemini_offers_only_models_that_can_chat(
         self, client, user_and_token, monkeypatch
     ):
         # The real listing mixes in embedding and tuning-only models. Offering
         # one as the chat model fails at the first agent run, not here.
-        self._fake_gemini(
+        seen = self._fake_gemini(
             monkeypatch,
             models=[
                 ("models/gemini-2.0-flash", ["generateContent", "countTokens"]),
@@ -671,6 +700,7 @@ class TestProviderModels:
             headers=_auth(token),
             json={"apiType": "gemini", "apiKey": "AIza-typed"},
         ).get_json()
+        assert seen["api_key"] == "AIza-typed"
         # And the "models/" prefix is stripped: every other place in Curio
         # names the bare id.
         assert body["models"] == ["gemini-2.0-flash"]
@@ -967,6 +997,67 @@ class TestProviderModels:
         body = replayed.get_json()
         assert body["source"] == "remembered"
         assert body["models"] == ["claude-haiku-4-5"]
+
+    # -- guests and the address check --------------------------------------
+
+    def test_a_hosted_guest_is_refused_as_on_every_llm_route(
+        self, client, guest_user_and_token, monkeypatch
+    ):
+        """A hosted guest has no LLM configuration of its own, so it is
+        refused here with the words and the 403 of API Settings' other LLM
+        routes, before any SDK is made (``_no_real_calls`` fails a test that
+        makes one)."""
+        from utk_curio.backend import config
+        from utk_curio.backend.app.users.capabilities import llm_config_refusal
+
+        monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+        guest, token = guest_user_and_token
+        res = client.post(self.URL, headers=_auth(token), json={
+            "apiType": "openai_compatible", "baseUrl": "https://llm.example.org/v1", "apiKey": "sk-typed",
+        })
+        assert (res.status_code, res.get_json()) == (403, {"error": llm_config_refusal(guest)})
+
+    def test_the_guest_of_a_start_without_deploy_lists_as_an_account_does(
+        self, client, guest_user_and_token, monkeypatch
+    ):
+        """Without ``--deploy`` the guest is the one local user and owns its
+        configurations, so it is offered the list, and the listing goes out
+        as the SDK makes it, with no HTTP client of Curio's."""
+        llm_deployment.start_without_deploy(monkeypatch)
+        seen = self._fake_openai(monkeypatch, models=["gemma4"])
+        _, token = guest_user_and_token
+        res = client.post(self.URL, headers=_auth(token), json={
+            "apiType": "openai_compatible", "baseUrl": "https://llm.example.org/v1", "apiKey": "sk-typed",
+        })
+        assert res.status_code == 200, res.get_data(as_text=True)
+        assert res.get_json()["models"] == ["gemma4"]
+        assert seen["base_url"] == "https://llm.example.org/v1"
+        assert "http_client" not in seen
+
+    def test_a_listing_the_address_check_refuses_replays_the_last_one(
+        self, client, user_and_token, monkeypatch
+    ):
+        """On a hosted stack a typed endpoint is asked through the address
+        check (``llm_egress``), by the SDK itself: one whose host has no
+        public address is never asked, and what it listed before is offered
+        with the check's words alone."""
+        from utk_curio.backend.app.agents.infrastructure import llm_egress
+
+        _, token = user_and_token
+        body_json = {"apiType": "openai_compatible", "baseUrl": "https://llm.example.org/v1", "apiKey": "sk-typed"}
+        self._fake_openai(monkeypatch, models=["gemma4"])
+        assert client.post(self.URL, headers=_auth(token), json=body_json).status_code == 200
+
+        asked, dialled = [], []
+        monkeypatch.setattr(openai, "OpenAI", _SDK_OPENAI)
+        monkeypatch.setattr(llm_egress, "_resolver", lambda host: asked.append(host) or ["10.0.0.5"])
+        monkeypatch.setattr(llm_egress, "_dialer", dialled.append)
+        res = client.post(self.URL, headers=_auth(token), json=body_json)
+
+        assert res.status_code == 200, res.get_data(as_text=True)
+        body = res.get_json()
+        assert (body["source"], body["models"], body["warning"]) == ("remembered", ["gemma4"], llm_egress.refusal())
+        assert (asked, dialled) == (["llm.example.org"], [])
 
     def test_requires_auth(self, client):
         assert client.post(self.URL, json={}).status_code == 401

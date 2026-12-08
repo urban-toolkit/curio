@@ -3,22 +3,30 @@
  * the `camera` its document writes for it.
  *
  * autk-map's flat camera starts 10,000 world units straight above the map's
- * origin whatever its layers hold (`FlatMapRenderPath.resetCamera`), and its
- * R key puts it back there: about 8 km of ground across the map's height. A
- * few blocks were a speck in the middle of the map, and a city ran past every
- * edge. autk-map fits its camera to what it shows only in terrain mode
- * (`fitCameraToTerrainBounds`).
+ * origin whatever its layers hold (`FlatMapRenderPath.resetCamera`): about
+ * 8 km of ground across the map's height. A few blocks were a speck in the
+ * middle of the map, and a city ran past every edge.
  *
- * `frameMaps` does for each flat map of a grammar what terrain mode does, with
- * the same arithmetic, through the camera's own `resetCamera` and `resize`:
- * the camera looks straight down on the middle of the layers' extent, from as
- * high as fits that extent with 8% to spare. The extent is that of the
- * geometry each layer drew, which autk-map keeps relative to the map's origin,
- * the space its camera is in. Buildings lift the camera by the tallest one,
- * so their roofs fit as flat ground would. The map's R key frames it the same
- * way, and a framed map is asked for a frame (`requestRender`), since it draws
- * on demand (`autkMapDrawing`). Every map the grammar drew is framed
- * (`grammarMaps`).
+ * `frameMaps` frames each flat map of a grammar on what its layers drew with
+ * autk-map's own `fitBounds`: the camera looks straight down on the middle of
+ * their extent, from as high as fits it on the map's canvas with 8% to spare,
+ * and its far plane reaches past the ground however high that is. The extent
+ * is that of the geometry each layer drew, which autk-map keeps relative to
+ * the map's origin and `fitBounds` takes in the world's coordinates.
+ * Buildings lift the camera by the tallest one (`fitBounds`' `height`), so
+ * their roofs fit as flat ground would. The map's R key frames it the same
+ * way, and `fitBounds` asks the map for a frame, since it draws on demand
+ * (`autkMapDrawing`). Every map the grammar drew is framed (`grammarMaps`).
+ *
+ * `fitBounds` fits the size the map's renderer draws at, which autk-map sets
+ * to its canvas only as the map starts and on a window resize, and a node
+ * sends that resize only once its size has settled (autkGrammarBehavior). A
+ * map whose node was just dragged, or beside which a pane just opened, can
+ * draw at another size until then: a run sizes each map it made to its canvas
+ * as it ends, before it sets the map's view (`sizeMapsToCanvas`), and a map
+ * framed later, on its R key or once first shown, flat or in terrain mode, is
+ * sized first too, each with autk-map's own resize (`sizeToCanvas`), so it is
+ * framed at the size it is shown at.
  *
  * A framed map is then turned by the `camera` of its own `map` entry, as
  * autk-grammar turns the maps it draws by itself, through the grammar's own
@@ -36,9 +44,14 @@
  *
  * A map in terrain mode (`terrain`) keeps the view its terrain fits, turned by
  * its camera, as the grammar's run left it, with the run's own tour: Curio
- * does not frame it on its layers. Its R key fits the terrain again, then
- * turns it by its camera and plays its tour, as the R key of a flat map does
- * with Curio's framing.
+ * does not frame it on its layers. autk-map fits a terrain at the size the
+ * map's renderer draws at, so a map whose fit may be for another size than
+ * the one it is shown at is fit again, as its R key fits it: one its run
+ * sized to its canvas as it ended, every one when a window resize while its
+ * run loaded sized one of them after its fit, and one drawn while hidden once
+ * it is first shown. Its R key sizes it to its canvas and fits the terrain
+ * again, then turns it by its camera and plays its tour, as the R key of a
+ * flat map does with Curio's framing.
  *
  * A node whose map is drawn again after each edit (Map Editor) keeps the view
  * instead: `mapViews` takes each map's camera before the redraw, and
@@ -115,6 +128,34 @@ const sameCamera = (view: MapView, map: any): boolean =>
     view.camera === cameraKey(map) && view.center === centerKey(map) && view.tour === tourKey(map);
 
 /**
+ * What tells the person that something failed on a map once its run has
+ * ended: its node's toast. autk-map 5 throws where autk-map 4 logged, and the
+ * map's R key, the window resize that frames a map drawn while hidden and a
+ * camera tour have no run to fail.
+ */
+export type MapProblem = (message: string) => void;
+
+/** Set on a map: the `MapProblem` of the node that drew it. */
+const PROBLEM = Symbol.for('curio.autk.mapProblem');
+
+/** Give each of *maps* the node's *report*, when the node gives one. */
+function reportOn(maps: any[], report: MapProblem | undefined): void {
+    if (!report) return;
+    for (const map of maps) if (map) map[PROBLEM] = report;
+}
+
+/**
+ * Tell the person that *what* failed on *map*, in the words autk-map or the
+ * grammar threw: through its node's report, else on the console.
+ */
+function reportProblem(map: any, what: string, error: unknown): void {
+    const message = `${what}: ${error instanceof Error ? error.message : String(error)}`;
+    const report = map?.[PROBLEM] as MapProblem | undefined;
+    if (report) report(message);
+    else console.warn('[autk-map]', message);
+}
+
+/**
  * Play the tour of *map*'s camera, its `motion`, from the view the map has
  * now, with the grammar's player, which stops the tour the map was playing,
  * the run's own among them. Nothing for a camera with no tour.
@@ -127,7 +168,7 @@ function playTour(map: any): void {
         turn.playCameraMotion(map, motion);
     } catch (error) {
         // The run took this tour from the same tilt; a map that cannot play it keeps its view.
-        console.warn('[autk-map] playing the camera tour failed:', error);
+        reportProblem(map, "The map's camera tour could not play", error);
     }
 }
 
@@ -201,27 +242,6 @@ export function drawnExtent(layers: any[]): MapExtent | null {
     return Number.isFinite(minX) ? { minX, minY, maxX, maxY, top } : null;
 }
 
-/**
- * Where autk-map's terrain mode would put the camera for *extent* on a view of
- * *aspect* (width over height) and vertical field of view *fovy*: looking
- * straight down on its middle, from the height that fits it, never past half
- * of the camera's far plane *far*, where the ground would be clipped.
- */
-export function framingCamera(
-    extent: MapExtent, aspect: number, fovy: number, far: number = Infinity,
-): { lookAt: number[]; eye: number[] } {
-    const width = Math.max(extent.maxX - extent.minX, 1);
-    const height = Math.max(extent.maxY - extent.minY, 1);
-    const centerX = (extent.minX + extent.maxX) * 0.5;
-    const centerY = (extent.minY + extent.maxY) * 0.5;
-    const halfFovTangent = Math.tan(fovy * 0.5);
-    const distanceForHeight = height / (2 * halfFovTangent);
-    const distanceForWidth = width / (2 * halfFovTangent * aspect);
-    const distance = Math.max(distanceForHeight, distanceForWidth) * 1.08;
-    const eyeZ = Math.min(extent.top + distance, far * 0.5);
-    return { lookAt: [centerX, centerY, 0], eye: [centerX, centerY, eyeZ] };
-}
-
 /** The canvas a map draws into, when it is laid out. */
 function shownCanvas(map: any): HTMLCanvasElement | null {
     const canvas = map?.canvas;
@@ -229,30 +249,92 @@ function shownCanvas(map: any): HTMLCanvasElement | null {
 }
 
 /**
- * Frame *map* on its layers, then turn it by its camera; false when it drew
- * nothing to frame or is not shown.
+ * Whether *map* draws at another size than its canvas is laid out at. autk-map
+ * sizes a map's renderer to its canvas only as the map starts and on a window
+ * resize, and a node sends that resize only once its size has settled
+ * (autkGrammarBehavior): a map made, or sized by another node's resize, while
+ * its node was at a size it has left since draws at that size until the next
+ * one. False for a map that is destroyed or whose canvas is not laid out.
+ */
+export function sizedOffCanvas(map: any): boolean {
+    const canvas = shownCanvas(map);
+    const renderer = map?.renderer;
+    if (!canvas || map._isDestroyed || typeof renderer?.cssWidth !== 'number' || typeof renderer?.cssHeight !== 'number') {
+        return false;
+    }
+    return renderer.cssWidth !== canvas.offsetWidth || renderer.cssHeight !== canvas.offsetHeight;
+}
+
+/**
+ * Size *map* to its canvas when it draws at another size (`sizedOffCanvas`),
+ * with autk-map's own resize, the one a window resize runs
+ * (`ResizeEvents.resize`): its camera and its renderer to the canvas's size,
+ * the renderer at the window's device pixel ratio, then its controls.
+ * autk-map's types keep the map's `_resizeEvents` protected, as they keep its
+ * `_isDestroyed`, and its `_terrainRenderPath` private; Curio reads both of
+ * those too. The renderer builds its GPU targets again, so a map that draws
+ * at its canvas's size is left as it is. True when it sized the map.
+ */
+export function sizeToCanvas(map: any): boolean {
+    if (!sizedOffCanvas(map) || typeof map._resizeEvents?.resize !== 'function') return false;
+    map._resizeEvents.resize();
+    return true;
+}
+
+/**
+ * Set on a map in terrain mode whose run may have fit it to its terrain at
+ * another size than the one it is shown at: `frameMaps` fits it again.
+ */
+const FIT_AGAIN = Symbol.for('curio.autk.fitAgain');
+
+/**
+ * Size each map of *grammar* to its canvas (`sizeToCanvas`) as its run ends,
+ * before its view is set: a resize of its node that came while the run
+ * loaded found only the maps of the run before, and was dropped when none of
+ * them drew at another size than its canvas. The run fit each map in terrain
+ * mode to its terrain at the size its renderer drew at then (autk-map's
+ * `resetCamera`), so one is marked to be fit again (`FIT_AGAIN`) when it is
+ * sized now, and every one when a window resize while the run loaded sized
+ * one of them after its fit (*resizedWhileLoading*): autk-map's own listener
+ * sizes a map that draws at another size than its canvas, and a resize that
+ * leaves a map at its size leaves its fit as it was.
+ */
+export function sizeMapsToCanvas(grammar: unknown, resizedWhileLoading = false): void {
+    for (const map of grammarMaps(grammar)) {
+        const sized = sizeToCanvas(map);
+        if (map?._terrainRenderPath && (sized || resizedWhileLoading)) map[FIT_AGAIN] = true;
+    }
+}
+
+/**
+ * Frame *map* on its layers with autk-map's `fitBounds`, then turn it by its
+ * camera; false when it drew nothing to frame or is not shown.
  */
 function frameMap(map: any): boolean {
     const camera = map?.camera;
-    const canvas = shownCanvas(map);
-    if (!canvas || typeof camera?.resetCamera !== 'function' || !map.renderer) return false;
+    if (!shownCanvas(map) || typeof map.fitBounds !== 'function' || typeof camera?.getEye !== 'function') return false;
     const extent = drawnExtent(map.layerManager?.layers ?? []);
     // One point has no extent to fit: autk-map's own view stays.
     if (!extent || (extent.maxX <= extent.minX && extent.maxY <= extent.minY)) return false;
-    const aspect = Math.max(canvas.offsetWidth / canvas.offsetHeight, 1e-6);
-    const { lookAt, eye } = framingCamera(extent, aspect, camera.getFovyRadians(), camera.getFar());
-    camera.resetCamera([0, 1, 0], lookAt, eye);
-    const framed: FramedView = { eye: [...eye], lookAt: [...lookAt], up: [0, 1, 0] };
+    const origin = originOf(map);
+    if (!origin) return false;
+    const [x, y] = origin;
+    // fitBounds fits the size the renderer draws at, which can still be the
+    // node's size before its last resize was sent: `reframe` sized the map
+    // already, `showFramedViews` has not.
+    sizeToCanvas(map);
+    map.fitBounds([extent.minX + x, extent.minY + y, extent.maxX + x, extent.maxY + y], { height: extent.top });
+    const framed: FramedView = { eye: [...camera.getEye()], lookAt: [...camera.getLookAt()], up: [...camera.getUp()] };
     map[FRAMED_VIEW] = framed;
-    turnBySpecCamera(map);
-    camera.resize(map.renderer.pixelWidth, map.renderer.pixelHeight);
-    // A map that draws on demand draws the camera it was given.
-    map.requestRender?.();
+    // fitBounds built the camera's matrices and asked for a frame: a turn needs both again.
+    if (turnBySpecCamera(map)) drawGivenCamera(map);
     map[VIEWED] = true;
     return true;
 }
 
 const FRAMED = Symbol.for('curio.autk.framedMap');
+/** Set on a map Curio frames: autk-map's own `resetCamera`, which its R key ran before. */
+const OWN_RESET = Symbol.for('curio.autk.ownReset');
 /** Set on a map whose camera Curio framed or put back: a view worth keeping. */
 const VIEWED = Symbol.for('curio.autk.viewedMap');
 /**
@@ -269,21 +351,39 @@ const isFlat = (map: any): boolean => !!map && !map._terrainRenderPath && typeof
 const keepsAView = (map: any): boolean => !!map && typeof map.resetCamera === 'function';
 
 /**
- * The map's R key frames it on its layers and turns it by its camera, then
- * plays its tour. A map in terrain mode fits its own camera to its terrain,
- * and a map with nothing to frame takes autk-map's own view: either is then
- * turned by its camera, as autk-grammar turns its own maps, and plays its
- * tour.
+ * Frame *map* on its layers and turn it by its camera, then play its tour. A
+ * map in terrain mode fits its own camera to its terrain, and a map with
+ * nothing to frame takes autk-map's own view: either is then turned by its
+ * camera, as autk-grammar turns its own maps. The map is sized to its canvas
+ * first (`sizeToCanvas`): each fit is for the size its renderer draws at,
+ * which, when its R key is pressed before its node's resize goes out, is still
+ * the node's size before it. Throws what autk-map or the grammar throws: a run
+ * fails with it.
+ */
+function reframe(map: any): void {
+    sizeToCanvas(map);
+    if (map._terrainRenderPath || !frameMap(map)) {
+        map[OWN_RESET]();
+        if (turnBySpecCamera(map)) drawGivenCamera(map);
+    }
+    playTour(map);
+}
+
+/**
+ * The map's R key sizes it to its canvas, frames it on its layers and turns
+ * it by its camera, then plays its tour (`reframe`). It runs outside any run,
+ * so what fails is told to the person (`reportProblem`), and the map shows the
+ * view it got to.
  */
 function frameOnReset(map: any): void {
     if (map[FRAMED]) return;
-    const ownReset = map.resetCamera.bind(map);
+    map[OWN_RESET] = map.resetCamera.bind(map);
     map.resetCamera = () => {
-        if (map._terrainRenderPath || !frameMap(map)) {
-            ownReset();
-            if (turnBySpecCamera(map)) drawGivenCamera(map);
+        try {
+            reframe(map);
+        } catch (error) {
+            reportProblem(map, 'The map could not be framed and turned by its camera', error);
         }
-        playTour(map);
     };
     map[FRAMED] = true;
 }
@@ -291,24 +391,35 @@ function frameOnReset(map: any): void {
 /**
  * Frame each flat map of *grammar* on its layers, turn it by its camera and
  * play its tour, now or, for a map drawn while hidden (a collapsed scenario's
- * member), when it is first shown:
- * Curio resizes a map that is shown with a window resize, which autk-map
- * handles before this listener, added later, runs. A map in terrain mode
- * keeps the view its run gave it; its R key fits and turns it again.
+ * member), when it is first shown: Curio resizes a map that is shown with a
+ * window resize, which autk-map handles before this listener, added later,
+ * runs. Either way the map is framed at the size its canvas is laid out at:
+ * one that still draws at another size, as a map made while its node's
+ * resize waits for the node to settle does, is sized to its canvas first
+ * (`sizeToCanvas`). A map in terrain mode keeps the view its run gave it,
+ * fit to its terrain and turned by its camera, unless that fit may be for
+ * another size than the one it is shown at: one its run's end marked so
+ * (`sizeMapsToCanvas`) is fit again now, and one drawn while hidden once it
+ * is first shown, each then turned by its camera, with its tour played from
+ * there, as its R key does. What fails now fails the run; what fails later,
+ * on the R key or once a hidden map is shown, goes to *report*, the node's.
  */
-export function frameMaps(grammar: any): void {
+export function frameMaps(grammar: any, report?: MapProblem): void {
     for (const map of grammarMaps(grammar)) {
         if (!keepsAView(map)) continue;
+        reportOn([map], report);
         frameOnReset(map);
-        if (!isFlat(map)) continue;
+        const fitAgain = map[FIT_AGAIN] === true;
+        delete map[FIT_AGAIN];
         if (shownCanvas(map)) {
-            map.resetCamera();
+            if (isFlat(map) || fitAgain) reframe(map);
             continue;
         }
         const onShown = () => {
             if (map._isDestroyed) window.removeEventListener('resize', onShown);
             else if (shownCanvas(map)) {
                 window.removeEventListener('resize', onShown);
+                // The guarded R key: no run is under way to fail.
                 map.resetCamera();
             }
         };
@@ -448,15 +559,18 @@ export function showFramedViews(grammar: any): () => void {
  * with it. A map with no view to keep, or whose entry writes another camera
  * than the one its view was taken under, is framed and turned by its camera
  * and plays its tour, as `frameMaps` does it, and every map's R key frames
- * and turns it.
+ * and turns it, telling *report* what fails then.
  */
-export function keepMapViews(grammar: any, views: ReadonlyArray<MapView | null>, panes?: ViewPanes | null): void {
+export function keepMapViews(
+    grammar: any, views: ReadonlyArray<MapView | null>, panes?: ViewPanes | null, report?: MapProblem,
+): void {
     const byKey = !!panes && views.some((view) => view?.key !== undefined);
     grammarMaps(grammar).forEach((map, index) => {
         const taken = byKey
             ? views.find((view) => view?.key === mapKey(panes, index)) ?? null
             : views[index];
         const view = taken && sameCamera(taken, map) ? taken : null;
+        reportOn([map], report);
         if (!view || !keepsAView(map) || !putBackView(map, view)) {
             frameMaps({ maps: [map] });
             return;

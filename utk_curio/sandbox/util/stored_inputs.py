@@ -18,7 +18,7 @@ A frame read from an envelope keeps the envelope's ``layerName``,
 ``layerType`` and ``workspace`` in its ``metadata`` (:func:`keep_layer_identity`),
 beside the label of the bundle part it was read from, and is in the
 coordinate system its FeatureCollection names. A JavaScript node gets it as
-the FeatureCollection ``worker._to_js_value`` writes, under its layer name.
+the FeatureCollection ``js_inputs.to_js_value`` writes, under its layer name.
 
 A wrapper's elements are read one by one: an inline envelope as the value it
 holds, and a reference to another output (``{path}``, or a bare artifact id)
@@ -26,6 +26,11 @@ as that output reads. A wrapper reads the outputs it names only when it is the
 node's one input, whose names the backend checks before the run
 (``node_exec.wrapped_input_names``); on one of several circles, or named by
 another wrapper, a wrapper that names outputs reads as it is stored.
+
+A node's several inputs reach the sandbox as one bundled input, the text of
+the list of their references and inline values (``str()`` of that list), which
+:func:`read_bundle` reads as the Python literal it is, never as an expression.
+Text that is not a literal fails the node with :data:`NOT_A_LITERAL`.
 """
 from __future__ import annotations
 
@@ -111,28 +116,132 @@ def _in_declared_crs(value, envelope):
     return value
 
 
-def read_element(item):
+def python_rasters(item) -> list:
+    """The envelopes of a Python node's raster that *item*, an inline element
+    of a wrapper, holds: *item* itself or one in an ``outputs`` or ``list``
+    envelope it holds, as ``parseInput`` reads them. A Data Pool hands such a
+    raster on naming the output it was read from and its part there
+    (``artifact``, ``part``), which it is read from
+    (``staging.stage_outputs_list``) and which the backend checks as it
+    checks a run's inputs (``node_exec.inline_raster_names``)."""
+    if not isinstance(item, dict):
+        return []
+    data = item.get("data")
+    if item.get("dataType") == "raster":
+        return [item] if isinstance(data, str) else []
+    if item.get("dataType") in ("outputs", "list") and isinstance(data, list):
+        return [found for element in data for found in python_rasters(element)]
+    return []
+
+
+#: What an input fails with when an output read from the store holds a
+#: Python node's raster by its name (:func:`refuse_rasters_by_name`).
+STORED_RASTER_BY_NAME = "an output this input reads holds a raster by its name"
+
+
+def refuse_rasters_by_name(elements) -> None:
+    """Raise ``KeyError(STORED_RASTER_BY_NAME)`` when one of *elements*, a
+    wrapper's elements read from the store, holds a Python node's raster
+    (:func:`python_rasters`) rather than naming an output (:func:`is_ref`).
+    A raster held inline is read from the output its ``artifact`` names in a
+    request's list (``staging.stage_outputs_list``, :func:`raster_from_output`).
+    :func:`read_stored` and ``runner._build_input_spec`` call it."""
+    for item in elements:
+        if not is_ref(item) and python_rasters(item):
+            raise KeyError(STORED_RASTER_BY_NAME)
+
+
+def raster_from_output(*, session_id=None, saved_paths=None):
+    """The reader a request's input reads each Python node's raster it holds
+    inline with (``parsers.parseInput``'s *raster_from*): the raster the
+    output it was read from holds (``artifact``), or holds at ``part``,
+    counted as the canvas counts a tuple's items and a dict's values, read
+    with the run's *session_id* and *saved_paths* as a named input is, by
+    the one reader of an output's raster (``rasters.raster_artifact``),
+    which closes each other raster it read. An isolated run reads the same
+    raster, staged (``staging._staged_raster_part``), and refuses an envelope
+    in the same words (``staging.raster_source``)."""
+
+    def read(envelope):
+        from utk_curio.sandbox.util.rasters import RasterRefused, raster_artifact
+        from utk_curio.sandbox.util.staging import raster_source
+
+        artifact, part, where = raster_source(envelope)
+        try:
+            return raster_artifact(artifact, session_id=session_id, part=part, saved_paths=saved_paths)
+        except RasterRefused:
+            raise KeyError(f"{where} is not a raster") from None
+
+    return read
+
+
+def read_element(item, *, raster_from=None):
     """An inline element of a wrapper as the value it holds: an envelope
-    ``{dataType, data}`` as ``parseInput`` reads it, a frame keeping its
-    layer's name, type and coordinate system; anything else as it is."""
+    ``{dataType, data}`` as ``parseInput`` reads it, each Python node's raster
+    in it read by *raster_from*, a frame keeping its layer's name, type and
+    coordinate system; anything else as it is."""
     if isinstance(item, dict) and "dataType" in item and "data" in item:
         from utk_curio.sandbox.util.parsers import parseInput
 
-        return keep_layer_identity(_in_declared_crs(parseInput(item), item), item)
+        return keep_layer_identity(_in_declared_crs(parseInput(item, raster_from=raster_from), item), item)
     return item
 
 
 def read_stored(value, read_ref=None):
     """What an input whose output is stored as *value* reads as (see the
     module's docstring). *read_ref*, given for a node's one input, reads the
-    output an element of its wrapper names: ``read_ref(index, element)``."""
+    output an element of its wrapper names: ``read_ref(index, element)``. A
+    wrapper whose elements are read fails with :data:`STORED_RASTER_BY_NAME`
+    when one holds a Python node's raster by its name, before any is read
+    (:func:`refuse_rasters_by_name`)."""
     if is_frame_envelope(value):
         return read_element(value)
     if not is_outputs_wrapper(value):
         return value
     if read_ref is None and names_outputs(value):
         return value
+    refuse_rasters_by_name(value["data"])
     return [
         read_ref(index, item) if is_ref(item) else read_element(item)
         for index, item in enumerate(value["data"])
     ]
+
+
+#: What a node whose bundled input is not a literal fails with, on every path.
+NOT_A_LITERAL = (
+    "This node's input could not be loaded: the text of its bundled input is "
+    "not a Python literal, so it was not read."
+)
+
+
+class NotALiteral(ValueError):
+    """The text of a bundled input is not a Python literal (:data:`NOT_A_LITERAL`)."""
+
+
+class InputNotLoaded(Exception):
+    """A node's input whose read raised *refused*, a ``KeyError``, or
+    refused it in words (``reads.ReadRefused``): the node fails with these
+    words before its code runs, as an isolated run fails
+    (``runner.execute_isolated``)."""
+
+    def __init__(self, refused):
+        super().__init__(f"This node's input could not be loaded: {refused}")
+
+
+def read_bundle(text):
+    """What *text*, the text a bundled input (``dataType: 'outputs'``) arrives
+    as, holds: ``str()`` of a list of references and inline values, read as
+    the Python literal it is (``ast.literal_eval``: lists, dicts, text,
+    numbers, None, True and False), never as an expression.
+
+    Text that is not a literal raises :class:`NotALiteral`, which every path
+    that reads a bundled input fails the node with: the isolated parent
+    (``runner._parse_outputs_refs``), the in-process worker and the JavaScript
+    path (``worker.execute_code``, ``worker.execute_js_code``).
+    """
+    import ast
+
+    try:
+        return ast.literal_eval(text)
+    except (SyntaxError, ValueError, TypeError, RecursionError, MemoryError):
+        raise NotALiteral(NOT_A_LITERAL) from None

@@ -13,7 +13,7 @@
 jest.mock("../../../services/api", () => ({ fetchData: (...a: any[]) => mockFetchData(...a) }));
 jest.mock("@urban-toolkit/autk-db", () => ({
   DEFAULT_WORKSPACE_NAME: "autk",
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395",
+  DEFAULT_WORKSPACE_CRS: "EPSG:3395",
   AutkDb: function AutkDb() { return new mockWorkspacesDb(); },
 }), { virtual: true });
 
@@ -96,7 +96,7 @@ async function runInSandbox(sources: any[]): Promise<any[]> {
   // in this file to a generator, whose constructor is plain Function.
   const AsyncFunction = new Function("return (async () => {}).constructor")();
   return new AsyncFunction(
-    "AutkDb", "DEFAULT_WORKSPACE_COORDINATE_FORMAT", "createDataAdapter", "enterWorkspace", "tableKey", body,
+    "AutkDb", "DEFAULT_WORKSPACE_CRS", "createDataAdapter", "enterWorkspace", "tableKey", body,
   )(mockWorkspacesDb, "EPSG:3395", createDataAdapter, enterWorkspace, tableKey);
 }
 
@@ -175,40 +175,48 @@ describe("the browser's loader", () => {
 });
 
 describe("a raster a map draws", () => {
-  test("loads into its workspace, and each workspace's raster of one name is served there", async () => {
+  test("loads into its workspace, and each workspace's raster of one name is read there", async () => {
     const loaded: Array<[string, string]> = [];
     const db: any = {
       workspace: "autk",
       getCurrentWorkspace() { return this.workspace; },
       async setWorkspace(name: string) { this.workspace = name; },
       async loadGeoTiff({ outputTableName }: any) { loaded.push([outputTableName, this.workspace]); },
-      // autk-db reads a raster of the current workspace.
+      // autk-db reads a raster of the current workspace, its band labelled by its id.
       async getRaster() {
-        return { type: "FeatureCollection", bbox: [0, 0, 1, 1], features: [{ type: "Feature", geometry: null, properties: { from: this.workspace } }] };
+        return {
+          type: "FeatureCollection",
+          bbox: [0, 0, 1, 1],
+          features: [{ type: "Feature", geometry: null, properties: { from: this.workspace, bands: [{ id: "band_1", label: "band_1" }] } }],
+        };
       },
-      async getLayer(name: string) { throw new Error(`Table ${name} not found.`); },
+      // autk-db 5's getLayer answers a raster table with the database's getRaster.
+      async getLayer(name: string) { return this.getRaster(name); },
     };
     // autk-grammar's data adapter, with the raster loader around it, as a map node hands it to the grammar.
     const adapter = withRasterSources({ resolveSource: async (given: any) => given }, enterWorkspace);
+    // Each with its band labelled as its node made it.
     const raster = (workspace?: string) => ({
       type: CURIO_RASTER_SOURCE,
       outputTableName: "input_0",
       geotiffArrayBuffer: new ArrayBuffer(8),
-      load: { coordinateFormat: "EPSG:3395", maxRasterCells: 1, resampleMethod: "nearest" },
+      load: { sourceCrs: "EPSG:3395", maxRasterCells: 1, resampleMethod: "nearest" },
       grid: {},
       cells: 1,
+      bands: [{ id: "band_1", label: `made_in_${workspace ?? "autk"}` }],
       ...(workspace ? { workspace } : {}),
     });
+    const read = (collection: any) => [collection.features[0].properties.from, collection.features[0].properties.bands[0].label];
     await adapter.resolveSource(db, raster("east"));
     // The default one is entered too: the source before left the database in east.
     await adapter.resolveSource(db, raster());
     expect(loaded).toEqual([["input_0", "east"], ["input_0", "autk"]]);
-    // A map reads a raster in its own workspace.
+    // A map reads a raster in its own workspace, its band named as it was made there.
     await enterWorkspace(db, "east");
-    expect((await db.getRaster("input_0")).features[0].properties.from).toBe("east");
-    expect((await db.getLayer("input_0")).features[0].properties.from).toBe("east");
+    expect(read(await db.getRaster("input_0"))).toEqual(["east", "made_in_east"]);
+    expect(read(await db.getLayer("input_0"))).toEqual(["east", "made_in_east"]);
     await enterWorkspace(db);
-    expect((await db.getRaster("input_0")).features[0].properties.from).toBe("autk");
+    expect(read(await db.getRaster("input_0"))).toEqual(["autk", "made_in_autk"]);
   });
 });
 

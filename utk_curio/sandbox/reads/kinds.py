@@ -1,0 +1,203 @@
+"""The kinds of read ``reads.read`` makes, by name: each a function
+``(values, options, folder)`` that runs in a read's child, or in the server's
+process when its isolation is off, the same function either way.
+
+*values* are the read's inputs as its child rebuilt them (``reads.artifact``,
+``reads.node_input``, ``reads.file``), *options* the read's plain JSON, and
+*folder* the read's own folder, where it writes its files. Each returns
+``(answer, files)``: the JSON the read answers with, and each file it wrote
+in *folder* as ``(name, media type)``. A refusal is raised as
+``rasters.RasterRefused`` or ``reads.ReadRefused``, with the status a route
+answers.
+"""
+from __future__ import annotations
+
+import json
+import os
+
+
+def artifact_raster(values, options, folder):
+    """What ``/raster`` answers: the raster a stored value is, or holds at
+    ``part``, written as a GeoTIFF by GDAL with its nodata in the file, and
+    what the route's header says of it (``rasters.raster_meta``). A raster
+    larger than ``maxCells`` or ``maxSide`` is refused with that description
+    before any of it is written."""
+    from utk_curio.sandbox.reads import RASTER_FILE
+    from utk_curio.sandbox.util import rasters
+
+    dataset = rasters.raster_part(values[0], options.get("part"), options.get("name"))
+    try:
+        meta = rasters.checked_meta(dataset, max_cells=options.get("maxCells"), max_side=options.get("maxSide"))
+        rasters.write_geotiff(dataset, os.path.join(folder, RASTER_FILE))
+    finally:
+        dataset.close()
+    return meta, [(RASTER_FILE, "image/tiff")]
+
+
+def artifact_envelope(values, options, folder):
+    """What ``/get`` answers for a stored value that holds a raster: the
+    envelope ``parsers.parseOutput`` makes of it, with the artifact's name
+    (``filename``), written as the route writes JSON
+    (``envelopes.envelope_json``). Each raster is named by the file its
+    output names, as a read in the server names it
+    (``envelopes.with_stored_names``)."""
+    from utk_curio.sandbox.reads import ENVELOPE_FILE
+    from utk_curio.sandbox.util import envelopes
+    from utk_curio.sandbox.util.parsers import parseOutput
+
+    data = parseOutput(values[0])
+    envelopes.with_stored_names(data, options.get("names") or {}, folder)
+    data["filename"] = options.get("filename")
+    with open(os.path.join(folder, ENVELOPE_FILE), "w", encoding="utf-8") as handle:
+        handle.write(envelopes.envelope_json(data))
+    return None, [(ENVELOPE_FILE, "application/json")]
+
+
+def js_inputs(values, options, folder):
+    """What a JavaScript node's run hands Node of its input: the input,
+    read as an isolated Python node's is, split over the node's circles
+    (``input_names.split_inputs``, *options*' ``slots`` and ``dataType``),
+    as JSON (``js_inputs.inputs_json``), each raster named as the sandbox
+    names it when it reads the input itself."""
+    from utk_curio.sandbox.reads import INPUTS_FILE
+    from utk_curio.sandbox.util import input_names
+    from utk_curio.sandbox.util import js_inputs as inputs_of_js
+
+    inputs = input_names.split_inputs(values[0], options.get("slots"), options.get("dataType") or "")
+    text = inputs_of_js.inputs_json(inputs, names=options.get("names") or {}, folder=folder)
+    with open(os.path.join(folder, INPUTS_FILE), "w", encoding="utf-8") as handle:
+        handle.write(text)
+    return None, [(INPUTS_FILE, "application/json")]
+
+
+def dataset_extent(values, options, folder):
+    """A dataset's extent, ``[west, south, east, north]`` in WGS84, or None:
+    the file *values* holds, of the format ``format`` names
+    (``reads/extent.py``)."""
+    from utk_curio.sandbox.reads import extent
+
+    return extent.dataset_extent(values[0], options.get("format")), []
+
+
+def bundle_zip(values, options, folder):
+    """The zip of a dataset of several parts, as the Data Catalog's Export
+    gives it (``bundle_zip.write_zip``), of the parts ``of`` says:
+
+    - ``saved``: the bundle whose ``bundle.json`` *values* holds, its parts
+      as it lists and labels them (``bundle_zip.saved_bundle_parts``);
+    - ``layers``: a layer group, a dict of its ``layers`` by name, each read
+      as ``curio_load_data`` reads its id from the file *values* holds at
+      its place (``catalog_helpers.read_dataset``), a JSON layer up to
+      :func:`_json_limit` of its JSON;
+    - ``live``: a node's output of several ``parts`` in its ``container``,
+      each a value the read is given, or read from the file *values* holds
+      at its ``input`` as a node reads it (:func:`_stored_part`), a list or
+      dict up to :func:`_json_limit` of its JSON.
+
+    A part the zip cannot hold is refused, 400, saying which, as is one that
+    holds more JSON than the limit, in words that name it. A part whose
+    compressed JSON is cut short or is not zlib's is refused, 500, in words
+    that say it could not be decompressed."""
+    import functools
+    import zlib
+
+    from utk_curio.common import json_zlib
+    from utk_curio.sandbox.reads import ZIP_FILE, ReadRefused
+    from utk_curio.sandbox.util import bundle_zip as zips
+
+    json_limit = _json_limit(options)
+
+    def layers():
+        from utk_curio.sandbox.util.catalog_helpers import read_dataset
+
+        return "dict", [
+            zips.Part(index=index, label=layer["name"], key=layer["name"], read=functools.partial(
+                read_dataset, values[index], layer.get("format"), layer_type=layer.get("layerType"),
+                json_limit=json_limit,
+            ))
+            for index, layer in enumerate(options.get("layers") or [])
+        ]
+
+    def live():
+        return options.get("container"), [
+            zips.Part(index=index, label=part["label"], key=part.get("key"),
+                      read=functools.partial(_stored_part, part, values, json_limit))
+            for index, part in enumerate(options.get("parts") or [])
+        ]
+
+    parts_of = {"saved": lambda: zips.saved_bundle_parts(values[0]), "layers": layers, "live": live}.get(options.get("of"))
+    if parts_of is None:
+        raise ReadRefused(400, "unknown-zip", f"there is no zip of {options.get('of')!r}")
+    try:
+        zips.write_zip(os.path.join(folder, ZIP_FILE), *parts_of())
+    except json_zlib.JsonTooLarge as exc:
+        raise ReadRefused(
+            400, "too-large", f"A part of this dataset holds more than {exc.limit} of JSON, more than Export sends.",
+        ) from exc
+    except zlib.error as exc:
+        raise ReadRefused(500, "unreadable", f"Could not decompress a part of this dataset: {exc}") from exc
+    except ValueError as exc:
+        raise ReadRefused(400, "not-a-zip", f"This dataset cannot be exported as a zip: {exc}") from exc
+    return None, [(ZIP_FILE, "application/zip")]
+
+
+def _json_limit(options) -> int:
+    """The most JSON a zip's read decompresses of a part: the request's
+    ``maxJsonBytes``, else the one every read of a compressed list or dict
+    in a server reads with (``parsers.MAX_JSON_BYTES``)."""
+    limit = options.get("maxJsonBytes")
+    if limit is None:
+        from utk_curio.sandbox.util import parsers
+
+        limit = parsers.MAX_JSON_BYTES
+    return limit
+
+
+def _stored_part(part, values, json_limit):
+    """The value a part of a node's output holds, as a node reads it
+    (``parsers.load_from_duckdb``): the value the read is given
+    (``value_json``), or the file *values* holds at its ``input``, read as
+    ``read_as`` says: a frame from its Parquet with its encoded object
+    columns (``encoded``) restored, a raster, or a list or dict from its
+    JSON, compressed when its name ends in ``.zlib``, decompressed up to
+    *json_limit* bytes (``json_zlib.decompressed``), which raises for one
+    that holds more or cannot be decompressed (:func:`bundle_zip`)."""
+    from pathlib import Path
+
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util import codec
+
+    if "value_json" in part:
+        return json.loads(part["value_json"])
+    path = Path(values[part["input"]])
+    read_as = part.get("read_as")
+    if read_as == "geodataframe":
+        frame = geo_open.geoframe(path)
+        return codec._restore_frame_from_parquet(
+            frame, part.get("encoded") or [], geometry_col=codec.active_geometry_name(frame),
+        )
+    if read_as == "dataframe":
+        import pandas as pd
+
+        return codec._restore_frame_from_parquet(pd.read_parquet(path), part.get("encoded") or [], source=path)
+    if read_as == "raster":
+        return geo_open.raster(path)
+    from utk_curio.sandbox.reads import ReadRefused
+
+    if read_as != "json":
+        raise ReadRefused(400, "not-a-zip", f"A part of this output is a {read_as}, which a zip cannot hold.")
+    if not path.name.endswith(".zlib"):
+        return json.loads(path.read_bytes().decode("utf-8"))
+    from utk_curio.common import json_zlib
+
+    return json.loads(json_zlib.decompressed(path, json_limit).decode("utf-8"))
+
+
+#: Each kind of read by its name.
+KINDS = {
+    "artifact.raster": artifact_raster,
+    "artifact.envelope": artifact_envelope,
+    "js.inputs": js_inputs,
+    "dataset.extent": dataset_extent,
+    "bundle.zip": bundle_zip,
+}

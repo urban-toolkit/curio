@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatDate, mapTypes } from "../utils/formatters";
 import { useProvenanceContext } from "../providers/ProvenanceProvider";
 import { fetchData } from "../services/api";
+import { refusalIn } from "../services/refusedReads";
 import { sandboxArtifactId } from "../utils/flowOutputRef";
 import { lazyRows } from "../utils/rowSource";
 import { copyForFlags } from "../utils/poolFlagCopy";
@@ -208,6 +209,9 @@ const useTableData = ({ data }: { data: INodeData }) => {
           try {
             raw = await fetchData(fileId);
           } catch (err) {
+            // A read the server refused in words is the pool's error, in
+            // them, which its node's line shows; any other drops its tab.
+            if (refusalIn(err)) throw err;
             console.error("Fetch failed for", fileId, err);
             return [];
           }

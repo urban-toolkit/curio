@@ -200,14 +200,33 @@ def input_identity(raw) -> dict:
     """What a step's key holds of its input: the names it reads and its data
     type, as the run reads them (``node_exec.parse_input_ref``), whichever
     shape the input came in. A play sends the canvas's reference, a run on
-    the server the engine's; the same input keys the same."""
+    the server the engine's; the same input keys the same. A node's several
+    inputs are keyed by each one's name in its place
+    (``node_exec.element_names``), so [x, y, x] and [x, y, y] key apart,
+    while its run is granted each name once (``node_exec.input_names``)."""
     from utk_curio.backend.app.execution import node_exec
 
     ref = node_exec.parse_input_ref(raw)
     path = ref["path"]
     if not isinstance(path, str):
-        path = node_exec.input_names(ref)
+        path = node_exec.element_names(ref)
     return {"path": path, "dataType": ref["dataType"]}
+
+
+def holds_inline(raw) -> bool:
+    """Whether *raw*, a step's input, is an ``outputs`` input that holds a
+    value of its own rather than naming a stored output: an element that is
+    no reference (``stored_inputs.is_ref``), such as a layer a Data Pool of
+    several sources hands on, or a ``data`` that is no list. A step's key
+    holds only the names its input reads (:func:`input_identity`), so no
+    output of a run of such an input is kept, and none is reused for it."""
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.sandbox.util.stored_inputs import is_ref
+
+    ref = node_exec.parse_input_ref(raw)
+    if ref["dataType"] != "outputs":
+        return False
+    return not isinstance(ref["path"], list) or not all(is_ref(element) for element in ref["path"])
 
 
 def step_key(*, packages: str, node_type: str, engine: str, code: str, input_ref, input_slots, datasets) -> str:
@@ -661,14 +680,21 @@ def serves_its_save(output: dict, *, engine: str, saves: bool) -> bool:
 def keep(
     project_id: str, node_id: str, key: str, session_id: str, output: dict,
     private_to: Optional[str] = None, made_by: str = MADE_BY_VIEWER,
-    media_folders=None, media_bytes: int = 0,
-) -> list:
+    media_folders=None, media_bytes: int | None = 0,
+) -> Optional[list]:
     """Keep a step's output under *key*, with what its session made, as one
     *made_by* made; its artifact ids. *media_folders* are the folders of the
     runs before it whose files its rows may name, which stay while it does
     (:func:`forget_kept_media`), as its own run's folder does. *media_bytes*,
     the bytes of the files its run derived, count in its size, with its
-    session's.
+    session's; None, a folder whose size was not read whole
+    (``media_dirs.kept_bytes``), counts as more than :data:`MAX_KEPT_BYTES`.
+
+    An output of a maker whose outputs that budget bounds (a viewer's; the
+    owner's and an editor's are bounded by their days, :data:`_FOR_THEIR_DAYS`)
+    whose size alone is more is not kept, so no other output goes for it
+    (:func:`prune`): None, and its caller forgets its session and its run's
+    folder once nothing reads them (:func:`forget_unkept`).
 
     It replaces what earlier runs kept of *node_id* on *project_id* under
     *key*, by *made_by* for the same reader (:func:`_replaced`): it marks
@@ -686,7 +712,10 @@ def keep(
     path = str(output.get("path") or "")
     ids = [str(i) for i in described.get("ids") or []] or [path]
     folders = json.dumps(sorted(set(media_folders))) if media_folders else None
-    size = int(described.get("bytes") or 0) + int(media_bytes or 0)
+    media = MAX_KEPT_BYTES + 1 if media_bytes is None else int(media_bytes or 0)
+    size = int(described.get("bytes") or 0) + media
+    if made_by not in _FOR_THEIR_DAYS and size > MAX_KEPT_BYTES:
+        return None
     # Dated by the clock its lookup and its sweep read.
     now = naive_utc_now()
 
@@ -776,6 +805,21 @@ def _drop(entries) -> int:
     forget_sessions(sessions)
     forget_kept_media(media)
     return len(ids)
+
+
+def forget_unkept(project_id: str, media_key: str, outputs) -> None:
+    """Forget what the steps whose outputs :func:`keep` did not keep made,
+    *outputs* being their ``(session, run's folder)``, once their run no
+    longer reads them, as :func:`_drop` forgets a kept output's: the
+    sandbox forgets their sessions, and their runs' folders go from
+    *media_key*'s media folder (:func:`forget_kept_media`), but one that an
+    output kept on *project_id* or a saved output of that account names.
+    Best effort."""
+    outputs = list(outputs or ())
+    if not outputs:
+        return
+    forget_sessions([output[0] for output in outputs])
+    forget_kept_media([(project_id, media_key, {output[1] for output in outputs})])
 
 
 #: A run's folder that nothing names goes once nothing has been written in it
@@ -920,8 +964,9 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
     stopped between the run's write and its keep), or of entries that went
     without it (a dataflow whose row was dropped, its spec file gone). Then
     the thumbnails of the folders that are gone, however they went. *now*
-    is a time as ``time.time()`` gives it. Returns how many folders went."""
-    import shutil
+    is a time as ``time.time()`` gives it. Returns how many folders went.
+    Each goes by descriptor, following no link
+    (``media_dirs.forget_run_folder``)."""
     import time
 
     from utk_curio.backend.app.datasets.install import media_records
@@ -931,15 +976,18 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
     cutoff = (time.time() if now is None else now) - KEPT_MEDIA_GRACE_SECONDS
     saved: dict = {}
     gone = 0
-    for account, folder in media_dirs.run_folders():
-        if folder.name in named:
+    for account, names in media_dirs.run_folders():
+        if names[-1] in named:
             continue
         if account not in saved:
             saved[account] = media_records.account_folders(account)
-        if folder.name in saved[account] or media_dirs.last_written(folder) > cutoff:
+        if names[-1] in saved[account]:
             continue
-        shutil.rmtree(folder, ignore_errors=True)
-        gone += 1
+        written = media_dirs.last_written(account, names)
+        if written is None or written > cutoff:
+            continue
+        if media_dirs.forget_run_folder(account, names):
+            gone += 1
     media_dirs.forget_gone_runs_thumbnails()
     return gone
 

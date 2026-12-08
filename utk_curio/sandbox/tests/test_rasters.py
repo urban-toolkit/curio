@@ -228,6 +228,17 @@ class ClosingDatasetsTest(unittest.TestCase):
                 rasters().close_datasets(wrap(raster))
                 self.assertTrue(raster.closed)
 
+    def test_a_raster_held_at_any_depth_is_closed(self):
+        """A raster in a tuple in a list, in a list in a dict, and in a list
+        in a list in a tuple, as a node's input can hold one."""
+        import rasterio
+
+        held = [rasterio.open(FIXTURE) for _ in range(3)]
+        for raster in held:
+            self.addCleanup(raster.close)
+        rasters().close_datasets([("roads", held[0]), {"layers": [held[1], "Milan"]}, ([[held[2]]], 42)])
+        self.assertEqual([raster.closed for raster in held], [True, True, True])
+
 
 class APythonNodeReceivesTheRasterTest(StoreTestCase):
     """End to end in the sandbox: an Autark node's envelope, stored as its

@@ -1,0 +1,383 @@
+"""Removals in an account's media folder follow no link: a run's folder, a
+dataset's media and the hosted guests' folders go from the account's own
+media folder only, and a named pipe where a folder belongs holds up none.
+Its runs' folders are listed, and a dataset's files removed from them, one
+entry at a time; a run's folder is dated within a budget of entries, one
+deeper than a walk goes counting as one that holds more, and sized from the
+one folder its names lead to; a gone run's thumbnails are found by its name."""
+
+from __future__ import annotations
+
+import os
+import time
+
+import pytest
+
+from utk_curio.backend.tests._support import folder_links
+from utk_curio.backend.tests._support.folder_links import ELSEWHERE_BYTES, elsewhere, on_a_thread, snapshot
+
+#: The account whose media folder the tests use.
+KEY = "7"
+
+#: The folder of a run of the account's (``media_dirs.kept_media_name``).
+RUN = "k" + "0" * 31 + "2"
+
+#: A collection.
+COLLECTION = "imported.x0123456789ab"
+
+
+@pytest.fixture()
+def confined(app, tmp_path, monkeypatch):
+    shared = tmp_path / ".curio" / "data"
+    shared.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("CURIO_SHARED_DATA", str(shared))
+    with folder_links.confined(monkeypatch) as uid:
+        yield uid
+
+
+def _media():
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    return media_dirs.media_work_root(KEY)
+
+
+def _a_folder_holding(tmp_path, *names):
+    """A folder of the test's own holding the folder *names*, one below the
+    other, with a file in it."""
+    folder = elsewhere(tmp_path)
+    inside = folder.joinpath(*names)
+    inside.mkdir(parents=True)
+    (inside / "0.jpg").write_bytes(ELSEWHERE_BYTES)
+    return folder
+
+
+def _a_link_at(names, to):
+    """The folder *names* of the account's work folder made a link to *to*;
+    the folders above it made as a run leaves them."""
+    place = _media().parent.joinpath(*names)
+    place.parent.mkdir(parents=True, exist_ok=True)
+    place.symlink_to(to, target_is_directory=True)
+
+
+def test_removing_a_runs_folder_follows_no_link_on_the_way(confined, tmp_path):
+    """A run's folder goes from the account's own folder of runs' folders
+    only: where a link stands in place of that folder, the folder it leads
+    to keeps the run's folder of the same name."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    folder = _a_folder_holding(tmp_path, RUN)
+    _a_link_at(("media", "kept"), folder)
+    before = snapshot(folder)
+
+    media_dirs.forget_kept(KEY, [RUN])
+
+    assert snapshot(folder) == before
+
+
+def test_the_sweep_removes_no_folder_a_link_leads_to(confined, tmp_path):
+    """The sweep of runs' folders nothing names removes none from a folder a
+    link leads to, however old."""
+    from utk_curio.backend.app.runs import kept
+
+    folder = _a_folder_holding(tmp_path, RUN)
+    _a_link_at(("media", "kept"), folder)
+    before = snapshot(folder)
+
+    kept.sweep_kept_media(now=time.time() + 10 * 365 * 24 * 3600)
+
+    assert snapshot(folder) == before
+
+
+def test_forgetting_a_datasets_media_follows_no_link(confined, tmp_path):
+    """A deleted dataset's cached files go from the account's own media
+    folder only: where a link stands in place of the folder of cached files,
+    the folder it leads to keeps the dataset's."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    folder = _a_folder_holding(tmp_path, COLLECTION)
+    _a_link_at(("media", "objects"), folder)
+    before = snapshot(folder)
+
+    media_dirs.forget_media(KEY, COLLECTION)
+
+    assert snapshot(folder) == before
+
+
+def test_dropping_the_visitors_folders_follows_no_link(confined, tmp_path):
+    """The hosted guests' folders go from the account's own media folder
+    only: where a link stands in place of the media folder, the folder it
+    leads to keeps its guests' folders."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    folder = _a_folder_holding(tmp_path, "visitors", "v0123456789abcdef", "kept", RUN)
+    _a_link_at(("media",), folder)
+    before = snapshot(folder)
+
+    media_dirs.forget_visitors(KEY)
+
+    assert snapshot(folder) == before
+
+
+def test_a_fifo_where_a_runs_folder_belongs_holds_up_no_removal(confined, tmp_path):
+    """A named pipe where a run's folder belongs goes without being opened:
+    the removal ends at once, never waiting on it."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    runs = _media() / "kept"
+    runs.mkdir(parents=True)
+    os.mkfifo(runs / RUN)
+
+    outcome, opened = on_a_thread(lambda: media_dirs.forget_kept(KEY, [RUN]), str(runs / RUN))
+
+    assert outcome == {"returned": None}
+    assert not opened, "the removal waited on the named pipe until it was opened to write"
+    assert not os.path.lexists(runs / RUN)
+
+
+def test_a_runs_last_write_reads_no_time_through_a_link(confined, tmp_path):
+    """A run's folder goes once nothing in it has been written for the days a
+    kept output lives: the time of a file a link in it leads to is not the
+    folder's, and that file stays as it was."""
+    from utk_curio.backend.app.runs import kept
+
+    recent = tmp_path / "recent.txt"
+    recent.write_bytes(ELSEWHERE_BYTES)
+    run = _media() / "kept" / RUN
+    run.mkdir(parents=True)
+    (run / "frame.png").write_bytes(b"frame")
+    (run / "latest").symlink_to(recent)
+    old = time.time() - 30 * 24 * 3600
+    os.utime(run / "latest", (old, old), follow_symlinks=False)
+    os.utime(run / "frame.png", (old, old))
+    os.utime(run, (old, old))
+
+    kept.sweep_kept_media()
+
+    assert not os.path.lexists(run), "the sweep kept a run's folder whose only recent time is a file a link leads to"
+    assert recent.read_bytes() == ELSEWHERE_BYTES
+
+
+#: A hosted guest's folder in the account's media folder.
+VISITOR = "v0123456789abcdef"
+
+#: A second account, whose media folder holds a run's folder of its own.
+OTHER_KEY = "8"
+
+
+@pytest.mark.parametrize("names", [
+    ("media",), ("media", "kept"), ("media", "visitors"), ("media", "visitors", VISITOR),
+], ids=["media", "runs", "visitors", "a-visitors"])
+def test_the_runs_folders_listed_are_the_accounts_own(confined, tmp_path, names):
+    """The sweep lists the runs' folders of each account's own media folder:
+    where a link stands in place of the media folder, of its folder of runs'
+    folders, or of the hosted guests' folders or one of them, none of the
+    folders it leads to is listed, and the run's folder of a second account,
+    with no link on its way, still is."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    below = {
+        ("media",): ("kept", RUN),
+        ("media", "kept"): (RUN,),
+        ("media", "visitors"): (VISITOR, "kept", RUN),
+        ("media", "visitors", VISITOR): ("kept", RUN),
+    }[names]
+    _a_link_at(names, _a_folder_holding(tmp_path, *below))
+    (media_dirs.media_work_root(OTHER_KEY) / "kept" / RUN).mkdir(parents=True)
+
+    assert [account for account, _folder in media_dirs.run_folders()] == [OTHER_KEY]
+
+
+#: How many runs' folders, or hosted guests' folders, a folder holds in the
+#: tests of how they are read.
+MANY = 40
+
+#: The files a run's folder holds in the tests of a read's budget, and the
+#: budget those tests give it, in entries.
+FILES = [f"{index:04d}.png" for index in range(30)]
+BUDGET = 10
+
+
+def _runs(count):
+    """The names of *count* runs' folders (``media_dirs.kept_media_name``)."""
+    return [f"k{index:032x}" for index in range(count)]
+
+
+@pytest.mark.parametrize("home", ["runs", "visitors"])
+def test_the_runs_folders_are_listed_one_at_a_time(confined, monkeypatch, home):
+    """The sweep's list of runs' folders gives each one as it reads it: when
+    it gives the first, it has read at most two entries of the folder of runs'
+    folders, or of the hosted guests' folder, of the many it holds. It still
+    gives every one."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    if home == "runs":
+        names = _runs(MANY)
+        for name in names:
+            (_media() / "kept" / name).mkdir(parents=True)
+    else:
+        names = [f"v{index:016x}" for index in range(MANY)]
+        for name in names:
+            (_media() / "visitors" / name / "kept" / RUN).mkdir(parents=True)
+    pulled = folder_links.Pulled(monkeypatch)
+    listing = media_dirs.run_folders()
+
+    next(listing)
+    read = pulled.of(names)
+    listing.close()
+
+    assert read <= 2, f"the first run's folder was given once {read} of the {MANY} entries were read"
+    assert len(list(media_dirs.run_folders())) == MANY
+
+
+def test_a_datasets_files_go_from_each_run_as_its_folder_is_read(confined, monkeypatch):
+    """A deleted dataset's files go from every run's folder, each as the
+    folder of runs' folders is read: the first run's go once at most two of
+    its many entries were read, and every run's go."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation import exec_folders
+    from utk_curio.sandbox.util.collections import DERIVED_FOLDERS
+
+    derived = sorted(set(DERIVED_FOLDERS.values()))[0]
+    names = _runs(MANY)
+    for name in names:
+        folder = _media() / "kept" / name / derived / COLLECTION
+        folder.mkdir(parents=True)
+        (folder / "0.jpg").write_bytes(b"frame")
+    pulled = folder_links.Pulled(monkeypatch)
+    read_at = []
+    real_remove = exec_folders.Folder.remove
+
+    def remove(folder, *args, **kwargs):
+        read_at.append(pulled.of(names))
+        return real_remove(folder, *args, **kwargs)
+
+    monkeypatch.setattr(exec_folders.Folder, "remove", remove)
+
+    media_dirs.forget_media(KEY, COLLECTION)
+
+    left = [name for name in names if os.path.lexists(_media() / "kept" / name / derived / COLLECTION)]
+    assert not left, f"{len(left)} runs' folders kept the dataset's files"
+    assert read_at and read_at[0] <= 2, (
+        f"the first run's files went once {read_at[:1]} of the {MANY} entries were read"
+    )
+
+
+def test_the_sweep_removes_an_old_runs_folder_once_its_budget_is_read_and_keeps_a_fresh_one(
+    confined, monkeypatch,
+):
+    """The sweep reads a run's folder within a budget of entries: of a folder
+    holding more, once it read the budget's entries and one more, it dates
+    the folder by the newest time it read, the folder's own change time
+    among them. A fresh one stays, though its files' and its own write times
+    were set back; an old one goes, its removal started with no more of it
+    read."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.sandbox.isolation import exec_folders
+
+    run = _media() / "kept" / RUN
+    run.mkdir(parents=True)
+    old = time.time() - 30 * 24 * 3600
+    for name in FILES:
+        (run / name).write_bytes(b"frame")
+        os.utime(run / name, (old, old))
+    os.utime(run, (old, old))
+    monkeypatch.setattr(media_dirs, "RUN_FOLDER_ENTRIES", BUDGET)
+    pulled = folder_links.Pulled(monkeypatch)
+    read_at_removal = []
+    real_remove = exec_folders.Folder.remove
+
+    def remove(folder, *args, **kwargs):
+        read_at_removal.append(pulled.of(FILES))
+        return real_remove(folder, *args, **kwargs)
+
+    monkeypatch.setattr(exec_folders.Folder, "remove", remove)
+
+    kept.sweep_kept_media()
+
+    read = pulled.of(FILES)
+    assert read <= BUDGET + 1, f"the sweep read {read} of the {len(FILES)} files of a fresh run's folder"
+    assert run.is_dir(), "the sweep removed a fresh run's folder whose write times were set back"
+
+    pulled.names.clear()
+    read_at_removal.clear()
+    kept.sweep_kept_media(now=time.time() + kept.KEPT_MEDIA_GRACE_SECONDS + 60)
+
+    assert not os.path.lexists(run), "the sweep kept an old run's folder it read only in part"
+    assert read_at_removal and read_at_removal[0] <= BUDGET + 1, (
+        f"the old run's folder's removal started once {read_at_removal[:1]} of its {len(FILES)} files were read"
+    )
+
+
+#: How many folders down a file lies in the test of a run's folder deeper
+#: than a walk goes (``exec_folders.DEPTH``).
+LEVELS = 66
+
+
+def test_a_runs_folder_deeper_than_a_walk_goes_counts_as_one_that_holds_more(confined):
+    """A run's folder whose file lies 66 folders down, deeper than a walk
+    goes, counts as one that holds more than its budget of entries: its size
+    is not known, and its last write is dated by the folder's own change
+    time too, though every time below it was set back."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    run = _media() / "kept" / RUN
+    deepest = run.joinpath(*["d"] * LEVELS)
+    deepest.mkdir(parents=True)
+    (deepest / "0.png").write_bytes(b"frame")
+    old = time.time() - 30 * 24 * 3600
+    os.utime(deepest / "0.png", (old, old))
+    for level in range(LEVELS, -1, -1):
+        os.utime(run.joinpath(*["d"] * level), (old, old))
+    changed = os.stat(run).st_ctime
+    names = media_dirs.derived_names(kept=RUN)
+
+    assert media_dirs.kept_bytes(KEY, names) is None, "a run's folder deeper than a walk goes was given a size"
+    written = media_dirs.last_written(KEY, names)
+    assert written is not None and written >= changed, (
+        "a run's folder deeper than a walk goes was dated by the times read alone"
+    )
+
+
+def test_a_runs_size_counts_the_folder_its_names_lead_to_only(confined):
+    """A run's size counts the files of the one folder its names lead to:
+    the account's run's folder counts nothing of a hosted guest's of the
+    same name, nor the guest's of the account's."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    own = _media() / "kept" / RUN
+    own.mkdir(parents=True)
+    (own / "0.png").write_bytes(b"own")
+    guests = _media() / "visitors" / VISITOR / "kept" / RUN
+    guests.mkdir(parents=True)
+    (guests / "0.png").write_bytes(b"the guest's")
+
+    assert media_dirs.kept_bytes(KEY, media_dirs.derived_names(kept=RUN)) == len(b"own")
+    assert media_dirs.kept_bytes(KEY, media_dirs.derived_names(VISITOR, kept=RUN)) == len(b"the guest's")
+
+
+def test_the_thumbnails_of_gone_runs_go_and_no_runs_folder_is_listed(confined, monkeypatch):
+    """The thumbnails of a run's folder that is gone go, and those of a
+    run's folder still there, the account's own or a hosted guest's, stay:
+    each run is looked up by its name, and none of the many runs' folders
+    of the account is listed."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    others = [f"k{index:031x}f" for index in range(MANY)]
+    for name in others:
+        (_media() / "kept" / name).mkdir(parents=True)
+    guests, gone = "k" + "0" * 31 + "3", "k" + "0" * 31 + "4"
+    (_media() / "kept" / RUN).mkdir(parents=True)
+    (_media() / "visitors" / VISITOR / "kept" / guests).mkdir(parents=True)
+    cache = media_dirs.media_cache_dir(KEY, COLLECTION)
+    for name in (RUN, guests, gone):
+        (cache / name).mkdir()
+        (cache / name / "0.jpg").write_bytes(b"thumbnail")
+    pulled = folder_links.Pulled(monkeypatch)
+
+    media_dirs.forget_gone_runs_thumbnails()
+
+    assert not os.path.lexists(cache / gone), "the thumbnails of a gone run's folder stayed"
+    assert (cache / RUN).is_dir() and (cache / guests).is_dir(), "the thumbnails of a run's folder still there went"
+    read = pulled.of(others)
+    assert read == 0, f"the cleanup listed {read} of the {MANY} runs' folders"

@@ -26,13 +26,13 @@ Run All in the browser runs the whole dataflow:
 2. The change is a raster on the shadow mosaics' grid, 512 by 512 cells in
    EPSG:3395, in minutes: towers removed minus existing, cell for cell, from
    the two shadows Deep Umbra saved, which takes shadow away on the whole.
-   The Autark map after the Raster Calculator draws it, under the title
+   The Autark map after the Raster Calculator draws it, its legend titled
    "Shadow change (minutes)".
-3. Each scenario's map draws its shadow, under the title "Accumulated shadow
-   (minutes)", its legend labelled 0 to 720, the color range both maps share,
-   and Towers removed's map of its buildings, linked to the lever, draws them
-   under the title its layer gives. The close-ups of the four maps are the
-   frames.
+3. Each scenario's map draws its shadow, its legend titled "Accumulated
+   shadow (minutes)" and labelled 0 to 720, the color range both maps share,
+   and Towers removed's map of its buildings, linked to the lever, draws them,
+   its legend titled as its layer. Each of the four maps shows its layer menu
+   and its legend. The close-ups of the four maps are the frames.
 
 A second test edits the lever, as a user does, and presses Commit edits:
 the scenario runs again with the edit, and its numbers move (see its
@@ -87,10 +87,9 @@ from .utils import (
     REPO_ROOT,
     _COLOR_PIXELS_JS,
     _OUTPUT_ARTIFACT_JS,
-    _assert_legend_reads,
-    _assert_legend_title,
     api_json,
     assert_autark_map_drawn,
+    assert_map_legend,
     assert_vega_canvas_rendered,
     assert_vega_charts_fit,
     frame_nodes,
@@ -382,24 +381,24 @@ def test_two_building_sets_are_shadowed_charted_and_mapped(
     frame_nodes(page, [change, difference_map])
     assert_autark_map_drawn(page, difference_map, timeout=60000,
                             attach_as="the change in accumulated shadow when the towers are removed")
-    _assert_legend_title(page, difference_map, "Shadow change (minutes)")
+    assert_map_legend(page, difference_map, "Shadow change (minutes)")
     save_node_closeup(page, "scout-shadow-change-map", difference_map, test_name=TEST_NAME, sweep_toasts=True)
 
     # 3. Each scenario's map draws its shadow, under the grammar's title, on the
-    # color range both maps share, so a color is the same minutes on both.
+    # color range both maps share, so a color is the same minutes on both, with
+    # its layer menu and its legend.
     for scenario, map_id in maps.items():
         frame_nodes(page, [map_id])
         assert_autark_map_drawn(page, map_id, timeout=60000, attach_as=f"the {scenario} shadow map")
-        _assert_legend_title(page, map_id, "Accumulated shadow (minutes)")
-        _assert_legend_reads(page, map_id, SHADOW_RANGE)
+        assert_map_legend(page, map_id, "Accumulated shadow (minutes)", SHADOW_RANGE)
         save_node_closeup(page, f"scout-shadow-map-{scenario}", map_id, test_name=TEST_NAME, sweep_toasts=True)
-    # Towers removed's map of its buildings, linked to the lever, under the
-    # title its layer gives.
+    # Towers removed's map of its buildings, linked to the lever, its legend
+    # titled as its layer.
     frame_nodes(page, [lever, buildings_map])
     _assert_linked(page, lever, buildings_map, nodes[buildings_map]["title"])
     assert_autark_map_drawn(page, buildings_map, timeout=60000, attach_as="the towers removed buildings map")
     (layer,) = json.loads(nodes[buildings_map]["content"])["map"]["layerRefs"]
-    _assert_legend_title(page, buildings_map, layer["title"])
+    assert_map_legend(page, buildings_map, layer["title"])
     save_node_closeup(page, "scout-shadow-buildings-map-towers-removed", buildings_map, test_name=TEST_NAME,
                       sweep_toasts=True)
 

@@ -9,11 +9,17 @@
  * the map asks for a frame itself when its camera moves or the window resizes,
  * and `destroy()` frees what the map holds. The others drive Curio's own part:
  * the maps a node keeps draw nothing while nothing changes them and are
- * destroyed when it drops them, and `renderMapsForReading`, through which a
- * reader of map pixels reads each map in the frame that renders it.
+ * destroyed when it drops them, then the grammar that made them is let go
+ * with autk-grammar's `destroy()`, and `renderMapsForReading`, through which
+ * a reader of map pixels reads each map in the frame that renders it.
  */
 import * as path from "path";
 import { grammarThatRan } from "../../_support/autkGrammarMaps";
+
+// autk-map 5 requires autk-core's package, whose CommonJS entry loads its ES
+// build: it gets autk-core's own CommonJS build, as the other tests of
+// Autark's builds do.
+jest.mock("@urban-toolkit/autk-core", () => require("../../_support/autkComputeStandIns").autkCoreBuild(), { virtual: true });
 
 // The autk-map build the app bundles, as CommonJS. A map is made without
 // WebGPU, which only its `init()` asks for.
@@ -135,6 +141,20 @@ const grammarOf = (map: any) => grammarThatRan({ map: { layerRefs: [{ dataRef: "
 /** A document whose two maps draw one table. */
 const TWO_MAPS_OF_ONE_TABLE = { map: [{ layerRefs: [{ dataRef: "roads" }] }, { layerRefs: [{ dataRef: "roads" }] }] };
 
+/**
+ * *grammar* with autk-grammar's `destroy()`, which stops each plot of width
+ * `'auto'` its run drew following its element, destroys each map of its run,
+ * and keeps none: *log* gets "grammar let go" as it is called.
+ */
+function letGoAsAutkGrammar<G extends { maps: any[] }>(grammar: G, log: string[]): G & { destroy: jest.Mock } {
+    const destroy = jest.fn(() => {
+        log.push("grammar let go");
+        for (const map of grammar.maps) map.destroy();
+        grammar.maps.length = 0;
+    });
+    return Object.assign(grammar, { destroy });
+}
+
 describe("trackMaps", () => {
     // Loaded in each test, so a page that lacks the module fails the test, not the file.
     let trackMaps: (grammar: unknown) => () => void;
@@ -167,6 +187,42 @@ describe("trackMaps", () => {
         expect(started.map._isDestroyed).toBe(true);
         started.map.requestRender();
         expect(framesIn(started)).toBe(0);
+    });
+
+    // autk-grammar's destroy() destroys the maps of its run, which the node
+    // destroyed already: autk-map tears a map down once.
+    test("a node that drops its maps then lets the grammar go, which tears none of them down again", () => {
+        const log: string[] = [];
+        const roads = startedMap();
+        const buildings = startedMap();
+        roads.map.onDestroy(() => log.push("roads torn down"));
+        buildings.map.onDestroy(() => log.push("buildings torn down"));
+        const grammar = letGoAsAutkGrammar(grammarThatRan({
+            map: [{ layerRefs: [{ dataRef: "roads" }] }, { layerRefs: [{ dataRef: "buildings" }] }],
+        }, roads.map, buildings.map), log);
+        const destroyMaps = trackMaps(grammar);
+        runFrames(1000);
+
+        destroyMaps();
+        expect(log).toEqual(["roads torn down", "buildings torn down", "grammar let go"]);
+        expect(grammar.destroy).toHaveBeenCalledTimes(1);
+        roads.map.requestRender();
+        buildings.map.requestRender();
+        expect(framesIn(roads)).toBe(0);
+        expect(framesIn(buildings)).toBe(0);
+    });
+
+    test("a grammar that cannot be let go still has its maps destroyed, and the console says why", () => {
+        const warned = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        const started = startedMap();
+        const failure = new Error("no device");
+        const grammar = Object.assign(grammarOf(started.map), { destroy: jest.fn(() => { throw failure; }) });
+        const destroyMaps = trackMaps(grammar);
+
+        expect(destroyMaps).not.toThrow();
+        expect(started.map._isDestroyed).toBe(true);
+        expect(grammar.destroy).toHaveBeenCalledTimes(1);
+        expect(warned).toHaveBeenCalledWith("[autk-grammar] letting a run go failed:", failure);
     });
 
     test("a map that cannot be torn down does not keep the node's other maps", () => {

@@ -43,9 +43,9 @@ const HELD_TABLES_CRS = 'EPSG:3395';
 // adapters/compute.ts). The layers come back as every Autark node hands its
 // tables on (autkHandOn `handOnTables`): those the step held, as the passes
 // left them, then each table a pass wrote under a new name, in the pass's
-// workspace. Every pass the GPU runs is checked on the GPU's device
-// (`checkedPasses`). A raster of the step's input, as it came, is no table a
-// pass reads: it goes on as it came.
+// workspace. Every pass is checked (`checkedPasses`): one the GPU refuses
+// fails the step, named by the table it writes. A raster of the step's input,
+// as it came, is no table a pass reads: it goes on as it came.
 //
 // A pass whose own table (a GPGPU, windows or clusters pass's `dataRef`, a
 // render pass's viewpoints) matches no layer of its workspace is skipped quietly: chained
@@ -184,20 +184,20 @@ export async function applyComputeBlocks(
 /**
  * The database a compute step's passes read, as autk-grammar's compute
  * adapter reads one: the tables the step holds, of the types *types* gives,
- * the workspace a pass enters its own, kept in autk-db's CRS
- * (*coordinateFormat*), which a GPGPU pass reads before it reads a table. The
- * adapter reads a table from its cache first, which holds them all, so one it
- * asks this database for is a table the step does not hold, which fails its
- * pass as autk-db fails a read of a table it does not hold.
+ * the workspace a pass enters its own, kept in autk-db's CRS (*crs*, autk-db's
+ * `WorkspaceConfiguration.crs`), which a GPGPU pass reads before it reads a
+ * table. The adapter reads a table from its cache first, which holds them all,
+ * so one it asks this database for is a table the step does not hold, which
+ * fails its pass as autk-db fails a read of a table it does not hold.
  */
-function heldTables(types: Map<string, string>, coordinateFormat: string) {
+function heldTables(types: Map<string, string>, crs: string) {
     let workspace: string | undefined;
     return {
         getCurrentWorkspace: () => workspace,
         setWorkspace: async (name: string) => {
             workspace = name;
         },
-        getWorkspaceConfiguration: () => ({ coordinateFormat }),
+        getWorkspaceConfiguration: () => ({ crs }),
         getTablesMetadata: () => [...types].map(([name, type]) => ({ name, type })),
         getLayer: async (name: string): Promise<FeatureCollection> => {
             throw new Error(`Table ${name} not found.`);

@@ -64,7 +64,6 @@ import {
     type HandOnTable, type StoredHandOn,
 } from './autkHandOn';
 import { executionInputRef } from '../../utils/flowOutputRef';
-import { attachMapInteractionZoomFix } from './autkMapZoom';
 import { attachMapPressGuard } from './autkMapPressGuard';
 import {
     countedItem, describeAutkRun, emptyStateWords, featureCount, hasFeatures, totalCount,
@@ -74,12 +73,12 @@ import {
     type AutkLayer,
 } from './autkLayerMaterialize';
 import {
-    bleedRasterEdges, isCurioRasterSource, makesRasterAfterCompute, rasterSourceOf, resolveRasterInputs,
-    runInRasterTurn, withLayersOverRasters, withOpaqueRasters, withRasterSources, type CurioRasterSource,
+    bleedRasterEdges, isCurioRasterSource, rasterSourceOf, resolveRasterInputs,
+    withLayersOverRasters, withOpaqueRasters, withRasterSources, type CurioRasterSource,
 } from './autkRasters';
 import { applyComputeBlocks } from './autkComputeBlocks';
 import { checkedPasses } from './autkComputeScopes';
-import { attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, type MapView } from './autkMapView';
+import { attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, sizedOffCanvas, sizeMapsToCanvas, type MapView } from './autkMapView';
 import { destroyFailedGrammar, grammarMaps, trackMaps } from './autkMapDrawing';
 import {
     layOutPanes, lightViews, linksAtHand, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries, plotEntryOf, plotKey,
@@ -284,12 +283,13 @@ export const useAutkGrammarBehavior = (
     // held a selection.
     const heldSelectsRef = useRef<Map<string, AutkSelect>>(new Map());
     // Disposer for the map canvas's window-bound pointer listeners (the
-    // interaction zoom fix and the press guard), cleared and re-populated on
+    // press guard), cleared and re-populated on
     // each applyGrammar run with a map, and on unmount.
     const pickFixCleanupRef = useRef<(() => void) | null>(null);
-    // Destroys the last run's maps (adapters/node/autkMapDrawing) and ends its
-    // database (autkDbClose): when the next run removes their canvas, and when
-    // the node leaves the page.
+    // Destroys the last run's maps and lets its grammar go, which stops its
+    // plots following their elements (adapters/node/autkMapDrawing), and ends
+    // its database (autkDbClose): when the next run removes their canvas, and
+    // when the node leaves the page.
     const destroyMapsRef = useRef<(() => void) | null>(null);
     const destroyLastMaps = () => {
         destroyMapsRef.current?.();
@@ -538,6 +538,14 @@ export const useAutkGrammarBehavior = (
     // that step (useDashboardRun). The canvas toasts, as the node is there.
     const showGpuToast = (message: string) => {
         if (!dashboardOn) showToast(message, 'error');
+    };
+    // What fails on a drawn map, where no run fails with it: its R key, a
+    // hidden map framed once it is shown, its camera tour, a raster's edges.
+    // The map stays as it is, so it is a warning, on the console and, but on
+    // a dashboard, in a toast, never a node error.
+    const reportMapProblem = (message: string) => {
+        console.warn('[autk-map]', message);
+        if (!dashboardOn) showToast(message, 'warning');
     };
     // The Map Editor nodes that feed this map on data edges (#662), each with
     // the edits its code holds: the map draws each one's input with its edits,
@@ -927,7 +935,9 @@ export const useAutkGrammarBehavior = (
 
         // Each run draws on canvases of its own. The previous run's maps are
         // destroyed with theirs, their view taken first where the next draw
-        // keeps it, each by its map's key in the document it was drawn from.
+        // keeps it, each by its map's key in the document it was drawn from,
+        // and its grammar is let go, so its plots stop following their
+        // elements before this run draws.
         const keepView = keepsView || editFedRef.current;
         if (keepView && grammarRef.current) keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
         destroyLastMaps();
@@ -945,10 +955,7 @@ export const useAutkGrammarBehavior = (
                 laidOut = layOutPanes(wrapper, nodeId, arrangement);
                 // A drag that only passes over a map, begun on a handle, a
                 // node or the pane, leaves the map's view (autkMapPressGuard).
-                const disposers = laidOut.canvases.flatMap((canvas) => [
-                    attachMapInteractionZoomFix(canvas),
-                    attachMapPressGuard(canvas),
-                ]);
+                const disposers = laidOut.canvases.map((canvas) => attachMapPressGuard(canvas));
                 if (disposers.length > 0) pickFixCleanupRef.current = () => disposers.forEach((dispose) => dispose());
             }
         }
@@ -1141,6 +1148,9 @@ export const useAutkGrammarBehavior = (
         // "the spec names no tables", which must not follow an empty-render
         // verdict that already said what went wrong.
         let summaryListsItems = false;
+        // Whether the node holds this run's grammar (grammarRef): the last
+        // run's maps are gone, so a run that fails before then leaves none.
+        let wired = false;
         try {
             // ── Data section → backend sandbox ──────────────────────────────
             // The authored data sources are compiled to autk-db JavaScript and
@@ -1563,13 +1573,14 @@ export const useAutkGrammarBehavior = (
                 }
 
                 // Each plot the document did not size fills its own pane (see
-                // utils/autkPlotSizing), measured now because the node can be
-                // resized while its data loads.
+                // utils/autkPlotSizing): at the pane's width, which autk-plot
+                // follows (width 'auto'), and at the pane's height, measured
+                // now because the node can be resized while its data loads.
                 const plotPanes = plots.map(({ index }) => laidOut?.element('plot', index) ?? null);
                 if (plots.length > 0) {
                     const fitted = plotEntries(spec).map((plot, at) => {
                         const pane = plotPanes[at];
-                        return pane ? fitPlotToPane(plot, { width: pane.clientWidth, height: pane.clientHeight }) : plot;
+                        return pane ? fitPlotToPane(plot, pane.clientHeight) : plot;
                     });
                     spec = { ...spec, plot: fitted.length === 1 ? fitted[0] : fitted };
                 }
@@ -1597,14 +1608,10 @@ export const useAutkGrammarBehavior = (
                 // state, so only a new one can succeed (#318).
                 const drawsRasters = (spec.data as any[]).some(isCurioRasterSource);
                 const computes = Array.isArray(spec.compute) && spec.compute.length > 0;
-                // A run that makes a raster after its passes holds the page's
-                // raster turn throughout, and its own raster loads are told so
-                // (autkRasters runInRasterTurn).
-                const rasterTurn = { held: makesRasterAfterCompute(afterPasses) };
                 // Each table a source after compute made, which a node that
                 // hands on what it loads and computes hands on: read back from
-                // the run's database by its key as the run ends, in that
-                // turn, before anything else reads the database or it closes.
+                // the run's database by its key as the run ends, before
+                // anything else reads the database or it closes.
                 // A read that fails is named as a compute step names it
                 // (autkHandOn `computeFailure`), and fails the run below once
                 // its maps are drawn.
@@ -1621,6 +1628,20 @@ export const useAutkGrammarBehavior = (
                         readBackFailure = computeFailure('compute', e);
                     }
                 };
+                // A window resize while the run loads sizes its maps with
+                // autk-map's own listener of each, added after this one. The
+                // grammar lists a map in its `maps` once its layers and its
+                // terrain are loaded and fit, so a listed map in terrain mode
+                // that draws at another size than its canvas as the resize
+                // comes is sized after its fit: the run's maps in terrain
+                // mode are fit again as it ends (sizeMapsToCanvas). A resize
+                // that leaves each such map at its size changes no fit.
+                let attempt: unknown = null;
+                let resizedWhileLoading = false;
+                const onResizeWhileLoading = () => {
+                    if (grammarMaps(attempt).some((map) => map?._terrainRenderPath && sizedOffCanvas(map))) resizedWhileLoading = true;
+                };
+                window.addEventListener('resize', onResizeWhileLoading);
                 const { grammar, database } = await withExtensionRetry(async () => {
                     // The run goes on a database of the node's own, which the
                     // node ends whether the run ends or fails (autkDbClose
@@ -1632,20 +1653,24 @@ export const useAutkGrammarBehavior = (
                         // workspace when the document keeps tables in more than
                         // the default one (autkUsesWorkspaces).
                         wrapDataAdapter: (adapter) => database.handedTo(drawsRasters
-                            ? withRasterSources(adapter, autkUsesWorkspaces(spec) ? enterWorkspace : undefined, rasterTurn)
+                            ? withRasterSources(adapter, autkUsesWorkspaces(spec) ? enterWorkspace : undefined)
                             : adapter),
-                        // Each pass the run computes is checked on the GPU's
-                        // device, as a compute step's is (autkComputeScopes). It
+                        // Each pass the run computes is checked, as a compute
+                        // step's is (autkComputeScopes): one the GPU refuses
+                        // fails the run, named by the table it writes. It
                         // runs on the run's database, and reads a fromFeature
                         // table as the GeoJSON the node handed the run, from the
                         // cache of the grammar's own data adapter, which the
                         // grammar wires to the compute adapter it wraps.
                         ...(computes ? { wrapComputeAdapter: checkedPasses } : {}),
                     });
+                    // A resize from now on reads this attempt's maps, and a
+                    // mark a failed attempt's maps got does not carry over.
+                    attempt = g;
+                    resizedWhileLoading = false;
                     try {
-                        await runInRasterTurn(g, spec, rasterTurn, handsOnWhatItMakes && afterPasses.length > 0
-                            ? () => readAfterCompute(database.db)
-                            : undefined);
+                        await g.run(spec);
+                        if (handsOnWhatItMakes && afterPasses.length > 0) await readAfterCompute(database.db);
                     } catch (err) {
                         // A failed attempt ends its database, then the maps it
                         // made, which no node keeps.
@@ -1654,10 +1679,11 @@ export const useAutkGrammarBehavior = (
                         throw err;
                     }
                     return { grammar: g, database };
-                });
+                }).finally(() => window.removeEventListener('resize', onResizeWhileLoading));
                 // The node keeps the grammar's maps, handed over first, so they
                 // are destroyed with the next run or the node even if a step
-                // below fails, and with them the database the run drew from.
+                // below fails, and with them the grammar let go and the
+                // database the run drew from.
                 const destroyMaps = trackMaps(grammar);
                 destroyMapsRef.current = () => {
                     destroyMaps();
@@ -1672,14 +1698,31 @@ export const useAutkGrammarBehavior = (
                 // The key the grammar knows each view it drew by, from the
                 // panes of the document it ran.
                 const panes = arrangeViews(spec).panes;
-                bleedRasterEdges(grammar, spec);
+                // A raster whose edges cannot be bled is drawn as autk-map drew
+                // it, and the person is told.
+                bleedRasterEdges(grammar, spec, reportMapProblem);
                 // Each map is framed on its layers, then turned by the camera
                 // its own entry writes, through the grammar's applyCamera,
                 // and plays its camera's tour from there, through the
-                // grammar's playCameraMotion (autkMapView).
+                // grammar's playCameraMotion (autkMapView). What fails later,
+                // on a map's R key or once a hidden map is shown, is told to
+                // the person (reportMapProblem).
                 attachSpecCameras(grammar, spec, applyCamera, playCameraMotion);
-                if (keepView && keptViewsRef.current) keepMapViews(grammar, keptViewsRef.current, panes);
-                else frameMaps(grammar);
+                try {
+                    // The node's resize may have come while the run loaded,
+                    // when it saw only the last run's maps: each map of this
+                    // run is sized to its canvas before its view is set, and
+                    // a map in terrain mode whose fit may be for another size
+                    // is marked to be fit again (autkMapView).
+                    sizeMapsToCanvas(grammar, resizedWhileLoading);
+                    if (keepView && keptViewsRef.current) keepMapViews(grammar, keptViewsRef.current, panes, reportMapProblem);
+                    else frameMaps(grammar, reportMapProblem);
+                } catch (err) {
+                    // A map that cannot be framed and turned by its camera
+                    // fails the run, saying why, and no node keeps its maps.
+                    destroyLastMaps();
+                    throw new Error(`The map could not be framed and turned by its camera: ${describeError(err)}`);
+                }
                 if (editFedRef.current) {
                     // What was set on each layer through the map's menu, the
                     // layer a Map Editor node shows alone and the layer its
@@ -1705,6 +1748,7 @@ export const useAutkGrammarBehavior = (
                 // Store for interaction effects
                 grammarRef.current = grammar;
                 specRef.current    = spec;
+                wired = true;
                 panesRef.current   = panes;
                 drawnRef.current   = {
                     grammar, db: database.db, tagged: new Set(taggedTables), features: new Map(), rows: new Map(),
@@ -2052,6 +2096,13 @@ export const useAutkGrammarBehavior = (
             setRunSummary(summary);
             emit({ code: 'success', content: summary ?? '' });
         } catch (err: any) {
+            // A run that failed before it held its grammar leaves the node no
+            // map to light or to read, as the failures above leave it: the last
+            // run's maps were destroyed when this one began.
+            if (!wired) {
+                grammarRef.current = null;
+                specRef.current = null;
+            }
             const msg = describeError(err);
             logFailure(msg);
             emit({ code: 'error', content: msg });
@@ -2607,8 +2658,12 @@ export const useAutkGrammarBehavior = (
             const w = target.clientWidth, h = target.clientHeight;
             if (w <= 0 || h <= 0) return;
             // No-op guard: a same-size commit would still rebuild every map's GPU
-            // textures, so drop it.
-            if (w === lastW && h === lastH) return;
+            // textures, so drop it, unless a map of the node's draws at another
+            // size than its canvas: one made, or sized by another node's resize,
+            // while this node was at a size it has left since (sizedOffCanvas).
+            // A commit while a run loads sees only the last run's maps; the run
+            // sizes its own as it ends (sizeMapsToCanvas).
+            if (w === lastW && h === lastH && !grammarMaps(grammarRef.current).some(sizedOffCanvas)) return;
             lastW = w; lastH = h;
             window.dispatchEvent(new Event('resize'));
         };

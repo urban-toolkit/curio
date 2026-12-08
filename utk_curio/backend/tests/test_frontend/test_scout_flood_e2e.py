@@ -20,7 +20,8 @@ Run All drives the whole path:
    labels 2020 - 2040) those nodes hand them, and the seven calculators and
    the seven maps run.
 2. Each scenario's map draws its depth, its legend titled "Flood depth (m)"
-   and labelled 0 to 11, the color range both maps share.
+   and labelled 0 to 11, the color range both maps share. Each map of the
+   dataflow shows its layer menu and its legend.
 3. The change is a 2592 by 2064 cell raster in EPSG:4326 on SCOUT's grid,
    whose cells are the size of SCOUT's depths with NbS minus SCOUT's depths
    without: 267,494 cells changed, 842,515 the same and 4,239,879 with no
@@ -75,10 +76,9 @@ from .utils import (
     REPO_ROOT,
     _COLOR_PIXELS_JS,
     _OUTPUT_ARTIFACT_JS,
-    _assert_legend_reads,
-    _assert_legend_title,
     api_json,
     assert_autark_map_drawn,
+    assert_map_legend,
     assert_vega_canvas_rendered,
     assert_vega_charts_fit,
     frame_nodes,
@@ -469,12 +469,12 @@ def test_two_flood_scenarios_are_mapped_and_charted(
         assert status == "done", f"{types[node_id]} did not compare: {read_node_error_text(node_locator(page, node_id))}"
 
     # 2. Each scenario's map draws its depth, under the grammar's title, on the
-    # color range both maps share, so a color is the same depth on both.
+    # color range both maps share, so a color is the same depth on both, with
+    # its layer menu and its legend.
     for scenario, map_id in maps.items():
         frame_nodes(page, [map_id])
         assert_autark_map_drawn(page, map_id, timeout=60000, attach_as=f"the {scenario} flood depth map")
-        _assert_legend_title(page, map_id, "Flood depth (m)")
-        _assert_legend_reads(page, map_id, DEPTH_RANGE)
+        assert_map_legend(page, map_id, "Flood depth (m)", DEPTH_RANGE)
         save_node_closeup(page, f"scout-flood-depth-map-{scenario}", map_id, test_name=TEST_NAME, sweep_toasts=True)
 
     # 3. The change, the size of NbS minus No NbS, on SCOUT's grid: the Raster
@@ -507,7 +507,7 @@ def test_two_flood_scenarios_are_mapped_and_charted(
     )
     frame_nodes(page, [difference, difference_map])
     assert_autark_map_drawn(page, difference_map, timeout=60000, attach_as="the size of NbS minus No NbS flood depth")
-    _assert_legend_title(page, difference_map, DIFFERENCE_TITLE)
+    assert_map_legend(page, difference_map, DIFFERENCE_TITLE)
 
     # 4. The chart of the median flood depth, from SCOUT's numbers: the rows the
     # Bars chart reads.
@@ -525,7 +525,7 @@ def test_two_flood_scenarios_are_mapped_and_charted(
 
     frame_nodes(page, [difference, difference_map])
     assert_autark_map_drawn(page, difference_map, timeout=60000, attach_as="the flood depth change before its close-up")
-    _assert_legend_title(page, difference_map, DIFFERENCE_TITLE)
+    assert_map_legend(page, difference_map, DIFFERENCE_TITLE)
     save_node_closeup(page, "scout-flood-depth-change-map", difference_map, test_name=TEST_NAME, sweep_toasts=True)
     frame_nodes(page, [median_chart])
     _assert_chart_drew(page, median_chart)
@@ -536,8 +536,7 @@ def test_two_flood_scenarios_are_mapped_and_charted(
     vulnerability_map = _map_after(spec, _riverside(spec))
     frame_nodes(page, [vulnerability_map])
     assert_autark_map_drawn(page, vulnerability_map, timeout=60000, attach_as="the riverside tracts' vulnerability")
-    _assert_legend_title(page, vulnerability_map, VULNERABILITY_TITLE)
-    _assert_legend_reads(page, vulnerability_map, SVI_RANGE)
+    assert_map_legend(page, vulnerability_map, VULNERABILITY_TITLE, SVI_RANGE)
     save_node_closeup(page, "scout-flood-vulnerability-map", vulnerability_map, test_name=TEST_NAME, sweep_toasts=True)
 
     # 6. Each scenario's tracts by their mean depth, on the depth maps' range;
@@ -546,8 +545,7 @@ def test_two_flood_scenarios_are_mapped_and_charted(
     for scenario, map_id in tract_maps.items():
         frame_nodes(page, [map_id])
         assert_autark_map_drawn(page, map_id, timeout=60000, attach_as=f"the {scenario} tract depth map")
-        _assert_legend_title(page, map_id, TRACT_DEPTH_TITLE)
-        _assert_legend_reads(page, map_id, DEPTH_RANGE)
+        assert_map_legend(page, map_id, TRACT_DEPTH_TITLE, DEPTH_RANGE)
         save_node_closeup(page, f"scout-flood-tract-depth-map-{scenario}", map_id, test_name=TEST_NAME,
                           sweep_toasts=True)
     tract_change = comparisons[("tract depth", "difference")]
@@ -568,7 +566,7 @@ def test_two_flood_scenarios_are_mapped_and_charted(
     frame_nodes(page, [tract_change, tract_change_map])
     assert_autark_map_drawn(page, tract_change_map, timeout=60000,
                             attach_as="the size of each tract's change in mean depth")
-    _assert_legend_title(page, tract_change_map, TRACT_CHANGE_TITLE)
+    assert_map_legend(page, tract_change_map, TRACT_CHANGE_TITLE)
     save_node_closeup(page, "scout-flood-depth-change-per-tract-map", tract_change_map,
                       test_name=TEST_NAME, sweep_toasts=True)
 

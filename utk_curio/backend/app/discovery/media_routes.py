@@ -2,7 +2,9 @@
 
 ``GET /api/datasets/<id>/media/<file_id>`` serves a thumbnail, a video's
 poster or the file itself to a signed-in caller, who fetches it with their
-token (the way Simple View already fetches every ``/api/`` image).
+token (the way Simple View already fetches every ``/api/`` image). The file
+itself is sent from the file opened to read its type (``media.original``),
+with Range and conditional answers.
 ``<video>`` and ``<audio>`` cannot send a token, so
 ``POST .../link`` hands back a short-lived signed URL for one file, and
 ``GET /api/media/<token>`` serves it, with Range, or its thumbnail or poster,
@@ -23,6 +25,9 @@ and a link to it says the same.
 
 from __future__ import annotations
 
+import os
+import zlib
+
 from flask import Blueprint, g, jsonify, request, send_file, url_for
 
 from utk_curio.backend.app.common import sink_keys
@@ -37,19 +42,46 @@ media_bp.after_request(sink_keys.scrubbed_response)
 _VARIANTS = ("thumb", "poster", "original")
 
 
-def _served(path, mimetype: str, *, cache_seconds: int = 3600):
-    response = send_file(path, mimetype=mimetype, conditional=True, max_age=cache_seconds)
+def _served(source, mimetype: str, *, cache_seconds: int = 3600, name: str = ""):
+    """*source* served inline as *mimetype*: a path, as a thumbnail the
+    server drew is, or a file open to read, as a collection's file is
+    (:func:`_sent`)."""
+    if isinstance(source, (str, os.PathLike)):
+        response = send_file(source, mimetype=mimetype, conditional=True, max_age=cache_seconds)
+    else:
+        response = _sent(source, mimetype, cache_seconds, name)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Disposition"] = "inline"
     response.headers["Cross-Origin-Resource-Policy"] = "same-site"
     return response
 
 
+def _sent(handle, mimetype: str, cache_seconds: int, name: str):
+    """The file open to read *handle* sent from that open file, as a path is
+    sent: with its length, its time and an ETag of its time, length and
+    *name*, and a range, a matching ETag or an unchanged time answered with
+    206 or 304. The file is closed with the response, or here when no
+    response is made."""
+    done = False
+    try:
+        status = os.fstat(handle.fileno())
+        response = send_file(handle, mimetype=mimetype, conditional=False, etag=False, max_age=cache_seconds)
+        response.content_length = status.st_size
+        response.last_modified = status.st_mtime
+        response.set_etag(f"{status.st_mtime}-{status.st_size}-{zlib.adler32(name.encode('utf-8')) & 0xFFFFFFFF}")
+        response = response.make_conditional(request.environ, accept_ranges=True, complete_length=status.st_size)
+        done = True
+        return response
+    finally:
+        if not done:
+            handle.close()
+
+
 def _serve(service, dataset_id: str, file_id: str, variant: str, *, kept: str | None = None):
     found = media.locate(service, dataset_id, file_id, kept=kept)
     if variant == "original":
-        path, mimetype = media.original(found)
-        return _served(path, mimetype)
+        handle, mimetype = media.original(found)
+        return _served(handle, mimetype, name=found.row.relpath)
     return _served(media.thumbnail(service, found, variant=variant), "image/jpeg")
 
 
@@ -81,7 +113,8 @@ def collection_media_link(dataset_id: str, file_id: str):
     from utk_curio.backend.app.projects import visitor_copies
 
     service = _service(dataflow_id=_dataflow_id())
-    media.original(media.locate(service, dataset_id, file_id, kept=_kept()))
+    handle, _mimetype = media.original(media.locate(service, dataset_id, file_id, kept=_kept()))
+    handle.close()  # opened to check what the link will serve, which it opens again
     user = getattr(g, "user", None)
     visitor = visitor_copies.visitor_of() if visitor_copies.copies_for(user) else None
     token = media.sign(
@@ -116,8 +149,8 @@ def signed_media(token: str):
         found = media.locate(service, claims["d"], claims["f"], kept=claims.get("kept"))
         if variant != "original":
             return _served(media.thumbnail(service, found, variant=variant), "image/jpeg", cache_seconds=0)
-        path, mimetype = media.original(found)
-    return _served(path, mimetype, cache_seconds=0)
+        handle, mimetype = media.original(found)
+    return _served(handle, mimetype, cache_seconds=0, name=found.row.relpath)
 
 
 @media_bp.route("/discovery/sources/<source_dir>/thumbnails/<int:index>/<path:resource_id>", methods=["GET"])

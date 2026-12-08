@@ -288,8 +288,6 @@ export default function MapEditOverlay({
     const local = (event: MouseEvent): XY => {
       const p = live.current.projection;
       const rect = host.getBoundingClientRect();
-      // An event the map's zoom fix sent again (autkMapZoom) is in the map's own pixels already.
-      if ((event as any).__curioMapZoomCorrected === true) return [event.clientX - rect.left, event.clientY - rect.top];
       // Under React Flow's zoom the node is scaled: client pixels to the map's own.
       const sx = p && rect.width > 0 ? p.width / rect.width : 1;
       const sy = p && rect.height > 0 ? p.height / rect.height : 1;

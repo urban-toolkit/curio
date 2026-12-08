@@ -29,10 +29,12 @@ import os
 import shutil
 from pathlib import Path
 
+from utk_curio.common import json_zlib
 from utk_curio.sandbox.util.db import get_connection, get_read_connection, init_db
-from utk_curio.sandbox.util import codec
+from utk_curio.sandbox.util import codec, output_files, parsers
 from utk_curio.sandbox.util.parsers import (
     session_may_read,
+    _held_json,
     _make_id,
     _read_json_artifact,
     _resolve_stored_artifact_path,
@@ -96,35 +98,44 @@ _SAVED_SCALAR_KINDS = ("int", "float", "bool", "str", "null")
 _RASTER_SUFFIXES = (".tif", ".tiff", ".vrt")
 
 
-def stage_saved_output(saved, scratch_dir, *, name, slot="in", read_as=None):
+def stage_saved_output(saved, scratch_dir, *, name, slot="in", read_as=None, names=None):
     """Stage the saved output *name* of the run's dataflow from the file its
     owner's store holds (*saved*, ``{"path", "dataType"}``, as
     ``parsers.shape_saved_paths`` gives it), as its store row would be
     staged, with nothing re-encoded and no row added: a frame, a raster or a
     JSON value is linked, a scalar given by value, and a bundle staged part
-    by part from its dataset's folder. A JSON value is read as *read_as*
-    says (:func:`stage_input`).
+    by part from its dataset's folder. A dict or list kept compressed, as
+    ``<id>.json.zlib``, is staged as the JSON it holds, as its store row
+    would be: read up to the limit every read of one in this process reads
+    (``parsers._held_json``). A JSON value is read as *read_as* says
+    (:func:`stage_input`), and each raster staged is named in *names* as
+    :func:`stage_input` names it.
 
     The parent parses no table here: a frame's kind is the data type the
     manifest records, and its decode metadata the ``.decode.json`` beside it,
     which holds what a row's ``value_json`` holds. Raises ``KeyError`` for a
     file that is not there, or that this cannot stage, so the caller falls
-    back as it does for a missing artifact.
+    back as it does for a missing artifact, and ``reads.ReadRefused`` for
+    compressed JSON that holds more than the limit or cannot be
+    decompressed, in words.
     """
     scratch_dir = Path(scratch_dir)
     path = Path(saved["path"])
     if not path.is_file():
         raise KeyError(f"No artifact with id {name}")
     if path.name == "bundle.json":
-        return _stage_saved_bundle(path, scratch_dir, name=name, slot=slot)
+        return _stage_saved_bundle(path, scratch_dir, name=name, slot=slot, names=names)
     kind = str(saved.get("dataType") or "").strip().lower()
-    return _stage_saved_file(path, kind, scratch_dir, name=name, slot=slot, read_as=read_as)
+    return _stage_saved_file(path, kind, scratch_dir, name=name, slot=slot, read_as=read_as, names=names)
 
 
-def _stage_saved_file(path, kind, scratch_dir, *, name, slot, in_bundle=False, read_as=None):
+def _stage_saved_file(path, kind, scratch_dir, *, name, slot, in_bundle=False, read_as=None, names=None):
     """The input spec of one saved file of kind *kind*: the file itself, or a
     bundle's part (*in_bundle*), whose scalar is kept as ``{"value": ...}``.
-    A JSON value is read as *read_as* says (:func:`stage_input`)."""
+    A saved dict or list kept compressed is the JSON it holds, up to the
+    limit (``parsers._held_json``). A JSON value is read as *read_as* says
+    (:func:`stage_input`); a raster is named in *names* by the file it was
+    staged from."""
     if kind in _SAVED_FRAME_KINDS and path.suffix == ".parquet":
         target = scratch_dir / f"{slot}.parquet"
         _link_or_copy(path, target)
@@ -135,11 +146,19 @@ def _stage_saved_file(path, kind, scratch_dir, *, name, slot, in_bundle=False, r
     if kind == "raster" or path.suffix.lower() in _RASTER_SUFFIXES:
         target = scratch_dir / f"{slot}{path.suffix or '.tif'}"
         _link_or_copy(path, target)
+        _name_staged(names, target.name, str(path))
         return {"kind": "raster", "file": target.name}
     if kind in _SAVED_JSON_KINDS and path.suffix == ".json":
         target = scratch_dir / f"{slot}.json"
         _link_or_copy(path, target)
         return _json_spec(target.name, read_as)
+    if kind in _SAVED_JSON_KINDS and path.name.endswith(".json.zlib") and not in_bundle:
+        # A saved output kept compressed, as the store keeps one: staged as
+        # the JSON it holds, as its row's is, which a run in the server's
+        # process reads in place (parsers.load_saved_output).
+        name = f"{slot}.json"
+        _write_json(scratch_dir / name, json.loads(_held_json(path).decode("utf-8")))
+        return _json_spec(name, read_as)
     if kind in _SAVED_SCALAR_KINDS and path.suffix == ".json":
         value = json.loads(path.read_text(encoding="utf-8"))
         if in_bundle:
@@ -150,6 +169,14 @@ def _stage_saved_file(path, kind, scratch_dir, *, name, slot, in_bundle=False, r
             return {"kind": "null"}
         return {"kind": kind, "value": bool(value) if kind == "bool" else value}
     raise KeyError(f"No artifact with id {name}")
+
+
+def _name_staged(names, staged, stored):
+    """Note in *names*, when given, that the raster staged as *staged* is the
+    one a read in the server names *stored*: the path its store row or its
+    saved file gives (``envelopes.with_stored_names``)."""
+    if names is not None:
+        names[staged] = stored
 
 
 def _frame_spec(kind, file_name, frame_metadata, encoded_object_columns):
@@ -167,12 +194,13 @@ def _frame_spec(kind, file_name, frame_metadata, encoded_object_columns):
     return spec
 
 
-def _stage_saved_bundle(bundle, scratch_dir, *, name, slot):
+def _stage_saved_bundle(bundle, scratch_dir, *, name, slot, names=None):
     """A saved bundle's input spec: each part its ``bundle.json`` lists, from
     its dataset's folder (``catalog_helpers.listed_bundle_parts``), in the
-    container it records. A part that is not there, or that holds the
-    install's placeholder for a value it could not find, makes the whole
-    output missing, as ``parsers.load_saved_output`` reads it."""
+    container it records, each raster named in *names*. A part that is not
+    there, or that holds the install's placeholder for a value it could not
+    find, makes the whole output missing, as ``parsers.load_saved_output``
+    reads it."""
     from utk_curio.sandbox.util.catalog_helpers import bundle_container, listed_bundle_parts
 
     try:
@@ -188,7 +216,7 @@ def _stage_saved_bundle(bundle, scratch_dir, *, name, slot):
     items = [
         _stage_saved_file(
             file, str(part.get("kind") or "").strip().lower(), scratch_dir,
-            name=name, slot=f"{slot}_{index}", in_bundle=True,
+            name=name, slot=f"{slot}_{index}", in_bundle=True, names=names,
         )
         for index, (part, file) in enumerate(listed)
     ]
@@ -216,7 +244,8 @@ def _json_spec(name, read_as):
     return spec
 
 
-def stage_input(art_id, scratch_dir, *, session_id=None, slot="in", saved_paths=None, read_as=READ_AS_INPUT):
+def stage_input(art_id, scratch_dir, *, session_id=None, slot="in", saved_paths=None, read_as=READ_AS_INPUT,
+                names=None):
     """Stage the artifact *art_id* into *scratch_dir* and return its input spec.
 
     *slot* prefixes the staged filenames so a node's several inputs do
@@ -231,22 +260,29 @@ def stage_input(art_id, scratch_dir, *, session_id=None, slot="in", saved_paths=
     input (:data:`READ_AS_INPUT`, the default), whose wrapper's outputs are
     staged too, under this session and with *saved_paths*, as in process; as
     one of several (:data:`READ_AS_CIRCLE`); or, None, as it is stored.
+
+    *names*, when given, gets the name of each raster staged by the file it
+    was staged as: the path its store row or its saved file gives, which a
+    read in the server names it by (``sandbox/reads``).
     """
     scratch_dir = Path(scratch_dir)
     spec, value = _stage_artifact(
         art_id, scratch_dir, session_id=session_id, slot=slot, saved_paths=saved_paths, read_as=read_as,
+        names=names,
     )
     if read_as == READ_AS_INPUT and spec.get("stored"):
-        _stage_named_outputs(spec, value, scratch_dir, slot=slot, session_id=session_id, saved_paths=saved_paths)
+        _stage_named_outputs(spec, value, scratch_dir, slot=slot, session_id=session_id, saved_paths=saved_paths,
+                             names=names)
     return spec
 
 
-def _stage_named_outputs(spec, value, scratch_dir, *, slot, session_id, saved_paths):
+def _stage_named_outputs(spec, value, scratch_dir, *, slot, session_id, saved_paths, names=None):
     """The outputs a node's one input names, when its stored value is a
     wrapper that names them (``stored_inputs.names_outputs``), each staged
     beside it as one of several inputs, in ``spec["refs"]`` by its place in
     the wrapper (None for an element it holds itself). *value* is the staged
-    JSON, read from its file when None."""
+    JSON, read from its file when None. Each raster staged is named in
+    *names* (:func:`stage_input`)."""
     from utk_curio.sandbox.util.stored_inputs import is_ref, names_outputs, ref_name
 
     if value is None:
@@ -255,13 +291,13 @@ def _stage_named_outputs(spec, value, scratch_dir, *, slot, session_id, saved_pa
         return
     spec["refs"] = [
         stage_input(ref_name(item), scratch_dir, session_id=session_id, slot=f"{slot}_{index}",
-                    saved_paths=saved_paths, read_as=READ_AS_CIRCLE)
+                    saved_paths=saved_paths, read_as=READ_AS_CIRCLE, names=names)
         if is_ref(item) else None
         for index, item in enumerate(value["data"])
     ]
 
 
-def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_as):
+def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_as, names=None):
     """``(spec, value)``: the input spec of *art_id* (:func:`stage_input`),
     and the JSON value it staged when it read one, else None."""
     try:
@@ -276,8 +312,10 @@ def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_
             try:
                 if saved.get("session"):
                     return _stage_artifact(art_id, scratch_dir, session_id=saved["session"], slot=slot,
-                                           saved_paths=None, read_as=read_as)
-                return stage_saved_output(saved, scratch_dir, name=art_id, slot=slot, read_as=read_as), None
+                                           saved_paths=None, read_as=read_as, names=names)
+                return stage_saved_output(
+                    saved, scratch_dir, name=art_id, slot=slot, read_as=read_as, names=names,
+                ), None
             except (KeyError, OSError, ValueError):
                 pass
         raise store_error
@@ -285,18 +323,24 @@ def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_
     if kind in ("list", "dict"):
         value = _read_json_artifact(v_str) if v_str else json.loads(v_json)
         name = f"{slot}.json"
-        (scratch_dir / name).write_text(
-            json.dumps(codec._json_safe_value(value), ensure_ascii=False,
-                       allow_nan=False),
-            encoding="utf-8",
-        )
+        _write_json(scratch_dir / name, value)
         return _json_spec(name, read_as), value
     return _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob,
-                      session_id=session_id, slot=slot), None
+                      session_id=session_id, slot=slot, names=names), None
 
 
-def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *, session_id, slot):
-    """The input spec of a store row that is not a list or dict."""
+def _write_json(path, value, *, ensure_ascii=False):
+    """Write *value* at *path* as valid JSON (``codec._json_safe_value``),
+    every character that is not ASCII escaped when *ensure_ascii*."""
+    path.write_text(
+        json.dumps(codec._json_safe_value(value), ensure_ascii=ensure_ascii, allow_nan=False),
+        encoding="utf-8",
+    )
+
+
+def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *, session_id, slot, names=None):
+    """The input spec of a store row that is not a list or dict, each raster
+    it stages named in *names* (:func:`stage_input`)."""
     if kind == "null":
         return {"kind": "null"}
     if kind == "bool":
@@ -331,6 +375,8 @@ def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *
             raise StagingError(f"raster artifact {art_id} is missing at {source}")
         name = f"{slot}{source.suffix or '.tif'}"
         _link_or_copy(source, scratch_dir / name)
+        # Opened in the server, the row's raster is named as the row names it.
+        _name_staged(names, name, v_str)
         return {"kind": "raster", "file": name}
 
     if kind in ("outputs", "list_of_ids"):
@@ -340,7 +386,7 @@ def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *
             "container": "tuple" if kind == "outputs" else "list",
             "items": [
                 stage_input(cid, scratch_dir, session_id=session_id,
-                            slot=f"{slot}_{index}", read_as=None)
+                            slot=f"{slot}_{index}", read_as=None, names=names)
                 for index, cid in enumerate(child_ids)
             ],
         }
@@ -351,7 +397,7 @@ def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *
             "kind": "mapping",
             "items": {
                 key: stage_input(cid, scratch_dir, session_id=session_id,
-                                 slot=f"{slot}_{index}", read_as=None)
+                                 slot=f"{slot}_{index}", read_as=None, names=names)
                 for index, (key, cid) in enumerate(child_id_map.items())
             },
         }
@@ -359,21 +405,120 @@ def _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob, *
     raise StagingError(f"cannot stage artifact of unknown kind {kind!r}")
 
 
-def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None):
-    """Stage the list of upstream references of a node with several inputs.
+def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None, names=None):
+    """Stage the elements of an ``outputs`` input, each raster staged named in
+    *names* (:func:`stage_input`).
 
-    ``/exec`` receives ``dataType == 'outputs'`` with a list of ``{'path': id}``
-    dicts (or bare ids). This is the entry point for that shape. Each is read
-    as one of several inputs (:data:`READ_AS_CIRCLE`), as in process.
+    ``/exec`` receives ``dataType == 'outputs'`` with a list (a node's several
+    inputs, or a Data Pool's several layers), and a persisted wrapper holds
+    one (:func:`read_outputs_wrapper`). Each element is read as in process
+    (``worker._resolve_outputs_elem``): one that names another output, a
+    ``{'path': id}`` dict or a bare id (``stored_inputs.is_ref``), as one of
+    several inputs (:data:`READ_AS_CIRCLE`); one the input holds itself, such
+    as the envelope of a layer a Data Pool hands on, as its value
+    (:func:`_stage_inline`), a Python node's raster in a request's list read
+    from the output it was read from. A persisted wrapper's element that holds
+    one fails the input first (``stored_inputs.refuse_rasters_by_name``, in
+    ``runner._build_input_spec``). The child rebuilds them as a list, the one
+    the in-process path hands a node's code.
     """
+    from utk_curio.sandbox.util.stored_inputs import is_ref, ref_name
+
+    scratch_dir = Path(scratch_dir)
     items = []
     for index, ref in enumerate(refs):
-        art_id = ref.get("path") if isinstance(ref, dict) else ref
-        items.append(
-            stage_input(art_id, scratch_dir, session_id=session_id, slot=f"in_{index}",
-                        saved_paths=saved_paths, read_as=READ_AS_CIRCLE)
-        )
-    return {"kind": "sequence", "container": "tuple", "items": items}
+        slot = f"in_{index}"
+        if is_ref(ref):
+            items.append(stage_input(ref_name(ref), scratch_dir, session_id=session_id, slot=slot,
+                                     saved_paths=saved_paths, read_as=READ_AS_CIRCLE, names=names))
+        else:
+            items.append(_stage_inline(ref, scratch_dir, slot=slot, session_id=session_id,
+                                       saved_paths=saved_paths, names=names))
+    return {"kind": "sequence", "container": "list", "items": items}
+
+
+#: Why an isolated run refuses a Python node's raster an input holds inline
+#: that names no stored output it was read from (:func:`_staged_raster_part`).
+INLINE_RASTER_UNNAMED = "a raster this input holds names no stored output it was read from"
+
+
+def _stage_inline(value, scratch_dir, *, slot, session_id=None, saved_paths=None, names=None):
+    """The input spec of *value*, an element an ``outputs`` input holds
+    itself rather than naming a stored output: written as JSON, for the child
+    to read as the in-process path reads it (``stored_inputs.read_element``).
+    Each Python node's raster it holds (``stored_inputs.python_rasters``) is
+    read from the output it was read from (:func:`_staged_raster_part`),
+    written in a copy of its envelope (:func:`_with_envelopes`), and named
+    in *names*; the request's value is left as it came."""
+    from utk_curio.sandbox.util.stored_inputs import python_rasters
+
+    staged = {
+        id(envelope): {**envelope, "data": _staged_raster_part(
+            envelope, scratch_dir, slot=f"{slot}_{index}", session_id=session_id, saved_paths=saved_paths,
+            names=names,
+        )}
+        for index, envelope in enumerate(python_rasters(value))
+    }
+    name = f"{slot}.json"
+    # The value came in the request, whose JSON can hold a lone surrogate,
+    # which UTF-8 cannot: escaped, every character reads back as it came.
+    _write_json(scratch_dir / name, _with_envelopes(value, staged), ensure_ascii=True)
+    return {"kind": "inline", "file": name}
+
+
+def _with_envelopes(value, staged):
+    """*value*, an inline element, with each envelope that *staged* holds by
+    its ``id`` in place of it: only the ``outputs`` and ``list`` envelopes on
+    the way to one, which ``stored_inputs.python_rasters`` walks, are copied."""
+    if not staged or not isinstance(value, dict):
+        return value
+    if id(value) in staged:
+        return staged[id(value)]
+    data = value.get("data")
+    if value.get("dataType") in ("outputs", "list") and isinstance(data, list):
+        elements = [_with_envelopes(element, staged) for element in data]
+        if any(new is not old for new, old in zip(elements, data)):
+            return {**value, "data": elements}
+    return value
+
+
+def raster_source(envelope):
+    """``(artifact, part, where)`` for *envelope*, a Python node's raster an
+    input holds inline: the output it was read from, its part there, and how
+    the words of a refusal name them. Raises ``KeyError`` for an envelope that
+    names no output, and for a part that is not a whole number."""
+    artifact, part = envelope.get("artifact"), envelope.get("part")
+    if not isinstance(artifact, str) or not artifact.strip():
+        raise KeyError(INLINE_RASTER_UNNAMED)
+    where = f"artifact {artifact}" if part is None else f"part {part} of artifact {artifact}"
+    if part is not None and (isinstance(part, bool) or not isinstance(part, int)):
+        raise KeyError(f"{where} is not a raster")
+    return artifact, part, where
+
+
+def _staged_raster_part(envelope, scratch_dir, *, slot, session_id, saved_paths, names=None):
+    """The name of the file in *scratch_dir* that *envelope*, a Python node's
+    raster an input holds inline, is read from: the raster the output it was
+    read from holds (``artifact``), or holds at ``part``, counted as the
+    canvas counts a tuple's items and a dict's values (``rasters.part_at``).
+    That output is staged as a node's input is (:func:`_stage_artifact`):
+    under the run's session, or the session or saved file the backend names
+    for it (*saved_paths*), each raster named in *names*. Raises ``KeyError``
+    for an envelope that names no output (:func:`raster_source`), and for an
+    output that is not there for the session or holds no raster there."""
+    from utk_curio.sandbox.util.rasters import part_at
+
+    artifact, part, where = raster_source(envelope)
+    spec, _value = _stage_artifact(
+        artifact, scratch_dir, session_id=session_id, slot=slot, saved_paths=saved_paths, read_as=None,
+        names=names,
+    )
+    if part is not None:
+        items = spec.get("items") if spec.get("kind") in ("sequence", "mapping") else None
+        spec = part_at(items, part) or {}
+    if spec.get("kind") != "raster":
+        raise KeyError(f"{where} is not a raster")
+    return spec["file"]
 
 
 def read_outputs_wrapper(art_id, *, session_id=None):
@@ -386,7 +531,9 @@ def read_outputs_wrapper(art_id, *, session_id=None):
     and hands the child the same per-slot list the live shape produces.
 
     Returns None when the artifact is anything else, so the caller can fall
-    back to staging it as an ordinary input.
+    back to staging it as an ordinary input. Its JSON is read up to the
+    limit, and refused in words when it holds more or cannot be
+    decompressed (``parsers._held_json``).
     """
     kind, _v_int, _v_float, v_str, v_json, _blob = _read_row(art_id, session_id)
     if kind not in ("list", "dict"):
@@ -408,11 +555,18 @@ def outputs_wrapper_names(art_id, saved_path=None):
     ``isolation/runner._build_input_spec``); [] for any other artifact, or
     none. With no row, the saved output's own file the backend names
     (*saved_path*), which a run reads in its place (``parsers.load_artifact``).
-    For the backend, which asks before it decides the run's session."""
+    For the backend, which asks before a run. One whose JSON is refused
+    (``parsers._held_json``) is one it cannot describe, None: the run that
+    reads it is refused in the same words."""
+    from utk_curio.sandbox.reads import ReadRefused
+
     try:
-        refs = read_outputs_wrapper(art_id, session_id=None)
-    except KeyError:
-        refs = _saved_wrapper_refs(art_id, saved_path) if saved_path else None
+        try:
+            refs = read_outputs_wrapper(art_id, session_id=None)
+        except KeyError:
+            refs = _saved_wrapper_refs(art_id, saved_path) if saved_path else None
+    except ReadRefused:
+        return None
     names = []
     for ref in refs or []:
         name = ref.get("path") if isinstance(ref, dict) else ref
@@ -423,12 +577,16 @@ def outputs_wrapper_names(art_id, saved_path=None):
 
 def _saved_wrapper_refs(art_id, saved_path):
     """The refs of the wrapper the saved output file *saved_path* holds, read
-    as a run reads it (``parsers.load_saved_output``), or None."""
+    as a run reads it (``parsers.load_saved_output``), or None. A file that
+    holds a raster or a bundle, which a server whose isolation is on reads
+    only in a process of its own, holds no wrapper. One whose JSON is
+    refused raises ``reads.ReadRefused``."""
+    from utk_curio.sandbox.reads.geo_open import ReadInAChild
     from utk_curio.sandbox.util.parsers import load_saved_output
 
     try:
         value = load_saved_output(saved_path, art_id)
-    except KeyError:
+    except (KeyError, ReadInAChild):
         return None
     if (isinstance(value, dict)
             and value.get("dataType") == "outputs"
@@ -613,7 +771,12 @@ def persist_output(descriptor, *, node_id=None, session_id=None, exec_uid=None, 
     File-backed payloads are **moved**, not parsed. The parent never reads a
     parquet a child wrote; it only relocates the bytes and records where they
     went. With an execution account (*exec_uid*), each moved file is then
-    taken from the child (:func:`_take_from_child`).
+    taken from the child (:func:`_take_from_child`). A file the child names
+    that is not there, or is not a regular file, fails the persist before
+    any file is opened or moved. A list or dict arrives as JSON text, which
+    is parsed: one that holds more JSON than the limit every read of one in
+    this process reads (``parsers.MAX_JSON_BYTES``) is refused in words that
+    name it (``reads.ReadRefused``) before it is parsed, and no row names it.
     """
     init_db()
     con = get_connection()
@@ -633,20 +796,21 @@ def _take_from_child(path):
     Staged for a later run, as a hardlink sharing its inode, it would let that
     run's node code change an output that other runs and readers take as it
     was made. Only the sandbox running as root can take it, and only then does
-    a child run as another account. A file that cannot be taken fails the
+    a child run as another account. A file that cannot be taken, or that is
+    not a regular file (``output_files.open_regular_file``), fails the
     persist rather than stay writable, and is removed: no row names it yet.
     """
     if os.geteuid() != 0:
         return
     try:
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        try:
-            os.fchown(descriptor, os.geteuid(), os.getegid())
-            os.fchmod(descriptor, STORED_FILE_MODE)
-        finally:
-            os.close(descriptor)
+        with output_files.open_regular_file(path) as handle:
+            os.fchown(handle.fileno(), os.geteuid(), os.getegid())
+            os.fchmod(handle.fileno(), STORED_FILE_MODE)
     except OSError as exc:
-        Path(path).unlink(missing_ok=True)
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            Path(path).unlink(missing_ok=True)
         raise StagingError(f"could not take {Path(path).name} from the child: {exc}") from exc
 
 
@@ -702,13 +866,32 @@ def _persist(con, descriptor, *, node_id, session_id, exec_uid=None, art_id=None
         return art_id
 
     source = descriptor.get("path")
-    if not source or not os.path.exists(source):
+    if not source or not os.path.lexists(source):
         raise StagingError(f"child named an output file that is not there: {source!r}")
+    not_regular = f"child named an output that is not a regular file: {source!r}"
+    if output_files.regular_file(source) is None:
+        raise StagingError(not_regular)
 
     if kind in ("list", "dict"):
         # These arrive as plain JSON. Re-encode through the store's own writer
         # so the compression and NaN scrubbing match every other artifact.
-        with open(source, encoding="utf-8") as handle:
+        # The file holds at most the JSON every read of one in this process
+        # reads (parsers.MAX_JSON_BYTES): one that holds more is refused in
+        # words that name the limit before any of it is parsed.
+        try:
+            handle = output_files.open_regular_file(source, "r", encoding="utf-8")
+        except OSError as exc:
+            raise StagingError(not_regular) from exc
+        with handle:
+            limit = parsers.MAX_JSON_BYTES
+            if os.fstat(handle.fileno()).st_size > limit:
+                from utk_curio.sandbox.reads import ReadRefused
+
+                raise ReadRefused(
+                    400, "too-large",
+                    f"This node's output holds more than {json_zlib.limit_in_words(limit)} of JSON, "
+                    "more than Curio keeps.",
+                )
             value = json.load(handle)
         rel_path = _write_json_artifact(art_id, value)
         _insert_row(con, art_id, kind, node_id=node_id, session_id=session_id,

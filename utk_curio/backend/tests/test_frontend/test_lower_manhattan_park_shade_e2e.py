@@ -42,10 +42,11 @@ Run All in the browser runs the whole dataflow:
 4. Each scenario's buildings and shadow draw, and each what-if's Map Editor
    node edits on the map of its buildings.
 
-Every map's legend is titled as its layer is, and labels the color range it
-shares with the maps of its kind: 0 to 550 m for the buildings, 0 to 720
-minutes for the shadow, and -720 to 720 minutes, centered on no change, for
-a change. The close-ups of the ten maps are the frames.
+Every map shows its layer menu and its legend. The legend is titled as its
+layer is, and labels the color range it shares with the maps of its kind: 0
+to 550 m for the buildings, 0 to 720 minutes for the shadow, and -720 to 720
+minutes, centered on no change, for a change. The close-ups of the ten maps
+are the frames.
 
 Run::
 
@@ -68,10 +69,9 @@ from .utils import (
     REPO_ROOT,
     _COLOR_PIXELS_JS,
     _OUTPUT_ARTIFACT_JS,
-    _assert_legend_reads,
-    _assert_legend_title,
     api_json,
     assert_autark_map_drawn,
+    assert_map_legend,
     assert_vega_canvas_rendered,
     assert_vega_charts_fit,
     frame_nodes,
@@ -203,14 +203,14 @@ def _layer(dataflow: dict, node_id: str) -> dict:
 
 
 def _assert_legend_shows_its_range(page, dataflow: dict, map_id: str) -> None:
-    """The map's legend is titled as its layer is, and labels the color range
-    the maps beside it share: its ends, and on a diverging scheme its middle."""
+    """The map shows its layer menu and its legend, titled as its layer is,
+    which labels the color range the maps beside it share: its ends, and on a
+    diverging scheme its middle."""
     layer = _layer(dataflow, map_id)
-    _assert_legend_title(page, map_id, layer["title"])
     low, high = layer["colorMapRange"]
     middle = layer.get("colorMapCenter", (low + high) / 2)
     diverging = layer["colorMapInterpolator"] in DIVERGING
-    _assert_legend_reads(page, map_id, (low, middle, high) if diverging else (low, high))
+    assert_map_legend(page, map_id, layer["title"], (low, middle, high) if diverging else (low, high))
 
 
 def test_three_scenarios_of_lower_manhattans_park_shade_are_charted_and_mapped(

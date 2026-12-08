@@ -131,8 +131,7 @@ value.
 ```json
 "compute": [{
   "dataRef": "table_osm_roads",
-  "attributes":       { "seg": "geometry.coordinates" },
-  "attributeMatrices":{ "seg": { "rows": "auto", "cols": 2 } },
+  "attributes": { "seg": "geometry" },
   "uniforms": {
     "bld_height": {
       "fromFeature": {

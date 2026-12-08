@@ -14,6 +14,13 @@ pass doubles the value into ``twice``:
 - a node with data and compute and no view runs its compute: it hands on the
   doubled values, as the browser's part of a run on the server.
 
+And a pass reads attribute matrices of a feature's own values, not of its
+geometry: three squares, each with readings of two rows of three values, a
+matrix of fixed ``rows`` and ``cols``, and one to three pairs of values, a
+matrix of ``rows: 'auto'``. It writes each square's readings weighed by their
+place, row after row, the sum of its pairs' products and how many pairs it
+read.
+
 Each check reads what the map draws or what the sandbox stores, not a frame.
 
 Run::
@@ -47,22 +54,65 @@ DATA = "ct-data"
 MAP = "ct-map"
 STEP = "ct-step"
 DATA_STEP = "ct-data-step"
+MATRIX = "ct-matrix"
 VALUES = [1, 2, 3, 4]
+#: Each square's readings, two rows of three values.
+READINGS = [[[1, 2, 3], [10, 20, 30]], [[2, 3, 4], [20, 30, 40]], [[3, 4, 5], [30, 40, 50]]]
+#: Each square's pairs of values, one to three of them.
+PAIRS = [[[1, 2]], [[1, 2], [3, 4]], [[1, 2], [3, 4], [5, 6]]]
+
+
+def _square(i: int) -> dict:
+    """The i-th of squares of about 80 m in a row near the Loop."""
+    west, south = -87.634 + 0.0015 * i, 41.878
+    ring = [[west, south], [west + 0.001, south], [west + 0.001, south + 0.001], [west, south + 0.001], [west, south]]
+    return {"type": "Polygon", "coordinates": [ring]}
 
 
 def _blocks() -> dict:
-    """Four squares of about 80 m in a row near the Loop, valued 1 to 4."""
-    features = []
-    for i, value in enumerate(VALUES):
-        west, south = -87.634 + 0.0015 * i, 41.878
-        ring = [[west, south], [west + 0.001, south], [west + 0.001, south + 0.001], [west, south + 0.001], [west, south]]
-        features.append({"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [ring]},
-                         "properties": {"block": i, "value": value}})
+    """Four squares, valued 1 to 4."""
+    features = [{"type": "Feature", "geometry": _square(i), "properties": {"block": i, "value": value}}
+                for i, value in enumerate(VALUES)]
+    return {"type": "FeatureCollection", "features": features}
+
+
+def _plots() -> dict:
+    """Three squares, each holding its readings and its pairs."""
+    features = [{"type": "Feature", "geometry": _square(i),
+                 "properties": {"plot": i, "readings": readings, "pairs": pairs}}
+                for i, (readings, pairs) in enumerate(zip(READINGS, PAIRS))]
     return {"type": "FeatureCollection", "features": features}
 
 
 #: The blocks, as an Autark data section loads them.
 SOURCE = {"type": "geojson", "outputTableName": "blocks", "geojsonObject": _blocks()}
+
+#: A pass over two attribute matrices of each plot's own values: its
+#: readings, two rows of three, each weighed by its place, row after row; and
+#: its pairs, as many rows of two as it has, each pair's product added up.
+MATRIX_PASS = {
+    "dataRef": "plots",
+    "attributes": {"reading": "readings", "pair": "pairs"},
+    "attributeMatrices": {"reading": {"rows": 2, "cols": 3}, "pair": {"rows": "auto", "cols": 2}},
+    "wgslFunction": "\n".join([
+        "var weighted = 0.0;",
+        "for (var r = 0u; r < reading_rows; r++) {",
+        "  for (var c = 0u; c < reading_cols; c++) {",
+        "    weighted += reading[r * reading_cols + c] * f32(r * reading_cols + c + 1u);",
+        "  }",
+        "}",
+        "var products = 0.0;",
+        "for (var r = 0u; r < pair_rows; r++) {",
+        "  products += pair[r * pair_cols] * pair[r * pair_cols + 1u];",
+        "}",
+        "var out: OutputArray;",
+        "out[0] = weighted;",
+        "out[1] = products;",
+        "out[2] = f32(pair_rows);",
+        "return out;",
+    ]),
+    "outputColumns": ["weighted", "products", "pairs_read"],
+}
 
 
 def _pass(**more) -> dict:
@@ -80,12 +130,14 @@ DOCUMENTS = {
     },
     STEP: {"compute": [_pass(outputTableName="blocks_twice", layerType="buildings")]},
     DATA_STEP: {"data": [SOURCE], "compute": [_pass()]},
+    MATRIX: {"data": [{"type": "geojson", "outputTableName": "plots", "geojsonObject": _plots()}],
+             "compute": [MATRIX_PASS]},
 }
 
 
 #: The nodes whose output a save records: those whose Save toggle is on, which
 #: is off by default (``CURIO_DEFAULT_SAVE_NODE_OUTPUT``).
-SAVED = {STEP, DATA_STEP}
+SAVED = {STEP, DATA_STEP, MATRIX}
 
 
 def _node(node_id: str, x: int, y: int) -> dict:
@@ -110,18 +162,26 @@ FLOW = {"dataflow": {
     "edges": [_edge(DATA, MAP), _edge(DATA, STEP)],
 }}
 
+#: The plots' node alone.
+MATRIX_FLOW = {"dataflow": {
+    "name": "Autark attribute matrices",
+    "task": "",
+    "nodes": [_node(MATRIX, 80, 160)],
+    "edges": [],
+}}
 
-def _enter(page, app_frontend, current_server, username: str) -> tuple[str, str]:
+
+def _enter(page, app_frontend, current_server, username: str, flow: dict = FLOW) -> tuple[str, str]:
     require_project_page()
     require_user_auth()
     session = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,
         backend_url=current_server,
-        name="Autark compute tables",
+        name=flow["dataflow"]["name"],
         username=username,
-        project_name=FLOW["dataflow"]["name"],
-        project_spec=FLOW,
+        project_name=flow["dataflow"]["name"],
+        project_spec=flow,
     )
     require_owner_view(page)
     return session["token"], session["project"]["id"]
@@ -210,3 +270,20 @@ def test_data_with_compute_and_no_view_hands_on_computed_rows(app_frontend, curr
     layers = _layers(_stored(page, current_server, token, project_id, DATA_STEP))
     assert sorted(layers) == ["blocks"], sorted(layers)
     assert _values(layers["blocks"], "twice") == [2 * value for value in VALUES]
+
+
+def test_a_pass_reads_attribute_matrices_by_their_rows_and_cols(app_frontend, current_server, page):
+    token, project_id = _enter(page, app_frontend, current_server, "autark_compute_tables_matrix", MATRIX_FLOW)
+
+    _play(page, MATRIX)
+
+    layers = _layers(_stored(page, current_server, token, project_id, MATRIX))
+    assert sorted(layers) == ["plots"], sorted(layers)
+    plots = layers["plots"]
+    # Two rows of three readings, row after row: each weighed by its place, 1 to 6.
+    weighted = [sum(value * place for place, value in enumerate([v for row in readings for v in row], start=1))
+                for readings in READINGS]
+    assert _values(plots, "weighted") == weighted, _values(plots, "weighted")
+    # As many rows of two as each plot has pairs, and no more.
+    assert _values(plots, "products") == [sum(a * b for a, b in pairs) for pairs in PAIRS], _values(plots, "products")
+    assert _values(plots, "pairs_read") == [len(pairs) for pairs in PAIRS], _values(plots, "pairs_read")

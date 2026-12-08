@@ -1,5 +1,6 @@
 /**
- * autk-db 4 refuses a table in which a row's geometry is missing. Every path
+ * autk-db refuses a table in which a row's geometry is missing (5.0.0
+ * throws on a first row with none, as 4 did). Every path
  * that hands autk-db a table gives such a row an empty geometry instead: a
  * node's inputs, through `loadableFeatures` (`loadableSource`, tested in
  * utils/autkInput.test.ts), and a data section's GeoJSON sources, through
@@ -14,7 +15,7 @@ import { loadSpecLayers } from "../../../adapters/node/autkLayerMaterialize";
 jest.mock("../../../services/api", () => ({ fetchData: jest.fn() }));
 // Virtual, as the other suites mock Autark: keyed by the package's name.
 jest.mock("@urban-toolkit/autk-db", () => ({
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395",
+  DEFAULT_WORKSPACE_CRS: "EPSG:3395",
   DEFAULT_WORKSPACE_NAME: "autk",
   AutkDb: jest.fn().mockImplementation(() => new mockAutkDb()),
 }), { virtual: true });
@@ -97,7 +98,7 @@ describe("a data section's GeoJSON sources go through the grammar's rule, the sa
     // The engine's own AsyncFunction: babel compiles an `async function` written
     // in this file to a generator, whose constructor is plain Function.
     const AsyncFunction = new Function("return (async () => {}).constructor")();
-    await new AsyncFunction("AutkDb", "DEFAULT_WORKSPACE_COORDINATE_FORMAT", "createDataAdapter", body)(
+    await new AsyncFunction("AutkDb", "DEFAULT_WORKSPACE_CRS", "createDataAdapter", body)(
       mockAutkDb, "EPSG:3395", createDataAdapter,
     );
   }

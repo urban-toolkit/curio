@@ -15,6 +15,9 @@ downloaded by its artifact id (:func:`named_file`, behind the sandbox's
 lie inside it, whatever links it passes through. The store's sweeps remove a
 folder with its artifact (``parsers.forget_made_before``,
 ``parsers.forget_session_artifacts``).
+
+A file an isolated child leaves is kept, stored or read only when it is a
+regular file itself (:func:`regular_file`, :func:`open_regular_file`).
 """
 
 from __future__ import annotations
@@ -23,8 +26,15 @@ import contextlib
 import os
 import re
 import shutil
-import stat
 from pathlib import Path
+
+from utk_curio.sandbox.isolation import exec_folders
+
+# One definition each, in the module that reaches the folders node code
+# writes; the store's readers and the supervisor take them from here.
+NotARegularFile = exec_folders.NotARegularFile
+open_regular_file = exec_folders.open_regular_file
+regular_file = exec_folders.regular_file
 
 #: The folder, in the sandbox's shared data directory, that holds every run's.
 OUTPUTS_DIRNAME = "outputs"
@@ -127,9 +137,15 @@ def keep_named_file(descriptor, scratch_dir, names, art_id, *, exec_uid=None) ->
     directory into the folder of *art_id*, the id the output is stored as.
 
     Only a file ``curio_output_file`` gave the child (*names*), and only a
-    plain file: not a link, and not a second name of another file. The output
-    then names the kept file: a plain name stays as it is, and a path becomes
-    the kept file's path. Returns the kept file, or None.
+    plain file: not a link, and not a second name of another file. The file
+    is reached by descriptor, from the folder that holds the scratch
+    directory, and the folder of *art_id* holds the very file that was
+    checked, or a copy of it when its name no longer leads to it
+    (``exec_folders.Folder.link_in``); its name in the scratch directory
+    goes. The output then names the kept file: a plain name stays as it is,
+    and a path becomes the kept file's path. Returns the kept file, or None.
+    A file that cannot be moved or taken from the child raises, and the
+    folder goes when it holds nothing.
     """
     from utk_curio.sandbox.isolation import protocol
 
@@ -140,21 +156,33 @@ def keep_named_file(descriptor, scratch_dir, names, art_id, *, exec_uid=None) ->
     if name is None or name not in names:
         return None
     protocol.validate_scratch_filename(name)
-    entry = os.path.join(scratch_dir, name)
-    try:
-        status = os.lstat(entry)
-    except OSError:
+    status = regular_file(os.path.join(scratch_dir, name))
+    if status is None or status.st_nlink != 1:
         return None
-    if not stat.S_ISREG(status.st_mode) or status.st_nlink != 1:
-        return None
+    above, scratch_name = os.path.split(os.path.abspath(scratch_dir))
     folder = run_output_dir(art_id)
-    folder.mkdir(parents=True, exist_ok=True)
     target = folder / name
-    shutil.move(entry, target)
-    if exec_uid is not None:
-        from utk_curio.sandbox.util.staging import _take_from_child
+    taken = False
+    try:
+        with exec_folders.open_base(above, account=exec_folders.confined_uid()) as holder, \
+                holder.child(scratch_name) as scratch, exec_folders.open_base(folder, create=True) as run_folder:
+            with contextlib.suppress(exec_folders.NotARegularFile):  # no longer a plain file: not kept
+                run_folder.link_in(scratch, name, name)
+                taken = True
+            if taken:
+                scratch.remove(name)
+        if taken and exec_uid is not None:
+            from utk_curio.sandbox.util.staging import _take_from_child
 
-        _take_from_child(target)
+            _take_from_child(target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            folder.rmdir()
+        raise
+    if not taken:
+        with contextlib.suppress(OSError):  # it holds something: it stays
+            folder.rmdir()
+        return None
     if os.path.isabs(value):
         descriptor["value"] = str(target)
     return target

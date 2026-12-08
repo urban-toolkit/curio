@@ -138,6 +138,19 @@ class TestRefusals:
         with pytest.raises(ValueError, match=r"input_0 \(B\) is a raster"):
             _stack([("s-base", "B", Raster())])
 
+    def test_a_python_nodes_raster_held_by_its_name(self, monkeypatch):
+        """As a Data Pool hands one on: refused as a raster is, naming the
+        input."""
+        import rasterio
+
+        named = []
+        monkeypatch.setattr(rasterio, "open", lambda *args, **kwargs: named.append(args))
+        held = {"dataType": "raster", "data": "dem", "artifact": "an-output", "part": 1, "layerName": "dem"}
+
+        with pytest.raises(ValueError, match=r"input_0 \(B\) is a raster"):
+            _stack([("s-base", "B", held)])
+        assert named == []
+
     def test_a_column_the_stacked_table_adds_itself(self):
         with pytest.raises(ValueError, match="already has a column named scenario_name"):
             _stack([("s-base", "B", pd.DataFrame({"scenario_name": ["x"]}))])

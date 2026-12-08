@@ -7,13 +7,13 @@
  * build the app bundles, which ends its node's database, autkGrammarOptions'.
  */
 // Each database autk-db made, and what its init fails with: nothing unless a test sets it.
-const mockMade: Array<{ db: { terminate: jest.Mock } }> = [];
+const mockMade: Array<{ destroy: jest.Mock }> = [];
 const mockInit: { fails: Error | null } = { fails: null };
 jest.mock('@urban-toolkit/autk-db', () => ({
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: 'EPSG:3395',
+  DEFAULT_WORKSPACE_CRS: 'EPSG:3395',
   DEFAULT_WORKSPACE_NAME: 'autk',
   AutkDb: class {
-    db = { terminate: jest.fn(async () => undefined) };
+    destroy = jest.fn(async () => undefined);
     constructor() {
       mockMade.push(this);
     }
@@ -34,18 +34,18 @@ beforeEach(() => {
   mockInit.fails = null;
 });
 
-test('ends the DuckDB worker a database holds', () => {
-  const terminate = jest.fn(async () => undefined);
-  closeAutkDb({ db: { terminate } });
+test('ends a database with its destroy(), which ends its DuckDB worker', () => {
+  const destroy = jest.fn(async () => undefined);
+  closeAutkDb({ destroy });
 
-  expect(terminate).toHaveBeenCalledTimes(1);
+  expect(destroy).toHaveBeenCalledTimes(1);
 });
 
-test('never throws, for one without a DuckDB worker or one whose worker will not end', async () => {
+test('never throws, for one without a destroy() or one whose worker will not end', async () => {
   expect(() => closeAutkDb(undefined)).not.toThrow();
   expect(() => closeAutkDb({})).not.toThrow();
-  expect(() => closeAutkDb({ db: { terminate: () => { throw new Error('gone'); } } })).not.toThrow();
-  expect(() => closeAutkDb({ db: { terminate: () => Promise.reject(new Error('gone')) } })).not.toThrow();
+  expect(() => closeAutkDb({ destroy: () => { throw new Error('gone'); } })).not.toThrow();
+  expect(() => closeAutkDb({ destroy: () => Promise.reject(new Error('gone')) })).not.toThrow();
   // The refused promise is handled: nothing reaches the page as unhandled.
   await Promise.resolve();
 });
@@ -55,7 +55,7 @@ test('a fresh database whose init fails is ended, and the failure passed on', as
 
   await expect(newAutkDb()).rejects.toThrow('extensions.duckdb.org');
 
-  expect(mockMade.map((made) => made.db.terminate.mock.calls.length)).toEqual([1]);
+  expect(mockMade.map((made) => made.destroy.mock.calls.length)).toEqual([1]);
 });
 
 describe("a map node's run database", () => {
@@ -70,7 +70,7 @@ describe("a map node's run database", () => {
   };
 
   test("is made when the run's workspaces first need one, and handed to each call given none, once", async () => {
-    const made = { db: { terminate: jest.fn(async () => undefined) } };
+    const made = { destroy: jest.fn(async () => undefined) };
     const make = jest.fn(async () => made);
     const database = runDatabase(make);
     const { adapter, handed } = recording();
@@ -102,7 +102,7 @@ describe("a map node's run database", () => {
     expect(mockMade[0]).toBe(db);
     expect(database.db).toBe(db);
     database.close();
-    expect(mockMade[0].db.terminate).toHaveBeenCalledTimes(1);
+    expect(mockMade[0].destroy).toHaveBeenCalledTimes(1);
   });
 
   test('a run that loads no source makes none, and its close ends none', () => {

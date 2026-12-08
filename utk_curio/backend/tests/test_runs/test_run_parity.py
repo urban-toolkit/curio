@@ -8,7 +8,7 @@ for a reason:
 
 - **Transport.** The engine posts through ``node_exec`` as Play does: one
   upstream's reference as it is, several as an ``outputs`` bundle. The runner
-  posts to the sandbox directly: a path, or the bundle's list as a string.
+  posts to the sandbox directly: a path, or the bundle's list.
 - **Seed.** The runner prepends a fixed random seed, so a validation run is
   repeatable; Play does not.
 - **Indentation.** The engine indents every line of Python as
@@ -20,7 +20,6 @@ and skips only what a failure feeds.
 """
 from __future__ import annotations
 
-import ast
 import textwrap
 
 import pytest
@@ -106,7 +105,7 @@ def _runner_code(payload) -> str:
 
 def _runner_inputs(payload) -> list:
     if payload.get("dataType") == "outputs":
-        return [ref["path"] for ref in ast.literal_eval(payload["file_path"])]
+        return [ref["path"] for ref in payload["file_path"]]
     return [payload["file_path"]] if payload.get("file_path") else []
 
 

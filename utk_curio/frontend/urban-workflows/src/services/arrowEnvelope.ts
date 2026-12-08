@@ -27,6 +27,10 @@ export type ArtifactEnvelope = {
     preview?: boolean;
     previewRows?: number;
     totalRows?: number;
+    /** A DataFrame's index levels, and those its `reset_index()` makes a
+     * column of, as the JSON envelope names them. */
+    indexColumns?: string[];
+    resettableIndexColumns?: string[];
 };
 
 function header(headers: ArrowHeaders, name: string): string | undefined {
@@ -239,12 +243,29 @@ function featureCollection(table: Table, columns: Record<string, unknown[]>) {
     return collection;
 }
 
+/**
+ * The names of the columns whose cells are JSON text. The sandbox sends a JSON
+ * list, as a name can hold a comma (`Income, median`); a name list split at
+ * its commas is what it sent before.
+ */
+function encodedColumns(headers: ArrowHeaders): string[] {
+    const raw = header(headers, "X-Curio-Encoded-Object-Columns");
+    if (raw === undefined) return [];
+    const parsed = parseJsonHeader(headers, "X-Curio-Encoded-Object-Columns");
+    if (Array.isArray(parsed)) return parsed.map(String);
+    return raw.split(",").filter(Boolean);
+}
+
+/** A header's JSON list of names, undefined when it sends none or no such list. */
+function namesHeader(headers: ArrowHeaders, name: string): string[] | undefined {
+    const parsed = parseJsonHeader(headers, name);
+    return Array.isArray(parsed) && parsed.every((item) => typeof item === "string") ? parsed : undefined;
+}
+
 /** Turn one Arrow IPC response into the envelope the canvas already reads. */
 export function tableToEnvelope(table: Table, headers: ArrowHeaders): ArtifactEnvelope {
     const kind = header(headers, "X-Curio-Kind");
-    const encoded = (header(headers, "X-Curio-Encoded-Object-Columns") || "")
-        .split(",")
-        .filter(Boolean);
+    const encoded = encodedColumns(headers);
 
     const columns: Record<string, unknown[]> = {};
     for (const name of table.schema.names) {
@@ -270,6 +291,12 @@ export function tableToEnvelope(table: Table, headers: ArrowHeaders): ArtifactEn
     if (filename) envelope.filename = filename;
     const schema = parseJsonHeader(headers, "X-Curio-Schema");
     if (schema) envelope.schema = schema;
+    // A DataFrame's index levels, as the JSON route names them: a Data Pool
+    // hands these rows on, and the next node's chips mark its levels.
+    const levels = namesHeader(headers, "X-Curio-Index-Columns");
+    if (levels) envelope.indexColumns = levels;
+    const resettable = namesHeader(headers, "X-Curio-Resettable-Index-Columns");
+    if (resettable) envelope.resettableIndexColumns = resettable;
 
     const frameMetadata = parseJsonHeader(headers, "X-Curio-Frame-Metadata");
     if (frameMetadata && envelope.data && kind === "geodataframe") {
@@ -292,6 +319,43 @@ function safeParse(value: string): unknown {
     try {
         return JSON.parse(value);
     } catch {
-        return value;
+        // The store's writer keeps a list or a dict cell as Python's
+        // `json.dumps` writes it, with a bare NaN or Infinity for a float
+        // that is not finite. The JSON route sends each one as null.
+        try {
+            return JSON.parse(nonFiniteAsNull(value));
+        } catch {
+            return value;
+        }
     }
+}
+
+const NON_FINITE_TOKENS = ["-Infinity", "Infinity", "NaN"];
+
+/** *text* with each bare `NaN`, `Infinity` and `-Infinity` outside a string
+ *  as `null`. A token inside a string, such as the text "Infinity", stays. */
+function nonFiniteAsNull(text: string): string {
+    const parts: string[] = [];
+    let start = 0;
+    let inString = false;
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (inString) {
+            if (ch === "\\") i++;
+            else if (ch === '"') inString = false;
+            continue;
+        }
+        if (ch === '"') {
+            inString = true;
+            continue;
+        }
+        const token = NON_FINITE_TOKENS.find((t) => text.startsWith(t, i));
+        if (token) {
+            parts.push(text.slice(start, i), "null");
+            i += token.length - 1;
+            start = i + 1;
+        }
+    }
+    parts.push(text.slice(start));
+    return parts.join("");
 }

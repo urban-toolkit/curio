@@ -138,6 +138,14 @@ const monitorPayload = {
                 medianBytes: 4194304 },
     execCacheEntries: 302,
   },
+  // Before the first check: the row waits.
+  status: {
+    lastRound: null,
+    items: [
+      { id: "overpass", group: "curio", name: null, sources: ["OpenStreetMap"], state: "waiting", reason: null,
+        httpStatus: null, failed: null, of: null, lastOnline: null, lastChecked: null, since: null },
+    ],
+  },
 };
 
 const storagePayload = {
@@ -347,14 +355,48 @@ describe("MonitorPage", () => {
   test("the Status tab renders every section of the deployment as it is now", async () => {
     renderPage();
     for (const heading of [
-      "Deployment", "Hardware", "Execution", "Accounts and content", "Storage", "Recent errors",
+      "Status", "Deployment", "Hardware", "Execution", "Accounts and content", "Storage", "Recent errors",
     ]) {
       expect(
         await screen.findByRole("heading", { name: heading })
       ).toBeInTheDocument();
     }
+    // The status row comes first.
+    expect(screen.getAllByRole("heading", { level: 2 })[0]).toHaveTextContent("Status");
+    expect(screen.getByTestId("monitor-status-caption")).toHaveTextContent("First check running");
+    expect(within(screen.getByTestId("monitor-status")).getByText("Waiting for the first check")).toBeInTheDocument();
     // LLM performance is the Usage tab's.
     expect(screen.queryByRole("heading", { name: "LLM performance" })).not.toBeInTheDocument();
+  });
+
+  test("the AI row of Curio's own models sits under the status row, above Deployment", async () => {
+    (fetchMonitor as jest.Mock).mockResolvedValue({
+      ...monitorPayload,
+      status: {
+        ...monitorPayload.status,
+        models: [
+          { id: "llm:deepseek-chat", name: "deepseek-chat", default: true, state: "waiting", reason: null,
+            httpStatus: null, lastOnline: null, lastChecked: null, since: null,
+            requests: 0, failed: 0, inputTokens: 0, outputTokens: 0 },
+        ],
+      },
+    });
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "AI" })).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 2 }).slice(0, 3).map((heading) => heading.textContent)).toEqual([
+      "Status", "AI", "Deployment",
+    ]);
+    const row = within(screen.getByTestId("monitor-ai"));
+    expect(row.getByText("deepseek-chat")).toBeInTheDocument();
+    expect(row.getByText("Curio default")).toBeInTheDocument();
+    expect(row.getByText("Waiting for the first check")).toBeInTheDocument();
+  });
+
+  test("without models, as with no endpoint file, the Status tab shows no AI row", async () => {
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "Deployment" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "AI" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("monitor-ai")).not.toBeInTheDocument();
   });
 
   test("the Usage tab renders the activity and the LLM performance", async () => {

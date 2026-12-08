@@ -125,6 +125,29 @@ def _json_default(value):
     )
 
 
+def write_csv(frame, path=None):
+    """Write the table *frame* as CSV to *path*, or return the text when
+    *path* is None. The CSV has no column for row numbers, an index with
+    no name whose labels are integers, such as a table read from a file
+    has or a filter, a sort or a slice leaves: they say nothing about a
+    row but its position. Any other index, one with a name among them, is
+    its first columns, under the names that the page shows
+    (``codec.index_column_names``).
+
+    The CSV has one header row, with each column under the name that the
+    page shows (``codec._stored_column_names``). pandas writes a row for
+    each level of a ``MultiIndex`` of labels, such as a ``pivot_table``
+    gives, and a row for the name of the labels, such as ``year``: a CSV
+    reader takes those rows as data."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util.codec import _stored_column_names, index_column_names
+
+    names = index_column_names(frame)
+    flat = frame.set_axis(pd.Index(_stored_column_names(frame.columns), dtype=object), axis=1)
+    return flat.to_csv(path, index=bool(names), index_label=names or None)
+
+
 def write(data, path: str) -> None:
     """Write *data* to *path*, in the format its kind is written in. A tuple,
     list or dict that holds a table or a raster is a zip of its parts
@@ -140,10 +163,7 @@ def write(data, path: str) -> None:
         data.to_file(path, driver="GeoJSON")
         return
     if kind == "dataframe":
-        import pandas as pd
-
-        # A default index (0, 1, 2, ...) says nothing; any other is a column.
-        data.to_csv(path, index=not isinstance(data.index, pd.RangeIndex))
+        write_csv(data, path)
         return
     if kind == "raster":
         # A GeoTIFF already is the file; any other raster (a VRT, a window)
@@ -151,9 +171,9 @@ def write(data, path: str) -> None:
         if getattr(data, "driver", None) == "GTiff" and os.path.isfile(str(data.name)):
             shutil.copyfile(data.name, path)
             return
-        import rasterio.shutil
+        from utk_curio.sandbox.reads import geo_open
 
-        rasterio.shutil.copy(data, path, driver="GTiff")
+        geo_open.copy_raster(data, path, driver="GTiff")
         return
     # Whole before the file is opened, so a value JSON refuses leaves none.
     text = json.dumps(_json_safe_value(data), ensure_ascii=False, default=_json_default)

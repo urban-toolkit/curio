@@ -761,7 +761,9 @@ class _RunConversation:
             "role": "assistant",
             "content": turn.text,
             "tool_calls": [
-                {"id": call.id, "name": call.name, "arguments": call.arguments}
+                # A call's signature goes back to its provider with it (Gemini's thought signature).
+                {"id": call.id, "name": call.name, "arguments": call.arguments,
+                 **({"signature": call.signature} if getattr(call, "signature", None) is not None else {})}
                 for call in turn.tool_calls
             ],
         })

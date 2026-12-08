@@ -82,6 +82,21 @@ describe("tableToEnvelope", () => {
         expect(envelope.data.tags).toEqual([{ a: 1 }, { b: 2 }]);
     });
 
+    it("reads the encoded columns as a JSON list, a name with a comma among them", () => {
+        const table = roundTrip({
+            "Income, median": ['{"a":1}'],
+            Income: ['{"b":2}'],
+        });
+
+        const envelope = tableToEnvelope(table, {
+            ...HEADERS,
+            "X-Curio-Encoded-Object-Columns": '["Income, median"]',
+        });
+
+        expect(envelope.data["Income, median"]).toEqual([{ a: 1 }]);
+        expect(envelope.data.Income).toEqual(['{"b":2}']);
+    });
+
     it("leaves an encoded column alone when its value is not JSON", () => {
         const table = roundTrip({ tags: ["not json"] });
 
@@ -91,6 +106,37 @@ describe("tableToEnvelope", () => {
         });
 
         expect(envelope.data.tags).toEqual(["not json"]);
+    });
+
+    it("reads a bare NaN or Infinity in an encoded cell as null, as the JSON path does", () => {
+        // The store keeps a list cell as Python's json.dumps writes it, and
+        // the JSON route sends each such number as null
+        // (test_arrow_artifact_route.py reads the same texts on both routes).
+        const table = roundTrip({
+            ratios: ["[1.0, Infinity]", '["Infinity", -Infinity]', '{"a": NaN, "b": "NaN"}'],
+        });
+
+        const envelope = tableToEnvelope(table, {
+            ...HEADERS,
+            "X-Curio-Encoded-Object-Columns": "ratios",
+        });
+
+        expect(envelope.data.ratios).toEqual([
+            [1, null],
+            ["Infinity", null],
+            { a: null, b: "NaN" },
+        ]);
+    });
+
+    it("leaves a text with a NaN token alone when it is not JSON", () => {
+        const table = roundTrip({ tags: ["NaN or Infinity"] });
+
+        const envelope = tableToEnvelope(table, {
+            ...HEADERS,
+            "X-Curio-Encoded-Object-Columns": "tags",
+        });
+
+        expect(envelope.data.tags).toEqual(["NaN or Infinity"]);
     });
 
     it("carries the schema the JSON envelope sends as `schema`", () => {
@@ -130,6 +176,38 @@ describe("tableToEnvelope", () => {
         expect(envelope.preview).toBe(true);
         expect(envelope.previewRows).toBe(100);
         expect(envelope.totalRows).toBe(5000);
+    });
+
+    it("carries the index levels the sandbox names, as the JSON envelope does", () => {
+        // trips.groupby('borough')[['n']].sum(): the next node holds borough
+        // as its index, and its reset_index() makes a column borough.
+        const table = roundTrip({ borough: ["Bronx", "Kings"], n: Int32Array.from([4, 4]) });
+
+        const envelope = tableToEnvelope(table, {
+            ...HEADERS,
+            "X-Curio-Index-Columns": '["borough"]',
+            "X-Curio-Resettable-Index-Columns": '["borough"]',
+        });
+
+        expect(envelope.indexColumns).toEqual(["borough"]);
+        expect(envelope.resettableIndexColumns).toEqual(["borough"]);
+    });
+
+    it("names no index level with no headers, or with headers that list no names", () => {
+        const table = roundTrip({ n: Int32Array.from([1]) });
+
+        const plain = tableToEnvelope(table, HEADERS);
+        const malformed = tableToEnvelope(table, {
+            ...HEADERS,
+            "X-Curio-Index-Columns": "{not json",
+            "X-Curio-Resettable-Index-Columns": '{"n": 1}',
+        });
+
+        expect(plain.indexColumns).toBeUndefined();
+        expect(plain.resettableIndexColumns).toBeUndefined();
+        expect(malformed.indexColumns).toBeUndefined();
+        expect(malformed.resettableIndexColumns).toBeUndefined();
+        expect(malformed.data.n).toBeDefined();
     });
 
     it("reads headers case-insensitively", () => {

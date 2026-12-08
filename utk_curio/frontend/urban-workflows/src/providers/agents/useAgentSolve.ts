@@ -355,7 +355,7 @@ export function useAgentSolve(opts: {
               // How far what the node reads has downloaded on its first use.
               : name === "node_download" ? downloadLine(payload) ?? "Running in the sandbox…"
               : name === "round_verdict"
-                ? `Round ${round ?? "?"}: ${payload.verdict === "pass" ? "passed ✓" : payload.verdict === "fail" ? "failed, fixing…" : "not verified (sandbox unreachable)"}`
+                ? `Round ${round ?? "?"}: ${payload.verdict === "pass" ? "passed ✓" : payload.verdict === "fail" ? "failed, fixing…" : "not verified (the sandbox could not run code)"}`
                 : null;
           if (line) narrateNodeSolve(attachmentId, line);
         });

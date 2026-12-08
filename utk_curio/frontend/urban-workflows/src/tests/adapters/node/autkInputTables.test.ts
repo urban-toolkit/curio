@@ -17,7 +17,7 @@ jest.mock("../../../services/api", () => ({ fetchData: (...a: any[]) => mockFetc
 // Virtual, as the other suites mock Autark: keyed by the package's name.
 jest.mock("@urban-toolkit/autk-db", () => ({
   DEFAULT_WORKSPACE_NAME: "autk",
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395",
+  DEFAULT_WORKSPACE_CRS: "EPSG:3395",
   AutkDb: function AutkDb() { return new mockTablesDb(); },
 }), { virtual: true });
 // The grammar's data entry with its own `enterWorkspace` and `tableKey`, and a
@@ -37,7 +37,7 @@ const mockCreateDataAdapter = jest.fn((...args: any[]) => {
   // Every other source as the grammar's own adapter loads it.
   const grammar = jest.requireActual("@urban-toolkit/autk-grammar/data").createDataAdapter(...args);
   return {
-    // As autk-grammar 5's adapter builds a heatmap: autk-db's buildHeatmap, with
+    // As autk-grammar 5.7.0's adapter builds a heatmap: autk-db's buildHeatmap, with
     // the grammar's joinDataRef as autk-db's tableJoinName, in its workspace.
     resolveSource: jest.fn(async (db: any, source: any) => {
       if (source.type !== "heatmap") return grammar.resolveSource(db, source);
@@ -68,8 +68,9 @@ class mockTablesDb {
     if (!this.tables.has(this.workspace)) this.tables.set(this.workspace, new Map());
     return this.tables.get(this.workspace)!;
   }
-  async loadGeojson({ outputTableName, geojsonObject, coordinateFormat, layerType }: any) {
-    mockCalls.push(["loadGeojson", outputTableName, this.workspace, coordinateFormat, layerType]);
+  // autk-grammar 5.7.0's data adapter hands a source's coordinateFormat to autk-db 5 as `sourceCrs`.
+  async loadGeojson({ outputTableName, geojsonObject, sourceCrs, layerType }: any) {
+    mockCalls.push(["loadGeojson", outputTableName, this.workspace, sourceCrs, layerType]);
     this.current().set(outputTableName, JSON.parse(JSON.stringify(geojsonObject)));
   }
   getLayersMetadata() {
@@ -113,7 +114,7 @@ class mockTablesDb {
       }],
     };
   }
-  getWorkspaceConfiguration() { return { coordinateFormat: "EPSG:3395", precisionGrid: 0.01 }; }
+  getWorkspaceConfiguration() { return { crs: "EPSG:3395", precisionGrid: 0.01 }; }
 }
 
 import {
@@ -168,7 +169,7 @@ async function sandboxLoad(sources: any[], inputs: Record<string, unknown> = {})
   // in this file to a generator, whose constructor is plain Function.
   const AsyncFunction = new Function("return (async () => {}).constructor")();
   return new AsyncFunction(
-    "AutkDb", "DEFAULT_WORKSPACE_COORDINATE_FORMAT", "createDataAdapter", "enterWorkspace", "tableKey", "__inputs", body,
+    "AutkDb", "DEFAULT_WORKSPACE_CRS", "createDataAdapter", "enterWorkspace", "tableKey", "__inputs", body,
   )(mockTablesDb, "EPSG:3395", mockCreateDataAdapter, enterWorkspace, tableKey, inputs);
 }
 
@@ -328,7 +329,7 @@ test("guard: a data section that reads no input table compiles with no input par
 
 // The sandbox's loader finds the input's tables by the names the node reads
 // its input by (autkSourcesFrom), from the inputs as the sandbox hands them to
-// node code (worker._to_js_value): each case gives the input the browser reads
+// node code (js_inputs.to_js_value): each case gives the input the browser reads
 // (what /get answers for each reference) and the one the sandbox gives the run.
 describe("the sandbox's loader names the input's tables as the node does", () => {
   const roadsRecord = { name: "loop_roads", type: "roads", geojson: points("loop_roads") };

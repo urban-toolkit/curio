@@ -8,12 +8,13 @@ run Node against that folder's ``node_modules`` and identify themselves to
 Overpass the same way.
 """
 
+import contextlib
 import json
 import os
 import pathlib
 
 from utk_curio import shipped
-from utk_curio.common.llm_endpoint import for_node_code
+from utk_curio.common.node_code_environment import for_node_code
 
 #: The folder that holds ``utk_curio/``: the repository root in a clone, the
 #: Docker image and CI; site-packages in a pip install.
@@ -60,22 +61,16 @@ def is_curio_package_json(path):
     return data.get('name') == 'curio' and isinstance(dependencies, dict) and AUTK_DB in dependencies
 
 
-def local_package_files(path):
-    """The files Curio's package.json at *path* installs packages from, by
-    their paths beside it: the ``file:`` spec of each dependency, such as the
-    vendored autk-db's tarball (``utk_curio/frontend/urban-workflows/vendor/autark/``).
-    A pip install's launcher writes each beside the package.json it writes.
-    Raises ValueError for a path that leaves that folder."""
+def file_dependencies(path):
+    """The dependencies Curio's package.json at *path* installs from a file
+    (a ``file:`` spec), each name with its spec. Curio's own names none: it
+    installs every package from npm, and a pip install carries no file to
+    install one from."""
     data = json.loads(pathlib.Path(path).read_text(encoding='utf-8'))
-    files = []
-    for spec in (data.get('dependencies') or {}).values():
-        if not isinstance(spec, str) or not spec.startswith('file:'):
-            continue
-        relative = pathlib.PurePosixPath(spec[len('file:'):])
-        if not relative.parts or relative.is_absolute() or '..' in relative.parts:
-            raise ValueError(f'{spec!r} in {path} names no file beside it')
-        files.append(relative)
-    return files
+    return {
+        name: spec for name, spec in (data.get('dependencies') or {}).items()
+        if isinstance(spec, str) and spec.startswith('file:')
+    }
 
 
 def state_dir():
@@ -116,39 +111,43 @@ def duckdb_extensions_dir():
 def link_duckdb_extensions(home, *, uid=None, gid=None):
     """Put a link to each of Curio's DuckDB extensions
     (:func:`duckdb_extensions_dir`) where duckdb-wasm's Node worker looks
-    under *home* (:data:`DUCKDB_EXTENSIONS_HOME`), and return the links.
+    under the folder *home*, open by descriptor (``exec_folders.Folder``,
+    :data:`DUCKDB_EXTENSIONS_HOME`), and return the links' paths.
 
     For a JavaScript run whose Node runs as the execution account, in a HOME
     of the run's own (``worker._node_home``): its node loads them as the
     sandbox's own Node loads the launcher's copies, and downloads nothing.
     The worker reads a file there with ``readFileSync``, which follows a link.
-    The folders made are *uid*'s and *gid*'s when given, so an extension
-    missing from Curio's copy still downloads into them.
+    The folders made are ``0700`` and *uid*'s and *gid*'s when given, so an
+    extension missing from Curio's copy still downloads into them. Each
+    folder is made and handed over, and each link made, by descriptor from
+    *home*, following no link (``exec_folders``).
     """
+    from utk_curio.sandbox.isolation import exec_folders
+
     source_root = duckdb_extensions_dir()
     if not source_root.is_dir():
         return []
     made = []
     for source in sorted(source_root.rglob('*.wasm')):
         relative = DUCKDB_EXTENSIONS_HOME / source.relative_to(source_root).as_posix()
-        folder = pathlib.Path(home)
-        for part in relative.parent.parts:
-            folder = folder / part
-            if not folder.is_dir():
-                folder.mkdir(mode=0o700)
-                if uid is not None:
-                    os.chown(folder, uid, -1 if gid is None else gid)
-        link = pathlib.Path(home, relative)
-        link.symlink_to(os.path.abspath(source))
-        made.append(link)
+        with contextlib.ExitStack() as held:
+            folder = home
+            for part in relative.parent.parts:
+                folder = held.enter_context(
+                    folder.child(part, create=True, mode=0o700, owner=uid, group=None if uid is None else gid)
+                )
+            exec_folders.make_link(folder, relative.name, os.path.abspath(source))
+            made.append(folder.at(relative.name))
     return made
 
 
 def node_env(base=None, node_modules=None):
     """The environment for a Node child: *base* (default ``os.environ``)
-    without what node code may not hold, the sandbox's token among it
-    (``common/llm_endpoint.for_node_code``), with *node_modules* (default
-    :func:`node_modules_dir`) first on ``NODE_PATH``.
+    without what node code may not hold, the sandbox's token among it, and
+    with what node code starts with, ``USE_HUB_KERNELS=NO``
+    (``common/node_code_environment.for_node_code``), with *node_modules*
+    (default :func:`node_modules_dir`) first on ``NODE_PATH``.
 
     ``NODE_PATH`` is consulted only by the CommonJS ``require()`` resolver, not
     by ESM, so it does not resolve a top-level autk-db import (callers rewrite

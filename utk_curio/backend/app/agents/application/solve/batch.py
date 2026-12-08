@@ -163,6 +163,7 @@ class SolveBatch:
         retry_of: str | None = None,
         catalog_rows: list | None = None,
         acting_user=None,
+        artifact_session: str | None = None,
         room_asker: agents_room.Asker | None = None,
     ):
         self.user_key = user_key
@@ -185,6 +186,8 @@ class SolveBatch:
         self.retry_of = retry_of
         self.catalog_rows = catalog_rows
         self.acting_user = acting_user
+        # The asker's session, read in the request: every node's runs carry it.
+        self.artifact_session = artifact_session
 
         self.results: dict[str, dict] = {}
         # dev/131 (owner correction): consecutive passes in which a node's every
@@ -559,7 +562,7 @@ class SolveBatch:
             return self._verified_not_executable(node_id, outcome, evidence, trail)
         if outcome.get("verdict") == "infrastructure":
             reason = (
-                "not verified (sandbox unreachable): "
+                "not verified (the sandbox could not run code): "
                 + kept_text.kept(evidence.get("detail"), None, 160)
                 + "; nothing was run or written; Retry when the sandbox is back"
             )
@@ -2042,6 +2045,7 @@ class SolveBatch:
             result_summary_fn=self.schema_of_artifact,
             exec_user_key=self.user_key,
             acting_user=self.acting_user,
+            artifact_session=self.artifact_session,
             secrets_fn=agents_grounding._exec_secrets_resolver(
                 agents_grounding._keys_of(self.solve_ground, self.user_key, self.acting_user)),
             prior_outputs_fn=lambda: {

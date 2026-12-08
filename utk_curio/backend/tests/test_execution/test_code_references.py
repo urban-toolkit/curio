@@ -601,7 +601,8 @@ class TestSeveralInputs:
         assert payload["dataType"] == "outputs"
         a_path = report["nodes"]["a"]["output"]["path"]
         b_path = report["nodes"]["b"]["output"]["path"]
-        assert payload["file_path"].index(a_path) < payload["file_path"].index(b_path)
+        paths = [ref["path"] for ref in payload["file_path"]]
+        assert paths.index(a_path) < paths.index(b_path)
 
     def test_a_chip_for_an_input_with_no_edge_fails_the_node_without_the_sandbox(self, tmp_curio):
         rec = _RecordingExec()

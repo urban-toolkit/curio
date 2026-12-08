@@ -1651,6 +1651,18 @@ the model's server stopped sending: nothing came for {seconds} s after the last 
 
 the model's server stopped sending: nothing came for {seconds} s after it was asked, so Curio stopped waiting for its reply
 
+## turn.prompt-blocked
+
+Gemini blocked the prompt ({reason}), so the model wrote no reply
+
+## turn.reply-stopped
+
+Gemini stopped the model's reply ({reason}) before the model finished it
+
+## turn.address-refused
+
+this Curio sends a model's requests only to public internet addresses, and could not confirm that this endpoint has one
+
 ## request.call-arguments-not-json
 
 the arguments are not valid JSON: {exc}

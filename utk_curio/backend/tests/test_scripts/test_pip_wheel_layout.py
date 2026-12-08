@@ -143,22 +143,16 @@ def _read(pip_install, reader: str):
 
 def _frontend_kept() -> list[tuple[str, ...]]:
     """What the project keeps of the frontend, by path under ``utk_curio/``:
-    the files it shares with the backend, and each file the repository's
-    package.json installs the sandbox's Node.js packages from (the vendored
-    autk-db's tarball)."""
-    from utk_curio.sandbox.util.node_runtime import local_package_files
-
-    local = [PurePosixPath(rel).relative_to("utk_curio").parts for rel in local_package_files(REPO / "package.json")]
-    return [SHARED_WITH_THE_FRONTEND.parts, *local]
+    the files it shares with the backend."""
+    return [SHARED_WITH_THE_FRONTEND.parts]
 
 
 def _code_only(directory: str, names: list[str]) -> set[str]:
     """What the project leaves out of the checkout's ``utk_curio/``: the
-    frontend but for the files it shares with the backend and the files the
-    sandbox's Node.js packages install from, and the test suites, which the
-    probe never runs, compiled files, hidden folders such as a run's
-    ``.curio``, and a record of a local release build (the project records
-    its own)."""
+    frontend but for the files it shares with the backend, and the test
+    suites, which the probe never runs, compiled files, hidden folders such as
+    a run's ``.curio``, and a record of a local release build (the project
+    records its own)."""
     here = Path(directory)
     ignored = {
         name for name in names
@@ -450,20 +444,31 @@ def test_a_pip_install_seeds_the_sandbox_with_the_duckdb_extensions_it_ships(pip
     assert seeded == vendored, f"seeded {sorted(seeded)}, the package ships {sorted(vendored)}"
 
 
-def test_a_pip_installs_launcher_writes_the_sandboxs_package_files_with_the_tarballs_they_install_from(pip_install):
+def test_a_pip_installs_launcher_writes_the_sandboxs_package_files_which_install_from_npm_only(pip_install):
     """The launcher writes into a pip install's folder for the sandbox's
     Node.js packages (``.curio/nodejs`` in the launch folder) the package.json
-    and package-lock.json the wheel ships and, at their paths beside them, the
-    files that package.json installs a package from (the vendored autk-db's
-    tarball), byte for byte as the repository holds them, so npm installs
-    there from what the wheel carries."""
-    from utk_curio.sandbox.util.node_runtime import local_package_files
+    and package-lock.json the wheel ships, byte for byte as the repository
+    holds them, and nothing else: that package.json installs no package from a
+    file, and every package its lockfile names comes from the npm registry with
+    its integrity, so npm installs there from the registry alone."""
+    from utk_curio.sandbox.util.node_runtime import file_dependencies
 
-    local = [rel.as_posix() for rel in local_package_files(REPO / "package.json")]
-    assert local, "the repository's package.json installs no package from a file of its own"
+    assert file_dependencies(REPO / "package.json") == {}, (
+        "the repository's package.json installs a package from a file, which a pip install does not carry"
+    )
+    installed = json.loads((REPO / "package-lock.json").read_text(encoding="utf-8"))["packages"]
+    elsewhere = {
+        path: entry.get("resolved")
+        for path, entry in installed.items()
+        if path and not (
+            str(entry.get("resolved", "")).startswith("https://registry.npmjs.org/")
+            and str(entry.get("integrity", "")).startswith("sha512-")
+        )
+    }
+    assert elsewhere == {}, f"the repository's lockfile installs these from elsewhere than npm: {elsewhere}"
     found = _read(pip_install, "sandbox_node_packages")
     assert Path(found["folder"]).resolve() == (pip_install.launch / ".curio" / "nodejs").resolve()
-    expected = {name: _sha256((REPO / name).read_bytes()) for name in ("package.json", "package-lock.json", *local)}
+    expected = {name: _sha256((REPO / name).read_bytes()) for name in ("package.json", "package-lock.json")}
     assert found["files"] == expected, (
         f"the sandbox's Node.js folder of a pip install holds {sorted(found['files'])}, not {sorted(expected)}"
     )

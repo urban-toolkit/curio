@@ -493,6 +493,23 @@ def _add_overlay_to_path(overlay_dir):
 # Rebuilding the node's input
 # ---------------------------------------------------------------------------
 
+#: What an input fails with when a raster it holds inline names no file
+#: staged for it (:func:`_staged_raster`).
+NOT_STAGED = "a raster this input holds is read from the file staged for it"
+
+
+def _staged_raster(scratch_dir, name):
+    """The raster the parent staged in *scratch_dir* as *name*
+    (``staging._stage_inline``), opened: a file in that directory."""
+    from utk_curio.sandbox.reads import geo_open
+
+    folder = os.path.realpath(scratch_dir)
+    path = os.path.realpath(os.path.join(folder, name))
+    if os.path.dirname(path) != folder or not os.path.isfile(path):
+        raise KeyError(NOT_STAGED)
+    return geo_open.raster(path)
+
+
 def rebuild_input(spec, scratch_dir):
     """Turn a parent-authored input spec back into the object user code expects.
 
@@ -524,21 +541,34 @@ def rebuild_input(spec, scratch_dir):
             return read_stored(value)
         return read_stored(value, lambda index, _elem: rebuild_input(refs[index], scratch_dir))
 
+    if kind == "inline":
+        # An element an 'outputs' input holds itself, such as the envelope of
+        # a layer a Data Pool hands on, read as the in-process path reads it
+        # (worker._resolve_outputs_elem). Each Python node's raster in it
+        # names the file the parent staged it as (staging._stage_inline),
+        # which is read from the scratch directory (_staged_raster).
+        from utk_curio.sandbox.util.stored_inputs import read_element
+
+        with open(os.path.join(scratch_dir, spec["file"]), encoding="utf-8") as handle:
+            value = json.load(handle)
+        return read_element(value, raster_from=lambda envelope: _staged_raster(scratch_dir, envelope["data"]))
+
     if kind == "dataframe":
         import pandas as pd
         from utk_curio.sandbox.util import codec
 
-        frame = pd.read_parquet(os.path.join(scratch_dir, spec["file"]))
+        path = os.path.join(scratch_dir, spec["file"])
+        frame = pd.read_parquet(path)
         frame = codec._restore_frame_from_parquet(
-            frame, spec.get("encoded_object_columns") or []
+            frame, spec.get("encoded_object_columns") or [], source=path
         )
         return codec.restore_table_metadata(frame, spec.get("frame_metadata"))
 
     if kind == "geodataframe":
-        import geopandas as gpd
+        from utk_curio.sandbox.reads import geo_open
         from utk_curio.sandbox.util import codec
 
-        frame = gpd.read_parquet(os.path.join(scratch_dir, spec["file"]))
+        frame = geo_open.geoframe(os.path.join(scratch_dir, spec["file"]))
         frame = codec._restore_frame_from_parquet(
             frame,
             spec.get("encoded_object_columns") or [],
@@ -550,9 +580,9 @@ def rebuild_input(spec, scratch_dir):
         return frame
 
     if kind == "raster":
-        import rasterio
+        from utk_curio.sandbox.reads import geo_open
 
-        return rasterio.open(os.path.join(scratch_dir, spec["file"]))
+        return geo_open.raster(os.path.join(scratch_dir, spec["file"]))
 
     if kind == "sequence":
         items = [rebuild_input(item, scratch_dir) for item in spec["items"]]
@@ -974,10 +1004,24 @@ def main(request, namespace_factory, *, uid=None, gid=None, require_seccomp=Fals
         os._exit(3)
 
     try:
-        manifest = run_node(request, namespace_factory)
+        read = request.get("read")
+        if isinstance(read, dict):
+            manifest = run_read(read, scratch_dir)
+        else:
+            manifest = run_node(request, namespace_factory)
         write_result(manifest, scratch_dir)
     # Whatever escapes the run, a node's sys.exit() included, ends the child
     # here: nothing below a fork may run the zygote's code.
     except BaseException:
         os._exit(4)
     os._exit(0)
+
+
+def run_read(read, scratch_dir):
+    """What a read's child does in place of a node's run, once confined: the
+    read ``read`` names (``reads.run_in_a_child``), with GDAL's block cache
+    held to the read's share (``reads.GDAL_CACHE_MB``). No node code runs."""
+    from utk_curio.sandbox import reads
+
+    os.environ["GDAL_CACHEMAX"] = str(reads.GDAL_CACHE_MB)
+    return reads.run_in_a_child(read, scratch_dir)

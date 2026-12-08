@@ -15,6 +15,7 @@ deliberately: a compromised child cannot reach the check that stops it reading
 another session's artifacts.
 """
 
+import functools
 import json
 import os
 
@@ -25,26 +26,11 @@ from shapely.geometry import Point
 
 from utk_curio.sandbox.isolation import child, protocol
 from utk_curio.sandbox.util import staging
-from utk_curio.sandbox.util.db import init_db, release_connection
 from utk_curio.sandbox.util.parsers import load_from_duckdb, save_to_duckdb
 
+from .conftest import _pool_raster, _raster, _rebuilt_rasters, _stored_bundle, _stored_with_rasters
 
-@pytest.fixture
-def workspace(tmp_path, monkeypatch):
-    """A throwaway artifact store, the idiom from test_json_artifact_writer."""
-    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
-    monkeypatch.setenv("CURIO_SHARED_DATA", str(tmp_path / "data"))
-    release_connection()
-    init_db()
-    yield tmp_path
-    release_connection()
-
-
-@pytest.fixture
-def scratch(tmp_path):
-    path = tmp_path / "scratch"
-    path.mkdir(exist_ok=True)
-    return path
+# ``workspace`` and ``scratch`` are the suite's fixtures (conftest.py).
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +169,205 @@ def test_a_missing_artifact_reports_as_missing(workspace, scratch):
 
 
 # ---------------------------------------------------------------------------
+# A raster an input holds inline is staged from the output it was read from
+# (the helpers are the suite's: conftest.py)
+# ---------------------------------------------------------------------------
+
+def test_a_raster_held_inline_is_staged_from_the_output_it_was_read_from(workspace, scratch):
+    """The child reads the raster from the scratch directory, staged from
+    the output and part the envelope names, as a stored raster is staged."""
+    dem = _raster(workspace, "dem.tif", 4)
+    other = _raster(workspace, "other.tif", 3)
+    other.close()
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "mine", dem)
+
+    spec = staging.stage_outputs_list([_pool_raster(art_id, 1, workspace / "other.tif")], scratch, session_id="mine")
+
+    written = (scratch / spec["items"][0]["file"]).read_text(encoding="utf-8")
+    assert "other.tif" not in written, written
+    staged = scratch / json.loads(written)["data"]
+    assert os.path.dirname(os.path.realpath(staged)) == os.path.realpath(scratch)
+    assert staged.read_bytes() == (workspace / "dem.tif").read_bytes()
+    [(name, width, metadata)] = _rebuilt_rasters(spec, scratch)
+    assert os.path.dirname(os.path.realpath(name)) == os.path.realpath(scratch)
+    assert (width, metadata) == (4, {"name": "dem"})
+
+
+def test_a_raster_held_inline_counts_a_dicts_values_as_the_canvas_counts_them(workspace, scratch):
+    """``part`` counts a dict's values in the order a page reads its keys,
+    whole numbers first by their value (``rasters._parts``), as the Data
+    Pool counts them."""
+    later = _raster(workspace, "2021.tif", 4)
+    earlier = _raster(workspace, "2020.tif", 3)
+    art_id = _stored_with_rasters(
+        {"roads": pd.DataFrame({"a": [1]}), "2021": later, "2020": earlier}, "mine", later, earlier,
+    )
+
+    spec = staging.stage_outputs_list(
+        [_pool_raster(art_id, 0, workspace / "2021.tif"), _pool_raster(art_id, 1, workspace / "2020.tif")],
+        scratch, session_id="mine",
+    )
+
+    assert [width for _name, width, _metadata in _rebuilt_rasters(spec, scratch)] == [3, 4]
+
+
+def test_a_raster_held_inline_from_another_sessions_output_is_refused(workspace, scratch):
+    dem = _raster(workspace, "dem.tif", 4)
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "session-a", dem)
+
+    with pytest.raises(KeyError, match=f"No artifact with id {art_id}"):
+        staging.stage_outputs_list([_pool_raster(art_id, 1, workspace / "dem.tif")], scratch, session_id="session-b")
+    assert not list(scratch.glob("*.tif"))
+
+
+def test_a_raster_held_inline_is_staged_under_the_session_the_backend_names_for_its_output(workspace, scratch):
+    """A run that is not kept reads the kept output its input names under
+    the session that made it, which the backend names (``saved_paths``): so
+    does a raster held inline, which names that output."""
+    dem = _raster(workspace, "dem.tif", 4)
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "kept-session", dem)
+
+    spec = staging.stage_outputs_list(
+        [_pool_raster(art_id, 1, workspace / "dem.tif")], scratch, session_id="sign-in",
+        saved_paths={art_id: {"session": "kept-session"}},
+    )
+
+    [(name, width, _metadata)] = _rebuilt_rasters(spec, scratch)
+    assert os.path.dirname(os.path.realpath(name)) == os.path.realpath(scratch)
+    assert width == 4
+
+
+def test_a_raster_held_inline_that_names_no_output_is_refused(workspace, scratch):
+    dem = _raster(workspace, "dem.tif", 4)
+    dem.close()
+
+    with pytest.raises(KeyError, match="names no stored output"):
+        staging.stage_outputs_list([{"dataType": "raster", "data": str(workspace / "dem.tif")}], scratch,
+                                   session_id="mine")
+    assert not list(scratch.glob("*.tif"))
+
+
+@pytest.mark.parametrize("part", [0, 2, "1"])
+def test_a_raster_held_inline_whose_part_holds_no_raster_is_refused(workspace, scratch, part):
+    dem = _raster(workspace, "dem.tif", 4)
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "mine", dem)
+
+    with pytest.raises(KeyError, match="is not a raster"):
+        staging.stage_outputs_list([_pool_raster(art_id, part, workspace / "dem.tif")], scratch, session_id="mine")
+
+
+def test_a_raster_in_an_envelope_held_inline_is_staged_and_the_request_keeps_what_it_sent(workspace, scratch):
+    """A raster in an ``outputs`` envelope the input holds is read from the
+    output it was read from too, written in a copy of its envelope, and the
+    request's element is left as it came."""
+    dem = _raster(workspace, "dem.tif", 4)
+    other = _raster(workspace, "other.tif", 3)
+    other.close()
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "mine", dem)
+    element = {"dataType": "outputs", "data": [{"dataType": "int", "data": 7},
+                                               _pool_raster(art_id, 1, workspace / "other.tif")]}
+    sent = json.loads(json.dumps(element))
+
+    spec = staging.stage_outputs_list([element], scratch, session_id="mine")
+
+    assert element == sent
+    written = (scratch / spec["items"][0]["file"]).read_text(encoding="utf-8")
+    assert "other.tif" not in written, written
+    [(number, raster)] = child.rebuild_input(spec, scratch)
+    try:
+        assert number == 7
+        assert os.path.dirname(os.path.realpath(raster.name)) == os.path.realpath(scratch)
+        assert raster.width == 4
+    finally:
+        raster.close()
+
+
+def test_a_requests_list_holding_a_raster_inline_is_staged_from_the_output_it_names(workspace, scratch):
+    """An ``outputs`` input the request carries as a list reaches
+    ``runner._build_input_spec`` as that list: a Python node's raster it
+    holds inline is read from the output it names."""
+    from utk_curio.sandbox.isolation import runner
+
+    dem = _raster(workspace, "dem.tif", 4)
+    other = _raster(workspace, "other.tif", 3)
+    other.close()
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "mine", dem)
+
+    spec = runner._build_input_spec(
+        str([_pool_raster(art_id, 1, workspace / "other.tif")]), "outputs", str(scratch), "mine",
+    )
+
+    [(name, width, _metadata)] = _rebuilt_rasters(spec, scratch)
+    assert os.path.dirname(os.path.realpath(name)) == os.path.realpath(scratch)
+    assert width == 4
+
+
+@pytest.mark.parametrize("in_an_envelope", [False, True], ids=["raster", "raster-in-an-envelope"])
+def test_an_isolated_run_refuses_a_stored_bundle_whose_raster_names_an_output(
+    workspace, scratch, monkeypatch, in_an_envelope,
+):
+    """A bundle stored whole reaches a node as its wrapper's one id
+    (``runner._build_input_spec``). A Python node's raster one of its
+    elements holds, itself or in an ``outputs`` envelope, fails the input
+    with ``STORED_RASTER_BY_NAME`` before anything of the bundle is staged,
+    and the node's run gives that message without starting its child."""
+    from utk_curio.sandbox.isolation import runner, supervisor
+
+    dem = _raster(workspace, "dem.tif", 4)
+    other = _raster(workspace, "other.tif", 3)
+    other.close()
+    art_id = _stored_with_rasters((pd.DataFrame({"a": [1]}), dem), "mine", dem)
+    element = _pool_raster(art_id, 1, workspace / "other.tif")
+    if in_an_envelope:
+        element = {"dataType": "outputs", "data": [{"dataType": "int", "data": 7}, element]}
+    bundle_id = _stored_bundle(element)
+
+    try:
+        runner._build_input_spec(bundle_id, "outputs", str(scratch), "mine")
+    except KeyError as error:
+        refused = error
+    else:
+        refused = None
+
+    staged = sorted(path.name for path in scratch.iterdir())
+    assert staged == [], f"the stored bundle was staged: {staged}"
+    from utk_curio.sandbox.util.stored_inputs import STORED_RASTER_BY_NAME
+
+    assert refused is not None and refused.args == (STORED_RASTER_BY_NAME,), refused
+
+    started = []
+    monkeypatch.setattr(supervisor, "ZygoteClient", lambda socket_path: started.append(socket_path))
+    config = runner.IsolationConfig(socket_path=str(workspace / "exec.sock"), limits={}, wall_timeout=5)
+    result = runner.execute_isolated(
+        "    return input_0\n", bundle_id, "curio.builtin/python-computation", "outputs",
+        session_id="mine", config=config,
+    )
+
+    assert started == [], "the run started its child"
+    assert result["stderr"] == f"This node's input could not be loaded: {KeyError(STORED_RASTER_BY_NAME)}"
+
+
+# ---------------------------------------------------------------------------
+# A value an input holds inline reaches the child as it came
+# ---------------------------------------------------------------------------
+
+def test_a_value_held_inline_with_a_lone_surrogate_reaches_the_child_as_it_came(workspace, scratch):
+    """A request's JSON can hold a lone surrogate, which UTF-8 cannot: the
+    element is staged all the same, and the child reads it as the in-process
+    path reads it (``stored_inputs.read_element``). A list keeps its items as
+    they came on both paths; a table cannot hold one on either."""
+    from utk_curio.sandbox.util.stored_inputs import read_element
+
+    name = "Caf" + chr(0xD800)
+    element = {"dataType": "list", "data": [name, "Bar"]}
+
+    spec = staging.stage_outputs_list([element], scratch)
+
+    [rebuilt] = child.rebuild_input(spec, scratch)
+    assert rebuilt == [name, "Bar"] == read_element(json.loads(json.dumps(element)))
+
+
+# ---------------------------------------------------------------------------
 # scratch -> store
 # ---------------------------------------------------------------------------
 
@@ -310,6 +495,89 @@ def test_persist_refuses_a_descriptor_naming_a_missing_file(workspace, scratch):
         )
 
 
+def _a_link_to(text):
+    """What makes a link at a path, to a file of its own that holds *text*."""
+
+    def make(path):
+        target = path.parent.parent / f"linked-{path.name}"
+        target.write_text(text, encoding="utf-8")
+        os.symlink(target, path)
+
+    return make
+
+
+@pytest.mark.parametrize("make,kind,name", [
+    (os.mkfifo, "dataframe", "out.parquet"),
+    (os.mkdir, "list", "out.json"),
+    (_a_link_to("[1, 2]"), "list", "out.json"),
+], ids=["a-named-pipe-as-a-frame", "a-folder-as-a-list", "a-link-as-a-list"])
+def test_a_run_output_that_is_not_a_regular_file_is_refused(workspace, scratch, make, kind, name):
+    """A named pipe named as a frame's file, or a folder or a link named as a
+    list's, fails the persist as a file that is not there does: no row names
+    it, and it stays where the child left it."""
+    import stat
+
+    from utk_curio.sandbox.util.db import get_connection
+
+    source = scratch / name
+    make(source)
+    made = stat.S_IFMT(os.lstat(source).st_mode)
+
+    with pytest.raises(staging.StagingError, match="child named an output that is not a regular file"):
+        staging.persist_output({"kind": kind, "file": name, "path": str(source), "meta": {}})
+
+    assert get_connection().execute("SELECT count(*) FROM artifacts").fetchone() == (0,)
+    assert stat.S_IFMT(os.lstat(source).st_mode) == made
+
+
+def _on_a_thread(call, pipe, *, seconds=5.0):
+    """What *call* returned or raised, run on a thread of its own, and
+    whether *pipe* was opened to write before it ended: *pipe* itself, never
+    through a link."""
+    import contextlib
+    import threading
+    import time
+
+    outcome = {}
+
+    def run():
+        try:
+            outcome["returned"] = call()
+        except Exception as error:  # noqa: BLE001 - the test reads what it raised
+            outcome["raised"] = error
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(seconds)
+    opened = False
+    until = time.monotonic() + seconds
+    while worker.is_alive() and time.monotonic() < until:
+        with contextlib.suppress(OSError):
+            os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW))
+            opened = True
+        worker.join(0.1)
+    return outcome, opened
+
+
+@pytest.mark.parametrize("make", [
+    os.mkfifo, os.mkdir, _a_link_to(json.dumps({"ok": True, "output": {"kind": "int", "value": 7}})),
+], ids=["a-named-pipe", "a-folder", "a-link"])
+def test_a_result_manifest_that_is_not_a_regular_file_is_refused(scratch, make):
+    """A child whose result manifest is a named pipe, a folder or a link,
+    even a link to a manifest, fails with a clear message, as one that left
+    none does."""
+    from utk_curio.sandbox.isolation import supervisor
+
+    path = scratch / child.RESULT_FILENAME
+    make(path)
+
+    outcome, opened = _on_a_thread(lambda: supervisor.read_child_manifest(str(scratch)), path)
+
+    assert isinstance(outcome.get("raised"), supervisor.IsolatedExecutionError), outcome
+    assert "result manifest is not a regular file" in str(outcome["raised"])
+    assert not opened
+
+
 def _child_file(scratch, kind, *, mode=0o666):
     """The descriptor of a file a child left for *kind*, at *mode*: 0o666 is
     what a child's file is under ``umask 000``."""
@@ -387,6 +655,107 @@ def test_a_file_that_cannot_be_taken_fails_the_persist_and_goes(workspace, scrat
 
     assert _stored_files(workspace) == []
     assert get_connection().execute("SELECT count(*) FROM artifacts").fetchone() == (0,)
+
+
+def test_a_named_file_that_cannot_be_taken_leaves_no_folder_behind(workspace, scratch, monkeypatch):
+    """A file a run's text output names that cannot be taken from the child
+    fails as any file that cannot be taken does, and leaves no empty folder
+    of the run's files behind."""
+    from utk_curio.sandbox.util import output_files
+    from utk_curio.sandbox.util.parsers import _make_id
+
+    def refuse(*_args):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(staging.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(staging.os, "fchown", refuse)
+    (scratch / "trees.csv").write_text("tree\noak\n", encoding="utf-8")
+    art_id = _make_id()
+
+    with pytest.raises(staging.StagingError, match="could not take trees.csv from the child"):
+        output_files.keep_named_file(
+            {"kind": "str", "value": "trees.csv"}, str(scratch), ["trees.csv"], art_id, exec_uid=1000,
+        )
+
+    assert not os.path.lexists(output_files.run_output_dir(art_id))
+
+
+def _inode_of(path, dir_fd):
+    """``(device, inode)`` of *path* itself, in the folder *dir_fd* when one
+    is given, or None when nothing is there."""
+    try:
+        status = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
+    except (OSError, TypeError):
+        return None  # nothing there, or not a name: not the run's file
+    return status.st_dev, status.st_ino
+
+
+def _replacing_first(replaced, checked, swap, real, source, *args, **kwargs):
+    """A move or a second name (*real*) of *source*, made just after *swap*
+    when it is the first that reaches the file *checked*."""
+    if not replaced and _inode_of(source, kwargs.get("src_dir_fd")) == checked:
+        replaced.append(source)
+        swap()
+    return real(source, *args, **kwargs)
+
+
+def test_a_run_file_is_kept_as_the_file_that_was_checked(workspace, scratch, monkeypatch, tmp_path):
+    """The file a run's text output names is kept in the run's folder as the
+    file that was checked, even when its name in the scratch directory leads
+    to a link once the check is done, just as the file is moved into the
+    run's folder: the folder holds the bytes the run wrote, and no link."""
+    from utk_curio.sandbox.util import output_files
+    from utk_curio.sandbox.util.parsers import _make_id
+
+    elsewhere = tmp_path / "elsewhere.csv"
+    elsewhere.write_text("elsewhere\n", encoding="utf-8")
+    written = scratch / "trees.csv"
+    written.write_text("tree\noak\n", encoding="utf-8")
+    status = os.lstat(written)
+    real_rename, real_symlink = os.rename, os.symlink
+
+    def swap():
+        real_rename(written, tmp_path / "aside.csv")
+        real_symlink(elsewhere, written)
+
+    replaced = []
+    for name in ("rename", "replace", "link"):
+        monkeypatch.setattr(os, name, functools.partial(
+            _replacing_first, replaced, (status.st_dev, status.st_ino), swap, getattr(os, name),
+        ))
+    art_id = _make_id()
+
+    kept = output_files.keep_named_file(
+        {"kind": "str", "value": "trees.csv"}, str(scratch), ["trees.csv"], art_id,
+    )
+
+    assert replaced, "the file was never moved into the run's folder"
+    folder = output_files.run_output_dir(art_id)
+    assert not os.path.islink(folder / "trees.csv"), "the run's folder keeps a link"
+    assert kept == folder / "trees.csv"
+    assert kept.read_text(encoding="utf-8") == "tree\noak\n"
+    assert os.listdir(folder) == ["trees.csv"]
+    assert elsewhere.read_text(encoding="utf-8") == "elsewhere\n"
+
+
+@pytest.mark.parametrize("make", [os.mkfifo, os.mkdir], ids=["a-named-pipe", "a-folder"])
+def test_a_file_to_take_that_is_not_a_regular_file_fails_the_persist_and_goes(scratch, monkeypatch, make):
+    """With an execution account, a file the store would take from a child
+    that is not a regular file is not taken: it fails the persist as a file
+    that cannot be taken does, and goes."""
+    taken = []
+    monkeypatch.setattr(staging.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(staging.os, "fchown", lambda *args: taken.append(args))
+    path = scratch / "taken.parquet"
+    make(path)
+
+    outcome, opened = _on_a_thread(lambda: staging._take_from_child(str(path)), path)
+
+    assert isinstance(outcome.get("raised"), staging.StagingError), outcome
+    assert "could not take taken.parquet from the child: not a regular file" in str(outcome["raised"])
+    assert not opened
+    assert taken == []
+    assert not os.path.lexists(path)
 
 
 def test_persist_moves_the_childs_file_and_copies_nothing(workspace, scratch):

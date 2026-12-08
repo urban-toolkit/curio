@@ -4,24 +4,29 @@ across restarts.
 ``agents/infrastructure/providers.py`` records each request on this Curio's
 own endpoint (``ProviderConfig.on_deployment``) here once, as it ends
 (:func:`record`): its time, from before it was asked to its end; a stream's
-time to its first word or call; the output tokens its provider reported; and
-whether it failed (raised). A request on a key a user set for their own is not
-recorded, so no model name a user typed reaches this public page.
+time to its first word or call; the input and output tokens its provider
+reported; and whether it failed (raised). A request on a key a user set for
+their own is not recorded, so no model name a user typed reaches this public
+page.
 
 The rows are the monitor history ``llm`` (``history.py``), one file every
 backend process writes, ``llm.json`` in the monitor folder: a request adds to
 the row its process holds for its 5 minutes and model, which the process's
 writer adds to the file's within a minute. A row holds sums alone, so the rows
 of any number of processes add up exactly: ``{at, span, model, requests,
-failed, ms, buckets, firstTokenMs, firstTokens, outputTokens, outputMs}``, the
-requests and those that failed, their total milliseconds and their count in
-each of the 19 duration buckets (``durations.py``), the total milliseconds to
-the first token of the streams that wrote one and how many did, and the output
-tokens of the requests whose provider reported them with those requests' total
+failed, ms, buckets, firstTokenMs, firstTokens, inputTokens, outputTokens,
+outputMs}``, the requests and those that failed, their total milliseconds and
+their count in each of the 19 duration buckets (``durations.py``), the total
+milliseconds to the first token of the streams that wrote one and how many
+did, the input tokens the requests' providers reported, and the output tokens
+of the requests whose provider reported them with those requests' total
 milliseconds. The route reads the file alone, so a request shows once its
 process wrote it, and each process's requests count once. The file is in
 format :data:`FILE_FORMAT`: one of the earlier buckets (from 50 ms) reads as
-empty and the next write replaces it.
+empty and the next write replaces it. Input tokens joined the rows after the
+rest: a row written before them holds none and reads as 0 of them
+(:func:`_filled`), its other sums as they were, so the file keeps its format
+and its 90 days.
 
 ``GET /api/monitor/llm`` publishes :func:`snapshot`: three views of the rows,
 the last 24 hours (the current 5-minute slot and the 287 before it) in 5-minute
@@ -30,9 +35,11 @@ and the last 90 days (the current UTC day and the 89 before it) in daily rows.
 Each view gives its first and last row's start, its rows' requests, failures
 and milliseconds by model for its chart, and, over the whole view, each
 model's and all models' requests, failed requests, average and 95th percentile
-time, average time to the first token, and output tokens per second (the
-output tokens over the time of the requests that reported them). A row dated
-past the current 5 minutes (a clock set back) is kept, outside the views.
+time, average time to the first token, output tokens per second (the output
+tokens over the time of the requests that reported them), and input and output
+tokens. /monitor's AI row reads each model's last 7 days from the 7-day view
+(``status.py``). A row dated past the current 5 minutes (a clock set back) is
+kept, outside the views.
 
 THE ONE FREE TEXT ON AN AGGREGATE ROUTE: the names of this Curio's models,
 which the operator's endpoint file gives. A name that is not plainly a model's
@@ -79,7 +86,10 @@ FILE_FORMAT = 3
 #: What a row counts: its model.
 _IDENTITY = ("model",)
 #: A row's sums besides its duration buckets, each a whole number.
-_SUMS = ("requests", "failed", "ms", "firstTokenMs", "firstTokens", "outputTokens", "outputMs")
+_SUMS = ("requests", "failed", "ms", "firstTokenMs", "firstTokens", "inputTokens", "outputTokens", "outputMs")
+#: The sums that joined the rows after the rest, which a row written before
+#: them holds none of and reads as 0 of (:func:`_filled`).
+_ADDED_SUMS = ("inputTokens",)
 #: The views the route gives: each one's name, the time a row of it covers,
 #: and how many such times it spans, the current one among them.
 _VIEWS = (
@@ -154,20 +164,22 @@ def _history_now() -> datetime:
 
 
 #: Each row: ``{at, span, model, requests, failed, ms, buckets, firstTokenMs,
-#: firstTokens, outputTokens, outputMs}``.
+#: firstTokens, inputTokens, outputTokens, outputMs}``.
 HISTORY = monitor_history.History("llm", identity=_IDENTITY, admit=_admitted, clock=_history_now,
                                   file_format=FILE_FORMAT)
 
 
-def record(model, *, ms, first_token_ms=None, output_tokens=None, failed: bool = False) -> None:
+def record(model, *, ms, first_token_ms=None, input_tokens=None, output_tokens=None,
+           failed: bool = False) -> None:
     """Count one request on this Curio's own endpoint that *model* answered,
     now: its time in milliseconds (*ms*), a stream's time to its first word or
     call (*first_token_ms*, None for a request that is not streamed or that
-    wrote none), the output tokens its provider reported (None when it
-    reported none), and whether it *failed*. Never raises."""
+    wrote none), the input and output tokens its provider reported (each
+    None when it reported none), and whether it *failed*. Never raises."""
     try:
         duration = durations.whole_ms(ms)
         first = None if first_token_ms is None else durations.whole_ms(first_token_ms)
+        read = _count(input_tokens)
         tokens = _count(output_tokens)
         HISTORY.add({
             "model": public_model_name(model),
@@ -177,6 +189,7 @@ def record(model, *, ms, first_token_ms=None, output_tokens=None, failed: bool =
             "buckets": durations.counts(ms),
             "firstTokenMs": 0 if first is None else first,
             "firstTokens": 0 if first is None else 1,
+            "inputTokens": 0 if read is None else read,
             "outputTokens": 0 if tokens is None else tokens,
             "outputMs": 0 if tokens is None else duration,
         }, at=_now())
@@ -223,6 +236,15 @@ def _whole(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _filled(row):
+    """*row* with each sum of :data:`_ADDED_SUMS` it lacks as 0: a row
+    written before that sum was kept counted none of it, and its other sums
+    stand as they were."""
+    if not isinstance(row, dict) or all(field in row for field in _ADDED_SUMS):
+        return row
+    return {**dict.fromkeys(_ADDED_SUMS, 0), **row}
+
+
 def _readable(row) -> bool:
     """Whether *row* is one this version counts: a model, whole sums, and
     whole bucket counts."""
@@ -253,7 +275,8 @@ def _stats(total: dict) -> dict:
     """What the page shows of *total*, the sums of some rows: its requests and
     failed requests, the average and 95th percentile time, the average time
     to the first token, and the output tokens per second, each None when no
-    request gave it."""
+    request gave it; and the input and output tokens the requests' providers
+    reported, 0 when none did."""
     output_ms = total["outputMs"]
     return {
         "requests": total["requests"],
@@ -262,6 +285,8 @@ def _stats(total: dict) -> dict:
         "p95Ms": _rounded(durations.percentile(total["buckets"])),
         "firstTokenMs": _rounded(durations.average(total["firstTokenMs"], total["firstTokens"])),
         "tokensPerSecond": round(total["outputTokens"] * 1000 / output_ms, 1) if output_ms > 0 else None,
+        "inputTokens": total["inputTokens"],
+        "outputTokens": total["outputTokens"],
     }
 
 
@@ -325,7 +350,7 @@ def _summarise() -> dict:
     now = _now()
     # A row dated past the current 5 minutes (a clock set back) is in no view.
     current = _last_start(now, timedelta(minutes=5)).strftime(monitor_history.SLOT)
-    rows = _folded([row for row in HISTORY.rows(now=now) if _readable(row) and row["at"] <= current])
+    rows = _folded([row for row in map(_filled, HISTORY.rows(now=now)) if _readable(row) and row["at"] <= current])
     return {
         "computedAt": now.strftime(monitor_history.STAMP),
         "maxDays": HISTORY.max_days,

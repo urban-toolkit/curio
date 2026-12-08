@@ -1,0 +1,247 @@
+"""Links in the folders node code writes, for the tests that check the
+server follows none of them: node code confined as the execution account,
+the owner changes and second names the server makes, recorded by the file
+or folder they reached, and what a folder holds, read without following a
+link."""
+
+from __future__ import annotations
+
+import contextlib
+import errno
+import os
+import pwd
+import stat
+
+#: The account node code runs as in these tests.
+EXEC_USER = "curio-exec"
+
+#: Its uid where this system has no such account.
+MADE_UP_UID = 4242424
+
+#: The errors a refusal of a link raises with.
+REFUSALS = (errno.ELOOP, errno.ENOTDIR, errno.EMLINK)
+
+#: What every file of a test's folder that a link leads to holds.
+ELSEWHERE_BYTES = b"elsewhere"
+
+
+@contextlib.contextmanager
+def confined(monkeypatch):
+    """Node code confined as :data:`EXEC_USER` under fork isolation, as a
+    hosted deployment runs it, with the shared data folder the test's
+    (``CURIO_SHARED_DATA``); yields the account's uid. Folders are made with
+    the umask ``022`` meanwhile, and the folders above the shared data
+    folder that the test made written by no account but their owner.
+
+    Where this process cannot hand files to another account, it is made to
+    think it can, so it still tries and :class:`Reached` records each try."""
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    monkeypatch.setenv("CURIO_EXEC_USER", EXEC_USER)
+    real = pwd.getpwnam
+    try:
+        uid = real(EXEC_USER).pw_uid
+    except KeyError:
+        uid = MADE_UP_UID
+        entry = pwd.struct_passwd((EXEC_USER, "x", uid, uid, "", "/nonexistent", "/usr/sbin/nologin"))
+        monkeypatch.setattr(pwd, "getpwnam", lambda name: entry if name == EXEC_USER else real(name))
+    for name in ("getuid", "geteuid"):
+        if getattr(os, name)() != 0:
+            monkeypatch.setattr(os, name, lambda: 0)
+    previous = os.umask(0o022)
+    try:
+        shared = os.environ["CURIO_SHARED_DATA"]
+        for folder in (shared, os.path.dirname(shared)):
+            mode = stat.S_IMODE(os.lstat(folder).st_mode)
+            os.chmod(folder, mode & ~0o022)
+        yield uid
+    finally:
+        os.umask(previous)
+
+
+def elsewhere(root, name="elsewhere"):
+    """A folder of the test's own, *root*/*name*, holding a file and a
+    folder with a file, each :data:`ELSEWHERE_BYTES`: where the tests' links
+    lead."""
+    folder = root / name
+    (folder / "inner").mkdir(parents=True)
+    (folder / "file").write_bytes(ELSEWHERE_BYTES)
+    (folder / "inner" / "file").write_bytes(ELSEWHERE_BYTES)
+    return folder
+
+
+def _described(path):
+    status = os.lstat(path)
+    data = None
+    if stat.S_ISREG(status.st_mode):
+        with open(path, "rb") as handle:
+            data = handle.read()
+    return stat.S_IFMT(status.st_mode), stat.S_IMODE(status.st_mode), status.st_uid, status.st_nlink, data
+
+
+def snapshot(folder) -> dict:
+    """What *folder* holds, itself among it: each entry's kind, mode, owner,
+    number of names and bytes, read without following a link."""
+    found = {".": _described(folder)}
+    for root, dirs, files in os.walk(folder):
+        for name in dirs + files:
+            path = os.path.join(root, name)
+            found[os.path.relpath(path, folder)] = _described(path)
+    return found
+
+
+def inodes(folder) -> set:
+    """``(device, inode)`` of *folder* and of everything in it, read without
+    following a link."""
+    status = os.lstat(folder)
+    found = {(status.st_dev, status.st_ino)}
+    for root, dirs, files in os.walk(folder):
+        for name in dirs + files:
+            entry = os.lstat(os.path.join(root, name))
+            found.add((entry.st_dev, entry.st_ino))
+    return found
+
+
+def holds(folder, data) -> bool:
+    """Whether a regular file in *folder*, every level down, holds *data*,
+    read without following a link."""
+    return any(entry[4] == data for entry in snapshot(folder).values())
+
+
+def on_a_thread(call, pipe, *, seconds=10.0):
+    """What *call* returned or raised, run on a thread of its own, and
+    whether the named pipe *pipe* had to be opened to write before it ended:
+    a call that waits on the pipe is let go so, and no test hangs. The
+    sandbox suite's ``test_isolation_staging._on_a_thread``, for the
+    backend's tests."""
+    import threading
+    import time
+
+    outcome = {}
+
+    def run():
+        try:
+            outcome["returned"] = call()
+        except Exception as error:  # noqa: BLE001 - the test reads what it raised
+            outcome["raised"] = error
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(seconds)
+    opened = False
+    until = time.monotonic() + seconds
+    while worker.is_alive() and time.monotonic() < until:
+        with contextlib.suppress(OSError):
+            os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW))
+            opened = True
+        worker.join(0.1)
+    return outcome, opened
+
+
+def refused_or_done(call):
+    """What *call* returned, or the error it raised refusing a link
+    (:data:`REFUSALS`); any other error is raised."""
+    try:
+        return call()
+    except OSError as error:
+        if error.errno not in REFUSALS:
+            raise
+        return error
+
+
+class Reached:
+    """Every owner change (``os.chown``, ``os.fchown``, ``os.lchown``) and
+    second name (``os.link``) made while it records, with the files and
+    folders each reached, read as the call resolves them, just before it;
+    each call then made as it was asked."""
+
+    def __init__(self, monkeypatch):
+        self.calls = []
+        for name in ("chown", "fchown", "lchown", "link"):
+            monkeypatch.setattr(os, name, self._recording(name, getattr(os, name)))
+
+    def _recording(self, name, real):
+        def call(*args, **kwargs):
+            self.calls.append((name, args, _reaches(name, args, kwargs)))
+            return real(*args, **kwargs)
+
+        return call
+
+    def into(self, *folders) -> list:
+        """The calls that reached any of *folders* or anything in them: an
+        owner change of one, or a second name of one or made in one."""
+        inside = set()
+        for folder in folders:
+            inside |= inodes(folder)
+        return [(name, args) for name, args, reached in self.calls if inside & reached]
+
+
+class Pulled:
+    """The names of the entries every listing of a folder hands out while it
+    records: ``os.scandir``'s one at a time, as each is read, and
+    ``os.listdir``'s all at once, as it returns them. Each listing is then
+    made as it was asked."""
+
+    def __init__(self, monkeypatch):
+        self.names = []
+        real_scandir, real_listdir = os.scandir, os.listdir
+
+        def scandir(*args, **kwargs):
+            return _Counted(real_scandir(*args, **kwargs), self.names)
+
+        def listdir(*args, **kwargs):
+            listed = real_listdir(*args, **kwargs)
+            self.names.extend(os.fsdecode(name) for name in listed)
+            return listed
+
+        monkeypatch.setattr(os, "scandir", scandir)
+        monkeypatch.setattr(os, "listdir", listdir)
+
+    def of(self, names) -> int:
+        """How many of the entries handed out so far are named one of *names*."""
+        wanted = set(names)
+        return sum(1 for name in self.names if name in wanted)
+
+
+class _Counted:
+    """A listing of ``os.scandir``'s that records the name of each entry as
+    it hands it out."""
+
+    def __init__(self, listing, names):
+        self._listing, self._names = listing, names
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self._listing.close()
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        entry = next(self._listing)
+        self._names.append(os.fsdecode(entry.name))
+        return entry
+
+    def close(self):
+        self._listing.close()
+
+
+def _reaches(name, args, kwargs) -> set:
+    try:
+        if name == "fchown":
+            found = [os.fstat(args[0])]
+        elif name == "lchown":
+            found = [os.lstat(args[0])]
+        elif name == "chown":
+            found = [os.stat(args[0], dir_fd=kwargs.get("dir_fd"),
+                             follow_symlinks=kwargs.get("follow_symlinks", True))]
+        else:
+            source, target = args[0], args[1]
+            found = [
+                os.stat(source, dir_fd=kwargs.get("src_dir_fd"), follow_symlinks=kwargs.get("follow_symlinks", True)),
+                os.stat(os.path.dirname(os.fspath(target)) or ".", dir_fd=kwargs.get("dst_dir_fd")),
+            ]
+    except OSError:  # nothing there to reach: the call fails as it would
+        return set()
+    return {(status.st_dev, status.st_ino) for status in found}

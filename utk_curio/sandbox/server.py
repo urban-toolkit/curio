@@ -119,6 +119,13 @@ for _sig_name in ('SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'):
 
 
 if __name__ == '__main__':
+    # Node code runs in this process when isolation is off, so the process
+    # holds what every process node code runs in starts with, whatever the
+    # environment it was started in held: the launcher's, or a shell's when
+    # it is started by hand (common/node_code_environment.NODE_CODE_ENVIRONMENT).
+    from utk_curio.common.node_code_environment import NODE_CODE_ENVIRONMENT
+    os.environ.update(NODE_CODE_ENVIRONMENT)
+
     # Reuse the backend's exclude list and default **stat** reloader so
     # Watchdog's pathlib-based ignores cannot miss deep ``.curio/`` paths
     # (same ``ERR_EMPTY_RESPONSE`` mid-install failure as the backend).
@@ -171,10 +178,10 @@ if __name__ == '__main__':
             print(f"[isolation] {_finding}", file=sys.stderr, flush=True)
         if _fatal:
             raise SystemExit(
-                "[isolation] refusing to start: this instance has user auth "
-                "enabled and asked for isolated execution, but the paths listed "
-                "above are still reachable by the execution user. Set "
-                "CURIO_EXEC_USER to an unprivileged account, or set "
+                "[isolation] refusing to start: this instance asked for isolated "
+                "execution, but the paths listed above are still reachable by the "
+                "execution user. Set CURIO_EXEC_USER to an unprivileged account "
+                "that owns and can write none of the folders listed, or set "
                 "CURIO_ISOLATION=off to accept the risk explicitly."
             )
         # The container's cgroups, laid out before this serves, so that

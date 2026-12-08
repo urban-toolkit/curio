@@ -8,7 +8,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-from utk_curio.backend.app.common.safe_paths import is_within
+from utk_curio.backend.app.common.safe_paths import within_any
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
 from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
 from utk_curio.backend.app.datasets.repositories.registry import DatasetRegistryRepository
@@ -88,29 +88,18 @@ class PathResolver:
         return resolved.as_posix() if resolved is not None else None
 
     def _allowed_read_roots(self) -> list[Path]:
-        """Trusted base directories under which a catalog data file may live.
-
-        Any *concrete* filesystem path that :meth:`_resolve_item_path` hands
-        back is consumed unsafely downstream — preview opens it and download
-        streams it via ``send_file``. The ``path`` on a catalog item is not
-        trustworthy: a malicious ``liveOutputs`` entry has its ``filename``
-        copied verbatim into ``item["path"]`` (see
-        ``ComputedDatasetIndexer.list_items``), so an entry like
-        ``{"filename": "/etc/passwd"}`` would otherwise be streamed straight
-        back to the client. Confining every concrete return to these roots is
-        the single chokepoint that closes that arbitrary-file-read.
-        """
-        from utk_curio.backend.app.datasets.repositories.local import data_root_dirs
+        """The folders that hold datasets, each read whole: the Data Catalog,
+        the folder a pip install downloads the shipped data files its package
+        leaves out into (``fetched_dir``), and for a signed-in caller the
+        account's own store and the folders of a store a dataflow it edits
+        lists. A path an item or a dataset ref names is read only in these
+        and in the workspace's data folders (:meth:`_contained_path`); a file
+        of the shared data folder is reached only as an output the caller may
+        read (:meth:`_resolve_computed_output_path`)."""
         from utk_curio.backend.app.datasets.infrastructure.left_out_files import fetched_dir
         from utk_curio.backend.app.datasets.infrastructure.storage import catalog_root, user_datasets_dir
 
-        # fetched_dir(): where a pip install places the shipped data files its
-        # package leaves out, once it has downloaded them. None of the shared
-        # data directory: its store holds every account's outputs, and its top
-        # level the store's database. A store file is reached only as an
-        # output the caller may read (``_resolve_computed_output_path``), never
-        # by the path an item, or a dataset ref a dataflow carries, names.
-        roots = [catalog_root(), fetched_dir(), *data_root_dirs()]
+        roots = [catalog_root(), fetched_dir()]
         if self.user is not None:
             # Installed/published datasets live in the *current* user's store.
             roots.append(user_datasets_dir(self._user_key()))
@@ -121,23 +110,72 @@ class PathResolver:
             roots.extend(self.installed.listed_folders)
         return roots
 
-    def _contained_path(self, path_value: str) -> str | None:
-        """Return ``path_value`` iff it resolves inside an allowed read root.
+    def _reads(self, real: Path) -> bool:
+        """Whether this catalog reads datasets at the real path *real*, every
+        link on it followed already: inside a folder that holds datasets, the
+        Data Catalog and the account's store among them, or inside a
+        workspace data folder, ``utk_curio/data`` or the launch folder's
+        ``data/``, but for Curio's own folders and files in it
+        (``common/own_folders.py``). *real* is not resolved again."""
+        from utk_curio.backend.app.common import own_folders
+        from utk_curio.backend.app.datasets.repositories.local import data_root_dirs
 
-        Last line of defence for a path taken from an item field (which may be
-        attacker-controlled). Returns ``None`` — logged — when the path escapes
-        every trusted root, so the caller treats the dataset as unavailable
-        rather than reading a file outside Curio's sandbox.
+        return within_any(real, self._allowed_read_roots()) or (
+            within_any(real, data_root_dirs()) and not own_folders.holds(real)
+        )
+
+    def _contained_path(self, path_value: str) -> str | None:
+        """The real path of *path_value*, every link on it followed and every
+        ``..`` taken, when this catalog reads datasets there (:meth:`_reads`).
+        Else None, logged, and the caller treats the dataset as not available.
+
+        The path is resolved once, and the path returned is the one checked.
+        A caller reads it, never *path_value* again, so the file it reads is
+        the file the check found, even when a folder on *path_value* changes
+        after the check. A caller that shows or keeps the dataset's path
+        keeps *path_value* for that.
         """
-        candidate = Path(path_value)
-        if any(is_within(candidate, root) for root in self._allowed_read_roots()):
-            return path_value
+        real = Path(path_value).resolve()
+        if self._reads(real):
+            return real.as_posix()
         logger.warning(
             "Refusing catalog item path outside allowed data roots: %r", path_value
         )
         return None
 
+    def _reads_its_parts(self, item: dict[str, Any], path: str) -> bool:
+        """Whether every part the dataset *item*, whose file is at *path*,
+        lists is read where :meth:`_reads` reads, when it is a bundle: of
+        format ``bundle``, which its preview, Export and publish read as one,
+        or a file named ``bundle.json``, which a run stages as one. Its parts
+        are those staging and its preview read
+        (``catalog_helpers.listed_bundle_parts``). Any other dataset has no
+        parts, and passes. One part read elsewhere makes the whole bundle not
+        available, logged."""
+        if str(item.get("format")) != "bundle" and Path(path).name != "bundle.json":
+            return True
+        from utk_curio.sandbox.util.catalog_helpers import listed_bundle_parts
+
+        parts = [listed[1] for listed in listed_bundle_parts(path)]
+        elsewhere = [part for part in parts if not self._reads(part)]
+        if elsewhere:
+            logger.warning(
+                "Refusing bundle %r: it lists parts outside the folders datasets are read from: %r",
+                path, [part.as_posix() for part in elsewhere],
+            )
+        return not elsewhere
+
     def _resolve_item_path(self, item: dict[str, Any]) -> str | None:
+        """The path of the file of *item* this catalog reads, for its
+        preview, Export, extent and a run, or None when it is not available.
+        A bundle any of whose parts is read elsewhere is not available
+        (:meth:`_reads_its_parts`)."""
+        resolved = self._resolve_item_file(item)
+        if resolved is None or self._reads_its_parts(item, resolved):
+            return resolved
+        return None
+
+    def _resolve_item_file(self, item: dict[str, Any]) -> str | None:
         # ── Computed datasets must be resolved via the shared-data directory
         # first, regardless of what the ``path`` field says (it is just the
         # bare filename, not an absolute path).

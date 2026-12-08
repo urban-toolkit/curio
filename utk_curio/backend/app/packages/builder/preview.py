@@ -410,10 +410,12 @@ def run_preview(
         cancel=cancel,
     )
     if worker.status != "ok":
+        said = worker.stderr_tail or worker.stdout_tail
+        # A refused worker never started: its words alone say why.
         return PreviewResult(
             status="failed", runner_version=runner.version,
-            reasons=(f"preview runner {worker.status} (exit {worker.exit_code}): "
-                     f"{worker.stderr_tail or worker.stdout_tail}",),
+            reasons=(said if worker.status == "refused"
+                     else f"preview runner {worker.status} (exit {worker.exit_code}): {said}",),
         )
 
     outputs = collect_outputs(workspace)

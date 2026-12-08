@@ -27,16 +27,12 @@ jest.mock(
   { virtual: true },
 );
 jest.mock('@urban-toolkit/autk-compute', () => ({ ComputeGpgpu: jest.fn() }), { virtual: true });
-// Each map's canvas gets the zoom fix and the press guard, which the next run takes off.
+// Each map's canvas gets the press guard, which the next run takes off.
 const mockDisposed: string[] = [];
-jest.mock('../../../adapters/node/autkMapZoom', () => ({
-  attachMapInteractionZoomFix: jest.fn((canvas: HTMLCanvasElement) => () => { mockDisposed.push(`zoom:${canvas.id}`); }),
-}));
 jest.mock('../../../adapters/node/autkMapPressGuard', () => ({
   attachMapPressGuard: jest.fn((canvas: HTMLCanvasElement) => () => { mockDisposed.push(`press:${canvas.id}`); }),
 }));
 
-import { attachMapInteractionZoomFix } from '../../../adapters/node/autkMapZoom';
 import { attachMapPressGuard } from '../../../adapters/node/autkMapPressGuard';
 import {
   AutkGrammar as mockAutkGrammar,
@@ -62,7 +58,6 @@ beforeEach(() => {
   resetAutkNodeMocks();
   stubWebGpu();
   mockDisposed.length = 0;
-  (attachMapInteractionZoomFix as jest.Mock).mockClear();
   (attachMapPressGuard as jest.Mock).mockClear();
 });
 
@@ -171,7 +166,8 @@ test('each plot is fitted to its own pane', async () => {
   await node.run({ layout: { type: 'horizontal' }, plot: [plot('heights'), { ...plot('floors'), width: 900 }] });
 
   expect(mockRuns[0].spec.plot).toEqual([
-    { ...plot('heights'), width: 420, height: 260 },
+    // autk-plot draws a plot of width 'auto' at its own pane's width, and follows it.
+    { ...plot('heights'), width: 'auto', height: 260 },
     // A size the document set is kept.
     { ...plot('floors'), width: 900, height: 500 },
   ]);
@@ -189,7 +185,7 @@ test('a plot of a table the dataflow does not produce is left out with its targe
   expect(mockRuns).toHaveLength(1);
   // The plot that draws is the document's second: it draws in that plot's element.
   expect(mockRuns[0].targets).toEqual({ map: MAP_ID, plot: nth(PLOT_ID, 1) });
-  expect(mockRuns[0].spec.plot).toEqual(plot('heights'));
+  expect(mockRuns[0].spec.plot).toEqual({ ...plot('heights'), width: 'auto' });
   expect(mockRuns[0].spec.map).toEqual({ id: 'city', layerRefs: [{ dataRef: 'input_0' }] });
   expect(mockRuns[0].spec.links).toEqual([{ source: 'heights', target: 'city' }]);
   expect(node.lastOutput()).toMatchObject({ code: 'success', content: expect.stringMatching(/^drew 2 of 4 layers: /) });
@@ -210,20 +206,19 @@ test('a map left with no layer is left out with its target and the links to it, 
   expect(mockRuns[0].spec.links).toEqual([{ source: 'heights', target: 'city' }]);
 });
 
-test("every map's canvas gets the zoom fix and the press guard, and the next run takes all of them off", async () => {
+test("every map's canvas gets the press guard, and the next run takes all of them off", async () => {
   const node = mountAutkNode(NODE);
   const spec = { map: [{ layerRefs: LAYERS }, { layerRefs: LAYERS }], plot: plot('heights') };
 
   await node.run(spec);
 
   const canvases = [MAP_ID, nth(MAP_ID, 1)];
-  expect((attachMapInteractionZoomFix as jest.Mock).mock.calls.map(([canvas]) => canvas.id)).toEqual(canvases);
   expect((attachMapPressGuard as jest.Mock).mock.calls.map(([canvas]) => canvas.id)).toEqual(canvases);
   expect(mockDisposed).toEqual([]);
 
   await node.run(spec);
 
-  expect(mockDisposed.sort()).toEqual([...canvases.map((id) => `zoom:${id}`), ...canvases.map((id) => `press:${id}`)].sort());
+  expect(mockDisposed.sort()).toEqual(canvases.map((id) => `press:${id}`).sort());
 });
 
 test('the panes are made anew by each run, so a view a run no longer has leaves the page', async () => {

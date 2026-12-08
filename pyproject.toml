@@ -25,9 +25,10 @@ dependencies = [
   "Flask-Caching>=2.4.0",
   "Flask-Migrate>=4.1.0",
   "Flask-SQLAlchemy>=3.1.1",
-  "openai>=2.36.0",
-  "anthropic>=0.100.0",
-  "google-generativeai>=0.8.6",
+  # The three built on httpx2. See requirements.txt.
+  "openai>=3.64.0",
+  "anthropic>=2.17.0",
+  "google-genai>=3.7.0",
   "altair>=6.1.0",
   "tqdm>=4.67.3",
   "pygments>=2.20.0",

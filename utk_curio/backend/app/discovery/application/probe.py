@@ -1,17 +1,24 @@
 """Read what a media file says about itself.
 
-One function per kind, each taking a local path and returning plain values:
-the columns a collection's index carries. A file that cannot be read returns
-``{"probe_error": "..."}`` rather than raising, so one bad file costs its own
-details and never the collection.
+One function per kind, each taking a local path, or a file open to read, and
+returning plain values: the columns a collection's index carries. A file that
+cannot be read returns ``{"probe_error": "..."}`` rather than raising, so one
+bad file costs its own details and never the collection.
 
 Pillow reads images (lazily: the header, EXIF and GPS, never the pixels),
 PyAV reads video and audio containers, and rasterio reads georeferenced
-rasters, each pinned to the one format a file's first bytes say it is.
+rasters, each pinned to the one format a file's first bytes say it is. A
+raster given as an open file is read through that file alone, a part at a
+time: GDAL finds no other file beside it, no sidecar among them.
 """
 
 from __future__ import annotations
 
+import errno
+import functools
+import io
+import os
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -98,32 +105,169 @@ _KIND_NOUN = {
 }
 
 
-def reader_for(kind: str, path: Path) -> str:
-    """The one reader *path* may be opened with, as a *kind* file."""
-    with open(path, "rb") as handle:
-        found = sniff(handle.read(32))
+def _is_path(source) -> bool:
+    return isinstance(source, (str, os.PathLike))
+
+
+def _head(source) -> bytes:
+    """The first bytes of *source*, a path or a file open to read; an open
+    file is left at its start."""
+    if _is_path(source):
+        with open(source, "rb") as handle:
+            return handle.read(32)
+    source.seek(0)
+    head = source.read(32)
+    source.seek(0)
+    return head
+
+
+def reader_for(kind: str, source: Path) -> str:
+    """The one reader *source*, a path or a file open to read, may be opened
+    with, as a *kind* file."""
+    found = sniff(_head(source))
     reader = KIND_READERS.get(kind, {}).get(found or "")
     if reader is None:
         raise NotItsFormat(f"its contents are not {_KIND_NOUN.get(kind, 'a file')} Curio reads")
     return reader
 
 
-def open_image(path: Path, kind: str = "image"):
+def open_image(source: Path, kind: str = "image"):
+    """*source*, a path or a file open to read, opened by Pillow as the
+    image its first bytes say it is. An open file stays open when the image
+    is closed."""
     from PIL import Image
 
-    return Image.open(path, formats=[reader_for(kind, path)])
+    return Image.open(source, formats=[reader_for(kind, source)])
 
 
-def open_raster(path: Path):
+#: The name GDAL reads a raster given as an open file under, by its reader
+#: (:func:`open_raster`).
+_RASTER_NAMES = {"GTiff": "raster.tif", "JP2OpenJPEG": "raster.jp2"}
+
+
+def open_raster(source: Path):
+    """*source*, a path or a file open to read, opened by rasterio as the
+    raster its first bytes say it is. An open file is the one file GDAL
+    reads, a part at a time (:func:`_one_file`)."""
     import rasterio
 
-    return rasterio.open(path, driver=reader_for("raster", path))
+    driver = reader_for("raster", source)
+    if _is_path(source):
+        return rasterio.open(source, driver=driver)
+    name = _RASTER_NAMES[driver]
+    return rasterio.open(name, driver=driver, opener=_one_file(source.fileno(), name))
 
 
-def open_container(path: Path, kind: str):
+def open_container(source: Path, kind: str):
+    """*source*, a path or a file open to read, opened by PyAV as the
+    container its first bytes say it is."""
     import av
 
-    return av.open(str(path), format=reader_for(kind, path), timeout=AV_TIMEOUT_SECONDS)
+    return av.open(str(source) if _is_path(source) else source, format=reader_for(kind, source),
+                   timeout=AV_TIMEOUT_SECONDS)
+
+
+#: Held while a file is read at a position where the system has no
+#: positioned read (:func:`_read_at`).
+_POSITIONED = threading.Lock()
+
+
+def _read_at(fd: int, size: int, position: int) -> bytes:
+    """Up to *size* bytes of the descriptor *fd* from *position*."""
+    if hasattr(os, "pread"):
+        return os.pread(fd, size, position)
+    with _POSITIONED:
+        os.lseek(fd, position, os.SEEK_SET)
+        return os.read(fd, size)
+
+
+class _Positioned(io.RawIOBase):
+    """A file to read over the descriptor *fd*, from a position of its own,
+    which neither moves nor closes the descriptor: GDAL may open the one
+    file more than once at a time."""
+
+    def __init__(self, fd: int) -> None:
+        super().__init__()
+        self._fd = fd
+        self._position = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        data = _read_at(self._fd, len(buffer), self._position)
+        buffer[: len(data)] = data
+        self._position += len(data)
+        return len(data)
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        if whence == os.SEEK_CUR:
+            offset += self._position
+        elif whence == os.SEEK_END:
+            offset += os.fstat(self._fd).st_size
+        elif whence != os.SEEK_SET:
+            raise ValueError(f"no such whence: {whence}")
+        if offset < 0:
+            raise OSError(errno.EINVAL, "a position before the start of the file")
+        self._position = offset
+        return offset
+
+    def tell(self) -> int:
+        return self._position
+
+
+@functools.lru_cache(maxsize=1)
+def _one_file_type():
+    from rasterio.abc import FileContainer
+
+    class OneFile(FileContainer):
+        """The one file GDAL may open, the descriptor *fd* under *name*, to
+        read; every other name, a sidecar's among them, is not there."""
+
+        def __init__(self, fd: int, name: str) -> None:
+            self._fd = fd
+            self._name = name
+
+        def _only(self, path) -> None:
+            if path != self._name:
+                raise FileNotFoundError(errno.ENOENT, f"no file {path}")
+
+        def open(self, path, mode="r", **_options):
+            self._only(path)
+            if any(flag in mode for flag in "wax+"):
+                raise PermissionError(errno.EROFS, f"{path} is read only")
+            return _Positioned(self._fd)
+
+        def isfile(self, path) -> bool:
+            return path == self._name
+
+        def isdir(self, path) -> bool:
+            return False
+
+        def ls(self, path) -> list:
+            return []
+
+        def mtime(self, path) -> int:
+            self._only(path)
+            return int(os.fstat(self._fd).st_mtime)
+
+        def size(self, path) -> int:
+            self._only(path)
+            return os.fstat(self._fd).st_size
+
+        def rm(self, path) -> None:
+            raise PermissionError(errno.EROFS, f"{path} is read only")
+
+    return OneFile
+
+
+def _one_file(fd: int, name: str):
+    """An opener for rasterio (``rasterio.abc.FileContainer``) that hands
+    GDAL the open file *fd* under *name*, and nothing else."""
+    return _one_file_type()(fd, name)
 
 _EXIF_IFD = 0x8769
 _GPS_IFD = 0x8825
@@ -158,10 +302,11 @@ def _dms(value: Any, ref: Any) -> float | None:
     return round(decimal, 7)
 
 
-def probe_image(path: Path, kind: str = "image") -> dict[str, Any]:
-    """Size, capture time and GPS position of an image."""
+def probe_image(source: Path, kind: str = "image") -> dict[str, Any]:
+    """Size, capture time and GPS position of an image, a path or a file
+    open to read."""
     try:
-        with open_image(path, kind) as image:
+        with open_image(source, kind) as image:
             width, height = image.size
             # The size is in the header; EXIF may not be. A PNG keeps it after
             # the pixels, so a bucket file probed from its first bytes has a
@@ -222,10 +367,11 @@ def _duration(container, stream) -> float | None:
     return None
 
 
-def probe_video(path: Path) -> dict[str, Any]:
-    """Size, duration, frame rate and codec of a video."""
+def probe_video(source: Path) -> dict[str, Any]:
+    """Size, duration, frame rate and codec of a video, a path or a file
+    open to read."""
     try:
-        with open_container(path, "video") as container:
+        with open_container(source, "video") as container:
             if not container.streams.video:
                 return {"probe_error": "no video stream"}
             stream = container.streams.video[0]
@@ -242,10 +388,11 @@ def probe_video(path: Path) -> dict[str, Any]:
         return _error(exc)
 
 
-def probe_audio(path: Path) -> dict[str, Any]:
-    """Duration, sample rate, channels and codec of a recording."""
+def probe_audio(source: Path) -> dict[str, Any]:
+    """Duration, sample rate, channels and codec of a recording, a path or a
+    file open to read."""
     try:
-        with open_container(path, "audio") as container:
+        with open_container(source, "audio") as container:
             if not container.streams.audio:
                 return {"probe_error": "no audio stream"}
             stream = container.streams.audio[0]
@@ -264,13 +411,14 @@ def probe_audio(path: Path) -> dict[str, Any]:
         return _error(exc)
 
 
-def probe_raster(path: Path) -> dict[str, Any]:
-    """Georeferencing, size, bands and footprint of a raster."""
+def probe_raster(source: Path) -> dict[str, Any]:
+    """Georeferencing, size, bands and footprint of a raster, a path or a
+    file open to read."""
     try:
         from rasterio.warp import transform_bounds
         from shapely.geometry import box
 
-        with open_raster(path) as src:
+        with open_raster(source) as src:
             if src.crs is None or src.transform.is_identity:
                 return {
                     "width": src.width, "height": src.height, "bands": src.count,
@@ -316,13 +464,15 @@ def file_kind(resource_kind: str, relpath: str) -> str:
     return "image"
 
 
-def probe(file_kind_name: str, path: Path) -> dict[str, Any]:
+def probe(file_kind_name: str, source: Path) -> dict[str, Any]:
+    """What a *file_kind_name* file says of itself, *source* a path or a
+    file open to read."""
     if file_kind_name in ("image", "frame"):
-        return probe_image(path, file_kind_name)
+        return probe_image(source, file_kind_name)
     if file_kind_name == "video":
-        return probe_video(path)
+        return probe_video(source)
     if file_kind_name == "audio":
-        return probe_audio(path)
+        return probe_audio(source)
     if file_kind_name == "raster":
-        return probe_raster(path)
+        return probe_raster(source)
     return {}

@@ -8,12 +8,45 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from utk_curio.common import json_zlib
+
 logger = logging.getLogger(__name__)
 
 #: JSON and GeoJSON are counted by parsing the whole document, so a file above
 #: this size is left uncounted rather than loaded into memory. CSV streams and
-#: has no such bound.
-MAX_PARSED_COUNT_BYTES = 256 * 1024 * 1024
+#: has no such bound. A dict or list output's ``.json.zlib`` is read as at
+#: most this much JSON (:func:`json_zlib_bytes`). The size is the one every
+#: read of such a file in a server reads with (``json_zlib.MAX_JSON_BYTES``).
+MAX_PARSED_COUNT_BYTES = json_zlib.MAX_JSON_BYTES
+
+#: A ``.json.zlib`` file holds more JSON than :data:`MAX_PARSED_COUNT_BYTES`
+#: (``common/json_zlib.py``). ``limit`` names that size in words.
+JsonTooLarge = json_zlib.JsonTooLarge
+
+
+def json_zlib_bytes(path: Path) -> bytes:
+    """The JSON the ``.json.zlib`` file at *path* holds, as a dict or list
+    output is kept: decompressed a part at a time, up to
+    :data:`MAX_PARSED_COUNT_BYTES` of it, read when it is called
+    (``json_zlib.decompressed``). A file that holds more raises
+    :class:`JsonTooLarge` once that much is decompressed, and one whose
+    compressed data is cut short or is not zlib's raises ``zlib.error``. A
+    dataset's row count, and a dict or list output's publish, install,
+    preview and Export, read such a file through this; the zip of an
+    output's parts, and of a layer group's JSON layers, reads them with the
+    same limit (``bundle_export``)."""
+    return json_zlib.decompressed(path, MAX_PARSED_COUNT_BYTES)
+
+
+def _json_value(path: Path) -> Any:
+    """The JSON value the file at *path* holds. A dict or list output is kept
+    compressed, as ``<id>.json.zlib``: up to :data:`MAX_PARSED_COUNT_BYTES`
+    of it is read decompressed (:func:`json_zlib_bytes`), and a larger one is
+    not counted."""
+    if not path.name.endswith(".json.zlib"):
+        with path.open("r", encoding="utf-8") as fh:
+            return json.load(fh)
+    return json.loads(json_zlib_bytes(path).decode("utf-8"))
 
 
 def count_file(path: Path, fmt: str) -> tuple[int | None, int | None]:
@@ -33,8 +66,7 @@ def count_file(path: Path, fmt: str) -> tuple[int | None, int | None]:
                 count = sum(1 for _ in reader)
             return count, None
         if fmt == "json":
-            with path.open("r", encoding="utf-8") as fh:
-                data = json.load(fh)
+            data = _json_value(path)
             if isinstance(data, list):
                 return len(data), None
             return 1, None

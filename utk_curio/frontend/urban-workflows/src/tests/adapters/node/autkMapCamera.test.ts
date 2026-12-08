@@ -9,7 +9,8 @@
  * (a Map Editor's edit) puts back the view the map had, moved or not, and never
  * turns it a second time, unless the entry's camera changed.
  *
- * `applyCamera` is the grammar's build (_support/autkApplyCamera). Each view
+ * `applyCamera` is the grammar's build (_support/autkApplyCamera), and each
+ * map frames with autk-map's `fitBounds` (_support/autkMapFit). Each view
  * expected here is worked out from the framing and the angles.
  */
 jest.mock("@urban-toolkit/autk-db", () => ({}), { virtual: true });
@@ -20,10 +21,11 @@ jest.mock("@urban-toolkit/autk-core", () => require("../../_support/autkApplyCam
 jest.mock("@urban-toolkit/autk-compute", () => ({}), { virtual: true });
 
 import {
-  attachSpecCameras, frameMaps, framingCamera, keepMapViews, mapViews, showFramedViews,
+  attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews,
 } from "../../../adapters/node/autkMapView";
 import { grammarThatRan } from "../../_support/autkGrammarMaps";
 import { grammarApplyCamera, grammarResolveCameraCenter } from "../../_support/autkApplyCamera";
+import { fittedCamera, withFitBounds } from "../../_support/autkMapFit";
 
 const applyCamera = grammarApplyCamera();
 
@@ -54,21 +56,21 @@ function standingCamera() {
 
 /**
  * An AutkMap with *layers*, its canvas laid out at 480 by 300, its layers drawn
- * from *origin*. autk-map's own reset (`ownReset`, its R key) puts the camera
- * 10,000 units straight above the origin.
+ * from *origin*, and its `fitBounds`. autk-map's own reset (`ownReset`, its R
+ * key) puts the camera 10,000 units straight above the origin.
  */
 function cameraMap(layers: any[], origin: number[] = [1000, 2000]) {
   const canvas = document.createElement("canvas");
   Object.defineProperty(canvas, "offsetWidth", { get: () => WIDTH, configurable: true });
   Object.defineProperty(canvas, "offsetHeight", { get: () => HEIGHT, configurable: true });
   const camera = standingCamera();
-  const map: any = {
+  const map: any = withFitBounds({
     canvas,
     camera,
     renderer: { pixelWidth: WIDTH * 2, pixelHeight: HEIGHT * 2 },
     layerManager: { layers, hasOrigin: true, origin },
     requestRender: jest.fn(),
-  };
+  });
   const ownReset = jest.fn(() => {
     camera.resetCamera([0, 1, 0], [0, 0, 0], [0, 0, 10000]);
     camera.resize(map.renderer.pixelWidth, map.renderer.pixelHeight);
@@ -88,8 +90,8 @@ function flatLayer(cx: number, cy: number, w: number, h: number) {
 /** The Loop's few blocks: about 1,200 by 700 around (40, -10) from the origin. */
 const BLOCKS = () => [flatLayer(40, -10, 1200, 700)];
 
-/** Where Curio frames BLOCKS: straight down on (40, -10), as high as fits them. */
-const FRAMED = framingCamera({ minX: -560, minY: -360, maxX: 640, maxY: 340, top: 0 }, WIDTH / HEIGHT, FOVY, FAR);
+/** Where the node frames BLOCKS with fitBounds: straight down on (40, -10), as high as fits them. */
+const FRAMED = fittedCamera([-560, -360, 640, 340], 0, WIDTH / HEIGHT, FOVY);
 const HIGH = FRAMED.eye[2];
 
 /**
@@ -143,7 +145,7 @@ describe("a map's camera", () => {
     // Framed first, straight down on the middle of the layers, then turned there.
     const calls = map.camera.resetCamera.mock.calls;
     expect(calls).toHaveLength(2);
-    expect(calls[0]).toEqual([[0, 1, 0], FRAMED.lookAt, FRAMED.eye]);
+    expect(calls[0]).toEqual([[0, 1, 0], FRAMED.lookAt, FRAMED.eye, FRAMED.far]);
     expectView(map.camera.view, turned(FRAMED.lookAt, HIGH, 50, 30));
     // The matrices are built for the turned view, and the map draws it.
     const lastReset = Math.max(...map.camera.resetCamera.mock.invocationCallOrder);
@@ -390,7 +392,7 @@ describe("a camera's center", () => {
   const MOVED: View = { eye: [250, 120, 160], lookAt: [300, 200, 0], up: [0, 1, 0] };
   /** autk-db, standing in: its transform puts any center at (*x*, *y*) of World Mercator. */
   const transformingTo = (x: number, y: number) => ({
-    getWorkspaceConfiguration: () => ({ coordinateFormat: "EPSG:3395" }),
+    getWorkspaceConfiguration: () => ({ crs: "EPSG:3395" }),
     rawQuery: async () => [{ x, y }],
   });
   const centered = (center: number[]) => oneMap({ center, pitch: 30 });

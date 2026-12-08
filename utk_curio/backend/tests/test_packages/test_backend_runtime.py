@@ -670,3 +670,22 @@ class TestDependencyOverlay:
         monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
         assert rt.remove_backend_residue(USER, "curio.ghost@1") == {
             "overlay": False, "dataDir": False, "pin": False}
+
+
+class TestWhereNodeCodeRunsConfined:
+    def test_no_handler_worker_starts(self, node_code_runs_as, processes_started):
+        """Where node code runs confined as an execution account, the one
+        engine under every handler call, a draft's probe and Apply's probe
+        among them, starts no worker and says why."""
+        started = processes_started()
+        node_code_runs_as(4242)
+
+        envelope, result = rt.invoke_from_files(
+            {"backend/handler.py": _HANDLER_SRC.encode()}, "backend/handler.py",
+            "word-count", {"text": "a b"}, net_allowed=False, limits=FAST,
+        )
+
+        assert started == []
+        assert envelope is None
+        assert result.status == "refused"
+        assert "does not run a package's server code" in result.stderr_tail

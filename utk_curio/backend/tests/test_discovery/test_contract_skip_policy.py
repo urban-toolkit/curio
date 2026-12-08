@@ -1,132 +1,139 @@
-"""The contract tests cannot fail for a reason outside our control.
+"""The contract checks fail on any recording that cannot show the shape.
 
-That claim is what lets them run in ordinary CI, so it is worth testing rather
-than asserting in a docstring. These drive the helpers in
-``test_provider_contracts`` through every failure mode a portal can present and
-check each one SKIPS.
-
-Deliberately not marked ``contract``: these open no socket, because the
-failures are injected.
+They read recorded answers only, so nothing outside the run decides their
+outcome, and none of them skips. A recording that is missing, a recorded
+failure or non-2xx answer, a page that is not the document asked for, an
+empty result or a document over the metadata bound fails, naming what it
+lacks. These drive the helpers and checks of ``test_provider_contracts``
+through each of those, on made-up recordings in a corpus on ``tmp_path``,
+read through the same transport as the recorded ones. A good recording
+still reaches the assertions, and they still fail on a changed shape.
 """
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from utk_curio.backend.app.agents.infrastructure import egress
+from utk_curio.backend.app.discovery.infrastructure import transport as T
+from utk_curio.backend.app.discovery.providers.arcgis import SEARCH_FIELDS
 from utk_curio.backend.tests.test_discovery import test_provider_contracts as contracts
 
+#: The URLs the checks below ask, as they ask them: the transport looks a
+#: recording up by its exact URL.
+SOCRATA_SEARCH = (
+    "https://data.cityofchicago.org/api/catalog/v1"
+    "?search_context=data.cityofchicago.org&only=dataset&limit=1&q=crimes"
+)
+CKAN_SEARCH = "https://ckan.publishing.service.gov.uk/api/3/action/package_search?rows=1&q=cycling"
+ARCGIS_SEARCH = (
+    "https://hub.arcgis.com/api/v3/datasets?page[size]=1&q=bike"
+    f"&fields[datasets]={','.join(SEARCH_FIELDS)}"
+)
+GEOSAMPA_CAPABILITIES = (
+    "https://wms.geosampa.prefeitura.sp.gov.br/geoserver/ows"
+    "?service=WFS&request=GetCapabilities&version=2.0.0"
+)
 
-def _fixed(**over):
-    """An ``egress.fetch`` that returns one canned result."""
-    base = dict(
-        url="https://p.example", final_url="https://p.example", status=200,
-        content_type="application/json", body='{"ok": true}',
-    )
-    base.update(over)
-    return lambda url, **kwargs: egress.EgressResult(**base)
+
+@pytest.fixture()
+def recordings(tmp_path, monkeypatch):
+    """Records made-up answers in a corpus on *tmp_path*, which the checks
+    read in place of ``fixtures/contracts/``. Until the first is recorded,
+    the corpus has no index at all."""
+    monkeypatch.setattr(contracts, "RECORDINGS", tmp_path)
+    index: dict[str, dict] = {}
+
+    def record(url, body="", *, status=200, content_type="application/json", error=None):
+        if error is not None:
+            index[url] = {"error": error}
+        else:
+            name = f"answer-{len(index)}"
+            (tmp_path / name).write_text(body, encoding="utf-8")
+            index[url] = {"file": name, "status": status, "headers": {"Content-Type": content_type}}
+        (tmp_path / "index.json").write_text(json.dumps(index), encoding="utf-8")
+
+    return record
 
 
-class TestEverythingOutsideOurControlSkips:
-    @pytest.mark.parametrize(
-        "boom",
-        [
-            OSError("connection refused"),
-            TimeoutError("timed out"),
-            egress.EgressRefused("resolves to a private address"),
-            ValueError("unparseable URL"),
-        ],
-    )
-    def test_a_transport_failure_skips(self, monkeypatch, boom):
-        def _raise(url, **kwargs):
-            raise boom
+#: Each case leaves the corpus with no answer for https://p.example.
+MISSING_RECORDINGS = [
+    pytest.param(lambda record: None, id="no-index"),
+    pytest.param(lambda record: record("https://p.example/another", "{}"), id="url-not-recorded"),
+    pytest.param(lambda record: record("https://p.example", error="timeout"), id="recorded-as-no-answer"),
+    pytest.param(lambda record: record("https://p.example", error="too-large"), id="recorded-as-too-large"),
+]
 
-        monkeypatch.setattr(contracts.egress, "fetch", _raise)
-        with pytest.raises(pytest.skip.Exception, match="unreachable"):
+
+class TestABadRecordingFails:
+    @pytest.mark.parametrize("recorded", MISSING_RECORDINGS)
+    def test_a_missing_recording_fails_naming_the_recorder(self, recordings, recorded):
+        recorded(recordings)
+        with pytest.raises(pytest.fail.Exception) as failed:
             contracts.probe("https://p.example")
+        assert "https://p.example" in str(failed.value)
+        assert contracts.RECORD in str(failed.value)
 
     @pytest.mark.parametrize("status", [301, 403, 404, 429, 500, 503])
-    def test_a_non_2xx_skips(self, monkeypatch, status):
-        monkeypatch.setattr(contracts.egress, "fetch", _fixed(status=status))
-        with pytest.raises(pytest.skip.Exception, match=str(status)):
+    def test_a_recorded_non_2xx_fails(self, recordings, status):
+        recordings("https://p.example", '{"ok": true}', status=status)
+        with pytest.raises(pytest.fail.Exception, match=f"answered {status}"):
             contracts.probe("https://p.example")
 
-    def test_a_waf_challenge_or_maintenance_page_skips(self, monkeypatch):
-        """A 200 that is HTML rather than JSON. Every captive portal, WAF and
-        'we are down for maintenance' page looks exactly like this, and none of
-        them is a contract change."""
-        monkeypatch.setattr(
-            contracts.egress, "fetch",
-            _fixed(body="<html>Request Rejected</html>", content_type="text/html"),
-        )
-        with pytest.raises(pytest.skip.Exception, match="did not answer JSON"):
+    def test_a_recorded_waf_challenge_or_maintenance_page_fails(self, recordings):
+        """A 200 that is HTML rather than JSON: a captive portal, a WAF or a
+        maintenance page answered when it was recorded. It shows no shape."""
+        recordings("https://p.example", "<html>Request Rejected</html>", content_type="text/html")
+        with pytest.raises(pytest.fail.Exception, match="not JSON"):
             contracts.probe_json("https://p.example")
 
-    def test_a_2xx_with_json_does_NOT_skip(self, monkeypatch):
-        """The one path that reaches an assertion. If this skipped too, the
-        tests would be decorative."""
-        monkeypatch.setattr(contracts.egress, "fetch", _fixed())
+    def test_a_recorded_2xx_with_json_reaches_the_assertions(self, recordings):
+        """The one path that reaches an assertion. If this failed too, the
+        checks would be decorative."""
+        recordings("https://p.example", '{"ok": true}')
         assert contracts.probe_json("https://p.example") == {"ok": True}
 
 
 class TestTheShapeAssertionsStillBite:
-    """A skip-happy helper would make the whole file decorative, so prove the
-    surviving path actually fails on a changed shape."""
+    """A helper that failed on everything would make the whole file
+    decorative too, so prove a good recording reaches the assertions and
+    they fail on a changed shape."""
 
-    def test_socrata_fails_when_resource_id_disappears(self, monkeypatch):
-        monkeypatch.setattr(
-            contracts.egress, "fetch",
-            _fixed(body='{"results": [{"resource": {"name": "x"}}]}'),
-        )
+    def test_socrata_fails_when_resource_id_disappears(self, recordings):
+        recordings(SOCRATA_SEARCH, '{"results": [{"resource": {"name": "x"}}]}')
         with pytest.raises(AssertionError, match="resource.id"):
             contracts.test_socrata_search_still_carries_resource_id_and_name()
 
-    def test_socrata_skips_rather_than_fails_on_an_empty_result_set(self, monkeypatch):
-        """A query matching nothing today is not a contract change."""
-        monkeypatch.setattr(contracts.egress, "fetch", _fixed(body='{"results": []}'))
-        with pytest.raises(pytest.skip.Exception, match="no results"):
+    def test_socrata_fails_on_an_empty_result_set(self, recordings):
+        """A recorded query that matched nothing shows no shape: record it again."""
+        recordings(SOCRATA_SEARCH, '{"results": []}')
+        with pytest.raises(pytest.fail.Exception, match="no results"):
             contracts.test_socrata_search_still_carries_resource_id_and_name()
 
-    def test_ckan_fails_when_resources_stops_being_a_list(self, monkeypatch):
-        monkeypatch.setattr(
-            contracts.egress, "fetch",
-            _fixed(body='{"success": true, "result": {"results": [{"id": "a", "resources": {}}]}}'),
-        )
+    def test_ckan_fails_when_resources_stops_being_a_list(self, recordings):
+        recordings(CKAN_SEARCH, '{"success": true, "result": {"results": [{"id": "a", "resources": {}}]}}')
         with pytest.raises(AssertionError, match="resources"):
             contracts.test_ckan_package_search_still_nests_results_under_result()
 
-    def test_arcgis_fails_when_attributes_disappears(self, monkeypatch):
-        monkeypatch.setattr(
-            contracts.egress, "fetch", _fixed(body='{"data": [{"id": "x"}]}')
-        )
+    def test_arcgis_fails_when_attributes_disappears(self, recordings):
+        recordings(ARCGIS_SEARCH, '{"data": [{"id": "x"}]}')
         with pytest.raises(AssertionError, match="attributes"):
             contracts.test_arcgis_hub_still_answers_json_api()
 
-    def test_arcgis_fails_when_a_search_carries_every_attribute_again(self, monkeypatch):
+    def test_arcgis_fails_when_a_search_carries_every_attribute_again(self, recordings):
         """The search asks for only the attributes it reads (#967). An answer
-        that ignores that is a contract change, not a portal being down."""
-        monkeypatch.setattr(
-            contracts.egress, "fetch",
-            _fixed(body='{"data": [{"id": "x", "attributes": {"name": "n", "fields": []}}]}'),
-        )
+        that ignores that is a contract change."""
+        recordings(ARCGIS_SEARCH, '{"data": [{"id": "x", "attributes": {"name": "n", "fields": []}}]}')
         with pytest.raises(AssertionError, match=r"fields\[datasets\]"):
             contracts.test_arcgis_hub_still_answers_json_api()
 
-    def test_wfs_skips_when_the_document_is_truncated(self, monkeypatch):
-        """A capabilities document outgrowing our metadata bound is a capacity
-        question, not a portal changing its contract."""
-        monkeypatch.setattr(
-            contracts.egress, "fetch",
-            _fixed(body="<wfs:WFS_Capabilities>", content_type="application/xml"),
+    def test_wfs_fails_when_the_document_is_over_the_metadata_bound(self, recordings):
+        """The real transport refuses a capabilities document past its
+        metadata bound, so WfsProvider could not read one."""
+        recordings(
+            GEOSAMPA_CAPABILITIES, "<wfs:WFS_Capabilities>" + " " * T.MAX_METADATA_BYTES,
+            content_type="application/xml",
         )
-        # `truncated` is a field on the result, so build one that says so.
-        original = contracts.egress.fetch
-
-        def _truncated(url, **kwargs):
-            result = original(url, **kwargs)
-            result.truncated = True
-            return result
-
-        monkeypatch.setattr(contracts.egress, "fetch", _truncated)
-        with pytest.raises(pytest.skip.Exception, match="exceeded"):
+        with pytest.raises(pytest.fail.Exception, match=f"exceeds {T.MAX_METADATA_BYTES} bytes"):
             contracts.test_geosampa_wfs_still_publishes_feature_types()

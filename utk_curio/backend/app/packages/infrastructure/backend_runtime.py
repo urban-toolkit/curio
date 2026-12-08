@@ -254,6 +254,12 @@ def per_user_node_envs() -> bool:
     return (os.environ.get("CURIO_ISOLATION") or "").strip().lower() == "fork"
 
 
+def node_overlays_dir() -> Path:
+    """``exec-overlays``, beside the shared data folder: the folder that holds
+    every account's node libraries (:func:`user_node_overlay_dir`)."""
+    return shared_data_dir().parent / _USER_NODE_OVERLAY_SUBDIR
+
+
 def user_node_overlay_dir(user_key: str) -> Path:
     """#332: the user's own node-library tree - their half of ``"host"``.
 
@@ -270,10 +276,17 @@ def user_node_overlay_dir(user_key: str) -> Path:
     could write to would let node code plant a module that shadows a later
     import.
     """
+    return node_overlays_dir() / "users" / str(user_key)
+
+
+def shared_data_dir() -> Path:
+    """The sandbox's shared data folder, ``CURIO_SHARED_DATA`` from the
+    launch folder, resolved: beside it are the accounts' node libraries
+    (:func:`user_node_overlay_dir`) and ``exec-scratch``, where pip installs
+    for the execution account (``pip_runner._install_into``)."""
     launch_dir = Path(os.environ.get("CURIO_LAUNCH_CWD", os.getcwd())).resolve()
     shared_data = os.environ.get("CURIO_SHARED_DATA", "./.curio/data/")
-    return ((launch_dir / shared_data).resolve().parent
-            / _USER_NODE_OVERLAY_SUBDIR / "users" / str(user_key))
+    return (launch_dir / shared_data).resolve()
 
 
 def _dep_route(has_backend: bool, has_warm_python: bool) -> tuple[str, str]:
@@ -461,12 +474,15 @@ def _write_pins(path: Path, pins: dict) -> None:
 
 def record_entry_pin(user_key: str, dir_name: str) -> str | None:
     """Pin the installed package's backend entry digest (memo dev/91 §3.1) —
-    called by both install authorities (build promotion and the catalog
-    install) right after files land, so invocation-time verify-on-read has a
-    truth to check. Returns the recorded digest, or None (and clears any
-    stale pin) when the package declares no backend.
+    called by every install once its files land
+    (``store_install.install_package_from_archive``) and by a seed pass for
+    each copy it puts in place (``seeding._seed_locked``), so invocation-time
+    verify-on-read has a truth to check. Returns the recorded digest, or
+    None (and clears any stale pin) when the package declares no backend.
 
-    Reads and writes the account's pins holding them (:func:`_pins_held`)."""
+    Reads the package's manifest and its entry's bytes, and imports or runs
+    nothing of the package. Reads and writes the account's pins holding them
+    (:func:`_pins_held`)."""
     try:
         pkg_path = package_dir(user_key, dir_name)
         manifest = load_package_manifest(pkg_path)

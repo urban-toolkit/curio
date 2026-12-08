@@ -13,8 +13,9 @@ the cap; test_thinking_room.py holds those tests.
 
 The stub here is an OpenAI-compatible server on 127.0.0.1. It streams each
 turn's scripted pieces, then ends the stream with a finish reason, or with none,
-as a cut connection does. A delegate's call, the skill evaluations' grader and
-the other providers' calls are scripted turns and fakes of their SDKs. The
+as a cut connection does. A delegate's call and the skill evaluations' grader
+are scripted turns; Anthropic's calls go to a fake of its SDK, and Gemini's
+through its own SDK over a mock transport. The
 grader also meets a model that thinks before it answers, on a stub that counts
 the thinking against the request's cap as vLLM does (``_ThinkingModel``). What
 a test checks is read as a value (``_outcome``, ``_message``), so a checkout
@@ -23,7 +24,6 @@ without the fix fails at an assertion.
 
 from __future__ import annotations
 
-import enum
 import json
 import sys
 import threading
@@ -415,10 +415,12 @@ def test_a_reply_whose_stream_ends_with_no_finish_reason_is_an_error_on_both_pat
 # -- the provider port ----------------------------------------------------------
 
 @pytest.mark.parametrize("field", ["reasoning_content", "reasoning"])
-def test_an_openai_compatible_turn_carries_its_finish_reason_and_its_thinking_on_both_paths(model_server, field):
+def test_an_openai_compatible_turn_carries_its_finish_reason_and_its_thinking_on_both_paths(
+        model_server, field, monkeypatch):
     """Through the SDK itself: a streamed turn writes how it ended into the
     dict its caller hands it, and a whole one into its turn, the thinking
     never read as reply text. Both say the cap the request carried."""
+    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(_Reply(_thinking(THINKING, field) + _content(SO_FAR), "length"),
                           _Reply(_thinking(THINKING, field) + _content(SO_FAR), "length"))
     messages = [{"role": "user", "content": MESSAGE}]
@@ -451,8 +453,10 @@ def test_anthropic_names_the_cap_on_both_paths(monkeypatch):
             return final
 
     messages = types.SimpleNamespace(create=lambda **kwargs: final, stream=lambda **kwargs: _Stream())
+    # A user's own configuration on a hosted stack, as the suite runs, is given
+    # its SDK's HTTP client; the fake client sends nothing through it.
     fake = types.SimpleNamespace(Anthropic=lambda **kwargs: types.SimpleNamespace(messages=messages),
-                                 NOT_GIVEN="NG")
+                                 DefaultHttpxClient=lambda **kwargs: None, NOT_GIVEN="NG")
     monkeypatch.setitem(sys.modules, "anthropic", fake)
     cfg = ProviderConfig(api_key="k", api_type="anthropic", base_url="", model="m")
     asked = [{"role": "user", "content": MESSAGE}]
@@ -462,44 +466,21 @@ def test_anthropic_names_the_cap_on_both_paths(monkeypatch):
     assert (events, finish.get("reason")) == (["par"], "max_tokens"), finish
 
 
-class _FinishReason(enum.IntEnum):
-    """Gemini's finish reason as its SDK gives it: an enum whose text is its number."""
-
-    FINISH_REASON_UNSPECIFIED = 0
-    STOP = 1
-    MAX_TOKENS = 2
-
-
 def test_gemini_names_the_cap_on_both_paths(monkeypatch):
     """Gemini's ``MAX_TOKENS``, by the finish reason's name: no Gemini turn
-    carried a stop reason at all."""
+    carried a stop reason at all. Gemini's own SDK reads the replies, over a
+    mock transport (``_support/gemini_transport.py``); a streamed reply names
+    its finish reason in its last chunk alone."""
+    from utk_curio.backend.tests._support import gemini_transport as gemini
 
-    def _response(text, reason):
-        part = types.SimpleNamespace(text=text)
-        candidate = types.SimpleNamespace(content=types.SimpleNamespace(parts=[part]), finish_reason=reason)
-        return types.SimpleNamespace(candidates=[candidate], usage_metadata=None)
+    def _answer(request):
+        assert gemini.body(request)["generationConfig"]["maxOutputTokens"] == CAP
+        if gemini.streamed(request):
+            return gemini.stream_of(gemini.reply({"text": "pa"}, finish=None),
+                                    gemini.reply({"text": "r"}, finish="MAX_TOKENS"))
+        return gemini.answered(gemini.reply({"text": "par"}, finish="MAX_TOKENS"))
 
-    class _Chat:
-        def send_message(self, message, stream=False, **kwargs):
-            if stream:
-                return iter([_response("pa", _FinishReason.FINISH_REASON_UNSPECIFIED),
-                             _response("r", _FinishReason.MAX_TOKENS)])
-            return _response("par", _FinishReason.MAX_TOKENS)
-
-    class _Model:
-        def __init__(self, model, system_instruction=None):
-            pass
-
-        def start_chat(self, history):
-            return _Chat()
-
-    fake = types.ModuleType("google.generativeai")
-    fake.configure = lambda api_key: None
-    fake.GenerativeModel = _Model
-    google = types.ModuleType("google")
-    google.generativeai = fake
-    monkeypatch.setitem(sys.modules, "google", google)
-    monkeypatch.setitem(sys.modules, "google.generativeai", fake)
+    gemini.send_to(monkeypatch, _answer)
     cfg = ProviderConfig(api_key="k", api_type="gemini", base_url="", model="m")
     asked = [{"role": "user", "content": MESSAGE}]
     turn = providers.run_chat_turn(cfg, asked, CAP)
@@ -656,6 +637,7 @@ def _grader_on(server, monkeypatch, tmp_path):
     """The evaluation's grader, with *server* as its model."""
     from utk_curio.tools import skill_eval_worker
 
+    llm_deployment.start_without_deploy(monkeypatch)
     monkeypatch.setattr(skill_eval_worker.provider_config, "resolve_llm", lambda *args, **kwargs: server.config())
     worker = skill_eval_worker.Worker.__new__(skill_eval_worker.Worker)
     worker.results, worker.user_key = tmp_path, "grader"

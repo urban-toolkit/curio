@@ -809,23 +809,34 @@ class TestKeys:
         assert len(sandbox.runs) == 2
 
 
-class TestKeptOutputsGo:
-    def _entry(self, pid, *, days=0, hours=0, size=100, private=False, used_days=None, made_by="viewer"):
-        from utk_curio.backend.app.runs.models import KeptStepOutput, naive_utc_now
-        from utk_curio.backend.extensions import db
-        from utk_curio.common.kept_sessions import new_session_id
+def _kept_entry(pid, *, days=0, hours=0, size=100, private=False, used_days=None, made_by="viewer"):
+    """A kept output of Grid on *pid*, made *days* and *hours* ago and last
+    used *used_days* ago: its id and its session."""
+    from utk_curio.backend.app.runs.models import KeptStepOutput, naive_utc_now
+    from utk_curio.backend.extensions import db
+    from utk_curio.common.kept_sessions import new_session_id
 
-        now = naive_utc_now()
-        entry = KeptStepOutput(
-            project_id=pid, node_id="grid", step_key="k" * 64, session_id=new_session_id(),
-            output=json.dumps({"path": "p", "dataType": "str"}), output_path="p",
-            artifact_ids='["p"]', size_bytes=size, private_to="t" * 64 if private else None, made_by=made_by,
-            created_at=now - timedelta(days=days, hours=hours),
-            used_at=now - timedelta(days=used_days if used_days is not None else days, hours=hours),
-        )
-        db.session.add(entry)
-        db.session.commit()
-        return entry.id, entry.session_id
+    now = naive_utc_now()
+    entry = KeptStepOutput(
+        project_id=pid, node_id="grid", step_key="k" * 64, session_id=new_session_id(),
+        output=json.dumps({"path": "p", "dataType": "str"}), output_path="p",
+        artifact_ids='["p"]', size_bytes=size, private_to="t" * 64 if private else None, made_by=made_by,
+        created_at=now - timedelta(days=days, hours=hours),
+        used_at=now - timedelta(days=used_days if used_days is not None else days, hours=hours),
+    )
+    db.session.add(entry)
+    db.session.commit()
+    return entry.id, entry.session_id
+
+
+def _session_of(sandbox, node_id):
+    """The session the fake sandbox's last run of *node_id* was given."""
+    return [body["session_id"] for node, body in sandbox.runs if node == node_id][-1]
+
+
+class TestKeptOutputsGo:
+    def _entry(self, pid, **fields):
+        return _kept_entry(pid, **fields)
 
     def test_an_output_goes_seven_days_after_it_was_made_and_a_tabs_own_after_an_hour(self, client, user_and_token, sandbox):
         from utk_curio.backend.app.runs import kept, viewer
@@ -1142,6 +1153,21 @@ class TestTheStepsLeftToThePage:
         # Nothing is kept for the page's step (the run keeps Grid's own output).
         assert KeptStepOutput.query.filter_by(project_id=gpu, node_id="gpu").count() == 0
 
+    def test_a_pages_result_alone_over_the_dashboards_budget_is_not_kept(self, client, gpu, sandbox, monkeypatch):
+        """A page's result whose size alone is more than the dashboard keeps
+        of its viewers' outputs (``MAX_KEPT_BYTES``) is not kept: the page
+        is told so, under 413, and its session goes."""
+        from utk_curio.backend.app.runs import kept
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+
+        started = _month(client, gpu)
+        monkeypatch.setattr(kept, "MAX_KEPT_BYTES", 99)
+        sent = _keep_step(client, gpu, started["runId"], started["token"])
+
+        assert sent.status_code == 413, sent.get_data(as_text=True)
+        assert KeptStepOutput.query.filter_by(project_id=gpu, node_id="gpu").count() == 0
+        assert sandbox.stored and sandbox.stored[0]["sessionId"] in sandbox.forgotten
+
     def test_a_page_sends_only_what_its_run_left_to_it(self, client, gpu, sandbox, monkeypatch):
         from utk_curio.backend.app.runs import kept, viewer
 
@@ -1171,6 +1197,23 @@ class TestTheStepsLeftToThePage:
         ):
             assert _keep_step(client, gpu, run_id, token, value=named).status_code == 422, named
         assert [stored["value"] for stored in sandbox.stored] == [layers]
+
+    def test_a_pages_result_holds_its_layers_not_a_python_raster(self, client, gpu, sandbox):
+        """A Python node's raster in a page's result, itself or in an
+        ``outputs`` envelope, gets the words a result that names an output
+        gets."""
+        started = _month(client, gpu)
+        run_id, token = started["runId"], started["token"]
+        raster = {"dataType": "raster", "data": "dem.tif", "artifact": "1700000000000_deadbeef", "part": 1}
+
+        for held in (
+            {"dataType": "outputs", "data": [LAYER, raster]},
+            {"dataType": "outputs", "data": [LAYER, {"dataType": "outputs", "data": [raster]}]},
+        ):
+            sent = _keep_step(client, gpu, run_id, token, value=held)
+            assert sent.status_code == 422, held
+            assert sent.get_json()["error"] == "A page's result of a step must hold its layers, not name outputs."
+        assert sandbox.stored == []
 
     def test_the_next_start_runs_the_steps_below_on_what_the_page_sent(self, client, gpu, sandbox):
         from utk_curio.backend.app.runs import kept, viewer
@@ -1817,6 +1860,152 @@ class TestWhatAViewersRunDerives:
         assert entry.size_bytes == 100 + derived, (
             f"the viewer's kept output counts {entry.size_bytes} bytes: its table is 100 and its overlay {derived}"
         )
+
+    def test_a_runs_folder_size_counts_no_file_a_link_leads_to(self, client, user_and_token, sandbox, saved, tmp_path):
+        """A kept output's size counts the regular files of its run's own
+        folder: where a link stands in place of that folder, the files of the
+        folder it leads to count nothing, and the size is the table's alone."""
+        import os
+        from pathlib import Path
+
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "frames.bin").write_bytes(b"x" * 4096)
+
+        def draw(body):
+            run = Path(body["media_dir"])
+            run.mkdir(parents=True)
+            (run / "overlay.png").write_bytes(b"overlay")
+            os.rename(run, run.with_name("moved"))
+            run.symlink_to(elsewhere, target_is_directory=True)
+
+        sandbox.derive["grid"] = draw
+        _user, token = user_and_token
+        pid = _create(client, token)
+        _month(client, pid)
+
+        entry = KeptStepOutput.query.filter_by(project_id=pid, node_id="grid").one()
+        assert entry.size_bytes == 100, (
+            f"the viewer's kept output counts {entry.size_bytes} bytes: its table is 100, and its run's folder a link"
+        )
+
+    def test_a_runs_folder_its_size_does_not_read_whole_counts_past_the_dashboards_budget(
+        self, client, user_and_token, sandbox, saved, monkeypatch,
+    ):
+        """A kept output's size reads its run's folder within a budget of
+        entries: a folder holding more counts as more than the dashboard
+        keeps of its viewers' outputs (``MAX_KEPT_BYTES``), once the budget's
+        entries and one more were read of it. So the step keeps no output:
+        its session and its folder go at the run's end, and the dataflow's
+        older viewers' outputs stay."""
+        from pathlib import Path
+
+        from utk_curio.backend.app.discovery.infrastructure import media_dirs
+        from utk_curio.backend.app.runs import viewer
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+        from utk_curio.backend.tests._support.folder_links import Pulled
+
+        files = [f"{index:04d}.png" for index in range(30)]
+        folders = []
+
+        def draw(body):
+            run = Path(body["media_dir"])
+            run.mkdir(parents=True)
+            for name in files:
+                (run / name).write_bytes(b"frame")
+            folders.append(run)
+
+        sandbox.derive["grid"] = draw
+        monkeypatch.setattr(media_dirs, "RUN_FOLDER_ENTRIES", 10)
+        pulled = Pulled(monkeypatch)
+        read_at_keep = []
+        real_keep = viewer.keep
+
+        def keep(*args, **kwargs):
+            read_at_keep.append(pulled.of(files))
+            return real_keep(*args, **kwargs)
+
+        monkeypatch.setattr(viewer, "keep", keep)
+        pid = _create(client, user_and_token[1])
+        older = _kept_entry(pid, size=100, used_days=3)
+        _month(client, pid)
+
+        assert read_at_keep and read_at_keep[0] <= 11, (
+            f"the kept output's size read {read_at_keep[:1]} of the {len(files)} files of its run's folder"
+        )
+        assert {row.id for row in KeptStepOutput.query.filter_by(project_id=pid).all()} == {older[0]}, (
+            "an output whose run's folder was not read whole was kept, or an older viewer's output went for it"
+        )
+        assert _session_of(sandbox, "grid") in sandbox.forgotten, "the step's session outlived its run"
+        assert older[1] not in sandbox.forgotten
+        assert folders and not folders[0].exists(), "the run's folder outlived its run"
+
+    def test_a_viewers_output_alone_over_the_dashboards_budget_is_not_kept_and_no_other_goes(
+        self, client, user_and_token, sandbox, saved, monkeypatch,
+    ):
+        """A viewer's step whose output alone, the files it derived counted
+        in, is more than the dashboard keeps of its viewers' outputs
+        (``MAX_KEPT_BYTES``) keeps no output: its session and its run's
+        folder go at the run's end, and the dataflow's older viewers'
+        outputs stay."""
+        from pathlib import Path
+
+        from utk_curio.backend.app.runs import kept
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+
+        folders = []
+
+        def draw(body):
+            run = Path(body["media_dir"])
+            run.mkdir(parents=True)
+            (run / "frames.bin").write_bytes(b"x" * 400)
+            folders.append(run)
+
+        sandbox.derive["grid"] = draw
+        monkeypatch.setattr(kept, "MAX_KEPT_BYTES", 250)
+        pid = _create(client, user_and_token[1])
+        older = _kept_entry(pid, size=100, used_days=3)
+        _month(client, pid)
+
+        assert {row.id for row in KeptStepOutput.query.filter_by(project_id=pid).all()} == {older[0]}, (
+            "an output over the dashboard's budget alone was kept, or an older viewer's output went for it"
+        )
+        assert _session_of(sandbox, "grid") in sandbox.forgotten, "the step's session outlived its run"
+        assert older[1] not in sandbox.forgotten
+        assert folders and not folders[0].exists(), "the run's folder outlived its run"
+
+    def test_a_later_step_that_reads_an_output_too_big_to_keep_keeps_its_folder(
+        self, client, user_and_token, sandbox, saved, survey, monkeypatch,
+    ):
+        """A step whose output alone is more than the dashboard keeps of its
+        viewers' outputs keeps none, but a later step of the run reads it,
+        and its rows may hand on the files the first derived: the later
+        step's kept output names the first's folder, which stays with it,
+        and its row still reads the overlay once the run is over."""
+        from pathlib import Path
+
+        from utk_curio.backend.app.runs import kept
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+
+        token = user_and_token[1]
+        after = {"id": "after", "type": CODE, "content": "# node after\nreturn input_0"}
+        pid = _create(client, token, nodes=_nodes(extra=[after]), edges=[
+            {"id": "grid-after", "source": "grid", "target": "after"},
+            {"id": "after-chart", "source": "after", "target": "chart"},
+        ])
+        viewers = self._viewers_grid_draws(sandbox, survey[0])
+        monkeypatch.setattr(kept, "MAX_KEPT_BYTES", 100 + len(_png(VIEWERS)) - 1)
+        _month(client, pid)
+
+        assert [run[0] for run in sandbox.runs] == ["grid", "after"]
+        assert [row.node_id for row in KeptStepOutput.query.filter_by(project_id=pid).all()] == ["after"]
+        assert _session_of(sandbox, "grid") in sandbox.forgotten, "the first step's session outlived its run"
+        overlay = Path(viewers[0]["path"])
+        assert overlay.exists(), "the first step's folder went though the later step's rows name it"
+        read = client.get(viewers[0]["image_url"], headers={"Authorization": f"Bearer {token}"})
+        assert (read.status_code, read.data == _png(VIEWERS)) == (200, True), read.status_code
 
     def test_a_viewer_with_no_account_sees_the_overlay_its_run_drew(
         self, client, user_and_token, sandbox, saved, survey, monkeypatch,

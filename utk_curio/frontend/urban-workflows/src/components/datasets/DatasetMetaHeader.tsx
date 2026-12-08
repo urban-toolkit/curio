@@ -23,7 +23,7 @@ export interface DatasetMetaHeaderProps {
   /** When the owning node is selected on the canvas, render a more vibrant pill. */
   selected?: boolean;
   suggestionActive?: boolean;
-  /** The header is short of room for the node's title (`useHeaderPillsFit`):
+  /** The header is short of room for the node's title (`useHeaderFit`):
    * the pill shows its icon alone, the same button with its name and tooltip.
    * A pill that reads WAITING stays whole. */
   compact?: boolean;

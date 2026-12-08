@@ -72,13 +72,12 @@ def _one_layer(label: str, value):
 
 
 def _declared_crs(envelope):
-    """The CRS a layer's FeatureCollection names (``crs.properties.name``, as
-    Autark writes ``urn:ogc:def:crs:EPSG::3395``), or None."""
-    data = envelope.get("data")
-    crs = data.get("crs") if isinstance(data, dict) else None
-    properties = crs.get("properties") if isinstance(crs, dict) else None
-    name = properties.get("name") if isinstance(properties, dict) else None
-    return name if isinstance(name, str) and name else None
+    """The authority code a layer's FeatureCollection names its CRS by
+    (``crs.properties.name``, as Autark writes ``urn:ogc:def:crs:EPSG::3395``;
+    ``input_layers._crs_named_by``), or None."""
+    from utk_curio.sandbox.util.input_layers import _crs_named_by
+
+    return _crs_named_by(envelope.get("data"))
 
 
 def _unwrap(value):
@@ -136,11 +135,25 @@ def _is_column(value) -> bool:
     return isinstance(value, (list, tuple, np.ndarray, pd.Series))
 
 
+def _a_raster(label: str) -> ValueError:
+    """What the stacking says of an input that is a raster."""
+    return ValueError(
+        f"{_INPUTS}: {label} is a raster. A chart compares tables and values; "
+        "compute the numbers to compare from the raster in a node before this one."
+    )
+
+
 def _rows_of(label: str, value):
     """``(kind, frame)``: the rows *value* adds to the stacked table."""
     import pandas as pd
 
-    value = _unwrap(_one_layer(label, value))
+    from utk_curio.sandbox.util.stored_inputs import python_rasters
+
+    value = _one_layer(label, value)
+    if python_rasters(value):
+        # A Python node's raster held by its name, as a Data Pool hands one on.
+        raise _a_raster(label)
+    value = _unwrap(value)
     if value is None:
         raise ValueError(
             f"{_INPUTS}: {label} has no value. Run the node that feeds it, "
@@ -180,10 +193,7 @@ def _rows_of(label: str, value):
             "(one dict per row) or values."
         )
     if _is_raster(value):
-        raise ValueError(
-            f"{_INPUTS}: {label} is a raster. A chart compares tables and values; "
-            "compute the numbers to compare from the raster in a node before this one."
-        )
+        raise _a_raster(label)
     if _is_scalar(value):
         return _VALUE, pd.DataFrame({VALUE_COLUMN: [_plain(value)]})
     raise ValueError(

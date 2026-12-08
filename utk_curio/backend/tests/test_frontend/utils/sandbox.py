@@ -182,6 +182,8 @@ _TABLE_HEADERS = (
     "X-Curio-Schema",
     "X-Curio-Encoded-Object-Columns",
     "X-Curio-Frame-Metadata",
+    "X-Curio-Index-Columns",
+    "X-Curio-Resettable-Index-Columns",
 )
 _ARROW_STREAM = "application/vnd.apache.arrow.stream"
 
@@ -686,9 +688,9 @@ def execute_workflow_programmatically(
             continue
 
         # Resolve input as the backend does (node_exec.parse_input_ref): a fan-in
-        # is a list of refs, passed as a stringified list that worker.py eval()s
-        # back; one upstream whose node returned several values is its outputs
-        # artifact, read as a file and expanded by the worker.
+        # is a list of refs, passed as the list itself, which the worker takes
+        # as it is; one upstream whose node returned several values is its
+        # outputs artifact, read as a file and expanded by the worker.
         from utk_curio.backend.app.execution.node_exec import parse_input_ref
 
         ref = resolve_node_input(spec, node.id, outputs)
@@ -697,7 +699,7 @@ def execute_workflow_programmatically(
         else:
             parsed = parse_input_ref({"path": ref["path"], "dataType": ref["dataType"]})
         data_type = parsed["dataType"]
-        file_path = str(parsed["path"]) if data_type == "outputs" else parsed["path"]
+        file_path = parsed["path"]
 
         # Sandbox /exec expects code already indented as a function body. A
         # dataset widget an input picks writes the dataset that input's value

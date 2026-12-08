@@ -15,8 +15,9 @@ the chip names one by its key, ``<workspace>/<name>``
 workspace). What an input may carry:
 
 - the layer array an Autark node with a data section hands on: a list of
-  ``{name, type, geojson}``, its features in the coordinate system the
-  FeatureCollection names; the layer comes back as a GeoDataFrame in it;
+  ``{name, type, geojson}``, its features in the coordinate system whose
+  authority code the FeatureCollection names; the layer comes back as a
+  GeoDataFrame in it;
 - the layers an Autark compute step hands on together, an ``outputs``
   envelope of ``{dataType, data, layerName}`` layers, or one such layer;
 - frames that carry their name in ``metadata`` (``gdf.metadata = {"name":
@@ -35,6 +36,8 @@ gives. Otherwise a name the input does not have fails the node with a message
 naming the input and the layers it has.
 """
 from __future__ import annotations
+
+import re
 
 #: What a layer chip in Python or JavaScript code calls. Kept in sync with
 #: ``LAYER_HELPER`` in ``execution/code_references.py`` and ``codeReferences.ts``.
@@ -98,13 +101,47 @@ def _key_of(item, name: str) -> str:
     return f"{workspace}/{name}" if workspace else name
 
 
+_AUTHORITY = r"(?P<authority>[a-z][a-z0-9_]*)"
+_CODE = r"[a-z0-9_]+"
+
+#: The forms a coordinate system's authority code is written in:
+#: ``AUTH:CODE`` (``EPSG:4326``, ``OGC:CRS84``) and a compound one,
+#: ``AUTH:CODE+CODE`` or ``AUTH:CODE+AUTH:CODE`` (``EPSG:4326+5703``); its
+#: OGC urn, ``urn:ogc:def:crs:AUTH:[version]:CODE``
+#: (``urn:ogc:def:crs:EPSG::3395``), also written ``urn:x-ogc:``; and its OGC
+#: URI, ``http://www.opengis.net/def/crs/AUTH/VERSION/CODE``.
+_AUTHORITY_CODES = tuple(
+    re.compile(form, re.IGNORECASE | re.ASCII)
+    for form in (
+        rf"{_AUTHORITY}:(?P<code>{_CODE}(?:\+(?:[a-z][a-z0-9_]*:)?{_CODE})?)",
+        rf"urn:(?:x-)?ogc:def:crs:{_AUTHORITY}:(?:[0-9.]*:)?(?P<code>{_CODE})",
+        rf"https?://www\.opengis\.net/def/crs/{_AUTHORITY}/[0-9.]+/(?P<code>{_CODE})",
+    )
+)
+
+
+def authority_code(name):
+    """``(authority, code)`` when *name*, with any white space around it, is
+    a coordinate system's authority code in one of the forms
+    :data:`_AUTHORITY_CODES` lists, else None. A compound code is its two
+    codes, ``4326+5703``."""
+    if not isinstance(name, str):
+        return None
+    for form in _AUTHORITY_CODES:
+        match = form.fullmatch(name.strip())
+        if match:
+            return match["authority"], match["code"]
+    return None
+
+
 def _crs_named_by(fc):
-    """The CRS a FeatureCollection names (``crs.properties.name``, as Autark
-    writes ``urn:ogc:def:crs:EPSG::3395``), or None."""
+    """The authority code a FeatureCollection names its CRS by
+    (``crs.properties.name``, as Autark writes ``urn:ogc:def:crs:EPSG::3395``;
+    :func:`authority_code`), without the white space around it, or None."""
     crs = fc.get("crs") if isinstance(fc, dict) else None
     properties = crs.get("properties") if isinstance(crs, dict) else None
     name = properties.get("name") if isinstance(properties, dict) else None
-    return name if isinstance(name, str) and name else None
+    return name.strip() if authority_code(name) else None
 
 
 def _frame_of_record(record):

@@ -21,6 +21,13 @@ and no tooltip layer to read:
    rows begin with (``scenario_name``, ``scenario``, ``__input__``); its
    ``[!! scenario colors !!]`` chip shows each box's name and color (Existing
    #2a9d8f, Towers removed #e76f51).
+4. A Python node fed by ``groupby(['borough', 'mode'])`` with no
+   ``reset_index()``: under Inputs, the tags of ``borough`` and ``mode``, the
+   index levels it holds as its index, carry a key mark and ``n``'s does not,
+   and so does the chip ``[!! input_0.borough !!]`` in its code. A close-up of
+   the node. Then ``borough``'s tag and its chip, hovered, preview it as an
+   index level of ``input_0``, read after ``input_0.reset_index()``, and
+   both hovers say the same, the tag's with how to use it.
 
 A frame of each preview: the tooltip and what it describes, compared as
 tightly as a node's close-up. The pointer is moved with ``page.mouse``
@@ -39,7 +46,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .test_input_lines_e2e import _open_list, _wait_for_counts
+from .test_input_lines_e2e import _open_list, _ready_for_closeup, _wait_for_counts
 from .test_widget_tags_e2e import _open_tab
 from .utils import (
     CLOSEUP_MAX_DIFF_RATIO,
@@ -59,6 +66,7 @@ from .utils import (
     require_user_auth,
     run_all_and_wait,
     run_node_and_wait,
+    save_node_closeup,
     save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
     tooltip_close_up,
@@ -82,6 +90,10 @@ VEGA_POOL = "3a98c743-bee9-492a-b1ce-dbc17be97f14"
 #: Chicago Loop's chart, the Vega-Lite package's Bars, and the packages it needs.
 LOOP_CHART = "d0e547ba-e7d6-52e1-9c0e-f047443b715c"
 LOOP_PACKAGES = ("curio.rasterization@1", "curio.vega-lite@1", "model.scout.deep-umbra@1")
+#: A Python node that returns a groupby of trips, keeping its keys as its
+#: index, and the Python node it feeds.
+GROUPBY = "levels-groupby"
+LEVELS = "levels-reader"
 
 #: The stem of this module's frames.
 STEM = "chip-previews"
@@ -97,8 +109,53 @@ PREVIEW_MS = 15000
 def _open(page, app_frontend, current_server: str, path: Path, *, username: str) -> tuple[dict, dict]:
     """Open the dataflow at *path* as a new dataflow and wait for its nodes.
     Returns its nodes by id, and the session."""
-    page.emulate_media(reduced_motion="reduce")
     spec = json.loads(path.read_text(encoding="utf-8"))
+    return _open_spec(page, app_frontend, current_server, spec, username=username)
+
+
+def _levels_spec() -> dict:
+    """Two Python nodes: Trips by mode returns ``groupby(['borough',
+    'mode'])`` of four trips, with no ``reset_index()``, and By borough reads
+    it, naming the level ``borough`` by its chip."""
+    groupby = "\n".join((
+        "import pandas as pd",
+        "",
+        "trips = pd.DataFrame({",
+        '    "borough": ["Bronx", "Queens", "Bronx", "Kings"],',
+        '    "mode": ["bike", "bus", "bus", "bike"],',
+        '    "n": [1, 2, 3, 4],',
+        "})",
+        'return trips.groupby(["borough", "mode"])[["n"]].sum()',
+    ))
+    reader = "\n".join((
+        "# borough and mode are this node's index, not its columns.",
+        "return input_0.groupby(level=[!! input_0.borough !!]).sum()",
+    ))
+
+    def node(node_id: str, title: str, x: int, content: str) -> dict:
+        return {
+            "id": node_id, "type": "curio.builtin/python-computation", "x": x, "y": 120, "title": title,
+            "content": content, "in": "DEFAULT", "out": "DEFAULT", "goal": "", "metadata": {"keywords": []},
+        }
+
+    return {
+        "dataflow": {
+            "name": "Index levels",
+            "task": "",
+            "packages": [],
+            "datasets": [],
+            "nodes": [node(GROUPBY, "Trips by mode", 0, groupby), node(LEVELS, "By borough", 760, reader)],
+            "edges": [
+                {"id": "levels-edge", "source": GROUPBY, "sourceHandle": "out", "target": LEVELS, "targetHandle": "in"},
+            ],
+        }
+    }
+
+
+def _open_spec(page, app_frontend, current_server: str, spec: dict, *, username: str) -> tuple[dict, dict]:
+    """Open the dataflow *spec* as a new dataflow and wait for its nodes.
+    Returns its nodes by id, and the session."""
+    page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,
@@ -293,3 +350,62 @@ def test_the_unrun_chart_previews_its_stacked_inputs_and_scenario_colors(
     )
     _frame(page, "chicago-loop-scenario-colors-chip", colors, colors["hovered"], failed)
     assert not failed, "\n".join(failed)
+
+
+def test_a_groupby_s_keys_carry_a_key_mark_in_the_next_python_node(
+    app_frontend: "FrontendPage",
+    current_server: str,
+    page,
+):
+    require_project_page()
+    require_user_auth()
+    nodes, _ = _open_spec(page, app_frontend, current_server, _levels_spec(), username="chip_previews_levels")
+
+    # The groupby runs; the node it feeds does not.
+    run_node_and_wait(page, GROUPBY, node_type=nodes[GROUPBY]["type"], timeout_ms=RUN_MS)
+    _wait_for_no_node_running(page)
+
+    frame_nodes(page, [LEVELS])
+    _open_tab(page, LEVELS, "code")
+    open_strip_category(page, LEVELS, "inputs")
+    lines = _wait_for_counts(page, LEVELS)
+    assert lines[0][1] == "from Trips by mode: 3 columns", lines
+    _open_list(page, LEVELS, 0)
+
+    # borough and mode are the node's index: their tags carry the key mark,
+    # and their words say how to read them. n is a column.
+    columns = f'.react-flow__node[data-id="{LEVELS}"] [data-widget-strip] [data-input-columns="0"]'
+
+    def tag(column: str):
+        return page.locator(f'{columns} [data-column-tag="{column}"]:visible').first
+
+    tag("n").wait_for(state="visible", timeout=30000)
+    for column in ("borough", "mode"):
+        assert tag(column).get_attribute("data-index-level") == "true", column
+        assert tag(column).locator("svg").count() == 1, column
+    assert tag("borough").get_attribute("data-tooltip") == (
+        "Index level of input_0, str. The next node holds it as its index, not as a column: "
+        f"input_0.reset_index() makes it one. {TAG_HOW}"
+    )
+    assert tag("n").get_attribute("data-index-level") is None
+    assert tag("n").locator("svg").count() == 0
+
+    # Its chip in the code carries the key mark too.
+    editor = node_locator(page, LEVELS).locator(".monaco-editor")
+    editor.locator(".curio-index-ref").first.wait_for(state="attached", timeout=15000)
+    assert editor.locator(".curio-input-ref-problem").count() == 0
+
+    _ready_for_closeup(page, LEVELS, "code", "[!! input_0.borough !!]")
+    save_node_closeup(page, STEM, LEVELS, test_name="index-levels-reader", sweep_toasts=True, still=True)
+
+    # Hovered after the close-up, which shows no tooltip: the borough tag
+    # and its chip preview one index level, in one set of words.
+    level_words = [
+        "index level of input_0",
+        "The next node holds it as its index: read it after input_0.reset_index().",
+    ]
+    tag_preview = _preview(
+        page, "the borough tag of input_0", [*level_words, TAG_HOW], selector=f'{columns} [data-column-tag="borough"]',
+    )
+    chip_preview = _preview(page, "the [!! input_0.borough !!] chip", level_words, chip=(LEVELS, "input_0.borough"))
+    _assert_same_preview(tag_preview["text"], chip_preview["text"])

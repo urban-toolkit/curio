@@ -136,6 +136,12 @@ REASONS = {
         "Curio's own endpoint, whose key goes only to providers.run_chat_turn or stream_chat_turn, chokes",
     ('agents/infrastructure/provider_config.py', '_deployment_payload', 'deployment_endpoints()'):
         "lists Curio's endpoint names and models, never their keys",
+    ('agents/infrastructure/provider_config.py', 'deployment_endpoint_configs', 'deployment_endpoints()'):
+        "Curio's own endpoints for /monitor's status row: each key goes only to its own endpoint's model listing, "
+        "read back as a code by its failure's kind, never its text",
+    ('agents/infrastructure/provider_config.py', 'deployment_model_configs', 'deployment_endpoints()'):
+        "Curio's own models for /monitor's AI row: each key goes only to its own endpoint's one short reply, "
+        "read back as a code by its failure's kind, never its text",
     ('agents/infrastructure/providers.py', 'run_chat_completion', 'run_chat_turn(config, messages, max_output_tokens, usage_out)'):
         "calls run_chat_turn, a choke",
     ('agents/infrastructure/providers.py', 'stream_chat_completion', 'stream_chat_turn(config, messages, max_output_tokens, usage_out)'):
@@ -199,7 +205,7 @@ REASONS = {
         "takes the media room's lock file; writes no text",
     ('discovery/application/cache_collection.py', '_keep', 'part.write_text(json.dumps(reserved, sort_keys=True), encoding="utf-8")'):
         "writes byte counts by cache key only",
-    ('discovery/application/cache_collection.py', '_open_part', 'part.open("xb")'):
+    ('discovery/application/cache_collection.py', '_open_part', 'os.fdopen(fd, "wb")'):
         "a collection file's bytes, through CredentialedTransport.download, a choke, or a mount",
     ('discovery/application/jobs.py', 'JobStore.cancel', 'job.stage_message = "Cancelling…"'):
         "a fixed word",

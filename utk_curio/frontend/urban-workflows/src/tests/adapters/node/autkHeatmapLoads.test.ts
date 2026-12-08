@@ -15,7 +15,7 @@ jest.mock("../../../services/api", () => ({ fetchData: jest.fn() }));
 // Virtual, as the other suites mock Autark: keyed by the package's name.
 jest.mock("@urban-toolkit/autk-db", () => ({
   DEFAULT_WORKSPACE_NAME: "autk",
-  DEFAULT_WORKSPACE_COORDINATE_FORMAT: "EPSG:3395",
+  DEFAULT_WORKSPACE_CRS: "EPSG:3395",
   AutkDb: jest.fn().mockImplementation(() => new mockAutkDb()),
 }), { virtual: true });
 // The grammar's data entry with its own `enterWorkspace` and `tableKey`, and a
@@ -35,7 +35,7 @@ const READINGS = {
   ],
 };
 
-// The heatmap autk-db 4.1.1 builds over the workspace's extent and getRaster
+// The heatmap autk-db 5.0.0 builds over the workspace's extent and getRaster
 // gives: 3 columns by 2 rows, rows from south to north, the band labelled
 // `<aggregateFn>_<table>`.
 const BBOX = [-9755100, 5142000, -9753600, 5143000];
@@ -52,7 +52,7 @@ const mockCreateDataAdapter = jest.fn((...args: any[]) => {
   // Every other source as the grammar's own adapter loads it.
   const grammar = jest.requireActual("@urban-toolkit/autk-grammar/data").createDataAdapter(...args);
   return {
-    // As autk-grammar 5's adapter loads a heatmap: autk-db's buildHeatmap, with
+    // As autk-grammar 5.7.0's adapter loads a heatmap: autk-db's buildHeatmap, with
     // the grammar's joinDataRef as autk-db's tableJoinName, in its workspace.
     resolveSource: jest.fn(async (db: any, source: any) => {
       mockResolved.push({ db, source });
@@ -137,7 +137,7 @@ class mockAutkDb {
     return names.map((name) => ({ name, type: "points", source: "geojson", columns: [] }));
   }
   getLayer() { return Promise.resolve(JSON.parse(JSON.stringify(READINGS))); }
-  getWorkspaceConfiguration() { return { coordinateFormat: "EPSG:3395", precisionGrid: 0.01 }; }
+  getWorkspaceConfiguration() { return { crs: "EPSG:3395", precisionGrid: 0.01 }; }
   buildHeatmap(params: any) {
     if (mockBuildFails) return Promise.reject(mockBuildFails);
     mockBuilt.push(params);
@@ -208,7 +208,7 @@ const SOURCES = [
 /** The grid the heatmap's cells lie on, over its extent, north up. */
 const GRID = { crs: "EPSG:3395", width: 3, height: 2, originX: -9755100, originY: 5143000, resX: 500, resY: -500 };
 
-const IMPORT_AUTK_DB = "import { AutkDb, DEFAULT_WORKSPACE_COORDINATE_FORMAT } from '@urban-toolkit/autk-db';";
+const IMPORT_AUTK_DB = "import { AutkDb, DEFAULT_WORKSPACE_CRS } from '@urban-toolkit/autk-db';";
 const IMPORT_GRAMMAR_DATA = "import { createDataAdapter } from '@urban-toolkit/autk-grammar/data';";
 
 /** The grammar data entry's own `enterWorkspace` and `tableKey`, which the sandbox's code imports. */
@@ -221,7 +221,7 @@ async function sandboxLoad(sources: any[]): Promise<any[]> {
   // in this file to a generator, whose constructor is plain Function.
   const AsyncFunction = new Function("return (async () => {}).constructor")();
   return new AsyncFunction(
-    "AutkDb", "DEFAULT_WORKSPACE_COORDINATE_FORMAT", "createDataAdapter", "enterWorkspace", "tableKey", body,
+    "AutkDb", "DEFAULT_WORKSPACE_CRS", "createDataAdapter", "enterWorkspace", "tableKey", body,
   )(mockAutkDb, "EPSG:3395", mockCreateDataAdapter, enterWorkspace, tableKey);
 }
 

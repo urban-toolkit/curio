@@ -58,6 +58,15 @@ class ProtocolError(ValueError):
 #                                      a node's one input whose wrapper names
 #                                      outputs, "refs" holds each one's spec,
 #                                      by its place in the wrapper
+#   {"kind": "inline", "file": "in_0.json"}
+#                                      an element an 'outputs' input holds
+#                                      itself rather than naming a stored
+#                                      output, such as the envelope of a layer
+#                                      a Data Pool hands on, read as
+#                                      stored_inputs.read_element reads it; a
+#                                      Python node's raster in it names the
+#                                      file staged beside it from the output
+#                                      it was read from
 #   {"kind": "dataframe", "file": "in_0.parquet",
 #    "encoded_object_columns": [...], "frame_metadata": {"partLabel": ...}}
 #                                      the label only when it has one
@@ -67,9 +76,12 @@ class ProtocolError(ValueError):
 #   {"kind": "sequence", "container": "list"|"tuple", "items": [spec, ...]}
 #   {"kind": "mapping", "items": {"key": spec, ...}}
 #
-# 'sequence' with container 'tuple' is how several inputs ('outputs') and a
-# stored tuple both arrive; the child rebuilds the right container so user code
-# sees exactly what the in-process path would have handed it.
+# 'sequence' with container 'tuple' is how a stored tuple arrives, and with
+# 'list' the elements of an 'outputs' input (several inputs, or a Data Pool's
+# several layers) and a stored list whose items are stored outputs of their
+# own (a 'list_of_ids' row, staging._stage_row); the child rebuilds the right
+# container so user code sees exactly what the in-process path would have
+# handed it.
 # ---------------------------------------------------------------------------
 
 INPUT_NONE = {"kind": "none"}
@@ -310,26 +322,7 @@ def parse_child_result(raw, *, scratch_dir=None):
     ``imports`` and ``outputFiles``. Raises :class:`ProtocolError` for
     anything malformed.
     """
-    if isinstance(raw, bytes):
-        if len(raw) > MAX_MANIFEST_BYTES:
-            raise ProtocolError("child manifest exceeds the size cap")
-        try:
-            raw = raw.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            # A pickle stream lands here: it is binary and not valid UTF-8.
-            raise ProtocolError(f"child manifest is not UTF-8 text: {exc}") from exc
-    if not isinstance(raw, str):
-        raise ProtocolError(f"child manifest must be text, got {type(raw).__name__}")
-    if len(raw) > MAX_MANIFEST_BYTES:
-        raise ProtocolError("child manifest exceeds the size cap")
-
-    try:
-        payload = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise ProtocolError(f"child manifest is not valid JSON: {exc}") from exc
-
-    if not isinstance(payload, dict):
-        raise ProtocolError("child manifest must be a JSON object")
+    payload = _manifest_object(raw)
 
     stderr = payload.get("stderr") or ""
     if not isinstance(stderr, str):
@@ -354,6 +347,98 @@ def parse_child_result(raw, *, scratch_dir=None):
             _resolve_files(result["output"], scratch_dir)
 
     return result
+
+
+def _manifest_object(raw):
+    """The JSON object a child's manifest holds, *raw* being its text or
+    bytes: refused when it is over the size cap, not UTF-8 text, not JSON,
+    or not an object."""
+    if isinstance(raw, bytes):
+        if len(raw) > MAX_MANIFEST_BYTES:
+            raise ProtocolError("child manifest exceeds the size cap")
+        try:
+            raw = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            # A pickle stream lands here: it is binary and not valid UTF-8.
+            raise ProtocolError(f"child manifest is not UTF-8 text: {exc}") from exc
+    if not isinstance(raw, str):
+        raise ProtocolError(f"child manifest must be text, got {type(raw).__name__}")
+    if len(raw) > MAX_MANIFEST_BYTES:
+        raise ProtocolError("child manifest exceeds the size cap")
+
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ProtocolError(f"child manifest is not valid JSON: {exc}") from exc
+
+    if not isinstance(payload, dict):
+        raise ProtocolError("child manifest must be a JSON object")
+    return payload
+
+
+#: The most files one read leaves in its folder.
+MAX_READ_FILES = 16
+#: The longest code and media type a read's manifest may name.
+MAX_READ_WORD_CHARS = 128
+
+
+def _read_word(value, what):
+    """*value*, text of one to :data:`MAX_READ_WORD_CHARS` characters, else
+    :class:`ProtocolError` naming *what* it is."""
+    if not isinstance(value, str) or not 0 < len(value) <= MAX_READ_WORD_CHARS:
+        raise ProtocolError(f"a read's {what} must be short text")
+    return value
+
+
+def parse_read_result(raw):
+    """Parse and check the manifest a read's child wrote (``sandbox/reads``),
+    as hostile as a node run's: ``{"ok": true, "json": <its answer>,
+    "files": [{"name", "size", "media_type"}, ...]}``, or ``{"ok": false,
+    "refused": {"status", "code", "message", "meta"}}``.
+
+    A file is named by a flat name of the read's folder, once, with its size
+    in bytes, at most :data:`MAX_READ_FILES` of them; the reader opens each
+    as ``reads.ReadResult.open`` says. A refusal's status is one an HTTP
+    route answers with (400 to 599), its message text, its ``meta`` an
+    object or nothing. Raises :class:`ProtocolError` for anything else.
+    """
+    payload = _manifest_object(raw)
+    if payload.get("ok") is True:
+        files = payload.get("files") or []
+        if not isinstance(files, list) or len(files) > MAX_READ_FILES:
+            raise ProtocolError(f"a read names at most {MAX_READ_FILES} files, in a list")
+        checked = []
+        for entry in files:
+            if not isinstance(entry, dict):
+                raise ProtocolError("a read's file must be an object")
+            size = entry.get("size")
+            if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+                raise ProtocolError("a read's file size must be a whole number of bytes")
+            checked.append({
+                "name": validate_scratch_filename(entry.get("name")),
+                "size": size,
+                "media_type": _read_word(entry.get("media_type"), "media type"),
+            })
+        if len({entry["name"] for entry in checked}) != len(checked):
+            raise ProtocolError("a read names one of its files twice")
+        return {"ok": True, "json": payload.get("json"), "files": checked}
+
+    refused = payload.get("refused")
+    if not isinstance(refused, dict):
+        raise ProtocolError("a read that failed must say why")
+    status = refused.get("status")
+    if isinstance(status, bool) or not isinstance(status, int) or not 400 <= status <= 599:
+        raise ProtocolError("a read's refusal must carry an HTTP error status")
+    message = refused.get("message")
+    if not isinstance(message, str):
+        raise ProtocolError("a read's refusal must carry its message as text")
+    meta = refused.get("meta")
+    if meta is not None and not isinstance(meta, dict):
+        raise ProtocolError("a read's refusal meta must be an object")
+    return {"ok": False, "refused": {
+        "status": status, "code": _read_word(refused.get("code"), "code"),
+        "message": message[:MAX_STDERR_CHARS], "meta": meta,
+    }}
 
 
 def _resolve_files(descriptor, scratch_dir):
@@ -462,6 +547,24 @@ def build_exec_request(
         # They cross the private parent->child pipe and nothing else; the child
         # pops them out of the request the moment it builds the callable.
         "secrets": dict(secrets or {}),
+    }
+
+
+def build_read_request(*, kind, inputs, options, scratch_dir, work_dir=None, limits=None, wall_timeout=None):
+    """Assemble the request of a read's child (``sandbox/reads``), which the
+    zygote takes as it takes a node run's: a place at the memory budget
+    *limits* names, *wall_timeout* as its deadline, *work_dir* the folder it
+    runs in. ``child.main`` finds ``read`` and makes the read in place of a
+    node's run: the read's *kind*, its *inputs* as staged in *scratch_dir*
+    (the input specs above, and ``{"kind": "staged-file", "file": ...}``
+    for a file staged with the files read beside it), and its *options*,
+    plain JSON."""
+    return {
+        "read": {"kind": kind, "inputs": list(inputs), "options": dict(options or {})},
+        "scratch_dir": str(scratch_dir),
+        "work_dir": str(work_dir) if work_dir else None,
+        "limits": dict(limits or {}),
+        "wall_timeout": wall_timeout,
     }
 
 

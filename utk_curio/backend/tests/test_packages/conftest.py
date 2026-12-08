@@ -246,6 +246,46 @@ def install_package(tmp_curio, make_archive):
     return _install
 
 
+@pytest.fixture()
+def raster_route():
+    """What ``/raster`` serves of a stored raster within the caps a caller
+    names: ``(GeoTIFF bytes, the description its header carries)``. It is
+    the read the route makes (``artifact.raster``, ``sandbox/reads``), made
+    in this process, as a sandbox whose isolation is off makes it."""
+    def _serve(art_id, *, max_cells=None, max_side=None):
+        from utk_curio.sandbox import reads
+
+        result = reads.read(
+            "artifact.raster", [reads.artifact(art_id)],
+            {"maxCells": max_cells, "maxSide": max_side, "name": art_id},
+        )
+        try:
+            with result.open(reads.RASTER_FILE) as handle:
+                return handle.read(), result.json
+        finally:
+            result.close()
+    return _serve
+
+
+@pytest.fixture()
+def processes_started(monkeypatch):
+    """``processes_started()``: from then on, the command of each process
+    this one starts, in the list it returns. Each process still starts."""
+    import subprocess
+
+    def _record():
+        started: list[list[str]] = []
+
+        class _Recorded(subprocess.Popen):
+            def __init__(self, args, *rest, **kwargs):
+                started.append([str(arg) for arg in args] if isinstance(args, (list, tuple)) else [str(args)])
+                super().__init__(args, *rest, **kwargs)
+
+        monkeypatch.setattr(subprocess, "Popen", _Recorded)
+        return started
+    return _record
+
+
 def write_fake_tool(directory, name: str, source: str):
     """Write an executable stand-in for a pinned build tool, cross-platform.
 

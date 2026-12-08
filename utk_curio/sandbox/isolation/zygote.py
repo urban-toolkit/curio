@@ -174,6 +174,22 @@ def build_namespace_template():
     }
 
 
+#: What a read's child reads rasters and vector files with
+#: (``sandbox/reads``), imported once here, so each child holds it from the
+#: fork instead of importing it again.
+READERS = ("rasterio", "rasterio.shutil", "pyogrio")
+
+
+def _import_readers():
+    """Import :data:`READERS`. An install without one of them still serves:
+    a read that needs it fails as it fails in process."""
+    import importlib
+
+    for name in READERS:
+        with contextlib.suppress(Exception):
+            importlib.import_module(name)
+
+
 def _release_import_time_duckdb():
     """Close the connection ``import duckdb`` opened, before anything forks.
 
@@ -206,10 +222,11 @@ def _release_import_time_duckdb():
     ("jemalloc_bg_thd"), which is fork-aware. Neither crashed a child in 1,200
     executions of scripts/repro_zygote_fork_crash.py.
 
-    Warnings only: a zygote that failed to start would send the sandbox back
-    to in-process execution (``sandbox/app/api.py::_isolated_runner``), which
-    is far worse than a fork from a busy process. The servers close the same
-    connection at startup (``sandbox/util/duckdb_threads.py``).
+    Warnings only: a zygote that failed to start would refuse a hosted
+    instance's node runs and send a local launch back to in-process execution
+    (``sandbox/app/api.py::_isolated_runner``), either far worse than a fork
+    from a busy process. The servers close the same connection at startup
+    (``sandbox/util/duckdb_threads.py``).
     """
     release_default_connection(
         "[zygote]",
@@ -294,6 +311,7 @@ class Zygote:
 
     def warm_up(self):
         self.namespace_template = build_namespace_template()
+        _import_readers()
         _import_pyseccomp()
         _release_import_time_duckdb()
 

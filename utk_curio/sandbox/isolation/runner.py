@@ -26,11 +26,13 @@ import collections
 import os
 import threading
 
-from utk_curio.common.exec_pool import js_parallelism
+from utk_curio.common.exec_pool import js_parallelism, read_parallelism, usable_cpus
 from utk_curio.sandbox import metrics, run_place
 from utk_curio.sandbox.isolation import protocol, supervisor
 from utk_curio.sandbox.isolation.protocol import ProtocolError
 from utk_curio.sandbox.isolation.supervisor import IsolatedExecutionError
+from utk_curio.sandbox.reads import ReadRefused
+from utk_curio.sandbox.util.stored_inputs import NotALiteral, read_bundle
 
 # Per-session import statements, the isolated counterpart of
 # worker._session_imports. That one caches live module objects, which cannot
@@ -78,7 +80,9 @@ def _persist_output(descriptor, *, node_type, session_id, exec_uid=None, art_id=
     """File the child's output away as *art_id*. Returns its artifact id,
     whose file the Data Catalog links when the output is saved, as in
     process. With an execution account (*exec_uid*), each file the child
-    wrote becomes the sandbox's own (``staging.persist_output``).
+    wrote becomes the sandbox's own (``staging.persist_output``). A list or
+    dict that holds more JSON than the sandbox keeps raises
+    ``reads.ReadRefused``, in words that name the limit.
 
     The write handle is no longer dropped here. It used to be, because the
     backend opened the DuckDB file read-only for the catalog, auto-install and
@@ -108,40 +112,46 @@ def _parse_outputs_refs(file_path):
     A bundle of several inputs reaches a node in two shapes, both documented on
     ``worker._expand_outputs_wrapper``:
 
-    * **live** -- a list literal of ``{'path': id}`` dicts, which is what the
-      ``eval`` here was written for.
+    * **live** -- the list of ``{'path': id}`` dicts the request carries,
+      taken as it is. A caller that sends it as text, a list literal, has it
+      read as the literal it is (``stored_inputs.read_bundle``). Text that is
+      not a literal raises ``stored_inputs.NotALiteral``, which fails the node.
     * **reloaded** -- when the upstream bundle was persisted (a project
       save, or the JS-node round trip through DuckDB), the node receives a
       single bare ref to it instead.
 
-    Evaluating the second shape parses an artifact id as a Python expression:
+    Reading the second shape parses an artifact id as Python:
     ``1787698132616_820e772c`` is a decimal literal followed by a name, so it
     raised ``SyntaxError: invalid decimal literal`` and the node failed before
     running. Returning None says "this is one ref, not a list" and lets the
     caller load it the way the in-process path does.
     """
+    if isinstance(file_path, list):
+        return file_path
     text = (file_path or "").strip()
     if not text.startswith("["):
         return None
-    # Empty builtins, the same guard execute_code uses.
-    refs = eval(text, {"__builtins__": {}})  # noqa: S307
+    refs = read_bundle(text)
     return refs if isinstance(refs, list) else None
 
 
-def _build_input_spec(file_path, data_type, scratch_dir, session_id, saved_paths=None):
+def _build_input_spec(file_path, data_type, scratch_dir, session_id, saved_paths=None, names=None):
     """Stage whatever this node's input references, returning its spec. An
     input that is a saved output of the run's dataflow (*saved_paths*) is
     staged from its own file when the store has no row for it. Whatever
     *data_type* names, a stored list or dict is read as the in-process path
     reads it (``staging.stage_input``, ``stored_inputs.read_stored``): one
-    Autark layer as its frame, an ``outputs`` wrapper as the list it holds."""
+    Autark layer as its frame, an ``outputs`` wrapper as the list it holds.
+    Each raster staged is named in *names* (``staging.stage_input``), when
+    the caller passes one."""
     from utk_curio.sandbox.util import staging
 
+    named = {} if names is None else {"names": names}
     if data_type == "outputs":
         refs = _parse_outputs_refs(file_path)
         if refs is not None:
             return staging.stage_outputs_list(
-                refs, scratch_dir, session_id=session_id, saved_paths=saved_paths
+                refs, scratch_dir, session_id=session_id, saved_paths=saved_paths, **named,
             )
         # The reloaded shape. What is stored under this id is the whole
         # ``{'dataType': 'outputs', 'data': [refs]}`` wrapper, so expand it to
@@ -155,15 +165,21 @@ def _build_input_spec(file_path, data_type, scratch_dir, session_id, saved_paths
             # its own file, as ``parsers.load_artifact`` reads one in process.
             wrapper = None
         if wrapper is not None:
+            # A Python node's raster an element of the stored wrapper holds
+            # fails the input; a request's list reads one from the output its
+            # ``artifact`` names (``stored_inputs.refuse_rasters_by_name``).
+            from utk_curio.sandbox.util.stored_inputs import refuse_rasters_by_name
+
+            refuse_rasters_by_name(wrapper)
             return staging.stage_outputs_list(
-                wrapper, scratch_dir, session_id=session_id, saved_paths=saved_paths
+                wrapper, scratch_dir, session_id=session_id, saved_paths=saved_paths, **named,
             )
         # Tagged 'outputs' but holding something else. Stage it as it is rather
         # than failing: the in-process path is equally permissive here.
     if file_path:
         return staging.stage_input(
             file_path, scratch_dir, session_id=session_id, slot="in_0",
-            saved_paths=saved_paths,
+            saved_paths=saved_paths, **named,
         )
     return dict(protocol.INPUT_NONE)
 
@@ -281,6 +297,13 @@ def execute_isolated(
         except KeyError as exc:
             # Matches load_from_duckdb: a missing or foreign artifact.
             return _failure(f"This node's input could not be loaded: {exc}")
+        except ReadRefused as refused:
+            # A stored list or dict that holds more JSON than the sandbox
+            # reads, or that cannot be decompressed (parsers._held_json).
+            return _failure(f"This node's input could not be loaded: {refused}")
+        except NotALiteral as refused:
+            # A bundled input whose text is not a literal: nothing of it read.
+            return _failure(str(refused))
 
         staged_datasets = staging.stage_dataset_paths(
             dataset_paths or {}, scratch_dir
@@ -381,6 +404,10 @@ def execute_isolated(
         )
     except IsolatedExecutionError as exc:
         return _failure(f"Isolated execution failed: {exc}")
+    except ReadRefused as refused:
+        # A list or dict output that holds more JSON than the sandbox keeps
+        # (staging.persist_output): the run fails in the words that say so.
+        return _failure(str(refused))
     except Exception as exc:  # noqa: BLE001 - must never surface as a 500
         import traceback
 
@@ -390,6 +417,45 @@ def execute_isolated(
     finally:
         if scratch_dir:
             supervisor.cleanup_scratch(scratch_dir)
+
+
+#: Each read's memory budget, in MB. A read holds what one stored value
+#: needs: a raster's cells within the page's caps and GDAL's cache, which its
+#: child sets to 256 MB. It is read at each read, not at startup.
+READ_MEMORY_MB = 1024
+
+
+def read_limits(config):
+    """The limits of a read's child: the node runs' own, with
+    :data:`READ_MEMORY_MB` as its memory budget."""
+    return {**config.limits, "memory_mb": READ_MEMORY_MB}
+
+
+def execute_read(request, *, config):
+    """Make the read *request* asks for (``protocol.build_read_request``) in
+    a child of its own, forked by the zygote and confined as a node run is,
+    once a read slot is free. Returns None when the child ended as it should,
+    its result in its scratch directory (``reads.read_result``); else what a
+    read whose child died answers (``reads.READ_DEATH_WORDS``), counted in
+    the monitor as a node run's death is."""
+    from utk_curio.sandbox.reads import READ_DEATH_WORDS
+
+    client = supervisor.ZygoteClient(config.socket_path)
+    with config.read_slot():
+        exit_code, signal_number, timed_out = client.run(request, wall_timeout=config.wall_timeout)
+    if not (timed_out or exit_code not in (0, None) or signal_number is not None):
+        return None
+    memory = getattr(client, "memory", None)
+    sentence = supervisor.describe_death(
+        exit_code, signal_number, timed_out, wall_timeout=config.wall_timeout, limits=request["limits"],
+        memory=memory, words=READ_DEATH_WORDS,
+    )
+    metrics.record_child_death(
+        supervisor.classify_child_death(exit_code, signal_number, timed_out, memory=memory),
+        detail=sentence,
+        context={"read": request["read"]["kind"]},
+    )
+    return sentence
 
 
 def _default_parallelism() -> int:
@@ -404,7 +470,7 @@ class IsolationConfig:
     """Everything resolved once at sandbox startup for the isolated path."""
 
     def __init__(self, *, socket_path, limits, wall_timeout, exec_uid=None,
-                 parallelism=2):
+                 parallelism=2, read_parallelism=2):
         self.socket_path = socket_path
         self.limits = limits
         self.wall_timeout = wall_timeout
@@ -414,10 +480,19 @@ class IsolationConfig:
         # default and documented alongside --exec-memory-mb.
         self._semaphore = threading.BoundedSemaphore(max(1, parallelism))
         self.parallelism = max(1, parallelism)
+        # The reads' own slots (--read-parallelism): a read never waits for a
+        # node run's slot, nor a node run for a read's, so neither can wait
+        # on the other in a cycle.
+        self._read_semaphore = threading.BoundedSemaphore(max(1, read_parallelism))
+        self.read_parallelism = max(1, read_parallelism)
 
     def slot(self):
         """Context manager bounding how many children run at once."""
         return _Slot(self._semaphore)
+
+    def read_slot(self):
+        """Context manager bounding how many reads' children run at once."""
+        return _Slot(self._read_semaphore)
 
     @classmethod
     def from_environment(cls, env=None):
@@ -432,6 +507,7 @@ class IsolationConfig:
         limits = dict(supervisor.DEFAULT_LIMITS)
         limits["memory_mb"] = _int("CURIO_EXEC_MEMORY_MB", limits["memory_mb"])
         parallelism = _int("CURIO_EXEC_PARALLELISM", _default_parallelism())
+        reads = read_parallelism(env)
         # RLIMIT_NPROC is per real UID on Linux, not per process, and every
         # isolated child runs as the same execution user -- so this number is
         # a budget the concurrent children SHARE, not one each. At parallelism
@@ -446,10 +522,11 @@ class IsolationConfig:
         #
         # A JavaScript node's Node runs as the same account (worker's
         # _node_command), so its threads count against the same budget: each
-        # Node slot adds the allowance a child has.
+        # Node slot adds the allowance a child has. So does each read slot,
+        # whose child runs as that account too.
         limits["nproc"] = _int(
             "CURIO_EXEC_NPROC",
-            supervisor.DEFAULT_LIMITS["nproc"] * (parallelism + js_parallelism(env)),
+            supervisor.DEFAULT_LIMITS["nproc"] * (parallelism + js_parallelism(env) + reads),
         )
         wall_timeout = _int(
             "CURIO_EXEC_TIMEOUT", supervisor.DEFAULT_WALL_TIMEOUT_SECONDS
@@ -460,7 +537,7 @@ class IsolationConfig:
         # stops a node, and this is a backstop behind it. Equal to the wall
         # allowance, it killed example 10's Image Segmentation after 9 s of
         # its 300 on the 64-CPU deploy host.
-        limits["cpu_seconds"] = wall_timeout * supervisor.usable_cpus()
+        limits["cpu_seconds"] = wall_timeout * usable_cpus()
 
         return cls(
             socket_path=env.get("CURIO_EXEC_SOCKET")
@@ -472,6 +549,7 @@ class IsolationConfig:
             wall_timeout=wall_timeout,
             exec_uid=_resolve_exec_uid(env.get("CURIO_EXEC_USER")),
             parallelism=parallelism,
+            read_parallelism=reads,
         )
 
 

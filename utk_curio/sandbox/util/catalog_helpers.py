@@ -97,7 +97,10 @@ def _read_parquet(path: str):
 
         frame = gpd.read_parquet(path)
     except Exception:  # noqa: BLE001 - a table with no geometry column
-        frame = pd.read_parquet(path)
+        from utk_curio.sandbox.util.codec import rows_numbered_from_0
+
+        # A table with no columns holds its row numbers as its one column.
+        frame = rows_numbered_from_0(pd.read_parquet(path))
     # Object columns (dict/list cells) are JSON-encoded on save; the columns
     # are named in a <file>.decode.json sidecar, beside the frame's own
     # metadata (its name and Autark layer type), which parquet cannot hold.
@@ -105,11 +108,17 @@ def _read_parquet(path: str):
     if os.path.exists(sidecar):
         with open(sidecar, encoding="utf-8") as handle:
             meta = json.load(handle)
-        for column in meta.get("encoded_object_columns", []):
-            if column in frame.columns:
-                frame[column] = frame[column].apply(
-                    lambda value: json.loads(value) if isinstance(value, str) and value else value
-                )
+        encoded = meta.get("encoded_object_columns", [])
+        if encoded:
+            # Each by the name of its column in the file, an index level of
+            # such objects among them, as every reader of a stored table
+            # decodes them: a label need not be text, and two labels can
+            # share one.
+            from utk_curio.sandbox.util.codec import _restore_frame_from_parquet, active_geometry_name
+
+            frame = _restore_frame_from_parquet(
+                frame, encoded, geometry_col=active_geometry_name(frame), source=path,
+            )
         if isinstance(meta.get("frame_metadata"), dict):
             # In ``__dict__``: an attribute set on a table names a column.
             frame.__dict__["metadata"] = dict(meta["frame_metadata"])
@@ -125,6 +134,10 @@ def _with_layer_type(frame, layer_type: str):
 
 
 def _read_json(path: str):
+    """The JSON value the file at *path* holds, compressed with zlib or
+    plain, as node code reads it (``curio_load_data``): decompressed whole,
+    wherever node code runs, as before. A read in a server reads it with
+    :func:`_read_json_up_to`."""
     import zlib
 
     with open(path, "rb") as handle:
@@ -134,6 +147,27 @@ def _read_json(path: str):
     except zlib.error:
         pass  # plain .json: the bytes are already the document
     return json.loads(raw.decode("utf-8"))
+
+
+#: The first byte of the zlib stream a list or dict output is kept as: JSON
+#: never starts with it.
+_ZLIB_FIRST_BYTE = b"\x78"
+
+
+def _read_json_up_to(path: str, limit: int):
+    """The JSON value the file at *path* holds, as a read in a server reads
+    it: zlib's stream, told by its first byte, decompressed up to *limit*
+    bytes (``json_zlib.decompressed``, which raises ``JsonTooLarge`` for
+    one that holds more and ``zlib.error`` for one cut short), and plain
+    JSON as it is."""
+    from utk_curio.common import json_zlib
+
+    with open(path, "rb") as handle:
+        compressed = handle.read(1) == _ZLIB_FIRST_BYTE
+    if compressed:
+        return json.loads(json_zlib.decompressed(path, limit).decode("utf-8"))
+    with open(path, "rb") as handle:
+        return json.loads(handle.read().decode("utf-8"))
 
 
 def read_bundle_part(file_path: str, part: dict):
@@ -207,11 +241,30 @@ def _read_bundle(path: str):
     return rebuild(items)
 
 
+def bundle_part_file(base: Path, name) -> Path | None:
+    """The real path of the file a bundle part names (its ``file``, *name*),
+    resolved against the dataset's folder *base*, itself resolved: only a
+    regular file inside that folder, not a link, else None. Staging and
+    ``curio_load_data(..., part=...)`` find a bundle's parts through it
+    (:func:`listed_bundle_parts`), and the Data Catalog's preview reads them
+    through it."""
+    if not isinstance(name, str) or not name:
+        return None
+    file = base / name
+    if file.is_symlink() or not file.is_file():
+        return None
+    resolved = file.resolve()
+    if base not in resolved.parents:
+        return None
+    return resolved
+
+
 def listed_bundle_parts(path) -> list[tuple[dict, Path]]:
     """The parts the ``bundle.json`` at *path* lists, each with its file,
     resolved against the dataset's folder (two levels up). Only a regular
-    file inside that folder, not a link, is listed. Staging stages these, and
-    ``curio_load_data(..., part=...)`` reads one of them."""
+    file inside that folder, not a link, is listed (:func:`bundle_part_file`).
+    Staging stages these, and ``curio_load_data(..., part=...)`` reads one of
+    them."""
     bundle = Path(path)
     base = bundle.parent.parent.resolve()
     try:
@@ -222,15 +275,9 @@ def listed_bundle_parts(path) -> list[tuple[dict, Path]]:
     found = []
     for part in parts if isinstance(parts, list) else []:
         name = part.get("file") if isinstance(part, dict) else None
-        if not isinstance(name, str) or not name:
-            continue
-        file = base / name
-        if file.is_symlink() or not file.is_file():
-            continue
-        resolved = file.resolve()
-        if base not in resolved.parents:
-            continue
-        found.append((part, resolved))
+        resolved = bundle_part_file(base, name)
+        if resolved is not None:
+            found.append((part, resolved))
     return found
 
 
@@ -289,12 +336,14 @@ def _read_onnx(path: str):
     return ort.InferenceSession(path, sess_options=options, providers=["CPUExecutionProvider"])
 
 
-def read_dataset(path: str, fmt: str | None, *, layer_type: str | None = None):
+def read_dataset(path: str, fmt: str | None, *, layer_type: str | None = None, json_limit: int | None = None):
     """The value a dataset at *path* holds, read the way *fmt* is read.
 
     *layer_type* is the Autark layer a Discovery download is (``buildings``,
     say); it is set as the frame's ``metadata`` so an Autark node draws the
-    frame as that layer.
+    frame as that layer. *json_limit* is the most a read in a server
+    decompresses of a JSON dataset (:func:`_read_json_up_to`); node code
+    passes none and reads it whole (:func:`_read_json`).
     """
     fmt = _format_of(path, fmt)
     if fmt == "csv":
@@ -314,19 +363,19 @@ def read_dataset(path: str, fmt: str | None, *, layer_type: str | None = None):
             frame = _with_layer_type(frame, layer_type)
         return frame
     if fmt == "json":
-        return _read_json(path)
+        return _read_json(path) if json_limit is None else _read_json_up_to(path, json_limit)
     if fmt == "geotiff":
-        import rasterio
+        from utk_curio.sandbox.reads import geo_open
 
-        return rasterio.open(path)
+        return geo_open.raster(path)
     if fmt == "onnx":
         return _read_onnx(path)
     if fmt == "netcdf":
-        import xarray as xr
+        from utk_curio.sandbox.reads import geo_open
 
         # netCDF4 reads every NetCDF format: classic, 64-bit offset, 64-bit
         # data and NetCDF-4.
-        return xr.open_dataset(path, engine="netcdf4")
+        return geo_open.netcdf(path, engine="netcdf4")
     if fmt == "bundle":
         return _read_bundle(path)
     raise RuntimeError(
@@ -539,11 +588,10 @@ def install_catalog_helpers(
                 f"bounds read a window of a raster, and {dataset_id} is {fmt or 'not a raster'}: "
                 f'load it without bounds, curio_load_data("{dataset_id}").'
             )
-        import rasterio
-
+        from utk_curio.sandbox.reads import geo_open
         from utk_curio.sandbox.util.rasters import read_window
 
-        with rasterio.open(path) as whole:
+        with geo_open.raster(path) as whole:
             return read_window(whole, bounds, raster_output_file, name=dataset_id)
 
     def curio_load_data(dataset_id, bounds=None, part=None):
