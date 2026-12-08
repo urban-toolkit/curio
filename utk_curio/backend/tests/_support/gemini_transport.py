@@ -6,12 +6,15 @@ answer the test writes, never to Google: the SDK builds each request and
 reads each reply itself, and nothing leaves the machine. The transport is a
 mock of the HTTP library google-genai sends through (``httpx2``, which it
 requires). The replies are written as Gemini's API writes them: JSON, and a
-stream as server-sent events.
+stream as server-sent events. A client the code under test gives an HTTP
+client of its own fails the test.
 """
 
 from __future__ import annotations
 
 import json
+
+import pytest
 
 
 def http():
@@ -28,7 +31,13 @@ def send_to(monkeypatch, answer, *, after_made=None) -> list:
     the requests, in the order they came. *after_made*, when given, runs
     each time a client has been made, in the thread that made it. The
     clients are the SDK's own class, from the module that defines it, even
-    where a test has put something else in the package's ``Client``."""
+    where a test has put something else in the package's ``Client``.
+
+    The ``http_options`` the code under test passes carry no HTTP client of
+    its own (``httpx_client`` and the like), so the SDK's own sends: one
+    that does fails the test before the mock transport's client goes in,
+    through ``pytest.fail``, which no ``except Exception`` of that code
+    takes for one of its failures."""
     from google import genai
     from google.genai import client as sdk_client
     from google.genai import types
@@ -46,6 +55,11 @@ def send_to(monkeypatch, answer, *, after_made=None) -> list:
         options = settings.get("http_options") or types.HttpOptions()
         if isinstance(options, dict):
             options = types.HttpOptions(**options)
+        given = sorted(
+            name for name in options.model_fields_set if "client" in name and getattr(options, name) is not None
+        )
+        if given:
+            pytest.fail(f"google-genai's client was given an HTTP client of the caller's own: {given}")
         settings["http_options"] = options.model_copy(
             update={"httpx_client": library.Client(transport=library.MockTransport(handler))}
         )

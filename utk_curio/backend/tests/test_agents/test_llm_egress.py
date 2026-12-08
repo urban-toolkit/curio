@@ -1,13 +1,16 @@
-"""Where a user's own LLM configuration sends on a hosted stack: to the
-server its base URL names, wherever that is, as the SDK sends it.
+"""Where a user's own OpenAI-compatible LLM configuration sends on a hosted
+stack: to the server its base URL names, wherever that is, as the SDK sends
+it. An Anthropic or Gemini configuration a user chose goes to its provider's
+own API, whatever URL it holds (``providers._provider_base_url``).
 
-On a start with ``--deploy``, as on one without, each request of a
-configuration a user chose goes out through a client ``providers._sdk``
-makes with its caller's settings alone: no HTTP client of Curio's, no lookup
-of the address check's, and the base URL as it is written, an address of
-this machine or of a private network among them. This Curio's own endpoints
-(``--llm-endpoint-file``) send the same way. :class:`TestTheOneDoor` keeps
-every client of a provider's SDK made in that one place.
+On a start with ``--deploy``, as on one without, each request of an
+OpenAI-compatible configuration a user chose goes out through a client
+``providers._sdk`` makes with its caller's settings alone: no HTTP client of
+Curio's, no lookup of the address check's, and the base URL as it is
+written, an address of this machine or of a private network among them.
+This Curio's own endpoints (``--llm-endpoint-file``) send the same way.
+:class:`TestTheOneDoor` keeps every client of a provider's SDK made in that
+one place.
 
 No request here leaves the machine: one a test answers reaches the test's
 own server on 127.0.0.1, or a stand-in under the SDK's own HTTP client, and
@@ -245,25 +248,32 @@ class TestAServerOnThisMachine:
 # -- any server ---------------------------------------------------------------------
 
 #: Base URLs a user may type for a server of their own: an address of this
-#: machine or of a private network, in IPv4, IPv6 and the IPv4-mapped form,
-#: and a name whose lookup gives a private address, over https and over plain
-#: http on a port of its own.
+#: machine, in IPv4 and IPv6, of a private network, link-local or in the
+#: shared space carriers use, a private IPv6 address, an IPv4 address inside
+#: an IPv6 one (IPv4-mapped and NAT64's), and a name whose lookup gives a
+#: private address, over https and over plain http on a port of its own.
 _ANY_SERVER = [
     pytest.param(f"https://{PRIVATE}/v1", id="a-private-address"),
     pytest.param("https://127.0.0.1/v1", id="this-machine"),
+    pytest.param("https://[::1]/v1", id="this-machine-in-v6"),
     pytest.param("https://192.168.1.20/v1", id="a-home-network"),
+    pytest.param("https://169.254.1.1/v1", id="a-link-local-address"),
+    pytest.param("https://100.64.0.1/v1", id="a-shared-address"),
     pytest.param("https://[fd00::5]/v1", id="a-private-v6-address"),
     pytest.param(f"https://[::ffff:{PRIVATE}]/v1", id="an-ipv4-mapped-address"),
+    pytest.param("https://[64:ff9b::a00:5]/v1", id="a-nat64-address"),
     pytest.param(BASE_URL, id="a-name-of-a-private-address"),
     pytest.param(f"http://{HOST}:8000/v1", id="plain-http-on-a-port"),
 ]
 
 
 class TestAnyServer:
-    """A user's own endpoint on a hosted stack is asked wherever its base URL
-    points, at the URL as it is written: the SDK's own client sends the
-    request, Curio gives it no HTTP client and looks no host up, and no line
-    of the server's log refuses it."""
+    """A user's own OpenAI-compatible endpoint on a hosted stack is asked
+    wherever its base URL points, at the URL as it is written, for a listing
+    and a turn alike: the SDK's own client sends each request, Curio gives it
+    no HTTP client and looks no host up, and no line of the server's log
+    refuses it. An Anthropic or Gemini configuration a user chose goes to its
+    provider's own API instead (``providers._provider_base_url``)."""
 
     @pytest.mark.parametrize("base_url", _ANY_SERVER)
     def test_a_listing_is_sent_to_the_url_as_written(self, base_url, monkeypatch, caplog):
@@ -282,6 +292,31 @@ class TestAnyServer:
 
         assert listed == [MODEL]
         assert sent == [_HTTP.URL(f"{base_url}/models")]
+        assert made and not [settings for settings in made if "http_client" in settings]
+        assert looked_up == []
+        said = [record.getMessage() for record in caplog.records]
+        assert not [line for line in said if "refused" in line], said
+
+    @pytest.mark.parametrize("base_url", _ANY_SERVER)
+    def test_a_turn_is_sent_to_the_url_as_written(self, base_url, monkeypatch, caplog):
+        sent: list = []
+        events = [_chunk({"role": "assistant", "content": ""}), _chunk({"content": "Hi."}), _chunk({}, "stop"),
+                  "[DONE]"]
+
+        def answer(request):
+            sent.append((request.method, request.url))
+            return _HTTP.Response(200, headers={"content-type": "text/event-stream"},
+                                  content="".join(f"data: {event}\n\n" for event in events).encode())
+
+        made = _clients_made(monkeypatch, answer)
+        looked_up = _lookups(monkeypatch)
+        caplog.set_level(logging.WARNING)
+        caplog.set_level(logging.WARNING, logger=egress_policy.log.name)
+
+        turn = providers.run_chat_turn(_config(base_url=base_url), MESSAGES)
+
+        assert turn.text == "Hi."
+        assert sent == [("POST", _HTTP.URL(f"{base_url}/chat/completions"))]
         assert made and not [settings for settings in made if "http_client" in settings]
         assert looked_up == []
         said = [record.getMessage() for record in caplog.records]
@@ -654,22 +689,26 @@ _AROUND_THE_DOOR = [
                  "google.genai.Client", id="an-sdk-through-its-namespace-elsewhere"),
 ]
 #: A provider port that keeps to the door: its clients made in ``_sdk``,
-#: and outside it only what makes no client, an SDK's errors checked
-#: against and an annotation.
+#: each with the settings it is given, as the real door makes them, and
+#: outside it only what makes no client, an SDK's errors checked against and
+#: an annotation.
 _THROUGH_THE_DOOR = '''
 import anthropic
 import openai
 
 
-def _sdk(kind, config, **settings):
-    from google import genai
-
+def _sdk(kind, **settings):
     if kind == "gemini":
+        from google import genai
+
         return genai.Client(**settings)
     if kind == "anthropic":
-        settings["http_client"] = anthropic.DefaultHttpxClient(trust_env=False)
+        import anthropic
+
         return anthropic.Anthropic(**settings)
-    return openai.OpenAI(http_client=openai.DefaultHttpxClient(trust_env=False), **settings)
+    import openai
+
+    return openai.OpenAI(**settings)
 
 
 def ask(client, messages) -> anthropic.types.Message:
