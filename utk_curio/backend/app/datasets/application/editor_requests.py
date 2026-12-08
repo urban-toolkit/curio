@@ -240,38 +240,56 @@ def _group_title(folders: list[Any], group_id: str) -> str:
 def apply(flow, request: dict[str, Any]) -> dict[str, Any]:
     """The owner's Apply of a request for a dataset, in two parts.
 
-    First, holding the install lock of each folder it copies into her store,
-    all of them taken in their order by path before the first copy
-    (``mutations.install_locks``), it copies its folders from the asker's
-    store into hers, unless hers holds them already, and a collection's
-    cached files with them. A copy that cannot finish takes back what this
-    Apply copied, which no other action could use while the locks were
-    held, then lets go. Then, the locks let go, the dataset is added to the
-    dataflow as her Add to project adds it, as her change. Where it cannot
-    be added, what this Apply copied stays in her store, whole and unlisted:
-    once the locks are let go, another action may have found it there."""
+    First, holding the install lock of each folder it copies into her store
+    and of each collection their rows name that the copies bring there
+    (``carry.to_hold``), all of them taken in their order by path before the
+    first copy (``installer.install_locks``), it copies its folders from the
+    asker's store into hers, unless hers holds them already, and a
+    collection's cached files with them. A copy that cannot finish takes back
+    what this Apply copied, which no other action could use while the locks
+    were held, then lets go. Where those collections changed before the
+    locks were taken (``carry.NotHeld``), it takes back what it copied, lets
+    go and tries again, ``installer.TRIES`` times in all, then refuses in
+    words that say to try again (``carry.TryAgain``). Then, the locks let
+    go, the dataset is added to the dataflow as her Add to project adds it,
+    as her change. Where it cannot be added, what this Apply copied stays in
+    her store, whole and unlisted: once the locks are let go, another action
+    may have found it there."""
     from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
-    from utk_curio.backend.app.datasets.application.mutations import install_locks
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.datasets.install.installer import TRIES, install_locks
 
     store = str(request.get("store") or "")
     dir_names = [str(dir_name) for dir_name in request.get("dirNames") or []]
     name = str(request.get(NAME) or request["datasetId"])
-    with install_locks({dataset_dir(flow.owner_key, dir_name): name for dir_name in dir_names}):
-        copied: list[Path] = []
-        try:
-            for dir_name in dir_names:
-                target = _copy(store, flow.owner_key, dir_name)
-                if target is not None:
-                    copied.append(target)
-            if store and request.get("format") == "collection":
-                # The last step: a copy of cached files that stops partway
-                # takes back what it copied itself.
-                _copy_cached_files(store, flow.owner_key, str(request["datasetId"]), name)
-        except Exception:
-            for target in copied:
-                _forget_copy(flow.owner_key, target)
-            raise
+    own = dict.fromkeys((dataset_dir(flow.owner_key, dir_name) for dir_name in dir_names), name)
+    for _attempt in range(TRIES):
+        brought = carry.to_hold(
+            carry.Account(store), flow.owner_key, [dataset_dir(store, dir_name) for dir_name in dir_names],
+        ) if store else []
+        with install_locks({**dict.fromkeys(brought, name), **own}) as held:
+            copied: list[Path] = []
+            try:
+                for dir_name in dir_names:
+                    target = _copy(store, flow.owner_key, dir_name, held=held)
+                    if target is not None:
+                        copied.append(target)
+                if store and request.get("format") == "collection":
+                    # The last step: a copy of cached files that stops partway
+                    # takes back what it copied itself.
+                    _copy_cached_files(store, flow.owner_key, str(request["datasetId"]), name)
+            except Exception as error:
+                for target in copied:
+                    _forget_copy(flow.owner_key, target)
+                if isinstance(error, carry.NotHeld):
+                    # Its collections changed before the locks were taken:
+                    # they are read again, and it tries again.
+                    continue
+                raise
+            break
+    else:
+        raise carry.TryAgain(name)
     item = DatasetCatalogService(flow.user).install_dataset(flow.project_id, str(request["datasetId"]))
     return {"installedDataset": {"id": item.get("id") or request["datasetId"],
                                  "name": request.get("datasetName") or item.get("title")}}
@@ -293,14 +311,16 @@ def refusal(exc: Exception) -> str | None:
     return None
 
 
-def _copy(from_key: str, to_key: str, dir_name: str) -> Path | None:
+def _copy(from_key: str, to_key: str, dir_name: str, *, held: frozenset[Path]) -> Path | None:
     """Copy the dataset folder *dir_name* from the store *from_key* into the
     store *to_key*, whole or not at all, and index it there, with the files
-    its rows need (``carry.into_account``); None when that store holds it
-    already. Raises when the first store no longer holds it, and, having
-    taken the copy back, when its folder or the files its rows need cannot
-    be copied, in words that say so and name no path
-    (``carry.files_not_copied``)."""
+    its rows need (``carry.into_account``), the collections among them under
+    the install locks its caller holds, *held* their folders; None when that
+    store holds it already. Raises when the first store no longer holds it,
+    and, having taken the copy back, when its folder or the files its rows
+    need cannot be copied, in words that say so and name no path
+    (``carry.files_not_copied``), or where the collections changed before
+    its caller took the locks (``carry.NotHeld``)."""
     from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
     from utk_curio.backend.app.datasets.install import carry
@@ -332,7 +352,7 @@ def _copy(from_key: str, to_key: str, dir_name: str) -> Path | None:
     # collections they came from (``datasets/install/carry.py``), which says
     # why where they cannot be copied.
     try:
-        carry.into_account(carry.Account(from_key), to_key, [target], name=name)
+        carry.into_account(carry.Account(from_key), to_key, [target], name=name, held=held)
     except Exception:
         _forget_copy(to_key, target)
         raise

@@ -241,7 +241,8 @@ CARRY = {
 CALLERS = {
     ("datasets/application/editor_requests.py", "_copy"): Site(
         {"carry.copy_folder": 1, "carry.into_account": 1},
-        "an owner's Apply of a folder: the asker's dataset, and what its rows need, into her account",
+        "an owner's Apply of a folder: the asker's dataset, and what its rows need, into her account, the "
+        "collections among them under the install locks the Apply holds",
         ("apply-folder", "apply-folder-runs-folders"),
     ),
     ("datasets/application/editor_requests.py", "_copy_file"): Site(
@@ -257,15 +258,18 @@ CALLERS = {
     ),
     ("datasets/install/installer.py", "_install_from_catalog"): Site(
         {"carry.copy_folder": 1, "carry.copy_file": 1, "carry.from_catalog": 1},
-        "an entry of the shared catalog, into an account, under the install lock of its folder there: an add (an "
-        "owner's Apply of a shared dataset, an Add to all projects), the datasets an open's or a create's dataflow "
-        "names, through install_dataset_from_catalog, which takes the lock; and a layer group's members and the "
-        "publisher's own copy an unpublish keeps, through install_from_catalog_under_the_lock, whose callers hold it",
+        "an entry of the shared catalog, into an account, under the install locks of its folder there and of the "
+        "collections its rows name that the copy brings there: an add (an owner's Apply of a shared dataset, an Add "
+        "to all projects), the datasets an open's or a create's dataflow names, through install_dataset_from_catalog, "
+        "which takes them; and a layer group's members and the publisher's own copy an unpublish keeps, through "
+        "install_from_catalog_under_the_lock, whose callers hold them",
         ("add", "apply-shared", "add-layer-group", "add-to-all-projects", "open-a-dataflow", "create-with-defaults",
          "unpublish"),
     ),
     ("projects/services.py", "_copy_saved_outputs"): Site(
-        {"carry.into_account": 1}, "what the rows of a copy's saved outputs need, into the copy's account",
+        {"carry.into_account": 1},
+        "what the rows of a copy's saved outputs need, into the copy's account, the collections among them under "
+        "their install locks there",
         ("save-a-copy-another-account-runs-folders",),
     ),
 }
@@ -444,11 +448,13 @@ REACHED = {
         ("apply-collection",),
     ),
     ("datasets/application/editor_requests.py", "apply"): Reached(
-        "loops", ("editor_requests._copy",),
-        "an owner's Apply: each folder of the asker's dataset, under the install locks of its folders in her store, "
-        "all taken back when one fails before they are let go; once all are whole, kept unlisted where only the "
-        "add to her dataflow fails",
-        ("apply-folder", "apply-folder-runs-folders"),
+        "loops", ("editor_requests._copy", "editor_requests._copy_file"),
+        "an owner's Apply: each folder of the asker's dataset, then a collection's cached files, under the install "
+        "locks of its folders in her store and of the collections their rows name, all taken back when one fails "
+        "before they are let go; tried again, installer.TRIES times in all, where those collections changed before "
+        "the locks were taken (carry.NotHeld), then refused (carry.TryAgain); once all are whole, kept unlisted "
+        "where only the add to her dataflow fails",
+        ("apply-folder", "apply-folder-runs-folders", "apply-collection"),
     ),
     ("datasets/application/listing.py", "CatalogListing._preview_layer_group"): Reached(
         "loops", FETCHES, "a layer group's preview, a member at a time", FETCH,
@@ -466,8 +472,18 @@ REACHED = {
         "loops", ADDS,
         "an add of a layer group: its members of the shared catalog copied by _members_copied and listed in one "
         "write, then the collections their rows name and each member with no folder in the store, a member at a "
-        "time, as an add of it alone adds it; an error goes on to the add's answer",
+        "time, as an add of it alone adds it; an error goes on to the add's answer, but where the collections "
+        "changed before the locks were taken (carry.NotHeld), which it tries again, installer.TRIES times in all, "
+        "then refuses (carry.TryAgain)",
         ("add-layer-group",),
+    ),
+    ("datasets/application/mutations.py", "CatalogMutations._keep_the_publishers_copy"): Reached(
+        "loops", ("installer._install_from_catalog",),
+        "an unpublish: the publisher's copy of the entry, under the install locks of her folder and of the "
+        "collections its rows name; a copy that fails puts her folder back and refuses the unpublish in its words, "
+        "but where those collections changed before the locks were taken (carry.NotHeld), which it tries again, "
+        "installer.TRIES times in all, then refuses (carry.TryAgain)",
+        ("unpublish",),
     ),
     ("datasets/application/mutations.py", "CatalogMutations._list_collections_named"): Reached(
         "catches, loops", ADDS, "the collections a dataset's rows name, listed with it in the dataflow",
@@ -476,9 +492,10 @@ REACHED = {
     ),
     ("datasets/application/mutations.py", "CatalogMutations._members_copied"): Reached(
         "loops", ("installer._install_from_catalog",),
-        "a layer group's copies of its members of the shared catalog, a member at a time, under the install lock of "
-        "every member's folder: when one fails, the folders this add made go with their index rows before it lets "
-        "go of the locks, and the error refuses the add",
+        "a layer group's copies of its members of the shared catalog, a member at a time, under the install locks of "
+        "every member's folder and of the collections their rows name: when one fails, the folders this add made go "
+        "with their index rows before it lets go of the locks, and the error refuses the add, or, where those "
+        "collections changed before the locks were taken (carry.NotHeld), goes to the add to try again",
         ("add-layer-group",),
     ),
     ("datasets/application/mutations.py", "CatalogMutations.delete_dataset"): Reached(
@@ -503,6 +520,14 @@ REACHED = {
     ("datasets/install/bundle.py", "install_computed_bundle_for_node"): Reached(
         "loops", ("installer._link_or_copy",), "a bundle's parts, a node's output in its own account's store",
         NODE_OUTPUT,
+    ),
+    ("datasets/install/installer.py", "install_dataset_from_catalog"): Reached(
+        "loops", ("installer._install_from_catalog",),
+        "an add's copy of an entry of the shared catalog, under the install locks of its folder and of the "
+        "collections its rows name; a copy that fails refuses in its words, but where those collections changed "
+        "before the locks were taken (carry.NotHeld), which it tries again, TRIES times in all, then refuses "
+        "(carry.TryAgain)",
+        ("add", "apply-shared", "add-to-all-projects", "open-a-dataflow", "create-with-defaults"),
     ),
     ("datasets/seed.py", "_install_missing"): Reached(
         "catches, loops", ("installer._install_from_catalog",),

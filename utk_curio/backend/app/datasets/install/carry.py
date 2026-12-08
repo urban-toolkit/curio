@@ -20,9 +20,12 @@ its own id, with only the files they name; and it points each row's ``path``
 at the target's copy of its file (:func:`point_paths_at`). Each collection
 it makes waits beside its store folder until the rest is done, then goes in
 place by a rename (:func:`_place_staged`), so the store holds none a copy
-could still take back. A copy that cannot finish first takes back all it
-put: the runs' folders, each collection it made, and the index of each
-collection it added rows to, as it was (:func:`_take_back`), then raises
+could still take back. Its caller holds the install lock of each collection
+of the store it relies on, extends or puts (:func:`to_hold`), and a copy
+refuses one outside them before it puts anything (:class:`NotHeld`). A copy
+that cannot finish first takes back all it put: the runs' folders, each
+collection it made, and the index of each collection it added rows to, as
+it was (:func:`_take_back`), then raises
 :class:`FilesNotCopied`, whose words say so, with the reason of an
 ``OSError`` that stopped it, a full disk among the reasons
 (:func:`files_not_copied`).
@@ -82,6 +85,9 @@ _FILE_MODE = 0o644
 #: How the words of an ``OSError`` that ``shutil.copytree`` gathers into its
 #: ``shutil.Error`` begin: ``[Errno <number>] ...``.
 _ERRNO_RE = re.compile(r"^\[Errno (\d+)\]")
+#: Why a copy whose collections changed each time its caller tried could not
+#: be made (:class:`TryAgain`).
+_CHANGING = "another action was changing them. Try again"
 
 
 class FilesNotCopied(DatasetCatalogError):
@@ -98,10 +104,38 @@ class FilesNotCopied(DatasetCatalogError):
         self.reason = _reason(error)
 
 
+class NotHeld(RuntimeError):
+    """A copy into an account would rely on, extend, place or take back a
+    collection of its store whose install lock its caller does not hold
+    (:func:`into_account`'s *held*): the collections the rows name changed
+    after the caller read them (:func:`to_hold`). Raised before the copy
+    puts anything, naming the dataset *name*. Its caller lets go of its
+    locks, reads them again and tries again, a bounded number of times,
+    then refuses in words that say to try again (:class:`TryAgain`)."""
+
+    def __init__(self, name: str):
+        super().__init__(name)
+        self.name = name
+
+
+class TryAgain(FilesNotCopied):
+    """A copy of the dataset *name* whose collections changed each time its
+    caller tried (:class:`NotHeld`), in words that say to try again, with
+    status 409."""
+
+    def __init__(self, name: str):
+        super().__init__(name, NotHeld(name))
+        self.status = 409
+
+
 def _reason(error: BaseException | None) -> str | None:
     """The reason an ``OSError`` *error* gives by its number, or, for a
-    ``shutil.Error``, the first error it gathered that gives one; None for
-    any other error, so the words name no path of the server."""
+    ``shutil.Error``, the first error it gathered that gives one; for a
+    :class:`NotHeld`, that another action was changing the files, and to try
+    again; None for any other error, so the words name no path of the
+    server."""
+    if isinstance(error, NotHeld):
+        return _CHANGING
     number = error.errno if isinstance(error, OSError) else None
     if number is None and isinstance(error, shutil.Error):
         number = _gathered_number(error)
@@ -143,17 +177,19 @@ _NOT_COPIED_RE = re.compile(r"The files of .+ could not be copied(: .+)?\.", re.
 def not_copied_words(error: BaseException) -> str | None:
     """The words of *error* when it is a copy of a dataset's files that could
     not be made: :class:`FilesNotCopied`, an error raised from one, or an
-    error with status 500 in :func:`files_not_copied`'s words, as the
-    installer raises for any other failure of its copy and as another backend
-    process's answer comes back (``owner_calls``). None for any other error,
-    such as a dataset the shared catalog no longer holds."""
+    error in :func:`files_not_copied`'s words with status 500, or 409 where
+    they say to try again (:class:`TryAgain`), as the installer raises for
+    any other failure of its copy and as another backend process's answer
+    comes back (``owner_calls``). None for any other error, such as a
+    dataset the shared catalog no longer holds."""
     cause: BaseException | None = error
     while cause is not None:
         if isinstance(cause, FilesNotCopied):
             return str(cause)
         cause = cause.__cause__
     words = str(error)
-    if getattr(error, "status", None) == 500 and _NOT_COPIED_RE.fullmatch(words):
+    status = getattr(error, "status", None)
+    if (status == 500 or (status == 409 and words.endswith(f": {_CHANGING}."))) and _NOT_COPIED_RE.fullmatch(words):
         return words
     return None
 
@@ -616,7 +652,56 @@ def _names_in(place: str) -> list | None:
     return names
 
 
-def into_account(source, target_key: str, folders: Iterable[Path], *, name: str | None = None) -> None:
+def to_hold(source, target_key: str, folders: Iterable[Path]) -> list[Path]:
+    """The folders, in the store of the account *target_key*, of the
+    collections a copy of the dataset folders *folders* from *source* (an
+    :class:`Account` or a :class:`Companion`) would rely on, extend or put
+    there (:func:`into_account`): each its rows name that the shared catalog
+    does not hold and *source* holds. The copy's caller holds the install
+    lock of each while carry copies, with those of its own folders
+    (``installer.install_locks``). They are read with no lock held, so they
+    can change before the locks are taken: carry reads them again under its
+    store's lock (:class:`NotHeld`). Empty where the rows cannot be read:
+    carry says why under the locks."""
+    try:
+        needs = _needs([file for folder in folders for file in _data_files(Path(folder))])
+        return [target for _collection, target, _wanted in _collections(source, target_key, needs)]
+    except Exception:  # noqa: BLE001 - carry reads the rows again under the locks, and says why
+        return []
+
+
+def to_hold_from_catalog(entry_name: str, target_key: str, folder: Path) -> list[Path]:
+    """:func:`to_hold` for an add of the published dataset *entry_name*
+    (:func:`from_catalog`), *folder* its folder in the shared catalog or a
+    copy of it, from what publishing kept for it (:func:`companion`): none
+    for an entry nothing was kept for."""
+    try:
+        root = companion(entry_name)
+    except ValueError:
+        return []  # not a published dataset's name: nothing was kept for it
+    if not root.is_dir():
+        return []
+    return to_hold(Companion(root), target_key, [folder])
+
+
+def _collections(source, target_key: str, needs: _Needs) -> list[tuple[Path, Path, set[str]]]:
+    """Each collection the rows that need *needs* name that the shared
+    catalog does not hold and *source* holds: its folder in *source*, its
+    folder in the store of the account *target_key*, and the files the rows
+    name."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+    found = []
+    for dataset_id, wanted in sorted(needs.files.items()):
+        held = None if _shared(dataset_id) else source.collection(dataset_id)
+        if held is not None:
+            found.append((held, dataset_dir(target_key, held.name), wanted))
+    return found
+
+
+def into_account(
+    source, target_key: str, folders: Iterable[Path], *, held: Iterable[Path], name: str | None = None,
+) -> None:
     """Bring into the account *target_key* what the rows of the dataset
     folders *folders*, its copies of the *source*'s (an :class:`Account` or a
     :class:`Companion`), need beyond their tables: the runs' folders they
@@ -632,22 +717,34 @@ def into_account(source, target_key: str, folders: Iterable[Path], *, name: str 
     first takes back all it put (:func:`_take_back`), then raises
     :class:`FilesNotCopied`, naming the dataset *name*, by default the first
     folder's (:func:`_name_of`), with the reason of an ``OSError`` that
-    stopped it, a full disk among the reasons."""
+    stopped it, a full disk among the reasons.
+
+    Its caller holds the install lock of each collection of the store the
+    copy relies on, extends or puts (:func:`to_hold`), *held* the folders of
+    every install lock it holds (``installer.install_locks``). A copy that
+    would touch a collection outside them, the collections the rows name
+    having changed since its caller read them, raises :class:`NotHeld`
+    before it puts anything, for its caller to try again."""
     folders = [Path(folder) for folder in folders]
     try:
-        _bring_in(source, target_key, folders)
+        _bring_in(source, target_key, folders, frozenset(Path(path).resolve() for path in held), name)
     except Exception as error:
+        if isinstance(error, NotHeld):
+            raise
         if not isinstance(error, OSError):
             logger.warning("What the rows of %s name could not be brought with them", _name_of(folders),
                            exc_info=True)
         raise FilesNotCopied(name or _name_of(folders), error) from error
 
 
-def _bring_in(source, target_key: str, folders: list) -> None:
+def _bring_in(source, target_key: str, folders: list, held: frozenset, name: str | None) -> None:
     """:func:`into_account`'s copy, which takes back all it put where it
-    cannot finish and raises what stopped it."""
+    cannot finish and raises what stopped it. The collections it relies on,
+    extends or puts are read once, under its store's lock, before it puts
+    anything: where the install lock of one is not among *held*, it raises
+    :class:`NotHeld` then, naming the dataset *name*."""
     from utk_curio.backend.app.common.file_locks import exclusive_lock
-    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+    from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
     from utk_curio.backend.app.datasets.repositories import index as index_repo
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
@@ -659,6 +756,9 @@ def _bring_in(source, target_key: str, folders: list) -> None:
     store = user_datasets_dir(target_key)
     store.mkdir(parents=True, exist_ok=True)
     with exclusive_lock(store / _LOCK_NAME, namespace=_LOCK_NAMESPACE, key=target_key):
+        collections = _collections(source, target_key, needs)
+        if any(target.resolve() not in held for _collection, target, _wanted in collections):
+            raise NotHeld(name or _name_of(folders))
         put = _Put()
         try:
             if needs.folders:
@@ -668,10 +768,8 @@ def _bring_in(source, target_key: str, folders: list) -> None:
                     for run_name in sorted(needs.folders):
                         if _bring_folder(source, run_name, kept):
                             put.folders.append(run_name)
-            for dataset_id, wanted in sorted(needs.files.items()):
-                held = None if _shared(dataset_id) else source.collection(dataset_id)
-                if held is not None:
-                    _carry_collection(held, dataset_dir(target_key, held.name), wanted, put)
+            for collection, target, wanted in collections:
+                _carry_collection(collection, target, wanted, put)
             for file in data_files:
                 point_paths_at(file, target_key)
             # Last, once nothing else is left to copy: each collection it
@@ -823,18 +921,22 @@ def unpublish(entry_name: str) -> None:
     shutil.rmtree(companion(entry_name), ignore_errors=True)
 
 
-def from_catalog(entry_name: str, target_key: str, dest: Path, *, name: str | None = None) -> None:
+def from_catalog(
+    entry_name: str, target_key: str, dest: Path, *, held: Iterable[Path], name: str | None = None,
+) -> None:
     """Bring into the account *target_key* what the rows of *dest*, its copy
     of the published dataset *entry_name*, need beyond their table, from
     what publishing kept for it (:func:`publish`), as :func:`into_account`
-    brings it, naming the dataset *name* where it cannot. An entry whose
-    name no published dataset has holds nothing kept."""
+    brings it, under the install locks its caller holds, *held*
+    (:func:`to_hold_from_catalog`), naming the dataset *name* where it
+    cannot. An entry whose name no published dataset has holds nothing
+    kept."""
     try:
         root = companion(entry_name)
     except ValueError:
         return  # not a published dataset's name: nothing was kept for it
     if root.is_dir():
-        into_account(Companion(root), target_key, [dest], name=name)
+        into_account(Companion(root), target_key, [dest], held=held, name=name)
 
 
 @dataclass

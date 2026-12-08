@@ -1003,17 +1003,7 @@ class CatalogMutations:
         # "Install all layers": an OSM group id installs every member layer.
         if is_layer_group_id(dataset_id):
             return self._install_layer_group(dataflow_id, dataset_id)
-        item = deepcopy(source_item or self._owner.get_dataset(dataset_id, dataflow_id=dataflow_id))
-        # A client-supplied ``sourceItem`` may omit ``id``; the route-validated
-        # ``dataset_id`` is authoritative, so backfill it rather than KeyError
-        # (500) later when building the dataflow ref.
-        if not item.get("id"):
-            item["id"] = dataset_id
-        if not self._found_whole(item):
-            # Gone, or not whole, under its folder's install lock: resolved
-            # once more, which gives the shared catalog's entry where it
-            # holds one, and the add goes on as that item's does.
-            item = deepcopy(self._owner.get_dataset(dataset_id, dataflow_id=dataflow_id))
+        item = self._resolved_whole(dataflow_id, dataset_id, source_item)
         if item.get("origin") == "hub":
             self._copy_from_catalog(item)
 
@@ -1168,12 +1158,42 @@ class CatalogMutations:
         self._list_collections_named(dataflow_id, item["id"])
         return installed_item
 
+    def _resolved_whole(
+        self, dataflow_id: str, dataset_id: str, source_item: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """The dataset *dataset_id* as an add of it lists it: resolved with no
+        install lock held, since its listing can rewrite a dataflow under
+        that dataflow's own lock, *source_item* the first time where the
+        client gave one, then its folder in the store looked at under the
+        folder's install lock (:meth:`_found_whole`). Where that look finds
+        the folder gone or not whole, it is resolved and looked at again,
+        ``installer.TRIES`` times in all, the shared catalog's entry given
+        where it holds one; then the add is refused with 409, in words that
+        say to try again."""
+        from utk_curio.backend.app.datasets.install.installer import TRIES
+
+        title = dataset_id
+        for attempt in range(TRIES):
+            given = source_item if attempt == 0 else None
+            item = deepcopy(given or self._owner.get_dataset(dataset_id, dataflow_id=dataflow_id))
+            # A client-supplied ``sourceItem`` may omit ``id``; the
+            # route-validated ``dataset_id`` is authoritative, so backfill it
+            # rather than KeyError (500) later when building the dataflow ref.
+            if not item.get("id"):
+                item["id"] = dataset_id
+            if self._found_whole(item):
+                return item
+            title = item.get("title") or dataset_id
+        raise DatasetCatalogError(f"{title} could not be added: another action was changing it. Try again.", 409)
+
     def _copy_from_catalog(
         self, item: dict[str, Any], *, under_the_lock: bool = False, made: list[Path] | None = None,
+        held: frozenset[Path] = frozenset(),
     ) -> None:
         """The shared catalog's *item* copied into the account's store by the
         installer, or, *under_the_lock*, by its form for a caller that holds
-        the install lock of the store's folder
+        the install locks of the store's folder and of the collections the
+        copy brings, *held* their folders
         (``installer.install_from_catalog_under_the_lock``). *item* becomes
         what an add lists of the copy: its data file, size and folder, its
         counts where the catalog's manifest gives none, written into the
@@ -1193,7 +1213,7 @@ class CatalogMutations:
         user_key = self._paths._user_key()
         try:
             if under_the_lock:
-                result = install_from_catalog_under_the_lock(user_key, dir_name)
+                result = install_from_catalog_under_the_lock(user_key, dir_name, held=held)
             else:
                 result = install_dataset_from_catalog(user_key, dir_name)
             if made is not None and result.made:
@@ -1258,20 +1278,27 @@ class CatalogMutations:
         except (ValueError, PathTraversalError):
             return None
 
-    def _found_whole(self, item: dict[str, Any]) -> bool:
+    def _found_whole(self, item: dict[str, Any], *, held: frozenset[Path] = frozenset()) -> bool:
         """Whether the store's folder of *item*, which an add lists with no
         copy of its own (an account's own dataset, or an output a play
         installed), is whole: its manifest loads and names a data file it
         holds. It is looked at under the folder's install lock, which a copy
         into the folder holds, with its take-back, from before it makes the
         folder: a folder found whole there is no take-back's to remove, and
-        the add lists it once the lock is let go. True for an item the add
-        copies itself, the shared catalog's or an output not installed yet,
-        and for one with no folder in the store. A lock that cannot be taken
-        refuses the add in carry's words, status 500 (:func:`install_locks`)."""
+        the add lists it once the lock is let go. A caller that holds the
+        lock already, *held* the folders of the install locks it holds
+        (``installer.install_locks``), has it looked at under its own hold.
+        True for an item the add copies itself, the shared catalog's or an
+        output not installed yet, and for one with no folder in the store. A
+        lock that cannot be taken refuses the add in carry's words, status
+        500 (``installer.install_locks``)."""
+        from utk_curio.backend.app.datasets.install.installer import install_locks
+
         folder = None if item.get("origin") == "hub" else self._store_folder(item)
         if folder is None:
             return True
+        if folder.resolve() in held:
+            return _whole(folder)
         with install_locks({folder: item.get("title") or folder.name}):
             return _whole(folder)
 
@@ -1427,36 +1454,55 @@ class CatalogMutations:
         of them listed at once.
 
         The members of the shared catalog are copied under the install lock
-        of each member's folder in the account's store, all held until every
+        of each member's folder in the account's store and of each collection
+        their rows name that the copies bring there, all held until every
         copy is done (:meth:`_members_copied`), and each member the store
         holds already is looked at under those locks first. Where one is gone
         or not whole, the add lets go before any copy, resolves it once more,
-        as an add of it alone does, and takes the locks again for the copies,
-        with no second look: a dataset is resolved with no install lock held,
-        since its listing can rewrite a dataflow under that dataflow's own
-        lock. A member that cannot be copied refuses the add in its words,
-        and the folders this add made, which no other action could use while
-        it held them, go with their index rows before it lets go; a folder
-        the store held before stays as it was. Once every member is copied,
-        the add lets go, then lists them all in one write: a copy it made
-        stays whole in the store where that write fails. The collections
-        their rows name are listed after them (:meth:`_list_collections_named`),
-        and a member with no folder in the store is added after them, as an
-        add of it alone adds it."""
+        as an add of it alone does, and takes the locks again, to look at it
+        again before the copies: a dataset is resolved with no install lock
+        held, since its listing can rewrite a dataflow under that dataflow's
+        own lock. Where the collections changed before the locks were taken
+        (``carry.NotHeld``), the add lets go and takes them again. It goes
+        round ``installer.TRIES`` times in all, then refuses with 409, in
+        words that say to try again. A member that cannot be copied refuses
+        the add in its words, and the folders this add made, which no other
+        action could use while it held them, go with their index rows before
+        it lets go; a folder the store held before stays as it was. Once every
+        member is copied, the add lets go, then lists them all in one write: a
+        copy it made stays whole in the store where that write fails. The
+        collections their rows name are listed after them
+        (:meth:`_list_collections_named`), and a member with no folder in the
+        store is added after them, as an add of it alone adds it."""
+        from utk_curio.backend.app.datasets.install import carry
+        from utk_curio.backend.app.datasets.install.installer import TRIES
+
         member_ids = self._layer_group_member_ids(dataflow_id, group_id)
         if not member_ids:
             raise DatasetCatalogError("Dataset not found", 404)
         members = [deepcopy(self._owner.get_dataset(member_id, dataflow_id=dataflow_id)) for member_id in member_ids]
-        folders = {member["id"]: self._store_folder(member) for member in members}
-        not_whole = self._members_copied(members, folders, look=True)
-        if not_whole:
+        refused: carry.NotHeld | None = None
+        gone: set[str] = set()
+        for _attempt in range(TRIES):
+            folders = {member["id"]: self._store_folder(member) for member in members}
+            try:
+                gone = self._members_copied(members, folders)
+            except carry.NotHeld as error:
+                refused, gone = error, set()
+                continue
+            if not gone:
+                break
+            refused = None
             members = [
                 deepcopy(self._owner.get_dataset(member["id"], dataflow_id=dataflow_id))
-                if member["id"] in not_whole else member
+                if member["id"] in gone else member
                 for member in members
             ]
-            folders = {member["id"]: self._store_folder(member) for member in members}
-            self._members_copied(members, folders, look=False)
+        else:
+            if refused is not None:
+                raise carry.TryAgain(refused.name)
+            title = next(member.get("title") or member["id"] for member in members if member["id"] in gone)
+            raise DatasetCatalogError(f"{title} could not be added: another action was changing it. Try again.", 409)
         copied = [member for member in members if folders[member["id"]] is not None]
         for item in copied:
             self._keep_its_producer(item)
@@ -1474,39 +1520,53 @@ class CatalogMutations:
         # Return the group item so the response reflects the "all installed" state.
         return self._owner.get_dataset(group_id, dataflow_id=dataflow_id)
 
-    def _members_copied(
-        self, members: list[dict[str, Any]], folders: dict[str, Path | None], *, look: bool,
-    ) -> set[str]:
+    def _members_copied(self, members: list[dict[str, Any]], folders: dict[str, Path | None]) -> set[str]:
         """Copy the layer group's *members* of the shared catalog into the
         account's store, *folders* their folders there by id, each as an add
         of it alone copies it, under the install lock of each member's
-        folder, taken in their order by path and held until every copy is
-        done (:func:`install_locks`). With *look*, each member the store
-        holds already is looked at first under those locks: the ids of those
-        gone or not whole are returned, nothing copied, for the add to
-        resolve them once more after it lets go
+        folder and of each collection their rows name that the copies bring
+        into the store (``carry.to_hold_from_catalog``), taken in their order
+        by path and held until every copy is done
+        (``installer.install_locks``). Each member the store holds already
+        is looked at first under those locks (:meth:`_found_whole`): the ids
+        of those gone or not whole are returned, nothing copied, for the add
+        to resolve them once more after it lets go
         (:meth:`_install_layer_group`). A copy that fails takes back the
         folders this hold made, with their index rows, before the locks are
-        let go, and refuses the add in its words."""
+        let go, and refuses the add in its words, or, where the collections
+        changed before the locks were taken, raises ``carry.NotHeld``, for
+        the add to try again."""
+        from utk_curio.backend.app.datasets.infrastructure.storage import catalog_root
+        from utk_curio.backend.app.datasets.install import carry
         from utk_curio.backend.app.datasets.install import copy as dataset_copy
+        from utk_curio.backend.app.datasets.install.installer import install_locks
 
-        named = {folders[member["id"]]: member.get("title") or member["id"]
-                 for member in members if folders[member["id"]] is not None}
+        user_key = self._paths._user_key()
+        named: dict[Path, str] = {}
+        for member in members:
+            folder = folders[member["id"]]
+            if folder is None:
+                continue
+            title = member.get("title") or member["id"]
+            if member.get("origin") == "hub":
+                named.update(dict.fromkeys(
+                    carry.to_hold_from_catalog(folder.name, user_key, catalog_root() / folder.name), title,
+                ))
+            named[folder] = title
         made: list[Path] = []
-        with install_locks(named):
+        with install_locks(named) as held:
             gone = {
                 member["id"] for member in members
-                if look and member.get("origin") != "hub" and folders[member["id"]] is not None
-                and not _whole(folders[member["id"]])
+                if folders[member["id"]] is not None and not self._found_whole(member, held=held)
             }
             if gone:
                 return gone
             try:
                 for member in members:
                     if member.get("origin") == "hub" and folders[member["id"]] is not None:
-                        self._copy_from_catalog(member, under_the_lock=True, made=made)
+                        self._copy_from_catalog(member, under_the_lock=True, made=made, held=held)
             except Exception:
-                dataset_copy.forget_placed(self._paths._user_key(), made)
+                dataset_copy.forget_placed(user_key, made)
                 raise
         return set()
 
@@ -1932,10 +1992,17 @@ class CatalogMutations:
 
         All of it, from the look at her copy on, is done under her folder's
         install lock, which each install of the dataset's output into it
-        takes (``installer.output_install_lock``): another unpublish of the
-        entry, or a play that installs the dataset's output, waits for it,
-        and it waits for them. A lock that cannot be taken, its file finding
-        no room for one, refuses the unpublish in words that say why, before
+        takes (``installer.output_install_lock``), and the install lock of
+        each collection the entry's rows name that the copy brings into her
+        store (``carry.to_hold_from_catalog``), all taken at once
+        (``installer.install_locks``): another unpublish of the entry, or a
+        play that installs the dataset's output, waits for it, and it waits
+        for them. Where those collections changed before the locks were taken
+        (``carry.NotHeld``), what it made goes, her folder is put back, and
+        it lets go and tries again, ``installer.TRIES`` times in all, then
+        refuses with 409, in words that say to try again
+        (``carry.TryAgain``). A lock that cannot be taken, its file finding no
+        room for one, refuses the unpublish in words that say why, before
         anything of hers is looked at."""
         import os
         import uuid
@@ -1943,9 +2010,10 @@ class CatalogMutations:
         from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
         from utk_curio.backend.app.datasets.install import carry
         from utk_curio.backend.app.datasets.install.installer import (
+            TRIES,
             InstallerError,
             install_from_catalog_under_the_lock,
-            output_install_lock,
+            install_locks,
         )
 
         entry = _gives_a_copy(catalog_dir)
@@ -1955,35 +2023,39 @@ class CatalogMutations:
         user_key = self._paths._user_key()
         own = dataset_dir(user_key, dir_name)
         name = entry.name or dir_name
-        with contextlib.ExitStack() as held:
-            try:
-                held.enter_context(output_install_lock(own))
-            except OSError as error:
-                logger.warning("The install lock of %s could not be taken", dir_name, exc_info=True)
-                raise DatasetCatalogError(carry.files_not_copied(name, error), 500) from error
-            if not _whole(own):
-                aside: Path | None = None
-                placed = False
-                try:
-                    if own.exists() or own.is_symlink():
-                        aside = own.with_name(f".{dir_name}.{uuid.uuid4().hex}{_ASIDE}")
-                        os.replace(own, aside)
-                    placed = True
-                    install_from_catalog_under_the_lock(user_key, dir_name)
-                    if not _whole(own):
-                        raise carry.FilesNotCopied(name)
-                except Exception as exc:
-                    words = (str(exc) if isinstance(exc, (carry.FilesNotCopied, InstallerError))
-                             else carry.files_not_copied(name))
-                    logger.warning("The publisher's copy of %s could not be made whole", dir_name, exc_info=True)
-                    if placed:
-                        shutil.rmtree(own, ignore_errors=True)
-                    if aside is not None:
-                        _her_folder_back(aside, own)
-                    raise DatasetCatalogError(words, 500) from exc
-            # Her folder is whole: what this unpublish set aside of it goes,
-            # and what an earlier one could not put back (:func:`_her_folder_back`).
-            _drop_beside(own.parent, f".{dir_name}.", _ASIDE)
+        for _attempt in range(TRIES):
+            named = {**dict.fromkeys(carry.to_hold_from_catalog(dir_name, user_key, catalog_dir), name), own: name}
+            with install_locks(named) as held:
+                if not _whole(own):
+                    aside: Path | None = None
+                    placed = False
+                    try:
+                        if own.exists() or own.is_symlink():
+                            aside = own.with_name(f".{dir_name}.{uuid.uuid4().hex}{_ASIDE}")
+                            os.replace(own, aside)
+                        placed = True
+                        install_from_catalog_under_the_lock(user_key, dir_name, held=held)
+                        if not _whole(own):
+                            raise carry.FilesNotCopied(name)
+                    except Exception as exc:
+                        if placed:
+                            shutil.rmtree(own, ignore_errors=True)
+                        if aside is not None:
+                            _her_folder_back(aside, own)
+                        if isinstance(exc, carry.NotHeld):
+                            # Its collections changed before the locks were
+                            # taken: they are read again, and it tries again.
+                            continue
+                        words = (str(exc) if isinstance(exc, (carry.FilesNotCopied, InstallerError))
+                                 else carry.files_not_copied(name))
+                        logger.warning("The publisher's copy of %s could not be made whole", dir_name,
+                                       exc_info=True)
+                        raise DatasetCatalogError(words, 500) from exc
+                # Her folder is whole: what this unpublish set aside of it goes,
+                # and what an earlier one could not put back (:func:`_her_folder_back`).
+                _drop_beside(own.parent, f".{dir_name}.", _ASIDE)
+                return
+        raise carry.TryAgain(name)
 
     def delete_dataset(self, dataset_id: str) -> dict[str, Any]:
         """Permanently remove an account-level dataset from the user's catalog.
@@ -2064,6 +2136,7 @@ class CatalogMutations:
         #    it makes, replaces or puts back the folder: each such action ends
         #    before the delete removes the folder, or waits for the delete.
         from utk_curio.backend.app.datasets.install import media_records
+        from utk_curio.backend.app.datasets.install.installer import install_locks
 
         deleted_any = False
         failed_dirs: list[str] = []
@@ -2389,28 +2462,6 @@ def _gives_a_copy(catalog_dir: Path):
     except (ManifestError, OSError, ValueError):
         return None
     return manifest if holds else None
-
-
-@contextlib.contextmanager
-def install_locks(named: dict[Path, str]):
-    """Hold the install lock of each store folder of *named*, each with the
-    name of its dataset (``installer.output_install_lock``), taken in their
-    order by path and let go together: two actions that each hold several
-    take them in one order, so neither holds a lock the other waits for
-    while it waits for one the other holds. A lock that cannot be taken, its
-    file finding no room for one, lets go of those taken and refuses in
-    carry's words, status 500, naming its dataset."""
-    from utk_curio.backend.app.datasets.install import carry
-    from utk_curio.backend.app.datasets.install.installer import output_install_lock
-
-    with contextlib.ExitStack() as held:
-        for folder in sorted(named):
-            try:
-                held.enter_context(output_install_lock(folder))
-            except OSError as error:
-                logger.warning("The install lock of %s could not be taken", folder.name, exc_info=True)
-                raise DatasetCatalogError(carry.files_not_copied(named[folder], error), 500) from error
-        yield
 
 
 def _whole(folder: Path) -> bool:

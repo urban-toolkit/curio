@@ -18,6 +18,7 @@ its own.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -151,6 +152,35 @@ def _refusal(call):
     return None
 
 
+@contextlib.contextmanager
+def _holding(collections):
+    """What a caller of carry holds while it copies: the install lock of each
+    of the *collections* the copy brings into a store (``carry.to_hold``),
+    giving their folders (``installer.install_locks``)."""
+    from utk_curio.backend.app.datasets.install import installer
+
+    with installer.install_locks(dict.fromkeys(collections, "Rows")) as held:
+        yield held
+
+
+def _into(source, key, folders):
+    """``carry.into_account`` as its callers call it, holding what it brings
+    into the store of *key* (:func:`_holding`)."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    with _holding(carry.to_hold(source, key, folders)) as held:
+        carry.into_account(source, key, folders, held=held)
+
+
+def _from_catalog(entry_name, key, dest):
+    """``carry.from_catalog`` as an add calls it, holding what it brings
+    into the store of *key* (:func:`_holding`)."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    with _holding(carry.to_hold_from_catalog(entry_name, key, dest)) as held:
+        carry.from_catalog(entry_name, key, dest, held=held)
+
+
 def _no_room_on_the_second(monkeypatch, module, name):
     """*module*'s function *name* where the disk has room for its first call
     alone: the paths each call that found room wrote."""
@@ -248,7 +278,7 @@ def test_an_added_entry_links_the_fixed_copy(as_deployed, tmp_path):
     carry.publish(FROM, entry)
 
     for adder in (TO, ALSO):
-        carry.from_catalog(entry.name, adder, _rows(tmp_path / adder))
+        _from_catalog(entry.name, adder, _rows(tmp_path / adder))
 
     published = _published(entry.name)
     assert _inode(_frame(TO)) != _inode(frame), "the added file is the publisher's own file"
@@ -268,7 +298,7 @@ def test_save_a_copy_into_another_account_copies_the_files(confined, tmp_path):
     frame = _run(FROM, confined)
     rows = _rows(tmp_path / "copy")
 
-    carry.into_account(carry.Account(FROM), TO, [rows])
+    _into(carry.Account(FROM), TO, [rows])
 
     theirs = _frame(TO)
     assert _inode(theirs) != _inode(frame), "the copy's file is the source's own file"
@@ -286,11 +316,13 @@ def test_an_owners_apply_gives_her_a_copy_of_her_own(confined, tmp_path):
     copy of its own of each file its rows name."""
     from utk_curio.backend.app.datasets.application import editor_requests
     from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
+    from utk_curio.backend.app.datasets.install import carry
 
     frame = _run(FROM, confined)
-    _rows(user_datasets_dir(FROM))
+    rows = _rows(user_datasets_dir(FROM))
 
-    editor_requests._copy(FROM, TO, ENTRY)
+    with _holding(carry.to_hold(carry.Account(FROM), TO, [rows])) as held:
+        editor_requests._copy(FROM, TO, ENTRY, held=held)
 
     hers = _frame(TO)
     assert _inode(hers) != _inode(frame), "her file is the editor's own file"
@@ -401,8 +433,6 @@ def test_an_add_copies_a_published_file_that_is_no_fixed_copy(as_deployed, db, t
     may be a second name of its publisher's: an add gives the adder a copy of
     its own of such a file, neither the publisher's file nor the published
     one, and a second name of a fixed copy beside it."""
-    from utk_curio.backend.app.datasets.install import carry
-
     frame = _published_before(db, tmp_path, monkeypatch, as_deployed)[0]
     if not HANDS_OVER:
         os.chmod(frame, 0o666)  # no other account here: node code's file is told apart by its mode
@@ -410,7 +440,7 @@ def test_an_add_copies_a_published_file_that_is_no_fixed_copy(as_deployed, db, t
     fixed.write_bytes(FRAME)
     os.chmod(fixed, 0o644)
 
-    carry.from_catalog(ENTRY, TO, _rows(tmp_path / TO))
+    _from_catalog(ENTRY, TO, _rows(tmp_path / TO))
 
     theirs = _frame(TO)
     assert theirs.read_bytes() == FRAME
@@ -536,7 +566,7 @@ def test_a_copy_stopped_partway_takes_back_the_runs_folders_it_put(confined, tmp
 
     monkeypatch.setattr(exec_folders.Folder, "copy_in", room_for_one)
 
-    refused = _refusal(lambda: carry.into_account(carry.Account(FROM), TO, [rows]))
+    refused = _refusal(lambda: _into(carry.Account(FROM), TO, [rows]))
 
     assert copied, "nothing was copied before the disk was full"
     held = _runs_held(TO)
@@ -557,12 +587,12 @@ def test_a_copy_stopped_partway_takes_back_the_collections_it_made(confined, tmp
     for name in (COLLECTION, COLLECTION2):
         _collection(FROM, name)
     rows = _rows(tmp_path / "copy", collections=(COLLECTION, COLLECTION2))
-    carry.into_account(carry.Account(FROM), ALSO, [rows])
+    _into(carry.Account(FROM), ALSO, [rows])
     indexed = [name for name in (COLLECTION, COLLECTION2) if index_repo.get_by_dir(ALSO, f"{name}@1") is not None]
     assert indexed == [COLLECTION, COLLECTION2], f"a copy with room indexed {indexed}"
     written = _no_room_on_the_second(monkeypatch, carry, "_write_over")
 
-    refused = _refusal(lambda: carry.into_account(carry.Account(FROM), TO, [rows]))
+    refused = _refusal(lambda: _into(carry.Account(FROM), TO, [rows]))
 
     assert written, "nothing was written before the disk was full"
     left = [name for name in (COLLECTION, COLLECTION2) if dataset_dir(TO, f"{name}@1").exists()]
@@ -589,7 +619,7 @@ def test_a_copy_stopped_partway_puts_back_the_index_it_added_rows_to(confined, t
     rows = _rows(tmp_path / "copy", collections=(COLLECTION, COLLECTION2))
     written = _no_room_on_the_second(monkeypatch, carry, "_write_over")
 
-    refused = _refusal(lambda: carry.into_account(carry.Account(FROM), TO, [rows]))
+    refused = _refusal(lambda: _into(carry.Account(FROM), TO, [rows]))
 
     assert written == [index], f"the copy wrote {written} before the disk was full"
     assert index.read_bytes() == before, "the index a copy that failed added rows to was not put back"
@@ -612,7 +642,7 @@ def test_a_copy_stopped_by_an_index_it_cannot_read_takes_back_what_it_put(confin
     _collection(FROM, COLLECTION2, index=b"not a parquet file")
     rows = _rows(tmp_path / "copy", collections=(COLLECTION, COLLECTION2))
 
-    refused = _refusal(lambda: carry.into_account(carry.Account(FROM), TO, [rows]))
+    refused = _refusal(lambda: _into(carry.Account(FROM), TO, [rows]))
 
     assert not dataset_dir(TO, f"{COLLECTION}@1").exists(), "a copy that failed left the collection it made"
     assert index_repo.get_by_dir(TO, f"{COLLECTION}@1") is None, "a copy that failed left its collection indexed"
@@ -634,7 +664,7 @@ def test_a_copy_whose_store_cannot_be_locked_says_why(confined, tmp_path, monkey
 
     monkeypatch.setattr(file_locks, "exclusive_lock", no_room)
 
-    refused = _refusal(lambda: carry.into_account(carry.Account(FROM), TO, [rows]))
+    refused = _refusal(lambda: _into(carry.Account(FROM), TO, [rows]))
 
     assert refused == ("FilesNotCopied", 500, f"The files of Rows{NO_ROOM}"), refused
     assert _runs_held(TO) == [], f"a copy that could not lock its store put runs' folders: {_runs_held(TO)}"

@@ -2764,19 +2764,24 @@ def _copy_saved_outputs(
     (#941). Into another account, what the copied datasets' rows need beyond
     their tables comes too (``datasets/install/carry.py``): the runs' folders
     they name, copied into its media folder under the same names, each file
-    its own, the collections they name under their own ids, and each row's
-    ``path`` pointed at its copy of the file, before any output is recorded.
+    its own, the collections they name under their own ids, each under its
+    install lock in that store (``carry.to_hold``), and each row's ``path``
+    pointed at its copy of the file, before any output is recorded.
     Where the outputs' files cannot be copied, their folders or what their
     rows need, a full disk among the reasons, none of the datasets placed
     stays and no output is recorded: it raises ``carry.FilesNotCopied``,
-    whose words name the copied dataflow and say why.
+    whose words name the copied dataflow and say why. Where the collections
+    changed before their locks were taken, each of ``installer.TRIES``
+    times, its words say to try again (``carry.TryAgain``).
     """
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
     from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.datasets.install import copy as dataset_copy
     from utk_curio.backend.app.datasets.install.installer import (
+        TRIES,
         InstallerError,
         computed_dataset_id,
+        install_locks,
     )
 
     staged = []
@@ -2816,8 +2821,23 @@ def _copy_saved_outputs(
                     copy = staged.pop(0)
                     placed_folders.append(dataset_copy.place_staged_copy(target_key, copy, name=name).dest)
                 if target_key != source_key and placed_folders:
-                    carry.into_account(carry.Account(source_key), target_key, placed_folders, name=name)
-            except carry.FilesNotCopied:
+                    # Under the install lock of each collection the copy
+                    # brings into the account's store (``carry.to_hold``).
+                    source = carry.Account(source_key)
+                    for _attempt in range(TRIES):
+                        brought = carry.to_hold(source, target_key, placed_folders)
+                        try:
+                            with install_locks(dict.fromkeys(brought, name)) as held:
+                                carry.into_account(source, target_key, placed_folders, name=name, held=held)
+                            break
+                        except carry.NotHeld:
+                            # Its collections changed before the locks were
+                            # taken: they are read again, and it tries again.
+                            pass
+                    else:
+                        raise carry.TryAgain(name)
+            except Exception:
+                # Whatever stopped the copy: none of the datasets placed stays.
                 dataset_copy.forget_placed(target_key, placed_folders)
                 raise
             refs = [
