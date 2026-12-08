@@ -10,17 +10,25 @@ from __future__ import annotations
 import json
 import re
 
+#: A JSON string, as a pattern: its characters and its escapes. Each repeat
+#: in these patterns is possessive, so a check reads its text once,
+#: holding nothing more than the text.
+JSON_STRING = r'"(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+"'
+#: A JSON number, as a pattern.
+JSON_NUMBER = r'-?+(?:0|[1-9][0-9]*+)(?:\.[0-9]++)?+(?:[eE][+-]?+[0-9]++)?+'
+#: JSON's words, as a pattern, with the NaN, Infinity and -Infinity
+#: ``json.dumps`` writes.
+JSON_WORDS = r'true|false|null|NaN|-?+Infinity'
+#: A character of JSON's white space, as a pattern.
+JSON_SPACE = r'[ \t\n\r]'
+
 #: JSON's parts as ``json.dumps`` writes them: strings, numbers (NaN,
 #: Infinity and -Infinity among them), true, false and null, brackets,
 #: braces, commas and colons, and the white space between them, any number
 #: of each, in any order, a word or a number never running into a letter,
-#: a digit, ``_`` or ``$`` after it. Each repeat is possessive, so a check
-#: reads its text once, holding nothing more than the text.
+#: a digit, ``_`` or ``$`` after it.
 _JSON_PARTS = re.compile(
-    r'(?:[ \t\n\r]++|[\[\]{},:]'
-    r'|"(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+"'
-    r'|(?:-?+(?:0|[1-9][0-9]*+)(?:\.[0-9]++)?+(?:[eE][+-]?+[0-9]++)?+'
-    r'|true|false|null|NaN|-?+Infinity)(?![0-9A-Za-z_$]))*+'
+    rf'(?:{JSON_SPACE}++|[\[\]{{}},:]|{JSON_STRING}|(?:{JSON_NUMBER}|{JSON_WORDS})(?![0-9A-Za-z_$]))*+'
 )
 
 
