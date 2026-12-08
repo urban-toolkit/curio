@@ -176,10 +176,10 @@ def discard_staged_copy(staged: StagedCopy) -> None:
 
 
 def forget_placed(user_key: str, placed) -> None:
-    """Take the folders *placed*, the copies that took their place in the
-    store of the account *user_key* (:func:`place_staged_copy`) before
-    another could not, out of that store and its index: a copy of several
-    saved outputs that fails keeps none of them."""
+    """Take the folders *placed*, the copies an action put in the store of
+    the account *user_key* before a later part of it failed, out of that
+    store and its index: a copy of several saved outputs, a drop of a
+    scenario or an add of a layer group that fails keeps none of them."""
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
     for folder in placed:

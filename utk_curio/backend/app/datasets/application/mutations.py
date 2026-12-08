@@ -1364,11 +1364,36 @@ class CatalogMutations:
         ]
 
     def _install_layer_group(self, dataflow_id: str, group_id: str) -> dict[str, Any]:
+        """Add each member of the layer group *group_id* to the dataflow, as
+        an add of each. A member that cannot be added refuses the add in its
+        words, and what the add added before it is taken back: each member's
+        ref in the dataflow, and each copy it made in the account's store."""
+        from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, list_user_datasets
+        from utk_curio.backend.app.datasets.install import copy as dataset_copy
+
         member_ids = self._layer_group_member_ids(dataflow_id, group_id)
         if not member_ids:
             raise DatasetCatalogError("Dataset not found", 404)
-        for member_id in member_ids:
-            self.install_dataset(dataflow_id, member_id)
+        user_key = self._paths._user_key()
+        listed = {ref.get("datasetId") for ref in self.installed.list_refs(dataflow_id)}
+        held = {folder.name for folder in list_user_datasets(user_key) if _whole(folder)}
+        added: list[dict[str, Any]] = []
+        try:
+            for member_id in member_ids:
+                added.append(self.install_dataset(dataflow_id, member_id))
+        except Exception:
+            ids = {item.get("id") for item in added} - listed
+            copies = {item.get("dirName") for item in added} - held - {None}
+            try:
+                if ids:
+                    self.installed.mutate_refs(
+                        dataflow_id, lambda refs: [r for r in refs if r.get("datasetId") not in ids],
+                    )
+                dataset_copy.forget_placed(user_key, [dataset_dir(user_key, name) for name in sorted(copies)])
+            except Exception:  # noqa: BLE001 - the member's own error is the answer
+                logger.warning("Could not take back the layers of %s added to %s", group_id, dataflow_id,
+                               exc_info=True)
+            raise
         # Return the group item so the response reflects the "all installed" state.
         return self._owner.get_dataset(group_id, dataflow_id=dataflow_id)
 
