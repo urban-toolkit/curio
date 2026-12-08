@@ -30,7 +30,8 @@ ENVELOPE_FILE = "envelope.json"
 INPUTS_FILE = "inputs.json"
 #: The file ``bundle.zip`` writes.
 ZIP_FILE = "bundle.zip"
-#: The file ``geo.preview`` writes: a page of a GeoParquet file's rows as JSON.
+#: The file ``geo.preview`` and ``json.preview`` write: a page of a
+#: GeoParquet file's rows, or of a JSON file's, as JSON.
 PREVIEW_FILE = "preview.json"
 #: The file ``geo.geojson`` writes: a GeoParquet file as GeoJSON.
 GEOJSON_FILE = "export.geojson"

@@ -213,6 +213,72 @@ def geo_preview(values, options, folder):
     return None, [(PREVIEW_FILE, "application/json")]
 
 
+def json_preview(values, options, folder):
+    """A page of the JSON file *values* holds, a dataset saved from a node's
+    list or dict, compressed as the store keeps one or plain, as the Data
+    Catalog's preview shows it (``tabular_preview.json_page``): ``rowLimit``
+    rows from ``offset``, of the layer ``partIndex`` names in an autk-grammar
+    pool output of several. Up to :func:`_json_limit` of its JSON is read;
+    a file that holds more is refused, 400, in words that name the limit.
+    Written as JSON, as the sandbox's routes write JSON
+    (``envelopes.envelope_json``), up to ``maxPageBytes`` of it, 16 MiB
+    unless the request names less (``protocol.MAX_MANIFEST_BYTES``, the
+    most of a read's own JSON a server parses): a page that holds more, as
+    a dict's one row can, is refused, 400, in words that name that size."""
+    from utk_curio.common import json_zlib
+    from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
+    from utk_curio.sandbox.reads import PREVIEW_FILE, ReadRefused, geo_open
+    from utk_curio.sandbox.util import envelopes
+    from utk_curio.sandbox.util.tabular_preview import json_page
+
+    geo_open.require("json")
+    try:
+        text = _json_text(values[0], _json_limit(options))
+    except json_zlib.JsonTooLarge as exc:
+        raise ReadRefused(
+            400, "too-large", f"This dataset holds more than {exc.limit} of JSON, more than a preview reads.",
+        ) from exc
+    page = envelopes.envelope_json(json_page(
+        json.loads(text), row_limit=options.get("rowLimit", 50), offset=options.get("offset", 0),
+        part_index=options.get("partIndex"),
+    )).encode("utf-8")
+    most = min(options.get("maxPageBytes") or MAX_MANIFEST_BYTES, MAX_MANIFEST_BYTES)
+    if len(page) > most:
+        raise ReadRefused(400, "too-large", page_past_the_limit(most))
+    with open(os.path.join(folder, PREVIEW_FILE), "wb") as handle:
+        handle.write(page)
+    return None, [(PREVIEW_FILE, "application/json")]
+
+
+def page_past_the_limit(most) -> str:
+    """The words a preview's page of a JSON dataset that holds more than
+    *most* bytes of JSON is refused in."""
+    from utk_curio.common import json_zlib
+
+    return f"A page of this dataset holds more than {json_zlib.limit_in_words(most)} of JSON, more than a preview shows."
+
+
+def _json_text(path, limit) -> str:
+    """The JSON text of the file at *path*, up to *limit* bytes of it:
+    decompressed when it is compressed as the store keeps a dict or list
+    output (``json_zlib.decompressed``), else as it is. A file that holds
+    more raises ``json_zlib.JsonTooLarge``."""
+    import zlib
+
+    from utk_curio.common import json_zlib
+
+    try:
+        return json_zlib.decompressed(path, limit).decode("utf-8")
+    except zlib.error:
+        # Not zlib's data: a plain JSON file, read below as it is.
+        pass
+    with open(path, "rb") as handle:
+        held = handle.read(limit + 1)
+    if len(held) > limit:
+        raise json_zlib.JsonTooLarge(os.path.basename(path), json_zlib.limit_in_words(limit))
+    return held.decode("utf-8")
+
+
 def geo_geojson(values, options, folder):
     """The Data Catalog's Export of the GeoParquet file *values* holds: its
     GeoJSON, its object columns decoded first (``restore_parquet_sidecar``),
@@ -311,9 +377,10 @@ def discovery_area(values, options, folder):
 
 
 def _json_limit(options) -> int:
-    """The most JSON a zip's read decompresses of a part: the request's
-    ``maxJsonBytes``, else the one every read of a compressed list or dict
-    in a server reads with (``parsers.MAX_JSON_BYTES``)."""
+    """The most JSON a read decompresses of a zip's part or of a previewed
+    dataset: the request's ``maxJsonBytes``, else the one every read of a
+    compressed list or dict in a server reads with
+    (``parsers.MAX_JSON_BYTES``)."""
     limit = options.get("maxJsonBytes")
     if limit is None:
         from utk_curio.sandbox.util import parsers
@@ -372,6 +439,7 @@ KINDS = {
     "dataset.extent": dataset_extent,
     "bundle.zip": bundle_zip,
     "geo.preview": geo_preview,
+    "json.preview": json_preview,
     "geo.geojson": geo_geojson,
     "import.gpkg": import_gpkg,
     "import.osm_pbf": import_osm_pbf,
