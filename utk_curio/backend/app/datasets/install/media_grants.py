@@ -31,8 +31,9 @@ logger = logging.getLogger(__name__)
 MARK = ".saved-outputs-opened"
 
 #: How long the start waits for the sandbox's start to hand the accounts'
-#: folders to their system accounts, in seconds, and how often it looks.
-WAIT_FOR_HAND_OVER = 30 * 60
+#: folders to their system accounts, in seconds: a day, as long as that
+#: first hand-over may take on a large server; and how often it looks.
+WAIT_FOR_HAND_OVER = 24 * 60 * 60
 LOOK_EVERY = 2.0
 
 _thread = None
