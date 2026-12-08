@@ -174,7 +174,8 @@ def _probed(provider, files: list[MatchedFile], kinds: list[str]) -> list[dict[s
                 if local is not None:
                     entry = reads.held_file(local, Path(local).parent)
                 else:
-                    head = provider.open(found.relpath, byte_range=(0, PROBE_BYTES)).read()
+                    with provider.open(found.relpath, byte_range=(0, PROBE_BYTES)) as handle:
+                        head = handle.read()
                     inbox = inbox or reads.inbox_folder()
                     entry = reads.held_file(_written(inbox, head), inbox)
                     if len(head) >= PROBE_BYTES:
