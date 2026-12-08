@@ -457,15 +457,20 @@ def test_a_nodes_json_output_is_parsed_in_a_readers_process(read_children, monke
     assert in_process[0] == 200, in_process[1][:500]
     assert parsed_while_isolated == [], "this process parsed the node's JSON to keep it or to read it"
     assert read_children.reads() == ["artifact.envelope"], "no child read the node's JSON"
+    assert json.loads(isolated[1])["data"][0] == {"data": {"stop": "00000", "riders": 0}, "dataType": "dict"}
     assert json.loads(isolated[1]) == json.loads(in_process[1])
+
+
+#: How many empty dicts the large list of a budget's test holds: 6 MB of
+#: JSON, far below what Curio keeps, and about 150 MB once parsed.
+EMPTY_DICTS = 2_000_000
 
 
 def test_a_nodes_json_parsed_past_its_readers_budget_says_what_stopped_it(read_children, monkeypatch):
     """A read held to 64 MB whose parse of a node's JSON needs more is
     stopped there, and ``/get`` answers 500 with the budget it went over,
-    while a small list is served whole at that budget. The large list is 4
-    million empty dicts: 12 MB of JSON, far below what Curio keeps, and
-    hundreds of MB once parsed."""
+    while a small list is served whole at that budget, in the envelope
+    ``/get`` answers. The large list is :data:`EMPTY_DICTS` empty dicts."""
     from utk_curio.sandbox.isolation import node_cgroups, runner
 
     if read_children.memory_limit != node_cgroups.CGROUP:
@@ -475,9 +480,12 @@ def test_a_nodes_json_parsed_past_its_readers_budget_says_what_stopped_it(read_c
     small_status, small_body = _get(_kept_from_a_run(read_children.folder / "small", '[{"stop": "alpha"}]'))
 
     assert small_status == 200, f"a small list was not served at the same budget: {small_body[:500]!r}"
-    assert json.loads(small_body)["data"] == [{"stop": "alpha"}]
+    small = json.loads(small_body)
+    assert (small["dataType"], small["data"]) == ("list", [{"data": {"stop": "alpha"}, "dataType": "dict"}]), (
+        small_body[:500]
+    )
 
-    count = 4_000_000
+    count = EMPTY_DICTS
     status, body = _get(_kept_from_a_run(read_children.folder / "large", "[" + "{}," * (count - 1) + "{}]"))
 
     assert status == 500, f"served {len(body)} bytes of a list parsed past its budget"
