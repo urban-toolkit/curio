@@ -1,6 +1,7 @@
 """With isolation on, the backend asks the sandbox's ``/read`` for a dataset's
-extent and for the zip of a bundle, of a node's live output of several parts
-or of a layer group, and answers what it answers with isolation off.
+extent, for the zip of a bundle, of a node's live output of several parts or
+of a layer group, and for a GeoParquet file's preview and GeoJSON, and
+answers what it answers with isolation off.
 
 The sandbox here is this process's: a recording client stands in for the
 backend's HTTP client and answers each call with the sandbox's own route, run
@@ -142,6 +143,80 @@ def test_a_live_outputs_zip_is_written_by_the_sandbox(client, user_and_token, mo
     assert through_the_sandbox.mimetype == "application/zip"
     assert through_the_sandbox.data == made.data
     assert _reads(sandbox_calls) == [("post", "/read", "bundle.zip")]
+
+
+def _stops(tmp_path):
+    """A GeoParquet file of three stops, each a file of a collection too, in
+    the Data Catalog's folder of the folder the servers started from."""
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    (tmp_path / "datasets").mkdir()
+    path = tmp_path / "datasets" / "stops.parquet"
+    gpd.GeoDataFrame(
+        {
+            "file_id": ["f1", "f2", "f3"], "relpath": ["walk/a.jpg", "walk/b.jpg", "walk/c.jpg"],
+            "ext": ["jpg", "jpg", "jpg"], "kind": ["image", "image", "image"],
+            "name": ["Clark/Lake", "Grand", "Lake"], "riders": [1200.5, float("nan"), 830.0],
+        },
+        geometry=[Point(-87.631, 41.886), Point(-87.628, 41.891), Point(-87.627, 41.885)], crs="EPSG:4326",
+    ).to_parquet(path)
+    return path
+
+
+@pytest.mark.parametrize("of", ["a-geo-table", "a-collections-index"])
+def test_a_geoparquet_preview_is_read_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls, of):
+    """A page of a GeoParquet file's rows, and of a collection's index of
+    GeoParquet with its rows as node code gets them, is read through
+    ``/read`` and is the page the backend reads with isolation off."""
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    path = _stops(tmp_path)
+    item, collection = {"path": str(path), "format": "parquet"}, None
+    if of == "a-collections-index":
+        objects = tmp_path / "objects"
+        objects.mkdir()
+        (objects / "f2.jpg").write_bytes(b"\xff\xd8\xff")
+        item = {**item, "format": "collection", "id": "imported.xwalk@1"}
+        collection = {"objects": str(objects), "kind": "image"}
+
+    def page():
+        return DatasetPreviewService().preview(item, row_limit=2, offset=1, collection=collection)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = page()
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = page()
+
+    assert made.get("unsupported") is not True, made
+    assert [row["geometry"] for row in made["rows"]] == ["POINT (-87.628 41.891)", "POINT (-87.627 41.885)"]
+    assert made["totalRows"] == 3
+    if of == "a-collections-index":
+        assert [row["path"] for row in made["rows"]] == [str(objects / "f2.jpg"), None]
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "geo.preview")]
+
+
+def test_a_geojson_export_is_written_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """A GeoParquet file's Export is written through ``/read``, byte for byte
+    the GeoJSON the backend writes with isolation off."""
+    import json
+
+    from utk_curio.backend.app.datasets.application.export import _serialize_parquet_for_export
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    path = _stops(tmp_path)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = _serialize_parquet_for_export(path)
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = _serialize_parquet_for_export(path)
+
+    assert made[1:] == (".geojson", "application/geo+json")
+    assert [feature["properties"]["riders"] for feature in json.loads(made[0])["features"]] == [1200.5, None, 830.0]
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "geo.geojson")]
 
 
 def test_a_layer_groups_zip_is_written_by_the_sandbox(client, user_and_token, tmp_path, monkeypatch, sandbox_calls):
