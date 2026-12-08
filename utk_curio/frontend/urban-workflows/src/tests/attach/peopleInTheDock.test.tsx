@@ -422,8 +422,10 @@ describe("who is who, read from awareness", () => {
       lettersOf("Ana Owner", null),
       // Only a whole number above zero is a guest tab's number.
       lettersOf("Shared Guest", { guest_number: 0 }),
+      lettersOf("Shared Guest", { guest_number: -1 }),
+      lettersOf("Shared Guest", { guest_number: 1.5 }),
       lettersOf("Shared Guest", { guest_number: "2" }),
-    ]).toEqual(["G2", "G12", "AO", "AO", "AO", "SG", "SG"]);
+    ]).toEqual(["G2", "G12", "AO", "AO", "AO", "SG", "SG", "SG", "SG"]);
   });
 
   test("a pointer is two numbers; anything else is none", () => {

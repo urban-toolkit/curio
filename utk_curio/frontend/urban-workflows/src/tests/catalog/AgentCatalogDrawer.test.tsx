@@ -631,6 +631,7 @@ describe("AgentCatalogDrawer tab transitions + state sync (memo dev/47)", () => 
     const square = await screen.findByRole("button", { name: "View my-explainer details" });
     expect(square).toHaveAttribute("data-tooltip", "View details");
     expect(square).toHaveAttribute("data-tooltip-side", "right");
+    expect(square.querySelector("[data-tooltip], [data-tooltip-content]")).toBeNull();
   });
 
   it("out-of-order responses are dropped (race guard)", async () => {

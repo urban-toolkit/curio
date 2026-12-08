@@ -696,7 +696,7 @@ describe("the node's lock chip", () => {
       expect(chip).not.toBeNull();
       expect(chip!.getAttribute("data-tooltip")).toBe("Editing: Node Builder (asked by Ana)");
       // The Node Builder's category glyph, in the node category's tint, in
-      // place of letters a username would give.
+      // place of the letters a person's name would give.
       expect(chip!.querySelector('svg[data-icon="circle-nodes"]')).not.toBeNull();
       expect(chip!.className).toContain("tint_node");
       expect(chip!.textContent).toBe("");

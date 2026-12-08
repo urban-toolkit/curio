@@ -1,22 +1,23 @@
 /**
  * An X that closes or dismisses says its name on hover, in the one Curio
- * tooltip, as the pin beside a drawer's X and the chat's own X already did:
- * its `data-tooltip` is the name its `aria-label` gives it, word for word.
+ * tooltip, as the chat's own X already did: its `data-tooltip` is the name its
+ * `aria-label` gives it, word for word.
  *
  * - The source: every control whose face is only an X has a name, since the
  *   glyph is none, and its tooltip says that name when the X closes or
  *   dismisses. A control is a button, a component named for one, or an element
  *   whose role is button; its X is the glyph, as text or as a string, an icon
  *   of one (Font Awesome's xmark, or an icon component named for an X), or
- *   either inside a wrapper such as a span. A name or a face the file holds in
- *   a const is read through to its value. An X that removes or detaches
- *   something is another control. Read with the TypeScript parser, as
- *   noOtherTooltips.test.ts reads the code.
- * - A library's X: no part of react-bootstrap draws its own X, which takes no
- *   tooltip. A toast's header draws one unless its `closeButton` is false; a
+ *   either inside a wrapper such as a span. A name, or a glyph or an icon's
+ *   definition, that the file holds in a const is read through to its value.
+ *   An X that removes or detaches something is another control. Read with the
+ *   TypeScript parser, as noOtherTooltips.test.ts reads the code.
+ * - A library's X: no header or alert of react-bootstrap draws an X that takes
+ *   a tooltip. A toast's header draws one unless its `closeButton` is false; a
  *   dialog's or a side panel's header draws one when its `closeButton` is on,
- *   an alert when it is dismissible; a `CloseButton` is one. The toast turns
- *   its header's X off and draws its own.
+ *   an alert when it is dismissible. A `CloseButton` on its own would take
+ *   one, but no guard reads it for a name, so it is listed too. The toast
+ *   turns its header's X off and draws its own.
  * - On screen: the X of a drawer's header and of a browse page's details
  *   drawer open their tooltips below them, since under the top bar one above
  *   would lie over the account's Sign out and take its click; a dialog's X
@@ -181,8 +182,10 @@ function isControl(element: ts.JsxOpeningLikeElement, source: ts.SourceFile): bo
 /**
  * Whether *node* is a control that shows nothing but an X: one whose children
  * are an X, or an icon of an X that is a button itself (role="button"). A
- * component handed an icon and a title, as HeaderIconButton is, names its own
- * button; its code is read where it draws it.
+ * component handed its icon as a prop, as HeaderIconButton and ApiKeysTab's
+ * iconButton are, draws its button where the icon is a parameter, so the guard
+ * does not read that button as an X; each names its own button and gives it
+ * its tooltip.
  */
 function isXControl(node: ts.Node, source: ts.SourceFile): node is ts.JsxElement | ts.JsxSelfClosingElement {
   if (ts.isJsxElement(node)) {
@@ -220,9 +223,11 @@ function xButtons(file: string, text: string): { xs: number; found: XFinding[] }
 }
 
 /**
- * The parts of react-bootstrap that draw an X of their own, by the names they
- * are imported as, and the prop that turns it on, with whether the part draws
- * it when that prop is left out. A `CloseButton` is that X on its own.
+ * The parts of react-bootstrap that draw an X of their own, and the prop that
+ * turns it on, with whether the part draws it when that prop is left out. The
+ * guard reads the tag as written (`Toast.Header`, `Alert`, `CloseButton`),
+ * never the file's imports, so an aliased import would be missed. A
+ * `CloseButton` is that X on its own.
  */
 const LIBRARY_XS = new Map<string, { prop: string; byDefault: boolean }>([
   ["Toast.Header", { prop: "closeButton", byDefault: true }],
@@ -275,7 +280,7 @@ describe("every X that closes or dismisses says its name on hover", () => {
   test("reads the app's code, and finds its Xs", () => {
     // A guard on the guard: if the walk stopped short, the rule below would pass.
     expect(files.length).toBeGreaterThan(250);
-    // The chat's X said its name on hover before any other X did. A widget's
+    // The chat's X already said its name on hover on main. A widget's
     // choice is taken off by a span whose role is button.
     expect(results.filter((result) => result.xs > 0).map((result) => result.file)).toEqual(
       expect.arrayContaining([
@@ -400,7 +405,7 @@ describe("every X that closes or dismisses says its name on hover", () => {
     });
   });
 
-  test("no part of react-bootstrap draws an X, which says nothing on hover", () => {
+  test("no part of react-bootstrap draws an X of its own", () => {
     // Turn the part's own X off and draw one that says its name, as the toast does.
     expect(library.flatMap((result) => result.drawn)).toEqual([]);
   });

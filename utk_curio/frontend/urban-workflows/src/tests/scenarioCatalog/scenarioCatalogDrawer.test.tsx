@@ -263,6 +263,7 @@ describe("the canvas Scenario Catalog drawer", () => {
     const square = screen.getByRole("button", { name: "View Cool roofs (Heat study) details" });
     expect(square).toHaveAttribute("data-tooltip", "View details");
     expect(square).toHaveAttribute("data-tooltip-side", "right");
+    expect(square.querySelector("[data-tooltip], [data-tooltip-content]")).toBeNull();
   });
 
   test("a card's graph marks its scenario as its details do", async () => {

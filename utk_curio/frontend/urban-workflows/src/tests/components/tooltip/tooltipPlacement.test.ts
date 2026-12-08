@@ -172,7 +172,8 @@ describe("beside the part of a target its list shows", () => {
   });
 
   test("one that none of the list shows is itself", () => {
-    expect(visiblePart(box(16, 20, 72, 72), list)).toEqual({ left: 16, top: 20, width: 72, height: 72 });
+    const hidden = box(16, 20, 72, 72);
+    expect(visiblePart(hidden, list)).toBe(hidden);
   });
 
   test("a tooltip to the right goes beside the part in view", () => {
