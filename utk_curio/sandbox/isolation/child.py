@@ -27,9 +27,16 @@ before the step that drops it:
                        using: sockets, ptrace, mount, and leaving its process
                        group, for every process it starts as well.
                        Irrevocable once installed.
-4. ``setgid``/``setuid``    drop to the unprivileged execution user. Groups must
-                       be dropped *before* the uid, or the process keeps its
-                       supplementary groups forever.
+4. ``setgid``/``setuid``    drop to the system account of the account the run
+                       serves, where each runs as one of its own
+                       (``accounts.py``), with the execution account's group
+                       and those of the accounts whose files it reads; else
+                       to the execution user. Groups must be set
+                       *before* the uid, or the process keeps its
+                       supplementary groups forever. An account's run then
+                       makes its files private (``umask 077``) and names its
+                       account and its own folder in HOME, TMPDIR, USER and
+                       LOGNAME.
 5. ``PR_SET_PDEATHSIG``  the kernel kills the child when the zygote dies,
                        since nothing else would then end it or read its
                        result. After the uid drop, which clears it. What
