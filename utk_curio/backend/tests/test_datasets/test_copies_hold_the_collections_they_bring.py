@@ -32,7 +32,10 @@ holds the collection's too, taken with its own.
   unpublish and an Apply each hold the install lock of each collection they
   bring; each says to try again, and keeps nothing, where carry would bring
   a collection it does not hold each time it tries; and carry refuses a
-  collection whose install lock its caller does not hold.
+  collection whose install lock its caller does not hold;
+- an add, an add of a layer group and an Apply list a folder of the store
+  only where they found it whole under its lock, a folder looked up again
+  among them.
 
 The interleavings are forced with events, and every wait is bounded; no
 wait is asserted. A hook records where each step came, and that is asserted
@@ -773,3 +776,76 @@ def test_carry_refuses_a_collection_whose_install_lock_its_caller_does_not_hold(
     assert (refused, os.path.lexists(_folder(people.alice, COLLECTION)), _strays(people.alice)) == (
         "NotHeld", False, [],
     )
+
+
+# -- An add lists a folder only once it found it whole -------------------------------
+
+def _her_add_looked_up_again(people) -> SimpleNamespace:
+    """alice adds her own table, which her store holds whole, to a dataflow
+    of hers, and the add's first look finds it gone: it looks the table up
+    again."""
+    _table(_folder(people.alice, PLAIN), PLAIN, "Street trees", publisher="alice")
+    (flow,) = _dataflows(people, "Street trees")
+    return SimpleNamespace(act=lambda: _add(people, flow, PLAIN), flow=flow, gone=PLAIN)
+
+
+def _her_add_of_a_layer_group_looked_up_again(people) -> SimpleNamespace:
+    """alice adds a group of two layers to a dataflow of hers: her store
+    holds the first whole, which the add's first look finds gone, so it
+    looks it up again, and the shared catalog holds the second, which the
+    add copies."""
+    _layer(_folder(people.alice, LAYERS[0]), LAYERS[0], newer=True)
+    _layer(people.catalog / f"{LAYERS[1]}@1", LAYERS[1], newer=False)
+    (flow,) = _dataflows(people, "Street layers")
+    return SimpleNamespace(act=lambda: _add(people, flow, LAYER_GROUP), flow=flow, gone=LAYERS[0])
+
+
+def _her_apply(people) -> SimpleNamespace:
+    """alice's Apply of bob's request for his table, whose rows name a file
+    of his collection: it lists both, and no first look finds one gone."""
+    _bobs(people)
+    (flow,) = _dataflows(people, "Street frames")
+    request = _asked(people, flow, TABLE)
+    return SimpleNamespace(act=lambda: _apply(people, flow, request), flow=flow, gone=None)
+
+
+#: Each action that lists a folder of her store in her dataflow, by its id.
+LISTINGS = {
+    "add-looked-up-again": _her_add_looked_up_again,
+    "add-layer-group-looked-up-again": _her_add_of_a_layer_group_looked_up_again,
+    "apply": _her_apply,
+}
+
+
+@pytest.mark.parametrize("listing", list(LISTINGS))
+def test_an_action_lists_each_folder_of_her_store_only_where_it_found_it_whole_under_its_lock(
+    listing, people, monkeypatch,
+):
+    """Each action of :data:`LISTINGS` answers 200, and her dataflow lists
+    only datasets whose look under their install locks
+    (``CatalogMutations._found_whole``) found them whole, the first look of
+    the dataset it names gone finding it gone."""
+    from utk_curio.backend.app.datasets.application.mutations import CatalogMutations
+
+    case = LISTINGS[listing](people)
+    found: set = set()
+    forced: list = []
+    real = CatalogMutations._found_whole
+
+    def looked(self, item, *args, **kwargs):
+        if item.get("id") == case.gone and not forced:
+            forced.append(item.get("id"))
+            return False
+        whole = real(self, item, *args, **kwargs)
+        if whole:
+            found.add(item.get("id"))
+        return whole
+
+    monkeypatch.setattr(CatalogMutations, "_found_whole", looked)
+
+    answer = case.act()
+
+    listed = _listed(people.alice, case.flow)
+    assert (answer, forced, bool(listed), sorted(listed - found)) == (
+        (200, ""), [case.gone] if case.gone else [], True, [],
+    ), (answer, listed, found)
