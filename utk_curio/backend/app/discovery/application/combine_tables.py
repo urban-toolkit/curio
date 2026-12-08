@@ -9,8 +9,11 @@ lacks is null in its rows. Each capture of the template becomes a column (a
 
 Text files are read as UTF-8, transcoded on the way when they are not, the
 same rule every import follows (#280). DuckDB reads csv, json and parquet,
-and the Parquet parts a JSON Lines file is read into; geopandas reads geojson
-and shapefiles, which combine into GeoParquet when their CRS agree.
+and the Parquet parts a JSON Lines file is read into. Geojson files and
+shapefiles, which combine into GeoParquet when their CRS agree, are read and
+combined by the read ``discovery.combine`` (``sandbox/reads/combine.py``,
+through ``backend/app/reads.py``): by the sandbox, in a process of its own,
+when isolation is on, from a copy of each file in the read inbox.
 """
 
 from __future__ import annotations
@@ -26,14 +29,11 @@ from utk_curio.backend.app.discovery.domain.errors import (
     DownloadTooLarge,
 )
 from utk_curio.backend.app.discovery.domain.manifest import ResourceSpec
+from utk_curio.sandbox.reads.combine import derived_names
 
 MAX_COMBINED_FILES = 10_000
 MAX_COMBINED_LOCAL_BYTES = 16 * 1024 * 1024 * 1024
 MAX_COMBINED_REMOTE_BYTES = 2 * 1024 * 1024 * 1024
-
-#: A column Curio adds whose name a file already uses (a capture, or
-#: ``source_file``) keeps its value under this suffix, so neither is lost.
-COLLISION_SUFFIX = "_from_path"
 
 #: How DuckDB reads each format's staged files. A JSON Lines file is staged
 #: as Parquet parts (``application/json_lines.py``).
@@ -128,20 +128,10 @@ def _derived_names(spec: ResourceSpec, data_columns) -> tuple[dict[str, str], st
     """The columns a combined table adds, clear of the files' own.
 
     Returns capture name -> its column, and the column that names each row's
-    file. Names are compared without case, as DuckDB and most readers of the
-    result compare them.
+    file (``combine.derived_names``, which the geo files' combine names them
+    by too).
     """
-    taken = {str(c).lower() for c in data_columns}
-
-    def claim(name: str) -> str:
-        column = name
-        while column.lower() in taken:
-            column += COLLISION_SUFFIX
-        taken.add(column.lower())
-        return column
-
-    captures = {capture.name: claim(capture.name) for capture in spec.template.captures}
-    return captures, claim("source_file")
+    return derived_names([capture.name for capture in spec.template.captures], data_columns)
 
 
 def _sql_type(capture_type: str) -> str:
@@ -216,30 +206,38 @@ def _combine_with_duckdb(spec: ResourceSpec, staged, *, tmp: Path, dest: Path) -
 
 
 def _combine_geo(spec: ResourceSpec, staged, *, dest: Path) -> Combined:
-    import geopandas as gpd
-    import pandas as pd
+    """The geo files *staged* combined into one GeoParquet table at *dest*,
+    by the read ``discovery.combine`` (``combine.combine_geo``), from a copy
+    of each in the read inbox, a shapefile with the files read beside it.
+    Files in two coordinate systems raise :class:`CombineError`; any other
+    failure raises the read's own (``reads.ReadRefused``)."""
+    import shutil
 
-    frames = []
-    crs = None
-    for path, found in staged:
-        frame = gpd.read_file(path, engine="pyogrio")
-        if crs is None:
-            crs = frame.crs
-        elif frame.crs is not None and crs is not None and frame.crs != crs:
-            raise CombineError(
-                f"{spec.name}: {found.relpath} is in {frame.crs.to_string()}, "
-                f"the others in {crs.to_string()}; declare the resource with datasets: per-file"
-            )
-        columns, source_column = _derived_names(spec, frame.columns)
-        for capture in spec.template.captures:
-            frame[columns[capture.name]] = found.values[capture.name]
-        frame[source_column] = found.relpath
-        frames.append(frame)
-    combined = gpd.GeoDataFrame(pd.concat(frames, ignore_index=True), crs=crs)
-    if combined.crs is not None and combined.crs.to_epsg() != 4326:
-        combined = combined.to_crs(4326)
-    combined.to_parquet(dest)
-    return Combined(path=dest, rows=len(combined), columns=tuple(combined.columns))
+    from utk_curio.backend.app import reads
+    from utk_curio.sandbox.reads import ReadRefused
+    from utk_curio.sandbox.reads.combine import capture_text
+    from utk_curio.sandbox.util.catalog_helpers import files_read_beside
+
+    captures = spec.template.captures
+    folder, copies = reads.in_the_inbox(
+        [[path, *(files_read_beside(path) if spec.format == "shp" else [])] for path, _found in staged]
+    )
+    try:
+        answer = reads.read("discovery.combine", copies, {
+            "name": spec.name,
+            "captures": [{"name": capture.name, "type": capture.type} for capture in captures],
+            "files": [
+                {"relpath": found.relpath, "values": {c.name: capture_text(found.values[c.name]) for c in captures}}
+                for _path, found in staged
+            ],
+        }, into=dest)
+    except ReadRefused as exc:
+        if exc.code != "crs-mismatch":
+            raise
+        raise CombineError(str(exc)) from exc
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return Combined(path=dest, rows=int(answer["rows"]), columns=tuple(answer["columns"]))
 
 
 def _ident(name: str) -> str:

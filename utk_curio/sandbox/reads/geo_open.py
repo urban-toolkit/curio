@@ -171,3 +171,29 @@ def crs_to_wgs84_box(crs, box):
         return [west, south, east, north]
     transformer = Transformer.from_crs(source, target, always_xy=True)
     return list(transformer.transform_bounds(west, south, east, north))
+
+
+class UnreadableCrs(ValueError):
+    """A coordinate system pyproj cannot build from what names it, in
+    pyproj's words."""
+
+
+def area_box(crs, box):
+    """*box*, ``[west, south, east, north]`` in longitude and latitude
+    (OGC:CRS84), in the coordinate system *crs* names, a GeoParquet geometry
+    column's ``crs`` (PROJJSON, or text): the box itself when that system is
+    longitude and latitude. Raises :class:`UnreadableCrs` for a *crs* pyproj
+    cannot read."""
+    require("crs")
+    from pyproj import CRS, Transformer
+
+    box = tuple(float(value) for value in box)
+    try:
+        target = CRS.from_json_dict(crs) if isinstance(crs, dict) else CRS.from_user_input(crs)
+    except Exception as exc:  # noqa: BLE001 - pyproj's own words
+        raise UnreadableCrs(str(exc)) from exc
+    lonlat = CRS("OGC:CRS84")
+    if target.equals(lonlat, ignore_axis_order=True):
+        return box
+    moved = Transformer.from_crs(lonlat, target, always_xy=True).transform_bounds(*box, densify_pts=21)
+    return tuple(float(value) for value in moved)

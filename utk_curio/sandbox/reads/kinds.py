@@ -241,6 +241,35 @@ def import_shapefile(values, options, folder):
     return {"features": features}, [(PARQUET_FILE, "application/vnd.apache.parquet")]
 
 
+def discovery_combine(values, options, folder):
+    """The table the geo files *values* holds, a Discovery source's, combine
+    into (``combine.combine_geo``), of the resource *options* names
+    (``name``), with its template's ``captures`` and each file's ``relpath``
+    and ``values`` (``files``): answered with its ``rows`` and ``columns``."""
+    from utk_curio.sandbox.reads import COMBINED_FILE, combine
+
+    rows, columns = combine.combine_geo(
+        values, str(options.get("name") or ""), options.get("captures") or [], options.get("files") or [],
+        os.path.join(folder, COMBINED_FILE),
+    )
+    return {"rows": rows, "columns": columns}, [(COMBINED_FILE, "application/vnd.apache.parquet")]
+
+
+def discovery_area(values, options, folder):
+    """The ``box`` the area *options* gives (``area``, a box in longitude and
+    latitude) makes in the coordinate system a remote GeoParquet file's
+    geometry column names (``crs``), as that file's footer gives it
+    (``geo_open.area_box``). One that does not read is refused (422,
+    ``unreadable-crs``) in pyproj's words."""
+    from utk_curio.sandbox.reads import ReadRefused, geo_open
+
+    try:
+        box = geo_open.area_box(options.get("crs"), options.get("area"))
+    except geo_open.UnreadableCrs as exc:
+        raise ReadRefused(422, "unreadable-crs", str(exc)) from exc
+    return {"box": list(box)}, []
+
+
 def _json_limit(options) -> int:
     """The most JSON a zip's read decompresses of a part: the request's
     ``maxJsonBytes``, else the one every read of a compressed list or dict
@@ -305,4 +334,6 @@ KINDS = {
     "import.gpkg": import_gpkg,
     "import.osm_pbf": import_osm_pbf,
     "import.shapefile": import_shapefile,
+    "discovery.combine": discovery_combine,
+    "discovery.area": discovery_area,
 }

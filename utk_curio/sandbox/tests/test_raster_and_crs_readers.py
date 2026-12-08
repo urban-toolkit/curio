@@ -138,6 +138,9 @@ ALLOWED = {
     ("sandbox/reads/geo_open.py", "crs_to_wgs84_box"): (
         4, "builds the coordinate system a file names and turns a box in it into longitude and latitude",
     ),
+    ("sandbox/reads/geo_open.py", "area_box"): (
+        4, "builds the coordinate system a remote GeoParquet names and turns an area into it",
+    ),
 }
 
 #: Each function that refers to a reader until a later pull request moves it
@@ -146,9 +149,6 @@ ALLOWED = {
 #: the third imported and combined files and coordinate systems, the fourth
 #: thumbnails and collection details.
 NOT_YET_MOVED = {
-    ("backend/app/discovery/application/combine_tables.py", "_combine_geo"): (
-        2, 3, "reads the geo files a source holds and turns them into longitude and latitude",
-    ),
     ("backend/app/discovery/application/index_collection.py", "_crs_label"): (
         1, 4, "names the coordinate system a collection raster's header gave, as a person reads it",
     ),
@@ -164,9 +164,6 @@ NOT_YET_MOVED = {
     ),
     ("backend/app/discovery/application/service_acquire.py", "to_wgs84"): (
         1, 3, "builds the transform from the Autark workspace's coordinate system to longitude and latitude",
-    ),
-    ("backend/app/discovery/infrastructure/parquet_area.py", "area_in"): (
-        4, 3, "builds the coordinate system a remote GeoParquet names and turns an area into it",
     ),
     ("sandbox/app/api.py", "stored_frame"): (
         1, 3, "sets the rows' coordinate system to the authority code their FeatureCollection names",

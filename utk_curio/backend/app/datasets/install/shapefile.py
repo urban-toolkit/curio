@@ -27,9 +27,9 @@ def shapefile_to_parquet(shp: Path, dest: Path) -> int:
     from utk_curio.backend.app import reads
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside
 
-    folder = reads.in_the_inbox([shp, *files_read_beside(shp)])
+    folder, (copy,) = reads.in_the_inbox([[shp, *files_read_beside(shp)]])
     try:
-        answer = reads.read("import.shapefile", [folder / Path(shp).name], into=dest)
+        answer = reads.read("import.shapefile", [copy], into=dest)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     return int(answer["features"])

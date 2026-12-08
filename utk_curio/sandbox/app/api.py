@@ -1457,7 +1457,7 @@ def exec_js():
 #: The reads the backend asks this sandbox for (``backend/app/reads.py``).
 BACKEND_READS = frozenset({
     "dataset.extent", "bundle.zip", "geo.preview", "geo.geojson",
-    "import.gpkg", "import.osm_pbf", "import.shapefile",
+    "import.gpkg", "import.osm_pbf", "import.shapefile", "discovery.combine", "discovery.area",
 })
 #: The header ``/read`` sends a read's answer in, as JSON, when it answers
 #: with the file the read wrote.

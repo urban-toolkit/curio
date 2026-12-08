@@ -1,7 +1,9 @@
 """The reads the backend makes of a dataset's files: a dataset's extent, the
 zip of a dataset of several parts, a page of a GeoParquet file's rows and its
-GeoJSON, and an imported GeoPackage's, OpenStreetMap extract's or
-shapefile's GeoParquet.
+GeoJSON, an imported GeoPackage's, OpenStreetMap extract's or shapefile's
+GeoParquet, and the table a Discovery source's geo files combine into; and
+the box an area makes in the coordinate system a remote GeoParquet file
+names.
 
 With isolation on (``media_dirs.isolation_on``) the sandbox makes each, in a
 process of its own (its ``POST /read``); with it off, this process makes it.
@@ -106,23 +108,30 @@ def inbox_folder() -> Path:
     return Path(tempfile.mkdtemp(dir=inbox))
 
 
-def in_the_inbox(paths) -> Path:
-    """A new inbox folder (:func:`inbox_folder`) holding a copy of each file
-    of *paths* under its own name, which a read's process may read. A link
-    is refused (``reads.ReadRefused``, 403), not followed."""
+def in_the_inbox(groups) -> tuple[Path, list[Path]]:
+    """A new inbox folder (:func:`inbox_folder`) holding a copy of each
+    group of files *groups* lists, a group's files in a folder of their own
+    under their own names, which a read's process may read; and the copy of
+    each group's first file. A link is refused (``reads.ReadRefused``, 403),
+    not followed."""
     from utk_curio.sandbox.reads import ReadRefused
 
     folder = inbox_folder()
+    firsts = []
     try:
-        for path in map(Path, paths):
-            if path.is_symlink():
-                raise ReadRefused(403, "a-link", f"{path.name} is a link, which a read does not follow.")
-            shutil.copyfile(path, folder / path.name)
-            os.chmod(folder / path.name, 0o644)
+        for index, group in enumerate(groups):
+            place = folder / f"{index:06d}"
+            place.mkdir()
+            for path in map(Path, group):
+                if path.is_symlink():
+                    raise ReadRefused(403, "a-link", f"{path.name} is a link, which a read does not follow.")
+                shutil.copyfile(path, place / path.name)
+                os.chmod(place / path.name, 0o644)
+            firsts.append(place / Path(group[0]).name)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
-    return folder
+    return folder, firsts
 
 
 def converted_layers(kind, blob, name) -> list:
