@@ -127,7 +127,7 @@ def _start(threads: list, name: str, work, *, ended: threading.Event | None = No
     def target():
         try:
             outcome["value"] = work()
-        except BaseException as exc:  # noqa: BLE001 - asserted by the test
+        except Exception as exc:
             outcome["error"] = exc
         finally:
             if ended is not None:
@@ -199,9 +199,11 @@ def test_two_unpublishes_of_one_entry_at_once_leave_her_the_entrys_whole_copy(
     threads: list = []
     try:
         first = _start(threads, "first", lambda: _unpublish(file_db_app, dataset_id))
-        assert reached.wait(STEP_SECONDS), "the first unpublish never copied the entry's data file"
+        reached_in_time = reached.wait(STEP_SECONDS)
+        assert reached_in_time, "the first unpublish never copied the entry's data file"
         second = _start(threads, "second", lambda: _unpublish(file_db_app, dataset_id), ended=settled)
-        assert settled.wait(STEP_SECONDS), "the second unpublish neither asked for the install lock nor ended"
+        settled_in_time = settled.wait(STEP_SECONDS)
+        assert settled_in_time, "the second unpublish neither asked for the install lock nor ended"
     finally:
         _release_and_join(threads, release)
 
@@ -237,9 +239,11 @@ def test_an_unpublish_that_starts_while_a_play_installs_the_output_waits_and_kee
     threads: list = []
     try:
         played = _start(threads, "play", play)
-        assert reached.wait(STEP_SECONDS), "the play never reached its manifest"
+        reached_in_time = reached.wait(STEP_SECONDS)
+        assert reached_in_time, "the play never reached its manifest"
         unpublished = _start(threads, "unpublish", lambda: _unpublish(file_db_app, dataset_id), ended=settled)
-        assert settled.wait(STEP_SECONDS), "the unpublish neither asked for the install lock nor ended"
+        settled_in_time = settled.wait(STEP_SECONDS)
+        assert settled_in_time, "the unpublish neither asked for the install lock nor ended"
     finally:
         _release_and_join(threads, release)
 
