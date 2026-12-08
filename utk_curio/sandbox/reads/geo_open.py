@@ -288,3 +288,28 @@ def container(source, fmt, **options):
     import av
 
     return av.open(source, format=fmt, **options)
+
+
+def raster_box_in_wgs84(dataset):
+    """The bounds of the open raster *dataset*, ``(west, south, east,
+    north)``, in longitude and latitude (EPSG:4326), from the coordinate
+    system its file names."""
+    require("crs")
+    from rasterio.warp import transform_bounds
+
+    return transform_bounds(dataset.crs, "EPSG:4326", *dataset.bounds)
+
+
+def crs_label(text):
+    """The coordinate system *text* names (``EPSG:<code>``, or the WKT a
+    raster's header gave) as a person reads it: the code itself, or the
+    name pyproj reads in the WKT, else "a custom CRS"."""
+    if text.startswith("EPSG:"):
+        return text
+    require("crs")
+    try:
+        from pyproj import CRS
+
+        return CRS.from_user_input(text).name[:80]
+    except Exception:  # noqa: BLE001 - a label, never a reason to fail
+        return "a custom CRS"

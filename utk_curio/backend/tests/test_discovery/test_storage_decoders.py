@@ -90,7 +90,7 @@ class TestANameIsNotAFormat:
         import rasterio
         from PIL import Image
 
-        from utk_curio.backend.app.discovery.application import probe
+        from utk_curio.sandbox.reads import media as probe
 
         seen: dict[str, object] = {}
 
@@ -114,7 +114,7 @@ class TestANameIsNotAFormat:
         assert seen["image"] == ["JPEG"]
 
     def test_a_raster_kind_takes_only_tiff_and_jpeg_2000(self, tmp_path):
-        from utk_curio.backend.app.discovery.application import probe
+        from utk_curio.sandbox.reads import media as probe
 
         png = tmp_path / "t.tif"
         png.write_bytes((EXAMPLE_FILES / "survey" / "2024" / "IMG_0001.jpg").read_bytes())
@@ -128,7 +128,7 @@ class TestProbingAPartialFile:
         import numpy as np
         from PIL import Image
 
-        from utk_curio.backend.app.discovery.application import probe
+        from utk_curio.sandbox.reads import media as probe
         from utk_curio.backend.app.discovery.application.index_collection import PROBE_BYTES
 
         whole = tmp_path / "whole.png"

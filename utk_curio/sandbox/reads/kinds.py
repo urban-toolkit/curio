@@ -363,6 +363,38 @@ def media_thumbnail(values, options, folder):
     return {}, [(media.THUMBNAIL_FILE, "image/jpeg")]
 
 
+def collection_probe(values, options, folder):
+    """What each of *values*, files of one collection, says of itself
+    (``media.probe``), each read as the kind *options* gives it at its place
+    (``kinds``): answered with ``details``, one object per file in their
+    order (``media.as_json``), or null for a file whose size is not the one
+    *options* gives it at its place (``sizes``), which is not whole yet. A
+    file whose details cannot be read says why in its ``probe_error``."""
+    from utk_curio.sandbox.reads import ReadRefused, media
+
+    kinds = options.get("kinds")
+    sizes = options.get("sizes") or [None] * len(values)
+    if not isinstance(kinds, list) or not isinstance(sizes, list) or not len(kinds) == len(sizes) == len(values):
+        raise ReadRefused(400, "bad-read", "a probe names the kind of each of its files")
+    details = []
+    for source, kind, size in zip(values, kinds, sizes):
+        if size is not None and _size_of(source) != size:
+            details.append(None)
+            continue
+        details.append(media.as_json(media.probe(str(kind), source)))
+    return {"details": details}, []
+
+
+def _size_of(source) -> int:
+    """The size in bytes of *source*, a file open to read or a path."""
+    if hasattr(source, "fileno"):
+        return os.fstat(source.fileno()).st_size
+    return os.path.getsize(source)
+
+
+# The reads of a collection's files, each file taken open by the read
+# (``reads.held_file``).
 KINDS.update({
     "media.thumbnail": media_thumbnail,
+    "collection.probe": collection_probe,
 })

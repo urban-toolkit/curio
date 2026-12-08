@@ -1,8 +1,7 @@
-"""Where the sandbox and the backend open a raster or a dataset, or build a
-coordinate system: in the functions of ``sandbox/reads/geo_open.py``, which
-:data:`ALLOWED` lists, and in the functions :data:`NOT_YET_MOVED` lists until
-the pull request named beside each moves it there. Each is listed with the
-number of references it holds and what it does.
+"""Where the sandbox and the backend open a raster, a dataset, an image, a
+video or a recording, or build a coordinate system: in the functions of
+``sandbox/reads/geo_open.py`` alone, which :data:`ALLOWED` lists, each with
+the number of references it holds and what it does.
 
 The scan walks every module of ``utk_curio/sandbox`` and
 ``utk_curio/backend/app`` but their tests, and finds each reference, called
@@ -24,7 +23,7 @@ open as opened``), through a variable named after the module
 (``rasterio = _rasterio()``), and through a call of a function named after
 the module (``_rasterio().open``). A listed function holds as many references
 as it is listed with: one more in it fails the scan, and so does a listed
-function that holds none, so :data:`NOT_YET_MOVED` only shrinks.
+function that holds none.
 :func:`test_the_guard_finds_every_alias_form` checks each form, and
 :func:`test_the_guard_counts_each_reference` the count.
 
@@ -156,26 +155,11 @@ ALLOWED = {
     ("sandbox/reads/geo_open.py", "container"): (
         1, "opens a video or a recording with PyAV, as one container format alone",
     ),
-}
-
-#: Each function that refers to a reader until a later pull request moves it
-#: into ``geo_open``: ``(references, which pull request of the series moves
-#: it, what it does)``. The first moved rasters, the second geo tables, the
-#: third imported and combined files and coordinate systems; the fourth moves
-#: what is left, thumbnails and collection details.
-NOT_YET_MOVED = {
-    ("backend/app/discovery/application/index_collection.py", "_crs_label"): (
-        1, 4, "names the coordinate system a collection raster's header gave, as a person reads it",
+    ("sandbox/reads/geo_open.py", "raster_box_in_wgs84"): (
+        1, "turns an open raster's bounds into longitude and latitude",
     ),
-    ("backend/app/discovery/application/probe.py", "open_container"): (
-        1, 4, "opens a collection's audio or video file",
-    ),
-    ("backend/app/discovery/application/probe.py", "open_image"): (1, 4, "opens a collection's image"),
-    ("backend/app/discovery/application/probe.py", "open_raster"): (
-        2, 4, "opens a collection's raster, by its path or from a file open to read",
-    ),
-    ("backend/app/discovery/application/probe.py", "probe_raster"): (
-        1, 4, "turns a collection raster's bounds into longitude and latitude",
+    ("sandbox/reads/geo_open.py", "crs_label"): (
+        1, "names the coordinate system a raster's header gave, as a person reads it",
     ),
 }
 
@@ -312,15 +296,13 @@ def test_rasters_and_coordinate_systems_are_opened_only_in_listed_functions():
     for module in CORE:
         assert module in scanned, f"the scan must reach {module}"
     assert len(modules) > 300, "the scan found too few modules to cover the sandbox and the backend"
-    assert not set(ALLOWED) & set(NOT_YET_MOVED), "a function is listed as allowed and as not yet moved"
-    assert all(pr == 4 for _count, pr, _does in NOT_YET_MOVED.values())
+    assert all(module == "sandbox/reads/geo_open.py" for module, _function in ALLOWED)
 
     found = Counter()
     for path in modules:
         found.update(_references(path.read_text(encoding="utf-8"), path.relative_to(PACKAGE).as_posix()))
 
     listed = {function: count for function, (count, _does) in ALLOWED.items()}
-    listed.update({function: count for function, (count, _pr, _does) in NOT_YET_MOVED.items()})
     differ = sorted(
         (function, found.get(function, 0), listed.get(function, 0))
         for function in set(found) | set(listed)

@@ -1,23 +1,31 @@
 """What a read's process makes of a media file: the picture a thumbnail
 shows, a video's poster or a recording's spectrogram among them
-(``media.thumbnail``).
+(``media.thumbnail``), and what a collection's files say of themselves
+(``collection.probe``).
 
 Each file comes open to read, opened by the server without following a link
 and handed to the read (``reads.held_file``), or by its path in a server
 whose isolation is off. It is decoded only as the format its first bytes say
 it is, and only by the one reader :data:`KIND_READERS` names for that
-format, opened through ``geo_open``: Pillow reads images, PyAV video and
-audio containers, and rasterio georeferenced rasters. A raster given as an open
+format, opened through ``geo_open``: Pillow reads images (lazily for their
+details: the header, EXIF and GPS, never the pixels), PyAV video and audio
+containers, and rasterio georeferenced rasters. A raster given as an open
 file is read through that file alone, a part at a time: GDAL finds no other
 file beside it, no sidecar among them.
+
+A file whose details cannot be read says why in its ``probe_error`` rather
+than raising, so one bad file costs its own details and never the others'.
 """
 from __future__ import annotations
 
 import errno
 import functools
 import io
+import math
 import os
 import threading
+from datetime import datetime
+from typing import Any
 
 from utk_curio.sandbox.reads import geo_open
 
@@ -37,6 +45,9 @@ MAX_THUMB_SOURCE_PIXELS = 64_000_000
 
 #: The file ``media.thumbnail`` writes: the picture, as a JPEG.
 THUMBNAIL_FILE = "thumbnail.jpg"
+
+#: The details a probe gives as a time, which its JSON holds as ISO text.
+TIMES = ("taken_at", "recorded_at")
 
 
 class NotItsFormat(ValueError):
@@ -280,6 +291,227 @@ def _one_file(fd: int, name: str):
 
 
 # -- what a file says of itself (collection.probe) --------------------------
+
+_EXIF_IFD = 0x8769
+_GPS_IFD = 0x8825
+_DATETIME_ORIGINAL = 0x9003
+_DATETIME = 0x0132
+
+
+def _error(exc: Exception) -> dict[str, Any]:
+    text = str(exc).strip() or type(exc).__name__
+    return {"probe_error": text[:200]}
+
+
+def _exif_time(raw: Any) -> datetime | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        return datetime.strptime(raw.strip()[:19], "%Y:%m:%d %H:%M:%S")
+    except ValueError:
+        return None
+
+
+def _dms(value: Any, ref: Any) -> float | None:
+    try:
+        degrees, minutes, seconds = (float(part) for part in value)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    decimal = degrees + minutes / 60 + seconds / 3600
+    if isinstance(ref, bytes):
+        ref = ref.decode("ascii", "ignore")
+    if str(ref).strip().upper() in ("S", "W"):
+        decimal = -decimal
+    return round(decimal, 7)
+
+
+def probe_image(source, kind: str = "image") -> dict[str, Any]:
+    """Size, capture time and GPS position of an image, a path or a file
+    open to read."""
+    try:
+        with open_image(source, kind) as image:
+            width, height = image.size
+            # The size is in the header; EXIF may not be. A PNG keeps it after
+            # the pixels, so a bucket file probed from its first bytes has a
+            # size and no EXIF, which is still a row worth having.
+            try:
+                exif = image.getexif()
+            except Exception:  # noqa: BLE001 - a partial file, or a broken EXIF block
+                exif = None
+            taken = lat = lon = None
+            if exif is not None:
+                orientation = exif.get(0x0112)
+                # A camera held on its side writes the pixels landscape and
+                # says so here: the size a viewer shows is the swapped one.
+                if orientation in (5, 6, 7, 8):
+                    width, height = height, width
+                taken = _exif_time(exif.get_ifd(_EXIF_IFD).get(_DATETIME_ORIGINAL)) or _exif_time(
+                    exif.get(_DATETIME)
+                )
+                gps = exif.get_ifd(_GPS_IFD)
+                lat = _dms(gps.get(2), gps.get(1)) if gps else None
+                lon = _dms(gps.get(4), gps.get(3)) if gps else None
+    except Exception as exc:  # noqa: BLE001 - one bad file must not stop the rest
+        return _error(exc)
+    out: dict[str, Any] = {"width": width, "height": height, "taken_at": taken}
+    if lat is not None and lon is not None and -90 <= lat <= 90 and -180 <= lon <= 180:
+        out["gps_lat"], out["gps_lon"] = lat, lon
+    return out
+
+
+def _container_time(container) -> datetime | None:
+    meta = dict(container.metadata or {})
+    for key in ("creation_time", "date"):
+        value = meta.get(key)
+        if not value:
+            continue
+        text = str(value).replace("Z", "+00:00")
+        for fmt in (None, "%Y-%m-%d", "%Y:%m:%d %H:%M:%S"):
+            try:
+                parsed = datetime.fromisoformat(text) if fmt is None else datetime.strptime(text[:19], fmt)
+                return parsed.replace(tzinfo=None)
+            except ValueError:
+                continue
+    # A Broadcast Wave file says when it was recorded in its bext chunk.
+    date, time = meta.get("origination_date"), meta.get("origination_time")
+    if date and time:
+        try:
+            return datetime.strptime(f"{date} {time}".replace(":", "-", 2)[:19], "%Y-%m-%d %H-%M-%S")
+        except ValueError:
+            return None
+    return None
+
+
+def _duration(container, stream) -> float | None:
+    if stream.duration is not None and stream.time_base is not None:
+        return round(float(stream.duration * stream.time_base), 3)
+    if container.duration is not None:
+        return round(container.duration / 1_000_000, 3)
+    return None
+
+
+def probe_video(source) -> dict[str, Any]:
+    """Size, duration, frame rate and codec of a video, a path or a file
+    open to read."""
+    try:
+        with open_container(source, "video") as container:
+            if not container.streams.video:
+                return {"probe_error": "no video stream"}
+            stream = container.streams.video[0]
+            rate = stream.average_rate or stream.base_rate
+            return {
+                "width": stream.codec_context.width or None,
+                "height": stream.codec_context.height or None,
+                "duration_s": _duration(container, stream),
+                "fps": round(float(rate), 3) if rate else None,
+                "codec": stream.codec_context.name,
+                "taken_at": _container_time(container),
+            }
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+
+
+def probe_audio(source) -> dict[str, Any]:
+    """Duration, sample rate, channels and codec of a recording, a path or a
+    file open to read."""
+    try:
+        with open_container(source, "audio") as container:
+            if not container.streams.audio:
+                return {"probe_error": "no audio stream"}
+            stream = container.streams.audio[0]
+            context = stream.codec_context
+            channels = getattr(getattr(context, "layout", None), "nb_channels", None) or getattr(
+                context, "channels", None
+            )
+            return {
+                "duration_s": _duration(container, stream),
+                "sample_rate": context.sample_rate or None,
+                "channels": channels or None,
+                "codec": context.name,
+                "recorded_at": _container_time(container),
+            }
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+
+
+def probe_raster(source) -> dict[str, Any]:
+    """Georeferencing, size, bands and footprint of a raster, a path or a
+    file open to read, and its coordinate system as a person reads it
+    (``crs_label``)."""
+    try:
+        from shapely.geometry import box
+
+        with open_raster(source) as src:
+            if src.crs is None or src.transform.is_identity:
+                return {
+                    "width": src.width, "height": src.height, "bands": src.count,
+                    "probe_error": "not georeferenced",
+                }
+            west, south, east, north = geo_open.raster_box_in_wgs84(src)
+            epsg = src.crs.to_epsg()
+            crs = f"EPSG:{epsg}" if epsg else src.crs.to_wkt()[:500]
+            tags = src.tags()
+            return {
+                "crs": crs,
+                "crs_label": geo_open.crs_label(crs),
+                "transform": list(src.transform)[:6],
+                "res": round(float(src.res[0]), 6),
+                "width": src.width,
+                "height": src.height,
+                "bands": src.count,
+                "dtype": str(src.dtypes[0]),
+                "nodata": src.nodata,
+                "taken_at": _exif_time(tags.get("TIFFTAG_DATETIME")),
+                "geometry": box(west, south, east, north),
+            }
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+
+
+def probe(file_kind_name: str, source) -> dict[str, Any]:
+    """What a *file_kind_name* file says of itself, *source* a path or a
+    file open to read."""
+    if file_kind_name in ("image", "frame"):
+        return probe_image(source, file_kind_name)
+    if file_kind_name == "video":
+        return probe_video(source)
+    if file_kind_name == "audio":
+        return probe_audio(source)
+    if file_kind_name == "raster":
+        return probe_raster(source)
+    return {}
+
+
+def as_json(details: dict[str, Any]) -> dict[str, Any]:
+    """*details*, what :func:`probe` found, as JSON holds them: each time of
+    :data:`TIMES` as ISO text, a footprint as its ``[west, south, east,
+    north]``, a raster's ``nodata`` that is no finite number as its text
+    (``"nan"``), and any other number that is not finite as null. A read's
+    answer holds finite numbers only."""
+    out: dict[str, Any] = {}
+    for key, value in details.items():
+        if key in TIMES and isinstance(value, datetime):
+            value = value.isoformat()
+        elif key == "geometry" and value is not None:
+            value = _finite([float(bound) for bound in value.bounds])
+            value = None if None in value else value
+        elif key == "nodata" and isinstance(value, float) and not math.isfinite(value):
+            value = repr(value)
+        else:
+            value = _finite(value)
+        out[key] = value
+    return out
+
+
+def _finite(value):
+    """*value*, or each value of a list, with a number that is not finite as
+    None."""
+    if isinstance(value, list):
+        return [_finite(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
 
 # -- the picture a thumbnail shows (media.thumbnail) ----------------------
 

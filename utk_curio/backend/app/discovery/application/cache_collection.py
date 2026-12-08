@@ -43,7 +43,6 @@ from typing import Any, Callable
 
 from utk_curio.backend.app.common.file_locks import exclusive_lock, interprocess_lock, is_held
 from utk_curio.backend.app.common.safe_paths import PathTraversalError, is_within
-from utk_curio.backend.app.discovery.application import probe as probing
 from utk_curio.backend.app.discovery.domain.errors import (
     CapabilityUnsupported,
     DiscoveryError,
@@ -570,25 +569,37 @@ def details_index(user_key: str, dataset: dict[str, Any]) -> Path | None:
 def _read_cached_details(user_key: str, dataset: dict[str, Any], describe=None) -> None:
     """Read the details of the cached videos and recordings that the index a
     cache writes (:func:`details_index`) lacks, those an earlier cache copied
-    among them, and write them into it. A file that cannot be read says why in
-    its row's ``probe_error``. *describe* then gets the collection as written
-    and what its block says of its files, as indexing a folder counts it
-    (``index_collection.collection_block``)."""
+    among them, and write them into it. Each cached file that is whole, a
+    regular file of the collection's folder looked up by descriptor without
+    following a link (:func:`_whole`), is read by the read
+    ``collection.probe``, a batch at a time, from the file the read takes
+    open (``index_collection.described``); one that is not there, not whole
+    or not opened so is left for a later cache. A file that cannot be read
+    says why in its row's ``probe_error``. *describe* then gets the
+    collection as written and what its block says of its files, as indexing
+    a folder counts it (``index_collection.collection_block``)."""
     import logging
+
+    from utk_curio.backend.app.discovery.application import index_collection
+    from utk_curio.sandbox.reads import ReadFailed
 
     try:
         into = details_index(user_key, dataset)
         if into is None:
             return
         found = {}
-        rows = list(_unread(_index_columns(into, _READ)))
-        folder = _cached_files_folder(user_key, dataset["id"]) if rows else None
-        if folder is not None:
-            with folder:
-                for row in rows:
-                    details = _probe_cached(folder, row)
-                    if details is not None:
-                        found[row.file_id] = details
+        rows = [row for row in _unread(_index_columns(into, _READ)) if _whole(user_key, dataset["id"], row)]
+        for start in range(0, len(rows), index_collection.PROBE_BATCH):
+            batch = rows[start:start + index_collection.PROBE_BATCH]
+            described = index_collection.described(
+                [_held_cached(user_key, dataset["id"], row) for row in batch],
+                [row.kind for row in batch], sizes=[int(row.bytes) for row in batch],
+            )
+            for row, details in zip(batch, described):
+                if isinstance(details, ReadFailed):
+                    details = {"probe_error": f"its details could not be read: {details}"[:200]}
+                if isinstance(details, dict):
+                    found[row.file_id] = details
         record_details(str(into), found)
         if found and describe is not None:
             written = dict(dataset, path=str(into))
@@ -599,33 +610,22 @@ def _read_cached_details(user_key: str, dataset: dict[str, Any], describe=None) 
         )
 
 
-def _cached_files_folder(user_key: str, dataset_id: str):
-    """The folder of a collection's cached files, open by descriptor
-    (``media_dirs.media_folder``); None when it is not there or is not
-    reached without following a link."""
-    from utk_curio.sandbox.isolation import exec_folders
-
-    try:
-        return media_dirs.media_folder(user_key, "objects", dataset_id)
-    except (FileNotFoundError, exec_folders.LinkRefused, PathTraversalError):
-        return None
+def _whole(user_key: str, dataset_id: str, row) -> bool:
+    """Whether the cached file of *row* is in the collection's folder as a
+    regular file of the row's size, looked up by descriptor without
+    following a link (``media_dirs.media_file_status``)."""
+    status = media_dirs.media_file_status(user_key, "objects", dataset_id, cached_name(row.file_id, row.ext))
+    return status is not None and status.st_size == int(row.bytes)
 
 
-def _probe_cached(folder, row) -> dict[str, Any] | None:
-    """What the cached file of *row* in the folder *folder* says of itself
-    (``probe.probe``), read from the file opened by descriptor
-    (``exec_folders.Folder.open_fd``) when it is whole; None when it is not
-    there, not whole, or not a file the server opens."""
-    from utk_curio.sandbox.isolation import exec_folders
+def _held_cached(user_key: str, dataset_id: str, row):
+    """The cached file of *row*, as the read that describes it takes it open
+    (``media_dirs.media_file_beneath``): reached by descriptor, following no
+    link."""
+    from utk_curio.backend.app import reads
 
-    try:
-        handle = folder.open_file(cached_name(row.file_id, row.ext))
-    except (FileNotFoundError, exec_folders.LinkRefused, exec_folders.NotARegularFile):
-        return None
-    with handle:
-        if os.fstat(handle.fileno()).st_size != int(row.bytes):
-            return None
-        return probing.probe(row.kind, handle)
+    name = cached_name(row.file_id, row.ext)
+    return reads.held(*media_dirs.media_file_beneath(user_key, "objects", dataset_id, name))
 
 
 def _index_columns(path, columns):

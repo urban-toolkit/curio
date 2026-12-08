@@ -151,6 +151,9 @@ ALLOWED = {
     ("backend/app/datasets/install/carry.py", "_run_file_in"): (
         2, "names a run's file in an account's media folder for its node, in the rows of that account's copy",
     ),
+    ("backend/app/discovery/application/cache_collection.py", "_held_cached"): (
+        1, "names a cached file, and the folder below which a read takes it open",
+    ),
     ("backend/app/discovery/application/cache_collection.py", "cached_file"): (
         1, "names a cached file the module found, as a node's run names it",
     ),

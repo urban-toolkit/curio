@@ -458,7 +458,8 @@ class StorageAcquire:
         frame = index_collection.join_metadata(manifest, provider, spec, frame)
         if spec.metadata:
             columns = columns[:-3] + [
-                c for c in frame.columns if c not in columns and c != "geometry"
+                c for c in frame.columns
+                if c not in columns and c != "geometry" and c not in index_collection.BLOCK_ONLY_COLUMNS
             ] + columns[-3:]
         with tempfile.TemporaryDirectory(dir=self._tmp_dir()) as tmp:
             dest = Path(tmp) / "index.parquet"

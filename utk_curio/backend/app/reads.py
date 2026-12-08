@@ -13,9 +13,10 @@ A file a read is made of that lies in no folder the sandbox reads from
 (``sandbox/reads.read_folders``), an upload among them, is written first in
 the read inbox, ``<state>/read-inbox`` (:func:`inbox_folder`).
 
-The picture of a collection's file is read of a file the read takes open
-(:func:`held`): it is opened once, below a folder named with it, without
-following a link, and the read's process reads it as a file open to read.
+The picture of a collection's file and what a collection's files say of
+themselves are read of files the read takes open (:func:`held`): each is
+opened once, below a folder named with it, without following a link, and
+the read's process reads it as a file open to read.
 """
 from __future__ import annotations
 

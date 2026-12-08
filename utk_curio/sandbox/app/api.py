@@ -1460,8 +1460,9 @@ BACKEND_READS = frozenset({
 })
 #: The reads the backend asks this sandbox for of files it takes open, each
 #: named by its path and the folder it is opened below (:func:`_named_file`):
-#: the picture of a collection's file.
-HELD_READS = frozenset({"media.thumbnail"})
+#: the picture of a collection's file and what a collection's files say of
+#: themselves.
+HELD_READS = frozenset({"media.thumbnail", "collection.probe"})
 #: The header ``/read`` sends a read's answer in, as JSON, when it answers
 #: with the file the read wrote.
 READ_ANSWER_HEADER = "X-Curio-Read"

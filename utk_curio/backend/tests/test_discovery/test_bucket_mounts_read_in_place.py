@@ -412,15 +412,15 @@ class TestAnAdd:
     ):
         import geopandas as gpd
 
-        from utk_curio.backend.app.discovery.application import probe
+        from utk_curio.sandbox import reads
 
-        real = probe.probe
+        real = reads.open_held
 
-        def probed(kind, path):
+        def probed(path, beneath):
             rig.service.calls.append(("probe", {"path": str(path)}))
-            return real(kind, path)
+            return real(path, beneath)
 
-        monkeypatch.setattr(probe, "probe", probed)
+        monkeypatch.setattr(reads, "open_held", probed)
 
         dataset = _add(client, auth, SOURCE, "walks")
 

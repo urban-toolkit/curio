@@ -278,7 +278,7 @@ repository in the Discovery Catalog. The manifest format is in
   ```bash
   sudo rm -rf .curio/users/*/media/{frames,overlays,videos,clips} .curio/exec-scratch/users/*/media/{frames,overlays,videos,clips}
   ```
-- **Libraries.** Probing and thumbnails use `av` (PyAV) and `rasterio`, which
+- **Libraries.** The sandbox's reads of a collection's files and its thumbnails use `av` (PyAV) and `rasterio`, which
   are dependencies of `curio.builtin@1`. Curio installs them when it starts,
   and so does `python curio.py setup`.
 

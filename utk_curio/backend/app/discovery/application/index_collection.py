@@ -15,12 +15,21 @@ the Data Catalog is its index, a Parquet table with one row per file:
 
 Rasters are indexed as GeoParquet with each tile's footprint, and so are
 photos and frames that carry a position. Nothing is written to the source.
+
+What each file says of itself is read by the read ``collection.probe``
+(``reads.read``), a batch of files at a time, in a process of its own while
+isolation is on, from the files the read takes open (:func:`described`). Its
+answer is taken as data, each detail checked for its type; this process
+decodes no file and builds no coordinate system from what a file names.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
+import shutil
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -35,6 +44,10 @@ from utk_curio.backend.app.discovery.domain.templates import compile_template
 
 PROBE_WORKERS = 4
 
+#: The most files one read describes: a batch of a collection's files, each
+#: opened once and handed to the read (``reads.MAX_HELD_FILES``).
+PROBE_BATCH = 64
+
 #: Enough of a remote file for Pillow to read an image's size and EXIF, and
 #: for GDAL to read a Cloud-Optimized GeoTIFF's georeferencing.
 PROBE_BYTES = 64 * 1024
@@ -45,6 +58,10 @@ MAX_METADATA_BYTES = 256 * 1024 * 1024
 #: Names the index uses, in the order its columns appear.
 LEADING_COLUMNS = ("file_id", "relpath", "name", "ext", "kind")
 TRAILING_COLUMNS = ("bytes", "mtime", "probe_error")
+
+#: What a row holds for the collection's block alone, which the index does
+#: not keep: the coordinate system of a raster as a person reads it.
+BLOCK_ONLY_COLUMNS = ("crs_label",)
 
 
 class IndexError_(DiscoveryError):
@@ -86,74 +103,226 @@ def build_rows(
     items: Callable[[int, int | None], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> list[dict[str, Any]]:
-    """One dict per file, probed on a small pool, in relpath order."""
+    """One dict per file, in relpath order, with what each says of itself,
+    read a batch of up to :data:`PROBE_BATCH` files at a time on a small
+    pool (:func:`_probed`)."""
     kinds = [probing.file_kind(spec.kind, f.relpath) for f in files]
+    batches = [range(start, min(start + PROBE_BATCH, len(files))) for start in range(0, len(files), PROBE_BATCH)]
 
-    def work(pair):
-        found, kind = pair
+    def work(batch):
         if cancelled is not None and cancelled():
-            return {}
-        if kind == "file":
-            # A ``files`` resource's file is of any type: nothing is read from it.
-            return {}
-        try:
-            local = provider.local_path(found.relpath)
-            if local is not None:
-                return probing.probe(kind, Path(local))
-            if kind not in ("image", "frame", "raster"):
-                # A video's or a recording's details can be anywhere in the
-                # file, so one in a bucket is indexed from its listing alone.
-                return {}
-            return _probe_remote_head(provider, found, kind)
-        except Exception as exc:  # noqa: BLE001 - one file must not stop the rest
-            return {"probe_error": f"{exc}"[:200] or type(exc).__name__}
+            return [{} for _ in batch]
+        return _probed(provider, [files[index] for index in batch], [kinds[index] for index in batch])
 
     rows: list[dict[str, Any]] = []
     done = 0
     with ThreadPoolExecutor(max_workers=PROBE_WORKERS) as pool:
-        for found, kind, details in zip(files, kinds, pool.map(work, zip(files, kinds))):
+        for batch, probed in zip(batches, pool.map(work, batches)):
             if cancelled is not None and cancelled():
                 from utk_curio.backend.app.discovery.application.storage_acquire import Cancelled
 
                 raise Cancelled()
-            name = found.relpath.rsplit("/", 1)[-1]
-            row: dict[str, Any] = {
-                "file_id": file_id(found.relpath),
-                "relpath": found.relpath,
-                "name": name,
-                "ext": name.rsplit(".", 1)[-1].lower() if "." in name else "",
-                "kind": kind,
-            }
-            row.update(found.values)
-            row.update(details)
-            row["bytes"] = found.size
-            row["mtime"] = _utc(found.mtime)
-            rows.append(row)
-            done += 1
-            if items is not None and (done % 50 == 0 or done == len(files)):
-                items(done, len(files))
+            for index, details in zip(batch, probed):
+                found = files[index]
+                name = found.relpath.rsplit("/", 1)[-1]
+                row: dict[str, Any] = {
+                    "file_id": file_id(found.relpath),
+                    "relpath": found.relpath,
+                    "name": name,
+                    "ext": name.rsplit(".", 1)[-1].lower() if "." in name else "",
+                    "kind": kinds[index],
+                }
+                row.update(found.values)
+                row.update(details)
+                row["bytes"] = found.size
+                row["mtime"] = _utc(found.mtime)
+                rows.append(row)
+                done += 1
+                if items is not None and (done % 50 == 0 or done == len(files)):
+                    items(done, len(files))
     _fill_time(spec, rows)
     if spec.kind == "frames":
         _number_frames(spec, rows)
     return rows
 
 
-def _probe_remote_head(provider, found: MatchedFile, kind: str) -> dict[str, Any]:
-    """Probe a remote file from its first bytes, fetched with one Range read."""
-    import tempfile
+def _probed(provider, files: list[MatchedFile], kinds: list[str]) -> list[dict[str, Any]]:
+    """What each of *files* says of itself, as the kind *kinds* gives it at
+    its place: nothing for a ``files`` resource's file, of any type, nor for
+    a video or a recording that is not on this machine, whose details can be
+    anywhere in it; for every other file, what one read of them all found
+    (:func:`described`): a source's file in place, below its own folder, or
+    the first :data:`PROBE_BYTES` of one that is not on this machine,
+    fetched first into a read inbox folder, which goes once the read is
+    made. A file that cannot be read says why in its ``probe_error``."""
+    from utk_curio.backend.app import reads
 
+    out: list[dict[str, Any]] = [{} for _ in files]
+    held, places, read_kinds, cut = [], [], [], set()
+    inbox = None
     try:
-        head = provider.open(found.relpath, byte_range=(0, PROBE_BYTES)).read()
-    except DiscoveryError as exc:
-        return {"probe_error": str(exc)[:200]}
-    suffix = Path(found.relpath).suffix
-    with tempfile.NamedTemporaryFile(suffix=suffix) as handle:
+        for index, (found, kind) in enumerate(zip(files, kinds)):
+            if kind == "file":
+                # A ``files`` resource's file is of any type: nothing is read from it.
+                continue
+            try:
+                local = provider.local_path(found.relpath)
+                if local is None and kind not in ("image", "frame", "raster"):
+                    # A video's or a recording's details can be anywhere in the
+                    # file, so one in a bucket is indexed from its listing alone.
+                    continue
+                if local is not None:
+                    entry = reads.held(local, Path(local).parent)
+                else:
+                    head = provider.open(found.relpath, byte_range=(0, PROBE_BYTES)).read()
+                    inbox = inbox or reads.inbox_folder()
+                    entry = reads.held(_written(inbox, head), inbox)
+                    if len(head) >= PROBE_BYTES:
+                        cut.add(index)
+            except Exception as exc:  # noqa: BLE001 - one file must not stop the rest
+                out[index] = {"probe_error": f"{exc}"[:200] or type(exc).__name__}
+                continue
+            held.append(entry)
+            places.append(index)
+            read_kinds.append(kind)
+        for index, details in zip(places, described(held, read_kinds)):
+            if isinstance(details, Exception):
+                details = {"probe_error": f"its details could not be read: {details}"[:200]}
+            details = details or {}
+            if index in cut and details.get("probe_error"):
+                details["probe_error"] = (
+                    f"its details are past the first {PROBE_BYTES // 1024} KiB read from the source"
+                )
+            out[index] = details
+    finally:
+        if inbox is not None:
+            shutil.rmtree(inbox, ignore_errors=True)
+    return out
+
+
+def _written(folder: Path, head: bytes) -> Path:
+    """*head*, the first bytes of a file that is not on this machine,
+    written in a file of its own in the folder *folder*."""
+    with tempfile.NamedTemporaryFile(dir=folder, prefix="head-", delete=False) as handle:
         handle.write(head)
-        handle.flush()
-        details = probing.probe(kind, Path(handle.name))
-    if details.get("probe_error") and len(head) >= PROBE_BYTES:
-        details["probe_error"] = f"its details are past the first {PROBE_BYTES // 1024} KiB read from the source"
-    return details
+    return Path(handle.name)
+
+
+#: The statuses of a read's refusal that one of its files can cause: a read
+#: of several files refused so is made again a file at a time.
+FILE_REFUSALS = frozenset({403, 404, 415, 422})
+
+
+def described(files: list, kinds: list[str], *, sizes: list[int] | None = None) -> list:
+    """What each of *files*, a collection's files the read takes open
+    (``reads.held``), says of itself, read as the kind *kinds* gives it at
+    its place by one read ``collection.probe`` (``reads.read``), in a
+    process of its own while isolation is on. For each file, in their
+    order: its details as :func:`_details_of` takes them; None for a file
+    whose size is not the one *sizes* gives it, which is not whole yet; or
+    the ``reads.ReadRefused`` or ``reads.ReadFailed`` that says why no read
+    could be made of it. A read of several files refused for one of them
+    (:data:`FILE_REFUSALS`), or that ended without a result, is made again a
+    file at a time; any other refusal is every file's. A sandbox that could
+    not be asked raises ``sandbox_client.SandboxTransportError``."""
+    from utk_curio.backend.app import reads
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
+
+    if not files:
+        return []
+    options: dict[str, Any] = {"kinds": list(kinds)}
+    if sizes is not None:
+        options["sizes"] = [int(size) for size in sizes]
+    try:
+        answer = reads.read("collection.probe", list(files), options)
+        found = answer.get("details") if isinstance(answer, dict) else None
+        if not isinstance(found, list) or len(found) != len(files):
+            raise ReadFailed("The read did not describe each of its files.")
+    except (ReadRefused, ReadFailed) as failed:
+        if len(files) == 1 or (isinstance(failed, ReadRefused) and failed.status not in FILE_REFUSALS):
+            return [failed] * len(files)
+        return [
+            one
+            for index in range(len(files))
+            for one in described(
+                files[index:index + 1], kinds[index:index + 1], sizes=None if sizes is None else sizes[index:index + 1],
+            )
+        ]
+    return [None if details is None else _details_of(details) for details in found]
+
+
+#: Each detail of a file the index keeps, as the read ``collection.probe``
+#: answers it (``media.as_json``), and what it must be: a whole number, a
+#: finite number, a raster's no-data value, a time, a raster's transform,
+#: its footprint, or text of at most so many characters.
+_DETAILS = {
+    "width": "whole", "height": "whole", "bands": "whole", "sample_rate": "whole", "channels": "whole",
+    "duration_s": "number", "fps": "number", "res": "number", "gps_lat": "latitude", "gps_lon": "longitude",
+    "nodata": "nodata", "taken_at": "time", "recorded_at": "time", "transform": "transform",
+    "geometry": "footprint",
+    "codec": 80, "crs": 500, "crs_label": 80, "dtype": 40, "probe_error": 200,
+}
+
+#: A detail :func:`_detail` leaves out.
+_LEFT_OUT = object()
+
+
+def _details_of(found) -> dict[str, Any]:
+    """*found*, one file's details as a read's answer holds them, taken as
+    data: each detail of :data:`_DETAILS` of the type it must have, its
+    times as times and its footprint as a box; anything else is left out.
+    No file is read and no coordinate system is built here."""
+    if not isinstance(found, dict):
+        return {"probe_error": "its details could not be read"}
+    out: dict[str, Any] = {}
+    for key, value in found.items():
+        taken = _detail(_DETAILS.get(key), value)
+        if taken is not _LEFT_OUT:
+            out[key] = taken
+    return out
+
+
+def _detail(must_be, value):
+    """*value* as the index keeps a detail that *must_be* (:data:`_DETAILS`),
+    or :data:`_LEFT_OUT` for a detail the index keeps none of, or a value
+    that is not what it must be."""
+    if must_be is None:
+        return _LEFT_OUT
+    if value is None:
+        return None
+    if isinstance(must_be, int):
+        return value[:must_be] if isinstance(value, str) else _LEFT_OUT
+    if isinstance(value, bool):
+        return _LEFT_OUT
+    if must_be == "whole":
+        return value if isinstance(value, int) else _LEFT_OUT
+    if must_be == "nodata" and isinstance(value, str):
+        return float(value) if value in ("nan", "inf", "-inf") else _LEFT_OUT
+    if must_be == "time":
+        try:
+            return datetime.fromisoformat(value).replace(tzinfo=None) if isinstance(value, str) else _LEFT_OUT
+        except ValueError:
+            return _LEFT_OUT
+    if must_be == "transform":
+        return value if isinstance(value, list) and len(value) <= 9 and all(map(_finite, value)) else _LEFT_OUT
+    if must_be == "footprint":
+        if not (isinstance(value, list) and len(value) == 4 and all(map(_finite, value))):
+            return _LEFT_OUT
+        from shapely.geometry import box
+
+        return box(*value)
+    if not _finite(value):
+        return _LEFT_OUT
+    if must_be == "latitude" and not -90 <= value <= 90:
+        return _LEFT_OUT
+    if must_be == "longitude" and not -180 <= value <= 180:
+        return _LEFT_OUT
+    return value
+
+
+def _finite(value) -> bool:
+    """Whether *value* is a finite number, and no true or false."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 #: Nanoseconds in one of each unit a number's ``time`` can be in.
@@ -345,7 +514,9 @@ def to_frame(spec: ResourceSpec, rows: list[dict[str, Any]]):
     # A service's images have no path template; what it says about each is
     # in the row already.
     captures = [c.name for c in spec.template.captures] if spec.template else []
-    middle = [c for c in frame.columns if c not in LEADING_COLUMNS + TRAILING_COLUMNS + ("geometry",)]
+    middle = [
+        c for c in frame.columns if c not in LEADING_COLUMNS + TRAILING_COLUMNS + BLOCK_ONLY_COLUMNS + ("geometry",)
+    ]
     ordered_middle = [c for c in captures if c in middle] + [c for c in middle if c not in captures]
     columns = [c for c in LEADING_COLUMNS if c in frame.columns] + ordered_middle
     columns += [c for c in TRAILING_COLUMNS if c in frame.columns]
@@ -376,16 +547,21 @@ def write_index(spec: ResourceSpec, frame, columns, dest: Path) -> bool:
     return False
 
 
-def _crs_label(text: str) -> str:
-    """A CRS as a person reads it: its EPSG code, or the name its WKT gives."""
-    if text.startswith("EPSG:"):
-        return text
-    try:
-        from pyproj import CRS
-
-        return CRS.from_user_input(text).name[:80]
-    except Exception:  # noqa: BLE001 - a label, never a reason to fail
-        return "a custom CRS"
+def _crs_labels(frame) -> list[str]:
+    """The coordinate systems of the frame's rasters as a person reads them,
+    sorted: the label the read of each gave (``crs_label``), or for a row
+    with none, the text its ``crs`` holds, as it is. No coordinate system is
+    built here."""
+    if "crs" not in frame.columns:
+        return []
+    given = frame["crs_label"] if "crs_label" in frame.columns else [None] * len(frame)
+    labels = set()
+    for crs, label in zip(frame["crs"], given):
+        if isinstance(label, str) and label:
+            labels.add(label)
+        elif isinstance(crs, str) and crs:
+            labels.add(crs)
+    return sorted(labels)
 
 
 def _bounds(frame) -> list[float] | None:
@@ -453,10 +629,9 @@ def collection_block(
         block["sequences"] = int(frame["sequence"].nunique())
     if spec.kind == "audio" and "duration_s" in frame.columns and frame["duration_s"].notna().any():
         block["totalSeconds"] = round(float(frame["duration_s"].fillna(0).sum()), 3)
-    if "crs" in frame.columns:
-        labels = sorted({_crs_label(str(c)) for c in frame["crs"].dropna()})
-        if labels:
-            block["crs"] = labels[:8]
+    labels = _crs_labels(frame)
+    if labels:
+        block["crs"] = labels[:8]
     bounds = _bounds(frame)
     if bounds is not None:
         block["bounds"] = bounds
