@@ -467,6 +467,28 @@ def test_an_editors_run_reads_the_owners_cached_files(two_accounts):
     assert answers == {"text": CANARY, "read": "done"}
 
 
+def test_an_editors_run_reads_the_owners_cached_files_after_her_own_run_made_her_media_folder(two_accounts):
+    """The owner's own run is the first to make her ``media`` folder, as a
+    node that derives files does: the server makes it before that run and
+    settles it hers at ``0710``, so her group, which the runs of the editors
+    she invited carry, passes through it to the files the server caches
+    there."""
+    from utk_curio.sandbox.isolation import supervisor
+
+    media = os.path.join(supervisor.user_work_dir(str(two_accounts.base / "data"), "41"), "media")
+    made = _run(two_accounts, "41", f"    import os\n    os.makedirs({media!r}, exist_ok=True)\n    return 1\n")
+    assert made["stderr"] == "", made["stderr"]
+    status = os.lstat(media)
+    assert (status.st_uid, status.st_gid, stat.S_IMODE(status.st_mode)) == (2_000_041, 2_000_041, 0o710)
+    cached = _cached_object("41")
+
+    answers = _answers(_run(
+        two_accounts, "42", _tries(read=f"print('text=' + open({cached!r}).read())"), library_keys=["41"],
+    ))
+
+    assert answers == {"text": CANARY, "read": "done"}
+
+
 def test_an_editors_run_cannot_change_the_owners_cached_files(two_accounts):
     cached = _cached_object("41")
     folder = os.path.dirname(cached)
