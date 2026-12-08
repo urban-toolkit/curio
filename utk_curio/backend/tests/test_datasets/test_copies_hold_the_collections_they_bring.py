@@ -27,7 +27,12 @@ holds the collection's too, taken with its own.
 - an add given a folder that is gone, which looks the dataset up again as
   an Apply puts the dataset in her store and then takes it back, lists it
   only where her store holds it whole; and so does an add of a layer group
-  whose layer an Apply puts in her store and takes back, twice.
+  whose layer an Apply puts in her store and takes back, twice;
+- an add, an add of a layer group, a seed of an example's dataset, an
+  unpublish and an Apply each hold the install lock of each collection they
+  bring; each says to try again, and keeps nothing, where carry would bring
+  a collection it does not hold each time it tries; and carry refuses a
+  collection whose install lock its caller does not hold.
 
 The interleavings are forced with events, and every wait is bounded; no
 wait is asserted. A hook records where each step came, and that is asserted
@@ -44,6 +49,7 @@ import contextlib
 import errno
 import json
 import os
+import shutil
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -76,8 +82,16 @@ PUBLISHED = "imported.x0123456789ef"
 #: A layer group's id, and two of its layers, tables that name no file.
 LAYER_GROUP = "netcdf.xlayers"
 LAYERS = ("imported.layer-near", "imported.layer-far")
+#: Two layers of the group the shared catalog holds, tables whose rows name
+#: one of :data:`FILES` each, for which publishing kept :data:`COLLECTION`.
+FRAME_LAYERS = ("imported.frames-near", "imported.frames-far")
+#: How many times a copy tries where the collections it would bring change
+#: under it (``installer.TRIES``).
+TRIES = 3
 #: How the words of an Apply that finds no room end.
 NO_ROOM = f" could not be copied: {os.strerror(errno.ENOSPC)}."
+#: How the words of a copy whose collections changed each time it tried end.
+TRY_AGAIN = " could not be copied: another action was changing them. Try again."
 
 
 def _signed_in(username: str):
@@ -227,6 +241,12 @@ def _delete(people, dataset_id: str) -> tuple:
     """alice's delete of her dataset *dataset_id*: its answer."""
     return _answer(people.app.test_client().delete(f"/api/datasets/{dataset_id}",
                                                    headers=auth_headers(SIGN_INS["alice"])))
+
+
+def _unpublish(people, dataset_id: str) -> tuple:
+    """bob's unpublish of *dataset_id*: its answer."""
+    return _answer(people.app.test_client().delete(f"/api/datasets/publish/{dataset_id}",
+                                                   headers=auth_headers(SIGN_INS["bob"])))
 
 
 def _listed(user, flow: str) -> set:
@@ -581,4 +601,175 @@ def test_an_add_of_a_layer_group_lists_a_layer_only_where_her_store_holds_it_who
     whole = {layer for layer in LAYERS if _whole(_folder(people.alice, layer))}
     assert (_status(added), tuple(sorted(listed - whole))) in {(200, ()), (404, ())}, (
         "her dataflow lists a layer her store does not hold whole", added, listed, whole,
+    )
+
+
+# -- Each copy holds the collections it brings -------------------------------------
+
+def _an_add(people) -> SimpleNamespace:
+    """bob adds :data:`PUBLISHED`, which the shared catalog holds, to a
+    dataflow of his: his store receives its folder and the collection its
+    rows name."""
+    _published(people)
+    flow = create_project(people.app.test_client(), SIGN_INS["bob"], name="Bob's counts")
+    return SimpleNamespace(act=lambda: _add(people, flow, PUBLISHED, by="bob"), user=people.bob, own=[PUBLISHED],
+                           done=(200, ""), refused=409)
+
+
+def _an_add_of_a_layer_group(people) -> SimpleNamespace:
+    """bob adds a group of two layers the shared catalog holds, whose rows
+    name one file of :data:`COLLECTION` each, to a dataflow of his: his store
+    receives both layers' folders and the collection."""
+    for at, layer in enumerate(FRAME_LAYERS):
+        entry = people.catalog / f"{layer}@1"
+        _layer(entry, layer, newer=at == 0, files=FILES[at:at + 1])
+        _kept_for(entry, FILES[at:at + 1])
+    flow = create_project(people.app.test_client(), SIGN_INS["bob"], name="Bob's frames")
+    return SimpleNamespace(act=lambda: _add(people, flow, LAYER_GROUP, by="bob"), user=people.bob,
+                           own=list(FRAME_LAYERS), done=(200, ""), refused=409)
+
+
+def _a_seed(people) -> SimpleNamespace:
+    """bob's store seeded with :data:`PUBLISHED`, as a start seeds each
+    dataset an example declares (``seed._install_missing``): it receives its
+    folder and the collection its rows name. A seed has no answer of its
+    own: it keeps the words of each copy it could not make for its caller,
+    here with no status."""
+    from utk_curio.backend.app.datasets import seed
+
+    _published(people)
+
+    def act() -> tuple:
+        provisioned = seed._install_missing(_key(people.bob), (f"{PUBLISHED}@1",))
+        if provisioned.seeded and not provisioned.not_copied:
+            return 200, ""
+        return None, " ".join(provisioned.not_copied)
+
+    return SimpleNamespace(act=act, user=people.bob, own=[PUBLISHED], done=(200, ""), refused=None)
+
+
+def _an_unpublish(people) -> SimpleNamespace:
+    """bob unpublishes :data:`PUBLISHED`, of which his store holds no copy:
+    his store receives its folder and the collection its rows name."""
+    _published(people, str(people.bob))
+    return SimpleNamespace(act=lambda: _unpublish(people, PUBLISHED), user=people.bob, own=[PUBLISHED],
+                           done=(200, ""), refused=409)
+
+
+def _an_apply(people) -> SimpleNamespace:
+    """bob, invited to edit alice's dataflow, asks her to add his table,
+    whose rows name a file of his collection: her Apply puts both in her
+    store."""
+    _bobs(people)
+    (flow,) = _dataflows(people, "Street frames")
+    request = _asked(people, flow, TABLE)
+    return SimpleNamespace(act=lambda: _apply(people, flow, request), user=people.alice, own=[TABLE],
+                           done=(200, ""), refused=409)
+
+
+#: Each action that copies a dataset whose rows name a collection the
+#: receiving store does not hold, by its id; Save a copy into another
+#: account is ``test_published_derived_files.py``'s.
+COPIES = {
+    "add": _an_add,
+    "add-layer-group": _an_add_of_a_layer_group,
+    "seed": _a_seed,
+    "unpublish": _an_unpublish,
+    "apply": _an_apply,
+}
+
+
+def _brought(monkeypatch) -> list:
+    """Each collection carry brings, as it brings it: its store folder's
+    name, and whether a hold has that folder's install lock then."""
+    from utk_curio.backend.app.common import file_locks
+    from utk_curio.backend.app.datasets.install import carry
+
+    brought: list = []
+    real = carry._carry_collection
+
+    def watched(source, target, *args, **kwargs):
+        target = Path(target)
+        brought.append((target.name, file_locks.is_held(target.parent / f".{target.name}.install.lock")))
+        return real(source, target, *args, **kwargs)
+
+    monkeypatch.setattr(carry, "_carry_collection", watched)
+    return brought
+
+
+def _refused(monkeypatch) -> list:
+    """The name of the class of each error carry's copy into a store raises,
+    as it raises it."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    refused: list = []
+    real = carry.into_account
+
+    def watched(*args, **kwargs):
+        try:
+            return real(*args, **kwargs)
+        except Exception as error:
+            refused.append(type(error).__name__)
+            raise
+
+    monkeypatch.setattr(carry, "into_account", watched)
+    return refused
+
+
+@pytest.mark.parametrize("copy", list(COPIES))
+def test_each_copy_holds_the_install_lock_of_each_collection_it_brings(copy, people, monkeypatch):
+    """Each action of :data:`COPIES` succeeds, and holds the install lock of
+    the collection it brings each time carry brings it."""
+    case = COPIES[copy](people)
+    brought = _brought(monkeypatch)
+
+    answer = case.act()
+
+    assert (answer, bool(brought), [name for name, held in brought if not held]) == (case.done, True, []), brought
+
+
+@pytest.mark.parametrize("copy", list(COPIES))
+def test_a_copy_whose_collections_change_each_time_it_tries_says_to_try_again_and_keeps_nothing(
+    copy, people, monkeypatch,
+):
+    """Each action of :data:`COPIES` where carry would bring a collection the
+    action does not hold, each time it tries, as where another action
+    changed what the dataset's rows need under it: carry refuses each time,
+    the action tries :data:`TRIES` times, then says to try again, with 409
+    where it answers, and the receiving store holds nothing of the
+    collection or of the action's own copy."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    case = COPIES[copy](people)
+    # Main lacks it: the action holds its own folders alone.
+    monkeypatch.setattr(carry, "to_hold", lambda *_args, **_kwargs: [], raising=False)
+    refused = _refused(monkeypatch)
+
+    status, said = case.act()
+
+    assert (status, said.endswith(TRY_AGAIN), refused.count("NotHeld")) == (case.refused, True, TRIES), (
+        status, said, refused,
+    )
+    assert ([_whole(_folder(case.user, dataset_id)) for dataset_id in [COLLECTION, *case.own]],
+            _strays(case.user)) == ([False] * (1 + len(case.own)), [])
+
+
+def test_carry_refuses_a_collection_whose_install_lock_its_caller_does_not_hold(people):
+    """A copy into alice's store of bob's table, whose rows name a file of
+    his collection, by a caller that holds the install lock of the table's
+    folder alone: carry refuses before it puts anything, and her store holds
+    nothing of the collection."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    _bobs(people)
+    hers = _folder(people.alice, TABLE)
+    shutil.copytree(_folder(people.bob, TABLE), hers)
+    try:
+        carry.into_account(carry.Account(_key(people.bob)), _key(people.alice), [hers], held=frozenset({hers}))
+        refused = None
+    except Exception as error:
+        refused = type(error).__name__
+
+    assert (refused, os.path.lexists(_folder(people.alice, COLLECTION)), _strays(people.alice)) == (
+        "NotHeld", False, [],
     )

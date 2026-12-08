@@ -23,7 +23,10 @@ the colour its code names and returns the row it derived, as
 - a hosted guest's add reads them too, and they stay when the server starts,
   as every guest's add of a shared catalog dataset does;
 - Save a copy into another account points each row's ``path`` at the copy's
-  file, and leaves the source account's dataset as it was;
+  file, and leaves the source account's dataset as it was; it holds the
+  install lock of the collection it brings, and where carry would bring one
+  it does not hold each time it tries, it says to try again and keeps none
+  of it;
 - alice's Apply of bob's request for his own computed dataset shows her its
   overlay;
 - where the disk has no room for the files, a publish, Save a copy, an
@@ -612,6 +615,71 @@ def test_the_owners_apply_of_an_editors_computed_dataset_shows_her_its_overlay(c
         "alice's copy of bob's dataset reads no overlay: "
         f"{_read(client, people.tokens['alice'], row['image_url']).status_code}"
     )
+
+
+def _bobs_overlays_of_his_photos(client, people, draw) -> tuple:
+    """bob's dataflow that saved Draw's red overlay of a photo of his own
+    collection, added from the Discovery Catalog, which the shared catalog
+    does not hold: the dataflow's id, and the collection's."""
+    collection, photo, _index = _photos(client, people.tokens["bob"])
+    draw.source = (collection, photo)
+    return _first_save(client, draw, people.tokens["bob"], "Bob's overlays")[0], collection
+
+
+def test_save_a_copy_into_another_account_holds_the_install_lock_of_the_collection_it_brings(
+    client, people, draw, monkeypatch,
+):
+    """alice saves a copy of bob's dataflow, whose saved output names a photo
+    of his own collection, into her account: its output comes, and the copy
+    holds the install lock of the collection each time carry brings it into
+    her store."""
+    from utk_curio.backend.tests.test_datasets.test_copies_hold_the_collections_they_bring import _brought
+
+    project_id, _collection = _bobs_overlays_of_his_photos(client, people, draw)
+    outputs = _shared_outputs(client, project_id)
+    brought = _brought(monkeypatch)
+
+    saved = _save_a_copy_of(client, people.tokens["alice"], project_id, outputs)
+
+    assert (saved.status, saved.copy.get("files_not_copied") or "", bool(saved.copy.get("outputs"))) == (
+        201, "", True,
+    ), saved.copy
+    assert (bool(brought), [name for name, held in brought if not held]) == (True, []), brought
+
+
+def test_save_a_copy_whose_collections_change_each_time_it_tries_says_to_try_again_and_keeps_none_of_them(
+    client, people, draw, monkeypatch,
+):
+    """alice saves a copy of bob's dataflow, whose saved output names a photo
+    of his own collection, into her account where carry would bring the
+    collection without the copy holding it, each time it tries, as where
+    another action changed what the output's rows need under it: carry
+    refuses each time, the copy tries three times, then the copy is made and
+    its answer says to try again, and her account holds no dataset, no
+    collection and no run's folder of it."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.tests.test_datasets.test_copies_hold_the_collections_they_bring import (
+        TRIES,
+        TRY_AGAIN,
+        _refused,
+    )
+
+    project_id, collection = _bobs_overlays_of_his_photos(client, people, draw)
+    outputs = _shared_outputs(client, project_id)
+    # Main lacks it: the copy holds its own folders alone.
+    monkeypatch.setattr(carry, "to_hold", lambda *_args, **_kwargs: [], raising=False)
+    refused = _refused(monkeypatch)
+
+    saved = _save_a_copy_of(client, people.tokens["alice"], project_id, outputs)
+
+    said = str(saved.copy.get("files_not_copied") or "")
+    assert (saved.status, said.endswith(TRY_AGAIN), refused.count("NotHeld")) == (201, True, TRIES), (
+        saved.copy, refused,
+    )
+    alices = _key(people.alice)
+    made = [dataset_dir(alices, f"{dataset_id}@1").exists() for dataset_id in (_computed(saved.copy["id"]), collection)]
+    assert (made, _no_run_folder(people.alice)) == ([False, False], True)
 
 
 # -- A copy that finds no room ------------------------------------------------
