@@ -171,7 +171,9 @@ raise :class:`llm_egress.LlmAddressRefused`, the native-tools trial answers
 unanswered, and a listing raises :class:`ModelListingUnavailable` with those
 words. A refused OpenAI-compatible request is not asked again
 (:func:`_ask_for_stream` raises it at once), and a listing on such a
-configuration is asked once unless its caller names its retries.
+configuration is asked once unless its caller names its retries. An
+Anthropic turn, whole or streamed, keeps its SDK's retries, and each of its
+tries looks the host up again and is refused (:func:`_anthropic_client`).
 
 The words the trial and the check send, the trial's tool's description among
 them, are sections of the base entry's :data:`CHECKS_PAGE`, read through
@@ -639,7 +641,14 @@ def _anthropic_client(config: ProviderConfig, **settings):
     """A client of Anthropic's SDK on *config*'s key, made with *settings*
     (a limit, retries), for each request on Anthropic: a turn, whole or
     streamed, /monitor's check of a model and a listing of the models, each
-    sent to :func:`_provider_base_url`."""
+    sent to :func:`_provider_base_url`.
+
+    A turn's client, whole or streamed, keeps the SDK's own retries, for an
+    overloaded server or a 5xx. The SDK tries a request again after any
+    error of its transport as well, so a turn the address check refuses
+    (``llm_egress``) is looked up again at each of the SDK's tries, at most
+    ``max_retries`` and one, and refused at each before any connection: it
+    is never sent, and the turn raises :class:`llm_egress.LlmAddressRefused`."""
     return _sdk("anthropic", config, api_key=config.api_key, base_url=_provider_base_url(config), **settings)
 
 

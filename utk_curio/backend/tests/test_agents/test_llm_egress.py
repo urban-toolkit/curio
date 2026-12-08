@@ -147,6 +147,19 @@ def _clients_made(monkeypatch) -> list:
     return made
 
 
+def _sdk_clients(monkeypatch) -> list:
+    """Each client ``providers._sdk`` makes from now on, as it made it."""
+    made: list = []
+    make = providers._sdk
+
+    def kept(kind, config, **settings):
+        made.append(make(kind, config, **settings))
+        return made[-1]
+
+    monkeypatch.setattr(providers, "_sdk", kept)
+    return made
+
+
 # -- the test's certificate authority and model server ----------------------------
 
 def _key_usage(**granted: bool) -> x509.KeyUsage:
@@ -479,8 +492,11 @@ class TestAUsersOwnEndpoint:
 
 class TestARefusedRequest:
     """Each way a request of a user's own configuration is asked: refused
-    before any connection, its host looked up once, never asked again, and
-    its caller reads the refusal alone."""
+    before any connection, never sent, and its caller reads the refusal
+    alone. Its host is looked up once and not asked again, but for an
+    Anthropic turn, whole or streamed, whose client keeps the SDK's own
+    retries: each of the SDK's tries looks the host up again and is
+    refused."""
 
     @pytest.fixture(autouse=True)
     def _refused(self, monkeypatch):
@@ -511,6 +527,30 @@ class TestARefusedRequest:
         with pytest.raises(llm_egress.LlmAddressRefused):
             providers.run_chat_turn(_config("gemini"), MESSAGES)
         self._asked_once(GEMINI_HOST)
+
+    def _looked_up_at_each_try(self, made: list) -> None:
+        """The one Anthropic client the turn made keeps the SDK's retries:
+        the host is looked up at most once a try, ``max_retries`` and one,
+        each try refused, and nothing is sent. The waits between tries are
+        the SDK's own, none of ``providers``'."""
+        (client,) = made
+        assert 1 <= len(self.resolver.asked) <= client.max_retries + 1
+        assert set(self.resolver.asked) == {ANTHROPIC_HOST}
+        assert (self.dialled, self.clock.slept) == ([], [])
+
+    def test_an_anthropic_turn(self, monkeypatch):
+        made = _sdk_clients(monkeypatch)
+        with pytest.raises(llm_egress.LlmAddressRefused) as caught:
+            providers.run_chat_turn(_config("anthropic"), MESSAGES)
+        assert str(caught.value) == llm_egress.refusal()
+        self._looked_up_at_each_try(made)
+
+    def test_an_anthropic_streamed_turn(self, monkeypatch):
+        made = _sdk_clients(monkeypatch)
+        with pytest.raises(llm_egress.LlmAddressRefused) as caught:
+            list(providers.stream_chat_turn(_config("anthropic"), MESSAGES))
+        assert str(caught.value) == llm_egress.refusal()
+        self._looked_up_at_each_try(made)
 
     def test_the_native_tools_trial_answers_nothing_and_keeps_nothing(self, tmp_curio, monkeypatch):
         monkeypatch.setattr(providers, "probe_native_tools", _REAL_PROBE)
