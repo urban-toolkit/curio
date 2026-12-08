@@ -2291,6 +2291,13 @@ class Plain:
 
 def make(kind):
     return kind()
+
+
+def put(holders, key, value):
+    holders[key] = value
+    holders["inner"] = value
+    setattr(holders, key, value)
+    return getattr(holders, "inner", make(Plain))
 ''',
     "sub": '''\
 from utk_curio.backend.app.datasets.application.core import C
@@ -2313,9 +2320,11 @@ def make_failing() -> Failing:
     return make(Failing)
 ''',
     "protocols": '''\
-from typing import Protocol
+from typing import Protocol, TypeVar
 
 from utk_curio.backend.app.datasets.application.core import C, make
+
+T = TypeVar("T")
 
 
 class Store(Protocol):
@@ -2323,7 +2332,16 @@ class Store(Protocol):
         ...
 
 
+class Keeper(Protocol[T]):
+    def g(self, key=None, name=None):
+        ...
+
+
 def make_store() -> Store:
+    return make(C)
+
+
+def make_keeper() -> Keeper[C]:
     return make(C)
 ''',
     "abstracts": '''\
@@ -2370,6 +2388,22 @@ Registered.register(Virtual)
 
 def make_virtual() -> Registered:
     return make(Virtual)
+
+
+class Recorded(abc.ABC):
+    @abc.abstractmethod
+    def g(self, key=None, name=None):
+        ...
+
+
+@Recorded.register
+class Record:
+    def g(self, key=None, name=None):
+        install_dataset_from_catalog(key, name)
+
+
+def make_record() -> Recorded:
+    return make(Record)
 ''',
     "generic": '''\
 from typing import Generic, TypeVar
@@ -2384,6 +2418,8 @@ class Gen(Generic[T]):
         install_dataset_from_catalog(key, name)
 ''',
     "factories": '''\
+import functools
+
 from utk_curio.backend.app.datasets.application.core import C, Plain, make
 
 
@@ -2411,6 +2447,11 @@ def maybe_c(flag):
     if flag:
         return C()
     return
+
+
+@functools.lru_cache(maxsize=None)
+def cached_c():
+    return C()
 ''',
     "fresh": '''\
 from utk_curio.backend.app.datasets.application.core import C
@@ -2535,11 +2576,11 @@ SWEEP_NAMES = {
     "core": "C Plain make",
     "sub": "Sub",
     "failing": "Failing make_failing",
-    "protocols": "Store make_store",
+    "protocols": "Store Keeper make_store make_keeper",
     "abstracts": "Abstract Concrete make_abstract",
-    "registered": "Registered Virtual make_virtual",
+    "registered": "Registered Virtual make_virtual Recorded Record make_record",
     "generic": "Gen",
-    "factories": "make_c new_c pick again maybe_c",
+    "factories": "make_c new_c pick again maybe_c cached_c",
     "fresh": "Fresh",
     "decorators": "logged",
     "elsewhere": "HOLDER MADE PLAIN MIXED EITHER SWAPPED HOLDERS REGISTRY",
@@ -2559,6 +2600,7 @@ SWEEP_IMPORTS = {
     **{module: f"from {SWEEP_PACKAGE} import {module}" for module in ("elsewhere", "functions")},
     "store": "from flask import g as store",
     "current_app": "from flask import current_app",
+    "common": "from utk_curio import common",
     "cast": "from typing import cast",
     "Optional": "from typing import Optional",
     "Union": "from typing import Union",
@@ -2636,14 +2678,24 @@ SWEEP_VALUES = {
     "generator-made": _Value("gen(C())", "neither"),
     "ctor-with-new": _Value("Fresh()", "untold", "Fresh", proto=True),
     "program-decorated-function": _Value("entering", "untold"),
+    "factory-under-a-plain-decorator-call": _Value("cached_c()", "followed", "C", proto=True),
+    "factory-annotated-generic-protocol": _Value("make_keeper()", "untold", "C", proto=True),
+    "abc-registered-by-a-decorator": _Value("make_record()", "followed", "Record", "Recorded", proto=True),
+    "outside-name-of-curios-own-package": _Value("common", "neither", modules=("sub",)),
 }
-#: The values whose answer turns on what a function of the program is: a
-#: call of a factory that calls itself, of one with a bare ``return``, of a
-#: coroutine's and of a generator's maker, and of a class with ``__new__``;
-#: and a function under a decorator. Each is crossed with every construct,
-#: with no second binding.
+#: The values whose answer turns on what a function or a class of the
+#: program is: a call of a factory that calls itself, of one with a bare
+#: ``return``, of one under a plain decorator's call, of one a generic
+#: ``Protocol`` annotates, of one an abstract class annotates that registers
+#: a class by a decorator, of a coroutine's and of a generator's maker, and
+#: of a class with ``__new__``; a function under a decorator; and a name
+#: from outside :data:`APP` in Curio's own package, where a class of the
+#: program comes from another. Each is crossed with every construct, with
+#: no second binding.
 SWEEP_CALLED_VALUES = ("factory-recursive", "factory-bare-return", "coroutine-made", "generator-made", "ctor-with-new",
-                       "program-decorated-function")
+                       "program-decorated-function", "factory-under-a-plain-decorator-call",
+                       "factory-annotated-generic-protocol", "abc-registered-by-a-decorator",
+                       "outside-name-of-curios-own-package")
 #: The values a scope that only binds, and an attribute, are crossed with.
 SWEEP_FEW_VALUES = ("ctor", "factory-opaque", "factory-mixed-returns", "class-itself", "program-function", "literal",
                     "elsewhere-ctor", "outside-exact", "outside-attr-g", "generic-ctor", "abc-registered")
@@ -2739,6 +2791,7 @@ SWEEP_CONSTRUCTS = {
     "assign-chained": (_statements("held = spare = {v}"), True, "keep"),
     "assign-tuple": (_statements("held, spare = {v}, None"), True, "untold"),
     "assign-starred": (_statements("held, *spare = {v}, None"), True, "untold"),
+    "assign-starred-itself": (_statements("spare, *held = None, {v}"), True, "untold"),
     "walrus": (_statements("(held := {v})"), True, "keep"),
     "walrus-in-a-comprehension": (_statements("[(held := {v}) for _ in [0]]"), True, "keep"),
     "walrus-in-a-default": (_statements("def maker(given=(held := {v})):", "    return given"), True, "keep"),
@@ -2770,6 +2823,7 @@ SWEEP_CONSTRUCTS = {
     "parameter-annotated-union-string-part": (_parameter('Union[Plain, "{cls}"]'), False, "parameter"),
     "parameter-annotated-annotated": (_parameter('Annotated[{cls}, "x"]'), False, "parameter"),
     "parameter-annotated-any": (_parameter("Any", needs="none"), False, "untold"),
+    "parameter-annotated-union-with-an-outside-name": (_parameter("{cls} | str"), False, "untold"),
     "parameter-default-none": (_parameter(needs="none", sig="key, name, {p}=None"), False, "untold"),
     "parameter-default-is-the-value": (
         lambda _value, embedded: _Bound(sig=f"key, name, held={embedded}", site="module"), False, "untold"),
@@ -3086,11 +3140,11 @@ def _module_form(construct: str, value_id: str, read: str, decoy: str) -> _Form 
 
 
 #: How a function or a class of the module binds the module's name after it
-#: loads, or stores to an attribute of that name of another value, and
-#: whether the lever reads it as a binding of the module's name: a store
-#: through a value it cannot tell may be one through the module. And what
-#: the module binds the name to first, with what the lever answers of that
-#: alone.
+#: loads, or stores to an attribute of that name of another value, or to an
+#: item of that name of a dict a call returns, and whether the lever reads
+#: it as a binding of the module's name: a store through a value it cannot
+#: tell may be one through the module. And what the module binds the name
+#: to first, with what the lever answers of that alone.
 SWEEP_SETTERS = {
     "global-statement": (("def fill():", "    global held", "    held = {v}"), True),
     "class-body-global": (("class Fill:", "    global held", "    held = {v}"), True),
@@ -3098,6 +3152,8 @@ SWEEP_SETTERS = {
     "attribute-of-a-value-it-cannot-tell": (("def fill(other):", "    other.held = {v}"), True),
     "attribute-of-another-told-value": (("def fill():", "    Plain().held = {v}"), False),
     "globals-dict": (("def fill():", "    globals()['held'] = {v}"), True),
+    "item-of-a-dict-a-call-returns": (("def fill(options):", "    options.setdefault('extra', {{}})['held'] = {v}"),
+                                      False),
 }
 SWEEP_INITIALS = {"none": ((), "untold"), "to-none": (("held = None",), "neither"),
                   "to-plain": (("held = Plain()",), "neither"),
@@ -3247,8 +3303,9 @@ SWEEP_CLASS_LEVEL = ("class-assign", "class-assign-annotated", "class-assign-ann
                      "class-for-target")
 
 #: A second binding of the attribute, which tells ``Plain`` or is untold,
-#: or a store to an attribute of that name of another class, which binds
-#: none of the class's.
+#: or a store to an attribute of that name of another class, or to an item
+#: of that name of a dict another attribute holds, which binds none of the
+#: class's.
 SWEEP_ATTR_DECOYS = {
     "none": {},
     "another-method-tells": {"methods": ("def reset(self):", "    self.inner = Plain()")},
@@ -3259,6 +3316,8 @@ SWEEP_ATTR_DECOYS = {
     "another-class-sets-its-own": {"outside": ("class Other:", "    def __init__(self):",
                                                "        self.inner = make(Plain)")},
     "another-method-untold": {"methods": ("def reset(self):", "    self.inner = make(Plain)")},
+    "dict-item-of-another-attribute": {"methods": ("def reset(self):", "    self.extra = {}",
+                                                   "    self.extra['inner'] = make(Plain)")},
 }
 
 
@@ -3353,8 +3412,10 @@ def _attribute_form(way_id: str, attr_id: str, value_id: str, decoy_id: str) -> 
 
 #: ``self`` and ``cls`` bound otherwise than as a method's first parameter,
 #: and as it, a made value in a method of a class that comes from ``C``,
-#: which is no ``super()``, and a name a method's class binds, which the
-#: method reads from its module: each with what the lever answers.
+#: which is no ``super()``, a name a method's class binds, which the method
+#: reads from its module, a module's name a comprehension reads, and one a
+#: walrus in a lambda binds, in the lambda: each with what the lever
+#: answers.
 SWEEP_SELF_FORMS = {
     "second-parameter-named-cls": (
         "class User:\n    def f(self, cls, key, name):\n        try:\n            cls.g(key, name)\n"
@@ -3402,6 +3463,12 @@ SWEEP_SELF_FORMS = {
         "held = Plain()\n\nclass User:\n    held = make(C)\n\n    def f(self, key, name):\n        try:\n"
         "            held.g(key, name)\n        except Exception:\n            logger.warning('not copied')\n",
         "neither"),
+    "module-name-read-in-a-comprehension": (
+        "held = C()\n\ndef f(key, name):\n    try:\n        [held.g(key, name) for _ in [0]]\n"
+        "    except Exception:\n        logger.warning('not copied')\n", "followed"),
+    "module-name-a-lambda-binds-by-a-walrus": (
+        "held = C()\n\ndef f(key, name):\n    (lambda: (held := make(Plain)))()\n    try:\n"
+        "        held.g(key, name)\n    except Exception:\n        logger.warning('not copied')\n", "followed"),
 }
 
 #: The values a name another module binds by each construct, and an
@@ -3459,7 +3526,7 @@ SWEEP_BLOCKS = {
     "module": "the name, bound by its module: every construct a scope that only binds can hold and every value, read "
               "as a global, and a few values for a function that declares it global, with each second binding",
     "setter": "the module's name, bound later by a function or a class of the module, or a store to an attribute "
-              "of that name of another value: every way, every value and every first binding",
+              "or a dict's item of that name of another value: every way, every value and every first binding",
     "other-module": "the name, bound by another module: each way to reach it, imported in the module or in the "
                     "function, with and without a second binding, for every construct and two values, and for "
                     "every value by an assignment",
@@ -3468,8 +3535,8 @@ SWEEP_BLOCKS = {
     "attribute": "an attribute of self: every way to bind it, every value and every second binding",
     "attribute-owner": "an attribute, by each other way the function reaches its owner: every way to bind it, every "
                        "second binding and two values",
-    "self": "self and cls, bound as a method's first parameter or otherwise, a made value in a method, and a name a "
-            "method's class binds",
+    "self": "self and cls, bound as a method's first parameter or otherwise, a made value in a method, a name a "
+            "method's class binds, a module's name a comprehension reads, and one a lambda binds by a walrus",
 }
 
 
