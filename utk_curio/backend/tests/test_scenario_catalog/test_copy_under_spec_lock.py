@@ -412,3 +412,61 @@ def test_a_drop_whose_store_is_full_says_why_and_keeps_nothing(
     assert load.name not in error and str(store) not in error, error
     assert sorted(entry.name for entry in store.iterdir() if entry.is_dir()) == folders
     assert [entry.name for entry in store.iterdir() if entry.name.startswith(".copy-")] == []
+
+
+def _no_room(*_args, **_kwargs):
+    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+
+def test_a_drop_whose_second_copy_cannot_take_its_place_takes_back_the_first(
+    file_db_app, owner_id, monkeypatch,  # noqa: F811
+):
+    """The drop copies the saved outputs of load and a, and the second copy
+    cannot take its place: the disk has no room as it is moved where its
+    dataset goes. The drop answers 409 in its own words, with the reason, and
+    takes back the copy it placed first, its folder and its Data Catalog row,
+    so the account's store and its rows are as they were before the drop."""
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.extensions import db
+
+    client = file_db_app.test_client()
+    source, target = _source_and_target(client, TOKEN)
+    _save_outputs(client, TOKEN, source, FIRST_RUN)
+    user_key = str(owner_id)
+    store = user_datasets_dir(user_key)
+
+    def rows() -> list[str]:
+        db.session.expire_all()
+        return sorted(row.dir_name for row in index_repo.list_for_user(user_key))
+
+    folders = sorted(entry.name for entry in store.iterdir() if entry.is_dir())
+    before = rows()
+    sources = {f"{computed_dataset_id(pair['node'], target)}@1": pair["source"] for pair in BOTH}
+    real_place = dataset_copy.place_staged_copy
+    placed: list[str] = []
+
+    def second_has_no_room(key, staged, **kwargs):
+        placed.append(staged.folder.name)
+        if len(placed) < 2:
+            return real_place(key, staged, **kwargs)
+        with monkeypatch.context() as during:
+            during.setattr(os, "replace", _no_room)
+            return real_place(key, staged, **kwargs)
+
+    monkeypatch.setattr(dataset_copy, "place_staged_copy", second_has_no_room)
+
+    resp = _copy(client, TOKEN, source, target, BOTH)
+
+    assert len(placed) == 2, f"the drop placed {placed}, not two copies"
+    assert resp.status_code == 409, resp.get_data(as_text=True)
+    error = resp.get_json()["error"]
+    assert error == (
+        f"The saved output of {sources[placed[1]]} in Shadows could not be copied: "
+        f"{os.strerror(errno.ENOSPC)}. Try again in a moment."
+    ), error
+    assert sorted(entry.name for entry in store.iterdir() if entry.is_dir()) == folders, (
+        f"the drop kept the copy it placed first, {placed[0]}"
+    )
+    assert rows() == before, f"the drop kept the row of the copy it placed first, {placed[0]}"
+    recorded = (storage.read_manifest(user_key, target) or {}).get("outputs") or []
+    assert [entry for entry in recorded if entry.get("node_id") in {"loader-1", "a-copy"}] == [], recorded
