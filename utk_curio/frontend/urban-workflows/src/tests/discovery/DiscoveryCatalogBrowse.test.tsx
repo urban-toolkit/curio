@@ -7,7 +7,7 @@ import { DiscoverySourceDetail } from '../../pages/discovery/DiscoverySourceDeta
 import { invalidateDiscoveryCatalogCache, notifyDiscoveryCatalogRefresh } from '../../services/discoveryCatalog';
 import type { DiscoveryCatalogResponse, DiscoverySourceRow } from '../../services/discoveryCatalog';
 import { SEARCH_WAIT, answerSearchesLate } from '../_support/discoverySearch';
-import { getByTooltip } from '../_support/tooltips';
+import { getAllByTooltip, getByTooltip } from '../_support/tooltips';
 
 jest.mock('../../utils/authApi', () => ({
   apiFetch: jest.fn(),
@@ -317,6 +317,12 @@ describe('DiscoveryCatalogBrowse: federated search mode', () => {
     const row = document.querySelector('[data-discovery-resource]') as HTMLElement;
     expect(row).not.toBeNull();
     expect(within(row).getByText('Alpha Portal')).toBeInTheDocument();
+    // The tag and the icon in it ask for no side, so their tooltips open
+    // above; the canvas's drawer opens them to the right
+    // (discoveryCatalogDrawerTooltips.test.tsx).
+    const named = getAllByTooltip(row, 'Alpha Portal');
+    expect(named).toHaveLength(2);
+    named.forEach((el) => expect(el).not.toHaveAttribute('data-tooltip-side'));
   });
 
   test('a portal that did not answer is named, and the rest still render', async () => {

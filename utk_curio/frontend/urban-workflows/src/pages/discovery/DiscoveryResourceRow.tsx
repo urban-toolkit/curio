@@ -1,6 +1,7 @@
 import React from "react";
 
 import { CatalogFormatBadge } from "../../components/catalog/CatalogKindVisuals";
+import type { TooltipSide } from "../../components/tooltip/tooltipPlacement";
 import {
   DISCOVERY_RESOURCE_KIND_LABEL,
   jobProgress,
@@ -35,6 +36,9 @@ export interface DiscoveryResourceRowProps {
    *  page. Omitted on a single-source page, where it would repeat. */
   showSource?: boolean;
   iconUrl?: string | null;
+  /** Where the source tag's tooltip and its icon's open: above, the default,
+   *  when not given. */
+  sourceTooltipSide?: TooltipSide;
   /** *parameters* are the answers to what the row asks, when it was narrowed
    *  before its download (an area, say). */
   onDownload?: (resource: Row, format: string, parameters?: Record<string, unknown>, title?: string) => void;
@@ -78,6 +82,7 @@ export function DiscoveryResourceRow({
   resource,
   showSource = false,
   iconUrl = null,
+  sourceTooltipSide,
   onDownload,
   job,
   onCancel,
@@ -190,8 +195,17 @@ export function DiscoveryResourceRow({
         ) : null}
         <div className={styles.badges}>
           {showSource ? (
-            <span className={styles.sourceTag} data-tooltip={resource.sourceName}>
-              <DiscoverySourceIcon iconUrl={iconUrl} name={resource.sourceName} size="sm" />
+            <span
+              className={styles.sourceTag}
+              data-tooltip={resource.sourceName}
+              data-tooltip-side={sourceTooltipSide}
+            >
+              <DiscoverySourceIcon
+                iconUrl={iconUrl}
+                name={resource.sourceName}
+                size="sm"
+                tooltipSide={sourceTooltipSide}
+              />
               {resource.sourceName}
             </span>
           ) : null}
