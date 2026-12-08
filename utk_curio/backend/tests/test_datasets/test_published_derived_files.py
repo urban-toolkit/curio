@@ -44,8 +44,9 @@ the colour its code names and returns the row it derived, as
   runs' folders alone find no room;
 - an add of all the layers of a group whose second layer finds no room
   leaves the first layer's folder the store held, its manifest cut short, as
-  it was, and keeps the first layer's folder it copied where another
-  dataflow of the account lists that layer by then;
+  it was, keeps the first layer's folder it copied where another dataflow
+  of the account lists that layer by then, or is about to, and keeps each
+  folder a hosted guest's add copied;
 - an open whose copy of a dataset cut short in the store cannot be removed
   says why that dataset did not come;
 - unpublishing leaves the publisher's newer output in her store as it is.
@@ -1630,6 +1631,62 @@ def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_datafl
         (200, ""), 500, True, True,
     ), (alone, group)
     assert _left_of_the_first_layer(held) == _the_first_layer_kept(held)
+
+
+def test_a_hosted_guests_add_of_a_layer_group_that_fails_keeps_the_folders_it_copied(
+    client, db, tmp_path, monkeypatch,
+):
+    """A hosted guest adds a group of two layers the shared catalog holds to
+    an example of the shared guest account, whose store holds neither, and
+    the second layer finds no room. The add answers 500 in its words, and the
+    guest's copy of the example lists neither layer. The first layer's
+    folder, which the add copied into the store every guest reads, stays
+    whole: another guest's copy of a dataflow, which no usage counts, may
+    list the layer by then."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.common.user_storage import GUEST_KEY
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.users.models import User, UserSession
+    from utk_curio.backend.tests._support.full_disk import NoRoom
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import _output_in
+
+    catalog = tmp_path / "catalog"
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
+    _two_layers(catalog)
+    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
+    db.session.add(guest)
+    db.session.flush()
+    db.session.add(UserSession(user_id=guest.id, token=GUESTS[0]))
+    db.session.commit()
+    # The example is saved as the local guest saves one; the guest comes with
+    # sign-in on, as on a Curio started with ``--deploy``.
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    example = create_project(client, GUESTS[0], name="Example")
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+
+    def opened() -> set:
+        """The datasets the guest's canvas opens the example with."""
+        resp = client.get(f"/api/projects/{example}", query_string={"results": "last"}, headers=auth_headers(GUESTS[0]))
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        return {ref.get("datasetId") for ref in (resp.get_json()["spec"].get("dataflow") or {}).get("datasets") or []}
+
+    assert opened() & set(LAYERS) == set()
+    near, far = (dataset_dir(GUEST_KEY, f"{layer}@1") for layer in LAYERS)
+    full = NoRoom(monkeypatch)
+    full.fill(far)
+
+    added = _answer(client.post(f"/api/dataflows/{example}/datasets/install",
+                                data=json.dumps({"datasetId": LAYER_GROUP}), headers=auth_headers(GUESTS[0])))
+
+    assert full.failed, "the add wrote nothing where the disk had no room"
+    assert (added.status, "The files of " in added.said, added.said.endswith(NO_ROOM)) == (500, True, True), (
+        added.status, added.said,
+    )
+    assert opened() & set(LAYERS) == set()
+    data = (catalog / near.name / "data" / "layer.csv").read_bytes()
+    assert (_output_in(near), far.exists()) == (("data/layer.csv", data), False), (
+        "the add took back a folder of the store every guest reads"
+    )
 
 
 def test_an_open_whose_cut_short_copy_cannot_be_removed_says_why(client, people, monkeypatch):
