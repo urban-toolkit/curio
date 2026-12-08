@@ -47,7 +47,9 @@ A run that writes JUnit (``--junitxml``) writes beside it, as
 ``<stem>.deselected.json``, every e2e test it deselected and why, so
 scripts/ci_never_run.py can tell a test that runs in another job from one
 that runs nowhere. A listing (``CURIO_LIST_PARTS``, tests/parts.py) adds the
-tests that only test-isolated runs, under ``test-isolated``.
+tests that only test-isolated runs, under ``test-isolated``, but none when the
+run has a ``-k``, as a filtered re-mint's: that run starts no test-isolated,
+and pytest applies the ``-k`` after the list is made.
 """
 
 from __future__ import annotations
@@ -180,7 +182,9 @@ def public_config(backend_url: str, timeout: float = 10.0, attempts: int = 3) ->
     """The backend's ``/api/config/public``, or None when it does not answer.
 
     Asked up to *attempts* times, 2 s apart: one dropped request would fail
-    the whole session.
+    the whole session. Only a JSON object is an answer: a body that is no
+    JSON, or is JSON of another kind (a proxy's ``[]`` or ``"ok"``), is tried
+    again, and ends as None.
     """
     for attempt in range(attempts):
         if attempt:
@@ -188,7 +192,9 @@ def public_config(backend_url: str, timeout: float = 10.0, attempts: int = 3) ->
         try:
             with urlopen(Request(f"{backend_url}/api/config/public", method="GET"), timeout=timeout) as resp:
                 if resp.getcode() == 200:
-                    return json.loads(resp.read().decode("utf-8") or "{}")
+                    config = json.loads(resp.read().decode("utf-8") or "{}")
+                    if isinstance(config, dict):
+                        return config
         except (URLError, OSError, ValueError):
             pass
     return None
@@ -286,8 +292,16 @@ class Selection:
             # Only a listing of both runners' jobs, as build-image's: test-gpu
             # lists its own share alone.
             if runner_split.from_environment(self._environ)[0] is None:
-                self._isolated_only = [parts.item_key(item) for item in everything
-                                       if self._only_isolated_runs(config, item)]
+                # A run with a -k is a filtered re-mint, which starts no
+                # test-isolated, and pytest applies the -k after this list is
+                # made: a test named here could be one the filter never
+                # selected, and would fail the report. So the list is empty,
+                # and the key stays, so that a filter that selects only a test
+                # that only test-isolated runs ends with "selects no test"
+                # (scripts/ci_selected_tests.py).
+                keyword = (getattr(config.option, "keyword", "") or "").strip()
+                self._isolated_only = [] if keyword else [
+                    parts.item_key(item) for item in everything if self._only_isolated_runs(config, item)]
         elif everything:
             self._write(config, {parts.item_key(item): self.reasons(config, item) for item in dropped})
         return result

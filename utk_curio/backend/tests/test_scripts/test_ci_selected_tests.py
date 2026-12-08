@@ -182,7 +182,8 @@ def test_a_word_that_selects_nothing_that_ran_fails(tmp_path):
 def test_a_remint_filter_that_selects_nothing_fails(tmp_path):
     inputs = tmp_path / "inputs"
     inputs.mkdir()
-    listed = {"test-gpu": [], **{f"e2e-desktop-{k}": [] for k in range(1, 15)}}
+    # A re-mint's listing names test-isolated with nothing under it (its -k lists none there).
+    listed = {"test-gpu": [], "test-isolated": [], **{f"e2e-desktop-{k}": [] for k in range(1, 15)}}
     errors, _ = selected.check(inputs, listed, [], remint_filter="test_no_such_name")
     assert errors == ["the remint_filter 'test_no_such_name' selects no test"]
 

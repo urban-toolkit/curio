@@ -133,27 +133,33 @@ def test_a_stack_with_accounts_must_let_guests_sign_in():
     assert "set CURIO_E2E_STACK=isolated" in both and "ALLOW_GUEST_LOGIN" not in both
 
 
+class _Answer:
+    """What ``urlopen`` gives for a 200 answer whose body is *body*."""
+
+    def __init__(self, body: bytes):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def getcode(self):
+        return 200
+
+    def read(self):
+        return self.body
+
+
 def test_the_public_config_is_asked_again_when_a_request_drops(monkeypatch):
     asked = []
-
-    class Answer:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def getcode(self):
-            return 200
-
-        def read(self):
-            return b'{"curio_no_auth": false}'
 
     def answers_the_third_time(request, timeout):
         asked.append(request.full_url)
         if len(asked) < 3:
             raise stacks.URLError("connection reset")
-        return Answer()
+        return _Answer(b'{"curio_no_auth": false}')
 
     def never_answers(request, timeout):
         asked.append(request.full_url)
@@ -167,6 +173,33 @@ def test_the_public_config_is_asked_again_when_a_request_drops(monkeypatch):
     monkeypatch.setattr(stacks, "urlopen", never_answers)
     assert stacks.public_config("http://backend", attempts=2) is None
     assert len(asked) == 2
+
+
+@pytest.mark.parametrize("body", [b"[]", b'"ok"', b"3", b"null"], ids=["array", "string", "number", "null"])
+def test_a_body_that_is_no_json_object_is_no_answer_and_is_asked_again(monkeypatch, body):
+    """A proxy's 200 with ``[]`` or a string is no config: the stack check
+    would raise on it, instead of saying the stack did not answer."""
+    asked, slept = [], []
+
+    def answers_with_it(request, timeout):
+        asked.append(request.full_url)
+        return _Answer(body)
+
+    monkeypatch.setattr(stacks.time, "sleep", slept.append)
+    monkeypatch.setattr(stacks, "urlopen", answers_with_it)
+    config = stacks.public_config("http://backend")
+    assert config is None
+    assert len(asked) == 3 and slept == [2, 2]
+    assert "did not answer" in stacks.stack_problem(config, "")
+
+
+def test_an_object_after_a_body_that_is_no_object_is_the_answer(monkeypatch):
+    bodies = [b"[]", b'{"curio_no_auth": true}']
+    slept = []
+    monkeypatch.setattr(stacks.time, "sleep", slept.append)
+    monkeypatch.setattr(stacks, "urlopen", lambda request, timeout: _Answer(bodies.pop(0)))
+    assert stacks.public_config("http://backend") == {"curio_no_auth": True}
+    assert bodies == [] and slept == [2]
 
 
 def test_a_picked_recording_runs_unless_its_variable_names_others():

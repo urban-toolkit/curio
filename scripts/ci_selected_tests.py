@@ -51,8 +51,12 @@ hold no selected test send no results). It fails the run when:
 5. a ``remint_filter`` selected no test at all.
 
 A listing names under ``test-isolated`` the e2e tests only that job's stack
-runs (marked ``no_accounts``, test_frontend/stacks.py). A filtered run starts
-no test-isolated, so such a selected test is named as one it cannot run.
+runs (marked ``no_accounts``, test_frontend/stacks.py), but none when it was
+made with a ``-k``: a re-mint's listing names none there (pytest applies the
+``-k`` after that list is made, and a re-mint starts no test-isolated), so a
+``remint_filter`` that selects only such a test selects no test. A filtered
+run starts no test-isolated, so a ``tests`` word that selects such a test
+names it as one the run cannot run.
 
 Without a listing (build-image's collection failed, so every part of the
 selected suites ran) it checks 1 for sandbox and Jest, then 3 to 5 on what
@@ -251,7 +255,9 @@ def check(inputs: Path, listed: dict | None, words, remint_filter: str = "",
         listed = {}
     listed = listed or {}
 
-    # A filtered run starts no test-isolated: its tests are named one by one below.
+    # A filtered run starts no test-isolated: the tests a listing names under it,
+    # which only a `tests` run's listing does (a re-mint's -k lists none), are
+    # named one by one below.
     unstarted = {ISOLATED} if not _has_results(inputs, ISOLATED) else set()
     for job in holding(listed, words, root):
         if not _has_results(inputs, job) and job not in unstarted:
