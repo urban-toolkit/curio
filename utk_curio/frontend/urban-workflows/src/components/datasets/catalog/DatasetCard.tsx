@@ -119,7 +119,9 @@ export const DatasetCard: React.FC<DatasetCardProps> = ({
         <button
           type="button"
           className={`${styles.cardAvatar} ${formatAvatarClass(dataset.format)} ${styles.cardAvatarButton}`}
-          data-tooltip={detailsLabel}
+          /* Short, and to its right: clear of the tabs above the list and of
+             the card's buttons. The name is in its accessible name. */
+          data-tooltip="View details"
           data-tooltip-side="right"
           aria-label={detailsLabel}
           onClick={() => onOpenDetails?.(dataset)}
