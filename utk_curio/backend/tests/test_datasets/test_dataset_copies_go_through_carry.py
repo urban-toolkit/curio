@@ -255,11 +255,12 @@ CALLERS = {
         {"carry.copy_folder": 1, "copy._link_written_once": 1},
         "a saved output's copy, for Save a copy, a Duplicate and a scenario drop", SAVED_OUTPUT_CASES,
     ),
-    ("datasets/install/installer.py", "install_dataset_from_catalog"): Site(
+    ("datasets/install/installer.py", "_install_from_catalog"): Site(
         {"carry.copy_folder": 1, "carry.copy_file": 1, "carry.from_catalog": 1},
-        "an entry of the shared catalog, into an account: an add (an owner's Apply of a shared dataset, a layer "
-        "group's, an Add to all projects), the datasets an open's or a create's dataflow names, and the publisher's "
-        "own copy an unpublish keeps",
+        "an entry of the shared catalog, into an account, under the install lock of its folder there: an add (an "
+        "owner's Apply of a shared dataset, an Add to all projects), the datasets an open's or a create's dataflow "
+        "names, through install_dataset_from_catalog, which takes the lock; and a layer group's members and the "
+        "publisher's own copy an unpublish keeps, through install_from_catalog_under_the_lock, whose callers hold it",
         ("add", "apply-shared", "add-layer-group", "add-to-all-projects", "open-a-dataflow", "create-with-defaults",
          "unpublish"),
     ),
@@ -416,8 +417,8 @@ FETCH = ("a fetch on first use of a shipped file the pip package leaves out, whi
 
 #: The starts an add of a dataset meets: an entry of the shared catalog's
 #: copy, or a node's output's.
-ADDS = ("bundle.install_computed_bundle_for_node", "installer.install_computed_file",
-        "installer.install_computed_file_for_node", "installer.install_dataset_from_catalog")
+ADDS = ("bundle.install_computed_bundle_for_node", "installer._install_from_catalog",
+        "installer.install_computed_file", "installer.install_computed_file_for_node")
 #: The starts an import meets.
 IMPORTS = ("installer._install_imported", "mutations.CatalogMutations._install_imported_path")
 #: The start a fetch on first use meets.
@@ -444,7 +445,9 @@ REACHED = {
     ),
     ("datasets/application/editor_requests.py", "apply"): Reached(
         "loops", ("editor_requests._copy",),
-        "an owner's Apply: each folder of the asker's dataset, all taken back when one fails",
+        "an owner's Apply: each folder of the asker's dataset, under the install locks of its folders in her store, "
+        "all taken back when one fails before they are let go; once all are whole, kept unlisted where only the "
+        "add to her dataflow fails",
         ("apply-folder", "apply-folder-runs-folders"),
     ),
     ("datasets/application/listing.py", "CatalogListing._preview_layer_group"): Reached(
@@ -461,8 +464,9 @@ REACHED = {
     ),
     ("datasets/application/mutations.py", "CatalogMutations._install_layer_group"): Reached(
         "loops", ADDS,
-        "an add of a layer group, a member at a time: when one fails, the refs the add added and the folders its "
-        "copies made where the store held none taken back",
+        "an add of a layer group: its members of the shared catalog copied by _members_copied and listed in one "
+        "write, then the collections their rows name and each member with no folder in the store, a member at a "
+        "time, as an add of it alone adds it; an error goes on to the add's answer",
         ("add-layer-group",),
     ),
     ("datasets/application/mutations.py", "CatalogMutations._list_collections_named"): Reached(
@@ -470,8 +474,15 @@ REACHED = {
         "the collections her store holds and the shared catalog does not (carry.held, carry.collections_named), "
         "which an add lists in the dataflow and copies nothing of",
     ),
+    ("datasets/application/mutations.py", "CatalogMutations._members_copied"): Reached(
+        "loops", ("installer._install_from_catalog",),
+        "a layer group's copies of its members of the shared catalog, a member at a time, under the install lock of "
+        "every member's folder: when one fails, the folders this add made go with their index rows before it lets "
+        "go of the locks, and the error refuses the add",
+        ("add-layer-group",),
+    ),
     ("datasets/application/mutations.py", "CatalogMutations.delete_dataset"): Reached(
-        "catches", ("installer.install_dataset_from_catalog",),
+        "catches", ("installer._install_from_catalog",),
         "a delete: an unpublish that could not keep the publisher's copy, which the delete removes next, "
         "unpublishes again with none",
         "a delete keeps no copy: test_delete_ownership.py's "
@@ -484,7 +495,7 @@ REACHED = {
         ("add-to-all-projects",),
     ),
     ("datasets/application/mutations.py", "CatalogMutations.publish_dataset"): Reached(
-        "catches", ("installer.install_dataset_from_catalog",),
+        "catches", ("installer._install_from_catalog",),
         "a publish under a new id: the publisher's copy of the entry under it, once the entry is published, its "
         "failure dropped unsaid",
         "the publish is done by then, and an unpublish later makes her copy whole first or refuses (case unpublish)",
@@ -494,7 +505,7 @@ REACHED = {
         NODE_OUTPUT,
     ),
     ("datasets/seed.py", "_install_missing"): Reached(
-        "catches, loops", ("installer.install_dataset_from_catalog",),
+        "catches, loops", ("installer._install_from_catalog",),
         "each dataset an open's dataflow names, and at a start each the examples name, copied into the account: one "
         "not copied is left out, and its words kept for the open's answer",
         ("open-a-dataflow",),
