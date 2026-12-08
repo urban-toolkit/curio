@@ -950,7 +950,9 @@ canvas's viewport, so it is the same size at every zoom and no node clips it.
   buttons and its palette rows, the agent chat's rail and the rows of its
   group's list, whose entries show none while that list is open, and the square
   of a catalog drawer's card, which opens its details; `pointer`, for a chart's
-  marks. `placeTooltip`
+  marks. A `right` tooltip goes beside the part of its element that the nearest box
+  scrolling up and down shows, so a card's square half scrolled out of a list gets
+  it beside the half in view. `placeTooltip`
   (`tooltipPlacement.ts`) keeps it in the window, 6 px from its target. An open
   tooltip is placed again whenever its size changes (a preview growing as its read
   comes back), so it never covers its target.
