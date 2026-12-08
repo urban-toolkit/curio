@@ -37,7 +37,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { useCollab } from '../providers/CollaborationProvider';
 import { agentHolding, agentWithAsker, canvasRole, isOwnParticipant } from '../providers/collab/participants';
 import { initialsOf } from '../providers/collab/people';
-import { guestNumberOf, numberedName } from '../providers/collab/presence';
+import { numberedName } from '../providers/collab/presence';
 import { agentCategoryIcon, agentCategoryKey } from './menus/nodes/agentsPalette/agentCategoryStyle';
 import badgeStyles from './agents/attach/AgentAvatarBadge.module.css';
 import ErrorBoundary from "./ErrorBoundary";
@@ -244,15 +244,13 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   const lockedByOther = Boolean(lockInfo && !isOwnParticipant(collab.participantId, lockInfo));
   // An agent's lock names the agent and who asked it, and its chip holds the
   // agent's glyph in its category's tint, as the agent's badge does; a
-  // person's holds their initials.
+  // person's holds the initials their chip in the dock has.
   const lockingAgent = lockedByOther ? agentHolding(lockInfo) : null;
   const lockingTint = lockingAgent ? agentCategoryKey(lockingAgent.category) : null;
-  // A tab of the shared guest account is named by its number, with the
-  // initials its chip in the dock has: "Shared Guest 2", S2.
+  // A person goes by the name the dock gives them, a tab of the shared guest
+  // account by its number: "Ana Owner", AO; "Shared Guest 2", S2.
   const lockingName = numberedName(lockInfo?.name || lockInfo?.username || "Someone", lockInfo);
-  const lockingLetters = guestNumberOf(lockInfo) !== null
-    ? initialsOf(lockingName)
-    : (lockInfo?.username || "?").slice(0, 2).toUpperCase();
+  const lockingLetters = initialsOf(lockingName);
 
   useEffect(() => {
     const current = data.triggerExec ?? 0;
