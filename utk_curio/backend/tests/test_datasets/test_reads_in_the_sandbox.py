@@ -1,6 +1,7 @@
 """With isolation on, the backend asks the sandbox's ``/read`` for a dataset's
 extent, for the zip of a bundle, of a node's live output of several parts or
-of a layer group, and for a GeoParquet file's preview and GeoJSON, and
+of a layer group, for a GeoParquet file's preview and GeoJSON, and for the
+GeoParquet of an imported GeoPackage, OpenStreetMap extract or shapefile, and
 answers what it answers with isolation off.
 
 The sandbox here is this process's: a recording client stands in for the
@@ -22,6 +23,8 @@ from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_hea
 
 CHICAGO = "data.curio.chicago-loop-layers"
 CHICAGO_BUNDLE = shipped.path(f"datasets/{CHICAGO}@1/data/bundle.json")
+#: The repository's example data: an OpenStreetMap extract and a shapefile.
+EXAMPLE_DATA = Path(__file__).resolve().parents[4] / "docs" / "examples" / "data"
 
 
 @pytest.fixture
@@ -217,6 +220,84 @@ def test_a_geojson_export_is_written_by_the_sandbox(tmp_path, monkeypatch, sandb
     assert [feature["properties"]["riders"] for feature in json.loads(made[0])["features"]] == [1200.5, None, 830.0]
     assert through_the_sandbox == made
     assert _reads(sandbox_calls) == [("post", "/read", "geo.geojson")]
+
+
+def test_a_geopackage_import_is_converted_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """A GeoPackage's layers, one in another coordinate system and one with
+    no geometry, are converted through ``/read``, each the Parquet the
+    backend writes with isolation off."""
+    import geopandas as gpd
+    import pandas as pd
+    import pyogrio
+    from shapely.geometry import Point
+
+    from utk_curio.backend.app.datasets.install.gpkg import convert_gpkg_layers
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    gpkg = tmp_path / "chicago.gpkg"
+    gpd.GeoDataFrame(
+        {"name": ["alpha", "beta"]}, geometry=[Point(-9754000, 5143000), Point(-9755000, 5144000)], crs="EPSG:3857",
+    ).to_file(gpkg, layer="stops", driver="GPKG")
+    pyogrio.write_dataframe(pd.DataFrame({"code": ["a", "b"]}), gpkg, layer="lookup", driver="GPKG", append=True)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = convert_gpkg_layers(gpkg.read_bytes())
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = convert_gpkg_layers(gpkg.read_bytes())
+
+    assert [(layer.name, layer.feature_count, layer.has_geometry) for layer in made] == [
+        ("stops", 2, True), ("lookup", 2, False),
+    ]
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "import.gpkg")]
+
+
+def test_an_osm_pbf_import_is_converted_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """An OpenStreetMap extract's layers are converted through ``/read``,
+    each the GeoParquet the backend writes with isolation off."""
+    from utk_curio.backend.app.datasets.install.osm_pbf import convert_osm_pbf_layers
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    pbf = (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes()
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = convert_osm_pbf_layers(pbf)
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = convert_osm_pbf_layers(pbf)
+
+    assert made and all(layer.feature_count > 0 for layer in made)
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "import.osm_pbf")]
+
+
+def test_a_shapefile_archive_is_converted_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """A zipped shapefile, unpacked as an import unpacks it, is converted
+    through ``/read``, the GeoParquet the backend writes with isolation off."""
+    import zipfile
+
+    from utk_curio.backend.app.discovery.application import archives
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    archive = tmp_path / "roads.zip"
+    with zipfile.ZipFile(archive, "w") as packed:
+        for part in sorted((EXAMPLE_DATA / "storage" / "city").glob("roads.*")):
+            packed.write(part, part.name)
+
+    def converted(name):
+        work = tmp_path / name
+        work.mkdir()
+        unpacked = archives.unpack("zip", archive, name="roads.zip", work=work)
+        features = archives.convert_shapefile(unpacked, work / "roads.parquet")
+        return features, (work / "roads.parquet").read_bytes()
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = converted("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = converted("fork")
+
+    assert made[0] > 0
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "import.shapefile")]
 
 
 def test_a_layer_groups_zip_is_written_by_the_sandbox(client, user_and_token, tmp_path, monkeypatch, sandbox_calls):
