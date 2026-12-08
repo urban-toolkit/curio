@@ -344,7 +344,7 @@ describe("every tab of the shared guest account is someone in the dock", () => {
 
     expect(namesAndColors({ participantId: "p-guest-1", userId: 3 })).toEqual([["Shared Guest 2", PARTICIPANT_COLORS[1]]]);
     const first = dock();
-    expect(labelsAndInitials()).toEqual([["Shared Guest 2 (watcher)", "S2"]]);
+    expect(labelsAndInitials()).toEqual([["Shared Guest 2 (watcher)", "G2"]]);
     expect(chips()[0]).toHaveStyle({ color: PARTICIPANT_COLORS[1] });
     // Its cursor on the canvas and in the code editors says the same.
     const cursors = new CursorTracker().read(othersOf(mine), 0);
@@ -359,7 +359,7 @@ describe("every tab of the shared guest account is someone in the dock", () => {
 
     expect(namesAndColors({ participantId: "p-guest-2", userId: 3 })).toEqual([["Shared Guest 1", PARTICIPANT_COLORS[0]]]);
     dock();
-    expect(labelsAndInitials()).toEqual([["Shared Guest 1 (watcher)", "S1"]]);
+    expect(labelsAndInitials()).toEqual([["Shared Guest 1 (watcher)", "G1"]]);
     expect(chips()[0]).toHaveStyle({ color: PARTICIPANT_COLORS[0] });
   });
 
@@ -375,8 +375,8 @@ describe("every tab of the shared guest account is someone in the dock", () => {
     ]);
     dock();
     expect(labelsAndInitials()).toEqual([
-      ["Shared Guest 1 (watcher)", "S1"],
-      ["Shared Guest 2 (watcher)", "S2"],
+      ["Shared Guest 1 (watcher)", "G1"],
+      ["Shared Guest 2 (watcher)", "G2"],
     ]);
   });
 

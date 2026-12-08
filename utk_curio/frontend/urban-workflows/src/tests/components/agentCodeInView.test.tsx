@@ -779,7 +779,7 @@ describe("the node's lock chip", () => {
     await inTheRoom(<><Node data={PYTHON} /><Node data={LOADER} /></>, { locks: { rows: guestsLock, loader: ANAS_LOCK } });
 
     expect([lockChip("rows")?.getAttribute("data-tooltip"), lockChip("rows")?.textContent]).toEqual([
-      "Editing: Shared Guest 2", "S2",
+      "Editing: Shared Guest 2", "G2",
     ]);
     // An account's lock keeps its name, and the initials of its chip in the dock.
     expect([lockChip("loader")?.getAttribute("data-tooltip"), lockChip("loader")?.textContent]).toEqual([

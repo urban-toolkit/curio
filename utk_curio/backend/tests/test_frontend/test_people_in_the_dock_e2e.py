@@ -407,7 +407,7 @@ def test_two_guests_on_one_dataflow_each_see_one_chip_for_the_other_numbered_by_
     for page, other, what in ((first, 2, "the first guest's dock"), (second, 1, "the second guest's dock")):
         people = _wait_for_people(page, [role], what=what)
         assert [(person["label"], person["initials"]) for person in people] == [
-            (f"Shared Guest {other} ({role})", f"S{other}"),
+            (f"Shared Guest {other} ({role})", f"G{other}"),
         ], f"{what} shows {people}"
         assert _chip_colors(page) == [NUMBER_COLORS[other]], f"{what}'s chip is not in its number's color"
 
