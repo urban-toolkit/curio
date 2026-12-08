@@ -999,7 +999,10 @@ class CatalogMutations:
         *,
         source_item: dict[str, Any] | None = None,
         node_title: str | None = None,
+        placed: list[Path] | None = None,
     ) -> dict[str, Any]:
+        # *placed*, when given, receives the folder a catalog dataset's copy
+        # made where the account's store held none (``InstallResult.made``).
         # "Install all layers": an OSM group id installs every member layer.
         if is_layer_group_id(dataset_id):
             return self._install_layer_group(dataflow_id, dataset_id)
@@ -1022,6 +1025,8 @@ class CatalogMutations:
             user_key = self._paths._user_key()
             try:
                 result = install_dataset_from_catalog(user_key, dir_name)
+                if placed is not None and result.made:
+                    placed.append(result.dest)
                 data_path = resolve_installed_data_path(user_key, result.manifest)
             except InstallerError as exc:
                 raise DatasetCatalogError(str(exc), exc.status) from exc
@@ -1366,9 +1371,13 @@ class CatalogMutations:
     def _install_layer_group(self, dataflow_id: str, group_id: str) -> dict[str, Any]:
         """Add each member of the layer group *group_id* to the dataflow, as
         an add of each. A member that cannot be added refuses the add in its
-        words, and what the add added before it is taken back: each member's
-        ref in the dataflow, and each copy it made in the account's store."""
-        from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, list_user_datasets
+        words, and what the add added before it is taken back: the ref of
+        each member it added to the dataflow, and each folder its copies made
+        where the account's store held none, with its index row
+        (``InstallResult.made``). A member's folder the store held stays: as
+        it was where it held the member's data file, and as the add's whole
+        copy where the add replaced one that did not. Collections listed with
+        a member are not taken back."""
         from utk_curio.backend.app.datasets.install import copy as dataset_copy
 
         member_ids = self._layer_group_member_ids(dataflow_id, group_id)
@@ -1376,20 +1385,19 @@ class CatalogMutations:
             raise DatasetCatalogError("Dataset not found", 404)
         user_key = self._paths._user_key()
         listed = {ref.get("datasetId") for ref in self.installed.list_refs(dataflow_id)}
-        held = {folder.name for folder in list_user_datasets(user_key) if _whole(folder)}
         added: list[dict[str, Any]] = []
+        placed: list[Path] = []
         try:
             for member_id in member_ids:
-                added.append(self.install_dataset(dataflow_id, member_id))
+                added.append(self.install_dataset(dataflow_id, member_id, placed=placed))
         except Exception:
             ids = {item.get("id") for item in added} - listed
-            copies = {item.get("dirName") for item in added} - held - {None}
             try:
                 if ids:
                     self.installed.mutate_refs(
                         dataflow_id, lambda refs: [r for r in refs if r.get("datasetId") not in ids],
                     )
-                dataset_copy.forget_placed(user_key, [dataset_dir(user_key, name) for name in sorted(copies)])
+                dataset_copy.forget_placed(user_key, placed)
             except Exception:  # noqa: BLE001 - the member's own error is the answer
                 logger.warning("Could not take back the layers of %s added to %s", group_id, dataflow_id,
                                exc_info=True)
@@ -1715,9 +1723,10 @@ class CatalogMutations:
         afterwards, whatever stopped it, where her own copy was not whole,
         says so in words that say why, and leaves the entry and what was kept
         for it as they were. An entry that gives no copy, in a folder not
-        named ``<id>@<major>``, with no manifest, with one that does not load
-        or names another folder, or with no data file of its own, is
-        unpublished with none. A delete whose copy could not be restored,
+        named ``<id>@<major>``, with no manifest, with one that names another
+        folder, or with no data file of its own, is unpublished with none; one
+        whose manifest cannot be read is refused first
+        (:meth:`_assert_is_publisher`). A delete whose copy could not be restored,
         which removes that copy next anyway, unpublishes with none
         (*keep_own_copy* false).
         """
@@ -1812,13 +1821,27 @@ class CatalogMutations:
         her folder, when she has one, is set aside in her store, and goes
         once the copy is whole. A copy that is not whole afterwards, whatever
         stopped it, refuses the unpublish in words that say why, and leaves
-        the entry, and her folder, as they were."""
+        the entry, and her folder, as they were. Once her folder is whole, as
+        found or as copied, what an earlier unpublish set aside of it and
+        could not put back goes too.
+
+        All of it, from the look at her copy on, is done under her folder's
+        install lock, which each install of the dataset's output into it
+        takes (``installer.output_install_lock``): another unpublish of the
+        entry, or a play that installs the dataset's output, waits for it,
+        and it waits for them. A lock that cannot be taken, its file finding
+        no room for one, refuses the unpublish in words that say why, before
+        anything of hers is looked at."""
         import os
         import uuid
 
         from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
         from utk_curio.backend.app.datasets.install import carry
-        from utk_curio.backend.app.datasets.install.installer import InstallerError, install_dataset_from_catalog
+        from utk_curio.backend.app.datasets.install.installer import (
+            InstallerError,
+            install_dataset_from_catalog,
+            output_install_lock,
+        )
 
         entry = _gives_a_copy(catalog_dir)
         if entry is None:
@@ -1826,29 +1849,36 @@ class CatalogMutations:
         dir_name = catalog_dir.name
         user_key = self._paths._user_key()
         own = dataset_dir(user_key, dir_name)
-        if _whole(own):
-            return
         name = entry.name or dir_name
-        aside: Path | None = None
-        placed = False
-        try:
-            if own.exists() or own.is_symlink():
-                aside = own.with_name(f".{dir_name}.{uuid.uuid4().hex}.aside")
-                os.replace(own, aside)
-            placed = True
-            install_dataset_from_catalog(user_key, dir_name)
+        with contextlib.ExitStack() as held:
+            try:
+                held.enter_context(output_install_lock(own))
+            except OSError as error:
+                logger.warning("The install lock of %s could not be taken", dir_name, exc_info=True)
+                raise DatasetCatalogError(carry.files_not_copied(name, error), 500) from error
             if not _whole(own):
-                raise carry.FilesNotCopied(name)
-        except Exception as exc:
-            words = str(exc) if isinstance(exc, (carry.FilesNotCopied, InstallerError)) else carry.files_not_copied(name)
-            logger.warning("The publisher's copy of %s could not be made whole", dir_name, exc_info=True)
-            if placed:
-                shutil.rmtree(own, ignore_errors=True)
-            if aside is not None:
-                _her_folder_back(aside, own)
-            raise DatasetCatalogError(words, 500) from exc
-        if aside is not None:
-            shutil.rmtree(aside, ignore_errors=True)
+                aside: Path | None = None
+                placed = False
+                try:
+                    if own.exists() or own.is_symlink():
+                        aside = own.with_name(f".{dir_name}.{uuid.uuid4().hex}{_ASIDE}")
+                        os.replace(own, aside)
+                    placed = True
+                    install_dataset_from_catalog(user_key, dir_name)
+                    if not _whole(own):
+                        raise carry.FilesNotCopied(name)
+                except Exception as exc:
+                    words = (str(exc) if isinstance(exc, (carry.FilesNotCopied, InstallerError))
+                             else carry.files_not_copied(name))
+                    logger.warning("The publisher's copy of %s could not be made whole", dir_name, exc_info=True)
+                    if placed:
+                        shutil.rmtree(own, ignore_errors=True)
+                    if aside is not None:
+                        _her_folder_back(aside, own)
+                    raise DatasetCatalogError(words, 500) from exc
+            # Her folder is whole: what this unpublish set aside of it goes,
+            # and what an earlier one could not put back (:func:`_her_folder_back`).
+            _drop_beside(own.parent, f".{dir_name}.", _ASIDE)
 
     def delete_dataset(self, dataset_id: str) -> dict[str, Any]:
         """Permanently remove an account-level dataset from the user's catalog.
@@ -1863,6 +1893,7 @@ class CatalogMutations:
         self._refuse_hosted_guest("delete datasets")
         from utk_curio.backend.app.datasets.infrastructure.storage import (
             list_user_datasets,
+            user_datasets_dir,
         )
 
         user_key = self._paths._user_key()
@@ -1952,6 +1983,9 @@ class CatalogMutations:
                     )
 
                     index_repo.safe_forget(user_key, dataset_root.name)
+        # And what an unpublish set aside of its folders and could not put
+        # back (:func:`_her_folder_back`).
+        _drop_beside(user_datasets_dir(user_key), f".{dataset_id}@", _ASIDE)
 
         if deleted_any:
             # A collection's thumbnails, cached bucket files and derived
@@ -2113,6 +2147,11 @@ def _resolve_computed_install_title(
 #: whole (:func:`_set_aside`).
 _SET_ASIDE = ".earlier"
 
+#: The end of the name an unpublish sets the publisher's folder aside under,
+#: beside it, while it copies the entry in its place
+#: (:meth:`CatalogMutations._keep_the_publishers_copy`).
+_ASIDE = ".aside"
+
 
 def _set_aside(dest: Path) -> tuple[Path | None, Path | None]:
     """What a publish replaces in the shared catalog's entry *dest*, kept
@@ -2167,8 +2206,17 @@ def _put_back(dest: Path, earlier: tuple[Path | None, Path | None]) -> None:
 def _drop_set_aside(dest: Path) -> None:
     """Remove what publishes of the shared catalog's entry *dest* set aside
     beside it (:func:`_set_aside`), once one is whole."""
-    for path in dest.parent.iterdir():
-        if not (path.name.startswith(f".{dest.name}.") and path.name.endswith(_SET_ASIDE)):
+    _drop_beside(dest.parent, f".{dest.name}.", _SET_ASIDE)
+
+
+def _drop_beside(folder: Path, start: str, end: str) -> None:
+    """Remove what was set aside in *folder*: each name in it that starts
+    with *start* and ends with *end*, a folder with what it holds, and a
+    file or a link alone."""
+    if not folder.is_dir():
+        return
+    for path in folder.iterdir():
+        if not (path.name.startswith(start) and path.name.endswith(end)):
             continue
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path, ignore_errors=True)
@@ -2208,7 +2256,8 @@ def _her_folder_back(aside: Path, own: Path) -> None:
     """The publisher's folder, set aside as *aside* while an unpublish copied
     the entry into its place *own*, put back
     (:meth:`CatalogMutations._keep_the_publishers_copy`). One that cannot be
-    put back is logged, and stays set aside in her store."""
+    put back is logged, and stays set aside in her store until a later
+    unpublish's copy is whole or her delete of the dataset."""
     import os
 
     try:

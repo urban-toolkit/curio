@@ -62,9 +62,17 @@ class InstallerError(Exception):
 
 @dataclass(frozen=True)
 class InstallResult:
+    """What an install put in the store: the dataset's manifest and its
+    folder, with *replaced* as each installer sets it. *made*, which only
+    :func:`install_dataset_from_catalog` sets, says the install made the
+    folder where the store held none: false where that install found the
+    folder holding its data file and left it as it was, or replaced a
+    folder that did not hold it."""
+
     manifest: DatasetManifest
     dest: Path
     replaced: bool
+    made: bool = False
 
 
 def _index(user_key: str, result: InstallResult) -> InstallResult:
@@ -163,13 +171,6 @@ def install_dataset_from_catalog(
     # Before the destination is touched, so a failed download leaves it as it was.
     fetched = _left_out_data_file(dir_name, manifest, src)
 
-    replaced = False
-    if dest.exists():
-        # Either replace was requested or the previous install was incomplete –
-        # remove the stale/partial directory and start fresh.
-        shutil.rmtree(dest)
-        replaced = True
-
     # Its folder, the file the pip package leaves out once fetched, and what
     # its rows need beyond the table, which publishing kept for it: the files
     # its nodes derived and the collections they came from (``carry``). An
@@ -177,6 +178,17 @@ def install_dataset_from_catalog(
     from utk_curio.backend.app.datasets.install import carry
 
     name = manifest.name or dir_name
+    replaced = False
+    if dest.exists():
+        # Either replace was requested or the previous install was incomplete:
+        # remove the stale or partial directory and start fresh. One that
+        # cannot be removed refuses the install, in carry's words.
+        try:
+            shutil.rmtree(dest)
+        except OSError as error:
+            raise InstallerError(carry.files_not_copied(name, error), 500) from error
+        replaced = True
+
     try:
         carry.copy_folder(src, dest, name)
         if fetched is not None:
@@ -191,7 +203,7 @@ def install_dataset_from_catalog(
 
     return _index(
         user_key,
-        InstallResult(manifest=load_dataset_manifest(dest), dest=dest, replaced=replaced),
+        InstallResult(manifest=load_dataset_manifest(dest), dest=dest, replaced=replaced, made=not replaced),
     )
 
 

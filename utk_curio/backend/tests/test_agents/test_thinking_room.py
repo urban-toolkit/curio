@@ -356,8 +356,10 @@ class _Claude:
 
         messages = types.SimpleNamespace(create=lambda **kwargs: claude._answer(kwargs["max_tokens"]),
                                          stream=lambda **kwargs: _Stream(claude._answer(kwargs["max_tokens"])))
+        # A user's own configuration on a hosted stack, as the suite runs, is
+        # given its SDK's HTTP client; the fake client sends nothing through it.
         return types.SimpleNamespace(Anthropic=lambda **kwargs: types.SimpleNamespace(messages=messages),
-                                     NOT_GIVEN="NG")
+                                     DefaultHttpxClient=lambda **kwargs: None, NOT_GIVEN="NG")
 
 
 class _Gemini:

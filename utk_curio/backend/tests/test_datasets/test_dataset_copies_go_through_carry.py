@@ -64,21 +64,26 @@ lever, and so does a listed one that no longer catches or loops.
 
 The lever reads the code and runs none of it. A method's call is followed
 to the classes its value may be of: ``self`` and ``cls``, a class's name, a
-constructor's call, a call of a function whose annotation or ``return``
-names a class, a parameter's annotation, a name a function or a module binds
-to one of those, and an attribute of ``self`` a class annotates or sets from
-one of those, or of any of those values; a value ``threading`` makes has no
-method of the backend's. A function a constructor's keyword hands a class
-that keeps it as an attribute of ``self`` is called where the class calls
-that attribute; any other function passed on is called where it is passed.
-A method named on a value whose class the lever cannot tell is followed
-nowhere: each such name of a method that passes the copy's error on is
-listed in :data:`UNRESOLVED`, with why that value's is none of them, and a
-new one fails the lever. A call by a name held in a string (``getattr``, or
-a module ``importlib`` loads) is not followed, nor a name a star import
-binds, nor a handler that names an error by another name than those of
-:data:`CATCHES`; and no module refers, as it loads, to a function that
-passes the copy's error on.
+constructor's call, a call of a module's function whose annotation or
+``return`` names a class, a parameter's annotation, a name a function or a
+module binds to one of those, imported from that module or named on it, and
+an attribute of ``self`` a class annotates or sets from one of those, or of
+any of those values; a value ``threading`` makes has no method of the
+backend's. A function a constructor's keyword hands a class that keeps it as
+an attribute of ``self`` is called where the class calls that attribute; any
+other function passed on is called where it is passed. Any other value is
+one whose class the lever cannot tell, but a literal and a name of a module,
+a class or a function of :data:`APP`, or of what is outside it: a value a
+method returns, an attribute of a subscript or of a call's result among
+them. A method named on such a value is followed nowhere: each such name of
+a method that passes the copy's error on is listed in :data:`UNRESOLVED`,
+with why that value's is none of them, and a new one fails the lever. A call
+by a name held in a string (``getattr``, or a module ``importlib`` loads) is
+not followed, nor a name a star import binds, nor a handler that names an
+error by another name than those of :data:`CATCHES`; a decorator, or a
+context manager but ``suppress``, is read as passing the error on, and a
+function a name binds outside a ``try`` is called where it is bound; and no
+module refers, as it loads, to a function that passes the copy's error on.
 
 So the lever follows calls by name, methods and values passed on, through
 the modules of :data:`APP`, up to the routes, sockets' handlers and
@@ -430,7 +435,8 @@ REACHED = {
     ),
     ("datasets/application/mutations.py", "CatalogMutations._install_layer_group"): Reached(
         "loops", ADDS,
-        "an add of a layer group, a member at a time: what the add added taken back when one fails",
+        "an add of a layer group, a member at a time: when one fails, the refs the add added and the folders its "
+        "copies made where the store held none taken back",
         ("add-layer-group",),
     ),
     ("datasets/application/mutations.py", "CatalogMutations._list_collections_named"): Reached(
@@ -453,7 +459,8 @@ REACHED = {
     ),
     ("datasets/application/mutations.py", "CatalogMutations.publish_dataset"): Reached(
         "catches", ("installer.install_dataset_from_catalog",),
-        "a publish under a new id: the publisher's copy of the entry under it, once the entry is published",
+        "a publish under a new id: the publisher's copy of the entry under it, once the entry is published, its "
+        "failure dropped unsaid",
         "the publish is done by then, and an unpublish later makes her copy whole first or refuses (case unpublish)",
     ),
     ("datasets/install/bundle.py", "install_computed_bundle_for_node"): Reached(
@@ -501,7 +508,8 @@ REACHED = {
     ),
     ("projects/services.py", "_copy_saved_outputs"): Reached(
         "catches, loops", ("copy.stage_computed_copy",),
-        "a copy's saved outputs, each staged, then placed: those placed taken back when one cannot be copied",
+        "a copy's saved outputs, each staged, then placed: one whose source cannot be read is left out and logged; "
+        "those placed are taken back when one cannot be copied",
         ("save-a-copy-own-account", "save-a-copy-another-account", "duplicate"),
     ),
     ("projects/services.py", "_seed_dataset_defaults"): Reached(
@@ -680,39 +688,48 @@ def _trees() -> dict[str, ast.Module]:
     return {module: ast.parse((APP / module).read_text(encoding="utf-8")) for module in _modules()}
 
 
+def _exports_of(trees: dict[str, ast.Module]) -> dict[str, dict[str, set[str]]]:
+    """What each name a module of *trees*, modules by their paths in
+    :data:`APP`, imports as it loads stands for, by the module's dotted name:
+    what another module imports from it by that name."""
+    return {_dotted(module): _imports(_imported_as_it_loads(tree), _package(module))
+            for module, tree in trees.items()}
+
+
 @functools.lru_cache(maxsize=None)
 def _exports() -> dict[str, dict[str, set[str]]]:
-    """What each name a module of :data:`APP` imports as it loads stands for,
-    by the module's dotted name: what another module imports from it by that
-    name."""
-    return {_dotted(module): _imports(_imported_as_it_loads(tree), _package(module))
-            for module, tree in _trees().items()}
+    """:func:`_exports_of` each module of :data:`APP`."""
+    return _exports_of(_trees())
 
 
-def _followed(name: str, seen: frozenset = frozenset()) -> set[str]:
+def _followed(name: str, seen: frozenset = frozenset(), exports=None) -> set[str]:
     """The full names *name* stands for once the import that gives its module
     that name is followed: ``...install.installer.write_manifest`` is
-    ``...domain.manifest.write_manifest``, which the installer imports."""
+    ``...domain.manifest.write_manifest``, which the installer imports. The
+    imports are those of :data:`APP` (:func:`_exports`), or *exports*."""
+    exports = _exports() if exports is None else exports
     module, _, attr = name.rpartition(".")
-    targets = _exports().get(module, {}).get(attr)
+    targets = exports.get(module, {}).get(attr)
     if not targets or name in seen:
         return {name}
-    return set().union(*(_followed(target, seen | {name}) for target in targets))
+    return set().union(*(_followed(target, seen | {name}, exports) for target in targets))
 
 
-def _qualified(node: ast.AST, bound: dict[str, set[str]], own: dict[str, str]) -> set[str]:
+def _qualified(node: ast.AST, bound: dict[str, set[str]], own: dict[str, str], exports=None) -> set[str]:
     """The full names *node*, a name or an attribute, stands for, by the
     imports of its module (*bound*) and the functions and classes it defines
-    (*own*)."""
+    (*own*), each import followed through the modules of :data:`APP`, or
+    those *exports* gives (:func:`_followed`)."""
     if isinstance(node, ast.Name):
         names = set(bound.get(node.id, set()))
         if node.id in own and node.id not in bound:
             names.add(own[node.id])
         if node.id in ("os", "shutil"):
             names.add(node.id)
-        return set().union(*(_followed(name) for name in names))
+        return set().union(*(_followed(name, exports=exports) for name in names))
     if isinstance(node, ast.Attribute):
-        return set().union(*(_followed(f"{name}.{node.attr}") for name in _qualified(node.value, bound, own)))
+        return set().union(*(_followed(f"{name}.{node.attr}", exports=exports)
+                             for name in _qualified(node.value, bound, own, exports)))
     return set()
 
 
@@ -890,11 +907,16 @@ class _Program:
     bind, each class's bases, and the classes of the values it can tell: a
     function's annotated parameter, a name a function or a module binds to a
     constructor's call or to the call of a function that returns a class's
-    value, by its annotation or a ``return`` of a constructor's call, an
-    attribute of ``self`` a class annotates or sets from such a call or from
-    such a name of its method, and an attribute of any of those."""
+    value, by its annotation or a ``return`` of a constructor's call, such a
+    name of a module imported from it or named on it, an attribute of
+    ``self`` a class annotates or sets from such a call or from such a name of
+    its method, and an attribute of any of those."""
 
     def __init__(self, trees: dict[str, ast.Module]):
+        # What the program's own modules import as they load, which its
+        # names are followed through, and each module by its dotted name.
+        self.exports = _exports_of(trees)
+        self.modules = {_dotted(module): module for module in trees}
         self.defs = {module: _scopes(tree) for module, tree in trees.items()}
         self.names = {
             module: (_imports(ast.walk(tree), _package(module)),
@@ -1010,7 +1032,7 @@ class _Program:
         return found
 
     def _qualified(self, node: ast.AST, bound, own) -> set[str]:
-        return _qualified(node, bound, own) if isinstance(node, (ast.Name, ast.Attribute)) else set()
+        return _qualified(node, bound, own, self.exports) if isinstance(node, (ast.Name, ast.Attribute)) else set()
 
     def _classes_in(self, node: ast.AST | None, bound, own) -> set[str]:
         """The classes of :data:`APP` an annotation or a constructor's call
@@ -1128,7 +1150,7 @@ class _Program:
         if not (isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load)):
             return set(), False
         bound, own = self.names[module]
-        found = set().union(*(self.functions.get(name, set()) for name in _qualified(node, bound, own)))
+        found = set().union(*(self.functions.get(name, set()) for name in self._qualified(node, bound, own)))
         if isinstance(node, ast.Name):
             for depth in range(len(scope), -1, -1):
                 nested = self.nested.get((module, scope[:depth]), {})
@@ -1153,9 +1175,29 @@ class _Program:
         classes = self.value_classes(receiver, module, scope)
         if classes:
             return found | self.methods_named(classes, node.attr), False
-        # A module's name, or a literal: its full name above says what it is.
+        # A literal, or a value whose every full name says what it is: any
+        # other is one the lever cannot tell.
         literal = (ast.Constant, ast.JoinedStr, ast.Dict, ast.List, ast.Set, ast.Tuple)
-        return found, not (bool(named) or isinstance(receiver, literal))
+        said = bool(named) and all(self._says_what_it_is(name) for name in named)
+        return found, not (said or isinstance(receiver, literal))
+
+    def _says_what_it_is(self, name: str) -> bool:
+        """Whether the full name *name* says what its value is: a module, a
+        class or a function of the program, or a name from outside
+        :data:`APP`, whose values have no method of the backend's."""
+        return (name in self.modules or name in self.classes or name in self.functions
+                or not name.startswith(f"{PACKAGE}."))
+
+    def _bound_elsewhere(self, node: ast.AST, bound, own) -> set[str]:
+        """The classes of the value another module of the program binds by
+        the name *node*, a name or an attribute, stands for: its own name of
+        a constructor's call or of what :class:`_Program` reads as one."""
+        found = set()
+        for name in self._qualified(node, bound, own):
+            home, _, attr = name.rpartition(".")
+            if home in self.modules:
+                found |= self.module_types[self.modules[home]].get(attr, set())
+        return found
 
     def value_classes(self, node: ast.AST, module: str, scope: tuple[str, ...],
                       seen: frozenset = frozenset()) -> set[str]:
@@ -1175,10 +1217,14 @@ class _Program:
                         kinds |= self.value_classes(value, module, scope[:depth], seen | {(where, node.id)})
                 if kinds:
                     return self._families(kinds)
-            return self._families(self.module_types[module].get(node.id, set()))
+            kinds = self.module_types[module].get(node.id, set())
+            return self._families(kinds or self._bound_elsewhere(node, bound, own))
         if isinstance(node, ast.Call):
             return self._families(self._made_by(node, bound, own))
         if isinstance(node, ast.Attribute):
+            kinds = self._bound_elsewhere(node, bound, own)
+            if kinds:
+                return self._families(kinds)
             owners = self.value_classes(node.value, module, scope, seen)
             kinds = set().union(*(self.attr_types.get(name, {}).get(node.attr, set())
                                   for owner in owners for name in self.ancestors(owner)))
@@ -1417,7 +1463,7 @@ def test_each_listed_function_names_the_full_disk_cases_that_fail_its_write_or_w
     assert _case_problems([CARRY, CALLERS, ALLOWED, ELSEWHERE, REACHED], _cases()) == []
 
 
-def test_the_case_check_fails_for_an_entry_with_neither_an_unknown_id_and_a_case_no_entry_names():
+def test_the_case_check_fails_for_an_entry_with_no_case_or_reason_for_an_unknown_id_and_for_a_case_no_entry_names():
     tables = [
         {("a.py", "named"): Site({}, "", ("known", "unknown")), ("a.py", "neither"): Site({}, "", ())},
         {("b.py", "reason"): Reached("loops", (), "", "why none does")},
@@ -1444,12 +1490,17 @@ def test_each_method_named_on_a_value_the_lever_cannot_tell_is_listed():
     assert _untold_problems(_lever(_app_graph(), _starts()), UNRESOLVED) == []
 
 
+def _at_import_problems(graph: _Graph, lever: _Lever) -> list[str]:
+    """Each reference *graph* holds that a module makes as it loads, outside
+    any function, to a function that passes the copy's error on (*lever*)."""
+    return sorted(f"{module}::{function} -> {_short(target)}" for (module, function), targets in graph.at_import.items()
+                  for target in targets if target in lever.passing)
+
+
 def test_no_module_refers_to_what_passes_the_copys_error_on_as_it_loads():
     graph = _app_graph()
-    passing = _lever(graph, _starts()).passing
 
-    assert sorted(f"{module}::{function} -> {_short(target)}" for (module, function), targets in graph.at_import.items()
-                  for target in targets if target in passing) == []
+    assert _at_import_problems(graph, _lever(graph, _starts())) == []
 
 
 #: The module of the copy each form of a caller below calls.
@@ -1521,27 +1572,102 @@ CALLER_FORMS = {
         "def f(key, name):\n    try:\n        r(key, name)\n    except Exception:\n        pass\n",
         {"r": "passes it on"},
     ),
+    "annotated-parameter": (
+        "class C:\n    def g(self, key, name):\n        install_dataset_from_catalog(key, name)\n\n"
+        "def f(made: C, key, name):\n    try:\n        made.g(key, name)\n    except Exception:\n        pass\n",
+        {"C.g": "passes it on", "f": "catches"},
+    ),
+    "attribute-of-self-a-constructor-sets": (
+        "class C:\n    def g(self, key, name):\n        install_dataset_from_catalog(key, name)\n\n"
+        "class User:\n    def __init__(self):\n        self.held = C()\n\n"
+        "    def f(self, key, name):\n        try:\n            self.held.g(key, name)\n        except Exception:\n"
+        "            pass\n",
+        {"C.g": "passes it on", "User.f": "catches"},
+    ),
+    "name-the-module-binds": (
+        "class C:\n    def g(self, key, name):\n        install_dataset_from_catalog(key, name)\n\n"
+        "HELD = C()\n\n"
+        "def f(key, name):\n    try:\n        HELD.g(key, name)\n    except Exception:\n        pass\n",
+        {"C.g": "passes it on", "f": "catches"},
+    ),
+    "nested-function": (
+        "def f(key, names):\n    def one(name):\n        install_dataset_from_catalog(key, name)\n\n"
+        "    for name in names:\n        try:\n            one(name)\n        except Exception:\n            pass\n",
+        {"f.one": "passes it on", "f": "catches, loops"},
+    ),
+    "two-hops": (
+        "def h(key, name):\n    return install_dataset_from_catalog(key, name)\n\n"
+        "def g(key, name):\n    return h(key, name)\n\n"
+        "def f(key, name):\n    try:\n        g(key, name)\n    except Exception:\n        pass\n",
+        {"h": "passes it on", "g": "passes it on", "f": "catches"},
+    ),
+    "re-export": (
+        "from utk_curio.backend.app.datasets.install import install_dataset_from_catalog as add\n\n"
+        "def f(key, name):\n    try:\n        add(key, name)\n    except Exception:\n        pass\n",
+        {"f": "catches"},
+    ),
+    "imported-instance": (
+        "from utk_curio.backend.app.datasets.application.holder import HOLDER\n\n"
+        "def f(key, name):\n    try:\n        HOLDER.g(key, name)\n    except Exception:\n"
+        "        logger.warning('not copied')\n",
+        {"f": "catches"},
+    ),
+    "module-dot-instance": (
+        "from utk_curio.backend.app.datasets.application import holder\n\n"
+        "def f(key, name):\n    try:\n        holder.HOLDER.g(key, name)\n    except Exception:\n"
+        "        logger.warning('not copied')\n",
+        {"f": "catches"},
+    ),
 }
 
+#: A module of the program of a form that binds a value of a class whose
+#: method ``g`` makes the copy (``HOLDER``), and one a function makes whose
+#: class the lever cannot tell (``MADE``).
+FORM_HOLDER = "datasets/application/holder.py"
+HOLDER_SOURCE = (
+    "from utk_curio.backend.app.datasets.install.installer import install_dataset_from_catalog\n\n"
+    "class C:\n    def g(self, key, name):\n        install_dataset_from_catalog(key, name)\n\n"
+    "def make(kind):\n    return kind()\n\n"
+    "HOLDER = C()\nMADE = make(C)\n"
+)
 
-def _form_lever(source: str) -> _Lever:
-    """:func:`_lever` of a program of two modules: the installer's copy, and
-    *source*, a module that imports it."""
+#: The modules a form of a caller imports from beside the installer's, by
+#: the form.
+FORM_MODULES = {
+    "re-export": {"datasets/install/__init__.py": "from .installer import install_dataset_from_catalog\n"},
+    "imported-instance": {FORM_HOLDER: HOLDER_SOURCE},
+    "module-dot-instance": {FORM_HOLDER: HOLDER_SOURCE},
+}
+
+#: The copy each form of a caller meets: the installer's.
+FORM_START = (FORM_INSTALLER, "install_dataset_from_catalog")
+
+
+def _form_graph(source: str, modules: dict[str, str] | None = None) -> _Graph:
+    """:func:`_graph` of a program of the installer's copy, *source*, a
+    module that imports it, and *modules*, by their paths in :data:`APP`."""
     trees = {
         FORM_INSTALLER: ast.parse("def install_dataset_from_catalog(key, name):\n    pass\n"),
         "datasets/application/form.py": ast.parse(
             "import logging\n\nfrom utk_curio.backend.app.datasets.install.installer import "
             f"install_dataset_from_catalog\n\nlogger = logging.getLogger(__name__)\n\n{source}"
         ),
+        **{module: ast.parse(text) for module, text in (modules or {}).items()},
     }
-    return _lever(_graph(trees), {(FORM_INSTALLER, "install_dataset_from_catalog")})
+    return _graph(trees)
+
+
+def _form_lever(source: str, modules: dict[str, str] | None = None) -> _Lever:
+    """:func:`_lever` of :func:`_form_graph`'s program, from the installer's
+    copy."""
+    return _lever(_form_graph(source, modules), {FORM_START})
 
 
 @pytest.mark.parametrize("form", list(CALLER_FORMS))
 def test_the_lever_tells_what_each_form_of_a_caller_does_with_the_copys_error(form):
     source, does = CALLER_FORMS[form]
 
-    found = {function: what for (module, function), what in _form_lever(source).found.items()
+    found = {function: what for (module, function), what in _form_lever(source, FORM_MODULES.get(form)).found.items()
              if module == "datasets/application/form.py"}
 
     assert found == does
@@ -1572,3 +1698,56 @@ def test_a_method_named_on_a_value_the_lever_cannot_tell_fails_it_until_it_is_li
         "names ['g'] on a value the lever cannot tell: datasets/application/form.py::f, listed with none",
     ]
     assert _untold_problems(lever, {("datasets/application/form.py", "f"): Unresolved(("g",), "a form")}) == []
+
+
+#: Receivers of a kind the lever does not resolve, each in a function ``f``
+#: that names on it the method ``g`` of :data:`FORM_HOLDER`'s class, which
+#: makes the copy: a name another module binds to what a function makes,
+#: which the lever cannot read, an attribute of a subscript, and one of a
+#: call's result.
+UNTOLD_RECEIVERS = {
+    "made-in-another-module": (
+        "from utk_curio.backend.app.datasets.application.holder import MADE\n\n"
+        "def f(key, name):\n    MADE.g(key, name)\n"
+    ),
+    "attribute-of-a-subscript": "def f(held, key, name):\n    held[0].value.g(key, name)\n",
+    "attribute-of-a-calls-result": "def f(make, key, name):\n    make().value.g(key, name)\n",
+}
+
+
+@pytest.mark.parametrize("receiver", list(UNTOLD_RECEIVERS))
+def test_a_method_named_on_a_receiver_of_a_kind_the_lever_does_not_resolve_is_untold(receiver):
+    lever = _form_lever(UNTOLD_RECEIVERS[receiver], {FORM_HOLDER: HOLDER_SOURCE})
+
+    assert lever.untold == {("datasets/application/form.py", "f"): {"g"}}
+
+
+def test_the_reached_check_fails_for_an_entry_that_lists_another_doing_or_other_starts():
+    lever = _form_lever(CALLER_FORMS["log-and-go-on"][0])
+    where = ("datasets/application/form.py", "f")
+
+    assert _reached_problems(lever, {where: Reached("loops", ("installer.install_dataset_from_catalog",), "", "")}) == [
+        "catches, meeting ('installer.install_dataset_from_catalog',): datasets/application/form.py::f, "
+        "listed as loops, meeting ('installer.install_dataset_from_catalog',)",
+    ]
+    assert _reached_problems(lever, {where: Reached("catches", ("installer.another_copy",), "", "")}) == [
+        "catches, meeting ('installer.install_dataset_from_catalog',): datasets/application/form.py::f, "
+        "listed as catches, meeting ('installer.another_copy',)",
+    ]
+
+
+def test_the_untold_check_fails_for_an_entry_whose_function_names_no_such_method():
+    lever = _form_lever(CALLER_FORMS["log-and-go-on"][0])
+
+    assert lever.untold == {}
+    assert _untold_problems(lever, {("datasets/application/form.py", "f"): Unresolved(("g",), "a form")}) == [
+        "listed, but names no such method on such a value: datasets/application/form.py::f",
+    ]
+
+
+def test_the_check_at_import_fails_for_a_module_that_names_what_passes_the_copys_error_on_as_it_loads():
+    graph = _form_graph("copy = install_dataset_from_catalog\n")
+
+    assert _at_import_problems(graph, _lever(graph, {FORM_START})) == [
+        "datasets/application/form.py::<module> -> installer.install_dataset_from_catalog",
+    ]

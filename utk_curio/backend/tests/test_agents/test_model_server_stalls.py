@@ -247,10 +247,12 @@ def _whole(server):
 
 @pytest.mark.parametrize("framing", ["until close", "chunked"])
 @pytest.mark.parametrize("asked", ["whole", "streamed"])
-def test_a_stream_its_server_stops_feeding_ends_once_silent_for_the_limit_and_says_so(model_server, asked, framing):
+def test_a_stream_its_server_stops_feeding_ends_once_silent_for_the_limit_and_says_so(
+        model_server, asked, framing, monkeypatch):
     """The answer sends three pieces, then holds its connection open with
     nothing more. The call ends SILENCE_S after the last piece, with an error
     that says the server stopped sending, and nothing is asked again."""
+    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server("stall", chunked=framing == "chunked")
     pieces, outcome = ([], _whole(server)) if asked == "whole" else _streamed(server)
     message = str(outcome)
@@ -261,11 +263,12 @@ def test_a_stream_its_server_stops_feeding_ends_once_silent_for_the_limit_and_sa
 
 
 @pytest.mark.parametrize("asked", ["whole", "streamed"])
-def test_a_slow_but_steady_stream_stays_alive(model_server, asked):
+def test_a_slow_but_steady_stream_stays_alive(model_server, asked, monkeypatch):
     """Its first chunk comes later than SILENCE_S, as while a long prompt is
     read in, then a piece every PACE_S, and the whole answer takes longer than
     FIRST_CHUNK_S: the silence limit counts only once a chunk has come, and no
     limit is on the whole request."""
+    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server("steady")
     if asked == "whole":
         outcome = _whole(server)
@@ -278,10 +281,12 @@ def test_a_slow_but_steady_stream_stays_alive(model_server, asked):
 
 
 @pytest.mark.parametrize("answer", ["nothing", "headers only"])
-def test_a_request_its_server_never_answers_ends_at_the_first_chunk_limit_and_is_sent_once(model_server, answer):
+def test_a_request_its_server_never_answers_ends_at_the_first_chunk_limit_and_is_sent_once(
+        model_server, answer, monkeypatch):
     """The server holds the request past FIRST_CHUNK_S, with no answer at all
     or with only its headers. The call ends then, saying so, and the request
     is not sent again: a new try would wait as long."""
+    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(answer)
     outcome = _whole(server)
     message = str(outcome)
@@ -291,11 +296,13 @@ def test_a_request_its_server_never_answers_ends_at_the_first_chunk_limit_and_is
 
 
 @pytest.mark.parametrize("status, asks", [(503, 2), (504, 1)])
-def test_a_request_turned_down_at_once_is_sent_again_and_a_gateway_timeout_is_not(model_server, status, asks):
+def test_a_request_turned_down_at_once_is_sent_again_and_a_gateway_timeout_is_not(
+        model_server, status, asks, monkeypatch):
     """A 503 came back at once, before the server began to answer: the request
     is sent again, as the SDK's own retries did, and the reply arrives. A 504
     says a gateway before the server gave up waiting on it, which a new try
     would wait on as long: the call fails with it."""
+    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(str(status), "at once")
     outcome = _whole(server)
     if status == 503:
@@ -326,13 +333,14 @@ def test_a_turn_whose_model_server_stops_sending_answers_that_it_stopped(
     assert (answer.status_code, STOPPED in str(body.get("error"))) == (502, True), body
 
 
-def test_the_evaluation_runs_no_case_again_whose_model_server_stopped_sending(model_server):
+def test_the_evaluation_runs_no_case_again_whose_model_server_stopped_sending(model_server, monkeypatch):
     """The run route answers 502 for every turn whose model call failed, and
     the evaluation's runner runs such a case again, but not one whose server
     stopped sending: the new try would wait out the silence too."""
     from utk_curio.tools import skill_eval_worker
 
     assert skill_eval_worker._transient(502, "the run answered 502: agent run failed: Connection error.")
+    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server("stall")
     error = f"the run answered 502: agent run failed: {_whole(server)}"
     assert not skill_eval_worker._transient(502, error), error
@@ -344,6 +352,7 @@ def test_the_grader_is_not_asked_again_once_its_model_server_stopped_sending(mod
     from utk_curio.backend.app.agents.evaluation import skill_evals
     from utk_curio.tools import skill_eval_worker
 
+    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server("stall")
     monkeypatch.setattr(skill_eval_worker, "RETRY_WAITS_S", (0, 0))
     monkeypatch.setattr(skill_eval_worker.provider_config, "resolve_llm", lambda *args, **kwargs: server.config())

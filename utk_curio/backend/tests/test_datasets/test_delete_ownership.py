@@ -189,11 +189,16 @@ def _hers(user, dataset_id: str) -> Path:
 
 def _left_of(user, dataset_id: str) -> list[str]:
     """What the store of *user* holds of *dataset_id*: each name in it that
-    names the dataset's folder, a folder set aside or cut short among them."""
+    names the dataset's folder, a folder set aside or cut short among them,
+    but the file of the folder's install lock, which each install of the
+    dataset's output leaves beside the folder."""
     import os
 
     store = _hers(user, dataset_id).parent
-    return sorted(name for name in os.listdir(store) if f"{dataset_id}@1" in name) if store.is_dir() else []
+    lock = f".{dataset_id}@1.install.lock"
+    if not store.is_dir():
+        return []
+    return sorted(name for name in os.listdir(store) if f"{dataset_id}@1" in name and name != lock)
 
 
 def _unpublished(client, dataset_id: str):
@@ -365,6 +370,77 @@ def test_an_unpublish_replaces_her_copy_whose_manifest_names_a_file_outside_it(
     assert load_dataset_manifest(hers).data_file == "data/out.csv"
     assert (hers / "data" / "out.csv").read_text(encoding="utf-8") == "a,b\n1,2\n"
     assert outside.read_text(encoding="utf-8") == "a,b\n9,9\n"
+
+
+def _her_folder_left_aside(db, client, catalog_root, monkeypatch, dataset_id: str):
+    """alice unpublishes a dataset she published while her copy of it is cut
+    short, its manifest with no data file: the copy of the entry fails, and
+    her folder, set aside for it, cannot be put back once. The unpublish
+    answers 500. Returns alice, the entry, and the copy of the entry's rows'
+    needs that the test refused, to put back."""
+    import os
+    import shutil
+
+    from utk_curio.backend.app.datasets.install import carry
+
+    alice = _make_user(db, "alice", "alice-tok")
+    pub_dir = _publish_dir(catalog_root, dataset_id, publisher=str(alice))
+    hers = _hers(alice, dataset_id)
+    (hers / "data").mkdir(parents=True)
+    shutil.copy2(pub_dir / "manifest.json", hers / "manifest.json")
+    from_catalog = carry.from_catalog
+    monkeypatch.setattr(carry, "from_catalog", _refused)
+    real_replace = os.replace
+    refused = []
+
+    def replace(source, target, *args, **kwargs):
+        if not refused and Path(source).name.endswith(".aside") and Path(target) == hers:
+            refused.append(Path(source).name)
+            _refused()
+        return real_replace(source, target, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace)
+
+    status, said = _unpublished(client, dataset_id)
+
+    assert (status, len(refused)) == (500, 1), (status, said, refused)
+    return alice, pub_dir, from_catalog
+
+
+def test_a_delete_after_an_unpublish_that_could_not_put_her_folder_back_leaves_nothing_of_it(
+    app, db, client, catalog_root, monkeypatch,
+):
+    """After an unpublish that could not put alice's folder back, as above,
+    her delete of the dataset answers 200, and her store holds nothing of
+    it, the folder set aside among what it held."""
+    dataset_id = "computed.deleted-after-aside"
+    alice, pub_dir, _from_catalog = _her_folder_left_aside(db, client, catalog_root, monkeypatch, dataset_id)
+
+    resp = client.delete(f"/api/datasets/{dataset_id}", headers=auth_headers("alice-tok"))
+
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    assert not pub_dir.exists()
+    assert _left_of(alice, dataset_id) == []
+
+
+def test_an_unpublish_whose_copy_is_whole_drops_a_folder_an_earlier_one_set_aside(
+    app, db, client, catalog_root, monkeypatch,
+):
+    """After an unpublish that could not put alice's folder back, as above,
+    her next unpublish copies the entry whole: it answers 200, and her store
+    holds the entry's copy, and nothing else of it."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    dataset_id = "computed.unpublished-after-aside"
+    alice, pub_dir, from_catalog = _her_folder_left_aside(db, client, catalog_root, monkeypatch, dataset_id)
+    monkeypatch.setattr(carry, "from_catalog", from_catalog)
+
+    status, said = _unpublished(client, dataset_id)
+
+    assert status == 200, said
+    assert not pub_dir.exists()
+    assert (_hers(alice, dataset_id) / "data" / "out.csv").read_text(encoding="utf-8") == "a,b\n1,2\n"
+    assert _left_of(alice, dataset_id) == [f"{dataset_id}@1"]
 
 
 @pytest.mark.parametrize("entry", ["unnamed-folder", "no-manifest"])

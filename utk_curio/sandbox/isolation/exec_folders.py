@@ -222,8 +222,7 @@ PROTECTED_HARDLINKS = "/proc/sys/fs/protected_hardlinks"
 
 def protected_hardlinks() -> int | None:
     """The value of ``fs.protected_hardlinks``: 1 where an account may give a
-    second name only to a file it owns, or may read and write, so node code
-    never gives one to a fixed copy (:func:`fixed_copy`); None where it
+    second name only to a file it owns, or may read and write; None where it
     cannot be read, as on a system that has no such setting."""
     try:
         with open_regular_file(PROTECTED_HARDLINKS, "r", encoding="ascii") as handle:

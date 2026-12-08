@@ -42,6 +42,11 @@ the colour its code names and returns the row it derived, as
   with the reason and name no path, and keeps nothing of itself, and so do a
   publish, an Apply of a folder and Save a copy into another account whose
   runs' folders alone find no room;
+- an add of all the layers of a group whose second layer finds no room
+  leaves the first layer's folder the store held, its manifest cut short, as
+  it was;
+- an open whose copy of a dataset cut short in the store cannot be removed
+  says why that dataset did not come;
 - unpublishing leaves the publisher's newer output in her store as it is.
 
 Names main lacks are imported inside the tests, so the module imports there
@@ -1423,6 +1428,86 @@ def test_each_action_that_copies_a_datasets_files_says_why_where_the_disk_is_ful
     )
     assert [word for word in done.said.split() if os.sep in word] == [], f"the {action} named a path: {done.said}"
     assert done.left == [], f"the {action} kept {done.left}"
+
+
+#: A manifest a write cut short leaves: not JSON.
+CUT_SHORT = b'{"id": "data.curio.layer-near", "name": "Street la'
+
+
+def test_an_add_of_a_layer_group_whose_second_layer_finds_no_room_leaves_the_folder_his_store_held(
+    client, people, monkeypatch,
+):
+    """bob's store holds the first layer's folder, with the shared catalog's
+    data file and a manifest a write cut short. He adds the group, and the
+    second layer finds no room: the add answers 500 in its words, his folder
+    of the first layer keeps its data file and the same manifest, and his
+    dataflow lists neither layer."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.tests._support.full_disk import NoRoom
+
+    _two_layers(people.catalog)
+    project_id = create_project(client, people.tokens["bob"], name="Bob's layers")
+    bobs = _key(people.bob)
+    near = dataset_dir(bobs, f"{LAYERS[0]}@1")
+    (near / "data").mkdir(parents=True)
+    data = (people.catalog / f"{LAYERS[0]}@1" / "data" / "layer.csv").read_bytes()
+    (near / "data" / "layer.csv").write_bytes(data)
+    (near / "manifest.json").write_bytes(CUT_SHORT)
+    full = NoRoom(monkeypatch)
+    full.fill(dataset_dir(bobs, f"{LAYERS[1]}@1"))
+
+    added = _answer(client.post(f"/api/dataflows/{project_id}/datasets/install",
+                                data=json.dumps({"datasetId": LAYER_GROUP}),
+                                headers=auth_headers(people.tokens["bob"])))
+
+    assert full.failed, "the add wrote nothing where the disk had no room"
+    assert (added.status, "The files of " in added.said, added.said.endswith(NO_ROOM)) == (500, True, True), (
+        added.status, added.said,
+    )
+    assert [what for what, there in (
+        ("its data file", (near / "data" / "layer.csv").is_file()
+         and (near / "data" / "layer.csv").read_bytes() == data),
+        ("its manifest", (near / "manifest.json").is_file() and (near / "manifest.json").read_bytes() == CUT_SHORT),
+    ) if not there] == []
+    assert _listed_in(bobs, project_id) & set(LAYERS) == set()
+
+
+def test_an_open_whose_cut_short_copy_cannot_be_removed_says_why(client, people, monkeypatch):
+    """bob opens a dataflow of his whose spec lists the street survey while
+    his store holds a copy of it cut short, its manifest with no data file,
+    which cannot be removed: the dataflow opens, and its answer says why the
+    survey did not come."""
+    import shutil
+
+    from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+    name = "Bob's survey"
+    made = client.post("/api/projects", data=json.dumps({
+        "name": name, "outputs": [],
+        "spec": {"dataflow": {"name": name, "nodes": [], "edges": [], "datasets": [SURVEY_REF]}},
+    }), headers=auth_headers(people.tokens["bob"]))
+    assert made.status_code == 201, made.get_data(as_text=True)
+    his = dataset_dir(_key(people.bob), f"{SURVEY}@1")
+    shutil.rmtree(his, ignore_errors=True)
+    his.mkdir(parents=True)
+    (his / "manifest.json").write_bytes((people.catalog / f"{SURVEY}@1" / "manifest.json").read_bytes())
+    real_rmtree = shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        if not kwargs.get("ignore_errors", args[0] if args else False) and Path(path) == his:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", rmtree)
+
+    opened = client.get(f"/api/projects/{made.get_json()['id']}", headers=auth_headers(people.tokens["bob"]))
+
+    survey = load_dataset_manifest(people.catalog / f"{SURVEY}@1").name
+    said = str(((opened.get_json(silent=True) or {}).get("project") or {}).get("files_not_copied") or "")
+    assert (opened.status_code, said) == (
+        200, f"The files of {survey} could not be copied: {os.strerror(errno.EACCES)}.",
+    ), opened.get_data(as_text=True)[:400]
 
 
 def test_unpublishing_leaves_the_publishers_newer_output_as_it_is(client, people, draw):
