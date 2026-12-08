@@ -1012,6 +1012,11 @@ class CatalogMutations:
         # (500) later when building the dataflow ref.
         if not item.get("id"):
             item["id"] = dataset_id
+        if not self._found_whole(item):
+            # Gone, or not whole, under its folder's install lock: resolved
+            # once more, which gives the shared catalog's entry where it
+            # holds one, and the add goes on as that item's does.
+            item = deepcopy(self._owner.get_dataset(dataset_id, dataflow_id=dataflow_id))
         if item.get("origin") == "hub":
             dir_name = item.get("dirName")
             if not dir_name:
@@ -1220,6 +1225,37 @@ class CatalogMutations:
         installed_item["installed"] = True
         self._list_collections_named(dataflow_id, item["id"])
         return installed_item
+
+    def _found_whole(self, item: dict[str, Any]) -> bool:
+        """Whether the store's folder of *item*, which an add lists with no
+        copy of its own (an account's own dataset, or an output a play
+        installed), is whole: its manifest loads and names a data file it
+        holds. It is looked at under the folder's install lock, which a copy
+        into the folder holds, with its take-back, from before it makes the
+        folder: a folder found whole there is no take-back's to remove, and
+        the add lists it once the lock is let go. True for an item the add
+        copies itself, the shared catalog's or an output not installed yet,
+        and for one with no folder in the store. A lock that cannot be taken
+        refuses the add in carry's words, status 500."""
+        from utk_curio.backend.app.common.safe_paths import PathTraversalError
+        from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+        from utk_curio.backend.app.datasets.install import carry
+        from utk_curio.backend.app.datasets.install.installer import output_install_lock
+
+        dir_name = item.get("dirName")
+        if item.get("origin") == "hub" or not isinstance(dir_name, str) or not dir_name:
+            return True
+        try:
+            folder = dataset_dir(self._paths._user_key(), dir_name)
+        except (ValueError, PathTraversalError):
+            return True
+        with contextlib.ExitStack() as held:
+            try:
+                held.enter_context(output_install_lock(folder))
+            except OSError as error:
+                logger.warning("The install lock of %s could not be taken", dir_name, exc_info=True)
+                raise DatasetCatalogError(carry.files_not_copied(item.get("title") or dir_name, error), 500) from error
+            return _whole(folder)
 
     def _list_collections_named(self, dataflow_id: str, dataset_id: str) -> None:
         """List in the dataflow *dataflow_id* each collection the rows of this
