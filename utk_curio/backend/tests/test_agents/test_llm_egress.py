@@ -148,7 +148,8 @@ def _clients_made(monkeypatch) -> list:
 
 
 def _sdk_clients(monkeypatch) -> list:
-    """Each client ``providers._sdk`` makes from now on, as it made it."""
+    """Each client ``providers._sdk`` makes for the rest of the test, as it
+    made it."""
     made: list = []
     make = providers._sdk
 
