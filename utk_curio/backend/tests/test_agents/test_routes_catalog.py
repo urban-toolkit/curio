@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import shutil
 
+import openai
 import pytest
 
 from utk_curio.backend.app.agents.domain import builtin
@@ -19,6 +20,10 @@ from utk_curio.backend.tests._support.agent_routes import (
     _auth,
     _write_def,
 )
+
+#: The OpenAI SDK's own client, as this module found it, before any test's
+#: stand-in took its place.
+_SDK_OPENAI = openai.OpenAI
 
 
 def _default_coords() -> list[str]:
@@ -992,6 +997,67 @@ class TestProviderModels:
         body = replayed.get_json()
         assert body["source"] == "remembered"
         assert body["models"] == ["claude-haiku-4-5"]
+
+    # -- guests and the address check --------------------------------------
+
+    def test_a_hosted_guest_is_refused_as_on_every_llm_route(
+        self, client, guest_user_and_token, monkeypatch
+    ):
+        """A hosted guest has no LLM configuration of its own, so it is
+        refused here with the words and the 403 of API Settings' other LLM
+        routes, before any SDK is made (``_no_real_calls`` fails a test that
+        makes one)."""
+        from utk_curio.backend import config
+        from utk_curio.backend.app.users.capabilities import llm_config_refusal
+
+        monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+        guest, token = guest_user_and_token
+        res = client.post(self.URL, headers=_auth(token), json={
+            "apiType": "openai_compatible", "baseUrl": "https://llm.example.org/v1", "apiKey": "sk-typed",
+        })
+        assert (res.status_code, res.get_json()) == (403, {"error": llm_config_refusal(guest)})
+
+    def test_the_guest_of_a_start_without_deploy_lists_as_an_account_does(
+        self, client, guest_user_and_token, monkeypatch
+    ):
+        """Without ``--deploy`` the guest is the one local user and owns its
+        configurations, so it is offered the list, and the listing goes out
+        as the SDK makes it, with no HTTP client of Curio's."""
+        llm_deployment.start_without_deploy(monkeypatch)
+        seen = self._fake_openai(monkeypatch, models=["gemma4"])
+        _, token = guest_user_and_token
+        res = client.post(self.URL, headers=_auth(token), json={
+            "apiType": "openai_compatible", "baseUrl": "https://llm.example.org/v1", "apiKey": "sk-typed",
+        })
+        assert res.status_code == 200, res.get_data(as_text=True)
+        assert res.get_json()["models"] == ["gemma4"]
+        assert seen["base_url"] == "https://llm.example.org/v1"
+        assert "http_client" not in seen
+
+    def test_a_listing_the_address_check_refuses_replays_the_last_one(
+        self, client, user_and_token, monkeypatch
+    ):
+        """On a hosted stack a typed endpoint is asked through the address
+        check (``llm_egress``), by the SDK itself: one whose host has no
+        public address is never asked, and what it listed before is offered
+        with the check's words alone."""
+        from utk_curio.backend.app.agents.infrastructure import llm_egress
+
+        _, token = user_and_token
+        body_json = {"apiType": "openai_compatible", "baseUrl": "https://llm.example.org/v1", "apiKey": "sk-typed"}
+        self._fake_openai(monkeypatch, models=["gemma4"])
+        assert client.post(self.URL, headers=_auth(token), json=body_json).status_code == 200
+
+        asked, dialled = [], []
+        monkeypatch.setattr(openai, "OpenAI", _SDK_OPENAI)
+        monkeypatch.setattr(llm_egress, "_resolver", lambda host: asked.append(host) or ["10.0.0.5"])
+        monkeypatch.setattr(llm_egress, "_dialer", dialled.append)
+        res = client.post(self.URL, headers=_auth(token), json=body_json)
+
+        assert res.status_code == 200, res.get_data(as_text=True)
+        body = res.get_json()
+        assert (body["source"], body["models"], body["warning"]) == ("remembered", ["gemma4"], llm_egress.refusal())
+        assert (asked, dialled) == (["llm.example.org"], [])
 
     def test_requires_auth(self, client):
         assert client.post(self.URL, json={}).status_code == 401
