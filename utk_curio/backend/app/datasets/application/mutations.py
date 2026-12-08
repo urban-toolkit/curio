@@ -2059,38 +2059,52 @@ class CatalogMutations:
         #    used to surface as a hardcoded success and a reappearing row (#173).
         #    A saved output's records of the runs' folders its rows name are
         #    read first: the folders go with it once nothing else names them.
+        #    All of it under the install lock of each of its folders, which an
+        #    install or an unpublish of the dataset into her store holds while
+        #    it makes, replaces or puts back the folder: each such action ends
+        #    before the delete removes the folder, or waits for the delete.
         from utk_curio.backend.app.datasets.install import media_records
 
         deleted_any = False
         failed_dirs: list[str] = []
         recorded: set[str] = set()
-        for dataset_root in list_user_datasets(user_key):
-            base = dataset_root.name.split("@")[0]
-            if base == dataset_id or dataset_root.name == dataset_id:
-                recorded |= media_records.recorded_folders(dataset_root)
-                shutil.rmtree(dataset_root, ignore_errors=True)
-                if dataset_root.exists():
-                    # One retry for transient locks, then report honestly.
+        own = [dataset_root for dataset_root in list_user_datasets(user_key)
+               if dataset_root.name.split("@")[0] == dataset_id or dataset_root.name == dataset_id]
+        with contextlib.ExitStack() as held:
+            try:
+                held.enter_context(install_locks(dict.fromkeys(
+                    [*own, *_folders_set_aside(user_key, dataset_id)], dataset_id,
+                )))
+            except DatasetCatalogError:
+                # A lock whose file found no room, logged: her folders stay
+                # as they are, each named as one the delete left.
+                failed_dirs = [dataset_root.name for dataset_root in own]
+            else:
+                for dataset_root in own:
+                    recorded |= media_records.recorded_folders(dataset_root)
                     shutil.rmtree(dataset_root, ignore_errors=True)
-                if dataset_root.exists():
-                    logger.warning(
-                        "delete_dataset left files behind in %s (locked?)",
-                        dataset_root.name,
-                    )
-                    failed_dirs.append(dataset_root.name)
-                    # Row deliberately kept: the dir is still on disk, so the
-                    # catalog should keep listing it rather than hide a dataset
-                    # whose files remain (#173 reported the opposite as a bug).
-                else:
-                    deleted_any = True
-                    from utk_curio.backend.app.datasets.repositories import (
-                        index as index_repo,
-                    )
+                    if dataset_root.exists():
+                        # One retry for transient locks, then report honestly.
+                        shutil.rmtree(dataset_root, ignore_errors=True)
+                    if dataset_root.exists():
+                        logger.warning(
+                            "delete_dataset left files behind in %s (locked?)",
+                            dataset_root.name,
+                        )
+                        failed_dirs.append(dataset_root.name)
+                        # Row deliberately kept: the dir is still on disk, so the
+                        # catalog should keep listing it rather than hide a dataset
+                        # whose files remain (#173 reported the opposite as a bug).
+                    else:
+                        deleted_any = True
+                        from utk_curio.backend.app.datasets.repositories import (
+                            index as index_repo,
+                        )
 
-                    index_repo.safe_forget(user_key, dataset_root.name)
-        # And what an unpublish set aside of its folders and could not put
-        # back (:func:`_her_folder_back`).
-        _drop_beside(user_datasets_dir(user_key), f".{dataset_id}@", _ASIDE)
+                        index_repo.safe_forget(user_key, dataset_root.name)
+                # And what an unpublish set aside of its folders and could not
+                # put back (:func:`_her_folder_back`).
+                _drop_beside(user_datasets_dir(user_key), f".{dataset_id}@", _ASIDE)
 
         if deleted_any:
             # A collection's thumbnails, cached bucket files and derived
@@ -2334,6 +2348,31 @@ def _drop_beside(folder: Path, start: str, end: str) -> None:
                 path.unlink(missing_ok=True)
         except OSError:
             logger.warning("What was set aside of %s could not be removed", of, exc_info=True)
+
+
+def _folders_set_aside(user_key: str, dataset_id: str) -> list[Path]:
+    """The folders of *dataset_id* in the store of the account *user_key*
+    that what an unpublish set aside and could not put back belongs to
+    (:func:`_her_folder_back`), whether the folder is there or not: a name
+    ``.<id>@<major>.<hex>.aside`` belongs to the folder ``<id>@<major>``."""
+    from utk_curio.backend.app.common.safe_paths import PathTraversalError
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+
+    store = user_datasets_dir(user_key)
+    start = f".{dataset_id}@"
+    try:
+        names = [path.name for path in store.iterdir()] if store.is_dir() else []
+    except OSError:
+        return []  # the delete's own look at what was set aside logs it
+    folders: set[Path] = set()
+    for name in names:
+        if not (name.startswith(start) and name.endswith(_ASIDE)):
+            continue
+        try:
+            folders.add(dataset_dir(user_key, f"{dataset_id}@{name[len(start):].split('.', 1)[0]}"))
+        except (ValueError, PathTraversalError):
+            continue
+    return sorted(folders)
 
 
 def _gives_a_copy(catalog_dir: Path):
