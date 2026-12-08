@@ -552,6 +552,25 @@ UNRESOLVED = {
     ("agents/application/proposals/cards.py", "_draft_card_payload"): Unresolved(
         ("preview",), "result.preview, a field of a package build's result read as a value, which calls nothing",
     ),
+    ("collaboration/dataflow_docs.py", "_DocLock.__enter__"): Unresolved(
+        ("acquire",), "self._lock, the lock threading.RLock() makes in its __init__, whose acquire is threading's",
+    ),
+    ("common/file_locks.py", "exclusive_lock"): Unresolved(
+        ("acquire",), "thread_lock, the threading.Lock keyed_thread_lock returns, whose acquire is threading's",
+    ),
+    ("common/shared_budgets.py", "Semaphore.acquire"): Unresolved(
+        ("acquire",),
+        "self._alone, the semaphore threading.BoundedSemaphore() makes in its __init__, whose acquire is threading's",
+    ),
+    ("discovery/infrastructure/mount_proxy.py", "MountProxy._handle"): Unresolved(
+        ("acquire",),
+        "self._tunnels, the semaphore threading.BoundedSemaphore() makes in its __init__, whose acquire is threading's",
+    ),
+    ("discovery/infrastructure/mount_proxy.py", "MountProxy._serve"): Unresolved(
+        ("acquire",),
+        "self._connections, the semaphore threading.BoundedSemaphore() makes in its __init__, whose acquire is "
+        "threading's",
+    ),
 }
 
 #: Each form of a reference the scan finds, in a function ``f`` of carry's
@@ -830,13 +849,28 @@ ENTRY_DECORATORS = frozenset({"route", "get", "post", "put", "delete", "patch", 
 #: The methods Python calls itself, which a reference to their class reaches.
 DUNDERS = frozenset({"__init__", "__post_init__", "__new__", "__enter__", "__exit__", "__call__"})
 
-#: The modules a call of which makes a value whose methods are not the
-#: backend's: ``threading``'s locks, semaphores and threads.
-OUTSIDE_MODULES = frozenset({"threading"})
+#: What the lever tells a value is: an instance of a class of :data:`APP`,
+#: the class itself, a module, a function or a method of :data:`APP`, or a
+#: name an import binds from outside :data:`APP`.
+INSTANCE, CLASS, MODULE, FUNCTION, METHOD, OUTSIDE = "instance", "class", "module", "function", "method", "outside"
 
-#: The class of a value :data:`OUTSIDE_MODULES` make, among the classes the
-#: lever tells.
-OUTSIDE = "<outside>"
+#: The decorators that leave a function, and what it returns, as they are.
+PLAIN_DECORATORS = frozenset({"abstractmethod", "cache", "classmethod", "lru_cache", "staticmethod", "wraps"})
+
+#: The decorators that make a method a property, read as what it returns.
+PROPERTIES = frozenset({"property", "cached_property"})
+
+#: The decorators of a property's other parts, which bind no other value.
+PROPERTY_PARTS = frozenset({"setter", "deleter", "getter"})
+
+#: The decorators that make a function one that makes a context manager.
+MANAGERS = frozenset({"contextmanager", "asynccontextmanager"})
+
+#: The expressions whose value is a literal's.
+LITERALS = (ast.Constant, ast.JoinedStr, ast.Dict, ast.List, ast.Set, ast.Tuple)
+
+#: The comprehensions, whose targets are their own.
+COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
 def _scopes(tree: ast.Module) -> dict[tuple[str, ...], ast.AST]:
@@ -902,16 +936,69 @@ def _own_nodes(function: ast.AST):
             todo.extend(ast.iter_child_nodes(node))
 
 
+class _Told(NamedTuple):
+    """What the lever tells of a value: the kinds it may be, each with its
+    name, and whether it may be nothing else."""
+
+    kinds: frozenset
+    whole: bool
+
+
+#: A value of no kind the lever tells, and nothing else: a literal's.
+_NOTHING = _Told(frozenset(), True)
+#: A value the lever cannot tell.
+_UNTOLD = _Told(frozenset(), False)
+
+
+def _one(kind: str, name) -> _Told:
+    """A value of the kind *kind* by the name *name*, and nothing else."""
+    return _Told(frozenset({(kind, name)}), True)
+
+
+def _join(parts) -> _Told:
+    """A value that may be what any of *parts* tells."""
+    parts = list(parts)
+    return _Told(frozenset().union(*(part.kinds for part in parts)), all(part.whole for part in parts))
+
+
+def _last(node: ast.AST) -> str:
+    """The last part of the name or the attribute *node*."""
+    return node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", "")
+
+
+def _decorated(node: ast.AST) -> set[str]:
+    """The last part of the name of each decorator of *node*."""
+    return {_last(item.func if isinstance(item, ast.Call) else item) for item in getattr(node, "decorator_list", [])}
+
+
+class _Binding(NamedTuple):
+    """A statement that binds a name or an attribute: how it binds it, what
+    it reads, and the module and the scope it reads that in."""
+
+    how: str
+    what: tuple
+    module: str
+    scope: tuple[str, ...]
+
+
+class _Scope:
+    """A module, a class or a function: its nodes, what it binds by each
+    name, and the names a function declares ``global`` or ``nonlocal``."""
+
+    def __init__(self, kind: str):
+        self.kind = kind
+        self.nodes: list[ast.AST] = []
+        self.binds: dict[str, list[_Binding]] = {}
+        self.globals: set[str] = set()
+        self.nonlocals: set[str] = set()
+
+
 class _Program:
     """What the lever reads of *trees*, modules by their paths in
     :data:`APP`: each module's functions and classes, the names its imports
-    bind, each class's bases, and the classes of the values it can tell: a
-    function's annotated parameter, a name a function or a module binds to a
-    constructor's call or to the call of a function that returns a class's
-    value, by its annotation or a ``return`` of a constructor's call, such a
-    name of a module imported from it or named on it, an attribute of
-    ``self`` a class annotates or sets from such a call or from such a name of
-    its method, and an attribute of any of those."""
+    bind, each class's bases, and what each name and each attribute is bound
+    to, where Python binds it, which tells what a value may be
+    (:meth:`tell`)."""
 
     def __init__(self, trees: dict[str, ast.Module]):
         # What the program's own modules import as they load, which its
@@ -934,8 +1021,22 @@ class _Program:
             bound, own = self.names[module]
             for base in self.defs[module][scope].bases:
                 for found in self._qualified(base, bound, own) & set(self.classes):
-                    self.bases[name].add(found)
-                    self.subs[found].add(name)
+                    self._derives(name, found)
+        # A class an abstract base registers comes from it.
+        for module, tree in trees.items():
+            bound, own = self.names[module]
+            for node in ast.walk(tree):
+                pairs = []
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                        and node.func.attr == "register" and len(node.args) == 1:
+                    pairs.append((node.func.value, node.args[0]))
+                elif isinstance(node, ast.ClassDef):
+                    pairs += [(item.value, ast.Name(id=node.name, ctx=ast.Load())) for item in node.decorator_list
+                              if isinstance(item, ast.Attribute) and item.attr == "register"]
+                for parent, child in pairs:
+                    for above in self._qualified(parent, bound, own) & set(self.classes):
+                        for below in self._qualified(child, bound, own) & set(self.classes):
+                            self._derives(below, above)
         # Each function by its full name: a module's own, and a class's
         # method by its class's; a class's name reaches its Python methods.
         self.functions: dict[str, set[tuple[str, str]]] = {}
@@ -956,34 +1057,32 @@ class _Program:
         for name in self.classes:
             for dunder in DUNDERS:
                 self.functions.setdefault(name, set()).update(self.methods_named(self.ancestors(name), dunder))
-        self.returns: dict[str, set[str]] = {}
-        for module, found in self.defs.items():
+        # The classes that are a Protocol, and the names of the methods a
+        # value of a class from outside APP may have of the program's: each
+        # method of a class of the program that comes from such a class.
+        self.protocols = {name for name, (module, scope) in self.classes.items()
+                          if any(_last(base.value if isinstance(base, ast.Subscript) else base) == "Protocol"
+                                 for base in self.defs[module][scope].bases)}
+        self.outside_methods: dict[str, set[str]] = {}
+        for name, (module, scope) in self.classes.items():
             bound, own = self.names[module]
-            for scope, node in found.items():
-                if len(scope) == 1 and not isinstance(node, ast.ClassDef):
-                    made = self._classes_in(node.returns, bound, own)
-                    for sub in ast.walk(node):
-                        if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Call):
-                            made |= self._classes_in(sub.value, bound, own)
-                    self.returns[f"{_dotted(module)}.{scope[0]}"] = made
-        # A function's names first, which a class's ``self.x = name`` reads.
-        self.local_types: dict[tuple[str, tuple[str, ...]], dict[str, set[str]]] = {}
-        self.local_values: dict[tuple[str, tuple[str, ...]], dict[str, list[ast.AST]]] = {}
-        self.module_types: dict[str, dict[str, set[str]]] = {module: {} for module in trees}
-        for module, found in self.defs.items():
-            bound, own = self.names[module]
-            for scope, node in found.items():
-                if not isinstance(node, ast.ClassDef):
-                    self._read_function(node, self.local_types.setdefault((module, scope), {}),
-                                        self.local_values.setdefault((module, scope), {}), bound, own)
-            self._read_names(trees[module].body, self.module_types[module], bound, own)
-        self.attr_types: dict[str, dict[str, set[str]]] = {name: {} for name in self.classes}
-        for module, found in self.defs.items():
-            bound, own = self.names[module]
-            for scope, node in found.items():
-                if isinstance(node, ast.ClassDef):
-                    self._read_class(module, scope, node, self.attr_types[f"{_dotted(module)}.{'.'.join(scope)}"],
-                                     bound, own)
+            for base in self.defs[module][scope].bases:
+                found = self._qualified(base, bound, own)
+                if found and not found & set(self.classes):
+                    methods = {method for heir in self._closure(name, self.subs) for above in self.ancestors(heir)
+                               for method in self._own_methods(above)}
+                    for package in {full.split(".")[0] for full in found}:
+                        self.outside_methods.setdefault(package, set()).update(methods)
+        # What each scope binds, each attribute's stores by its name, and
+        # the names a comprehension's target or a lambda's parameter binds.
+        self.scopes: dict[str, dict[tuple[str, ...], _Scope]] = {}
+        self.stores: dict[str, list[tuple[ast.AST, _Binding]]] = {}
+        self.inner: set[int] = set()
+        for module, tree in trees.items():
+            self._read_scopes(module, tree)
+        self._told: dict[tuple, _Told] = {}
+        self._open: dict[tuple, int] = {}
+        self._low = 0
         # The functions a class keeps to call later: each keyword of its
         # ``__init__`` it keeps as an attribute of ``self``, by the keyword,
         # and the functions each construction in a function hands it.
@@ -1014,6 +1113,152 @@ class _Program:
                         self.bindings.setdefault(holder, set()).update(functions)
                         grew = True
 
+    def _derives(self, name: str, base: str) -> None:
+        """Record that the class *name* comes from the class *base*."""
+        self.bases[name].add(base)
+        self.subs[base].add(name)
+
+    def _own_methods(self, name: str) -> set[str]:
+        """The names of the methods the class *name* defines itself."""
+        module, scope = self.classes[name]
+        return {node.name for node in self.defs[module][scope].body
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def _read_scopes(self, module: str, tree: ast.Module) -> None:
+        """Each scope of *tree*, the module *module*, with what each of its
+        statements binds, where Python binds it."""
+        scopes = self.scopes[module] = {}
+        package = _package(module)
+
+        def visit(node: ast.AST, path: tuple[str, ...], kind: str) -> None:
+            here = scopes.setdefault(path, _Scope(kind))
+            here.nodes.append(node)
+
+            def bind(name: str, how: str, *what) -> None:
+                here.binds.setdefault(name, []).append(_Binding(how, what, module, path))
+
+            def store(target: ast.AST, how: str, *what) -> None:
+                binding = _Binding(how, what, module, path)
+                if isinstance(target, ast.Name):
+                    bind(target.id, how, *what)
+                elif isinstance(target, ast.Attribute):
+                    self.stores.setdefault(target.attr, []).append((target.value, binding))
+                elif isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) \
+                        and isinstance(target.slice.value, str):
+                    # A name a ``__dict__`` or ``globals()`` holds by its string.
+                    if isinstance(target.value, ast.Attribute) and target.value.attr == "__dict__":
+                        self.stores.setdefault(target.slice.value, []).append((target.value.value, binding))
+                    elif isinstance(target.value, ast.Call) and _last(target.value.func) == "globals":
+                        scopes[()].binds.setdefault(target.slice.value, []).append(binding)
+                elif isinstance(target, (ast.Tuple, ast.List)):
+                    for item in target.elts:
+                        store(item, "unpacked")
+                elif isinstance(target, ast.Starred):
+                    store(target.value, "unpacked")
+
+            if kind == "function":
+                owner = scopes.get(path[:-1])
+                method_of = None
+                if owner is not None and owner.kind == "class" and "staticmethod" not in _decorated(node):
+                    method_of = f"{_dotted(module)}.{'.'.join(path[:-1])}"
+                arguments = node.args
+                positional = [*arguments.posonlyargs, *arguments.args]
+                for index, argument in enumerate([*positional, *arguments.kwonlyargs]):
+                    bind(argument.arg, "parameter", argument, method_of if index == 0 and positional else None)
+                for argument in (arguments.vararg, arguments.kwarg):
+                    if argument is not None:
+                        bind(argument.arg, "packed")
+
+            def walk(item: ast.AST) -> None:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    inside = (*path, item.name)
+                    if isinstance(item, ast.ClassDef):
+                        bind(item.name, "class", inside)
+                    else:
+                        bind(item.name, "defined", item, inside)
+                    visit(item, inside, "class" if isinstance(item, ast.ClassDef) else "function")
+                    return
+                if isinstance(item, ast.Lambda):
+                    return
+                if isinstance(item, COMPREHENSIONS):
+                    for part in item.generators:
+                        walk(part.iter)
+                        for test in part.ifs:
+                            walk(test)
+                    return
+                if isinstance(item, ast.Assign):
+                    for target in item.targets:
+                        store(target, "assigned", item.value)
+                elif isinstance(item, ast.AnnAssign):
+                    store(item.target, "annotated", item.annotation, item.value)
+                elif isinstance(item, ast.AugAssign):
+                    store(item.target, "augmented")
+                elif isinstance(item, (ast.For, ast.AsyncFor)):
+                    store(item.target, "looped")
+                elif isinstance(item, ast.withitem) and item.optional_vars is not None:
+                    store(item.optional_vars, "entered")
+                elif isinstance(item, ast.ExceptHandler) and item.name:
+                    bind(item.name, "caught")
+                elif isinstance(item, ast.NamedExpr):
+                    bind(item.target.id, "assigned", item.value)
+                elif isinstance(item, (ast.Import, ast.ImportFrom)):
+                    for name, full in _imports([item], package).items():
+                        for each in full:
+                            if name != "*":
+                                bind(name, "imported", each)
+                elif isinstance(item, ast.Global):
+                    here.globals.update(item.names)
+                elif isinstance(item, ast.Nonlocal):
+                    here.nonlocals.update(item.names)
+                elif isinstance(item, (ast.MatchAs, ast.MatchStar)) and item.name:
+                    bind(item.name, "matched")
+                elif isinstance(item, ast.MatchMapping) and item.rest:
+                    bind(item.rest, "matched")
+                elif isinstance(item, ast.Call):
+                    self._read_setattr(item, module, path)
+                for child in ast.iter_child_nodes(item):
+                    walk(child)
+
+            for statement in node.body:
+                walk(statement)
+
+        visit(tree, (), "module")
+        # A name a function declares global or nonlocal is bound where it lives.
+        for path, here in scopes.items():
+            if here.kind != "function":
+                continue
+            for name in here.globals:
+                scopes[()].binds.setdefault(name, []).extend(here.binds.pop(name, []))
+            for name in here.nonlocals:
+                moved, outer = here.binds.pop(name, []), path[:-1]
+                while outer and not (scopes[outer].kind == "function" and name in scopes[outer].binds):
+                    outer = outer[:-1]
+                if outer:
+                    scopes[outer].binds[name].extend(moved)
+        # A comprehension's targets and a lambda's parameters are their own.
+        for node in ast.walk(tree):
+            if isinstance(node, COMPREHENSIONS):
+                names = {sub.id for part in node.generators for sub in ast.walk(part.target)
+                         if isinstance(sub, ast.Name)}
+            elif isinstance(node, ast.Lambda):
+                names = {argument.arg for argument in ast.walk(node.args) if isinstance(argument, ast.arg)}
+            else:
+                continue
+            self.inner.update(id(sub) for sub in ast.walk(node)
+                              if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Load) and sub.id in names)
+
+    def _read_setattr(self, call: ast.Call, module: str, path: tuple[str, ...]) -> None:
+        """The store a call of ``setattr`` or ``__setattr__`` makes of an
+        attribute named by a string."""
+        arguments = list(call.args)
+        if _last(call.func) == "__setattr__" and isinstance(call.func, ast.Attribute) and len(arguments) == 2:
+            arguments.insert(0, call.func.value)
+        if _last(call.func) not in ("setattr", "__setattr__") or len(arguments) != 3:
+            return
+        holder, attr, value = arguments
+        if isinstance(attr, ast.Constant) and isinstance(attr.value, str):
+            self.stores.setdefault(attr.value, []).append((holder, _Binding("assigned", (value,), module, path)))
+
     def kept(self, call: ast.AST, module: str) -> list[tuple[ast.keyword, set[tuple[str, str]]]]:
         """The keywords of *call*, a construction of a class of :data:`APP`
         in *module*, whose values the class keeps to call later, a name or
@@ -1034,79 +1279,6 @@ class _Program:
 
     def _qualified(self, node: ast.AST, bound, own) -> set[str]:
         return _qualified(node, bound, own, self.exports) if isinstance(node, (ast.Name, ast.Attribute)) else set()
-
-    def _classes_in(self, node: ast.AST | None, bound, own) -> set[str]:
-        """The classes of :data:`APP` an annotation or a constructor's call
-        names, and :data:`OUTSIDE` for a name of :data:`OUTSIDE_MODULES`."""
-        if isinstance(node, ast.Call):
-            return self._classes_in(node.func, bound, own)
-        if isinstance(node, (ast.Name, ast.Attribute)):
-            names = self._qualified(node, bound, own)
-            outside = bool(names) and all(name.split(".")[0] in OUTSIDE_MODULES for name in names)
-            return (names & set(self.classes)) | ({OUTSIDE} if outside else set())
-        if isinstance(node, ast.Subscript):
-            parts = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
-            return set().union(*(self._classes_in(part, bound, own) for part in parts))
-        if isinstance(node, ast.BinOp):
-            return self._classes_in(node.left, bound, own) | self._classes_in(node.right, bound, own)
-        return set()
-
-    def _made_by(self, call: ast.AST, bound, own) -> set[str]:
-        """The classes whose value *call* makes: a class's call, a call of a
-        function that returns one, or of :data:`OUTSIDE_MODULES`."""
-        if not isinstance(call, ast.Call):
-            return set()
-        names = self._qualified(call.func, bound, own)
-        return self._classes_in(call, bound, own) | set().union(*(self.returns.get(name, set()) for name in names))
-
-    def _read_names(self, body, types: dict[str, set[str]], bound, own) -> None:
-        """The classes of the names *body*, a module's, binds itself."""
-        for item in body:
-            if isinstance(item, ast.Assign):
-                for target in item.targets:
-                    if isinstance(target, ast.Name):
-                        types.setdefault(target.id, set()).update(self._made_by(item.value, bound, own))
-            elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
-                types.setdefault(item.target.id, set()).update(self._classes_in(item.annotation, bound, own))
-
-    def _read_class(self, module: str, scope: tuple[str, ...], node: ast.ClassDef, types: dict[str, set[str]],
-                    bound, own) -> None:
-        for item in node.body:
-            if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
-                types.setdefault(item.target.id, set()).update(self._classes_in(item.annotation, bound, own))
-        for method in node.body:
-            if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            names = self.local_types.get((module, (*scope, method.name)), {})
-            for sub in ast.walk(method):
-                if isinstance(sub, ast.Assign):
-                    kinds = self._made_by(sub.value, bound, own)
-                    if isinstance(sub.value, ast.Name):
-                        kinds |= names.get(sub.value.id, set())
-                    for target in sub.targets:
-                        if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) \
-                                and target.value.id == "self":
-                            types.setdefault(target.attr, set()).update(kinds)
-                elif isinstance(sub, ast.AnnAssign) and isinstance(sub.target, ast.Attribute) \
-                        and isinstance(sub.target.value, ast.Name) and sub.target.value.id == "self":
-                    types.setdefault(sub.target.attr, set()).update(self._classes_in(sub.annotation, bound, own))
-
-    def _read_function(self, node: ast.AST, types: dict[str, set[str]], values: dict[str, list[ast.AST]],
-                       bound, own) -> None:
-        arguments = node.args
-        for argument in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]:
-            types.setdefault(argument.arg, set()).update(self._classes_in(argument.annotation, bound, own))
-        for sub in ast.walk(node):
-            if isinstance(sub, ast.Assign):
-                for target in sub.targets:
-                    if isinstance(target, ast.Name):
-                        types.setdefault(target.id, set()).update(self._made_by(sub.value, bound, own))
-                        if isinstance(sub.value, (ast.Name, ast.Attribute)):
-                            values.setdefault(target.id, []).append(sub.value)
-            elif isinstance(sub, ast.AnnAssign) and isinstance(sub.target, ast.Name):
-                types.setdefault(sub.target.id, set()).update(self._classes_in(sub.annotation, bound, own))
-            elif isinstance(sub, ast.withitem) and isinstance(sub.optional_vars, ast.Name):
-                types.setdefault(sub.optional_vars.id, set()).update(self._made_by(sub.context_expr, bound, own))
 
     def ancestors(self, name: str) -> set[str]:
         """The class *name* and every class it comes from."""
@@ -1130,7 +1302,7 @@ class _Program:
     def methods_named(self, classes, name: str) -> set[tuple[str, str]]:
         """The methods called *name* the classes *classes* define."""
         found = set()
-        for class_name in set(classes) - {OUTSIDE}:
+        for class_name in classes:
             module, scope = self.classes[class_name]
             node = self.defs[module].get((*scope, name))
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -1147,7 +1319,7 @@ class _Program:
     def targets(self, node: ast.AST, module: str, scope: tuple[str, ...]) -> tuple[set, bool]:
         """The functions of *trees* that *node*, a name or an attribute read
         in *scope* of *module*, refers to, and whether it is a method's name
-        on a value whose class the lever cannot tell."""
+        on a value the lever cannot tell is only of the kinds it follows."""
         if not (isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load)):
             return set(), False
         bound, own = self.names[module]
@@ -1169,71 +1341,262 @@ class _Program:
             return found, False
         if isinstance(receiver, ast.Call) and getattr(receiver.func, "id", None) == "super" and home:
             return found | self.methods_named(self.ancestors(home) - {home}, node.attr), False
-        named = self._qualified(receiver, bound, own)
-        if named & set(self.classes):
-            classes = set().union(*(self.ancestors(name) for name in named & set(self.classes)))
-            return found | self.methods_named(classes, node.attr), False
-        classes = self.value_classes(receiver, module, scope)
-        if classes:
-            return found | self.methods_named(classes, node.attr), False
-        # A literal, or a value whose every full name says what it is: any
-        # other is one the lever cannot tell.
-        literal = (ast.Constant, ast.JoinedStr, ast.Dict, ast.List, ast.Set, ast.Tuple)
-        said = bool(named) and all(self._says_what_it_is(name) for name in named)
-        return found, not (said or isinstance(receiver, literal))
+        told = self.tell(receiver, module, scope)
+        whole = told.whole
+        for kind, name in told.kinds:
+            if kind == INSTANCE:
+                found |= self.methods_named(self.family(name), node.attr)
+            elif kind == CLASS:
+                found |= self.methods_named(self.ancestors(name), node.attr)
+            elif kind == MODULE:
+                found |= set().union(*(self.functions.get(full, set())
+                                       for full in _followed(f"{name}.{node.attr}", exports=self.exports)))
+            elif kind == OUTSIDE and node.attr in self.outside_methods.get(name.split(".")[0], ()):
+                whole = False
+        return found, not whole
 
-    def _says_what_it_is(self, name: str) -> bool:
-        """Whether the full name *name* says what its value is: a module, a
-        class or a function of the program, or a name from outside
-        :data:`APP`, whose values have no method of the backend's."""
-        return (name in self.modules or name in self.classes or name in self.functions
-                or not name.startswith(f"{PACKAGE}."))
-
-    def _bound_elsewhere(self, node: ast.AST, bound, own) -> set[str]:
-        """The classes of the value another module of the program binds by
-        the name *node*, a name or an attribute, stands for: its own name of
-        a constructor's call or of what :class:`_Program` reads as one."""
-        found = set()
-        for name in self._qualified(node, bound, own):
-            home, _, attr = name.rpartition(".")
-            if home in self.modules:
-                found |= self.module_types[self.modules[home]].get(attr, set())
-        return found
-
-    def value_classes(self, node: ast.AST, module: str, scope: tuple[str, ...],
-                      seen: frozenset = frozenset()) -> set[str]:
-        """The classes the value *node*, read in *scope* of *module*, may be
-        of, those that come from them among them, as far as the lever tells
-        (:class:`_Program`); none when it cannot tell."""
-        bound, own = self.names[module]
-        home = self.own_class(module, scope)
+    def tell(self, node: ast.AST, module: str, scope: tuple[str, ...]) -> _Told:
+        """What the value *node*, read in *scope* of *module*, may be: a
+        name by every statement that binds it where Python looks it up, an
+        attribute by its owner's, a call by what it makes or returns, and a
+        literal; any other value is untold."""
         if isinstance(node, ast.Name):
-            if node.id in ("self", "cls") and home:
-                return self.family(home)
-            for depth in range(len(scope), 0, -1):
-                where = (module, scope[:depth])
-                kinds = set(self.local_types.get(where, {}).get(node.id, set()))
-                if (where, node.id) not in seen:
-                    for value in self.local_values.get(where, {}).get(node.id, ()):
-                        kinds |= self.value_classes(value, module, scope[:depth], seen | {(where, node.id)})
-                if kinds:
-                    return self._families(kinds)
-            kinds = self.module_types[module].get(node.id, set())
-            return self._families(kinds or self._bound_elsewhere(node, bound, own))
-        if isinstance(node, ast.Call):
-            return self._families(self._made_by(node, bound, own))
+            if id(node) in self.inner:
+                return _UNTOLD
+            return self._global_or_local(node.id, module, self._home(node.id, module, scope))
         if isinstance(node, ast.Attribute):
-            kinds = self._bound_elsewhere(node, bound, own)
-            if kinds:
-                return self._families(kinds)
-            owners = self.value_classes(node.value, module, scope, seen)
-            kinds = set().union(*(self.attr_types.get(name, {}).get(node.attr, set())
-                                  for owner in owners for name in self.ancestors(owner)))
-            return self._families(kinds)
-        return set()
+            return self._attribute_of(node, module, scope)
+        if isinstance(node, ast.Call):
+            return self._called(node, module, scope)
+        if isinstance(node, LITERALS):
+            return _NOTHING
+        return _UNTOLD
 
-    def _families(self, kinds) -> set[str]:
-        return set().union(*(self.family(kind) for kind in kinds))
+    def _once(self, key: tuple, read) -> _Told:
+        """What *read* tells, kept by *key*. A key read again while it is
+        being read is a cycle, which adds nothing; what was read through a
+        cycle to a key read before it is not kept."""
+        if key in self._told:
+            return self._told[key]
+        if key in self._open:
+            self._low = min(self._low, self._open[key])
+            return _NOTHING
+        depth = len(self._open)
+        self._open[key] = depth
+        outer, self._low = self._low, depth
+        try:
+            told = read()
+        finally:
+            del self._open[key]
+        if self._low >= depth:
+            self._told[key] = told
+        self._low = min(outer, self._low)
+        return told
+
+    def _home(self, name: str, module: str, scope: tuple[str, ...]) -> tuple[str, ...]:
+        """The scope that binds *name* as *scope* of *module* reads it: its
+        own, an enclosing function's or the module's."""
+        scopes = self.scopes[module]
+        here = scopes.get(scope)
+        if here is not None and name in here.globals:
+            return ()
+        if here is not None and here.kind != "module" and name in here.binds:
+            return scope
+        outer = scope[:-1]
+        while outer:
+            above = scopes.get(outer)
+            if above is not None and above.kind == "function" and name in above.binds:
+                return outer
+            outer = outer[:-1]
+        return ()
+
+    def _global_or_local(self, name: str, module: str, home: tuple[str, ...]) -> _Told:
+        return self._once(("name", module, home, name), lambda: self._name(name, module, home))
+
+    def _name(self, name: str, module: str, home: tuple[str, ...]) -> _Told:
+        """What the name *name* that *home* of *module* binds may be: what
+        each of its statements binds it to, and for a module's own name,
+        each store to it through the module, or its module of that name."""
+        binds = list(self.scopes[module][home].binds.get(name, ()))
+        if not home:
+            binds += [binding for receiver, binding in self.stores.get(name, ())
+                      if (MODULE, _dotted(module)) in self.tell(receiver, binding.module, binding.scope).kinds]
+        if binds:
+            return _join(self._bound(binding) for binding in binds)
+        inside = f"{_dotted(module)}.{name}"
+        return _one(MODULE, inside) if not home and inside in self.modules else _UNTOLD
+
+    def _named(self, name: str) -> _Told:
+        """What an import that binds the full name *name* gives: what it says
+        it is, or what its module binds by that name."""
+        said = self._says_what_it_is(name)
+        if said is not None:
+            return said
+        home, _, attr = name.rpartition(".")
+        return self._global_or_local(attr, self.modules[home], ()) if home in self.modules else _UNTOLD
+
+    def _says_what_it_is(self, name: str) -> _Told | None:
+        """What the full name *name* an import binds says its value is: a
+        module of the program, or a name from outside :data:`APP`, told as
+        the import binds it; None for any other, which its module binds."""
+        if name in self.modules:
+            return _one(MODULE, name)
+        if not name.startswith(f"{PACKAGE}."):
+            return _one(OUTSIDE, name)
+        return None
+
+    def _bound(self, binding: _Binding) -> _Told:
+        """What the statement *binding* binds its name or attribute to."""
+        how, what, module, scope = binding
+        if how == "assigned":
+            return self.tell(what[0], module, scope)
+        if how == "annotated":
+            told = self._annotation(what[0], module, scope)
+            return told if told.whole or what[1] is None else self.tell(what[1], module, scope)
+        if how == "parameter":
+            argument, owner = what
+            if owner:
+                return _one(INSTANCE, owner)
+            told = self._annotation(argument.annotation, module, scope[:-1])
+            return told if told.whole else _UNTOLD
+        if how == "packed":
+            return _NOTHING
+        if how == "imported":
+            return self._named(what[0])
+        if how == "class":
+            return _one(CLASS, f"{_dotted(module)}.{'.'.join(what[0])}")
+        if how == "defined":
+            node, path = what
+            decorators = _decorated(node)
+            if self.scopes[module][scope].kind == "class":
+                if decorators & PROPERTY_PARTS:
+                    return _NOTHING
+                if decorators & PROPERTIES:
+                    return self._returned(module, path)
+                return _one(METHOD, (module, path)) if decorators <= PLAIN_DECORATORS else _UNTOLD
+            return _one(FUNCTION, (module, path)) if decorators <= PLAIN_DECORATORS else _UNTOLD
+        # An augmented assignment, an unpacking's, a loop's, a ``with``'s,
+        # an ``except``'s or a ``match``'s target: untold.
+        return _UNTOLD
+
+    def _returned(self, module: str, path: tuple[str, ...]) -> _Told:
+        return self._once(("returned", module, path), lambda: self._returns(module, path))
+
+    def _returns(self, module: str, path: tuple[str, ...]) -> _Told:
+        """What a call of the function *path* of *module* gives: what its
+        annotation names, or else what each of its ``return`` statements
+        gives; ``None`` for a coroutine's, a generator's or a context
+        manager's maker, and untold under any other decorator."""
+        parts = []
+        for node in self.scopes[module][path].nodes:
+            decorators = _decorated(node)
+            if decorators & PROPERTY_PARTS:
+                continue
+            own = list(_own_nodes(node))
+            if decorators & MANAGERS or isinstance(node, ast.AsyncFunctionDef) \
+                    or any(isinstance(sub, (ast.Yield, ast.YieldFrom)) for sub in own):
+                parts.append(_NOTHING)
+                continue
+            if not decorators <= PLAIN_DECORATORS | PROPERTIES:
+                return _UNTOLD
+            told = self._annotation(node.returns, module, path[:-1])
+            if told.whole:
+                parts.append(told)
+                continue
+            parts += [self.tell(sub.value, module, path) if sub.value is not None else _NOTHING
+                      for sub in own if isinstance(sub, ast.Return)]
+        return _join(parts)
+
+    def _annotation(self, node: ast.AST | None, module: str, scope: tuple[str, ...]) -> _Told:
+        """The instances an annotation names, read in *scope* of *module*:
+        whole only when every part names a class of the program that is no
+        ``Protocol``, ``None``, or a class itself (``type[X]``)."""
+        if isinstance(node, ast.Constant) and node.value is None:
+            return _NOTHING
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            try:
+                return self._annotation(ast.parse(node.value, mode="eval").body, module, scope)
+            except SyntaxError:
+                return _UNTOLD
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            told = self.tell(node, module, scope)
+            if told.whole and told.kinds and all(kind == CLASS and name not in self.protocols
+                                                 for kind, name in told.kinds):
+                return _Told(frozenset((INSTANCE, name) for _kind, name in told.kinds), True)
+            return _UNTOLD
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            return _join([self._annotation(node.left, module, scope), self._annotation(node.right, module, scope)])
+        if not isinstance(node, ast.Subscript):
+            return _UNTOLD
+        parts = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+        generic = self._annotation(node.value, module, scope)
+        if generic.whole:
+            return generic
+        wrapper = _last(node.value)
+        if wrapper in ("type", "Type"):
+            told = self._annotation(parts[0], module, scope)
+            return _Told(frozenset((CLASS, name) for _kind, name in told.kinds), told.whole)
+        if wrapper == "Annotated":
+            return self._annotation(parts[0], module, scope)
+        if wrapper in ("Optional", "Union"):
+            return _join(self._annotation(part, module, scope) for part in parts)
+        return _UNTOLD
+
+    def _attribute_of(self, node: ast.Attribute, module: str, scope: tuple[str, ...]) -> _Told:
+        """What the attribute *node* may be: a module's name, or a class's
+        attribute, by what its owner may be; untold on any other owner."""
+        owner = self.tell(node.value, module, scope)
+        parts = [] if owner.whole else [_UNTOLD]
+        for kind, name in owner.kinds:
+            if kind == MODULE:
+                parts.append(self._global_or_local(node.attr, self.modules[name], ()))
+            elif kind in (INSTANCE, CLASS):
+                parts.append(self._once(("attribute", name, node.attr),
+                                        lambda name=name: self._attribute(name, node.attr)))
+            else:
+                parts.append(_UNTOLD)
+        return _join(parts)
+
+    def _attribute(self, owner: str, attr: str) -> _Told:
+        """What the attribute *attr* of a value of the class *owner* may be:
+        what a class-level annotation of a class of its family names, which
+        holds alone; else what every class-level statement of those classes
+        binds it to, and every store to it through a value of them or
+        through a value the lever cannot tell. Untold where one of them has
+        ``__getattr__``."""
+        region = set().union(*(self.ancestors(name) for name in self.family(owner)))
+        if any(self._own_methods(name) & {"__getattr__", "__getattribute__"} for name in region):
+            return _UNTOLD
+        binds = []
+        for name in region:
+            module, scope = self.classes[name]
+            binds += self.scopes[module][scope].binds.get(attr, [])
+        fixed = [told for told in (self._annotation(binding.what[0], binding.module, binding.scope)
+                                   for binding in binds if binding.how == "annotated") if told.whole]
+        if fixed:
+            return _join(fixed)
+        for receiver, binding in self.stores.get(attr, ()):
+            told = self.tell(receiver, binding.module, binding.scope)
+            if not told.whole or any(kind in (INSTANCE, CLASS) and name in region for kind, name in told.kinds):
+                binds.append(binding)
+        return _join(self._bound(binding) for binding in binds) if binds else _UNTOLD
+
+    def _called(self, node: ast.Call, module: str, scope: tuple[str, ...]) -> _Told:
+        """What the call *node* gives: an instance of a class it makes, and
+        what a function it calls returns; untold for any other call."""
+        callee = node.func.value if isinstance(node.func, ast.Subscript) else node.func
+        told = self.tell(callee, module, scope)
+        if not told.kinds:
+            return _UNTOLD
+        parts = [] if told.whole else [_UNTOLD]
+        for kind, name in told.kinds:
+            if kind == CLASS and not self.methods_named(self.ancestors(name), "__new__"):
+                parts.append(_one(INSTANCE, name))
+            elif kind == FUNCTION:
+                parts.append(self._returned(*name))
+            else:
+                parts.append(_UNTOLD)
+        return _join(parts)
 
 
 class _Graph(NamedTuple):
