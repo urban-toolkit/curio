@@ -7,7 +7,7 @@ reads each reply itself, and nothing leaves the machine. The transport is a
 mock of the HTTP library google-genai sends through (``httpx2``, which it
 requires). The replies are written as Gemini's API writes them: JSON, and a
 stream as server-sent events. A client the code under test gives an HTTP
-client of its own fails the test.
+client of its own, on the test's thread, fails the test.
 """
 
 from __future__ import annotations
@@ -34,10 +34,10 @@ def send_to(monkeypatch, answer, *, after_made=None) -> list:
     where a test has put something else in the package's ``Client``.
 
     The ``http_options`` the code under test passes carry no HTTP client of
-    its own (``httpx_client`` and the like), so the SDK's own sends: one
-    that does fails the test before the mock transport's client goes in,
-    through ``pytest.fail``, which no ``except Exception`` of that code
-    takes for one of its failures."""
+    its own (``httpx_client`` and the like), so the SDK's own sends: a
+    client made with one on the test's thread fails the test before the mock
+    transport's client goes in, through ``pytest.fail``, which no ``except
+    Exception`` of that code takes for one of its failures."""
     from google import genai
     from google.genai import client as sdk_client
     from google.genai import types

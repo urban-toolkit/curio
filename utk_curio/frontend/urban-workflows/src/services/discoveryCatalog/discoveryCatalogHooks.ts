@@ -199,10 +199,11 @@ export function useDiscoverySearch(
           setSearched(true);
           setLoading(false);
           // A storage source on its first scan answers "scanning": asked
-          // again, quietly, until its rows are in, so they join the results
-          // without a new query. One whose scan failed answers "failed" with
-          // `rescanning` while its new scan runs: asked again a few times,
-          // so a source that recovers shows its rows too.
+          // again, quietly, up to MAX_SEARCH_SCAN_POLLS times, so its rows
+          // join the results without a new query. One whose scan failed
+          // answers "failed" with `rescanning` while its new scan runs: asked
+          // again a few times, so a source whose new scan ends within those
+          // asks shows its rows too.
           const scanning = !sourceDir && res.sources.some((leg) => leg.status === "scanning");
           const rescanning = !sourceDir && res.sources.some((leg) => leg.rescanning === true);
           const again = scanning || (rescanning && rescanPolls < MAX_SEARCH_RESCAN_POLLS);

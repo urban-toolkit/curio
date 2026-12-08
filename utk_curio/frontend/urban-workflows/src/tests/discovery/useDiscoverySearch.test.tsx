@@ -18,6 +18,8 @@ const FAILED_LINE = {
   status: 'failed',
   detail: "host 'files.example.org' resolves to a non-public address - refused",
 };
+/** Another storage source's line on its first scan. */
+const SCANNING_LINE = { sourceId: 'source.curio.other-storage', status: 'scanning' };
 
 function Probe(props: { q: string; sourceDir?: string }) {
   const { data, loading, searched } = useDiscoverySearch(props);
@@ -213,14 +215,12 @@ describe('useDiscoverySearch', () => {
     expect(apiFetch).toHaveBeenCalledTimes(1);
   });
 
-  test('a storage source on its first scan is asked again up to thirty times, a rescanning line beside it or not', async () => {
-    apiFetch.mockResolvedValue({
-      ...EMPTY,
-      sources: [
-        { sourceId: 'source.curio.other-storage', status: 'scanning' },
-        { ...FAILED_LINE, rescanning: true },
-      ],
-    });
+  const SOURCE_LISTS: Array<[string, object[]]> = [
+    ['alone', [SCANNING_LINE]],
+    ['beside a rescanning line', [SCANNING_LINE, { ...FAILED_LINE, rescanning: true }]],
+  ];
+  test.each(SOURCE_LISTS)('a storage source on its first scan is asked again up to thirty times, %s', async (_beside, sources) => {
+    apiFetch.mockResolvedValue({ ...EMPTY, sources });
     render(<Probe q="noise" />);
     await settle();
     for (let poll = 1; poll <= 30; poll += 1) {

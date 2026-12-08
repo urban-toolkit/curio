@@ -1035,10 +1035,10 @@ class TestTheRealSDKs:
     (``httpx2``), read off its client class for OpenAI's and Anthropic's, and
     put in Gemini's clients by ``_support/gemini_transport.py``. The three SDKs
     are Curio's requirements, so a missing one fails here rather than passing
-    unseen. No client gets an HTTP client of Curio's: OpenAI's and Gemini's
-    stand-ins fail the test on one before they put the mock transport's in,
-    and Anthropic's is made with exactly the settings Curio passes, besides
-    that client and no retries."""
+    unseen. No client gets an HTTP client of Curio's: each SDK's stand-in
+    fails the test on one made on the test's thread before it puts the mock
+    transport's in, and OpenAI's and Anthropic's are made with exactly the
+    settings Curio passes, besides that client and no retries."""
 
     @staticmethod
     def _http(sdk_name: str):
@@ -1119,8 +1119,17 @@ class TestTheRealSDKs:
             return respond(request)
 
         real = anthropic.Anthropic
-        monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: real(
-            **kw, max_retries=0, http_client=httpx.Client(transport=httpx.MockTransport(handler))))
+
+        def make(**kw):
+            # As OpenAI's stand-in: a client given an HTTP client of Curio's
+            # fails the test, through pytest.fail, which no ``except
+            # Exception`` of the code under test can take for one of its own
+            # failures.
+            if "http_client" in kw:
+                pytest.fail(f"the Anthropic SDK's client was given an HTTP client of Curio's: {kw['http_client']!r}")
+            return real(**{**kw, "max_retries": 0, "http_client": httpx.Client(transport=httpx.MockTransport(handler))})
+
+        monkeypatch.setattr(anthropic, "Anthropic", make)
         return seen
 
     def test_openai_a_call_and_a_native_round(self, monkeypatch):
@@ -1270,29 +1279,40 @@ class TestTheRealSDKs:
             list(stream_chat_turn(_cfg(api_type="anthropic"), [{"role": "user", "content": "go"}], tools=_TOOLS))
 
     def test_a_client_given_an_http_client_of_curios_fails_the_test(self, monkeypatch):
-        """OpenAI's and Gemini's stand-ins fail the test on a client given
-        an HTTP client of the caller's own, where they would otherwise put
-        the mock transport's client over it and pass."""
+        """Each SDK's stand-in, OpenAI's, Anthropic's and Gemini's, fails the
+        test on a client given an HTTP client of the caller's own, where it
+        would otherwise put the mock transport's client over it and pass. The
+        failure passes through an ``except Exception`` around the client's
+        making, as code under test may hold one."""
+        import anthropic
         import openai
         from google import genai
         from google.genai import types
 
         from utk_curio.backend.tests._support import gemini_transport as gemini
 
+        def as_code_under_test_makes_it(make):
+            try:
+                return make()
+            except Exception as exc:  # the catch-all code under test may hold
+                return exc
+
         self._openai(monkeypatch, lambda request: None)
+        self._anthropic(monkeypatch, lambda request: None)
         gemini.send_to(monkeypatch, lambda request: None)
         curios = object()
         failed: list = []
         for make in (
             lambda: openai.OpenAI(api_key="sk-test", http_client=curios),
+            lambda: anthropic.Anthropic(api_key="test-key", http_client=curios),
             lambda: genai.Client(api_key="test-key", vertexai=False,
                                  http_options=types.HttpOptions().model_copy(update={"httpx_client": curios})),
         ):
             try:
-                make()
+                as_code_under_test_makes_it(make)
             except pytest.fail.Exception as exc:
                 failed.append(str(exc))
-        assert len(failed) == 2 and all("HTTP client" in words for words in failed), failed
+        assert len(failed) == 3 and all("HTTP client" in words for words in failed), failed
 
     #: How long each wait of a Gemini request lasts at most, per phase, as
     #: the request carries it to its transport: a turn's, and a listing's.
