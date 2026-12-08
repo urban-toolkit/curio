@@ -14,7 +14,8 @@ execution account. Once, as the sandbox starts and before any run,
 2. What an account's runs made at the top of its folder moves into its
    ``work`` folder, where its runs work now, so their relative paths keep
    working; its media folder stays. The shared guest account's hosted guests'
-   folders go, as each start removes them.
+   folders go, as each start removes them, and what of them cannot go is
+   left as it is: it is never handed to the guest account (:data:`VISITORS`).
 3. Each entry of the execution account is handed to the account, its group
    the account's, with no rights for group or others but those of its media
    folder, the folders on the way to its cached objects and its runs'
@@ -65,7 +66,8 @@ WORK_BEING_MADE = ".curio-work-moving-"
 MEDIA = "media"
 
 #: In the shared guest account's media folder: the hosted guests' own
-#: folders (``media_dirs.VISITORS``), which each start removes.
+#: folders (``media_dirs.VISITORS``), which each start removes and the
+#: hand-over leaves out, by this name.
 VISITORS = "visitors"
 
 #: The folders of an account's media folder its group passes through, below
@@ -284,6 +286,8 @@ def _hand_over_tree(folder, names, uid, execution_uid, shared, key) -> int:
         for entry in listing:
             name = entry.name
             below = (*names, name)
+            if key == accounts.GUEST_KEY and below == (MEDIA, VISITORS):
+                continue  # the hosted guests' own: what of it was not removed stays as it is
             try:
                 status = entry.stat(follow_symlinks=False)
             except FileNotFoundError:
