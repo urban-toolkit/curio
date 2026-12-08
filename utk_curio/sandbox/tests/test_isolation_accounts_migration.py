@@ -146,6 +146,14 @@ def _owner_and_mode(path) -> tuple | None:
     return status.st_uid, status.st_gid, stat.S_IMODE(status.st_mode)
 
 
+def _owners_below(top) -> set:
+    """The owners of *top* and of everything below it, following no link;
+    empty when nothing has that name."""
+    if not os.path.lexists(top):
+        return set()
+    return {os.lstat(top).st_uid} | {status[1] for status in _every_status(top).values()}
+
+
 def _every_status(top) -> dict:
     """Each entry below *top*, by its path from it: its inode, owner, group,
     mode and the time its status last changed."""
@@ -369,6 +377,27 @@ def test_boot_removes_what_past_runs_left(old_folders):
         assert not os.path.lexists(gone), gone
     assert accounts_run.is_dir() and servers.is_file()
     assert _owner_and_mode(guests) == (GUEST, GUEST, 0o600)
+
+
+def test_boot_never_gives_the_hosted_guests_folder_to_the_guest_account(old_folders):
+    """The shared guest account's ``media/visitors`` is the hosted guests'
+    own: the start removes it, and what of it cannot be removed, here
+    folders deeper than any walk goes, stays the execution account's as it
+    was, while the rest of the guest account's folder is handed over."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    old_folders.file("guest", "media", "visitors", "v1", "kept", RUN, "frame.txt")
+    old_folders.folder("guest", "media", "visitors", "v1", *["d"] * (exec_folders.DEPTH + 4))
+    old_folders.file("guest", "media", "objects", "ds-1", "object.txt")
+
+    _start(old_folders)
+
+    assert _owner_and_mode(old_folders.path("guest")) == (GUEST, GUEST, 0o710)
+    assert _owner_and_mode(old_folders.path("guest", "media", "objects", "ds-1", "object.txt")) == (
+        GUEST, GUEST, 0o640,
+    )
+    owners = _owners_below(old_folders.path("guest", "media", "visitors"))
+    assert owners <= {old_folders.execution.pw_uid}, owners
 
 
 def test_an_account_whose_folder_cannot_be_handed_over_is_left_and_the_others_go_on(old_folders, capsys):
