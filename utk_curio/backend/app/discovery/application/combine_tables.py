@@ -210,20 +210,24 @@ def _combine_geo(spec: ResourceSpec, staged, *, dest: Path) -> Combined:
     by the read ``discovery.combine`` (``combine.combine_geo``), from a copy
     of each in the read inbox when isolation is on (``reads.in_the_inbox``),
     a shapefile with the files read beside it.
-    Files in two coordinate systems raise :class:`CombineError`; any other
-    failure raises the read's own (``reads.ReadRefused``)."""
+    Files in two coordinate systems raise :class:`CombineError` in the
+    read's words; any other failure of the read raises it as a combine of
+    table files does, ``<source>: the files could not be combined (<the
+    read's words>)``."""
     import shutil
 
     from utk_curio.backend.app import reads
-    from utk_curio.sandbox.reads import ReadRefused
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
     from utk_curio.sandbox.reads.combine import capture_text
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside
 
     captures = spec.template.captures
-    folder, copies = reads.in_the_inbox(
-        [[path, *(files_read_beside(path) if spec.format == "shp" else [])] for path, _found in staged]
-    )
+    folder = None
     try:
+        folder, copies = reads.in_the_inbox(
+            [[path, *(files_read_beside(path) if spec.format == "shp" else [])] for path, _found in staged]
+        )
         answer = reads.read("discovery.combine", copies, {
             "name": spec.name,
             "captures": [{"name": capture.name, "type": capture.type} for capture in captures],
@@ -233,9 +237,11 @@ def _combine_geo(spec: ResourceSpec, staged, *, dest: Path) -> Combined:
             ],
         }, into=dest)
     except ReadRefused as exc:
-        if exc.code != "crs-mismatch":
-            raise
-        raise CombineError(str(exc)) from exc
+        if exc.code == "crs-mismatch":
+            raise CombineError(str(exc)) from exc
+        raise CombineError(f"{spec.name}: the files could not be combined ({exc})") from exc
+    except (ReadFailed, SandboxTransportError) as exc:
+        raise CombineError(f"{spec.name}: the files could not be combined ({exc})") from exc
     finally:
         if folder is not None:
             shutil.rmtree(folder, ignore_errors=True)
