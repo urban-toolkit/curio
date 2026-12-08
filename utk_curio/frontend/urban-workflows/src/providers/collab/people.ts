@@ -77,6 +77,14 @@ export function initialsOf(name: string): string {
     return (first + last).toUpperCase();
 }
 
+/** The letters a person's chip shows, in the dock and on a node they are in:
+ *  a tab of the shared guest account's are G and its number (G2), anyone
+ *  else's the initials of *name*. */
+export function lettersOf(name: string, user: { guest_number?: unknown } | null | undefined): string {
+    const number = guestNumberOf(user);
+    return number === null ? initialsOf(name) : `G${number}`;
+}
+
 type Named = { clientId: number; state: PresenceState; key: string; at: number };
 
 /** The agent at work *state* names, with the skills it lists; null for a
@@ -133,7 +141,7 @@ export function peopleOf(
             participantId,
             userId: typeof user.user_id === "number" ? user.user_id : null,
             name,
-            initials: initialsOf(name),
+            initials: lettersOf(name, user),
             color: personColor(user, String(clientId)),
             role: (participantId ? roles?.get(participantId) : null) ?? user.role ?? null,
             editing: editingOf(state),
