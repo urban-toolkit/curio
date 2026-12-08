@@ -16,6 +16,17 @@ What stays here is the agent-shaped transport on top of that policy:
 - every call is auditable: the caller may pass an ``audit`` list that
   receives ``{url, finalUrl, status, bytes}`` per fetch.
 
+Each connection the egress session opens, but a SOCKS proxy's, goes only to
+an address the address check passed (:func:`_connect`): it looks its host
+up, and dials nothing unless every address that lookup gives passes
+``public_addresses``, the check :func:`check_url` runs. The operator's own
+URL (``trusted_host``) is the one exemption. Through an HTTP proxy the
+environment names, the proxy looks the URL's host up: the connection dials
+the proxy, whose addresses are the ones checked. A SOCKS proxy's connection
+is dialled by urllib3 its own way, with no such check. The peer check
+(``confirm_peer``) then reads the address each answer came from, before any
+of its body is read.
+
 The transport and the resolver are injectable for tests - CI never touches
 the network, and since the socket guard landed
 (``utk_curio/backend/tests/netguard.py``) a test that forgets to inject one
@@ -67,8 +78,11 @@ from utk_curio.backend.app.common.egress_policy import (  # noqa: F401 - re-expo
     _address_is_public,
     _default_resolver,
     _peer_address,
+    _read as _read_url,
+    _trusted_key,
     check_url,
     confirm_peer,
+    public_addresses,
     trusted_host_of,
     url_host,
     url_origin,
@@ -169,10 +183,10 @@ class Deadline:
     included, and its body's read, together.
 
     A hop's name lookups are waited for no longer than what is left of it
-    (:func:`_looked_up`), and each address the lookup gives is dialled with
-    no more than that (:func:`_connect`). Each connection a hop opens is then
-    watched (:meth:`watch`, called as the egress session's connections open
-    their sockets, :func:`_opened`): at the deadline it is shut, so a read
+    (:func:`_looked_up`), and each address its connections dial is dialled
+    with no more than that (:func:`_connect`). Each connection a hop opens is
+    then watched (:meth:`watch`, called as the egress session's connections
+    open their sockets, :func:`_opened`): at the deadline it is shut, so a read
     still waiting for the server's next bytes ends then, however the server
     paces them, and the request is refused (:meth:`check`, which
     :func:`send` and every read of a body run). :meth:`stop` lets the
@@ -266,6 +280,13 @@ def _shut_down(held) -> None:
 #: sends, which :func:`_opened` reads.
 _DEADLINE: contextvars.ContextVar = contextvars.ContextVar("egress_deadline", default=None)
 
+#: Whether the egress request the code running now sends is to the
+#: operator's own URL (``trusted_host``), whose connections dial the
+#: addresses their lookup gives unchecked: :func:`send` sets it while it
+#: sends, as it sets :data:`_DEADLINE`, and :func:`_connect` reads it. Off
+#: everywhere else, so a connection opened outside :func:`send` is checked.
+_OPERATORS_URL: contextvars.ContextVar = contextvars.ContextVar("egress_operators_url", default=False)
+
 
 @contextlib.contextmanager
 def deadline_of(seconds: float):
@@ -345,34 +366,62 @@ def _opened(sock) -> None:
         deadline.watch(sock)
 
 
-def _connect(connection, deadline: Deadline):
+def _connect(connection):
     """The socket of *connection*, a urllib3 connection, connected as urllib3
-    connects one (its ``create_connection``) but within *deadline*: its name
-    looked up for no longer than what is left of the deadline
-    (:func:`_looked_up`), and each address the lookup gives dialled with no
-    more than what is left of it, where urllib3 dials each with the whole
-    timeout."""
+    connects one (its ``create_connection``), but only to an address the
+    address check passed: the host looked up, every address the lookup
+    gives checked (``public_addresses``, the check :func:`check_url` runs),
+    and each dialled in the lookup's order, the next when one cannot be
+    reached. When any address is not public, or the host does not resolve,
+    nothing is dialled, and the request is refused with the check's words
+    (:class:`EgressRefused`), never with a connection error. A request to
+    the operator's own URL (:data:`_OPERATORS_URL`) dials the addresses its
+    lookup gives unchecked.
+
+    The host is the one the connection dials: the URL's, or the proxy's,
+    through an HTTP proxy the environment names, which looks the URL's host
+    up itself. A SOCKS proxy's connection, which urllib3 dials its own way,
+    never comes here.
+
+    Within the deadline of the request being sent (:data:`_DEADLINE`), when
+    there is one: the host looked up for no longer than what is left of it
+    (:func:`_looked_up`), and each address dialled with no more than what is
+    left of it, where urllib3 dials each with the whole timeout. Both are
+    read here, on the thread the connection opens on: the lookup's own
+    thread sees neither."""
     from urllib3.exceptions import ConnectTimeoutError, NameResolutionError, NewConnectionError
     from urllib3.util.connection import allowed_gai_family, create_connection
 
+    deadline = _DEADLINE.get()
+    checked = not _OPERATORS_URL.get()
     host = connection._dns_host.strip("[]")
-    timeout = connection.timeout if isinstance(connection.timeout, (int, float)) else None
+    port = connection.port
+    family = allowed_gai_family()
+
+    def _lookup(name: str) -> list:
+        found = socket.getaddrinfo(name, port, family, socket.SOCK_STREAM)
+        return list(dict.fromkeys(entry[4][0] for entry in found))
+
+    def _resolve(name: str) -> list:
+        return _lookup(name) if deadline is None else _looked_up(lambda: _lookup(name), deadline)
+
     try:
-        found = _looked_up(
-            lambda: socket.getaddrinfo(host, connection.port, allowed_gai_family(), socket.SOCK_STREAM), deadline
-        )
+        addresses = public_addresses(host, resolver=_resolve) if checked else _resolve(host)
     except socket.gaierror as exc:
         raise NameResolutionError(connection.host, connection, exc) from exc
-    except EgressRefused as refused:
-        raise ConnectTimeoutError(connection, str(refused)) from None
+    timeout = connection.timeout if isinstance(connection.timeout, (int, float)) else None
     failure: OSError | None = None
-    for address in dict.fromkeys(entry[4][:2] for entry in found):
-        left = deadline.remaining()
-        if left <= 0:
-            break
+    for address in addresses:
+        if deadline is None:
+            wait = connection.timeout
+        else:
+            left = deadline.remaining()
+            if left <= 0:
+                break
+            wait = left if timeout is None else min(timeout, left)
         try:
             sock = create_connection(
-                address, left if timeout is None else min(timeout, left),
+                (address, port), wait,
                 source_address=connection.source_address, socket_options=connection.socket_options,
             )
         except OSError as exc:
@@ -380,19 +429,22 @@ def _connect(connection, deadline: Deadline):
             continue
         sys.audit("http.client.connect", connection, connection.host, connection.port)
         return sock
-    if failure is not None and not isinstance(failure, TimeoutError) and not deadline.passed:
+    passed = deadline is not None and deadline.passed
+    if failure is not None and not isinstance(failure, TimeoutError) and not passed:
         raise NewConnectionError(connection, f"Failed to establish a new connection: {failure}") from failure
-    if not found:
+    if not addresses:
         raise NewConnectionError(connection, "Failed to establish a new connection: the name has no address")
     raise ConnectTimeoutError(connection, f"Connection to {connection.host} timed out")
 
 
 @functools.cache
 def _watched_pool(pool):
-    """*pool*, a urllib3 connection pool class, whose connections are watched
-    by the deadline of the request being sent (:func:`_opened`) as each opens
-    its socket, and connect within it (:func:`_connect`) unless they connect
-    their own way, as a SOCKS proxy's do; *pool* itself when it is one."""
+    """*pool*, a urllib3 connection pool class, whose connections dial as
+    :func:`_connect` does, only addresses the address check passed for any
+    URL but the operator's own, within the deadline of the request being
+    sent, unless they connect their own way, as a SOCKS proxy's do, with the
+    peer check alone (``confirm_peer``); and are watched by that deadline as
+    each opens its socket (:func:`_opened`). *pool* itself when it is one."""
     if getattr(pool, "_egress_watched", False):
         return pool
     from urllib3.connection import HTTPConnection
@@ -401,8 +453,7 @@ def _watched_pool(pool):
 
     class Connection(pool.ConnectionCls):
         def _new_conn(self):
-            deadline = _DEADLINE.get()
-            sock = super()._new_conn() if own_way or deadline is None else _connect(self, deadline)
+            sock = super()._new_conn() if own_way else _connect(self)
             try:
                 _opened(sock)
             except BaseException:
@@ -454,8 +505,10 @@ def _session_type():
     It keeps the rest of its environment (``trust_env``): the proxies and the
     CA bundle the operator set.
 
-    Its connections call :func:`_opened` as each opens its socket, for the
-    deadline of the request being sent (:func:`_watching`).
+    Its connections, all but a SOCKS proxy's, dial as :func:`_connect` does:
+    only addresses the address check passed, for any URL but the operator's
+    own. Each calls :func:`_opened` as it opens its socket, for the deadline
+    of the request being sent (:func:`_watching`).
     """
     import requests
     from requests.adapters import HTTPAdapter
@@ -500,6 +553,14 @@ def send(method: str, url: str, *, deadline: Deadline, trusted_host=None, **kwar
     otherwise, with its connection closed. ``kwargs`` are ``requests``'
     own (``timeout``, ``headers``).
 
+    Each connection the request opens, but a SOCKS proxy's, goes only to an
+    address the address check passed (:func:`_connect`), unless *url* is the
+    operator's own URL, *trusted_host* read as :func:`check_url` and
+    :func:`confirm_peer` read it: a connection whose lookup gives an
+    address that is not public, or none, dials nothing, and the request is
+    refused with the check's words (:class:`EgressRefused`), never with a
+    connection error.
+
     *deadline* watches each connection the request opens, and is checked
     before it is sent and once its answer's headers have come; a
     ``timeout`` is cut to what is left of it. An answer coded otherwise than
@@ -514,7 +575,11 @@ def send(method: str, url: str, *, deadline: Deadline, trusted_host=None, **kwar
     deadline.let_go()
     if kwargs.get("timeout") is not None:
         kwargs["timeout"] = min(kwargs["timeout"], max(deadline.remaining(), 0.001))
-    token = _DEADLINE.set(deadline)
+    # The operator's own URL, read once as the check and the peer check read
+    # it: the one request whose connections dial unchecked.
+    read = _read_url(url)
+    operators = trusted_host is not None and read is not None and _trusted_key(read) == trusted_host
+    token, exempt = _DEADLINE.set(deadline), _OPERATORS_URL.set(operators)
     try:
         resp = _session_request(method, url, **kwargs)
     except Exception as exc:
@@ -523,6 +588,7 @@ def send(method: str, url: str, *, deadline: Deadline, trusted_host=None, **kwar
             raise
         raise refused from None
     finally:
+        _OPERATORS_URL.reset(exempt)
         _DEADLINE.reset(token)
     try:
         deadline.check()
@@ -601,24 +667,38 @@ def _read(resp, amount: int, deadline: Deadline) -> bytes:
 
 def _refusal_of(exc: BaseException, deadline: Deadline) -> EgressRefused | None:
     """The refusal a request or a read that raised *exc* is, or None when it
-    is the network's own failure: the deadline's, once it has passed (it
-    shut the connection), or that of a line of the answer's framing longer
-    than 64 KiB (http.client's ``LineTooLong``, which urllib3 and requests
+    is the network's own failure: an :class:`EgressRefused` anywhere in its
+    chain (:func:`_in_chain`), which urllib3 or requests may wrap, such as
+    the address check's refusal of what a connection's lookup gave
+    (:func:`_connect`); else the deadline's, once it has passed (it shut the
+    connection); else that of a line of the answer's framing longer than
+    64 KiB (http.client's ``LineTooLong``, which urllib3 and requests
     wrap)."""
     import http.client
 
+    refused = _in_chain(exc, EgressRefused)
+    if refused is not None:
+        return refused
     if deadline.passed:
         try:
             deadline.check()
-        except EgressRefused as refused:
-            return refused
+        except EgressRefused as passed:
+            return passed
+    if _in_chain(exc, http.client.LineTooLong) is not None:
+        return EgressRefused(f"the answer's framing has a line longer than {_LONGEST_LINE // 1024} KiB: refused")
+    return None
+
+
+def _in_chain(exc: BaseException, kind) -> BaseException | None:
+    """The first exception of *kind* in *exc*'s chain: *exc*, then the
+    exception each was raised from or during, or else one it carries among
+    its arguments, as urllib3 and requests wrap one; None when there is
+    none."""
     seen: set[int] = set()
     cause: BaseException | None = exc
     while cause is not None and id(cause) not in seen:
-        if isinstance(cause, http.client.LineTooLong):
-            return EgressRefused(
-                f"the answer's framing has a line longer than {_LONGEST_LINE // 1024} KiB: refused"
-            )
+        if isinstance(cause, kind):
+            return cause
         seen.add(id(cause))
         cause = cause.__cause__ or cause.__context__ or next(
             (arg for arg in getattr(cause, "args", ()) if isinstance(arg, BaseException)), None

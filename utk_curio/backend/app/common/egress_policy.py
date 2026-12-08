@@ -19,7 +19,11 @@ Default-deny:
 
 :class:`PinnedTransport` applies the same check inside an httpx2 client: each
 request's host is resolved once, and the connection goes to an address that
-lookup returned and the check passed.
+lookup returned and the check passed. The agents' egress session applies it
+to each connection it opens, but a SOCKS proxy's, for any URL but the
+operator's own (``agents/infrastructure/egress.py``): the connection's own
+lookup goes through :func:`public_addresses`, and only an address it passed
+is dialled.
 
 The resolver is injectable so tests never touch the network.
 """
@@ -318,10 +322,13 @@ def public_addresses(host: str, *, resolver=None) -> list[str]:
     :class:`EgressRefused` with the reason when the host does not resolve or
     any of its addresses is not public.
 
-    The one check of a host's addresses: :func:`check_url` runs it, and the
-    bucket mount proxy (``discovery/infrastructure/mount_proxy.py``) connects
-    only to an address it returned, so a second lookup of the name cannot
-    send that connection elsewhere.
+    The one check of a host's addresses: :func:`check_url` runs it, and so
+    does each connection that dials only an address it returned, so no other
+    lookup of the name can send that connection elsewhere: a connection the
+    agents' egress session opens, but a SOCKS proxy's, for any URL but the
+    operator's own, on that connection's own lookup
+    (``agents/infrastructure/egress.py``), :class:`PinnedTransport`'s, and
+    the bucket mount proxy's (``discovery/infrastructure/mount_proxy.py``).
     """
     resolver = resolver or _default_resolver
     try:
@@ -533,19 +540,16 @@ def _peer_address(resp) -> str | None:
 def confirm_peer(resp, url: str, trusted_host=None) -> None:
     """Re-check the address we actually connected to, after connecting.
 
-    ``check_url`` resolved and validated the hostname, then discarded the
-    addresses, and the HTTP client resolves again. A name server that answers
-    with a public address for the first lookup and an internal one for the
-    second passes the policy and connects somewhere else entirely. Pinning the
-    checked address through ``requests`` means overriding urllib3's connection
-    factory or patching a global resolver, neither of which is safe in a
-    threaded server, so instead confirm the peer actually reached before
-    reading anything from it.
-
-    Residual, stated honestly: the request line and headers are already on the
-    wire by this point, so a blind GET against an internal service is not
-    prevented, only its response is withheld. Closing that needs the
-    connection-factory work.
+    The second check of a connection the agents' egress session makes:
+    each connection it opens, but a SOCKS proxy's, for any URL but the
+    operator's own, looks the host up again and dials only an address
+    :func:`public_addresses` passed on that lookup
+    (``agents/infrastructure/egress.py``'s ``_connect``), and this check
+    reads the address the answer came from, before any of its body is read.
+    Through an HTTP proxy the environment names, the proxy looks the host
+    up, and the address read is the proxy's. A SOCKS proxy's connection,
+    which urllib3 dials its own way, has this check alone, made once its
+    request line and headers have gone out.
 
     A response whose peer cannot be read (:func:`_peer_address`) is refused
     too: the check passes only an address it read and found public.
