@@ -103,8 +103,10 @@ a module or a class loads, is listed in :data:`UNRESOLVED`, with why that
 value's is none of them: a new one fails the lever. A call by a name held
 in a string (``getattr``, or a module ``importlib`` loads) is not followed,
 nor a name a star import binds, nor a handler that names an error by
-another name than those of :data:`CATCHES`, and a store ``setattr`` or a
-``__dict__`` makes to an attribute no literal string names is not read; a
+another name than those of :data:`CATCHES`, and a store ``setattr``, a
+``__dict__`` or ``globals()`` makes to a name no literal string gives is
+not read, nor a store through ``vars()``, or through a method of a
+``__dict__`` or of ``globals()``, such as ``update`` or ``setdefault``; a
 class is read as its class whatever decorates it; a decorator, or a context
 manager but ``suppress``, is read as passing the error on, and a function a
 name binds outside a ``try`` is called where it is bound; and no module
@@ -2173,10 +2175,10 @@ def test_a_call_of_a_method_other_than_register_with_a_class_makes_it_come_from_
 #: which the lever cannot read, an attribute of a subscript, and one of a
 #: call's result; an attribute of a name an import binds from outside
 #: :data:`APP` (flask's ``g`` and ``current_app``); a name the function binds
-#: to a value the lever tells and to another; a local and a loop's target of
-#: the name of a name of its module; an attribute a class sets from a value
-#: the lever tells and from another; and a parameter a ``Protocol``
-#: annotates.
+#: to a value the lever tells and to one it cannot; a local bound to a value
+#: the lever cannot tell, or a loop's target, with the name of a name of its
+#: module; an attribute a class sets from a value the lever tells and from
+#: one it cannot; and a parameter a ``Protocol`` annotates.
 UNTOLD_RECEIVERS = {
     "made-in-another-module": (
         "from utk_curio.backend.app.datasets.application.holder import MADE\n\n"
@@ -2188,13 +2190,13 @@ UNTOLD_RECEIVERS = {
     "attribute-of-flasks-current-app": (
         "from flask import current_app\n\ndef f(key, name):\n    current_app.catalog.g(key, name)\n"
     ),
-    "name-bound-to-a-value-it-tells-and-to-another": (
+    "name-bound-to-a-value-it-tells-and-to-one-it-cannot": (
         "from utk_curio.backend.app.datasets.application.holder import C, make\n\n"
         "class Shelf:\n    def count(self):\n        return 0\n\n"
         "def f(key, name, fresh):\n    store = Shelf()\n    if fresh:\n        store = make(C)\n"
         "    store.g(key, name)\n"
     ),
-    "local-with-the-name-of-a-name-of-its-module": (
+    "untold-local-with-the-name-of-a-name-of-its-module": (
         "from utk_curio.backend.app.datasets.application.holder import C, make\n\n"
         "class Shelf:\n    def count(self):\n        return 0\n\n"
         "store = Shelf()\n\ndef f(key, name):\n    store = make(C)\n    store.g(key, name)\n"
@@ -2203,7 +2205,7 @@ UNTOLD_RECEIVERS = {
         "class Shelf:\n    def count(self):\n        return 0\n\n"
         "store = Shelf()\n\ndef f(key, name, stores):\n    for store in stores:\n        store.g(key, name)\n"
     ),
-    "attribute-a-class-sets-from-a-value-it-tells-and-from-another": (
+    "attribute-a-class-sets-from-a-value-it-tells-and-from-one-it-cannot": (
         "class Shelf:\n    def count(self):\n        return 0\n\n"
         "class Desk:\n    def __init__(self):\n        self.store = Shelf()\n\n"
         "    def swap(self, store):\n        self.store = store\n\n"
