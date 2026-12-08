@@ -432,8 +432,15 @@ def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
     from utk_curio.sandbox.isolation import protocol, runner, supervisor
     from utk_curio.sandbox.util.parsers import _shared_data_dir
 
+    # Where each account runs as a system account of its own, the read's
+    # child switches to one: here none is named (runner.read_identity).
+    identity = runner.read_identity(config)
     try:
-        folder = supervisor.make_scratch_dir(str(_shared_data_dir()), exec_uid=config.exec_uid)
+        folder = supervisor.make_scratch_dir(
+            str(_shared_data_dir()),
+            exec_uid=identity["uid"] if identity is not None else config.exec_uid,
+            exec_gid=identity["gid"] if identity is not None else None,
+        )
     except OSError as exc:
         raise ReadFailed(f"Could not make a folder for this read: {exc}") from exc
     done = False
@@ -450,6 +457,8 @@ def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
             work_dir=os.environ.get("CURIO_LAUNCH_CWD") or None,
             limits=limits, wall_timeout=config.wall_timeout,
         )
+        if identity is not None:
+            request["identity"] = identity
         try:
             died = runner.execute_read(request, config=config)
         except supervisor.IsolatedExecutionError as exc:

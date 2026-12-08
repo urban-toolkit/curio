@@ -29,8 +29,13 @@ import subprocess
 
 import pytest
 
-#: The account the deploy's children run as, which the Dockerfile creates.
+from utk_curio.sandbox.isolation import accounts
+
+#: The execution account, which the Dockerfile creates: with it, each
+#: account's node code runs as a system account of its own.
 EXEC_USER = "curio-exec"
+#: The account the tests' runs serve.
+CUDA_KEY = "41"
 #: Each node's budget on dev and flow (deploy.yml's site file), in MB.
 BUDGET_MB = 24576
 #: The largest difference from the CPU's product a float32 matmul on the GPU may show.
@@ -181,7 +186,7 @@ def test_a_node_in_an_isolated_child_reaches_the_gpu_through_torch(isolated_as_d
 
     result = runner.execute_isolated(
         NODE, "", "curio.builtin/python-computation", "",
-        save_dataset=False, config=isolated_as_deployed,
+        save_dataset=False, config=isolated_as_deployed, user_key=CUDA_KEY,
     )
     if not result["output"]["path"]:
         cause = ("its budget is too small to map torch's CUDA libraries"
@@ -189,8 +194,10 @@ def test_a_node_in_an_isolated_child_reaches_the_gpu_through_torch(isolated_as_d
         pytest.fail(f"the node failed in its isolated child, {cause}: {result['stderr'][-2000:]}")
     seen = load_from_duckdb(result["output"]["path"])
 
-    exec_uid = pwd.getpwnam(EXEC_USER).pw_uid
-    assert seen["uid"] == exec_uid, f"the child ran as uid {seen['uid']}, not {EXEC_USER} ({exec_uid})"
+    # Each account runs as a system account of its own: the run's, never
+    # curio-exec's (accounts.py).
+    account_uid = accounts.uid_of(CUDA_KEY)
+    assert seen["uid"] == account_uid, f"the child ran as uid {seen['uid']}, not its account's ({account_uid})"
     assert seen["seccomp"] == "2", f"the child's seccomp mode is {seen['seccomp']}, not the filter's 2"
     headroom = seen["address_space"] - zygote_mapped
     assert abs(headroom - (BUDGET_MB << 20)) < (1 << 30), (
@@ -324,7 +331,7 @@ def test_a_node_holds_more_of_the_gpu_than_the_address_space_cap_allowed(
             zygote_mapped = int(statm.read().split()[0]) * os.sysconf("SC_PAGE_SIZE")
         result = runner.execute_isolated(
             HOLDING.replace("HOLD_BYTES", str(hold_bytes)), "", "curio.builtin/python-computation", "",
-            save_dataset=False, config=config,
+            save_dataset=False, config=config, user_key=CUDA_KEY,
         )
     if not result["output"]["path"]:
         pytest.fail(f"the node failed in its isolated child ({said}): {result['stderr'][-2000:]}")
@@ -335,7 +342,7 @@ def test_a_node_holds_more_of_the_gpu_than_the_address_space_cap_allowed(
                f"peak {seen['memory.peak']}, events {seen['memory.events']!r}")
     print(f"GPU memory in a cgroup, {numbers}")
 
-    assert seen["uid"] == pwd.getpwnam(EXEC_USER).pw_uid, f"the child ran as uid {seen['uid']} ({numbers})"
+    assert seen["uid"] == accounts.uid_of(CUDA_KEY), f"the child ran as uid {seen['uid']} ({numbers})"
     assert seen["cgroup"].startswith("/nodes/"), f"the child ran in {seen['cgroup']}, not a place ({numbers})"
     assert seen["cuda"], f"torch sees no GPU in the isolated child ({numbers})"
     assert seen.get("held_bytes") == hold_bytes, f"the node could not hold it: {seen.get('error')} ({numbers})"

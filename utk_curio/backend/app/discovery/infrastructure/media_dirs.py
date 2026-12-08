@@ -62,6 +62,19 @@ def _exec_uid() -> int | None:
         return None
 
 
+def account_uid_of(user_key: str) -> int | None:
+    """The system account the node code of the account *user_key* runs as,
+    where each account runs as one of its own (``isolation/accounts.py``):
+    fork isolation with an execution account, on a server that can switch
+    accounts (``exec_folders.confined_uid``). None anywhere else. A key that
+    names no account raises ValueError."""
+    from utk_curio.sandbox.isolation import accounts, exec_folders
+
+    if exec_folders.confined_uid() is None:
+        return None
+    return accounts.uid_of(user_key)
+
+
 def _dataset_segment(dataset_id: str) -> str:
     return validate_component(dataset_id, field="dataset id")
 
@@ -204,14 +217,23 @@ def media_folder(user_key: str, *parts: str, create: bool = False):
     reached from the account's work folder, or its store with isolation off,
     one plain name at a time, following no link. With *create* each folder
     that is not there is made and handed to the execution user, as a node
-    finds it. A link on the way raises ``exec_folders.LinkRefused``, a folder
-    that is not there ``FileNotFoundError``."""
+    finds it; where each account runs as a system account of its own
+    (:func:`account_uid_of`), to that account, with what is made in it, at
+    ``exec_folders.MEDIA_MODES``. A link on the way raises
+    ``exec_folders.LinkRefused``, a folder that is not there
+    ``FileNotFoundError``."""
     from utk_curio.sandbox.isolation import exec_folders
 
     key = user_key_segment(user_key)
     names = ["media", *(validate_component(part, field="media folder") for part in parts)]
     owner = _exec_uid()
-    if isolation_on():
+    uid = account_uid_of(key)
+    if uid is not None:
+        # Each account runs as a system account of its own: what is made
+        # here is its own, which its invited editors' runs read by name
+        # (exec_folders.MEDIA_MODES).
+        account = exec_folders.account_own_folder(_shared_data(), key, uid, create=create)
+    elif isolation_on():
         account = exec_folders.account_folder(_shared_data(), key, owner=owner, create=create)
     else:
         with exec_folders.open_base(users_base(), create=create) as base:

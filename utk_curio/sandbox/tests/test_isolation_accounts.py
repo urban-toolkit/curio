@@ -162,7 +162,7 @@ def two_accounts(tmp_path_factory, monkeypatch):
     while str(current) != os.path.dirname(str(current)):
         mode = stat.S_IMODE(os.stat(current).st_mode)
         if not mode & stat.S_IXOTH:
-            os.chmod(current, 0o711)
+            os.chmod(current, mode | stat.S_IXGRP | stat.S_IXOTH)
         current = current.parent
     drop = base / "drop"
     drop.mkdir()

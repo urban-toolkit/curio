@@ -174,15 +174,21 @@ def why_open_to(status, account, groups, *, next_owner=None) -> str | None:
     *account*, in words, or None when it is closed to it. *next_owner* is the
     owner of the entry a walk takes next in it; a sticky folder every account
     may write is closed only when that entry is not the account's, and the
-    end of a walk (no entry next) never may be written by every account."""
+    end of a walk (no entry next) never may be written by every account.
+    Where each account runs as a system account of its own, those of the
+    accounts' range count as the execution account does (``accounts.py``)."""
+    from utk_curio.sandbox.isolation.accounts import in_range
+
     if status.st_uid == account:
         return "is owned by the execution account"
-    if status.st_mode & stat.S_IWGRP and status.st_gid in groups:
-        return "can be written by a group the execution account is in"
+    if in_range(status.st_uid):
+        return "is owned by the system account of one of Curio's accounts"
+    if status.st_mode & stat.S_IWGRP and (status.st_gid in groups or in_range(status.st_gid)):
+        return "can be written by a group the execution account or one of Curio's accounts is in"
     if status.st_mode & stat.S_IWOTH:
         if next_owner is None or not status.st_mode & stat.S_ISVTX:
             return "can be written by every account"
-        if next_owner == account:
+        if next_owner == account or in_range(next_owner):
             return "can be written by every account, and the folder in it on the way is the execution account's"
     return None
 
@@ -269,6 +275,13 @@ class Folder:
     for a folder opened otherwise.
     """
 
+    #: The modes, ``(folders, files)``, of what the module makes in this
+    #: folder, and in each folder below it reached from it, when none is
+    #: given (:meth:`child`, :meth:`create`); None for the defaults. Set on
+    #: an account's folder where each account runs as a system account of its
+    #: own (:func:`account_own_folder`).
+    modes = None
+
     def __init__(self, fd, path, *, owner=None, group=None, account=None, dev=None, depth=0, opened=None):
         self.fd = fd
         self.path = os.fspath(path)
@@ -340,7 +353,7 @@ class Folder:
         name = plain_name(name)
         owner = self.owner if owner is _SAME else owner
         group = self.group if group is _SAME else group
-        mode = 0o755 if mode is None else mode
+        mode = (self.modes[0] if self.modes else 0o755) if mode is None else mode
         if self.fd is None:
             path = self.at(name)
             if create:
@@ -363,8 +376,10 @@ class Folder:
             except OSError:
                 os.close(fd)
                 raise
-        return Folder(fd, self.at(name), owner=owner, group=group, account=self.account, dev=self.dev,
-                      depth=self.depth + 1, opened=status)
+        reached = Folder(fd, self.at(name), owner=owner, group=group, account=self.account, dev=self.dev,
+                         depth=self.depth + 1, opened=status)
+        reached.modes = self.modes
+        return reached
 
     def reach(self, names, *, create=False) -> "Folder":
         """The folder *names*, plain names one below the other, below this
@@ -439,6 +454,8 @@ class Folder:
         try:
             if exact:
                 os.fchmod(fd, mode)
+            elif self.modes:
+                os.fchmod(fd, self.modes[1])
             self._hand_over(fd, self.owner, self.group)
         except OSError:
             os.close(fd)
@@ -709,8 +726,10 @@ def _again(folder: Folder) -> Folder:
     if folder.fd is None:
         return Folder(None, folder.path, owner=folder.owner, group=folder.group, account=folder.account,
                       depth=folder.depth)
-    return Folder(os.dup(folder.fd), folder.path, owner=folder.owner, group=folder.group,
-                  account=folder.account, dev=folder.dev, depth=folder.depth)
+    again = Folder(os.dup(folder.fd), folder.path, owner=folder.owner, group=folder.group,
+                   account=folder.account, dev=folder.dev, depth=folder.depth)
+    again.modes = folder.modes
+    return again
 
 
 def _empty(folder: Folder) -> None:
@@ -1025,6 +1044,107 @@ def _link_docs(work: Folder, target) -> None:
         finally:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(temporary, dir_fd=work.fd)
+
+
+# -- each account's system account ----------------------------------------
+
+
+#: The mode of an account's folder, ``users/<key>/``, where each account runs
+#: as a system account of its own (``accounts.py``): its own, and its group,
+#: which the runs of the editors it invited carry, passes through it to its
+#: ``media`` folder by name and never lists it.
+ACCOUNT_FOLDER_MODE = 0o710
+
+#: The folder of an account's folder its runs work in, its own alone, ``0700``.
+WORK = "work"
+
+#: The modes, ``(folders, files)``, of what the server makes in an account's
+#: folder there, its media folder's folders and files: its own, which its
+#: group passes through and reads by name, and writes nothing in.
+MEDIA_MODES = (0o710, 0o640)
+
+
+def account_own_folder(shared_data_dir, key, uid, *, create=False) -> Folder:
+    """The folder of the account *key*, ``exec-scratch/users/<key>/``, where
+    each account runs as a system account of its own, *uid*: the account's,
+    at :data:`ACCOUNT_FOLDER_MODE` (:func:`_account_folder_in`), made with
+    *create* when it is not there. What is made in it, and in each folder
+    below it reached from it, is handed to *uid* and its group at
+    :data:`MEDIA_MODES`, and a file there is opened as one of *uid*'s
+    (:meth:`Folder.open_fd`)."""
+    with users_folder(scratch_base(shared_data_dir)) as users:
+        folder = _account_folder_in(users, key, uid, create=create)
+    folder.owner = folder.group = folder.account = uid
+    folder.modes = MEDIA_MODES
+    return folder
+
+
+def prepare_account_work(path, uid, *, docs=None) -> str:
+    """Make the folder of an account, *path* (``exec-scratch/users/<key>``),
+    ready for a run of its system account *uid*: the account's, at
+    :data:`ACCOUNT_FOLDER_MODE` (:func:`_account_folder_in`), holding its
+    :data:`WORK` folder, its own alone at ``0700``, with a ``docs`` link to
+    *docs* as :func:`prepare_account` lays one, all by descriptor. A link,
+    or anything else that is not a folder, where ``work`` belongs is removed
+    and a folder made in its place. Returns the path of ``work``, where the
+    run works."""
+    path = os.fspath(path)
+    users_path, key = os.path.split(os.path.abspath(path))
+    if os.path.basename(users_path) != USERS:
+        raise ValueError(f"not an account's folder: {path}")
+    with users_folder(os.path.dirname(users_path)) as users, \
+            _account_folder_in(users, key, uid, create=True) as account:
+        try:
+            work = account.child(WORK, create=True, mode=0o700, owner=uid, group=uid)
+        except LinkRefused:
+            account.remove(WORK)
+            work = account.child(WORK, create=True, mode=0o700, owner=uid, group=uid)
+        with work:
+            settle_account_folder(work, uid, 0o700)
+            if docs is not None:
+                _link_docs(work, os.fspath(docs))
+    return os.path.join(path, WORK)
+
+
+def _account_folder_in(users: Folder, key, uid, *, create) -> Folder:
+    """``<key>/`` in *users*, the folder of the account whose system account
+    is *uid*: with *create*, made when it is not there, and a link or
+    anything else that is not a folder there removed and a folder made in
+    its place; then settled as the account's (:func:`settle_account_folder`)."""
+    name = plain_name(key)
+    try:
+        folder = users.child(name, create=create, mode=ACCOUNT_FOLDER_MODE, owner=uid, group=uid)
+    except LinkRefused:
+        if not create:
+            raise
+        users.remove(name)
+        folder = users.child(name, create=True, mode=ACCOUNT_FOLDER_MODE, owner=uid, group=uid)
+    try:
+        settle_account_folder(folder, uid, ACCOUNT_FOLDER_MODE)
+    except OSError:
+        folder.close()
+        raise
+    return folder
+
+
+def settle_account_folder(folder: Folder, uid, mode) -> None:
+    """Make *folder* the account *uid*'s, its group *uid*'s, at *mode*, by
+    descriptor: one of this process's own is handed over, and one of any
+    other owner raises :class:`LinkRefused`, so nothing of the account's is
+    made or run there until the server's start hands it over."""
+    if folder.fd is None:
+        return
+    status = os.fstat(folder.fd)
+    if status.st_uid not in (uid, os.geteuid()):
+        raise LinkRefused(
+            errno.EPERM,
+            f"the folder {folder.path} belongs to uid {status.st_uid}, not to its account's system "
+            "account; the server hands it over as it starts",
+        )
+    if (status.st_uid, status.st_gid) != (uid, uid):
+        os.fchown(folder.fd, uid, uid)
+    if stat.S_IMODE(status.st_mode) != mode:
+        os.fchmod(folder.fd, mode)
 
 
 def new_folder(base_path, prefix, *, owner=None, group=None) -> tuple[Folder, str]:

@@ -260,10 +260,11 @@ def test_an_added_entry_links_the_fixed_copy(as_deployed, tmp_path):
 
 def test_save_a_copy_into_another_account_copies_the_files(confined, tmp_path):
     """Save a copy into another account gives it a copy of its own of each
-    file the rows name, with the same bytes, handed to the execution account
-    as the other files of its media folder are, so the source's later writes
-    leave it as it was."""
+    file the rows name, with the same bytes, handed to the system account of
+    the account that receives it as the other files of its media folder are,
+    so the source's later writes leave it as it was."""
     from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.sandbox.isolation import accounts, exec_folders
 
     frame = _run(FROM, confined)
     rows = _rows(tmp_path / "copy")
@@ -273,9 +274,10 @@ def test_save_a_copy_into_another_account_copies_the_files(confined, tmp_path):
     theirs = _frame(TO)
     assert _inode(theirs) != _inode(frame), "the copy's file is the source's own file"
     assert theirs.read_bytes() == FRAME
-    assert stat.S_IMODE(os.lstat(theirs).st_mode) == 0o644, oct(os.lstat(theirs).st_mode)
+    _, file_mode = exec_folders.MEDIA_MODES
+    assert stat.S_IMODE(os.lstat(theirs).st_mode) == file_mode, oct(os.lstat(theirs).st_mode)
     if HANDS_OVER:
-        assert os.lstat(theirs).st_uid == confined, os.lstat(theirs).st_uid
+        assert os.lstat(theirs).st_uid == accounts.uid_of(TO), os.lstat(theirs).st_uid
     with open(frame, "ab") as handle:
         handle.write(b" drawn again")
     assert theirs.read_bytes() == FRAME
@@ -283,9 +285,10 @@ def test_save_a_copy_into_another_account_copies_the_files(confined, tmp_path):
 
 def test_an_owners_apply_gives_her_a_copy_of_her_own(confined, tmp_path):
     """An owner's Apply of an invited editor's dataset gives her account a
-    copy of its own of each file its rows name."""
+    copy of its own of each file its rows name, her system account's."""
     from utk_curio.backend.app.datasets.application import editor_requests
     from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
+    from utk_curio.sandbox.isolation import accounts, exec_folders
 
     frame = _run(FROM, confined)
     _rows(user_datasets_dir(FROM))
@@ -295,9 +298,10 @@ def test_an_owners_apply_gives_her_a_copy_of_her_own(confined, tmp_path):
     hers = _frame(TO)
     assert _inode(hers) != _inode(frame), "her file is the editor's own file"
     assert hers.read_bytes() == FRAME
-    assert stat.S_IMODE(os.lstat(hers).st_mode) == 0o644, oct(os.lstat(hers).st_mode)
+    _, file_mode = exec_folders.MEDIA_MODES
+    assert stat.S_IMODE(os.lstat(hers).st_mode) == file_mode, oct(os.lstat(hers).st_mode)
     if HANDS_OVER:
-        assert os.lstat(hers).st_uid == confined, os.lstat(hers).st_uid
+        assert os.lstat(hers).st_uid == accounts.uid_of(TO), os.lstat(hers).st_uid
 
 
 def test_boot_makes_each_published_file_a_fixed_copy(as_deployed, db, tmp_path, monkeypatch):
