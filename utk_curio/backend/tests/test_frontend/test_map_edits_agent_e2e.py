@@ -25,6 +25,8 @@ from playwright.sync_api import expect
 
 from utk_curio.backend.app.agents.domain import builtin
 
+import pytest
+
 from .test_agent_chat_e2e import _goto_when_served, _open_chat, _send
 from .test_map_edits_e2e import _close_provenance, _entries, _open_provenance
 from .utils import (
@@ -36,8 +38,6 @@ from .utils import (
     leave_agent_badge,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_dataflow,
     save_workflow_test_screenshot,
     script_agent_replies,
@@ -45,6 +45,8 @@ from .utils import (
     use_scripted_llm,
 )
 from .walkthroughs.steps import PROVENANCE_PANEL, park_pointer_off_drawer
+
+pytestmark = pytest.mark.accounts
 
 STEM = "map-edits-agent"
 USERNAME = "mapeditsagent"
@@ -134,8 +136,6 @@ def test_an_agents_change_to_map_edits_is_an_entry_named_after_it_that_a_reload_
     which lands with its reply. The node holds the agent's code, and the
     dataflow's history keeps an entry of the node named after the agent with
     that code. Saved and opened again, the node's Provenance drawer lists it."""
-    require_project_page()
-    require_user_auth()
     agent = next(m for m in builtin.list_builtin_manifests() if m.agent_id == "agent.curio.node-builder")
     page.emulate_media(reduced_motion="reduce")
     login = stub_db_user(current_server, username=USERNAME, name="Map Editor Agent User")

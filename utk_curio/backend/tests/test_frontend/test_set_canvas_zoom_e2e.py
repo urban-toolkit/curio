@@ -28,17 +28,19 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     set_canvas_zoom,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 NODE = "zoomed"
 #: Where the node sits on the canvas: off the window until the load's fit
@@ -123,8 +125,6 @@ def _rounded(view: dict | None) -> dict | None:
 def test_set_canvas_zoom_returns_once_the_canvas_shows_the_zoom(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.context.add_init_script(_HOLD_FRAMES_JS)
     stub_login_and_enter_workflow(
         page,

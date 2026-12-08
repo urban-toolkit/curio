@@ -49,12 +49,10 @@ from .utils import (
     REPO_ROOT,
     dismiss_toasts,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
 )
 
-pytestmark = pytest.mark.video
+pytestmark = [pytest.mark.video, pytest.mark.accounts]
 
 OUT_DIR = os.path.join(REPO_ROOT, ".curio", "walkthroughs")
 VIDEO_SIZE = {"width": 1280, "height": 800}
@@ -127,8 +125,6 @@ def _walkthrough_params():
 
 @pytest.mark.parametrize("walk", _walkthrough_params(), ids=lambda w: w.slug)
 def test_record_walkthrough(walk: Walkthrough, app_frontend, current_server, browser):
-    require_project_page()
-    require_user_auth()
     os.makedirs(OUT_DIR, exist_ok=True)
 
     raw_dir = os.path.join(OUT_DIR, "raw")

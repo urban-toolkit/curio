@@ -36,8 +36,6 @@ from .utils import (
     EXPORT_DOWNLOAD_TIMEOUT_MS,
     api_json,
     open_tools_palette,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     require_owner_view,
     stub_login_and_enter_workflow,
@@ -45,6 +43,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: Planted in the catalog for each test (``ui_node_in_catalog``).
 PKG_DIR = UI_TEST_PACKAGE
@@ -200,8 +200,6 @@ def test_export_then_load_package_through_node_catalog(
     ui_node_in_catalog,
     uninstall_packages,
 ):
-    require_project_page()
-    require_user_auth()
     result = _enter_dataflow(
         page, app_frontend, current_server, username="pkg_roundtrip_user"
     )
@@ -359,8 +357,6 @@ def test_export_from_the_drawer_in_dataflow_tab(
     it asserts the *same* archive is reachable from a *different* surface, so
     coupling them would hide which one broke.
     """
-    require_project_page()
-    require_user_auth()
     result = _enter_dataflow(
         page, app_frontend, current_server, username="pkg_drawer_export_user"
     )

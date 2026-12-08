@@ -28,6 +28,8 @@ from typing import TYPE_CHECKING
 
 import allure
 
+import pytest
+
 from .utils import (
     assert_autark_map_drawn,
     changed_pixels,
@@ -38,8 +40,6 @@ from .utils import (
     play_node_and_wait_for_its_run,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait_for_the_maps_it_feeds,
     stub_login_and_enter_workflow,
     webgpu_adapter,
@@ -48,6 +48,8 @@ from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LOADER = "drags-loader"
 MAP = "drags-map"
@@ -124,8 +126,6 @@ def _spec() -> dict:
 
 def _open_with_the_map_drawn(page, app_frontend, current_server, *, username: str) -> None:
     """Open the dataflow, draw the grid on the map and frame the three nodes."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

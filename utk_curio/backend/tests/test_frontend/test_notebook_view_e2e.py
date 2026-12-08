@@ -75,8 +75,6 @@ from .utils import (
     node_locator,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_dataflow,
     save_workflow_test_screenshot,
     settled_viewport,
@@ -87,6 +85,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 BAR = "header[data-curio-menu-bar]"
 SCROLLER = ".curio-flow-scroller"
@@ -678,8 +678,6 @@ def _wheel_over(page, locator, delta_y: float) -> None:
 def test_the_switch_shows_the_dataflow_as_a_column_of_cells(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, prefix="nbv_column")
     _show(page, "notebook")
     assert "view=notebook" in page.url, page.url
@@ -768,8 +766,6 @@ def test_the_switch_shows_the_dataflow_as_a_column_of_cells(
 def test_a_run_shows_each_cells_input_and_output_together(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, prefix="nbv_run")
     _show(page, "notebook")
     _wait_for_column(page, ORDER)
@@ -839,8 +835,6 @@ def test_a_run_shows_each_cells_input_and_output_together(
 def test_the_wheel_scrolls_the_page_over_editors_and_outputs(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, prefix="nbv_wheel")
     _show(page, "notebook")
 
@@ -903,8 +897,6 @@ _DROP_TILE_JS = """(nodeType) => {
 def test_connections_and_cells_are_made_and_removed_on_the_canvas_only(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, prefix="nbv_connect")
     _show(page, "notebook")
     _wait_for_column(page, ORDER)
@@ -1004,8 +996,6 @@ def test_connections_and_cells_are_made_and_removed_on_the_canvas_only(
 def test_nodes_are_added_on_the_canvas_only(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, prefix="nbv_add")
     _show(page, "notebook")
     _wait_for_column(page, ORDER)
@@ -1041,8 +1031,6 @@ def test_back_on_the_canvas_every_node_is_where_it_was(
     """*editor_layout* ``held`` keeps Monaco's layout back from the moment the
     canvas is picked (``_HOLD_EDITOR_LAYOUT_JS``), as a busy runner's missing
     frames did in run 40754068427."""
-    require_project_page()
-    require_user_auth()
     if editor_layout == "held":
         page.add_init_script(_HOLD_EDITOR_LAYOUT_JS)
     session = _enter(page, app_frontend, current_server, prefix="nbv_back")
@@ -1141,8 +1129,6 @@ def test_back_on_the_canvas_the_view_comes_back_while_the_page_draws_no_frame(
     transition, which lands only on a later animation frame, and the canvas
     view came back that way. Here the page draws no animation frame from just
     before the switch back until the canvas has been read."""
-    require_project_page()
-    require_user_auth()
     page.context.add_init_script(_HOLD_FRAMES_JS)
     _enter(page, app_frontend, current_server, prefix="nbv_no_frame")
     assert page.evaluate("() => typeof window.__curioTestHoldFrames === 'function'"), (
@@ -1194,8 +1180,6 @@ def test_a_fit_in_the_notebook_view_is_put_back_while_the_page_draws_no_frame(
     lands only on a later animation frame, so a read on a page that drew no
     frame for a while found the fit's view. Here the page draws no animation
     frame from just before the fit until the canvas has been read."""
-    require_project_page()
-    require_user_auth()
     page.context.add_init_script(_HOLD_FRAMES_JS)
     _enter(page, app_frontend, current_server, prefix="nbv_fit_no_frame")
     assert page.evaluate("() => typeof window.__curioTestHoldFrames === 'function'"), (
@@ -1244,8 +1228,6 @@ _SAVED_WITH_VIEW_JS = (
 def test_the_first_save_keeps_the_view_in_the_address(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     stub_db_login(
         page,
         app_frontend.base_url,
@@ -1365,8 +1347,6 @@ def _missing_cell_outcome(page) -> tuple[dict, dict]:
 def test_a_node_whose_package_is_missing_is_a_cell_like_the_others(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, prefix="nbv_missing", spec=_missing_package_spec())
     card = node_locator(page, MISSING).get_by_test_id("unresolved-node")
     card.wait_for(state="visible", timeout=45000)

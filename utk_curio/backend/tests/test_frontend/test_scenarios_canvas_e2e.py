@@ -20,8 +20,7 @@ of the result. This drives the whole path in a browser:
    restored loader, and the map, run inside the hidden box, is drawn once the
    box is expanded.
 
-It runs the Autark node, which needs WebGPU: without an adapter it skips,
-unless ``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job), where it fails.
+It runs the Autark node, which needs WebGPU: without an adapter it fails.
 
 Run::
 
@@ -34,6 +33,8 @@ import json
 from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
+
+import pytest
 
 from .utils import (
     api_json,
@@ -48,8 +49,6 @@ from .utils import (
     open_scenario_details,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     SandboxRuns,
@@ -65,6 +64,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LOADER = "scn-load"
 SCALE = "scn-scale"
@@ -185,8 +186,6 @@ def _frame_box(page, scenario_id: str, members: list[str]):
 def test_a_branch_duplicated_as_a_scenario_collapses_runs_and_expands(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     spec = _spec()
     session = stub_login_and_enter_workflow(

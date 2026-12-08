@@ -5,13 +5,13 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     _post_json,
     _wait_for_reactflow_ready,
     api_json,
     project_card,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_dataflow,
     signup_and_enter_new_workflow,
@@ -24,6 +24,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 
 #: Sends the dataflow's create (``POST /api/projects``) 4 s after the page
@@ -70,7 +72,6 @@ def test_a_slow_create_from_the_file_menu_is_on_the_projects_page(app_frontend: 
 def _save_from_the_file_menu_then_find_it(page, base_url: str, *, username: str) -> None:
     """Sign up, save the new dataflow with File > Save dataflow, then find it
     on /projects."""
-    require_project_page()
     signup_and_enter_new_workflow(
         page,
         base_url,
@@ -97,7 +98,6 @@ def _save_from_the_file_menu_then_find_it(page, base_url: str, *, username: str)
 
 def test_project_list_page(app_frontend: "FrontendPage", page):
     """Verify the projects page shows saved projects."""
-    require_project_page()
     base = app_frontend.base_url
 
     signup_e2e_user(
@@ -150,8 +150,6 @@ def test_projects_search_ignores_surrounding_whitespace(
     Projects are seeded over the testing seam rather than through the UI: this is
     a search test, not a project-creation one.
     """
-    require_project_page()
-    require_user_auth()
 
     stub_db_login(
         page,
@@ -218,8 +216,6 @@ def test_rename_then_save_updates_the_projects_card(
     second project appears - the reporter noted the rename neither renamed nor
     forked, and a fix that forked would be just as wrong.
     """
-    require_project_page()
-    require_user_auth()
 
     session = stub_db_login(
         page,
@@ -308,8 +304,6 @@ def test_rename_by_clicking_away_then_the_logo_shows_the_new_name(
     node first, so the 500 ms install-sync save is in flight around the rename:
     that queued save used to PUT the pre-rename name back over the manual one.
     """
-    require_project_page()
-    require_user_auth()
 
     session = stub_login_and_enter_workflow(
         page,
@@ -364,8 +358,6 @@ def test_renaming_from_the_projects_list_reaches_the_canvas_title(
     spec block at all, so the canvas title kept rendering the old
     ``spec.dataflow.name`` until some later canvas save happened to overwrite it.
     """
-    require_project_page()
-    require_user_auth()
 
     session = stub_db_login(
         page,

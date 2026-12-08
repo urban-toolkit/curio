@@ -25,6 +25,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .test_computed_json_output_e2e import _record_toasts
 from .test_data_loading_drop_e2e import _drop_file
 from .utils import (
@@ -35,8 +37,6 @@ from .utils import (
     node_locator,
     play_node,
     read_node_error_text,
-    require_project_page,
-    require_user_auth,
     save_node_closeup,
     save_workflow_test_screenshot,
     stub_db_login,
@@ -46,6 +46,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 FRAMES = "editor-data-request"
 OWNER = "data_request_owner_e2e"
@@ -103,8 +105,6 @@ def _requests(server: str, project_id: str, token: str) -> list:
 def test_an_editors_dropped_file_waits_for_the_owner_who_applies_it(
     app_frontend: "FrontendPage", current_server: str, browser,
 ):
-    require_project_page()
-    require_user_auth()
     base = app_frontend.base_url
     viewport = {"width": 1280, "height": 768}
     owner_ctx = browser.new_context(viewport=viewport, reduced_motion="reduce")

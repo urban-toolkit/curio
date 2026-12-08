@@ -45,7 +45,9 @@ import urllib.error
 
 import pytest
 
-from .utils import api_json, load_artifact_as_dict, offline_libraries, require_user_auth, wheelhouse_library
+from .utils import api_json, load_artifact_as_dict, offline_libraries, wheelhouse_library
+
+pytestmark = pytest.mark.accounts
 
 #: The library the test installs, which exists only in the test's wheelhouse.
 LIBRARY = wheelhouse_library("curio-wheelhouse-library-install", "1.0.0")
@@ -148,8 +150,6 @@ def wheelhouse(current_server):
 def test_installed_library_becomes_importable_by_the_sandbox(
     current_server, sandbox_server, sandbox_auth_headers, wheelhouse, library_teardown
 ):
-    require_user_auth()
-
     _, token = _stub_token(current_server, "lib_integration_user")
     # Register before installing, so a mid-test failure still cleans up.
     library_teardown(token, LIB)
@@ -214,7 +214,6 @@ def test_js_library_install_is_rejected_by_the_stack(current_server):
     asserts it against the real process, where a stray npm subprocess or a
     partial write would actually show up.
     """
-    require_user_auth()
     _, token = _stub_token(current_server, "lib_js_reject_user")
 
     before = api_json(f"{current_server}/api/packages/libraries", token)

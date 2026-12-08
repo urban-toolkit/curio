@@ -23,6 +23,8 @@ from playwright.sync_api import expect
 
 from utk_curio.backend.app.agents.domain import builtin
 
+import pytest
+
 from .test_agent_chat_e2e import _goto_when_served, _open_chat, _send
 from .test_map_edits_agent_e2e import ENTRY_TIMES, _wait_for_code
 from .test_map_edits_e2e import _close_provenance, _entries, _open_provenance
@@ -35,14 +37,14 @@ from .utils import (
     leave_agent_badge,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     script_agent_replies,
     stub_db_user,
     use_scripted_llm,
 )
 from .walkthroughs.steps import PROVENANCE_PANEL, park_pointer_off_drawer
+
+pytestmark = pytest.mark.accounts
 
 STEM = "agent-provenance"
 USERNAME = "agentprovenance"
@@ -94,8 +96,6 @@ def test_an_agents_change_to_a_python_node_is_an_entry_named_after_it_holding_th
     lands with its reply. The node holds the agent's code; the dataflow's
     history keeps an edit of the node named after the agent, with the code it
     left and the code it replaced; the node's Provenance drawer lists it."""
-    require_project_page()
-    require_user_auth()
     agent = next(m for m in builtin.list_builtin_manifests() if m.agent_id == "agent.curio.node-builder")
     page.emulate_media(reduced_motion="reduce")
     login = stub_db_user(current_server, username=USERNAME, name="Agent Provenance User")

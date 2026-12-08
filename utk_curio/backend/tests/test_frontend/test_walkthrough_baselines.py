@@ -26,13 +26,13 @@ import pytest
 from .walkthroughs import WALKTHROUGHS, Ctx, SilentNarrator
 from .utils import (
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_node_closeup,
     save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
 )
 from .walkthroughs import TOAST_REGION, opening_spec, opens_on_nodes
+
+pytestmark = pytest.mark.accounts
 
 
 def _walkthrough_params():
@@ -54,9 +54,6 @@ def _walkthrough_params():
 
 @pytest.mark.parametrize("walk", _walkthrough_params(), ids=lambda w: w.slug)
 def test_walkthrough_baseline(walk, app_frontend, current_server, page):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     spec = opening_spec(walk)
     stub_login_and_enter_workflow(

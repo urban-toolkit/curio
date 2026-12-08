@@ -14,17 +14,19 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     drag_builtin_to_canvas,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 ANALYSIS_TILE = "#tile-python-computation"
 VEGA_TILE = "#tile-vis-vega"
@@ -40,9 +42,6 @@ def test_view_nodes_have_no_save_toggle_and_computing_nodes_keep_it(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

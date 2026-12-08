@@ -34,6 +34,8 @@ from urllib.parse import urlparse
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
 
+import pytest
+
 from .test_discovery_catalog import _goto_discovery, _require_recorded_corpus
 from .test_model_catalog_e2e import MODEL_DRAWER, _add_to_project, _card, _close_drawer, _open_drawer
 from .utils import (
@@ -44,8 +46,6 @@ from .utils import (
     node_locator,
     read_node_code,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     stub_login_and_enter_workflow,
     wait_for_drawer_closed,
@@ -53,6 +53,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 MAPILLARY = "source.mapillary.imagery@1"
 STREET_VIEW = "source.google.street-view@1"
@@ -88,8 +90,6 @@ def _spec(example: bool) -> dict:
 
 def _enter(page, app_frontend, current_server, *, example: bool = False,
            spec: dict | None = None) -> dict:
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,

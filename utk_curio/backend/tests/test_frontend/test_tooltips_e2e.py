@@ -78,8 +78,6 @@ from .utils import (
     open_tools_palette,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     rest_pointer_on,
     run_all_and_wait,
     save_workflow_test_screenshot,
@@ -94,6 +92,8 @@ from .walkthroughs import load_example_spec
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 SEVERAL_INPUTS = Path(REPO_ROOT) / "docs" / "examples" / "26-several-inputs.json"
 #: Example 26's join, which reads three inputs, the second a tuple, and the
@@ -441,8 +441,6 @@ def test_a_tooltip_is_the_same_at_every_canvas_zoom(
     page,
     target: str,
 ):
-    require_project_page()
-    require_user_auth()
     _open_26(
         page, app_frontend, current_server,
         username=f"tooltips_{target.replace('-', '_')}", agent=target == "agent-badge",
@@ -496,8 +494,6 @@ def test_a_chip_in_an_editor_shows_the_same_tooltip_at_zoom_1_and_2(
     page,
     editor: str,
 ):
-    require_project_page()
-    require_user_auth()
     node_id, tab = CHIPS[editor]
     _open_26(page, app_frontend, current_server, username=f"tooltips_chip_{editor}")
     frame_node(page, node_id, zoom=1.0)
@@ -534,8 +530,6 @@ def test_a_chip_whose_line_monaco_draws_again_as_the_pointer_lands_shows_its_too
     # holds to draw. So a change that lands on the chip's line as the pointer
     # does takes the move's span off the page, Monaco reports a leave, and the
     # resting pointer sends no move to come back. The tooltip shows all the same.
-    require_project_page()
-    require_user_auth()
     node_id, tab = CHIPS[editor]
     _open_26(page, app_frontend, current_server, username=f"tooltips_redrawn_{editor}")
     frame_node(page, node_id, zoom=1.0)
@@ -576,8 +570,6 @@ def test_tab_shows_a_tooltip_escape_hides_it_and_a_click_shows_none(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     _open_26(page, app_frontend, current_server, username="tooltips_keyboard")
     delete = TARGETS["delete-node"]
     _center_on(page, delete, 1.0)
@@ -614,8 +606,6 @@ def test_a_chart_mark_shows_its_data_at_the_pointer_and_no_title(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,
@@ -672,8 +662,6 @@ def test_a_line_shows_its_tooltip_between_its_points(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,
@@ -722,8 +710,6 @@ def test_the_canvas_draws_no_native_tooltip(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     dataflow = _open_26(page, app_frontend, current_server, username="tooltips_canvas_titles")
     for node in dataflow["nodes"]:
         card = node_locator(page, node["id"])
@@ -756,8 +742,6 @@ def test_a_catalog_page_draws_no_native_tooltip(
     heading: str,
     card: str,
 ):
-    require_project_page()
-    require_user_auth()
     # The canvas first, which also waits out the page's first build.
     _open_26(page, app_frontend, current_server, username=f"tooltips_{heading.split()[0].lower()}_catalog")
     page.goto(f"{app_frontend.base_url}{path}")
@@ -775,8 +759,6 @@ def test_a_dashboard_draws_no_native_tooltip(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     session = _pinned_and_saved(page, app_frontend, current_server, prefix="tooltips_dashboard")
     _open_dashboard(page, app_frontend.base_url, session["project"]["id"])
     _chart_drew(page)
@@ -788,8 +770,6 @@ def test_api_settings_draws_no_native_tooltip(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     login = stub_db_login(
         page,

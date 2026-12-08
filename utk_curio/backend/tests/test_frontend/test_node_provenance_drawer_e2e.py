@@ -48,8 +48,6 @@ from .utils import (
     play_node,
     read_node_code,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_workflow_test_screenshot,
     set_node_code,
@@ -66,6 +64,8 @@ from .walkthroughs.steps import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 TEST_NAME = "test_a_nodes_runs_open_in_the_provenance_drawer"
 
@@ -199,8 +199,6 @@ def _until(page, read, want, what: str, seconds: float = 20) -> None:
 def _enter_with_a_held_run_entry(page, app_frontend, current_server: str, hold_js: str) -> tuple[str, str]:
     """The owner on the node's dataflow, with *hold_js* in the page: its
     sign-in token and the dataflow's id."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(hold_js)
     login = stub_login_and_enter_workflow(
@@ -241,8 +239,6 @@ def _release_the_held_run_entry(page) -> None:
 def test_a_nodes_runs_open_in_the_provenance_drawer(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,
@@ -341,8 +337,6 @@ def test_a_run_comes_before_the_typing_that_reaches_the_server_ahead_of_its_entr
     run is on the server, as when that typing beats the entry's request there.
     The run still comes first: the drawer lists it, then the typing, then the
     second run, in use, on one line, with nothing on another branch."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_HOLD_THE_FIRST_RUN_ENTRY_JS)
     login = stub_login_and_enter_workflow(

@@ -17,6 +17,8 @@ from pathlib import Path
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     REPO_ROOT,
     _wait_for_reactflow_ready,
@@ -24,11 +26,11 @@ from .utils import (
     node_locator,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
     wait_for_node_done,
 )
+
+pytestmark = pytest.mark.accounts
 
 EXAMPLE = Path(REPO_ROOT) / "docs" / "examples" / "06-back-bay-road-sunlight.json"
 DATA = "whatif-data"
@@ -55,8 +57,6 @@ def _wait_for_run_to_end(backend: str, token: str, project_id: str, *, timeout_s
 def test_a_server_run_loads_example_06s_layers_and_its_pool_shows_them(
     app_frontend, current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     spec = json.loads(EXAMPLE.read_text(encoding="utf-8"))
     session = stub_login_and_enter_workflow(
         page,

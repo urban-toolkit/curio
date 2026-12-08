@@ -22,18 +22,20 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     api_json,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DRAWER = '[data-curio-scenario-catalog-drawer="true"]'
 TEST_NAME = "test_browse_all_groups_the_cards_by_dataflow"
@@ -96,8 +98,6 @@ _CARD_KEYS_JS = "(cards) => cards.map((card) => card.getAttribute('data-scenario
 def test_browse_all_groups_the_cards_by_dataflow(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,

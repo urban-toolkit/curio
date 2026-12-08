@@ -32,16 +32,18 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     api_json,
-    require_project_page,
-    require_user_auth,
     signup_e2e_user,
     wait_for_projects_page,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: (path, h1, card selector inside <main>)
 PAGES = (
@@ -178,8 +180,6 @@ def _columns_and_cards(m: dict, width: int) -> list[str]:
 def test_every_browse_page_paints_its_rail_and_fits_three_columns(
     app_frontend: "FrontendPage", frontend_server: str, current_server: str, page
 ):
-    require_user_auth()
-    require_project_page()
     _sign_up_with_a_scenario(page, frontend_server, current_server)
 
     failures: list[str] = []
@@ -206,8 +206,6 @@ def test_every_browse_page_paints_its_rail_and_fits_three_columns(
 def test_every_browse_page_fits_three_columns_in_a_narrower_window(
     app_frontend: "FrontendPage", frontend_server: str, current_server: str, page
 ):
-    require_user_auth()
-    require_project_page()
     _sign_up_with_a_scenario(page, frontend_server, current_server)
 
     failures: list[str] = []

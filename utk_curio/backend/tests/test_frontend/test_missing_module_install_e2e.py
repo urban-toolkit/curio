@@ -51,13 +51,13 @@ from .utils import (
     play_node,
     read_node_output_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_db_user,
     wait_for_node_done,
     wait_for_node_settled,
     wheelhouse_library,
 )
+
+pytestmark = pytest.mark.accounts
 
 USERNAME = "missingmodule"
 USER_NAME = "Missing Module User"
@@ -138,8 +138,6 @@ def wheelhouse(current_server: str):
 
 
 def _open_node_dataflow(page, frontend_server, current_server, module: str):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     login = stub_db_user(current_server, username=USERNAME, name=USER_NAME)
     token = login["token"]

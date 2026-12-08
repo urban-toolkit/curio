@@ -36,8 +36,6 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from .utils import (
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
 )
 from .walkthroughs import Ctx, SilentNarrator, load_example_spec
@@ -50,6 +48,8 @@ from .walkthroughs.steps import first_node_of_type
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: How far, in screen pixels, the framed node's centre may sit from the canvas's.
 CENTRE_SLACK_PX = 2
@@ -227,9 +227,6 @@ def _near(size, want, slack: float = 8) -> bool:
 def test_the_stacked_views_scene_frames_its_narrowed_node_on_a_page_that_draws_no_frame(
     app_frontend: "FrontendPage", current_server: str, page, observing: bool,
 ):
-    require_project_page()
-    require_user_auth()
-
     node_id = first_node_of_type(MULTI_VIEW_EXAMPLE, "vis-vega", containing="vconcat")
     page.emulate_media(reduced_motion="reduce")
     page.context.add_init_script(_hold_script(node_id, observing))

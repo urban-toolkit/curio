@@ -32,8 +32,6 @@ from .utils import (
     auth_enabled_env,
     hover_until_tooltip_says,
     node_locator,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     settled_viewport,
     stub_db_login,
@@ -144,8 +142,6 @@ class _Room:
 
 @pytest.fixture()
 def room(app_frontend: "FrontendPage", current_server: str, browser):
-    require_project_page()
-    require_user_auth()
     opened = _Room(app_frontend.base_url, current_server, browser)
     try:
         yield opened
@@ -262,6 +258,7 @@ def _quiet_pointers(*pages) -> None:
         page.wait_for_timeout(300)
 
 
+@pytest.mark.accounts
 def test_the_dock_shows_who_else_is_here_with_their_role_the_node_they_edit_and_the_activity(room):
     frames_failed: list[str] = []
     owner = room.person(OWNER, "Dock Owner", owns=True)
@@ -352,6 +349,7 @@ def test_the_dock_shows_who_else_is_here_with_their_role_the_node_they_edit_and_
     assert not frames_failed, "\n".join(frames_failed)
 
 
+@pytest.mark.accounts
 def test_a_click_on_a_persons_chip_moves_the_view_to_where_they_point(room):
     owner = room.person(OWNER, "Dock Owner", owns=True)
     room.open(owner, "owner")

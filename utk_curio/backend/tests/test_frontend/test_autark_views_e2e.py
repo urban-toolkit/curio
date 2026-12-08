@@ -34,8 +34,7 @@ and linked by its `links`.
 Map k of a node draws on `autk-grammar-map-<node>` for k = 0, else
 `autk-grammar-map-<node>-<k>`, and plots likewise, so the drawing checks read
 a view by its place (their `view`, `autark_view_element`). It runs Autark maps, which need WebGPU:
-without an adapter it skips, unless ``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's
-GPU job), where it fails.
+without an adapter it fails.
 
 Run::
 
@@ -50,6 +49,8 @@ import time
 import uuid
 from collections import Counter
 from typing import TYPE_CHECKING
+
+import pytest
 
 from .utils import (
     _OUTPUT_ARTIFACT_JS,
@@ -66,8 +67,6 @@ from .utils import (
     play_node,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     set_node_code,
@@ -81,6 +80,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 AUTK = "curio.builtin/autk-grammar"
 DATA = "views-data"
@@ -185,8 +186,6 @@ def _spec(views: dict, *, receiver: bool = False) -> dict:
 
 
 def _enter(page, app_frontend, current_server, spec: dict, prefix: str) -> dict:
-    require_project_page()
-    require_user_auth()
     session = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,
@@ -408,8 +407,6 @@ def test_example_38_draws_each_view_in_its_pane_and_records_each_area_s_sun(
     """Each view of example 38 draws in its own pane, and its Loop gets the sun
     example 07 finds on the same roads: the share of roads a building shades
     and the mean minutes of sun, each near example 07's."""
-    require_project_page()
-    require_user_auth()
     _open_example(page, app_frontend, current_server, EXAMPLE_38, "Back Bay or the Loop")
     frame_nodes(page, [EXAMPLE_38_NODE])
     problems = []
@@ -588,8 +585,6 @@ def test_a_python_node_after_example_38s_node_reads_its_12_tables_and_the_loops_
     07's compute step hands on for the same roads. What the node keeps in the
     sandbox, and how long that takes, is recorded on its first draw and on a
     redraw for a color edit."""
-    require_project_page()
-    require_user_auth()
 
     first_s = _open_spec(
         page, app_frontend, current_server,
@@ -665,8 +660,6 @@ def test_a_python_node_after_example_35s_sky_map_reads_each_streets_share_of_sky
 ):
     """Example 35's sky map hands on each street with the share of sky it
     sees, the table its render pass writes: every street its map draws."""
-    require_project_page()
-    require_user_auth()
 
     _open_spec(
         page, app_frontend, current_server,

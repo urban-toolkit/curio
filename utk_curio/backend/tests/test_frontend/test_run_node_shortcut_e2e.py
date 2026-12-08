@@ -28,11 +28,11 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     set_node_code,
     stub_login_and_enter_workflow,
     wait_for_node_settled,
@@ -40,6 +40,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 NODE_ID = "run-shortcut-node"
 NODE_TYPE = "curio.builtin/python-computation"
@@ -93,9 +95,6 @@ def test_ctrl_enter_runs_the_node_and_inserts_no_line(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

@@ -44,8 +44,6 @@ from utk_curio.backend.tests._support.ui_test_package import UI_TEST_PACKAGE, UI
 from .utils import (
     api_json,
     open_tools_palette,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     require_owner_view,
     stub_login_and_enter_workflow,
@@ -53,6 +51,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 PKG_DIR = UI_TEST_PACKAGE
 PKG_ID = UI_TEST_PACKAGE_ID
@@ -95,7 +95,7 @@ def uninstall_declared_package(current_server):
     Mandatory, not hygiene: ``/api/testing/reset-db`` truncates SQL only, while
     ``.curio/users/<id>/packages/`` persists and sqlite recycles user ids from 1.
     Without this, the second run of this file finds the package already in the
-    store and skips - a test that silently stops testing after it first passes.
+    store, and has to take it out before it can watch the install.
 
     Non-autouse on purpose: the autouse ``e2e_clean_db`` finalizes *last*, so an
     explicitly-requested fixture still has a valid stub user (and token) to
@@ -151,9 +151,6 @@ def test_importing_a_dataflow_installs_its_declared_packages(
     ui_node_in_catalog,
     uninstall_declared_package,
 ):
-    require_project_page()
-    require_user_auth()
-
     result = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,
@@ -170,13 +167,15 @@ def test_importing_a_dataflow_installs_its_declared_packages(
     # Precondition, asserted backend-side so a dirty user store is
     # distinguishable from a browser-timing problem. The store persists across
     # runs while user ids recycle, so a leaked copy would make the whole test
-    # vacuous - it would "pass" without ever installing anything.
-    before = _installed_package_ids(current_server, token)
-    if PKG_ID in before:
-        pytest.skip(
-            f"{PKG_DIR} is already in this user's store, so the install can't be "
-            f"observed. Remove .curio/users/*/packages/{PKG_DIR} and re-run."
-        )
+    # vacuous - it would "pass" without ever installing anything. The test
+    # takes such a copy out first, through the same DELETE route as the
+    # teardown, and fails when it is still there.
+    if PKG_ID in _installed_package_ids(current_server, token):
+        api_json(f"{current_server}/api/packages/{PKG_DIR}", token, method="DELETE")
+    assert PKG_ID not in _installed_package_ids(current_server, token), (
+        f"{PKG_DIR} is still in this user's store after its DELETE, so the install "
+        f"can't be observed: remove .curio/users/*/packages/{PKG_DIR}"
+    )
 
     # Guard against ever installing a pip-heavy package by mistake: only the
     # declared coordinate may reach the install endpoint.
@@ -237,8 +236,6 @@ def test_loading_a_dataflow_with_no_declared_packages_installs_nothing(
     tmp_path,
 ):
     """The common case must stay silent: no probe toast, no install request."""
-    require_project_page()
-    require_user_auth()
 
     stub_login_and_enter_workflow(
         page,

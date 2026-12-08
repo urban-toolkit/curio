@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .test_node_rename_persists_e2e import _rename
 from .utils import (
     api_json,
@@ -24,13 +26,13 @@ from .utils import (
     close_scenario_drawer,
     node_locator,
     open_in_project_tab,
-    require_project_page,
-    require_user_auth,
     stub_db_login,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 OWNER, OWNER_NAME = "sets_owner_e2e", "Sets Owner"
 EDITOR, EDITOR_NAME = "sets_editor_e2e", "Sets Editor"
@@ -138,8 +140,6 @@ def _expect_set_name(page, name: str) -> None:
 def test_a_set_renamed_a_chip_resized_and_a_node_renamed_in_one_tab_reach_the_other_and_survive_its_reload(
     app_frontend: "FrontendPage", current_server: str, browser,
 ):
-    require_project_page()
-    require_user_auth()
     base = app_frontend.base_url
     viewport = {"width": 1280, "height": 768}
     owner_ctx = browser.new_context(viewport=viewport)

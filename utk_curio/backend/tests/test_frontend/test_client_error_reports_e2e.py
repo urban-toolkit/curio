@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .test_dashboard_page_e2e import (
     CLIENT_ERROR_PATH,
     _chart_drew,
@@ -26,10 +28,11 @@ from .test_dashboard_page_e2e import (
     _serve_hosted,
     _Visitor,
 )
-from .utils import require_project_page, require_user_auth
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: Before the page's scripts: the browser's own ResizeObserver, every loop
 #: notice the page gets, and a way to make one. The box grows once, in its own
@@ -81,8 +84,6 @@ def test_a_resize_observer_loop_on_a_visitors_dashboard_is_not_reported_but_an_u
     The uncaught error comes last, so its report reaches the server after any
     report of the notice, and it shows the page reports errors at all.
     """
-    require_project_page()
-    require_user_auth()
     session = _pinned_and_saved(page, app_frontend, current_server, prefix="dash_resize_loop")
     project_id = session["project"]["id"]
     # Off the canvas: it can still save on its way out.

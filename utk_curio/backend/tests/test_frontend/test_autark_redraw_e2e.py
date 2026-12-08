@@ -9,8 +9,7 @@ The signal is the map's canvas: a run replaces it, a highlight keeps it.
 
 Each run of the map is listed in the provenance drawer, as a chart's is (#860).
 
-Every test runs an Autark map, which needs WebGPU: they skip without an adapter
-unless ``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job).
+Every test runs an Autark map, which needs WebGPU: they fail without an adapter.
 
 Run::
 
@@ -24,11 +23,11 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+import pytest
+
 from .utils import (
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     run_node_and_wait,
@@ -40,6 +39,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LOADER_ID = "redraw-loader"
 POOL_ID = "redraw-pool"
@@ -88,8 +89,6 @@ def _spec(nodes: list, edges: list) -> dict:
 
 
 def _open(page, app_frontend, current_server, *, username: str, spec: dict) -> None:
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

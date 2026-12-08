@@ -35,8 +35,6 @@ from .utils import (
     play_node,
     read_node_output_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     stub_login_and_enter_workflow,
     wait_for_node_done,
@@ -82,8 +80,6 @@ def _node_type(spec: dict, node_id: str) -> str:
 
 @pytest.fixture()
 def operations_canvas(app_frontend: "FrontendPage", current_server, page):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,
@@ -110,6 +106,7 @@ def test_every_case_has_its_join_and_view():
         assert (join, view) in feeds, f"{case}: join {join} does not feed view {view}"
 
 
+@pytest.mark.accounts
 @pytest.mark.parametrize("case", list(CASES), ids=list(CASES))
 def test_each_spatial_join_case_pairs_and_draws(operations_canvas, case):
     """#576: one flow of example 25, played from its view."""

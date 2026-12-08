@@ -24,7 +24,7 @@ Run (from ``utk_curio/backend``, with the repo root on PYTHONPATH)::
 Environment:
 
 ===============================  ==============================================
-``CURIO_STRESS=1``               required; otherwise the module skips
+``CURIO_STRESS=1``               required; otherwise the run leaves it out
 ``CURIO_STRESS_SESSIONS``        comma-separated session ids (default: all)
 ``CURIO_STRESS_OUT``             output dir (default ``.curio/usertest/``)
 ``CURIO_STRESS_SPEED``           pacing multiplier, >1 is faster (default 1.4)
@@ -78,8 +78,6 @@ from .utils import (
     play_node,
     read_node_code,
     read_node_error_text,
-    require_project_page,
-    require_user_auth,
     set_canvas_zoom,
     set_node_code,
     signup_e2e_user,
@@ -122,10 +120,7 @@ from .test_feature_tour_video import (  # noqa: E402
 #: card accepts the canvas, so a made-up one is uploaded to the account.
 AGENT_NODE_ONLY = NODE_ONLY_AGENT
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get("CURIO_STRESS") != "1",
-    reason="recorded user-test sessions only run with CURIO_STRESS=1",
-)
+pytestmark = [pytest.mark.stress, pytest.mark.accounts]
 
 
 def _pace() -> float:
@@ -134,13 +129,6 @@ def _pace() -> float:
     except ValueError:
         return 1.4
     return value if value > 0 else 1.4
-
-
-def _wanted(session_id: str) -> bool:
-    selected = os.environ.get("CURIO_STRESS_SESSIONS")
-    if not selected:
-        return True
-    return session_id in {s.strip() for s in selected.split(",") if s.strip()}
 
 
 DRAWER_DATA = '[data-curio-dataset-catalog-drawer="true"]'
@@ -584,12 +572,10 @@ def run_session(browser, frontend: str, backend: str, *, session_id: str,
     The context is created here rather than taken from a fixture because a
     recording context needs ``record_video_dir``, and because the video is only
     flushed once the page is closed - so the close, the save and the transcode
-    all have to happen inside one place that owns them.
+    all have to happen inside one place that owns them. A session that
+    ``CURIO_STRESS_SESSIONS`` does not name is deselected by its ``picked``
+    mark (stacks.py), so it never gets here.
     """
-    if not _wanted(session_id):
-        pytest.skip(f"session {session_id} not selected by CURIO_STRESS_SESSIONS")
-
-    require_user_auth()
     raw_dir = os.path.join(out_dir(), "raw")
     os.makedirs(raw_dir, exist_ok=True)
 
@@ -672,6 +658,7 @@ def _sign_up(session: UserSession, *, name: str, username: str) -> None:
 class TestSessionFirstHour:
     """Someone who has read QUICK-START.md and nothing else."""
 
+    @pytest.mark.picked("CURIO_STRESS_SESSIONS", "s1")
     def test_first_hour(self, browser, frontend_server, current_server):
         run_session(
             browser, frontend_server, current_server,
@@ -680,7 +667,6 @@ class TestSessionFirstHour:
 
     def _body(self, s: UserSession) -> None:
         page = s.page
-        require_project_page()
 
         with s.step("Sign up for an account",
                     "The real /auth/signup form, not a test shortcut.",
@@ -945,6 +931,7 @@ class TestSessionFirstHour:
 class TestSessionRealData:
     """An analyst with a spreadsheet and a shapefile-shaped problem."""
 
+    @pytest.mark.picked("CURIO_STRESS_SESSIONS", "s2")
     def test_real_data(self, browser, frontend_server, current_server):
         run_session(
             browser, frontend_server, current_server,
@@ -991,7 +978,6 @@ class TestSessionRealData:
 
     def _body(self, s: UserSession) -> None:
         page = s.page
-        require_project_page()
 
         with s.step("Sign up and open a dataflow", chapter="Bringing data in"):
             _sign_up(s, name="Priya Nandakumar", username="priya_nandakumar")
@@ -1242,6 +1228,7 @@ class TestSessionRealData:
 class TestSessionMapsAndInteraction:
     """Someone who opens the shipped examples before building anything."""
 
+    @pytest.mark.picked("CURIO_STRESS_SESSIONS", "s3")
     def test_maps_and_interaction(self, browser, frontend_server, current_server):
         run_session(
             browser, frontend_server, current_server,
@@ -1250,7 +1237,6 @@ class TestSessionMapsAndInteraction:
 
     def _body(self, s: UserSession) -> None:
         page = s.page
-        require_project_page()
         ctx = Ctx(page=page, tour=s.tour, frontend=s.frontend, backend=s.backend)
 
         with s.step("Sign up and open a dataflow", chapter="Opening an example"):
@@ -1509,6 +1495,7 @@ class TestSessionMapsAndInteraction:
 class TestSessionExtending:
     """A user who wants Curio to do something it does not ship with."""
 
+    @pytest.mark.picked("CURIO_STRESS_SESSIONS", "s4")
     def test_extending(self, browser, frontend_server, current_server):
         with catalog_test_package(current_server, PKG_DIR):
             run_session(
@@ -1518,7 +1505,6 @@ class TestSessionExtending:
 
     def _body(self, s: UserSession) -> None:
         page = s.page
-        require_project_page()
         ctx = Ctx(page=page, tour=s.tour, frontend=s.frontend, backend=s.backend)
 
         with s.step("Sign up", chapter="Setting up"):
@@ -2010,6 +1996,7 @@ class TestSessionExtending:
 class TestSessionAbuse:
     """Everything a careful user would not do."""
 
+    @pytest.mark.picked("CURIO_STRESS_SESSIONS", "s5")
     def test_abuse(self, browser, frontend_server, current_server):
         run_session(
             browser, frontend_server, current_server,
@@ -2018,7 +2005,6 @@ class TestSessionAbuse:
 
     def _body(self, s: UserSession) -> None:
         page = s.page
-        require_project_page()
 
         with s.step("Sign up and open a dataflow", chapter="Breaking things"):
             _sign_up(s, name="Rae Kowalczyk", username="rae_kowalczyk")

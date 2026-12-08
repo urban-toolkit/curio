@@ -26,8 +26,7 @@ The checks are gathered and asserted together at the end, so a failure names
 every way an idle map still drew, a shown one lost its picture, a change drew
 nothing or a dead map was kept.
 
-It runs Autark nodes, which need WebGPU: without an adapter it skips, unless
-``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job), where it fails.
+It runs Autark nodes, which need WebGPU: without an adapter it fails.
 
 Run::
 
@@ -42,6 +41,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+import pytest
+
 from .utils import (
     activate_header_icon,
     assert_autark_map_drawn,
@@ -52,8 +53,6 @@ from .utils import (
     play_node,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     stub_login_and_enter_workflow,
@@ -62,6 +61,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LOADER = "hm-load"
 MAP = "hm-map"
@@ -271,8 +272,6 @@ def _spec(*, scenario: bool) -> dict:
 
 def _open_dataflow(page, app_frontend, current_server: str, *, username: str, scenario: bool) -> dict:
     """Open the dataflow with the frame counter installed, and run it."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(script=_FRAME_COUNTER_JS)
     spec = _spec(scenario=scenario)

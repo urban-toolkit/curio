@@ -28,6 +28,8 @@ from utk_curio import shipped
 from utk_curio.backend.app.agents.domain import builtin
 from utk_curio.backend.app.packages.repositories.skills import skill_folders
 
+import pytest
+
 from .test_agent_chat_e2e import (
     CHAT_PANEL_SELECTOR,
     VISIBLE_PROSE,
@@ -40,13 +42,13 @@ from .utils import (
     captured_system_prompt,
     dismiss_toasts,
     install_session_cookie,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     show_run_details,
     stub_db_user,
     use_scripted_llm,
 )
+
+pytestmark = pytest.mark.accounts
 
 STEM = "agent-skills"
 FINDER = "agent.curio.dataset-finder@1"
@@ -191,8 +193,6 @@ def _the_finder_is_given_the_skill(page, backend: str, token: str) -> None:
 
 
 def test_a_skill_added_to_an_agent_reaches_its_chat(page, frontend_server, current_server):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     login = stub_db_user(current_server, username="agentskills", name="Agent Skills User")
     install_session_cookie(page, frontend_server, login["token"])

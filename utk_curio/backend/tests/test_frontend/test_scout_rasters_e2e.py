@@ -32,14 +32,14 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     REPO_ROOT,
     api_json,
     assert_autark_map_drawn,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     sandbox_auth_header,
     sandbox_base_url,
     stub_login_and_enter_workflow,
@@ -48,6 +48,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 EXAMPLE = Path(REPO_ROOT) / "docs" / "examples" / "24-scout-shadow-model-chicago-loop.json"
 PACKAGE_DIR = "curio.rasterization@1"
@@ -129,8 +131,6 @@ def test_the_package_node_rasterizes_buildings_and_a_map_draws_its_mosaic(
 ):
     import numpy as np
 
-    require_project_page()
-    require_user_auth()
     spec, ids = _chain()
     errors: list[str] = []
     page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)

@@ -7,7 +7,7 @@ from playwright.sync_api import Browser, BrowserType
 from utk_curio.backend.tests import parts
 from utk_curio.backend.tests._support.ui_test_package import UI_TEST_PACKAGE
 
-from . import comparisons, diagnostics, early_guards, runner_split
+from . import comparisons, diagnostics, runner_split, stacks
 from .utils import REPO_ROOT, catalog_test_package, start_catalog_calendar, stop_catalog_calendar
 from .utils import screenshots
 from .fixtures import _clean_db
@@ -334,7 +334,7 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "needs_parallel: needs the sibling backends of --parallel, which only "
-        "the utk job runs (runner_split.py)",
+        "the utk job runs (runner_split.py); a run of one shard fails it (stacks.py)",
     )
     config.addinivalue_line(
         "markers",
@@ -349,8 +349,10 @@ def pytest_configure(config):
         "date, for captures that show times to the second",
     )
     config.pluginmanager.register(_OnlyWorkflows(), "curio-only-workflows")
-    # A sign-in test skips before its page opens on a stack without sign-in.
-    config.pluginmanager.register(early_guards.EarlyGuards(), "curio-early-guards")
+    # The markers that say what a test needs of its stack, and the -m rule of
+    # the kind of stack CURIO_E2E_STACK declares: a test its stack cannot run
+    # is deselected, and fails if selected anyway, never skipped (stacks.py).
+    stacks.register(config, not_applicable={"only_workflows": _OnlyWorkflows.drops})
     # This runner's share and part, chosen once every other plugin has
     # deselected (-m, -k, _OnlyWorkflows), so a part's load counts only the
     # tests that will run in it. With CURIO_LIST_PARTS, every CI job's share
@@ -370,17 +372,19 @@ class _OnlyWorkflows:
     36794470794). Selecting the test alone still loads only those workflows.
     """
 
+    @staticmethod
+    def drops(item) -> bool:
+        """Whether *item* is an ``only_workflows`` test of a workflow it does not name."""
+        only = item.get_closest_marker("only_workflows")
+        params = getattr(getattr(item, "callspec", None), "params", {}) or {}
+        workflow = params.get("loaded_workflow")
+        return only is not None and workflow is not None and os.path.basename(str(workflow)) not in only.args
+
     @pytest.hookimpl(trylast=True)
     def pytest_collection_modifyitems(self, config, items):
         kept, dropped = [], []
         for item in items:
-            only = item.get_closest_marker("only_workflows")
-            params = getattr(getattr(item, "callspec", None), "params", {}) or {}
-            workflow = params.get("loaded_workflow")
-            if only is not None and workflow is not None and os.path.basename(str(workflow)) not in only.args:
-                dropped.append(item)
-            else:
-                kept.append(item)
+            (dropped if self.drops(item) else kept).append(item)
         if dropped:
             config.hook.pytest_deselected(items=dropped)
             items[:] = kept

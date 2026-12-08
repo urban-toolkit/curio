@@ -32,8 +32,6 @@ from .utils import (
     accept_confirm_dialog,
     dismiss_toasts,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
@@ -42,6 +40,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 MODEL_DRAWER = '[data-curio-model-catalog-drawer="true"]'
 NODE_DRAWER = '[data-curio-node-catalog-drawer="true"]'
@@ -100,8 +100,6 @@ def _spec(*, code: str = "return [1]", node_id: str = "model-catalog-node") -> d
 
 def _enter(page, app_frontend, current_server, *, username: str, spec: dict | None = None) -> dict:
     """One stub user per test (and per account in a test)."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     result = stub_login_and_enter_workflow(
         page,

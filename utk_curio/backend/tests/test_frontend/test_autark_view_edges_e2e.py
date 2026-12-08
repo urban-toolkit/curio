@@ -20,8 +20,7 @@ squares, a node of one view (SENDER), and a pick on the sender's middle square
 
 Map k of a node draws on ``autk-grammar-map-<node>`` for k = 0, else
 ``autk-grammar-map-<node>-<k>``, and plots likewise. It runs Autark maps,
-which need WebGPU: without an adapter it skips, unless
-``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job), where it fails.
+which need WebGPU: without an adapter it fails.
 
 Run::
 
@@ -34,6 +33,8 @@ import time
 import uuid
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     CLOSEUP_MAX_DIFF_RATIO,
     CLOSEUP_PIXEL_THRESHOLD,
@@ -43,8 +44,6 @@ from .utils import (
     frame_nodes,
     hover_until_tooltip_says,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     save_workflow_test_screenshot,
@@ -55,6 +54,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 AUTK = "curio.builtin/autk-grammar"
 DATA = "edges-data"
@@ -152,8 +153,6 @@ def _spec(views: dict, *, view: str | None) -> dict:
 
 
 def _enter(page, app_frontend, current_server, spec: dict, prefix: str) -> None:
-    require_project_page()
-    require_user_auth()
     stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,

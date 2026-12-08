@@ -23,12 +23,13 @@ The line is drawn from the tests themselves, never from a list someone keeps:
 
 One more thing only utk has: the sibling backends of ``--parallel``. A test that
 needs them says so with ``pytest.mark.needs_parallel`` and runs there too;
-anywhere else it would skip, which is a test lost rather than a test passed.
+anywhere else it is deselected or fails (stacks.py), never skipped, which would
+be a test lost rather than a test passed.
 
 It errs one way on purpose. A test that mentions Autark without needing a GPU
 stays on utk, which costs a little time; a test that needs a GPU and landed on
-a GPU-less runner would skip or fail. A new test is classified the same way,
-with nothing to register.
+a GPU-less runner would fail. A new test is classified the same way, with
+nothing to register.
 
 Selected with two environment variables, both unset for an ordinary local run
 (which keeps running everything):

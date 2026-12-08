@@ -12,8 +12,7 @@ autk-db with its input row and reads the rows back from what autk-db exported.
    and each tree and station autk-db exported lies where the map draws it.
 
 The test records each finding and fails at the end with all of them. It runs an
-Autark map, which needs WebGPU: without an adapter it skips, unless
-``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job), where it fails.
+Autark map, which needs WebGPU: without an adapter it fails.
 
 Run::
 
@@ -27,11 +26,15 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .test_map_edits_e2e import EDIT_TYPE, MAP_TYPE, RUN_MS, _done, _enter
 from .utils import REPO_ROOT, run_all_and_wait, wait_for_run_guard_released
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: Every table the map of the Chicago Loop layers draws.
 LAYERS = ("input_0", "table_osm_parks", "table_osm_water", "table_osm_roads", "table_osm_buildings",

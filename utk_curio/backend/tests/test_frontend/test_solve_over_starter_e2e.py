@@ -37,6 +37,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     api_json,
     connect_nodes,
@@ -44,8 +46,6 @@ from .utils import (
     drag_builtin_to_canvas,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     script_agent_replies,
     set_canvas_zoom,
@@ -57,6 +57,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DFB_COORD = "agent.curio.dataflow-builder@1"
 DFB_NAME = "Dataflow Builder"
@@ -152,8 +154,6 @@ def _spec(loader_at: tuple[float, float] = (0, 0)) -> dict:
 def _open(page, app_frontend, backend: str, *, username: str, spec: dict) -> dict:
     """Sign in as *username* and make the dataflow *spec*; the page is not
     opened yet. The stub's login: its ``token`` and ``project``."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     return stub_db_login(
         page, frontend_url=app_frontend.base_url, backend_url=backend,
