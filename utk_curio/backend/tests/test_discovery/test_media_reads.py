@@ -159,7 +159,7 @@ def test_a_thumbnail_is_drawn_by_the_sandbox(client, auth, app, discovery_dir, t
 
     res = _thumbnail(client, auth, dataset, row)
 
-    assert (res.status_code, res.mimetype) == (200, "image/jpeg"), res.get_data(as_text=True)[:300]
+    assert (res.status_code, res.mimetype) == (200, "image/jpeg"), res.data[:300]
     assert asked == ["media.thumbnail"], f"the reads the sandbox was asked for: {asked}"
     with Image.open(io.BytesIO(res.data)) as picture:
         assert picture.format == "JPEG" and max(picture.size) <= 384, (picture.format, picture.size)
@@ -178,7 +178,7 @@ def test_a_thumbnail_is_the_picture_of_the_file_itself(client, auth, app, discov
 
     res = _thumbnail(client, auth, dataset, row)
 
-    assert res.status_code == 200, res.get_data(as_text=True)[:300]
+    assert res.status_code == 200, res.data[:300]
     assert asked == ["media.thumbnail"], f"the reads the sandbox was asked for: {asked}"
     with Image.open(io.BytesIO(res.data)) as picture:
         red, green, _blue = picture.convert("RGB").getpixel((picture.width // 2, picture.height // 2))
@@ -199,7 +199,7 @@ def test_a_thumbnail_the_sandbox_cannot_draw_now_is_not_drawn_here(
 
     res = _thumbnail(client, auth, dataset, row)
 
-    assert res.status_code == 503, res.get_data(as_text=True)[:300]
+    assert res.status_code == 503, res.data[:300]
     assert opened == [], f"opened here: {opened}"
 
 
