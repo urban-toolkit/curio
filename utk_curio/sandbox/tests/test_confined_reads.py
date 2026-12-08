@@ -599,6 +599,35 @@ def test_the_backend_relays_a_read_stopped_over_its_budget_in_its_words(read_chi
     assert text.startswith("Error loading artifact: ") and "memory budget of 64 MB" in text, text
 
 
+def test_a_python_nodes_input_that_names_outputs_is_read_at_the_runs_budget(read_children, monkeypatch):
+    """A Python node's one input, a dict of more than 1 MiB of JSON that
+    spells ``outputs``, is read for its run (``json.wrapper``) at the run's
+    memory budget (``--exec-memory-mb``), not at a read's: with reads held to
+    64 MB and runs to 512 MB, a node whose input holds :data:`EMPTY_DICTS`
+    empty dicts beside the two outputs it names, about 150 MB once parsed,
+    runs and is handed all of it."""
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.isolation import node_cgroups, runner
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    if read_children.memory_limit != node_cgroups.CGROUP:
+        pytest.fail("the zygote's children have no cgroup here; CI gives them one")
+    monkeypatch.setattr(runner, "READ_MEMORY_MB", 64, raising=False)
+    config = read_children.config
+    runs_at_512 = runner.IsolationConfig(
+        socket_path=config.socket_path, limits={**config.limits, "memory_mb": 512}, wall_timeout=config.wall_timeout,
+        exec_uid=config.exec_uid, parallelism=config.parallelism, read_parallelism=config.read_parallelism,
+    )
+    monkeypatch.setattr(api, "_isolation_state", (runner.execute_isolated, runs_at_512))
+    named = [save_to_duckdb(7, session_id=MINE), save_to_duckdb("seven", session_id=MINE)]
+    art_id = save_to_duckdb(
+        {"dataType": "outputs", "data": [{"path": named[0]}, {"path": named[1]}, {"rows": [{}] * EMPTY_DICTS}]},
+        session_id=MINE,
+    )
+
+    assert _python_run(PYTHON_READS_THE_WRAPPER, art_id, "dict") == f"7|seven|{EMPTY_DICTS}"
+
+
 def _js_run(file_path, input_slots, *, data_type="outputs", saved_paths=None):
     """What ``/execJs`` answers for a JavaScript node whose circles get the
     outputs *file_path* lists, or whose one circle gets the output it names
