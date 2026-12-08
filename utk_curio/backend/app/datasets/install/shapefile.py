@@ -19,17 +19,28 @@ import shutil
 from pathlib import Path
 
 
+class ShapefileError(Exception):
+    """A shapefile that could not be read or converted, in the reader's own
+    words, which each caller words for its page."""
+
+
 def shapefile_to_parquet(shp: Path, dest: Path) -> int:
     """Convert a shapefile with its siblings to GeoParquet in EPSG:4326 at
     *dest*, and return how many features it holds. A shapefile that cannot
-    be read raises the read's refusal (``reads.ReadRefused``) in the
-    reader's own words."""
+    be read, or whose read could not be made, raises :class:`ShapefileError`
+    in the reader's own words."""
     from utk_curio.backend.app import reads
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside
 
-    folder, (copy,) = reads.in_the_inbox([[shp, *files_read_beside(shp)]])
+    folder = None
     try:
+        folder, (copy,) = reads.in_the_inbox([[shp, *files_read_beside(shp)]])
         answer = reads.read("import.shapefile", [copy], into=dest)
+    except (ReadRefused, ReadFailed, SandboxTransportError) as exc:
+        raise ShapefileError(str(exc)) from exc
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
     return int(answer["features"])

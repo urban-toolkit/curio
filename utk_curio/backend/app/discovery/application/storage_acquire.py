@@ -28,7 +28,7 @@ from typing import Any, Callable
 
 from utk_curio.backend.app.common.safe_paths import validate_component
 from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
-from utk_curio.backend.app.datasets.install.shapefile import shapefile_to_parquet
+from utk_curio.backend.app.datasets.install.shapefile import ShapefileError, shapefile_to_parquet
 from utk_curio.backend.app.discovery.application import bucket_mount_sources
 from utk_curio.backend.app.discovery.application import combine_tables
 from utk_curio.backend.app.discovery.application import index_collection
@@ -41,6 +41,7 @@ from utk_curio.backend.app.discovery.domain.errors import (
     DownloadTooLarge,
     ResourceNotFound,
     StorageUnavailable,
+    UnsupportedFormatError,
 )
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest
 from utk_curio.backend.app.discovery.infrastructure.transport import MAX_DISCOVERY_DOWNLOAD_BYTES
@@ -623,7 +624,10 @@ class StorageAcquire:
                 return self._install_path(staged, filename, fmt, title=title, discovery_source=discovery_source)
             if fmt == "shp":
                 parquet = work / (Path(filename).stem + ".parquet")
-                shapefile_to_parquet(staged, parquet)
+                try:
+                    shapefile_to_parquet(staged, parquet)
+                except ShapefileError as exc:
+                    raise UnsupportedFormatError(f"the shapefile {filename!r} could not be read ({exc})") from exc
                 return self._install_path(
                     parquet, parquet.name, "parquet", title=title, discovery_source=discovery_source
                 )

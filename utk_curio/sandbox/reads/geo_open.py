@@ -19,9 +19,12 @@ layer's value names its own, and the transform between two of Curio's own
 (:func:`autark_workspace_to_wgs84`) read no file, and are built in any
 process.
 
-The JSON of a node's list or dict output is parsed by ``util/parsers.py``,
-which asks :func:`require` of the kind ``json`` first. Only the sandbox's
-own isolation holds that parse to a read's process (:data:`SANDBOX_ONLY`).
+The JSON of a node's list or dict output is parsed by ``util/parsers.py``
+and by the JSON reads of ``reads/kinds.py``, each after :func:`require` of
+the kind ``json``, and, up to 1 MiB, by ``util/staging.py`` to tell an
+outputs wrapper (``staging.WRAPPER_PARSED_HERE``). Only the sandbox's own
+isolation holds the parse :func:`require` marks to a read's process
+(:data:`SANDBOX_ONLY`).
 """
 from __future__ import annotations
 
@@ -34,8 +37,11 @@ import threading
 IN_A_CHILD = frozenset({"raster", "bundle", "geoframe", "vector", "crs", "json", "media"})
 
 #: The kinds of :data:`IN_A_CHILD` that only the sandbox's isolation makes
-#: in a child only: the JSON of a node's output, which the backend asks the
-#: sandbox for.
+#: in a child only: the JSON of a node's output. Of a dataset saved from
+#: one, the backend's preview and zip are reads of the sandbox
+#: (``json.preview``, which hands it a page of at most 16 MiB, and
+#: ``bundle.zip``), and its row count reads the dataset's bytes alone
+#: (``file_meta.json_items``).
 SANDBOX_ONLY = frozenset({"json"})
 
 #: The coordinate system autk-db keeps every layer in (World Mercator).

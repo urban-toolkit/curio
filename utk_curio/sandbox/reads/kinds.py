@@ -3,8 +3,9 @@
 process when its isolation is off, the same function either way.
 
 *values* are the read's inputs as its child rebuilt them (``reads.artifact``,
-``reads.node_input``, ``reads.file``), *options* the read's plain JSON, and
-*folder* the read's own folder, where it writes its files. Each returns
+``reads.node_input``, ``reads.file``, and ``reads.held`` as its file's path),
+*options* the read's plain JSON, and *folder* the read's own folder, where it
+writes its files. Each returns
 ``(answer, files)``: the JSON the read answers with, and each file it wrote
 in *folder* as ``(name, media type)``. A refusal is raised as
 ``rasters.RasterRefused`` or ``reads.ReadRefused``, with the status a route
@@ -81,6 +82,88 @@ def js_inputs(values, options, folder):
         handle.write(text)
     held = {name: value is not None for name, value in inputs.items()}
     return {"held": held}, [(INPUTS_FILE, "application/json")]
+
+
+def js_dataset(values, options, folder):
+    """The table a JavaScript node's stored list or dict output, *values*,
+    is (``parsers.js_value_to_saveable_frame``), which the node saves as a
+    frame output of its own, written as a run's frame output is
+    (``child.serialize_output``). Answers that output's descriptor, which the
+    server keeps as a run's (``staging.persist_output``), or None for a value
+    that is no table."""
+    from utk_curio.sandbox.isolation.child import serialize_output
+    from utk_curio.sandbox.util.parsers import js_value_to_saveable_frame
+
+    _kind, frame = js_value_to_saveable_frame(values[0])
+    if frame is None:
+        return None, []
+    made = serialize_output(frame, folder)
+    return made, [(made["file"], "application/vnd.apache.parquet")]
+
+
+def js_result(values, options, folder):
+    """A JavaScript node's result line of another layout than its wrapper
+    writes (``worker._js_result``), the file *values* holds, parsed here.
+    Answers what it tells of its run but its value (:func:`result_told`).
+    Its value, when the line holds one, is written as JSON
+    (``reads.RESULT_VALUE_FILE``), which the server keeps unparsed when it
+    is a list or dict. None, with no file, for text that is no JSON
+    object."""
+    from utk_curio.sandbox.reads import RESULT_VALUE_FILE, geo_open
+
+    geo_open.require("json")
+    try:
+        with open(values[0], encoding="utf-8") as handle:
+            run_result = json.load(handle)
+    except ValueError:
+        return None, []
+    if not isinstance(run_result, dict):
+        return None, []
+    if "value" not in run_result:
+        return result_told(run_result), []
+    with open(os.path.join(folder, RESULT_VALUE_FILE), "w", encoding="utf-8") as handle:
+        json.dump(run_result["value"], handle, ensure_ascii=False, separators=(",", ":"))
+    return result_told(run_result), [(RESULT_VALUE_FILE, "application/json")]
+
+
+def result_told(run_result) -> dict:
+    """What the JSON object *run_result* of a JavaScript node's result line
+    of another layout tells of its run but its value: whether it succeeded,
+    and its logs and its error when the line holds them, as text, a log
+    line or an error that is not text as its JSON. The same whether the
+    line was parsed in a read (:func:`js_result`) or by the server
+    (``worker._js_result``)."""
+    told = {"success": bool(run_result.get("success"))}
+    logs = run_result.get("logs")
+    if logs is not None:
+        told["logs"] = [_as_text(line) for line in (logs if isinstance(logs, list) else [logs])]
+    if run_result.get("error") is not None:
+        told["error"] = _as_text(run_result["error"])
+    return told
+
+
+def _as_text(value) -> str:
+    """*value* as text: itself when it is text, else its JSON."""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def json_wrapper(values, options, folder):
+    """What a node's one input whose stored list or dict is the JSON file
+    *values* holds reads beside it, when it is an ``outputs`` wrapper: the
+    outputs it names, and whether an element it holds itself holds a
+    Python node's raster (``stored_inputs.wrapper_refs``); None for any
+    other value and for text that is no JSON. Only that answer leaves the
+    read; the value is parsed here."""
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util.stored_inputs import wrapper_refs
+
+    geo_open.require("json")
+    try:
+        with open(values[0], encoding="utf-8") as handle:
+            value = json.load(handle)
+    except ValueError:
+        return None, []
+    return wrapper_refs(value), []
 
 
 def dataset_extent(values, options, folder):
@@ -175,6 +258,72 @@ def geo_preview(values, options, folder):
     with open(os.path.join(folder, PREVIEW_FILE), "w", encoding="utf-8") as handle:
         handle.write(envelopes.envelope_json(page))
     return None, [(PREVIEW_FILE, "application/json")]
+
+
+def json_preview(values, options, folder):
+    """A page of the JSON file *values* holds, a dataset saved from a node's
+    list or dict, compressed as the store keeps one or plain, as the Data
+    Catalog's preview shows it (``tabular_preview.json_page``): ``rowLimit``
+    rows from ``offset``, of the layer ``partIndex`` names in an autk-grammar
+    pool output of several. Up to :func:`_json_limit` of its JSON is read;
+    a file that holds more is refused, 400, in words that name the limit.
+    Written as JSON, as the sandbox's routes write JSON
+    (``envelopes.envelope_json``), up to ``maxPageBytes`` of it, 16 MiB
+    unless the request names less (``protocol.MAX_MANIFEST_BYTES``, the
+    most of a read's own JSON a server parses): a page that holds more, as
+    a dict's one row can, is refused, 400, in words that name that size."""
+    from utk_curio.common import json_zlib
+    from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
+    from utk_curio.sandbox.reads import PREVIEW_FILE, ReadRefused, geo_open
+    from utk_curio.sandbox.util import envelopes
+    from utk_curio.sandbox.util.tabular_preview import json_page
+
+    geo_open.require("json")
+    try:
+        text = _json_text(values[0], _json_limit(options))
+    except json_zlib.JsonTooLarge as exc:
+        raise ReadRefused(
+            400, "too-large", f"This dataset holds more than {exc.limit} of JSON, more than a preview reads.",
+        ) from exc
+    page = envelopes.envelope_json(json_page(
+        json.loads(text), row_limit=options.get("rowLimit", 50), offset=options.get("offset", 0),
+        part_index=options.get("partIndex"),
+    )).encode("utf-8")
+    most = min(options.get("maxPageBytes") or MAX_MANIFEST_BYTES, MAX_MANIFEST_BYTES)
+    if len(page) > most:
+        raise ReadRefused(400, "too-large", page_past_the_limit(most))
+    with open(os.path.join(folder, PREVIEW_FILE), "wb") as handle:
+        handle.write(page)
+    return None, [(PREVIEW_FILE, "application/json")]
+
+
+def page_past_the_limit(most) -> str:
+    """The words a preview's page of a JSON dataset that holds more than
+    *most* bytes of JSON is refused in."""
+    from utk_curio.common import json_zlib
+
+    return f"A page of this dataset holds more than {json_zlib.limit_in_words(most)} of JSON, more than a preview shows."
+
+
+def _json_text(path, limit) -> str:
+    """The JSON text of the file at *path*, up to *limit* bytes of it:
+    decompressed when it is compressed as the store keeps a dict or list
+    output (``json_zlib.decompressed``), else as it is. A file that holds
+    more raises ``json_zlib.JsonTooLarge``."""
+    import zlib
+
+    from utk_curio.common import json_zlib
+
+    try:
+        return json_zlib.decompressed(path, limit).decode("utf-8")
+    except zlib.error:
+        # Not zlib's data: a plain JSON file, read below as it is.
+        pass
+    with open(path, "rb") as handle:
+        held = handle.read(limit + 1)
+    if len(held) > limit:
+        raise json_zlib.JsonTooLarge(os.path.basename(path), json_zlib.limit_in_words(limit))
+    return held.decode("utf-8")
 
 
 def geo_geojson(values, options, folder):
@@ -275,9 +424,10 @@ def discovery_area(values, options, folder):
 
 
 def _json_limit(options) -> int:
-    """The most JSON a zip's read decompresses of a part: the request's
-    ``maxJsonBytes``, else the one every read of a compressed list or dict
-    in a server reads with (``parsers.MAX_JSON_BYTES``)."""
+    """The most JSON a read decompresses of a zip's part or of a previewed
+    dataset: the request's ``maxJsonBytes``, else the one every read of a
+    compressed list or dict in a server reads with
+    (``parsers.MAX_JSON_BYTES``)."""
     limit = options.get("maxJsonBytes")
     if limit is None:
         from utk_curio.sandbox.util import parsers
@@ -331,9 +481,13 @@ KINDS = {
     "artifact.raster": artifact_raster,
     "artifact.envelope": artifact_envelope,
     "js.inputs": js_inputs,
+    "js.dataset": js_dataset,
+    "js.result": js_result,
+    "json.wrapper": json_wrapper,
     "dataset.extent": dataset_extent,
     "bundle.zip": bundle_zip,
     "geo.preview": geo_preview,
+    "json.preview": json_preview,
     "geo.geojson": geo_geojson,
     "import.gpkg": import_gpkg,
     "import.osm_pbf": import_osm_pbf,

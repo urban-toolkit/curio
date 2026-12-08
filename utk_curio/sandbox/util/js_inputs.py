@@ -10,23 +10,33 @@ from __future__ import annotations
 import json
 import re
 
+#: A JSON string, as a pattern: its characters and its escapes. Each repeat
+#: in these patterns is possessive, so a check reads its text once,
+#: holding nothing more than the text.
+JSON_STRING = r'"(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+"'
+#: A JSON number, as a pattern.
+JSON_NUMBER = r'-?+(?:0|[1-9][0-9]*+)(?:\.[0-9]++)?+(?:[eE][+-]?+[0-9]++)?+'
+#: JSON's words, as a pattern, with the NaN, Infinity and -Infinity
+#: ``json.dumps`` writes.
+JSON_WORDS = r'true|false|null|NaN|-?+Infinity'
+#: A character of JSON's white space, as a pattern.
+JSON_SPACE = r'[ \t\n\r]'
+
 #: JSON's parts as ``json.dumps`` writes them: strings, numbers (NaN,
 #: Infinity and -Infinity among them), true, false and null, brackets,
 #: braces, commas and colons, and the white space between them, any number
-#: of each, in any order. Each repeat is possessive, so a check reads its
-#: text once, holding nothing more than the text.
+#: of each, in any order, a word or a number never running into a letter,
+#: a digit, ``_`` or ``$`` after it.
 _JSON_PARTS = re.compile(
-    r'(?:[ \t\n\r]++|[\[\]{},:]'
-    r'|"(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+"'
-    r'|-?+(?:0|[1-9][0-9]*+)(?:\.[0-9]++)?+(?:[eE][+-]?+[0-9]++)?+'
-    r'|true|false|null|NaN|-?+Infinity)*+'
+    rf'(?:{JSON_SPACE}++|[\[\]{{}},:]|{JSON_STRING}|(?:{JSON_NUMBER}|{JSON_WORDS})(?![0-9A-Za-z_$]))*+'
 )
 
 
 def inert_json(text: str) -> bool:
     """Whether *text* holds JSON's parts alone (:data:`_JSON_PARTS`), told
-    without parsing it: text Node reads as values and nothing else, which
-    :func:`inputs_json` writes and a read's child hands back."""
+    without parsing it: text in which Node finds no call, assignment or
+    code, so it can at most fail the run, as :func:`inputs_json` writes it
+    and a read's child hands it back."""
     return _JSON_PARTS.fullmatch(text) is not None
 
 

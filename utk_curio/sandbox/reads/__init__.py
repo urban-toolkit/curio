@@ -1,7 +1,8 @@
 """Reads of stored rasters and datasets, each made in a process of its own.
 
 :func:`read` makes one read of a kind ``kinds.KINDS`` names, on its inputs
-(:func:`artifact`, :func:`node_input`, :func:`file`, :func:`held_file`):
+(:func:`artifact`, :func:`node_input`, :func:`file`, :func:`held`,
+:func:`held_file`):
 
 - With isolation on (*isolation*, the node runs' ``runner.IsolationConfig``),
   the inputs are staged into a scratch directory as a node run's are, and a
@@ -13,7 +14,8 @@
 
 Either way the caller gets a :class:`ReadResult`, or :class:`ReadRefused`
 with the status and words to answer, or :class:`ReadFailed` when the read's
-process ended without a result.
+process ended without a result: :class:`ReadStopped` when it was stopped,
+over its memory budget among others.
 """
 from __future__ import annotations
 
@@ -27,9 +29,13 @@ RASTER_FILE = "raster.tif"
 ENVELOPE_FILE = "envelope.json"
 #: The file ``js.inputs`` writes: a JavaScript node's inputs as JSON.
 INPUTS_FILE = "inputs.json"
+#: The file ``js.result`` writes: the value a JavaScript node's result line
+#: holds, as JSON.
+RESULT_VALUE_FILE = "value.json"
 #: The file ``bundle.zip`` writes.
 ZIP_FILE = "bundle.zip"
-#: The file ``geo.preview`` writes: a page of a GeoParquet file's rows as JSON.
+#: The file ``geo.preview`` and ``json.preview`` write: a page of a
+#: GeoParquet file's rows, or of a JSON file's, as JSON.
 PREVIEW_FILE = "preview.json"
 #: The file ``geo.geojson`` writes: a GeoParquet file as GeoJSON.
 GEOJSON_FILE = "export.geojson"
@@ -66,6 +72,12 @@ class ReadFailed(Exception):
     sandbox refused: why, in words a page shows."""
 
 
+class ReadStopped(ReadFailed):
+    """A read whose process was stopped, or ended, before it wrote a result:
+    past its time or its memory budget, among others, in the words
+    :data:`READ_DEATH_WORDS` gives, which name no folder."""
+
+
 def artifact(art_id, *, session_id=None, saved_path=None, rows=None) -> dict:
     """An input: the stored output *art_id*, read under *session_id*, or a
     dataflow's saved output from its own file, *saved_path*, which only the
@@ -95,6 +107,13 @@ def file(path) -> dict:
     files read beside it (``catalog_helpers.files_read_beside``); a
     ``bundle.json`` with its parts."""
     return {"path": str(path)}
+
+
+def held(data) -> dict:
+    """An input: the bytes *data*, which no file holds, written into the
+    read's own folder as a file of their own (:func:`_held_file`), and read
+    as :func:`file`'s file is, by its path."""
+    return {"held": bytes(data)}
 
 
 def file_the_backend_names(path) -> dict:
@@ -178,6 +197,28 @@ def read(kind: str, inputs, options=None, *, isolation=None):
         if isolation is None:
             return _read_here(kind, handed, options)
         return _read_in_a_child(kind, handed, options, isolation)
+
+
+#: What gives the isolation the sandbox server makes its reads with
+#: (:func:`serve_own_reads_with`), or None in a process that serves none.
+_own_isolation = None
+
+
+def serve_own_reads_with(provider) -> None:
+    """Make *provider* what :func:`own_isolation` asks: the sandbox server's
+    (``api._read_isolation``), which gives the ``runner.IsolationConfig`` it
+    makes its reads with, None when it makes them in its own process, and
+    raises :class:`ReadRefused` when it cannot make one."""
+    global _own_isolation
+    _own_isolation = provider
+
+
+def own_isolation():
+    """The isolation the sandbox server makes its reads with, for a read its
+    own code makes, such as ``staging._wrapper_refs``: None in a process
+    that serves none, or whose reads are made in its own process."""
+    provider = _own_isolation
+    return provider() if provider is not None else None
 
 
 class ReadResult:
@@ -267,7 +308,7 @@ def read_result(folder) -> dict:
     from utk_curio.sandbox.isolation.child import RESULT_FILENAME
 
     if not os.path.lexists(os.path.join(folder, RESULT_FILENAME)):
-        raise ReadFailed("Reading this output ended without a result.")
+        raise ReadFailed("This read ended without a result.")
     try:
         with _open_result(folder, RESULT_FILENAME, protocol.MAX_MANIFEST_BYTES) as handle:
             raw = handle.read(protocol.MAX_MANIFEST_BYTES + 1)
@@ -288,32 +329,54 @@ def _result(folder, manifest) -> ReadResult:
 # The kind's function, in a child or in this process
 # ---------------------------------------------------------------------------
 
-def run_kind(kind, values, options, folder) -> dict:
+def run_kind(kind, values, options, folder, files=()) -> dict:
     """Run ``KINDS[kind]`` on *values*, writing into *folder*, and return the
     manifest: ``{"ok": true, "json", "files"}`` or ``{"ok": false,
-    "refused"}``. Each raster *values* holds is closed after."""
+    "refused"}``. Each raster *values* holds is closed after. A refusal's
+    words name no folder the read was made in or from: *folder*, and the
+    folder of each of *files*, the paths of its files as it reads them
+    (:func:`without_folders`)."""
     from utk_curio.sandbox.reads.kinds import KINDS
     from utk_curio.sandbox.util.rasters import RasterRefused, close_datasets
 
+    folders = [folder, *(os.path.dirname(path) for path in files)]
     try:
         answer, made = KINDS[kind](values, options, folder)
         return {"ok": True, "json": answer, "files": [_made(folder, name, media_type) for name, media_type in made]}
     except (ReadRefused, RasterRefused) as refused:
         return {"ok": False, "refused": {
-            "status": refused.status, "code": refused.code, "message": str(refused), "meta": refused.meta,
+            "status": refused.status, "code": refused.code, "message": without_folders(str(refused), folders),
+            "meta": refused.meta,
         }}
     except Exception as exc:  # noqa: BLE001 - every failure of a read is its answer
-        return {"ok": False, "refused": refusal_of(exc)}
+        return {"ok": False, "refused": refusal_of(exc, folders)}
     finally:
         close_datasets(values)
 
 
-def refusal_of(exc) -> dict:
+def refusal_of(exc, folders=()) -> dict:
     """What a read that raised *exc* answers: 422 ``unreadable`` with GDAL's
-    words for a raster rasterio could not read, else 500 with the error."""
+    words for a raster rasterio could not read, else 500 with the error;
+    its words naming no folder of *folders* (:func:`without_folders`)."""
+    words = without_folders(str(exc), folders)
     if type(exc).__module__.split(".")[0] == "rasterio":
-        return {"status": 422, "code": "unreadable", "message": f"This raster could not be read: {exc}", "meta": None}
-    return {"status": 500, "code": type(exc).__name__, "message": str(exc), "meta": None}
+        return {"status": 422, "code": "unreadable", "message": f"This raster could not be read: {words}", "meta": None}
+    return {"status": 500, "code": type(exc).__name__, "message": words, "meta": None}
+
+
+def without_folders(words, folders) -> str:
+    """*words* with each of *folders* that is an absolute path other than
+    ``/``, as given and as its real path, taken out where it starts a
+    path, the longest first: a file the words name is named by its name
+    alone, as it is with isolation on and off."""
+    prefixes = set()
+    for place in folders:
+        for found in ((str(place), os.path.realpath(place)) if place else ()):
+            if os.path.isabs(found) and os.path.dirname(found) != found:
+                prefixes.add(os.path.join(found, ""))
+    for prefix in sorted(prefixes, key=len, reverse=True):
+        words = words.replace(prefix, "")
+    return words
 
 
 def _made(folder, name, media_type) -> dict:
@@ -330,14 +393,16 @@ def run_in_a_child(read_request, folder) -> dict:
     its kind, and return the manifest it writes."""
     from utk_curio.sandbox.util.rasters import close_datasets
 
+    specs = read_request.get("inputs") or []
+    files = [os.path.join(folder, spec["file"]) for spec in specs if spec.get("kind") == STAGED_FILE]
     values = []
     try:
-        for spec in read_request.get("inputs") or []:
+        for spec in specs:
             values.append(_rebuilt(spec, folder))
     except Exception as exc:  # noqa: BLE001 - a value that cannot be read is the read's answer
         close_datasets(values)
-        return {"ok": False, "refused": refusal_of(exc)}
-    return run_kind(read_request["kind"], values, read_request.get("options") or {}, folder)
+        return {"ok": False, "refused": refusal_of(exc, [folder, *map(os.path.dirname, files)])}
+    return run_kind(read_request["kind"], values, read_request.get("options") or {}, folder, files)
 
 
 def _rebuilt(spec, folder):
@@ -377,22 +442,23 @@ def _read_here(kind, inputs, options) -> ReadResult:
     from utk_curio.sandbox.util.rasters import close_datasets
 
     folder = supervisor.make_scratch_dir(str(_shared_data_dir()))
+    files = [item["path"] for item in inputs if "path" in item]
     done = False
     try:
         values, loaded = [], False
         try:
-            for item in inputs:
+            for index, item in enumerate(inputs):
                 try:
-                    values.append(_loaded(item, folder))
+                    values.append(_loaded(item, folder, f"in_{index}"))
                 except (ReadRefused, KeyError):
                     raise
                 except Exception as exc:  # noqa: BLE001 - a value that cannot be read is the read's answer
-                    raise ReadRefused(**refusal_of(exc)) from exc
+                    raise ReadRefused(**refusal_of(exc, [folder, *map(os.path.dirname, files)])) from exc
             loaded = True
         finally:
             if not loaded:
                 close_datasets(values)
-        result = _result(folder, run_kind(kind, values, options, folder))
+        result = _result(folder, run_kind(kind, values, options, folder, files))
         done = True
         return result
     finally:
@@ -400,16 +466,21 @@ def _read_here(kind, inputs, options) -> ReadResult:
             supervisor.cleanup_scratch(folder)
 
 
-def _loaded(item, folder):
-    """The value of the input *item*, read in this process: an artifact as
-    ``parsers.load_artifact`` reads it, a geo table asked for by its first
-    rows as those rows of the whole (:class:`FirstRows`), a file as its
-    path, and a node's input as an isolated run's child rebuilds it."""
+def _loaded(item, folder, slot):
+    """The value of the input *item*, the read's *slot*, read in this
+    process: an artifact as ``parsers.load_artifact`` reads it, a geo table
+    asked for by its first rows as those rows of the whole
+    (:class:`FirstRows`), a file as its path, bytes the read was handed as
+    the path of the file they are written to in *folder*
+    (:func:`_held_file`), and a node's input as an isolated run's child
+    rebuilds it."""
     from utk_curio.sandbox.isolation import runner
     from utk_curio.sandbox.isolation.child import rebuild_input
     from utk_curio.sandbox.util.codec import is_geospatial_frame
     from utk_curio.sandbox.util.parsers import load_artifact
 
+    if "held" in item:
+        return os.path.join(folder, _held_file(item["held"], folder, slot))
     if "path" in item:
         if not os.path.exists(item["path"]):
             raise ReadRefused(404, "not-found", f"{os.path.basename(item['path'])} is not there.")
@@ -426,6 +497,16 @@ def _loaded(item, folder):
         item["node_input"], item["dataType"], folder, item.get("session"), item.get("saved_paths"),
     )
     return rebuild_input(spec, folder)
+
+
+def _held_file(data, folder, slot) -> str:
+    """The name of the file that holds the bytes *data* a read was handed
+    (:func:`held`) as its *slot*, written into the read's own *folder*, a
+    name no other file there has."""
+    name = f"{slot}.held"
+    with open(os.path.join(folder, name), "xb") as handle:
+        handle.write(data)
+    return name
 
 
 # ---------------------------------------------------------------------------
@@ -460,7 +541,7 @@ def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
         except supervisor.IsolatedExecutionError as exc:
             raise ReadFailed(f"This read could not be made in a process of its own: {exc}") from exc
         if died is not None:
-            raise ReadFailed(died)
+            raise ReadStopped(died)
         result = _result(folder, read_result(folder))
         done = True
         return result
@@ -471,9 +552,10 @@ def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
 
 def _staged(inputs, folder):
     """``(specs, names)``: each input staged into *folder* as a node run's
-    are, and the name of each stored raster by the file staged for it. A
-    geo table asked for by its first rows is staged whole, and its spec
-    says how many its child reads (:func:`_rebuilt`)."""
+    are, bytes the read was handed as the file they are written to
+    (:func:`_held_file`), and the name of each stored raster by the file
+    staged for it. A geo table asked for by its first rows is staged whole,
+    and its spec says how many its child reads (:func:`_rebuilt`)."""
     from pathlib import Path
 
     from utk_curio.sandbox.isolation import runner
@@ -485,7 +567,9 @@ def _staged(inputs, folder):
     specs = []
     for index, item in enumerate(inputs):
         slot = f"in_{index}"
-        if "path" in item:
+        if "held" in item:
+            specs.append({"kind": STAGED_FILE, "file": _held_file(item["held"], folder, slot)})
+        elif "path" in item:
             if slot not in staged_files:
                 raise ReadRefused(404, "not-found", f"{Path(item['path']).name} is not there.")
             specs.append({"kind": STAGED_FILE, "file": staged_files[slot]})
@@ -528,20 +612,20 @@ def _saved_output(item):
 #: takes (``supervisor.NODE_DEATH_WORDS``), filled as a node run's words are
 #: (``supervisor.describe_death``).
 READ_DEATH_WORDS = {
-    "timeout": "Reading this output was stopped after {wall_timeout} s.",
-    "budget": "Reading this output used more than its memory budget of {memory_mb} MB, so it was stopped.{peak}",
+    "timeout": "This read was stopped after {wall_timeout} s.",
+    "budget": "This read used more than its memory budget of {memory_mb} MB, so it was stopped.{peak}",
     "oom": (
-        "Reading this output was stopped by the operating system. The usual cause is going "
+        "This read was stopped by the operating system. The usual cause is going "
         "over its memory budget of {memory_mb} MB."
     ),
-    "cpu": "Reading this output used up its CPU allowance of {cpu_seconds} s.",
-    "signal": "Reading this output ended with signal {signal_number}.",
+    "cpu": "This read used up its CPU allowance of {cpu_seconds} s.",
+    "signal": "This read ended with signal {signal_number}.",
     "refused": (
         "The sandbox could not confine this read, so it did not make it. Check the sandbox "
         "log for the failing step."
     ),
-    "exit": "Reading this output ended with status {exit_code} without a result.",
-    "unknown": "Reading this output ended without a result.",
+    "exit": "This read ended with status {exit_code} without a result.",
+    "unknown": "This read ended without a result.",
 }
 
 

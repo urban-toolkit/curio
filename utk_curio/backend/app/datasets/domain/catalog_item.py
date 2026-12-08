@@ -264,8 +264,8 @@ def loader_snippet(
         # persisted zlib-compressed (``.json.zlib``) while user-imported ``.json``
         # files are plain text — both carry ``format: json``. Read binary and try
         # zlib first; a plain JSON document never decompresses as zlib, so the
-        # fallback is safe (same semantics as the preview's
-        # ``_load_json_maybe_compressed``).
+        # fallback is safe (same semantics as the preview's read,
+        # ``json.preview``).
         return {
             "language": "python",
             "imports": ["import json", "import zlib"],

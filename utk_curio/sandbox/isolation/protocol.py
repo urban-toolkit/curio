@@ -51,6 +51,12 @@ class ProtocolError(ValueError):
 #   {"kind": "none"}                       no input wired to this node
 #   {"kind": "null"}
 #   {"kind": "bool"|"int"|"float"|"str", "value": ...}
+#   {"kind": "saved-scalar", "file": "in_0.json",
+#    "as": "bool"|"int"|"float"|"str"|"null", "part": bool, "name": id}
+#                                      a dataflow's saved scalar output, the
+#                                      JSON its file holds ({"value": ...} for
+#                                      a bundle's part), which only the child
+#                                      parses
 #   {"kind": "json", "file": "in_0.json"}                       list or dict
 #   {"kind": "json", "file": "in_0.json", "stored": true,
 #    "refs": [spec | null, ...]}       an input's stored list or dict, read as

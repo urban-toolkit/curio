@@ -12,8 +12,14 @@ from pathlib import Path
 from typing import Any
 
 from utk_curio.backend.app.datasets.infrastructure.text_encoding import open_text
+from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
 
 logger = logging.getLogger(__name__)
+
+#: The most JSON a page of a JSON dataset's preview holds, which the read
+#: ``json.preview`` writes and :func:`_json_page` parses: as much as the
+#: server parses of a read's own JSON (``protocol.MAX_MANIFEST_BYTES``).
+MAX_PAGE_BYTES = MAX_MANIFEST_BYTES
 
 #: Formats stored as the file itself that hold no table, and what each is.
 _NO_ROWS = {"onnx": "An ONNX model", "netcdf": "A NetCDF file"}
@@ -34,7 +40,7 @@ def _duration_field_type(dtype: Any) -> str | None:
 def _load_json_cached(path_str: str, mtime_ns: int, size: int) -> Any:
     """Parse a JSON file, memoized by (path, mtime, size).
 
-    ``_preview_json`` only needs a single page, but JSON has no row index — the
+    ``_preview_geojson`` only needs a single page, but JSON has no row index: the
     whole array must be parsed to slice it and to count total rows. Paging a large
     list part (e.g. a multi-hundred-MB matrix) would otherwise re-parse the entire
     file on every page request. Keying on mtime+size means an edited/regenerated
@@ -53,39 +59,38 @@ def _load_json_file(path: Path) -> Any:
     return _load_json_cached(str(path), stat.st_mtime_ns, stat.st_size)
 
 
-@lru_cache(maxsize=2)
-def _load_json_maybe_compressed_cached(path_str: str, mtime_ns: int, size: int) -> Any:
-    """Parse a JSON file that may be zlib-compressed, memoized by (path, mtime, size).
+def _json_page(path: Path, row_limit: int, offset: int, part_index: int | None) -> dict[str, Any]:
+    """The page of the JSON file at *path*, a dataset saved from a node's
+    list or dict, compressed as the store keeps one (``.json.zlib``) or
+    plain, that the preview shows, as ``tabular_preview.json_page`` gives
+    it, made by the read ``json.preview`` (``backend/app/reads.py``): by
+    the sandbox, in a process of its own, when isolation is on. It reads up
+    to ``file_meta.MAX_PARSED_COUNT_BYTES`` of the file's JSON, and refuses
+    a file that holds more, and a page that holds more than
+    :data:`MAX_PAGE_BYTES` of JSON (``reads.ReadRefused``, ``too-large``)."""
+    import shutil
+    import tempfile
 
-    Computed ``dict``/``list`` outputs (e.g. autk-grammar pool wrappers) are
-    persisted zlib-compressed with a ``.json.zlib`` name. Reading those as plain
-    UTF-8 text raises ``UnicodeDecodeError`` — a ``ValueError`` subclass — which is
-    exactly what broke the catalog preview for these datasets. Try a transparent
-    zlib decompress first, up to the size ``json_zlib_bytes`` reads, and fall
-    back to the raw bytes for ordinary ``.json`` (a plain JSON document never
-    decompresses as zlib, so the fallback is safe). A compressed file that
-    holds more raises ``JsonTooLarge``.
-    """
-    import zlib
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.infrastructure import file_meta
+    from utk_curio.sandbox.reads import ReadRefused, kinds
 
-    from utk_curio.backend.app.datasets.infrastructure.file_meta import json_zlib_bytes
-
+    folder = Path(tempfile.mkdtemp(prefix="curio-preview-"))
     try:
-        raw = json_zlib_bytes(Path(path_str))
-    except zlib.error:
-        # A zlib.error means the bytes are not a zlib stream, i.e. this is an
-        # ordinary (uncompressed) JSON document. That is the expected fallback
-        # path, not an error condition, so we intentionally read the raw bytes
-        # and decode them as UTF-8 below. Logged at debug for traceability only.
-        logger.debug("zlib decompress failed for %s; treating as plain JSON", path_str)
-        with open(path_str, "rb") as handle:
-            raw = handle.read()
-    return json.loads(raw.decode("utf-8"))
-
-
-def _load_json_maybe_compressed(path: Path) -> Any:
-    stat = path.stat()
-    return _load_json_maybe_compressed_cached(str(path), stat.st_mtime_ns, stat.st_size)
+        target = folder / "preview.json"
+        reads.read(
+            "json.preview", [path], {
+                "rowLimit": row_limit, "offset": offset, "partIndex": part_index,
+                "maxJsonBytes": file_meta.MAX_PARSED_COUNT_BYTES, "maxPageBytes": MAX_PAGE_BYTES,
+            },
+            into=target,
+        )
+        if target.stat().st_size > MAX_PAGE_BYTES:
+            raise ReadRefused(400, "too-large", kinds.page_past_the_limit(MAX_PAGE_BYTES))
+        with open(target, encoding="utf-8") as handle:
+            return json.load(handle)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _json_safe(value: Any) -> Any:
@@ -95,7 +100,7 @@ def _json_safe(value: Any) -> Any:
     default, which are *not* valid JSON: the browser's strict ``Response.json()``
     rejects them with ``Unexpected token 'N' ... is not valid JSON`` and the whole
     preview response fails to parse. Preview rows can carry non-finite floats from
-    two raw-``json.load`` sources (``_preview_json``/``_preview_geojson``) and from
+    a raw ``json.load`` source (``_preview_geojson``) and from
     list/dict artifacts that were serialized with ``allow_nan=True`` — so sanitize
     the entire payload at the service boundary before it leaves for the frontend.
     """
@@ -653,15 +658,11 @@ class DatasetPreviewService:
     def _preview_layer_table(
         self, layer: dict[str, Any], row_limit: int, offset: int
     ) -> dict[str, Any]:
-        """Table preview for one normalized pool layer, parsed exactly like the
-        Data Pool (via the shared ``rows_from_parse_output``)."""
-        from utk_curio.sandbox.util.tabular_preview import rows_from_parse_output
-
-        all_rows = rows_from_parse_output(
-            {"dataType": layer.get("dataType"), "data": layer.get("data")}
-        )
-        total_rows = len(all_rows)
-        page = all_rows[offset : offset + row_limit] if offset < total_rows else []
+        """Table preview for one pool layer's page at *offset*, its ``rows``
+        and ``totalRows``, read exactly like the Data Pool reads the layer
+        (``tabular_preview.json_page``, by the shared ``rows_from_parse_output``)."""
+        page = layer.get("rows") or []
+        total_rows = int(layer.get("totalRows") or 0)
         end = offset + len(page)
         return {
             "schema": {"fields": self._infer_fields(page) if page else []},
@@ -682,7 +683,9 @@ class DatasetPreviewService:
     ) -> dict[str, Any]:
         """Preview an autk-grammar pool output the way the Data Pool renders it:
         a single layer becomes a flat table; multiple layers become a bundle with
-        one tab per layer (so the existing bundle UI and per-part paging apply)."""
+        one tab per layer (so the existing bundle UI and per-part paging apply).
+        *layers* are the read's (``tabular_preview.json_page``): each one's
+        label and kind, and the page of each one shown."""
         # One layer → flat table, matching a single-tab Data Pool (part_index N/A).
         if len(layers) == 1:
             return self._preview_layer_table(layers[0], row_limit, offset)
@@ -744,14 +747,14 @@ class DatasetPreviewService:
         item: dict[str, Any],
         part_index: int | None = None,
     ) -> dict[str, Any]:
-        from utk_curio.backend.app.datasets.infrastructure.file_meta import JsonTooLarge
-        from utk_curio.sandbox.util.tabular_preview import normalize_pool_layers
+        """A page of the JSON file at *path*, as the read ``json.preview``
+        makes it (:func:`_json_page`): computed dict/list outputs
+        (``.json.zlib``) decompress transparently, up to the size
+        ``file_meta.MAX_PARSED_COUNT_BYTES`` names."""
+        from utk_curio.sandbox.reads import ReadRefused
 
         try:
-            # cached + zlib-aware: page navigation never re-parses, and computed
-            # dict/list outputs (`.json.zlib`) decompress transparently, up to
-            # the size ``json_zlib_bytes`` reads.
-            data = _load_json_maybe_compressed(path)
+            page = _json_page(path, row_limit, offset, part_index)
         except Exception as exc:  # noqa: BLE001
             return {
                 "schema": item.get("schema") or {"fields": []},
@@ -762,22 +765,20 @@ class DatasetPreviewService:
                 "truncated": False,
                 "unsupported": True,
                 "message": (
-                    f"This dataset holds more than {exc.limit} of JSON, more than a preview reads."
-                    if isinstance(exc, JsonTooLarge) else f"Could not read JSON preview: {exc}"
+                    str(exc) if isinstance(exc, ReadRefused) and exc.code == "too-large"
+                    else f"Could not read JSON preview: {exc}"
                 ),
             }
 
         # autk-grammar pool wrappers (single geodataframe, multi-layer `outputs`
         # envelope, or a raw layer array) preview as per-layer tables, parsed the
         # same way the Data Pool parses them.
-        layers = normalize_pool_layers(data)
+        layers = page.get("layers")
         if layers:
             return self._preview_pool_envelope(layers, row_limit, offset, item, part_index)
 
-        rows = data if isinstance(data, list) else [data] if isinstance(data, dict) else [{"value": data}]
-        total_rows = len(rows)
-        page = rows[offset : offset + row_limit]
-        display_rows = [row if isinstance(row, dict) else {"value": row} for row in page]
+        display_rows = page.get("rows") or []
+        total_rows = int(page.get("totalRows") or 0)
         end = offset + len(display_rows)
         return {
             "schema": {"fields": self._infer_fields(display_rows) if display_rows else (item.get("schema") or {}).get("fields", [])},

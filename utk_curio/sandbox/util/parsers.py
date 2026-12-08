@@ -108,6 +108,27 @@ def parse_geodataframe(data_value):
 
     return gdf
 
+
+def js_value_to_saveable_frame(value):
+    """Best-effort convert a JS node's JSON result into a ``(kind, frame)`` pair
+    to store as a frame artifact, or ``(None, None)`` when it isn't tabular.
+
+    JS nodes return plain JSON, so - mirroring how ``parseInput`` reconstructs
+    tabular inputs - a GeoJSON ``FeatureCollection`` becomes a GeoDataFrame and a
+    non-empty list of record objects becomes a DataFrame. Anything else (scalars,
+    plain dicts, lists of scalars) is not a dataset and yields ``(None, None)``.
+    The ``js.dataset`` read makes it of a stored result (``reads/kinds.py``).
+    """
+    if (
+        isinstance(value, dict)
+        and value.get('type') == 'FeatureCollection'
+        and isinstance(value.get('features'), list)
+    ):
+        return 'geodataframe', parse_geodataframe(value)
+    if isinstance(value, list) and value and all(isinstance(row, dict) for row in value):
+        return 'dataframe', parse_dataframe(value)
+    return None, None
+
 # Parsing Functions
 def parseInput(parsed_json, *, raster_from=None):
     # parsed_json = json.loads(input_str)
@@ -672,6 +693,18 @@ def _read_json_artifact(rel_path):
     return json.loads(_held_json(_resolve_stored_artifact_path(rel_path)).decode("utf-8"))
 
 
+def _inline_json(text):
+    """The value of a dict or list output a store row keeps inline, in
+    ``value_json``, as rows did before the store kept one in a file. A
+    server whose isolation is on parses it only in a read's own process
+    (``geo_open.require``), as it parses one kept in its file
+    (:func:`_read_json_artifact`)."""
+    from utk_curio.sandbox.reads import geo_open
+
+    geo_open.require("json")
+    return json.loads(text)
+
+
 def _held_json(path):
     """The JSON the compressed file *path* of a dict or list output holds,
     decompressed up to :data:`MAX_JSON_BYTES` of it (``json_zlib.decompressed``).
@@ -690,6 +723,32 @@ def _held_json(path):
         ) from exc
     except zlib.error as exc:
         raise ReadRefused(500, "unreadable", f"Could not decompress this output to read it: {exc}") from exc
+
+
+def json_past_the_limit():
+    """The refusal of a dict or list output's plain JSON that holds more than
+    :data:`MAX_JSON_BYTES`, 400, in the words :func:`_held_json` refuses
+    compressed JSON past it in (``reads.ReadRefused``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    return ReadRefused(
+        400, "too-large",
+        f"This output holds more than {json_zlib.limit_in_words(MAX_JSON_BYTES)} of JSON, more than Curio reads.",
+    )
+
+
+def output_past_the_limit(limit):
+    """The refusal of a node's dict or list output that holds more than
+    *limit* bytes of JSON, more than Curio keeps (:data:`MAX_JSON_BYTES`),
+    400, in words that name the limit (``reads.ReadRefused``): a Python
+    node's, as its run's own process wrote it (``staging.persist_output``),
+    and a JavaScript node's, as Node wrote it (``worker.run_js_script``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    return ReadRefused(
+        400, "too-large",
+        f"This node's output holds more than {json_zlib.limit_in_words(limit)} of JSON, more than Curio keeps.",
+    )
 
 
 def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
@@ -940,9 +999,9 @@ def load_from_duckdb(art_id, session_id=None):
         elif kind == 'str':
             result = v_str
         elif kind == 'list':
-            result = _read_json_artifact(v_str) if v_str else json.loads(v_json)
+            result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
         elif kind == 'dict':
-            result = _read_json_artifact(v_str) if v_str else json.loads(v_json)
+            result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
         elif kind == 'dataframe':
             source = _parquet_source(v_str, blob)
             result = pd.read_parquet(source)
@@ -1314,26 +1373,14 @@ def _is_raster(header) -> bool:
     return header[:4] in _TIFF_SIGNATURES or header.lstrip().startswith(_VRT_START)
 
 
-def saved_output_is_raster(path) -> bool:
-    """Whether the saved output's file at *path* holds a raster, told as
-    :func:`_decode_output_file` tells one, without opening it as one."""
-    path = Path(path)
-    try:
-        with open(path, "rb") as handle:
-            header = handle.read(64)
-    except OSError:
-        return False
-    return not _is_parquet(header, path) and _is_raster(header)
-
-
 def saved_output_kind(path) -> str:
     """The kind of store row the saved output's file at *path* reads as,
     told as :func:`_decode_output_file` tells it, by its first bytes, its
     name and a Parquet file's key, without reading its value: ``raster``,
     ``geodataframe`` for GeoParquet (:func:`parquet_is_geo`),
-    ``dataframe`` for any other Parquet, ``list`` for a list or dict
-    output's JSON, plain or compressed, by its name (``.json``,
-    ``.json.zlib``), else ``""``."""
+    ``dataframe`` for any other Parquet, ``list`` for any other file, which
+    it reads as a list or dict output's JSON, plain or compressed, whatever
+    its name; ``""`` for a file it cannot open."""
     path = Path(path)
     try:
         with open(path, "rb") as handle:
@@ -1344,18 +1391,17 @@ def saved_output_kind(path) -> str:
         return "geodataframe" if parquet_is_geo(path) else "dataframe"
     if _is_raster(header):
         return "raster"
-    if path.name.endswith((".json", ".json.zlib")):
-        return "list"
-    return ""
+    return "list"
 
 
 def _decode_output_file(path, name, missing):
     """The value the output file at *path* holds, the output being called
     *name*; ``missing`` raised for bytes this cannot decode. A dict or list
-    output's compressed JSON is read up to the limit, and one that holds more
-    or cannot be decompressed is refused in words (:func:`_held_json`). A
-    server whose isolation is on parses a file named as a node's JSON only
-    in a read's own process (``geo_open.require``)."""
+    output's JSON, compressed or plain, is read up to the limit, and one that
+    holds more, or cannot be decompressed, is refused in words
+    (:func:`_held_json`, :func:`json_past_the_limit`). A server whose
+    isolation is on parses a node's JSON, whatever its file's name, only in
+    a read's own process (``geo_open.require``)."""
     with open(path, "rb") as handle:
         header = handle.read(64)
 
@@ -1377,24 +1423,31 @@ def _decode_output_file(path, name, missing):
         except Exception:
             raise missing
 
-    # A node's JSON, by the names saved_output_kind tells as one: a server
-    # whose isolation is on parses it only in a read's own process.
-    if path.name.endswith((".json", ".json.zlib")):
-        from utk_curio.sandbox.reads import geo_open
+    # A node's JSON, whatever its file's name, as saved_output_kind tells
+    # it: a server whose isolation is on parses it only in a read's own
+    # process.
+    from utk_curio.sandbox.reads import geo_open
 
-        geo_open.require("json")
+    geo_open.require("json")
 
     # dict/list artifacts are stored zlib-compressed (see _write_json_artifact);
     # an installed copy of one keeps those bytes. They are read up to the
     # limit, and refused in words when they hold more or cannot be
-    # decompressed (_held_json).
+    # decompressed (_held_json); plain JSON is read up to the same limit.
     if path.name.endswith(".json.zlib") or header[:1] == b"\x78":
         try:
             return json.loads(_held_json(path).decode("utf-8"))
         except ValueError:
             raise missing
     try:
-        value = json.loads(path.read_bytes().decode("utf-8"))
+        with open(path, "rb") as handle:
+            held = handle.read(MAX_JSON_BYTES + 1)
+    except OSError:
+        raise missing
+    if len(held) > MAX_JSON_BYTES:
+        raise json_past_the_limit()
+    try:
+        value = json.loads(held.decode("utf-8"))
     except Exception:
         raise missing
     if _is_bundle_description(value, name):

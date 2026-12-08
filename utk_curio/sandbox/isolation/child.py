@@ -525,6 +525,19 @@ def rebuild_input(spec, scratch_dir):
         return None
     if kind in ("bool", "int", "float", "str"):
         return spec.get("value")
+    if kind == "saved-scalar":
+        # A dataflow's saved scalar output, the JSON its file holds, which a
+        # bundle's part keeps as {"value": ...}: parsed here, never in the
+        # parent (staging._stage_saved_file).
+        with open(os.path.join(scratch_dir, spec["file"]), encoding="utf-8") as handle:
+            value = json.load(handle)
+        if spec.get("part"):
+            if not isinstance(value, dict) or "value" not in value:
+                raise KeyError(f"No artifact with id {spec.get('name')}")
+            value = value["value"]
+        if spec.get("as") == "null" or value is None:
+            return None
+        return bool(value) if spec.get("as") == "bool" else value
 
     if kind == "json":
         with open(os.path.join(scratch_dir, spec["file"]), encoding="utf-8") as handle:

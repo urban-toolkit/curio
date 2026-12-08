@@ -394,6 +394,43 @@ def test_geo_files_in_two_coordinate_systems_are_refused_by_the_sandbox_in_its_w
     assert _reads(sandbox_calls) == [("post", "/read", "discovery.combine")]
 
 
+def test_geo_files_that_cannot_be_read_fail_as_a_combine_in_words_that_name_no_folder(
+    tmp_path, monkeypatch, sandbox_calls,
+):
+    """Files of a source the reader cannot read fail their combine as a
+    combine of table files does, "<source>: the files could not be combined
+    (<the reader's words>)", with no class name, the reader's words naming
+    the file and none of the folders it was read from: the same words with
+    isolation on and off."""
+    import os
+
+    from utk_curio.backend.app.discovery.application import combine_tables
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    spec, files = _geo_files(tmp_path / "source")
+    files[1].path.write_text("this is not geojson\n", encoding="utf-8")
+
+    def refused(name):
+        work = tmp_path / name
+        work.mkdir()
+        with pytest.raises(combine_tables.CombineError) as caught:
+            combine_tables.combine(
+                spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+            )
+        return str(caught.value)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    words = refused("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = refused("fork")
+
+    assert words.startswith("Stops: the files could not be combined ("), words
+    assert "1715-12.geojson" in words, words
+    assert not any(folder in words for folder in (str(tmp_path), os.path.realpath(tmp_path), "read-inbox")), words
+    assert through_the_sandbox == words
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.combine")]
+
+
 def _remote(name, crs):
     """A remote GeoParquet file whose geometry column names the coordinate
     system *crs*, as its footer gives it, with one row group in any area."""
@@ -496,3 +533,66 @@ def test_a_layer_groups_zip_is_written_by_the_sandbox(client, user_and_token, tm
     assert through_the_sandbox.mimetype == "application/zip"
     assert through_the_sandbox.data == made.data
     assert _reads(sandbox_calls) == [("post", "/read", "bundle.zip")]
+
+
+def test_a_file_that_is_a_link_when_the_inbox_opens_it_is_refused_there(tmp_path, monkeypatch):
+    """A file the read inbox copies that is a link when the copy opens it is
+    refused there (403), not followed, though a look at it before the open
+    did not see a link."""
+    from utk_curio.backend.app import reads
+    from utk_curio.sandbox.reads import ReadRefused
+
+    monkeypatch.setenv("CURIO_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    elsewhere = tmp_path / "elsewhere.geojson"
+    elsewhere.write_text('{"type": "FeatureCollection", "features": []}', encoding="utf-8")
+    link = tmp_path / "source" / "stops.geojson"
+    link.parent.mkdir()
+    link.symlink_to(elsewhere)
+    monkeypatch.setattr(Path, "is_symlink", lambda self: False)
+
+    with pytest.raises(ReadRefused) as caught:
+        reads.in_the_inbox([[link]])
+
+    assert (caught.value.status, caught.value.code) == (403, "a-link")
+    assert list((tmp_path / "state").rglob("stops.geojson")) == []
+
+
+def test_with_isolation_off_a_combine_reads_its_files_where_they_are(tmp_path, monkeypatch, sandbox_calls):
+    """With isolation off, a combine reads a source's files where they are:
+    it copies none into the read inbox, which it does not make."""
+    from utk_curio.backend.app.common.user_storage import curio_root
+    from utk_curio.backend.app.discovery.application import combine_tables
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    spec, files = _geo_files(tmp_path / "source")
+    work = tmp_path / "work"
+    work.mkdir()
+
+    made = combine_tables.combine(
+        spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+    )
+
+    assert made.rows == 4
+    assert not (curio_root() / "read-inbox").exists()
+    assert sandbox_calls == []
+
+
+def test_what_a_read_left_in_the_inbox_is_gone_once_the_backend_starts(tmp_path, monkeypatch):
+    """What a read left in the read inbox, as a stop in the middle of one
+    leaves it, is gone once the process that does the startup work has
+    started."""
+    from utk_curio.backend.app import create_app
+    from utk_curio.backend.app.common.user_storage import curio_root
+    from utk_curio.backend.tests._unit_fixtures import TestConfig
+
+    monkeypatch.setenv("CURIO_STATE_DIR", str(tmp_path / "state"))
+    left = curio_root() / "read-inbox" / "tmpleft" / "000000"
+    left.mkdir(parents=True)
+    (left / "stops.geojson").write_text('{"type": "FeatureCollection", "features": []}', encoding="utf-8")
+
+    create_app(TestConfig, startup_work=True)
+
+    assert not (curio_root() / "read-inbox" / "tmpleft").exists()

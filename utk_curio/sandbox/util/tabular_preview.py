@@ -180,6 +180,40 @@ def normalize_pool_layers(payload: Any) -> list[dict[str, Any]] | None:
     return layers or None
 
 
+def json_page(
+    value: Any, *, row_limit: int, offset: int, part_index: int | None = None,
+) -> dict[str, Any]:
+    """The page of *value*, a node's list or dict as JSON gives it, that the
+    Data Catalog's preview shows: ``row_limit`` rows from ``offset``, with
+    ``totalRows``, how many it holds. A list's items are its rows, each one
+    that is no dict shown as ``{"value": item}``; a dict is one row, and any
+    other value one row ``{"value": value}``.
+
+    An autk-grammar pool output (:func:`normalize_pool_layers`) is instead
+    ``{"layers": [...]}``, each layer's ``label`` and ``dataType``, and the
+    page of those the preview shows, as :func:`rows_from_parse_output` reads
+    its rows: one layer's at ``offset``; with several, each one's first page,
+    or only the page at ``offset`` of the one ``part_index`` names."""
+    layers = normalize_pool_layers(value)
+    if layers:
+        def page_of(layer: dict[str, Any], start: int) -> dict[str, Any]:
+            rows = rows_from_parse_output({"dataType": layer.get("dataType"), "data": layer.get("data")})
+            return {"rows": rows[start:start + row_limit] if start < len(rows) else [], "totalRows": len(rows)}
+
+        def paged(index: int, layer: dict[str, Any]) -> dict[str, Any]:
+            if len(layers) == 1 or index == part_index:
+                return page_of(layer, offset)
+            return page_of(layer, 0) if part_index is None else {}
+
+        return {"layers": [
+            {"label": layer.get("label"), "dataType": layer.get("dataType"), **paged(index, layer)}
+            for index, layer in enumerate(layers)
+        ]}
+    rows = value if isinstance(value, list) else [value] if isinstance(value, dict) else [{"value": value}]
+    page = rows[offset:offset + row_limit]
+    return {"rows": [row if isinstance(row, dict) else {"value": row} for row in page], "totalRows": len(rows)}
+
+
 def load_parquet_frame(path: Path) -> tuple[Any, int]:
     """Load a parquet file and return ``(frame, total_row_count)``.
 

@@ -10,8 +10,10 @@ process of its own (its ``POST /read``); with it off, this process makes it.
 Either way the same function makes it (``sandbox/reads/kinds.py``).
 
 A file a read is made of that lies in no folder the sandbox reads from
-(``sandbox/reads.read_folders``), an upload among them, is written first in
-the read inbox, ``<state>/read-inbox`` (:func:`inbox_folder`).
+(``sandbox/reads.read_folders``) is copied first into the read inbox,
+``<state>/read-inbox`` (:func:`inbox_folder`), when isolation is on
+(:func:`in_the_inbox`); an upload is written there either way
+(:func:`converted_layers`).
 
 The picture of a collection's file and what a collection's files say of
 themselves are read of files the read takes open (:func:`held`): each is
@@ -152,14 +154,34 @@ def inbox_folder() -> Path:
     return Path(tempfile.mkdtemp(dir=inbox))
 
 
-def in_the_inbox(groups) -> tuple[Path, list[Path]]:
+def empty_the_inbox() -> None:
+    """Remove what reads left in the read inbox, as a stop in the middle of
+    one leaves it: part of the startup work (``create_app``), before any
+    read of the start. The next read makes the inbox again
+    (:func:`inbox_folder`)."""
+    from utk_curio.backend.app.common.user_storage import curio_root
+
+    shutil.rmtree(curio_root() / "read-inbox", ignore_errors=True)
+
+
+def in_the_inbox(groups) -> tuple[Path | None, list[Path]]:
     """A new inbox folder (:func:`inbox_folder`) holding a copy of each
     group of files *groups* lists, a group's files in a folder of their own
     under their own names, which a read's process may read; and the copy of
     each group's first file. A link is refused (``reads.ReadRefused``, 403),
-    not followed."""
+    not followed (:func:`_copy_unfollowed`).
+
+    With isolation off this process makes the read, of the files where they
+    are: no folder (None) and each group's first file, a link refused as
+    well."""
+    from utk_curio.backend.app.discovery.infrastructure.media_dirs import isolation_on
     from utk_curio.sandbox.reads import ReadRefused
 
+    if not isolation_on():
+        for path in (Path(path) for group in groups for path in group):
+            if path.is_symlink():
+                raise ReadRefused(403, "a-link", f"{path.name} is a link, which a read does not follow.")
+        return None, [Path(group[0]) for group in groups]
     folder = inbox_folder()
     firsts = []
     try:
@@ -167,15 +189,36 @@ def in_the_inbox(groups) -> tuple[Path, list[Path]]:
             place = folder / f"{index:06d}"
             place.mkdir()
             for path in map(Path, group):
-                if path.is_symlink():
-                    raise ReadRefused(403, "a-link", f"{path.name} is a link, which a read does not follow.")
-                shutil.copyfile(path, place / path.name)
-                os.chmod(place / path.name, 0o644)
+                _copy_unfollowed(path, place / path.name)
             firsts.append(place / Path(group[0]).name)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
     return folder, firsts
+
+
+def _copy_unfollowed(path: Path, target: Path) -> None:
+    """A copy of the file at *path* written at *target*, which a read's
+    process may read (``0644``), from the file *path* opens without
+    following a link (``exec_folders.open_regular_file``): one that is a
+    link when it is opened is refused (``reads.ReadRefused``, 403), as is
+    one that is no regular file."""
+    import errno
+
+    from utk_curio.sandbox.isolation.exec_folders import NotARegularFile, open_regular_file
+    from utk_curio.sandbox.reads import ReadRefused
+
+    try:
+        source = open_regular_file(path)
+    except NotARegularFile as exc:
+        raise ReadRefused(403, "not-a-file", f"{path.name} is not a file, so a read does not copy it.") from exc
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ReadRefused(403, "a-link", f"{path.name} is a link, which a read does not follow.") from exc
+        raise
+    with source, open(target, "xb") as copy:
+        shutil.copyfileobj(source, copy, CHUNK_BYTES)
+    os.chmod(target, 0o644)
 
 
 def converted_layers(kind, blob, name) -> list:
