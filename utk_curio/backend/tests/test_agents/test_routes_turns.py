@@ -1431,6 +1431,43 @@ class TestToolLoop:
         assert f"tool node.content.write of attachment {att_id} failed" in logged, logged[-2000:]
         assert "RuntimeError: the mint met a bug" in logged
 
+    def test_a_plan_block_whose_mint_raises_is_corrected_never_the_turns_end(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch, caplog,
+    ):
+        """A plan written as a block, not as a tool call, whose mint raises:
+        the correction round hands the model ``tools.tool-failed``'s words,
+        as for a plan the mint refused, and the turn ends with the model's
+        next reply, never "agent run failed". The server's log keeps the
+        traceback."""
+        import logging
+
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        user, token = user_and_token
+        helper = TestDataflowPlanMint()
+        att_id, calls = helper._setup(
+            client, user, token, alice_project, monkeypatch,
+            replies=["Here is the plan.\n" + helper._plan_tail(), "The plan could not be made."],
+        )
+        failure = RuntimeError("the plan's mint met a bug")
+
+        def _mint(user_key, project_id, loop_ctx, plan):
+            raise failure
+
+        monkeypatch.setattr("utk_curio.backend.app.agents.application.proposals.plans._mint_dataflow_plan", _mint)
+        caplog.set_level(logging.ERROR)
+        r = helper._run(client, token, alice_project, att_id)
+        assert r.status_code == 200, r.get_data(as_text=True)
+        body = r.get_json()
+        assert body["reply"].startswith("The plan could not be made."), body["reply"]
+        assert all(p["type"] not in ("proposal", "change") for p in body["content"]), body["content"]
+        correction = calls[1][-1]["content"]
+        assert "[plan validation]" in correction, correction
+        assert agent_text.message("tools.tool-failed", exc=failure) in correction, correction
+        logged = "\n".join(record.getMessage() for record in caplog.records)
+        assert f"tool dataflow.plan.write of attachment {att_id} failed" in logged, logged[-2000:]
+        assert "RuntimeError: the plan's mint met a bug" in logged
+
     def test_grantless_system_turn_is_byte_identical_to_t2(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
         from utk_curio.backend.app.agents.domain import builtin
         from utk_curio.backend.app.agents.domain import content as content_mod
