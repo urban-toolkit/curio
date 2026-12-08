@@ -24,6 +24,7 @@ from tempfile import TemporaryDirectory
 import pandas as pd
 
 from utk_curio.sandbox.app import app
+from utk_curio.sandbox.isolation.child import rebuild_input
 from utk_curio.sandbox.util import parsers, staging
 from utk_curio.sandbox.util.db import get_read_connection, init_db, release_connection
 
@@ -235,7 +236,11 @@ class AnInputTest(SavedOutputTestCase):
         self.assertEqual(self.store_rows(), rows)
         self.assertEqual((spec["kind"], spec["container"]), ("sequence", "list"))
         self.assertTrue(os.path.samefile(scratch / spec["items"][0]["file"], frame_part))
-        self.assertEqual(spec["items"][1], {"kind": "str", "value": "label"})
+        # The scalar part is linked too, its JSON parsed only by the process
+        # that runs the node (child.rebuild_input), which hands the node its
+        # value.
+        self.assertTrue(os.path.samefile(scratch / spec["items"][1]["file"], parts / "01_str.json"))
+        self.assertEqual(rebuild_input(spec["items"][1], str(scratch)), "label")
 
 
 if __name__ == "__main__":
