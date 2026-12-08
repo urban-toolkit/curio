@@ -22,6 +22,7 @@ from utk_curio.backend.app.datasets.domain.code_refs import (
     dataset_ids_in_code,
 )
 from utk_curio.backend.app.discovery.application.exec_collections import (
+    read_account,
     resolve_exec_collections,
     visitor_field,
 )
@@ -74,6 +75,10 @@ class NodeRun:
     # by output name, as a run on the server knows them of its own steps,
     # which no journal may hold (:func:`_what_it_read`).
     input_reads: dict | None = None
+    # A dashboard viewer's step, or the read of a value one of its inputs
+    # holds (runs/viewer.py): an example's own dashboard's steps run as the
+    # shared guest account itself, whoever views it (_visitors_terms).
+    viewers_step: bool = False
 
     @classmethod
     def from_request_json(cls, body: dict) -> "NodeRun":
@@ -1128,9 +1133,18 @@ def input_value(user, session_token: str | None, run: NodeRun, slot: int):
     entry = access.saved_inputs.get(name) or {}
     session = entry.get("session") or (access.kept_run.session_id if access.kept_run else session_token)
     owners = library_keys_of(owners_packages_for(user, run.dataflow_id)).get("library_keys", [])
-    return read_artifact_value(
-        name, session_id=session, saved_path=entry.get("path"), account=exec_user_key(user), owners=owners,
-    )
+    # A hosted guest's run reads for the hosted guests' account, as it runs.
+    account = read_account(exec_user_key(user), **_visitors_terms(run))
+    return read_artifact_value(name, session_id=session, saved_path=entry.get("path"), account=account, owners=owners)
+
+
+def _visitors_terms(run: NodeRun) -> dict:
+    """What, beside its account, decides whether *run* is a hosted guest's
+    (``exec_collections.visitors_run``): the dataflow whose kept outputs it
+    reads as its own, and whether it is a dashboard viewer's step. Its mark
+    (:func:`_execute`) and the reads made for it (:func:`input_value`) take
+    the same."""
+    return {"dataflow_id": run.kept_on or run.dataflow_id, "viewers_step": run.viewers_step}
 
 
 def _install_output(user, run: NodeRun, visitor: _Visitor | None, output, *, tag: str):
@@ -1350,9 +1364,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     # A hosted guest's run, in either language, whoever it serves, is marked
     # theirs, for the sandbox to run as the hosted guests' own system account.
     # An example's dashboard's step is the shared guest account's own.
-    body.update(visitor_field(
-        exec_user_key(user), dataflow_id=run.kept_on or run.dataflow_id, viewers_step=run.kept_media is not None,
-    ))
+    body.update(visitor_field(exec_user_key(user), **_visitors_terms(run)))
     t1 = time.perf_counter()
     # The gauge wraps only the sandbox round trip, which is where a node
     # actually spends its time. Counting the surrounding parse and JSON work

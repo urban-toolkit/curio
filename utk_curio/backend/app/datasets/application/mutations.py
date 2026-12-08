@@ -554,12 +554,14 @@ class CatalogMutations:
 
     def _read_account(self) -> str | None:
         """The account an import's read is made for: the catalog's, as its
-        node runs name it (``node_exec.exec_user_key``), whether the import
-        serves a request or a Discovery job's thread, which serves none;
-        None with no account, a read of no account's."""
+        node runs name it (``node_exec.exec_user_key``), the hosted guests'
+        for a hosted guest (``exec_collections.read_account``), whether the
+        import serves a request or a Discovery job's thread, which serves
+        none; None with no account, a read of no account's."""
+        from utk_curio.backend.app.discovery.application.exec_collections import read_account
         from utk_curio.backend.app.execution.node_exec import exec_user_key
 
-        return exec_user_key(self.user)
+        return read_account(exec_user_key(self.user))
 
     def _import_osm_pbf_layers(
         self,

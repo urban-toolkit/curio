@@ -103,12 +103,14 @@ class DiscoveryAcquire:
 
     def _read_account(self) -> str | None:
         """The account the reads of an acquisition are made for: the one it
-        acquires for, as its node runs name it (``node_exec.exec_user_key``);
+        acquires for, as its node runs name it (``node_exec.exec_user_key``),
+        the hosted guests' for a hosted guest (``exec_collections.read_account``);
         None with no account, a read of no account's. An acquisition runs on
         a job's thread, which serves no request."""
+        from utk_curio.backend.app.discovery.application.exec_collections import read_account
         from utk_curio.backend.app.execution.node_exec import exec_user_key
 
-        return exec_user_key(self.user)
+        return read_account(exec_user_key(self.user))
 
     # ── the check that avoids the network entirely ─────────────────────────
 

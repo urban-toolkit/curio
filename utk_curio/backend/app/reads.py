@@ -80,11 +80,12 @@ def _made_for(kind, account) -> tuple:
     accounts whose files it reads for it. *account* as its caller names it,
     with no owners; by default (:data:`FOR_THE_REQUEST`) the account signed
     in to the request in hand, as its node runs name it
-    (``node_exec.exec_user_key``), and, for an editor the owner of the
-    dataflow the request names invited (``sink_keys.named_dataflow``), her
-    account after his, as his runs on it read her files
-    (``node_exec.owners_packages_for``). With no account signed in, or no
-    request, the read is no account's, which the log says."""
+    (``node_exec.exec_user_key``), the hosted guests' for a hosted guest, as
+    their runs run as it (``exec_collections.read_account``), and, for an
+    editor the owner of the dataflow the request names invited
+    (``sink_keys.named_dataflow``), her account after his, as his runs on it
+    read her files (``node_exec.owners_packages_for``). With no account
+    signed in, or no request, the read is no account's, which the log says."""
     if account is not FOR_THE_REQUEST:
         return account, ()
     from flask import g, has_request_context
@@ -97,10 +98,11 @@ def _made_for(kind, account) -> tuple:
         logger.warning("The read %s serves a request no account is signed in to: it is made for none.", kind)
         return None, ()
     from utk_curio.backend.app.common.sink_keys import named_dataflow
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.backend.app.execution.node_exec import exec_user_key, library_keys_of, owners_packages_for
 
     owners = library_keys_of(owners_packages_for(user, named_dataflow())).get("library_keys", [])
-    return exec_user_key(user), owners
+    return read_account(exec_user_key(user)), owners
 
 
 def _read_here(kind, files, options, into):

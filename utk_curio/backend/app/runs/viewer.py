@@ -628,7 +628,7 @@ def _run_events(
             # journal (``record_runtime_outcome``) and installs nothing.
             node_id=None, input=call.input, dataflow_id=project_id, node_name=step.label,
             save_output_dataset=False, input_slots=call.slots,
-            kept_on=kept_on if kept_on != project_id else None, kept_media=kept_media,
+            kept_on=kept_on if kept_on != project_id else None, kept_media=kept_media, viewers_step=True,
         )
         run_node = node_exec.execute_js_node if call.engine == "javascript" else node_exec.execute_python_node
         try:
@@ -667,13 +667,14 @@ def _run_events(
     def read(step, input_ref, slot):
         # The value on one of the step's circles, for a dataset widget it
         # picks, read as the step's own run reads that input: as the
-        # dataflow's own, in a kept session of the step's (execute above).
+        # dataflow's own, in a kept session of the step's, for the account
+        # the step runs as (execute above).
         owner = db.session.get(User, owner_id)
         node_run = node_exec.NodeRun(
             code="", node_type=step.node_type, node_id=None, input=input_ref, dataflow_id=project_id,
             node_name=step.label, save_output_dataset=False,
             input_slots=tuple(plan.spec.input_slots(step.node_id)) or None,
-            kept_on=kept_on if kept_on != project_id else None,
+            kept_on=kept_on if kept_on != project_id else None, viewers_step=True,
         )
         return node_exec.input_value(owner, new_session_id(), node_run, slot)
 
