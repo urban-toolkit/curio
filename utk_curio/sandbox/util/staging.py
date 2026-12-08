@@ -664,11 +664,11 @@ def _wrapper_refs(held=None, path=None):
 def _wrapper_refs_read(held, path):
     """What the read ``json.wrapper`` answers for the JSON at *path*, or
     for *held* when no file holds it, which the read writes into its own
-    folder (``reads.held``) and removes with it."""
+    folder (``reads.bytes_file``) and removes with it."""
     from utk_curio.sandbox import reads
 
     try:
-        source = reads.file(path) if path is not None else reads.held(held)
+        source = reads.file(path) if path is not None else reads.bytes_file(held)
         result = reads.read("json.wrapper", [source], {}, isolation=reads.own_isolation())
         try:
             return result.json

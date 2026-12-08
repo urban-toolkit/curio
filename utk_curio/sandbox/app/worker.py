@@ -1665,7 +1665,7 @@ def _js_result_read(text, read_isolation):
 
     isolation = read_isolation() if read_isolation is not None and in_a_child_only("json") else None
     try:
-        result = reads.read("js.result", [reads.held(text.encode("utf-8"))], isolation=isolation)
+        result = reads.read("js.result", [reads.bytes_file(text.encode("utf-8"))], isolation=isolation)
         try:
             told, held = result.json, None
             if RESULT_VALUE_FILE in result.files:

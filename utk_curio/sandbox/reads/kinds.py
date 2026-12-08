@@ -3,7 +3,8 @@
 process when its isolation is off, the same function either way.
 
 *values* are the read's inputs as its child rebuilt them (``reads.artifact``,
-``reads.node_input``, ``reads.file``, and ``reads.held`` as its file's path),
+``reads.node_input``, ``reads.file`` and ``reads.bytes_file`` as their
+file's path, and ``reads.held_file`` as a file open to read),
 *options* the read's plain JSON, and *folder* the read's own folder, where it
 writes its files. Each returns
 ``(answer, files)``: the JSON the read answers with, and each file it wrote

@@ -172,11 +172,11 @@ def _probed(provider, files: list[MatchedFile], kinds: list[str]) -> list[dict[s
                     # file, so one in a bucket is indexed from its listing alone.
                     continue
                 if local is not None:
-                    entry = reads.held(local, Path(local).parent)
+                    entry = reads.held_file(local, Path(local).parent)
                 else:
                     head = provider.open(found.relpath, byte_range=(0, PROBE_BYTES)).read()
                     inbox = inbox or reads.inbox_folder()
-                    entry = reads.held(_written(inbox, head), inbox)
+                    entry = reads.held_file(_written(inbox, head), inbox)
                     if len(head) >= PROBE_BYTES:
                         cut.add(index)
             except Exception as exc:  # noqa: BLE001 - one file must not stop the rest
@@ -215,7 +215,7 @@ FILE_REFUSALS = frozenset({403, 404, 415, 422})
 
 def described(files: list, kinds: list[str], *, sizes: list[int] | None = None) -> list:
     """What each of *files*, a collection's files the read takes open
-    (``reads.held``), says of itself, read as the kind *kinds* gives it at
+    (``reads.held_file``), says of itself, read as the kind *kinds* gives it at
     its place by one read ``collection.probe`` (``reads.read``), in a
     process of its own while isolation is on. For each file, in their
     order: its details as :func:`_details_of` takes them; None for a file

@@ -1,7 +1,7 @@
 """Reads of stored rasters and datasets, each made in a process of its own.
 
 :func:`read` makes one read of a kind ``kinds.KINDS`` names, on its inputs
-(:func:`artifact`, :func:`node_input`, :func:`file`, :func:`held`,
+(:func:`artifact`, :func:`node_input`, :func:`file`, :func:`bytes_file`,
 :func:`held_file`):
 
 - With isolation on (*isolation*, the node runs' ``runner.IsolationConfig``),
@@ -109,11 +109,12 @@ def file(path) -> dict:
     return {"path": str(path)}
 
 
-def held(data) -> dict:
+def bytes_file(data) -> dict:
     """An input: the bytes *data*, which no file holds, written into the
-    read's own folder as a file of their own (:func:`_held_file`), and read
-    as :func:`file`'s file is, by its path."""
-    return {"held": bytes(data)}
+    read's own folder as a file of their own (:func:`_write_bytes_file`),
+    and read as :func:`file`'s file is, by its path. Nothing is taken open
+    or handed to the read's process, as a :func:`held_file` is."""
+    return {"bytes": bytes(data)}
 
 
 def file_the_backend_names(path) -> dict:
@@ -472,15 +473,15 @@ def _loaded(item, folder, slot):
     asked for by its first rows as those rows of the whole
     (:class:`FirstRows`), a file as its path, bytes the read was handed as
     the path of the file they are written to in *folder*
-    (:func:`_held_file`), and a node's input as an isolated run's child
-    rebuilds it."""
+    (:func:`_write_bytes_file`), and a node's input as an isolated run's
+    child rebuilds it."""
     from utk_curio.sandbox.isolation import runner
     from utk_curio.sandbox.isolation.child import rebuild_input
     from utk_curio.sandbox.util.codec import is_geospatial_frame
     from utk_curio.sandbox.util.parsers import load_artifact
 
-    if "held" in item:
-        return os.path.join(folder, _held_file(item["held"], folder, slot))
+    if "bytes" in item:
+        return os.path.join(folder, _write_bytes_file(item["bytes"], folder, slot))
     if "path" in item:
         if not os.path.exists(item["path"]):
             raise ReadRefused(404, "not-found", f"{os.path.basename(item['path'])} is not there.")
@@ -499,11 +500,11 @@ def _loaded(item, folder, slot):
     return rebuild_input(spec, folder)
 
 
-def _held_file(data, folder, slot) -> str:
+def _write_bytes_file(data, folder, slot) -> str:
     """The name of the file that holds the bytes *data* a read was handed
-    (:func:`held`) as its *slot*, written into the read's own *folder*, a
-    name no other file there has."""
-    name = f"{slot}.held"
+    (:func:`bytes_file`) as its *slot*, written into the read's own
+    *folder*, a name no other file there has."""
+    name = f"{slot}.bytes"
     with open(os.path.join(folder, name), "xb") as handle:
         handle.write(data)
     return name
@@ -553,9 +554,9 @@ def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
 def _staged(inputs, folder):
     """``(specs, names)``: each input staged into *folder* as a node run's
     are, bytes the read was handed as the file they are written to
-    (:func:`_held_file`), and the name of each stored raster by the file
-    staged for it. A geo table asked for by its first rows is staged whole,
-    and its spec says how many its child reads (:func:`_rebuilt`)."""
+    (:func:`_write_bytes_file`), and the name of each stored raster by the
+    file staged for it. A geo table asked for by its first rows is staged
+    whole, and its spec says how many its child reads (:func:`_rebuilt`)."""
     from pathlib import Path
 
     from utk_curio.sandbox.isolation import runner
@@ -567,8 +568,8 @@ def _staged(inputs, folder):
     specs = []
     for index, item in enumerate(inputs):
         slot = f"in_{index}"
-        if "held" in item:
-            specs.append({"kind": STAGED_FILE, "file": _held_file(item["held"], folder, slot)})
+        if "bytes" in item:
+            specs.append({"kind": STAGED_FILE, "file": _write_bytes_file(item["bytes"], folder, slot)})
         elif "path" in item:
             if slot not in staged_files:
                 raise ReadRefused(404, "not-found", f"{Path(item['path']).name} is not there.")

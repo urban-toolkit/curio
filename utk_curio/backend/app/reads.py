@@ -16,9 +16,9 @@ A file a read is made of that lies in no folder the sandbox reads from
 (:func:`converted_layers`).
 
 The picture of a collection's file and what a collection's files say of
-themselves are read of files the read takes open (:func:`held`): each is
-opened once, below a folder named with it, without following a link, and
-the read's process reads it as a file open to read.
+themselves are read of files the read takes open (:func:`held_file`): each
+is opened once, below a folder named with it, without following a link,
+and the read's process reads it as a file open to read.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ CHUNK_BYTES = 1 << 20
 
 def read(kind, files, options=None, *, into=None):
     """The answer of the read *kind* of *files*, paths or files the read
-    takes open (:func:`held`), with *options*: by
+    takes open (:func:`held_file`), with *options*: by
     the sandbox when isolation is on, else here. A read that writes a file,
     a zip, writes it to the path *into*.
 
@@ -104,13 +104,13 @@ def _read_by_the_sandbox(kind, files, options, into):
 
 
 class HeldFile(NamedTuple):
-    """One of a read's files that the read takes open (:func:`held`)."""
+    """One of a read's files that the read takes open (:func:`held_file`)."""
 
     path: Path
     beneath: Path
 
 
-def held(path, beneath) -> HeldFile:
+def held_file(path, beneath) -> HeldFile:
     """One of a read's files: the file at *path*, which the read takes open
     below the folder *beneath*, reaching it without following a link, and
     reads as a file open to read (``reads.held_file``). *beneath* is a
@@ -123,7 +123,7 @@ def held(path, beneath) -> HeldFile:
 
 def _input_of(entry):
     """The sandbox's input (``sandbox/reads``) for *entry*, one of a read's
-    files: a path, or a file the read takes open (:func:`held`)."""
+    files: a path, or a file the read takes open (:func:`held_file`)."""
     from utk_curio.sandbox import reads
 
     if isinstance(entry, HeldFile):

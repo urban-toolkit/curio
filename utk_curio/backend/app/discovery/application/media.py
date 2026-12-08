@@ -427,7 +427,7 @@ def _render(found: Located, variant: str, target: Path) -> None:
 @contextlib.contextmanager
 def _held_source(found: Located):
     """*found*'s file as the read that draws it takes it open
-    (``reads.held``): a file in a media folder (:func:`_held_in_media`), a
+    (``reads.held_file``): a file in a media folder (:func:`_held_in_media`), a
     source's file in place, below its own folder, or a bucket's image or
     raster that is not on this machine, fetched first into a read inbox
     folder of its own (:func:`_fetched`), which goes once the read is made.
@@ -440,7 +440,7 @@ def _held_source(found: Located):
         yield _held_in_media(found)
         return
     if found.local is not None:
-        yield reads.held(found.local, found.local.parent)
+        yield reads.held_file(found.local, found.local.parent)
         return
     if (found.provider is None or found.row.kind not in ("image", "frame", "raster")
             or found.row.bytes > MAX_REMOTE_THUMB_SOURCE_BYTES):
@@ -449,7 +449,7 @@ def _held_source(found: Located):
         )
     folder = reads.inbox_folder()
     try:
-        yield reads.held(_fetched(found, folder), folder)
+        yield reads.held_file(_fetched(found, folder), folder)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -461,7 +461,7 @@ def _held_in_media(found: Located):
     from utk_curio.backend.app import reads
 
     store, names = found.held
-    return reads.held(*media_dirs.media_file_beneath(store, *names))
+    return reads.held_file(*media_dirs.media_file_beneath(store, *names))
 
 
 def _fetched(found: Located, folder: Path) -> Path:

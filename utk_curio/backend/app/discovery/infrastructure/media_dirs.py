@@ -258,7 +258,7 @@ def open_media_file(user_key: str, *names: str):
 
 def media_file_beneath(user_key: str, *names: str) -> tuple[Path, Path]:
     """The file *names*, its folders then its name, below *user_key*'s
-    media folder, as a read takes it open (``reads.held``): ``(path,
+    media folder, as a read takes it open (``reads.held_file``): ``(path,
     beneath)``, its path and the folder it is opened below, from which each
     folder on the way is reached without following a link. That folder is
     one the execution account cannot change: ``exec-scratch``, which holds

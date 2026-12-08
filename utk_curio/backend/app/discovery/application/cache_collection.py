@@ -625,7 +625,7 @@ def _held_cached(user_key: str, dataset_id: str, row):
     from utk_curio.backend.app import reads
 
     name = cached_name(row.file_id, row.ext)
-    return reads.held(*media_dirs.media_file_beneath(user_key, "objects", dataset_id, name))
+    return reads.held_file(*media_dirs.media_file_beneath(user_key, "objects", dataset_id, name))
 
 
 def _index_columns(path, columns):
