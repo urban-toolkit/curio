@@ -290,10 +290,15 @@ class NoTestIsLostTest(unittest.TestCase):
 
     @staticmethod
     def command(*args, **env):
-        """The collection of the CI job whose environment adds *env*, as (argv, env)."""
+        """The collection of the CI job whose environment adds *env*, as (argv, env).
+
+        PYTEST_ADDOPTS cleared: CI's points at the unit suite's own JUnit
+        file, beside which a collection would write its record of what it
+        deselected (stacks.py).
+        """
         return ([sys.executable, "-m", "pytest", "tests/test_frontend", "--collect-only", "-q",
                  "-p", "no:cacheprovider", "--with-examples", *args],
-                {"PYTHONPATH": str(REPO),
+                {"PYTHONPATH": str(REPO), "PYTEST_ADDOPTS": "",
                  "CURIO_E2E_RUNNER": "", "CURIO_E2E_PART": "", "CURIO_UNIT_PART": "",
                  stacks.STACK: "", **{variable: "" for variable in stacks.OPT_IN.values()}, **env})
 

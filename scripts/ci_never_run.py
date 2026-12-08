@@ -201,15 +201,22 @@ def is_e2e_job(job: str) -> bool:
 
 
 def deselections(root: Path, first_run_only: bool = False):
-    """(job, test id, reasons) for every test an e2e run recorded as deselected."""
+    """(job, test id, reasons) for every test an e2e run recorded as deselected.
+
+    Only an e2e job's records count: a record another job's results hold (a
+    collection a unit test made with the job's --junitxml, say) says nothing
+    of where a test runs.
+    """
     for path in sorted(root.glob(f"ci-inputs-*/*{RECORD}")):
         if first_run_only and REPEAT_RUN.search(path.name[:-len(RECORD)]):
+            continue
+        job = path.parent.name[len("ci-inputs-"):]
+        if not is_e2e_job(job):
             continue
         try:
             recorded = json.loads(path.read_text(encoding="utf-8")).get("deselected") or {}
         except (ValueError, OSError):
             continue
-        job = path.parent.name[len("ci-inputs-"):]
         for test, reasons in recorded.items():
             yield job, test, list(reasons)
 

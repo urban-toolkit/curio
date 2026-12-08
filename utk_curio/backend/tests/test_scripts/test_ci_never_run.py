@@ -173,6 +173,18 @@ def test_an_e2e_job_without_its_record_fails_the_run(tmp_path, capsys):
     assert "unit/" not in out
 
 
+def test_a_record_outside_an_e2e_job_is_not_read(tmp_path, capsys):
+    """Only an e2e job's record says where a test runs: one a unit job's
+    results hold, written by a collection a unit test made, is left alone."""
+    test = "tests.test_frontend.test_a::test_gone[chromium]"
+    _job(tmp_path, "unit-backend-3", _case("tests.test_b", "test_z"), file="backend-3.xml")
+    _record(tmp_path, "unit-backend-3", {test: ["marker accounts"]}, file="backend-3.deselected.json")
+    code, out = _check(tmp_path, capsys, "unit-backend-3")
+    assert code == 0, out
+    assert "test_gone" not in out
+    assert list(ci_never_run.deselections(tmp_path)) == []
+
+
 def test_it_names_the_reasons_outside_every_ci_run_as_stacks_does():
     """The script cannot import stacks.py (it runs where pytest may not be),
     so it names the same reasons itself."""
