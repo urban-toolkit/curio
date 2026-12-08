@@ -943,6 +943,31 @@ class TestAddressPolicyIsAnAllowlist:
         )
         assert ok, reason
 
+    @pytest.mark.parametrize(
+        "address",
+        [
+            "64:ff9b::7f00:1",       # 127.0.0.1 inside
+            "64:ff9b::a00:5",        # 10.0.0.5 inside
+            "64:ff9b::c0a8:101",     # 192.168.1.1 inside
+            "64:ff9b::6440:101",     # 100.64.1.1 inside
+            "64:ff9b:1::a00:5",      # the local-use NAT64 block, 10.0.0.5 inside
+            "::7f00:1",              # 127.0.0.1 inside
+            "::a00:5",               # 10.0.0.5 inside
+            "::a9fe:101",            # 169.254.1.1 inside
+        ],
+    )
+    def test_an_ipv4_address_inside_an_ipv6_one_is_read_as_that_ipv4_address(self, address):
+        # NAT64 (64:ff9b::/96, 64:ff9b:1::/48) and IPv4-compatible (::/96)
+        # addresses carry an IPv4 address in their last 32 bits, which the
+        # check reads as well.
+        ok, reason = egress.check_url("https://host.example", resolver=lambda h: [address])
+        assert not ok
+        assert "non-public" in reason and address in reason
+
+    def test_a_nat64_address_of_a_public_ipv4_address_is_allowed(self):
+        ok, reason = egress.check_url("https://nat64.example", resolver=lambda h: ["64:ff9b::5db8:d822"])
+        assert ok, reason
+
 
 class TestCallBudgetCountsRequests:
     def test_redirect_hops_are_charged(self):

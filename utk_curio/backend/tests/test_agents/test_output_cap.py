@@ -415,10 +415,12 @@ def test_a_reply_whose_stream_ends_with_no_finish_reason_is_an_error_on_both_pat
 # -- the provider port ----------------------------------------------------------
 
 @pytest.mark.parametrize("field", ["reasoning_content", "reasoning"])
-def test_an_openai_compatible_turn_carries_its_finish_reason_and_its_thinking_on_both_paths(model_server, field):
+def test_an_openai_compatible_turn_carries_its_finish_reason_and_its_thinking_on_both_paths(
+        model_server, field, monkeypatch):
     """Through the SDK itself: a streamed turn writes how it ended into the
     dict its caller hands it, and a whole one into its turn, the thinking
     never read as reply text. Both say the cap the request carried."""
+    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(_Reply(_thinking(THINKING, field) + _content(SO_FAR), "length"),
                           _Reply(_thinking(THINKING, field) + _content(SO_FAR), "length"))
     messages = [{"role": "user", "content": MESSAGE}]
@@ -451,8 +453,10 @@ def test_anthropic_names_the_cap_on_both_paths(monkeypatch):
             return final
 
     messages = types.SimpleNamespace(create=lambda **kwargs: final, stream=lambda **kwargs: _Stream())
+    # A user's own configuration on a hosted stack, as the suite runs, is given
+    # its SDK's HTTP client; the fake client sends nothing through it.
     fake = types.SimpleNamespace(Anthropic=lambda **kwargs: types.SimpleNamespace(messages=messages),
-                                 NOT_GIVEN="NG")
+                                 DefaultHttpxClient=lambda **kwargs: None, NOT_GIVEN="NG")
     monkeypatch.setitem(sys.modules, "anthropic", fake)
     cfg = ProviderConfig(api_key="k", api_type="anthropic", base_url="", model="m")
     asked = [{"role": "user", "content": MESSAGE}]
@@ -633,6 +637,7 @@ def _grader_on(server, monkeypatch, tmp_path):
     """The evaluation's grader, with *server* as its model."""
     from utk_curio.tools import skill_eval_worker
 
+    llm_deployment.start_without_deploy(monkeypatch)
     monkeypatch.setattr(skill_eval_worker.provider_config, "resolve_llm", lambda *args, **kwargs: server.config())
     worker = skill_eval_worker.Worker.__new__(skill_eval_worker.Worker)
     worker.results, worker.user_key = tmp_path, "grader"
