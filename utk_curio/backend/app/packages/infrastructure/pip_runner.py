@@ -34,6 +34,10 @@ Design choices:
   with the tree in front of this interpreter, as node code imports them, and
   puts into the tree only what neither holds at a version the requirements
   accept: a package's ``torch>=2.6`` keeps the image's CUDA torch.
+- **pip runs as the account it installs for.** Where each account's node
+  code runs as a system account of its own, pip's runs into an account's
+  trees, and the checks of them, run as that account's, in a block for it
+  (:func:`for_account`), with a HOME and TMPDIR of their own.
 - **One run at a time per environment.** A pip run that changes this
   interpreter, or a ``--target`` tree, holds that environment's lock across
   threads and backend processes (:func:`_one_run_into`), and an install
@@ -47,6 +51,7 @@ Design choices:
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import hashlib
 import json
 import logging
@@ -126,10 +131,55 @@ def _resolve_exec_gid(user):
         return None
 
 
-def _pip_bounds() -> dict | None:
+class _Block:
+    """A block of :func:`for_account`: *key*, the storage key of the account
+    its runs are for, and *home*, the folder their HOME and TMPDIR name, made
+    at the first run that needs it (:func:`_home_of_the_block`)."""
+
+    __slots__ = ("key", "home")
+
+    def __init__(self, key):
+        self.key = key
+        self.home = None
+
+
+#: The block pip's runs, and the checks of a tree after them, are made in on
+#: this thread (:func:`for_account`); None outside any.
+_FOR_ACCOUNT: contextvars.ContextVar = contextvars.ContextVar("curio_pip_for_account", default=None)
+
+#: :func:`_pip_bounds`' account when none is given: the one of the block
+#: it runs in (:func:`for_account`).
+_THE_BLOCKS = object()
+
+
+def _system_account_of(account: Optional[str]) -> Optional[int]:
+    """The system account pip runs as for *account*, a storage key, where
+    each account runs as a system account of its own: node code runs
+    confined (``exec_folders.confined_uid``), as the backend's media folders
+    decide it (``media_dirs.account_uid_of``). Its uid
+    (``accounts.uid_of``), or ``accounts.NO_ACCOUNT`` for a run no account
+    asked for or whose key names none, as a read that names no account runs.
+    None anywhere else."""
+    from utk_curio.sandbox.isolation import accounts, exec_folders
+
+    if exec_folders.confined_uid() is None:
+        return None
+    try:
+        return accounts.uid_of(account)
+    except accounts.NotAnAccount:
+        return accounts.NO_ACCOUNT
+
+
+def _pip_bounds(account=_THE_BLOCKS) -> dict | None:
     """The limits a pip run starts under, and the account it drops to.
 
     Returns ``None`` off POSIX, where there are no rlimits and no uid to drop to.
+
+    Where each account runs as a system account of its own
+    (:func:`_system_account_of`), a run for *account*, the storage key of the
+    account it is for (by default the one of its block, :func:`for_account`),
+    drops to that account's, with no other group. Anywhere else it drops to
+    the execution account where one is configured.
 
     A local launch configures no execution user, which is not a failure: there
     is no lesser account to become, and refusing to install without one would
@@ -140,13 +190,20 @@ def _pip_bounds() -> dict | None:
 
     import resource
 
-    user = (os.environ.get("CURIO_EXEC_USER") or "").strip()
-    uid = _resolve_exec_uid(user)
-    gid = _resolve_exec_gid(user)
+    if account is _THE_BLOCKS:
+        block = _FOR_ACCOUNT.get()
+        account = block.key if block is not None else None
     bounds: dict = {"rlimits": [
         [resource.RLIMIT_CPU, _BUILD_CPU_SECONDS],
         [resource.RLIMIT_FSIZE, _BUILD_MAX_FILE_BYTES],
     ]}
+    uid = _system_account_of(account)
+    if uid is not None:
+        bounds["drop"] = [uid, uid]
+        return bounds
+    user = (os.environ.get("CURIO_EXEC_USER") or "").strip()
+    uid = _resolve_exec_uid(user)
+    gid = _resolve_exec_gid(user)
     if uid is not None and gid is not None:
         bounds["drop"] = [uid, gid]
     return bounds
@@ -167,12 +224,46 @@ def _node_code_env() -> dict[str, str] | None:
     (``exec_folders.confined_uid``), node code's environment
     (``node_code_environment.for_node_code``), which pip and the check after
     it start with there; None anywhere else, where they start with this
-    process's own."""
-    from utk_curio.sandbox.isolation import exec_folders
+    process's own.
+
+    Where they run as the system account of an account
+    (:func:`_home_of_the_block`), HOME and TMPDIR are a folder of theirs,
+    and USER and LOGNAME name that account (``accounts.run_environment``);
+    pip keeps no cache there, as it keeps none where its HOME is not its own
+    to write."""
+    from utk_curio.sandbox.isolation import accounts, exec_folders
 
     if exec_folders.confined_uid() is None:
         return None
-    return node_code_environment.for_node_code(os.environ)
+    env = node_code_environment.for_node_code(os.environ)
+    home = _home_of_the_block()
+    if home is not None:
+        env.update(accounts.run_environment(home[0], home[1]))
+        env["PIP_NO_CACHE_DIR"] = "1"
+    return env
+
+
+def _home_of_the_block() -> Optional[tuple[int, str]]:
+    """``(uid, folder)``: the system account pip's runs in this thread's
+    block run as (:func:`for_account`), where they run as one that is not
+    this process's (:func:`_pip_account`), and the folder their HOME and
+    TMPDIR name: a new folder of that account's (``exec_folders.pip_folder``),
+    never the one pip installs into, made at the block's first run and
+    removed when the block ends. None anywhere else."""
+    block = _FOR_ACCOUNT.get()
+    if block is None or _system_account_of(block.key) is None:
+        return None
+    drop = _pip_account(block.key)
+    if drop is None:
+        return None
+    if block.home is None:
+        from utk_curio.sandbox.isolation import exec_folders
+
+        from .backend_runtime import shared_data_dir
+
+        folder, block.home = exec_folders.pip_folder(shared_data_dir(), owner=drop[0], group=drop[1])
+        folder.close()
+    return drop[0], block.home
 
 
 def _as_node_code(cmd: list[str], *, in_front: str | None = None,
@@ -184,9 +275,10 @@ def _as_node_code(cmd: list[str], *, in_front: str | None = None,
 
     Where node code runs confined as an execution account
     (``exec_folders.confined_uid``), each starts as node code does: bounded
-    and as that account (:func:`_bounded`), with node code's environment
-    (:func:`_node_code_env`). Anywhere else each starts as before: pip
-    bounded and the import check not, with this process's environment."""
+    and as the system account of the account it is for (:func:`_bounded`),
+    with node code's environment (:func:`_node_code_env`). Anywhere else each
+    starts as before: pip bounded and the import check not, with this
+    process's environment."""
     node_env = _node_code_env()
     args = _bounded(cmd) if pip or node_env is not None else list(cmd)
     if in_front is None:
@@ -197,14 +289,49 @@ def _as_node_code(cmd: list[str], *, in_front: str | None = None,
     return args, env
 
 
-def _pip_account() -> tuple[int, int] | None:
-    """``(uid, gid)`` of the account pip runs as when it is not this
-    process's: the execution account :func:`_bounded` drops to, which
+def _pip_account(account=_THE_BLOCKS) -> tuple[int, int] | None:
+    """``(uid, gid)`` of the account pip runs as for *account* when it is
+    not this process's: the account :func:`_bounded` drops to, which
     ``bounded_exec`` does only from root. None when pip runs as this process."""
     if os.name != "posix" or os.getuid() != 0:
         return None
-    drop = (_pip_bounds() or {}).get("drop")
+    drop = (_pip_bounds(account) or {}).get("drop")
     return (int(drop[0]), int(drop[1])) if drop else None
+
+
+@contextlib.contextmanager
+def for_account(user_key: Optional[str]):
+    """pip's runs into a tree, and the checks of a tree, that this block
+    makes on this thread are for the account whose storage key is
+    *user_key*. Where each account runs as a system account of its own
+    (:func:`_system_account_of`), they run as that account's
+    (:func:`_pip_bounds`), with HOME and TMPDIR a folder of theirs, removed
+    when the block ends (:func:`_home_of_the_block`). A block in a block for
+    the same account is that block. Outside any block they are for no
+    account."""
+    block = _FOR_ACCOUNT.get()
+    if block is not None and block.key == user_key:
+        yield
+        return
+    block = _Block(user_key)
+    token = _FOR_ACCOUNT.set(block)
+    try:
+        yield
+    finally:
+        _FOR_ACCOUNT.reset(token)
+        if block.home is not None:
+            _remove_pip_folder(block.home)
+
+
+def _remove_pip_folder(path: str) -> None:
+    """Remove *path*, a folder of pip's (``exec_folders.pip_folder``), by
+    descriptor, following no link; what cannot be removed stays, the
+    account's own folder."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    with contextlib.suppress(OSError):  # what stays is the account's own folder
+        with exec_folders.open_base(os.path.dirname(path), account=exec_folders.confined_uid()) as base:
+            base.remove(os.path.basename(path))
 
 
 def _looks_like_no_wheel(output: str) -> bool:
@@ -954,7 +1081,8 @@ def _run_target_probe(names, search_path,
 
     Where node code runs confined as an execution account
     (``exec_folders.confined_uid``), the check runs as node code does:
-    started as pip is, as that account, with node code's environment
+    started as pip is, as the system account of the account it is for
+    (:func:`for_account`), with node code's environment
     (:func:`_as_node_code`). Anywhere else it runs as this process, with
     this process's environment.
     """
@@ -1168,10 +1296,12 @@ def install_python_deps_to_target(
     are one tree that the libraries dialog and a package's install both
     change, perhaps in two backend processes.
 
-    Where pip runs as the execution account (:func:`_pip_account`), the
-    target is not that account's to write: an account's node libraries
-    belong to this process, so the nodes that import them cannot rewrite
-    them (``backend_runtime.user_node_overlay_dir``), and a package's handler
+    Where pip runs as an account that is not this process's
+    (:func:`_pip_account`): the system account of the account the install
+    is for (:func:`for_account`), or the execution account, the target is not
+    that account's to write: an account's node libraries belong to this
+    process, so the nodes that import them cannot rewrite them
+    (``backend_runtime.user_node_overlay_dir``), and a package's handler
     overlay sits in the account's own 0700 store. pip then installs into a
     folder the account owns, and this process moves what it installed into
     *target_dir* and makes it its own (:func:`_install_into`).
@@ -1196,13 +1326,15 @@ def _install_into(
     """:func:`_install_to_target` into *target_dir*, for
     :func:`install_python_deps_to_target`, which holds the tree's lock.
 
-    Where pip runs as the execution account (:func:`_pip_account`), it
-    installs into a new folder of that account's (``exec_folders.pip_folder``):
-    where node code runs confined, in ``exec-scratch``, beside the shared
-    data folder (``backend_runtime.shared_data_dir``), where the accounts'
-    work folders are, on the filesystem of the trees it installs for; in the
-    system's temporary folder anywhere else. What it put there is then moved
-    into *target_dir* and made this process's own, with no write for group or
+    Where pip runs as an account that is not this process's
+    (:func:`_pip_account`), the system account of the account it is for or
+    the execution account, it installs into a new folder of that account's
+    (``exec_folders.pip_folder``): where node code runs confined, in
+    ``exec-scratch``, beside the shared data folder
+    (``backend_runtime.shared_data_dir``), where the accounts' work folders
+    are, on the filesystem of the trees it installs for; in the system's
+    temporary folder anywhere else. What it put there is then moved into
+    *target_dir* and made this process's own, with no write for group or
     others, by descriptor, following no link (``exec_folders.take_tree``): an
     item *target_dir* already holds stays as it is, as pip's own ``--target``
     leaves it, since pip replaces one only with ``--upgrade``, which Curio
@@ -1225,9 +1357,7 @@ def _install_into(
                             os.path.join(target_dir, name))
         return report
     finally:
-        with contextlib.suppress(OSError):  # what stays is the account's own folder
-            with exec_folders.open_base(os.path.dirname(staging), account=exec_folders.confined_uid()) as base:
-                base.remove(os.path.basename(staging))
+        _remove_pip_folder(staging)
 
 
 def _install_in_front(

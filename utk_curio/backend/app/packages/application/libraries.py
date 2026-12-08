@@ -261,7 +261,8 @@ def install_user_library(user_key: str, name: str, version: str):
         return packages_pip_runner.install_python_deps(deps)
     overlay = packages_backend_runtime.user_node_overlay_dir(user_key)
     overlay.mkdir(parents=True, exist_ok=True)
-    with target_lock(user_key, packages_provisioning.NODE_OVERLAY_LOCK):
+    with target_lock(user_key, packages_provisioning.NODE_OVERLAY_LOCK), \
+            packages_pip_runner.for_account(user_key):
         # In front of the image's libraries, which win where they meet the
         # version asked: only what the image lacks goes into the tree.
         return packages_pip_runner.install_python_deps_to_target(deps, str(overlay), in_front=True)
