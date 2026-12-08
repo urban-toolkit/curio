@@ -2796,7 +2796,7 @@ def _copy_saved_outputs(
                 if target_key != source_key and placed_folders:
                     carry.into_account(carry.Account(source_key), target_key, placed_folders, name=name)
             except carry.FilesNotCopied:
-                _forget_placed(target_key, placed_folders)
+                dataset_copy.forget_placed(target_key, placed_folders)
                 raise
             refs = [
                 OutputRef(node_id=node, filename=entry["filename"], data_type=entry.get("data_type"))
@@ -2810,17 +2810,6 @@ def _copy_saved_outputs(
         for copy in staged:
             dataset_copy.discard_staged_copy(copy)
     return restored
-
-
-def _forget_placed(target_key: str, placed: list) -> None:
-    """Take the datasets *placed*, a copy's outputs that could not all be
-    copied (:func:`_copy_saved_outputs`), out of the store and the index of
-    the account *target_key*."""
-    from utk_curio.backend.app.datasets.repositories import index as index_repo
-
-    for folder in placed:
-        shutil.rmtree(folder, ignore_errors=True)
-        index_repo.safe_forget(target_key, folder.name)
 
 
 # ---------------------------------------------------------------------------

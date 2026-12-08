@@ -185,7 +185,8 @@ def copy_outputs(
     never wait for each other. The caller holds no spec lock and no uncommitted
     database write (#909). A saved output that is gone raises
     :class:`OutputGone`, one that cannot be copied :class:`CopyFailed`, and a
-    staged copy that never took its place is removed.
+    staged copy that never took its place is removed, as is each copy this
+    drop placed before one could not be (``copy.forget_placed``).
     """
     from utk_curio.backend.app.datasets.install import copy as dataset_copy
     from utk_curio.backend.app.datasets.install.carry import FilesNotCopied
@@ -215,11 +216,19 @@ def copy_outputs(
                 if ref is not None:
                     refs.append(output_ref(node, ref.filename, ref.data_type))
         with storage.spec_write_lock(ukey, target_id):
-            while staged:
-                source, node, copy = staged.pop(0)
-                dataset_ids[node] = dataset_copy.place_staged_copy(ukey, copy).manifest.id
-            restored = storage.readable_saved_outputs(ukey, target_id, refs)
-            storage.record_outputs(ukey, target_id, [_manifest_entry(ref) for ref in restored])
+            placed: list = []
+            try:
+                while staged:
+                    source, node, copy = staged.pop(0)
+                    result = dataset_copy.place_staged_copy(ukey, copy)
+                    placed.append(result.dest)
+                    dataset_ids[node] = result.manifest.id
+                restored = storage.readable_saved_outputs(ukey, target_id, refs)
+                storage.record_outputs(ukey, target_id, [_manifest_entry(ref) for ref in restored])
+            except Exception:
+                # Whatever stopped the drop: no copy it placed stays unrecorded.
+                dataset_copy.forget_placed(ukey, placed)
+                raise
     except (InstallerError, FilesNotCopied) as exc:
         logger.warning(
             "Could not copy the saved output of %s in %s into %s: %s", source, source_id, target_id, exc,

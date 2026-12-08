@@ -173,3 +173,15 @@ def discard_staged_copy(staged: StagedCopy) -> None:
     staging = staged.folder.parent
     if staging.name.startswith(_STAGING_PREFIX):
         shutil.rmtree(staging, ignore_errors=True)
+
+
+def forget_placed(user_key: str, placed) -> None:
+    """Take the folders *placed*, the copies that took their place in the
+    store of the account *user_key* (:func:`place_staged_copy`) before
+    another could not, out of that store and its index: a copy of several
+    saved outputs that fails keeps none of them."""
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+
+    for folder in placed:
+        shutil.rmtree(folder, ignore_errors=True)
+        index_repo.safe_forget(user_key, folder.name)
