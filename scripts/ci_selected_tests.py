@@ -46,8 +46,8 @@ hold no selected test send no results). It fails the run when:
 2. a listed test ran in no job, or only skipped, unless ci_never_run.py's
    KNOWN names it;
 3. a word of ``tests`` selects no test that ran;
-4. a test in the results only skipped, or an e2e test skipped in any job
-   (ci_never_run.py's checks, on what ran);
+4. a test in the results only skipped, or an e2e test skipped in any job that
+   sent its JUnit (ci_never_run.py's checks, on what ran);
 5. a ``remint_filter`` selected no test at all.
 
 A listing names under ``test-isolated`` the e2e tests only that job's stack

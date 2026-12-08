@@ -753,7 +753,7 @@ No e2e test skips. A test that needs something of its stack carries a marker, an
 | `needs_parallel` | the sibling backends of `--parallel` | test-gpu |
 | `stress`, `tour`, `gallery` | `CURIO_STRESS=1`, `CURIO_TOUR=1`, `CURIO_UI_GALLERY=1` | none of the e2e jobs; test-gpu-stress runs the browser tier (`test_stress_browser.py`) |
 
-A test with none of them runs on every stack. `CURIO_E2E_STACK` names the kind of stack a run is against: unset for a stack with accounts and the projects page (test-gpu's, e2e-desktop's and a local run's), `isolated` for one without accounts (test-isolated's), and `no-project` for one started with `--no-project`. Each kind adds a fixed rule to pytest's `-m`, after any `-m` of the caller's:
+A test with none of them runs on every stack but a `--no-project` one. `CURIO_E2E_STACK` names the kind of stack a run is against: unset for a stack with accounts and the projects page (test-gpu's, e2e-desktop's and a local run's), `isolated` for one without accounts (test-isolated's), and `no-project` for one started with `--no-project`. Each kind adds a fixed rule to pytest's `-m`, after any `-m` of the caller's:
 
 | `CURIO_E2E_STACK` | The rule it adds |
 |---|---|
@@ -765,7 +765,7 @@ and every kind adds `not stress`, `not tour` and `not gallery` unless that suite
 
 Once its servers are up and before its first test, a session checks that the stack's `/api/config/public` says what `CURIO_E2E_STACK` declares: accounts on or off, the projects page on or off, and, with accounts, guest sign-in on (`ALLOW_GUEST_LOGIN=1`). When it does not, every test fails, naming what to set. A `needs_parallel` test in a run of one shard fails at its setup. The collection refuses a test marked both `accounts` and `no_accounts`, an e2e test with a marker no plugin registers, and a `picked` variable that names no test it collected.
 
-A run that writes JUnit writes beside it `<stem>.deselected.json`, every e2e test it deselected and why: `ci-report/e2e.deselected.json` beside `ci-report/e2e.xml`. The CI report's check that every test ran (`scripts/ci_never_run.py`) reads them: it fails the run for a test that every job deselected by a marker unless its `KNOWN` list names it, for any e2e test that skipped, and for an e2e job whose JUnit has no record beside it. A test that cannot run on a stack it is selected on fails there.
+A run that writes JUnit writes beside it `<stem>.deselected.json`, every e2e test it deselected and why: `ci-report/e2e.deselected.json` beside `ci-report/e2e.xml`. The CI report's check that every test ran (`scripts/ci_never_run.py`) reads them: it fails the run for a test that every job deselected by a marker unless its `KNOWN` list names it, for any e2e test that skipped in any job that sends its JUnit to the report (test-gpu-stress's browser tier sends none, and no skip call is left under `test_frontend`, so nothing skips there today), and for an e2e job whose JUnit has no record beside it. A test that cannot run on a stack it is selected on fails there.
 
 ## Catalog surfaces
 

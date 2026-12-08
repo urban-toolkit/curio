@@ -14,7 +14,7 @@ A test that needs something of its stack says so with a marker, registered by
   screenshots, which run only when ``CURIO_STRESS``, ``CURIO_TOUR`` or
   ``CURIO_UI_GALLERY`` is 1.
 
-A test with none of them runs on every stack.
+A test with none of them runs on every stack but a --no-project one.
 
 ``CURIO_E2E_STACK`` names the kind of stack a run is against (``KINDS``).
 Unset, it is a stack with accounts and the projects page: test-gpu's,

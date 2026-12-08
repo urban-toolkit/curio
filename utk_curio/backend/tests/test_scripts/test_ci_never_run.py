@@ -312,7 +312,7 @@ def test_a_comparison_lists_the_four_differences(tmp_path, capsys):
     assert "only after  [unit-backend] tests.test_a::test_new (passed)" in only
     changed = _section(out, 2)
     assert "2. Outcome changed: 3" in changed
-    # A runtime reason excuses nothing here.
+    # No skip reason excuses a difference here.
     assert "[unit-backend] tests.test_a::test_now_skips: passed -> skipped (no WebGPU adapter)" in changed
     assert "[unit-backend] tests.test_a::test_x[curio.builtin@2]: passed -> skipped (needs auth)" in changed
     assert "[jest] src/tests/a.test.ts::the panel > opens: passed -> skipped (pending)" in changed

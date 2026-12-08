@@ -21,7 +21,9 @@ workflow its test does not name, a pick) is outside the check, as a test no
 job collects is. It exits 1:
 
 1. for an e2e job that sent JUnit results without that record;
-2. for an e2e test that skipped or xfailed in any job: an e2e test is
+2. for an e2e test that skipped or xfailed in any job that sends its JUnit to
+   the report (test-gpu-stress's browser tier sends none, and no skip call is
+   left under test_frontend, so nothing skips there today): an e2e test is
    deselected where its stack cannot run it, and fails where it runs;
 3. for a test that ran in no job and is not in KNOWN.
 

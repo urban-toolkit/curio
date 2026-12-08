@@ -2,7 +2,8 @@
 config, and the debug log.
 
 A test that needs a mode of its stack says so with a marker (stacks.py), never
-by skipping: the guards that used to skip fail now, naming the marker.
+by skipping: the guards that used to skip fail now, naming the marker to use,
+or the call to delete.
 """
 
 import os
