@@ -156,3 +156,41 @@ class TestTheRosterNeedsNoNetwork:
         assert client.get("/api/discovery/catalog", headers=auth).status_code == 200
         assert client.get("/api/discovery/sources/source.a.portal@1", headers=auth).status_code == 200
         assert client.get("/api/discovery/sources/source.a.portal@1/icon", headers=auth).status_code == 200
+
+
+class TestARefusedRequestIsA502WithTheHostAndThePolicysReason:
+    """A live route whose request the address check refuses answers 502 in
+    words that give the host and the policy's reason. The server's log has
+    the address the host resolves to."""
+
+    def test_a_describe_whose_host_the_check_refuses_gives_the_host_and_the_reason(
+        self, client, auth, discovery_dir, monkeypatch, caplog,
+    ):
+        """A portal's describe asks its host, which the stand-in lookup
+        resolves to a private address: the real check refuses it."""
+        import logging
+
+        from utk_curio.backend.app.common import egress_policy
+        from utk_curio.backend.app.discovery.infrastructure import transport
+
+        host, address = "described-portal.example", "10.213.17.43"
+
+        def _resolve(name):
+            if name == host:
+                return [address]
+            raise OSError(f"no stand-in answer for {name}")
+
+        write_source(discovery_dir, "source.test.described@1", a_manifest(
+            id="source.test.described", name="Described Portal",
+            provider={"type": "ckan", "baseUrl": f"https://{host}", "options": {}}))
+        monkeypatch.delenv(transport.ENV_FIXTURES, raising=False)
+        monkeypatch.setattr(egress_policy, "_default_resolver", _resolve)
+        caplog.set_level(logging.WARNING, logger="utk_curio.backend.app.common.egress_policy")
+        res = client.get("/api/discovery/sources/source.test.described@1/resources/pkg:res", headers=auth)
+        assert res.status_code == 502, res.get_data(as_text=True)
+        error = res.get_json()["error"]
+        assert address not in error, error
+        assert error.startswith("refused by the egress policy: "), error
+        assert host in error and "non-public address" in error, error
+        messages = [record.getMessage() for record in caplog.records]
+        assert any(host in message and address in message for message in messages), messages

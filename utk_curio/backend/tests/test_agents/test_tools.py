@@ -1408,3 +1408,112 @@ def test_a_long_result_holds_no_key(form):
     assert "truncated" in text and len(text) <= tools.TOOL_RESULT_MAX_CHARS + 100
     assert not redaction.holds(text, [PLAIN_SHORT]), text[-120:]
     assert not holds_a_part(text, LONG), text[-120:]
+
+
+class TestARefusalOfTheAddressCheckGivesTheHostAndTheReason:
+    """``web.fetch``, ``web.search`` and a ``discovery.search`` of one source
+    that the address check refuses give the model the host and the policy's
+    reason, and the server's log has the address. Each test's host has a stub
+    lookup that gives one private address no other text holds, and the check
+    itself reads it."""
+
+    ADDRESS = "10.213.17.43"
+
+    def _private(self, monkeypatch, caplog, host: str) -> None:
+        """*host*'s lookup gives :attr:`ADDRESS`, and any other name's none;
+        the address check's log lines are kept."""
+        import logging
+
+        from utk_curio.backend.app.common import egress_policy
+
+        def _resolve(name):
+            if name == host:
+                return [self.ADDRESS]
+            raise OSError(f"no address for {name} in this test")
+
+        monkeypatch.setattr(egress_policy, "_default_resolver", _resolve)
+        caplog.set_level(logging.WARNING, logger="utk_curio.backend.app.common.egress_policy")
+
+    def _logged(self, caplog, host: str) -> bool:
+        """Whether a line of the server's log names *host* and the address."""
+        return any(host in record.getMessage() and self.ADDRESS in record.getMessage() for record in caplog.records)
+
+    def test_a_web_fetch_the_check_refuses_gives_the_host_and_the_reason(self, monkeypatch, caplog):
+        host = "page.private-fetch.example"
+        self._private(monkeypatch, caplog, host)
+        status, text = tools.execute_read_tool(
+            "web.fetch", user_key="42", project_id="none", target=None,
+            params={"url": f"https://{host}/data.json"},
+        )
+        assert self.ADDRESS not in text
+        assert status == "error"
+        assert text.startswith("refused by the egress policy: ")
+        assert host in text and "non-public address" in text
+        assert self._logged(caplog, host), [record.getMessage() for record in caplog.records]
+
+    def test_a_web_search_its_provider_moves_to_a_private_name_gives_that_host_and_the_reason(
+            self, monkeypatch, caplog):
+        """The provider's origin is exempt from the check, and it answers
+        with a redirect to a name whose lookup gives a private address: the
+        check of that next hop refuses it, before anything asks it."""
+        from utk_curio.backend.app.agents.infrastructure import egress
+
+        host = "next.private-search.example"
+        self._private(monkeypatch, caplog, host)
+        monkeypatch.setenv("CURIO_SEARCH_URL", "https://search.provider.example/search?q={q}&format=json")
+        asked = []
+
+        def _provider(method, url, **kwargs):
+            asked.append(url)
+            moved = f"https://{host}/data"
+            return 302, {"Location": moved}, b"", moved
+
+        monkeypatch.setattr(egress, "_default_request", _provider)
+        status, text = tools.execute_read_tool(
+            "web.search", user_key="42", project_id="none", target=None, params={"q": "heat islands"},
+        )
+        assert self.ADDRESS not in text
+        assert status == "error"
+        assert text.startswith("refused by the egress policy: ")
+        assert host in text and "non-public address" in text
+        assert self._logged(caplog, host), [record.getMessage() for record in caplog.records]
+        assert asked == ["https://search.provider.example/search?q=heat%20islands&format=json"]
+
+    def test_a_search_of_one_source_gives_its_host_and_the_reason(self, app, tmp_path, monkeypatch, caplog):
+        """A ``sourceId`` names a portal whose host the check refuses: the
+        source's refusal reaches the tool runner, which gives it as the
+        tool's failure."""
+        from utk_curio.backend.app.discovery.infrastructure import storage, transport
+
+        host = "portal.private-search.example"
+        self._private(monkeypatch, caplog, host)
+        root = tmp_path / "discovery"
+        source = root / "source.test.private-portal@1"
+        source.mkdir(parents=True)
+        (source / "manifest.json").write_text(json.dumps({
+            "id": "source.test.private-portal",
+            "name": "Private Portal",
+            "version": "1.0.0",
+            "compatibility": {"major": 1},
+            "description": "A portal whose host has a private address.",
+            "publisher": "Example",
+            "tags": ["example"],
+            "provider": {"type": "ckan", "baseUrl": f"https://{host}", "options": {}},
+            "auth": {"mode": "public"},
+            "capabilities": {"search": True, "describe": True, "download": True,
+                             "formats": ["csv"], "maxDownloadBytes": 1024},
+            "limits": {"requestsPerMinute": 10},
+        }), encoding="utf-8")
+        monkeypatch.setenv(storage.ENV_ROOT, str(root))
+        # The portal is asked over the network's transport, through the
+        # check, and never from the recorded corpus.
+        monkeypatch.delenv(transport.ENV_FIXTURES, raising=False)
+        status, text = tools.execute_read_tool(
+            "discovery.search", user_key="42", project_id="none", target=None,
+            params={"sourceId": "source.test.private-portal@1", "q": "heat"},
+        )
+        assert self.ADDRESS not in text
+        assert status == "error"
+        assert text.startswith("tool failed: ")
+        assert host in text and "non-public address" in text
+        assert self._logged(caplog, host), [record.getMessage() for record in caplog.records]

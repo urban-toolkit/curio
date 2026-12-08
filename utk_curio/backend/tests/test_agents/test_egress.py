@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import copy
 import functools
 import ipaddress
 import json
+import logging
+import pickle
 import random
 import re
 import string
@@ -1574,6 +1577,100 @@ class TestAddressPolicyIsAnAllowlist:
         ok, reason = egress.check_url("https://host.example", resolver=lambda h: [address])
         assert not ok
         assert "non-public" in reason and address in reason
+
+
+#: The logger of the address check, whose line names what it refused.
+_POLICY_LOG = "utk_curio.backend.app.common.egress_policy"
+
+
+class TestARefusalOfAnAddressGivesTheHostAndTheReason:
+    """The address check's refusal of an address it read gives whoever asked
+    the host and the policy's reason, in words that hold no address. The
+    address rides on the refusal (``host``, ``address``), and one line of the
+    server's log names the host and the address."""
+
+    @pytest.mark.parametrize(("address", "inside"), [
+        pytest.param("10.0.0.5", None, id="private"),
+        pytest.param("127.0.0.1", None, id="loopback"),
+        pytest.param("169.254.169.254", None, id="link-local"),
+        pytest.param("100.64.1.1", None, id="carrier-grade NAT"),
+        pytest.param("::ffff:169.254.169.254", "169.254.169.254", id="IPv4-mapped"),
+        pytest.param("64:ff9b::a00:5", "10.0.0.5", id="NAT64"),
+        pytest.param("::7f00:1", "127.0.0.1", id="IPv4-compatible"),
+        pytest.param("::ffff:0:a9fe:a9fe", "169.254.169.254", id="IPv4-translated"),
+        pytest.param("224.0.0.1", None, id="multicast"),
+        pytest.param("fec0::1", None, id="site-local"),
+        pytest.param("fe80::1%7", "fe80::1", id="scoped link-local"),
+    ])
+    def test_each_refused_address_is_refused_in_words_that_name_the_host_and_the_reason(self, address, inside):
+        with pytest.raises(egress.EgressRefused) as refused:
+            egress.public_addresses("host.example", resolver=lambda host: [address])
+        words = str(refused.value)
+        assert address not in words and (inside is None or inside not in words), words
+        assert "'host.example'" in words and "non-public address" in words, words
+        assert (refused.value.host, refused.value.address) == ("host.example", address)
+        ok, reason = egress.check_url("https://host.example/x", resolver=lambda host: [address])
+        assert (ok, reason) == (False, words)
+
+    def test_the_peer_checks_refusal_carries_the_peer_it_read(self):
+        with pytest.raises(egress.EgressRefused) as refused:
+            egress.confirm_peer(_ConnectedTo("10.0.0.9"), "https://data.example.gov/x")
+        words = str(refused.value)
+        assert "10.0.0.9" not in words, words
+        assert "'data.example.gov'" in words and "non-public address" in words, words
+        assert words.endswith("(connected peer differed from the checked address)"), words
+        assert (refused.value.host, refused.value.address) == ("data.example.gov", "10.0.0.9")
+
+    def test_an_address_the_check_cannot_read_is_refused_without_the_resolvers_text(self):
+        with pytest.raises(egress.EgressRefused) as refused:
+            egress.public_addresses("host.example", resolver=lambda host: ["10.0.0.256"])
+        words = str(refused.value)
+        assert "10.0.0.256" not in words, words
+        assert "'host.example'" in words and "cannot read" in words, words
+        assert (refused.value.host, refused.value.address) == ("host.example", "10.0.0.256")
+
+    @pytest.mark.parametrize("check", ["lookup", "peer"])
+    def test_each_refusal_writes_one_line_that_names_the_host_and_the_address(self, caplog, check):
+        """The lookup gives two refused addresses: the check refuses at the
+        first, and its one line names that one."""
+        caplog.set_level(logging.WARNING, logger=_POLICY_LOG)
+        with pytest.raises(egress.EgressRefused):
+            if check == "lookup":
+                egress.public_addresses("host.example", resolver=lambda host: ["10.0.0.5", "10.0.0.6"])
+            else:
+                egress.confirm_peer(_ConnectedTo("10.0.0.5"), "https://host.example/x")
+        lines = [record for record in caplog.records if record.name == _POLICY_LOG]
+        assert len(lines) == 1, [record.getMessage() for record in lines]
+        said = lines[0].getMessage()
+        assert lines[0].levelno == logging.WARNING
+        assert "'host.example'" in said and "'10.0.0.5'" in said and "10.0.0.6" not in said, said
+
+    def test_a_name_that_does_not_resolve_and_the_providers_origin_write_no_refusal_line(self, caplog):
+        caplog.set_level(logging.DEBUG, logger=_POLICY_LOG)
+        ok, reason = egress.check_url("https://gone.example/x", resolver=_resolver({}))
+        assert not ok and "does not resolve" in reason, reason
+        provider = "http://localhost:8888/search?q=x"
+        trusted = egress.trusted_host_of("http://localhost:8888/search")
+        ok, reason = egress.check_url(provider, resolver=lambda host: ["127.0.0.1"], trusted_host=trusted)
+        assert ok, reason
+        egress.confirm_peer(_ConnectedTo("127.0.0.1"), provider, trusted)
+        with pytest.raises(egress.EgressRefused):
+            egress.confirm_peer(_NoPeer(), "https://data.example.gov/x")
+        assert [record.getMessage() for record in caplog.records if record.name == _POLICY_LOG] == []
+
+    def test_a_copy_and_a_pickle_keep_the_host_and_the_address(self):
+        with pytest.raises(egress.EgressRefused) as refused:
+            egress.public_addresses("host.example", resolver=lambda host: ["10.0.0.5"])
+        words = str(refused.value)
+        assert refused.value.args == (words,)
+        for kept in (copy.copy(refused.value), pickle.loads(pickle.dumps(refused.value))):
+            assert type(kept) is egress.EgressRefused
+            assert kept.args == (words,)
+            assert (kept.host, kept.address) == ("host.example", "10.0.0.5")
+
+    def test_a_refusal_made_from_its_words_carries_no_address(self):
+        made = egress.EgressRefused("host 'host.example' resolves to a non-public address - refused")
+        assert (made.host, made.address) == (None, None)
 
 
 class TestCallBudgetCountsRequests:

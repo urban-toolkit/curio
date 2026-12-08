@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import errno
 import json
+import logging
 import os
 import re
 import socket
@@ -598,6 +599,28 @@ class TestEnsure:
         clock.now += 30
         assert mounts.ensure(PATH_STYLE).reason == found.reason
         assert service.calls == []
+
+    def test_a_host_the_check_refuses_gives_the_host_and_the_reason_and_the_log_has_the_address(
+        self, rig, monkeypatch, caplog,
+    ):
+        """The mount's reason, and Cache files' refusal made from it, name
+        the host and the address check's reason; the server's log names the
+        address the host's lookup gave."""
+        caplog.set_level(logging.WARNING, logger="utk_curio.backend.app.common.egress_policy")
+        mounts, service, _folders, _clock, proxy = rig
+        host = "walks.example.org"
+        monkeypatch.setitem(DNS, host, ["10.213.17.43"])
+
+        found = mounts.ensure(a_manifest(f"https://{host}/sideseeing", "chicago/"))
+        refusal = sources_module.cache_refusal(found)
+
+        assert "10.213.17.43" not in found.reason and "10.213.17.43" not in refusal, (found.reason, refusal)
+        assert found.state == "down"
+        assert host in found.reason and "non-public address" in found.reason
+        assert refusal.endswith(found.reason)
+        assert any(host in record.getMessage() and "10.213.17.43" in record.getMessage()
+                   for record in caplog.records)
+        assert service.calls == [] and not proxy.admits(host, 443)
 
     def test_a_source_that_does_not_mount_asks_nothing(self, rig):
         mounts, service, _folders, _clock, _proxy = rig

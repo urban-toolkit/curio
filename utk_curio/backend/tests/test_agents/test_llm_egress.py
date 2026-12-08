@@ -23,6 +23,7 @@ import copy
 import functools
 import ipaddress
 import json
+import logging
 import os
 import pickle
 import socket
@@ -461,6 +462,31 @@ class TestARefusedRequest:
             providers.list_provider_models(_config(api_type))
         assert str(caught.value) == llm_egress.refusal()
         self._asked_once(host)
+
+
+class TestTheServersLogOfARefusal:
+    """A refused request of a user's own configuration: its caller reads the
+    check's one sentence, and the server's log names the host and the
+    address its lookup gave."""
+
+    def test_the_caller_reads_the_one_sentence_and_the_log_has_the_host_and_the_address(self, monkeypatch, caplog):
+        host = "models.example.org"
+        resolver = _Resolver({host: ["10.213.17.43"]})
+        dialled: list = []
+        monkeypatch.setattr(llm_egress, "_resolver", resolver)
+        monkeypatch.setattr(llm_egress, "_dialer", dialled.append)
+        monkeypatch.setattr(providers, "time", _Clock())
+        for logger in ("utk_curio.backend.app.common.egress_policy", llm_egress.__name__):
+            caplog.set_level(logging.WARNING, logger=logger)
+
+        with pytest.raises(llm_egress.LlmAddressRefused) as caught:
+            providers.run_chat_turn(_config(base_url=f"https://{host}/v1"), MESSAGES)
+
+        assert "10.213.17.43" not in str(caught.value)
+        assert str(caught.value) == llm_egress.refusal()
+        assert any(host in record.getMessage() and "10.213.17.43" in record.getMessage()
+                   for record in caplog.records)
+        assert (resolver.asked, dialled) == ([host], [])
 
 
 # -- an endpoint the check lets through ----------------------------------------------

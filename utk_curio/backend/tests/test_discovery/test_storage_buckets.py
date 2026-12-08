@@ -471,3 +471,46 @@ class TestMediaDirectories:
         monkeypatch.setenv("CURIO_SHARED_DATA", str(tmp_path / ".curio" / "data"))
         root = media_dirs.media_work_root("1")
         assert root == tmp_path / ".curio" / "exec-scratch" / "users" / "1" / "media"
+
+
+class TestARefusedListingGivesTheHostAndThePolicysReason:
+    """A bucket whose host the address check refuses fails its scan, and the
+    source's leg gives the host and the policy's reason. The server's log has
+    the address the host resolves to."""
+
+    def test_a_bucket_whose_host_the_check_refuses_fails_its_scan_with_the_host_and_the_reason(
+        self, client, auth, app, discovery_dir, monkeypatch, caplog,
+    ):
+        """The scan lists the bucket through the network transport, whose
+        request the real check refuses: the stand-in lookup resolves the
+        bucket's host to a private address."""
+        import logging
+
+        from utk_curio.backend.app.common import egress_policy
+        from utk_curio.backend.app.discovery.infrastructure import transport
+
+        host, address = "scan-bucket.example", "10.213.17.43"
+
+        def _resolve(name):
+            if name == host:
+                return [address]
+            raise OSError(f"no stand-in answer for {name}")
+
+        monkeypatch.delenv(transport.ENV_FIXTURES, raising=False)
+        monkeypatch.setattr(egress_policy, "_default_resolver", _resolve)
+        write_source(discovery_dir, "source.test.scan-bucket@1", {
+            "id": "source.test.scan-bucket", "name": "Scanned Bucket", "version": "1.0.0",
+            "compatibility": {"major": 1},
+            "provider": {"type": "s3", "baseUrl": f"https://{host}", "options": {"prefix": "data/"}},
+            "auth": {"mode": "public"},
+            "resources": [
+                {"id": "numbers", "name": "Numbers", "kind": "table", "format": "csv", "path": "{part}/1.csv"},
+            ],
+        })
+        caplog.set_level(logging.WARNING, logger="utk_curio.backend.app.common.egress_policy")
+        leg = listing(client, auth, "source.test.scan-bucket@1")["sources"][0]
+        assert leg["status"] == "failed", leg
+        assert address not in leg["detail"], leg
+        assert host in leg["detail"] and "non-public address" in leg["detail"], leg
+        messages = [record.getMessage() for record in caplog.records]
+        assert any(host in message and address in message for message in messages), messages

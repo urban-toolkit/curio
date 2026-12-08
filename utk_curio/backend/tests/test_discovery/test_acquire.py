@@ -679,3 +679,40 @@ class TestUnpackingIsBounded:
         job = fetch(client, auth, "google_transit.zip")
         assert job["status"] == "failed"
         assert "7 files, more than the 3" in job["error"]
+
+
+class TestARefusedDownloadGivesTheHostAndThePolicysReason:
+    """A download job the address check refuses ends ``refused``, and the
+    job's row gives the host and the policy's reason. The server's log has
+    the address the host resolves to."""
+
+    def test_a_direct_link_whose_host_the_check_refuses_ends_refused_with_the_host_and_the_reason(
+        self, client, auth, app, shipped_root, monkeypatch, caplog,
+    ):
+        """A link pasted into the Direct URL source names any host its caller
+        likes; the stand-in lookup resolves this one to a private address."""
+        import logging
+
+        from utk_curio.backend.app.common import egress_policy
+        from utk_curio.backend.app.discovery.infrastructure import transport
+
+        host, address = "job-link.example", "10.213.17.43"
+
+        def _resolve(name):
+            if name == host:
+                return [address]
+            raise OSError(f"no stand-in answer for {name}")
+
+        monkeypatch.delenv(transport.ENV_FIXTURES, raising=False)
+        monkeypatch.setattr(egress_policy, "_default_resolver", _resolve)
+        caplog.set_level(logging.WARNING, logger="utk_curio.backend.app.common.egress_policy")
+        res = acquire(client, auth, DIRECT, f"https://{host}/trees.csv")
+        assert res.status_code == 202, res.get_data(as_text=True)
+        job = wait_for(client, auth, res.get_json()["jobId"], timeout=30.0)
+        assert job["status"] == "refused", job
+        error = job["error"]
+        assert address not in error, error
+        assert error.startswith("refused by the egress policy: "), error
+        assert host in error and "non-public address" in error, error
+        messages = [record.getMessage() for record in caplog.records]
+        assert any(host in message and address in message for message in messages), messages
