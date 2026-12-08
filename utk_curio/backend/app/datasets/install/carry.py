@@ -122,14 +122,37 @@ def _gathered_number(error: shutil.Error) -> int | None:
 
 
 def files_not_copied(name: str, error: BaseException | None = None) -> str:
-    """The words a publish, an add, Save a copy or an owner's Apply answers
-    with when the files the rows of *name* need could not be copied: with the
-    reason *error* gives (:func:`_reason`), and with none where it gives
-    none, so they name no path of the server."""
+    """The words a publish, an add, an open or a create of a dataflow, Save a
+    copy or an owner's Apply answers with when the files of *name* could not
+    be copied: with the reason *error* gives (:func:`_reason`), and with none
+    where it gives none, so they name no path of the server."""
     reason = _reason(error)
     if reason:
         return f"The files of {name} could not be copied: {reason}."
     return f"The files of {name} could not be copied."
+
+
+#: The words :func:`files_not_copied` gives, as an error that crossed from
+#: another backend process carries them, with its status alone.
+_NOT_COPIED_RE = re.compile(r"The files of .+ could not be copied(: .+)?\.", re.DOTALL)
+
+
+def not_copied_words(error: BaseException) -> str | None:
+    """The words of *error* when it is a copy of a dataset's files that could
+    not be made: :class:`FilesNotCopied`, an error raised from one, or an
+    error with status 500 in :func:`files_not_copied`'s words, as the
+    installer raises for any other failure of its copy and as another backend
+    process's answer comes back (``owner_calls``). None for any other error,
+    such as a dataset the shared catalog no longer holds."""
+    cause: BaseException | None = error
+    while cause is not None:
+        if isinstance(cause, FilesNotCopied):
+            return str(cause)
+        cause = cause.__cause__
+    words = str(error)
+    if getattr(error, "status", None) == 500 and _NOT_COPIED_RE.fullmatch(words):
+        return words
+    return None
 
 
 def copy_folder(source, target, name: str, *, copy_function=None, ignore=None, manifest=None) -> None:

@@ -662,8 +662,8 @@ def _to_detail(
     number a client holds as its basis, which counts every write rather than
     only client saves. ``None`` falls back to the database column, for a
     caller that has no user key to read the counter with. *files_not_copied*
-    is why a copy's outputs did not come, where their files could not be
-    copied."""
+    says which files could not be copied and why: a copy's outputs, or a
+    dataset an open or a create copies into the store."""
     return ProjectDetail(
         id=p.id,
         name=p.name,
@@ -682,6 +682,17 @@ def _to_detail(
         scenarios=scenarios.scenario_summaries(spec),
         files_not_copied=files_not_copied,
     )
+
+
+def _said_together(words) -> Optional[str]:
+    """One answer's ``files_not_copied`` from the words of each copy that
+    could not be made: each said once, in order, or ``None`` when every
+    copy was made."""
+    said: List[str] = []
+    for each in words:
+        if each and each not in said:
+            said.append(each)
+    return " ".join(said) or None
 
 
 def _output_ref_dict(ref: OutputRef) -> dict:
@@ -887,7 +898,7 @@ def _merge_outputs(
 # Save
 # ---------------------------------------------------------------------------
 
-def _seed_dataset_defaults(user, ukey: str, project_id: str, spec: dict) -> dict:
+def _seed_dataset_defaults(user, ukey: str, project_id: str, spec: dict) -> tuple[dict, list[str]]:
     """Install the user's "in all projects" datasets into a brand-new project.
 
     The dataset half of "adds it to all your projects, present and future". The
@@ -902,35 +913,42 @@ def _seed_dataset_defaults(user, ukey: str, project_id: str, spec: dict) -> dict
     "the project could not be created".
 
     Returns the spec to carry forward: re-read from disk when anything was
-    installed, since the installer writes refs through its own repository.
+    installed, since the installer writes refs through its own repository;
+    and the words of each dataset whose files could not be copied, which the
+    create's answer says (``files_not_copied``), as a copy's does.
 
     Each install is made by the backend process that owns the new dataflow
     (``collaboration/owner_calls.py``), which the create's need not be.
     """
     from utk_curio.backend.app.datasets import defaults as dataset_defaults
+    from utk_curio.backend.app.datasets.install import carry
 
     try:
         wanted = dataset_defaults.load_dataset_defaults(ukey)
     except Exception:  # noqa: BLE001 - a bad defaults file is not fatal
-        return spec
+        return spec, []
     if not wanted:
-        return spec
+        return spec, []
 
     from utk_curio.backend.app.datasets.application import owner_operations as dataset_operations
 
     installed_any = False
+    not_copied: List[str] = []
     for dataset_id in sorted(wanted):
         try:
             owner_calls.run(dataset_operations.install, ukey, project_id, user_id=user.id, dataset_id=dataset_id)
             installed_any = True
         except Exception as exc:  # noqa: BLE001
+            words = carry.not_copied_words(exc)
+            if words:
+                not_copied.append(words)
             logger.warning(
                 "seed dataset default %s into project %s failed: %s",
                 dataset_id, project_id, exc,
             )
     if not installed_any:
-        return spec
-    return storage.read_spec(ukey, project_id) or spec
+        return spec, not_copied
+    return storage.read_spec(ukey, project_id) or spec, not_copied
 
 
 def seed_default_agents(user) -> None:
@@ -1235,7 +1253,7 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     # materialization step behind it, and a second copy of that would drift from
     # the real install within a release. Best-effort: a stale default must never
     # stop a project from being created.
-    effective_spec = _seed_dataset_defaults(user, ukey, project_id, effective_spec)
+    effective_spec, defaults_not_copied = _seed_dataset_defaults(user, ukey, project_id, effective_spec)
     # The answer carries the spec as it is on disk.
     effective_spec = storage.read_spec(ukey, project_id) or effective_spec
 
@@ -1279,7 +1297,7 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
                       dataset_install_warnings=install_warnings,
                       spec_revision=storage.spec_revision(ukey, project_id),
                       categories=_categories(user, project_id, effective_spec),
-                      files_not_copied=not_copied)
+                      files_not_copied=_said_together([*defaults_not_copied, not_copied]))
 
 
 @owner_calls.operation("projects.write-created")
@@ -1817,8 +1835,9 @@ def load_project(user, project_id: str, *, last_results: bool = False) -> dict:
     # palette renders dirName-titled placeholders instead of real rows. Scoped to
     # this spec's refs, so opening a project never copies data it does not use.
     # Before the outputs are restored: one a node reads from such a dataset is
-    # restored from it.
-    ensure_dataflow_datasets_installed(ukey, storage.read_spec(ukey, project_id))
+    # restored from it. One whose files could not be copied is left out, and
+    # the answer says why (``files_not_copied``), as a copy's does.
+    not_copied = ensure_dataflow_datasets_installed(ukey, storage.read_spec(ukey, project_id))
     spec, readable, _missing = _saved_outputs(ukey, project_id)
     spec = _without_history(_with_effective_packages(spec, ukey, project_id))
 
@@ -1851,6 +1870,7 @@ def load_project(user, project_id: str, *, last_results: bool = False) -> dict:
         project, spec=spec, outputs=readable,
         spec_revision=storage.spec_revision(ukey, project_id),
         categories=_categories(user, project_id, opened),
+        files_not_copied=_said_together(not_copied),
     )
     return {
         "project": visitor_copies.with_spec(detail, own) if own is not None else detail,
@@ -2717,7 +2737,9 @@ def duplicate_project(user, project_id: str) -> ProjectDetail:
     try:
         copied = _copy_saved_outputs(ukey, project_id, target_key=ukey, target_id=created.id, target_name=new_name)
     except FilesNotCopied as refused:
-        return dataclasses.replace(created, outputs=[], files_not_copied=str(refused))
+        return dataclasses.replace(
+            created, outputs=[], files_not_copied=_said_together([created.files_not_copied, str(refused)]),
+        )
     return dataclasses.replace(created, outputs=copied)
 
 
