@@ -1192,3 +1192,372 @@ def test_a_server_with_isolation_on_parses_no_nodes_json_itself(workspace, monke
         parsers.load_saved_output(str(saved), "1700000000000_5a7ed0b3")
     assert list(parsers.load_from_duckdb(table)["a"]) == [1, 2]
     assert read_under_the_backends_isolation == [1, 2]
+
+
+# ---------------------------------------------------------------------------
+# Every route that reads a node's list or dict output
+# ---------------------------------------------------------------------------
+
+#: A text no value holds by chance. Each value the routes below read holds it
+#: once, so a parse of the value's JSON is told by it.
+MARKER = "marker-7f3c9a5e1b2d4c8f"
+
+#: How many rows the routes' list holds: about 1.5 MB of JSON, more than
+#: the most of a wrapper's JSON the sandbox parses itself (1 MiB).
+ROWS = 40_000
+
+#: The session the routes' runs run under.
+MINE = "mine"
+
+#: The last of the routes' rows, the one that names :data:`MARKER`.
+LAST_ROW = {"stop": MARKER, "riders": -1}
+
+
+def _parses_holding(marker, monkeypatch):
+    """The length of each JSON text holding *marker* that this process
+    parses from now on, in a list that grows as it parses one."""
+    real_decode = json.JSONDecoder.decode
+    parsed = []
+
+    def decode(self, text, *args, **kwargs):
+        if isinstance(text, str) and marker in text:
+            parsed.append(len(text))
+        return real_decode(self, text, *args, **kwargs)
+
+    monkeypatch.setattr(json.JSONDecoder, "decode", decode)
+    return parsed
+
+
+def _rows():
+    """A node's list of :data:`ROWS` rows, the last :data:`LAST_ROW`."""
+    return [{"stop": f"{index:07d}", "riders": index} for index in range(ROWS - 1)] + [dict(LAST_ROW)]
+
+
+def _a_wrapper():
+    """``(wrapper, named)``: a dict that spells ``outputs`` as a Data Pool's
+    wrapper does, naming two outputs stored under :data:`MINE`, 7 and
+    "seven", whose ids *named* lists, then holding :func:`_rows` itself."""
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    named = [save_to_duckdb(7, session_id=MINE), save_to_duckdb("seven", session_id=MINE)]
+    return {"dataType": "outputs", "data": [{"path": named[0]}, {"path": named[1]}, {"rows": _rows()}]}, named
+
+
+#: The code of a Python node and of a JavaScript node whose one input is
+#: :func:`_a_wrapper`, and what each returns.
+PYTHON_READS_THE_WRAPPER = "    return f\"{input_0[0]}|{input_0[1]}|{len(input_0[2]['rows'])}\"\n"
+JAVASCRIPT_READS_THE_WRAPPER = "return input_0[0] + '|' + input_0[1] + '|' + input_0[2].rows.length;"
+THE_WRAPPER_READ = f"7|seven|{ROWS}"
+
+#: The code of a JavaScript node that returns :func:`_rows`.
+JAVASCRIPT_RETURNS_THE_ROWS = (
+    f"return Array.from({{length: {ROWS - 1}}}, (_, index) => "
+    "({stop: String(index).padStart(7, '0'), riders: index}))"
+    f".concat([{{stop: '{MARKER}', riders: -1}}]);"
+)
+
+
+def _python_run(code, file_path, data_type, saved_paths=None):
+    """The value a Python node whose one circle gets *file_path* returns,
+    run by ``/exec`` under :data:`MINE`, as the store holds it; the words it
+    failed with when it returned none."""
+    from utk_curio.sandbox.app import app
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    response = app.test_client().post("/exec", json={
+        "code": code, "file_path": file_path, "nodeType": "curio.builtin/python-computation",
+        "dataType": data_type, "session_id": MINE, "save_dataset": False, "input_slots": [0],
+        "saved_paths": saved_paths or {},
+    })
+    try:
+        assert response.status_code == 200, response.get_data(as_text=True)
+        ran = json.loads(response.get_data(as_text=True))
+    finally:
+        response.close()
+    if not (ran.get("output") or {}).get("path"):
+        return "failed", ran.get("stderr")
+    return load_from_duckdb(ran["output"]["path"], session_id=MINE)
+
+
+def _javascript_run(code, file_path="", data_type="", *, save_dataset=False):
+    """What ``/execJs`` answers for a JavaScript node whose one circle gets
+    *file_path*, run under :data:`MINE`."""
+    from utk_curio.sandbox.app import app
+
+    response = app.test_client().post("/execJs", json={
+        "code": code, "file_path": file_path, "nodeType": "curio.builtin/js-computation",
+        "dataType": data_type, "session_id": MINE, "save_dataset": save_dataset,
+        "input_slots": [0] if file_path else [], "saved_paths": {},
+    })
+    try:
+        assert response.status_code == 200, response.get_data(as_text=True)
+        return json.loads(response.get_data(as_text=True))
+    finally:
+        response.close()
+
+
+def _the_value_it_made(answer):
+    """The value of the output a run's *answer* names, as the store holds
+    it; the words it failed with when it names none."""
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    output = answer.get("output") or {}
+    if not output.get("path"):
+        return "failed", answer.get("stderr")
+    return load_from_duckdb(output["path"], session_id=MINE)
+
+
+def _what_it_kept(answer):
+    """What a JavaScript run that returned :func:`_rows` kept: its output's
+    kind, its rows and its last row, and the table it saved as its dataset,
+    by its rows, columns and last stop."""
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    output = answer.get("output") or {}
+    if not output.get("path"):
+        return "failed", answer.get("stderr")
+    value = load_from_duckdb(output["path"], session_id=MINE)
+    frame = load_from_duckdb(output["dataset"], session_id=MINE) if output.get("dataset") else None
+    table = None if frame is None else (len(frame), list(frame.columns), frame["stop"].iloc[-1])
+    return output.get("dataType"), len(value), value[-1], table
+
+
+def _envelope(answer):
+    """``/get``'s *answer*, ``(status, body)``, as its kind, rows and last
+    row when it served the list; else its status and words."""
+    status, body = answer
+    if status != 200:
+        return status, body[:500]
+    envelope = json.loads(body)
+    return status, envelope.get("dataType"), len(envelope.get("data") or []), (envelope.get("data") or [None])[-1]
+
+
+#: What ``/get`` answers for :func:`_rows`, as :func:`_envelope` reads it.
+THE_ROWS_SERVED = (200, "list", ROWS, {"data": LAST_ROW, "dataType": "dict"})
+
+
+def _the_backends_isolation_on(monkeypatch):
+    """The backend's isolation on (``media_dirs.isolation_on``), its reads
+    made by this sandbox's ``/read``."""
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    _the_backend_asks_this_sandbox(monkeypatch)
+
+
+def _a_dataset_of_rows(folder, *, compressed=True):
+    """:func:`_rows`, saved from a node as a dataset of the Data Catalog
+    under *folder*, compressed as a dict or list output is kept, or plain:
+    its data file."""
+    import zlib
+
+    data = folder / "datasets" / "rows@1" / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(_rows()).encode("utf-8")
+    path = data / ("rows.json.zlib" if compressed else "rows.json")
+    path.write_bytes(zlib.compress(text) if compressed else text)
+    return path
+
+
+def _rows_held(text):
+    """How many rows the JSON *text* of :func:`_rows` holds, and its last."""
+    rows = json.loads(text)
+    return len(rows), rows[-1]
+
+
+def _get_case(children, monkeypatch):
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    art_id = save_to_duckdb(_rows())
+    return (lambda: _get(art_id)), _envelope, THE_ROWS_SERVED
+
+
+def _python_input_stored_case(children, monkeypatch):
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    art_id = save_to_duckdb(_a_wrapper()[0], session_id=MINE)
+    return (lambda: _python_run(PYTHON_READS_THE_WRAPPER, art_id, "dict")), (lambda value: value), THE_WRAPPER_READ
+
+
+def _python_input_saved_case(children, monkeypatch):
+    import zlib
+
+    art_id = "1700000000000_5a7ed0c1"
+    saved = children.folder / "saved" / f"{art_id}.json.zlib"
+    saved.parent.mkdir(exist_ok=True)
+    saved.write_bytes(zlib.compress(json.dumps(_a_wrapper()[0]).encode("utf-8")))
+    saved_paths = {art_id: {"path": str(saved), "dataType": "dict"}}
+    return (
+        (lambda: _python_run(PYTHON_READS_THE_WRAPPER, art_id, "dict", saved_paths)),
+        (lambda value: value), THE_WRAPPER_READ,
+    )
+
+
+def _javascript_input_case(children, monkeypatch):
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    art_id = save_to_duckdb(_a_wrapper()[0], session_id=MINE)
+    return (lambda: _javascript_run(JAVASCRIPT_READS_THE_WRAPPER, art_id, "dict")), _the_value_it_made, THE_WRAPPER_READ
+
+
+def _outputs_it_names_case(children, monkeypatch):
+    from utk_curio.sandbox.app import app
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    wrapper, named = _a_wrapper()
+    art_id = save_to_duckdb(wrapper, session_id=MINE)
+
+    def wraps():
+        response = app.test_client().get("/artifacts/wraps", query_string={"fileName": art_id})
+        try:
+            return response.status_code, response.get_data(as_text=True)
+        finally:
+            response.close()
+
+    return wraps, (lambda answer: (answer[0], json.loads(answer[1]) if answer[0] == 200 else answer[1])), (
+        200, {"wraps": named},
+    )
+
+
+def _a_saved_scalar_case(children, monkeypatch):
+    art_id = "1700000000000_5a7ed0c2"
+    saved = children.folder / "saved" / f"{art_id}.json"
+    saved.parent.mkdir(exist_ok=True)
+    saved.write_text(json.dumps(_rows()), encoding="utf-8")
+    saved_paths = {art_id: {"path": str(saved), "dataType": "str"}}
+    return (lambda: _python_run("    return len(input_0)\n", art_id, "str", saved_paths)), (lambda value: value), ROWS
+
+
+def _a_saved_file_not_named_json_case(children, monkeypatch):
+    art_id = "1700000000000_5a7ed0c3"
+    saved = children.folder / "saved" / "rows.data"
+    saved.parent.mkdir(exist_ok=True)
+    saved.write_text(json.dumps(_rows()), encoding="utf-8")
+    return (lambda: _get(art_id, savedPath=str(saved))), _envelope, THE_ROWS_SERVED
+
+
+def _a_legacy_row():
+    """:func:`_rows` in a store row that keeps it inline, in ``value_json``,
+    as rows did before the store kept a list in a file: its id."""
+    from utk_curio.sandbox.util.db import get_connection
+    from utk_curio.sandbox.util.staging import _insert_row
+
+    art_id = "1700000000000_5a7ed0c4"
+    _insert_row(get_connection(), art_id, "list", value_json=json.dumps(_rows()))
+    return art_id
+
+
+def _a_legacy_inline_row_case(children, monkeypatch):
+    art_id = _a_legacy_row()
+    return (lambda: _get(art_id)), _envelope, THE_ROWS_SERVED
+
+
+def _a_legacy_inline_row_as_an_input_case(children, monkeypatch):
+    art_id = _a_legacy_row()
+    return (lambda: _python_run("    return len(input_0)\n", art_id, "list")), (lambda value: value), ROWS
+
+
+def _a_javascript_result_case(children, monkeypatch):
+    return (
+        (lambda: _javascript_run(JAVASCRIPT_RETURNS_THE_ROWS, save_dataset=True)), _what_it_kept,
+        ("list", ROWS, LAST_ROW, (ROWS, ["stop", "riders"], MARKER)),
+    )
+
+
+def _the_backends_preview_case(children, monkeypatch):
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+
+    path = _a_dataset_of_rows(children.folder)
+    _the_backends_isolation_on(monkeypatch)
+    return (
+        (lambda: DatasetPreviewService().preview({"path": str(path), "format": "json"}, row_limit=50)),
+        (lambda page: (len(page.get("rows") or []), page.get("totalRows"), (page.get("rows") or [None])[0])),
+        (50, ROWS, {"stop": "0000000", "riders": 0}),
+    )
+
+
+def _the_backends_row_count_case(children, monkeypatch):
+    from utk_curio.backend.app.datasets.infrastructure.file_meta import count_file
+
+    path = _a_dataset_of_rows(children.folder)
+    _the_backends_isolation_on(monkeypatch)
+    return (lambda: count_file(path, "json")), (lambda counted: counted), (ROWS, None)
+
+
+def _the_backends_export_case(children, monkeypatch):
+    import shutil
+    import zipfile
+
+    from utk_curio.backend.app.datasets.application.bundle_export import saved_bundle_zip
+
+    path = _a_dataset_of_rows(children.folder, compressed=False)
+    (path.parent / "bundle.json").write_text(json.dumps({"parts": [
+        {"index": 0, "label": "Rows", "kind": "list", "format": "json", "file": f"data/{path.name}"},
+    ]}), encoding="utf-8")
+    _the_backends_isolation_on(monkeypatch)
+
+    def zipped():
+        made = saved_bundle_zip("Rows", str(path.parent / "bundle.json"))
+        try:
+            with zipfile.ZipFile(made["path"]) as archive:
+                return [archive.read(name) for name in archive.namelist() if name.endswith(".json")]
+        finally:
+            shutil.rmtree(made["cleanup"], ignore_errors=True)
+
+    return zipped, (lambda parts: [_rows_held(part) for part in parts]), [(ROWS, LAST_ROW)]
+
+
+def _the_backends_install_case(children, monkeypatch):
+    from utk_curio.backend.app.datasets.install import bundle
+
+    path = _a_dataset_of_rows(children.folder)
+    _the_backends_isolation_on(monkeypatch)
+    return (lambda: bundle._held_json(path, "this output")), _rows_held, (ROWS, LAST_ROW)
+
+
+#: Each route that reads a node's list or dict output, by its case: what
+#: makes the output, and ``(call, read, expected)``: the route's call, what
+#: of its answer is compared, and what that is.
+ROUTES = {
+    "get": _get_case,
+    "a-python-input-stored": _python_input_stored_case,
+    "a-python-input-saved": _python_input_saved_case,
+    "a-javascript-input": _javascript_input_case,
+    "the-outputs-a-wrapper-names": _outputs_it_names_case,
+    "a-saved-scalar": _a_saved_scalar_case,
+    "a-saved-file-not-named-json": _a_saved_file_not_named_json_case,
+    "a-legacy-inline-row": _a_legacy_inline_row_case,
+    "a-legacy-inline-row-as-an-input": _a_legacy_inline_row_as_an_input_case,
+    "a-javascript-result": _a_javascript_result_case,
+    "the-backends-preview": _the_backends_preview_case,
+    "the-backends-row-count": _the_backends_row_count_case,
+    "the-backends-export": _the_backends_export_case,
+    "the-backends-install": _the_backends_install_case,
+}
+
+
+@pytest.mark.parametrize("route", list(ROUTES))
+def test_no_route_parses_a_nodes_list_or_dict_output_in_the_servers_process(read_children, monkeypatch, route):
+    """With isolation on, no route that reads a node's list or dict output
+    parses any of it in the server's own process, and each answers as it
+    does with isolation off, where the same functions read it here:
+    ``/get``; a Python node's input, a stored output or a dataflow's saved
+    one, and a JavaScript node's, each a dict that spells ``outputs`` and
+    names two outputs, past 1 MiB of JSON; the outputs such a wrapper names
+    (``/artifacts/wraps``); a saved ``.json`` whose record names a scalar,
+    a saved file not named ``.json``, and a store row that keeps its list
+    inline; a JavaScript node's result, kept with the table it saves; and
+    the backend's preview, row count, Export and install of a dataset saved
+    from a node's JSON."""
+    from utk_curio.sandbox.app import api
+
+    call, read, expected = ROUTES[route](read_children, monkeypatch)
+    parsed = _parses_holding(MARKER, monkeypatch)
+
+    isolated = call()
+    parsed_here = list(parsed)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    in_process = call()
+
+    assert parsed_here == [], f"this process parsed the node's value, as JSON texts of {parsed_here} characters"
+    assert read(in_process) == expected
+    assert read(isolated) == expected
