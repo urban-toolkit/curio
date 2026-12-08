@@ -414,7 +414,7 @@ def test_a_delete_after_an_unpublish_that_could_not_put_her_folder_back_leaves_n
     her delete of the dataset answers 200, and her store holds nothing of
     it, the folder set aside among what it held."""
     dataset_id = "computed.deleted-after-aside"
-    alice, pub_dir, _from_catalog = _her_folder_left_aside(db, client, catalog_root, monkeypatch, dataset_id)
+    alice, pub_dir = _her_folder_left_aside(db, client, catalog_root, monkeypatch, dataset_id)[:2]
 
     resp = client.delete(f"/api/datasets/{dataset_id}", headers=auth_headers("alice-tok"))
 
@@ -441,6 +441,49 @@ def test_an_unpublish_whose_copy_is_whole_drops_a_folder_an_earlier_one_set_asid
     assert not pub_dir.exists()
     assert (_hers(alice, dataset_id) / "data" / "out.csv").read_text(encoding="utf-8") == "a,b\n1,2\n"
     assert _left_of(alice, dataset_id) == [f"{dataset_id}@1"]
+
+
+@pytest.mark.parametrize("asked", ["unpublish", "delete"])
+def test_what_was_set_aside_and_cannot_be_removed_is_logged_and_stays(
+    app, db, client, catalog_root, monkeypatch, caplog, asked,
+):
+    """alice's store holds, beside the place of her folder of a dataset,
+    something an unpublish set aside of it, a file here, which cannot be
+    removed. Her unpublish of the dataset she published, whose copy into her
+    store is whole, answers 200 and the entry goes; her delete of a dataset
+    she did not publish answers 200 and her folder of it goes. Each logs
+    what it could not remove, which stays."""
+    alice = _make_user(db, "alice", "alice-tok")
+    dataset_id = f"computed.aside-stays-at-{asked}"
+    hers = _hers(alice, dataset_id)
+    if asked == "unpublish":
+        pub_dir = _publish_dir(catalog_root, dataset_id, publisher=str(alice))
+    else:
+        pub_dir = None
+        _publish_dir(hers.parent, dataset_id, publisher=str(alice))  # her folder, whole, in her store
+    aside = hers.with_name(f".{dataset_id}@1.0123abcd.aside")
+    aside.parent.mkdir(parents=True, exist_ok=True)
+    aside.write_text("", encoding="utf-8")
+    real_unlink = Path.unlink
+    refused = []
+
+    def unlink(path, *args, **kwargs):
+        if path == aside:
+            refused.append(path.name)
+            _refused()
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+    url = f"/api/datasets/publish/{dataset_id}" if asked == "unpublish" else f"/api/datasets/{dataset_id}"
+    resp = client.delete(url, headers=auth_headers("alice-tok"))
+
+    assert refused == [aside.name], "nothing tried to remove what was set aside"
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    assert pub_dir is None or not pub_dir.exists()
+    kept = [] if asked == "delete" else [f"{dataset_id}@1"]
+    assert _left_of(alice, dataset_id) == sorted([aside.name, *kept])
+    assert f"What was set aside of {dataset_id}" in caplog.text
 
 
 @pytest.mark.parametrize("entry", ["unnamed-folder", "no-manifest"])

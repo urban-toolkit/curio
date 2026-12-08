@@ -44,7 +44,19 @@ the colour its code names and returns the row it derived, as
   runs' folders alone find no room;
 - an add of all the layers of a group whose second layer finds no room
   leaves the first layer's folder the store held, its manifest cut short, as
-  it was;
+  it was; and an add of the first layer alone that starts while the group's
+  add copies, to another dataflow of the account or by another hosted guest,
+  answers 200 and lists the layer, which the store holds whole, while the
+  group's add lists neither; a second add of the group that starts then, to
+  another dataflow, answers 200 and lists both layers, which the store holds
+  whole, looking the first up again where it found its folder gone;
+- an owner's Apply that finds no room for what a dataset's rows need, while
+  her Apply of the same dataset to another dataflow of hers starts, answers
+  409, and the second answers 200 and lists the dataset, which her store
+  holds whole, with its index row;
+- an owner's Apply whose dataflow finds no room to list the dataset once its
+  folder is copied answers 409, and her store keeps the copy whole, with its
+  index row, unlisted;
 - an open whose copy of a dataset cut short in the store cannot be removed
   says why that dataset did not come;
 - unpublishing leaves the publisher's newer output in her store as it is.
@@ -59,6 +71,7 @@ import hashlib
 import io
 import json
 import os
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -107,13 +120,15 @@ def _png(colour) -> bytes:
     return buffer.getvalue()
 
 
-def _account(db, username: str):
+def _account(db, username: str, sign_in: str | None = None):
+    """An account named *username*, signed in as *sign_in*, by default as
+    :data:`TOKENS` names it."""
     from utk_curio.backend.app.users.models import User, UserSession
 
     user = User(username=username, name=username.title(), email=f"{username}@test.com")
     db.session.add(user)
     db.session.flush()
-    db.session.add(UserSession(user_id=user.id, token=TOKENS[username]))
+    db.session.add(UserSession(user_id=user.id, token=sign_in or TOKENS[username]))
     db.session.commit()
     return user
 
@@ -1257,14 +1272,18 @@ def _a_create_with_defaults(client, people, draw, full):
 #: Install all layers installs them, and the group's id.
 LAYERS = ("data.curio.layer-near", "data.curio.layer-far")
 LAYER_GROUP = "netcdf.xlayers"
+#: How the id of a dataset the shared catalog holds starts, by what it is:
+#: one of Curio's own, whose copy in an account's store has no index row, and
+#: an upload or a node's output an account published, whose copy has one.
+LAYER_KINDS = ("data.curio", "imported", "computed")
 
 
-def _two_layers(catalog: Path) -> None:
-    """Put each of :data:`LAYERS` in the shared catalog *catalog*, a table
-    each, as the layers of :data:`LAYER_GROUP`."""
+def _two_layers(catalog: Path, layers: tuple = LAYERS) -> None:
+    """Put each of *layers*, :data:`LAYERS` by default, in the shared catalog
+    *catalog*, a table each, as the layers of :data:`LAYER_GROUP`."""
     from utk_curio.backend.app.datasets.domain.manifest import DatasetManifest, write_manifest
 
-    for layer, at in zip(LAYERS, ("2026-08-02T00:00:00Z", "2026-08-01T00:00:00Z")):
+    for layer, at in zip(layers, ("2026-08-02T00:00:00Z", "2026-08-01T00:00:00Z")):
         folder = catalog / f"{layer}@1"
         (folder / "data").mkdir(parents=True)
         (folder / "data" / "layer.csv").write_text("a,b\n1,2\n", encoding="utf-8")
@@ -1470,6 +1489,467 @@ def test_an_add_of_a_layer_group_whose_second_layer_finds_no_room_leaves_the_fol
         ("its manifest", (near / "manifest.json").is_file() and (near / "manifest.json").read_bytes() == CUT_SHORT),
     ) if not there] == []
     assert _listed_in(bobs, project_id) & set(LAYERS) == set()
+
+
+def _a_layer_group_add_to_hold(file_db_app, db, tmp_path, monkeypatch, kind: str) -> SimpleNamespace:
+    """What the tests below of a group's add and an add of one of its layers
+    at once start from: bob, in the file database, as on a server
+    (``file_db_app``), with two dataflows, ``flows``; a shared catalog of the
+    test's own with a group of two layers of *kind* (:data:`LAYER_KINDS`),
+    ``layers``, neither in his store, whose folders there would be ``near``
+    and ``far``; no room in his store for the second layer's (``full``); and
+    the hold of the group's add, on the thread ``group``, as it is about to
+    copy the second layer's folder, the first layer's copied and listed by
+    then (``reached``, ``release``). ``add`` is bob's add of a dataset to a
+    dataflow of his: its status and the words of its error."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.tests._support.full_disk import NoRoom
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import _held_at
+
+    layers = (f"{kind}.layer-near", f"{kind}.layer-far")
+    catalog = tmp_path / "catalog"
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
+    _two_layers(catalog, layers)
+    bobs = _key(_account(db, "bob"))
+    client = file_db_app.test_client()
+    flows = [create_project(client, TOKENS["bob"], name=name) for name in ("Bob's layers", "Bob's street")]
+    near, far = (dataset_dir(bobs, f"{layer}@1") for layer in layers)
+    full = NoRoom(monkeypatch)
+    full.fill(far)
+    reached, release = _held_at(
+        monkeypatch, carry, "copy_folder", "group",
+        lambda _source, target, *_args, **_kwargs: Path(target) == far,
+    )
+
+    def add(dataflow_id: str, dataset_id: str) -> tuple:
+        answer = _answer(file_db_app.test_client().post(
+            f"/api/dataflows/{dataflow_id}/datasets/install",
+            data=json.dumps({"datasetId": dataset_id}), headers=auth_headers(TOKENS["bob"]),
+        ))
+        return answer.status, answer.said
+
+    return SimpleNamespace(catalog=catalog, bobs=bobs, layers=layers, flows=flows, near=near, far=far, full=full,
+                           reached=reached, release=release, add=add)
+
+
+def _left_of_the_first_layer(held) -> tuple:
+    """After the group's add of :func:`_a_layer_group_add_to_hold`: the
+    layers each of bob's two dataflows lists, what his folder of the first
+    layer holds (its manifest's data file, and that file's bytes), and
+    whether the folder has its index row."""
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import _output_in
+
+    return (
+        _listed_in(held.bobs, held.flows[0]) & set(held.layers),
+        _listed_in(held.bobs, held.flows[1]) & set(held.layers),
+        _output_in(held.near),
+        index_repo.get_by_dir(held.bobs, held.near.name) is not None,
+    )
+
+
+def _the_first_layer_kept(held) -> tuple:
+    """:func:`_left_of_the_first_layer` where the group's dataflow lists
+    neither layer, bob's other dataflow lists the first, and his store holds
+    the first layer's folder whole, with its index row where a dataset of
+    its kind has one (:data:`LAYER_KINDS`)."""
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+
+    data = (held.catalog / held.near.name / "data" / "layer.csv").read_bytes()
+    return set(), {held.layers[0]}, ("data/layer.csv", data), index_repo.origin_for_dir(held.near.name) is not None
+
+
+@pytest.mark.parametrize("kind", LAYER_KINDS)
+def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_dataflow_listed_meanwhile(
+    kind, file_db_app, db, tmp_path, monkeypatch,
+):
+    """bob adds a group of two layers the shared catalog holds to a dataflow
+    of his, and the add copies the first layer's folder into his store, which
+    held none. As the add is about to copy the second layer's, he adds the
+    first layer alone to another dataflow of his, and that add is let run
+    until it ends or asks for the layer folder's install lock. The second
+    layer then finds no room. Once both ended: the group's add answers 500
+    in its words and its dataflow lists neither layer; the add alone answers
+    200 and his other dataflow lists the first layer; and his store holds
+    that layer's folder whole, with its index row where a dataset of its
+    kind has one. Every wait is bounded."""
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
+        STEP_SECONDS,
+        _release_and_join,
+        _signal_at_the_install_lock,
+        _start,
+    )
+
+    held = _a_layer_group_add_to_hold(file_db_app, db, tmp_path, monkeypatch, kind)
+    settled = threading.Event()
+    _signal_at_the_install_lock(monkeypatch, "alone", settled)
+    threads: list = []
+    try:
+        group = _start(threads, "group", lambda: held.add(held.flows[0], LAYER_GROUP))
+        reached_in_time = held.reached.wait(STEP_SECONDS)
+        assert reached_in_time, "the group's add never copied the second layer's folder"
+        alone = _start(threads, "alone", lambda: held.add(held.flows[1], held.layers[0]), ended=settled)
+        settled_in_time = settled.wait(STEP_SECONDS)
+        assert settled_in_time, "the add of the first layer alone neither asked for the install lock nor ended"
+    finally:
+        _release_and_join(threads, held.release)
+
+    assert held.full.failed, "the group's add wrote nothing where the disk had no room"
+    status, said = group.get("value") or (None, "")
+    assert (alone.get("value"), status, "The files of " in said, said.endswith(NO_ROOM)) == (
+        (200, ""), 500, True, True,
+    ), (alone, group)
+    assert _left_of_the_first_layer(held) == _the_first_layer_kept(held)
+
+
+@pytest.mark.parametrize("kind", LAYER_KINDS)
+def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_dataflow_is_about_to_list(
+    kind, file_db_app, db, tmp_path, monkeypatch,
+):
+    """As the test above, but the add of the first layer alone is held where
+    it is about to list the layer in his other dataflow, while the second
+    layer finds no room and the group's add takes back what it added. The
+    add alone comes to list the layer only after the group's add ends: the
+    waits for it to come there and for the group's add to end are bounded
+    and not asserted, and the add alone is let go once the group's add
+    ended. Once both ended, the answers, the dataflows and his store are as
+    above."""
+    from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
+        STEP_SECONDS,
+        _held_at,
+        _release_and_join,
+        _start,
+    )
+
+    held = _a_layer_group_add_to_hold(file_db_app, db, tmp_path, monkeypatch, kind)
+    about_to_list, release_alone = _held_at(monkeypatch, InstalledDatasetRepository, "mutate_refs", "alone")
+    group_ended = threading.Event()
+    threads: list = []
+    try:
+        group = _start(threads, "group", lambda: held.add(held.flows[0], LAYER_GROUP), ended=group_ended)
+        reached_in_time = held.reached.wait(STEP_SECONDS)
+        assert reached_in_time, "the group's add never copied the second layer's folder"
+        alone = _start(threads, "alone", lambda: held.add(held.flows[1], held.layers[0]))
+        # Not asserted: an add alone that waits for the group's add to end
+        # comes to list the layer only after it.
+        about_to_list.wait(STEP_SECONDS)
+        held.release.set()
+        # Not asserted either: the group's add ends once it is let go.
+        group_ended.wait(STEP_SECONDS)
+    finally:
+        held.release.set()
+        _release_and_join(threads, release_alone)
+
+    assert held.full.failed, "the group's add wrote nothing where the disk had no room"
+    status, said = group.get("value") or (None, "")
+    assert (alone.get("value"), status, "The files of " in said, said.endswith(NO_ROOM)) == (
+        (200, ""), 500, True, True,
+    ), (alone, group)
+    assert _left_of_the_first_layer(held) == _the_first_layer_kept(held)
+
+
+@pytest.mark.parametrize("kind", LAYER_KINDS)
+def test_a_second_add_of_a_layer_group_that_starts_while_one_fails_waits_and_copies_its_layers_whole(
+    kind, file_db_app, db, tmp_path, monkeypatch,
+):
+    """bob adds a group of two layers the shared catalog holds to a dataflow
+    of his, and the add copies the first layer's folder into his store, which
+    held none. As the add is about to copy the second layer's, he adds the
+    same group to another dataflow of his, and that add is let run until it
+    ends or asks for a layer folder's install lock. The second layer then
+    finds no room, and room comes back once the first add took back the
+    folder it made. A second add that finds the first layer in his store as
+    it looks the group up, as it finds a node's output (``computed``), finds
+    that folder gone under the locks and looks the layer up again once it
+    lets go of them. Once both ended: the first add answers 500 in its words
+    and its dataflow lists neither layer; the second answers 200 and his
+    other dataflow lists both; and his store holds both layers' folders
+    whole, the first with its index row where a dataset of its kind has one.
+    Every wait is bounded."""
+    from utk_curio.backend.app.datasets.install import copy as dataset_copy
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
+        STEP_SECONDS,
+        _output_in,
+        _release_and_join,
+        _signal_at_the_install_lock,
+        _start,
+    )
+
+    held = _a_layer_group_add_to_hold(file_db_app, db, tmp_path, monkeypatch, kind)
+    real_forget = dataset_copy.forget_placed
+
+    def forget_then_room(*args, **kwargs):
+        try:
+            return real_forget(*args, **kwargs)
+        finally:
+            if threading.current_thread().name == "group":
+                held.full.empty()
+
+    monkeypatch.setattr(dataset_copy, "forget_placed", forget_then_room)
+    settled = threading.Event()
+    _signal_at_the_install_lock(monkeypatch, "second", settled)
+    threads: list = []
+    try:
+        group = _start(threads, "group", lambda: held.add(held.flows[0], LAYER_GROUP))
+        reached_in_time = held.reached.wait(STEP_SECONDS)
+        assert reached_in_time, "the first add never copied the second layer's folder"
+        second = _start(threads, "second", lambda: held.add(held.flows[1], LAYER_GROUP), ended=settled)
+        settled_in_time = settled.wait(STEP_SECONDS)
+        assert settled_in_time, "the second add neither asked for an install lock nor ended"
+    finally:
+        _release_and_join(threads, held.release)
+
+    assert held.full.failed, "the first add wrote nothing where the disk had no room"
+    status, said = group.get("value") or (None, "")
+    assert (second.get("value"), status, "The files of " in said, said.endswith(NO_ROOM)) == (
+        (200, ""), 500, True, True,
+    ), (second, group)
+    kept = _the_first_layer_kept(held)
+    far = (held.catalog / held.far.name / "data" / "layer.csv").read_bytes()
+    assert (*_left_of_the_first_layer(held), _output_in(held.far)) == (
+        set(), set(held.layers), *kept[2:], ("data/layer.csv", far),
+    )
+
+
+def test_a_hosted_guests_add_of_a_layer_group_that_fails_leaves_the_layer_another_guest_adds_meanwhile(
+    file_db_app, db, tmp_path, monkeypatch,
+):
+    """Two hosted guests are on an example of the shared guest account, whose
+    store, the one every guest reads, holds neither layer of a group the
+    shared catalog holds. The first adds the group to its copy of the
+    example, and the add copies the first layer's folder into the store. As
+    the add is about to copy the second layer's, the second guest adds the
+    first layer alone to its own copy of the example, and that add is let
+    run until it ends or asks for the layer folder's install lock. The second
+    layer then finds no room. Once both ended: the first guest's add answers
+    500 in its words and its copy lists neither layer; the second guest's add
+    answers 200 and its copy lists the first layer; and the store holds that
+    layer's folder whole. The database is a file, as on a server
+    (``file_db_app``), and every wait is bounded."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.common.user_storage import GUEST_KEY
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.users.models import User, UserSession
+    from utk_curio.backend.tests._support.full_disk import NoRoom
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
+        STEP_SECONDS,
+        _held_at,
+        _output_in,
+        _release_and_join,
+        _signal_at_the_install_lock,
+        _start,
+    )
+
+    catalog = tmp_path / "catalog"
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
+    _two_layers(catalog)
+    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
+    db.session.add(guest)
+    db.session.flush()
+    for sign_in in GUESTS:
+        db.session.add(UserSession(user_id=guest.id, token=sign_in))
+    db.session.commit()
+    client = file_db_app.test_client()
+    # The example is saved as the local guest saves one; the guests come with
+    # sign-in on, as on a Curio started with ``--deploy``.
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    example = create_project(client, GUESTS[0], name="Example")
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+
+    def opened(sign_in: str) -> set:
+        """The layers the canvas of the guest signed in as *sign_in* opens
+        the example with."""
+        resp = client.get(f"/api/projects/{example}", query_string={"results": "last"}, headers=auth_headers(sign_in))
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        refs = (resp.get_json()["spec"].get("dataflow") or {}).get("datasets") or []
+        return set(LAYERS) & {ref.get("datasetId") for ref in refs}
+
+    def add(sign_in: str, dataset_id: str) -> tuple:
+        """The add of *dataset_id* to the example by the guest signed in as
+        *sign_in*: its status and the words of its error."""
+        answer = _answer(file_db_app.test_client().post(
+            f"/api/dataflows/{example}/datasets/install",
+            data=json.dumps({"datasetId": dataset_id}), headers=auth_headers(sign_in),
+        ))
+        return answer.status, answer.said
+
+    assert [opened(sign_in) for sign_in in GUESTS] == [set(), set()]
+    near, far = (dataset_dir(GUEST_KEY, f"{layer}@1") for layer in LAYERS)
+    full = NoRoom(monkeypatch)
+    full.fill(far)
+    reached, release = _held_at(
+        monkeypatch, carry, "copy_folder", "group",
+        lambda _source, target, *_args, **_kwargs: Path(target) == far,
+    )
+    settled = threading.Event()
+    _signal_at_the_install_lock(monkeypatch, "alone", settled)
+    threads: list = []
+    try:
+        group = _start(threads, "group", lambda: add(GUESTS[0], LAYER_GROUP))
+        reached_in_time = reached.wait(STEP_SECONDS)
+        assert reached_in_time, "the first guest's add never copied the second layer's folder"
+        alone = _start(threads, "alone", lambda: add(GUESTS[1], LAYERS[0]), ended=settled)
+        settled_in_time = settled.wait(STEP_SECONDS)
+        assert settled_in_time, "the second guest's add neither asked for the install lock nor ended"
+    finally:
+        _release_and_join(threads, release)
+
+    assert full.failed, "the first guest's add wrote nothing where the disk had no room"
+    status, said = group.get("value") or (None, "")
+    assert (alone.get("value"), status, "The files of " in said, said.endswith(NO_ROOM)) == (
+        (200, ""), 500, True, True,
+    ), (alone, group)
+    data = (catalog / near.name / "data" / "layer.csv").read_bytes()
+    assert ([opened(sign_in) for sign_in in GUESTS], _output_in(near), far.exists()) == (
+        [set(), {LAYERS[0]}], ("data/layer.csv", data), False,
+    ), "a guest's copy lists the first layer, and the store every guest reads does not hold it whole"
+
+
+def test_an_apply_that_fails_keeps_the_folder_another_dataflow_listed_meanwhile(
+    file_db_app, db, monkeypatch,
+):
+    """bob, invited to edit two of alice's dataflows, asks her to add a table
+    he uploaded to each. Her Apply of the first copies the table's folder
+    into her store, which held none, and is held as it copies what the
+    table's rows need. Her Apply of the second starts then, and is let run
+    until it ends or asks for the folder's install lock. What the rows need
+    then finds no room: the first Apply answers 409 in words that say why and
+    its dataflow does not list the table; the second answers 200, its
+    dataflow lists the table, and her store holds the table's folder whole,
+    with its index row. The database is a file, as on a server
+    (``file_db_app``), and every wait is bounded."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
+        HOLD_SECONDS,
+        STEP_SECONDS,
+        _output_in,
+        _release_and_join,
+        _signal_at_the_install_lock,
+        _start,
+    )
+
+    alice_sign_in = "alice-sign-in-for-published-files"
+    alice, bob = _account(db, "alice", alice_sign_in), _account(db, "bob")
+    client = file_db_app.test_client()
+    table = b"tree,height\noak,12\n"
+    uploaded = client.post(
+        "/api/datasets/import", headers={"Authorization": f"Bearer {TOKENS['bob']}"},
+        data={"file": (io.BytesIO(table), "trees.csv")}, content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 201, uploaded.get_data(as_text=True)
+    dataset_id = uploaded.get_json()["id"]
+    flows, requests = [], []
+    for name in ("Street trees", "Park trees"):
+        flows.append(create_project(client, alice_sign_in, name=name))
+        access.add_editor(alice, flows[-1], "bob")
+        asked = client.post(f"/api/dataflows/{flows[-1]}/datasets/requests", json={"datasetId": dataset_id},
+                            headers=auth_headers(TOKENS["bob"]))
+        assert asked.status_code == 201, asked.get_data(as_text=True)
+        requests.append(asked.get_json()["request"])
+    alices = _key(alice)
+    hers = dataset_dir(alices, f"{dataset_id}@1")
+    data_file = _output_in(dataset_dir(_key(bob), f"{dataset_id}@1"))[0]
+    reached, release = threading.Event(), threading.Event()
+    real = carry.into_account
+
+    def no_room_once_held(*args, **kwargs):
+        """The first Apply's copy of what the rows need: held, then no room."""
+        if threading.current_thread().name == "first" and not reached.is_set():
+            reached.set()
+            release.wait(timeout=HOLD_SECONDS)
+            raise carry.FilesNotCopied("trees", OSError(errno.ENOSPC, os.strerror(errno.ENOSPC)))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(carry, "into_account", no_room_once_held)
+
+    def apply(at: int) -> tuple:
+        answer = _answer(file_db_app.test_client().post(
+            f"/api/dataflows/{flows[at]}/datasets/requests/{requests[at]['proposalId']}/apply",
+            headers=auth_headers(alice_sign_in),
+        ))
+        return answer.status, answer.said
+
+    settled = threading.Event()
+    _signal_at_the_install_lock(monkeypatch, "second", settled)
+    threads: list = []
+    try:
+        first = _start(threads, "first", lambda: apply(0))
+        reached_in_time = reached.wait(STEP_SECONDS)
+        assert reached_in_time, "the first Apply never copied what the table's rows need"
+        second = _start(threads, "second", lambda: apply(1), ended=settled)
+        settled_in_time = settled.wait(STEP_SECONDS)
+        assert settled_in_time, "the second Apply neither asked for the install lock nor ended"
+    finally:
+        _release_and_join(threads, release)
+
+    status, said = first.get("value") or (None, "")
+    assert (status, "The files of " in said, said.endswith(NO_ROOM), second.get("value")) == (
+        409, True, True, (200, ""),
+    ), (first, second)
+    assert [dataset_id in _listed_in(alices, flow) for flow in flows] == [False, True]
+    assert (_output_in(hers), index_repo.get_by_dir(alices, hers.name) is not None) == ((data_file, table), True), (
+        "her store lost the folder, or the row, of the table her other dataflow lists"
+    )
+
+
+def test_an_apply_whose_dataset_cannot_be_listed_keeps_its_whole_copy_in_her_store(
+    file_db_app, db, monkeypatch,
+):
+    """bob, invited to edit a dataflow of alice's, asks her to add a table he
+    uploaded. Her Apply copies the table's folder into her store, which held
+    none, and then the dataflow finds no room to list the table: the Apply
+    answers 409 in words that say why, her dataflow does not list the table,
+    and her store keeps the table's folder whole, with its index row."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import _output_in
+
+    alice_sign_in = "alice-sign-in-for-an-unlisted-copy"
+    alice, bob = _account(db, "alice", alice_sign_in), _account(db, "bob")
+    client = file_db_app.test_client()
+    table = b"tree,height\noak,12\n"
+    uploaded = client.post(
+        "/api/datasets/import", headers={"Authorization": f"Bearer {TOKENS['bob']}"},
+        data={"file": (io.BytesIO(table), "trees.csv")}, content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 201, uploaded.get_data(as_text=True)
+    dataset_id = uploaded.get_json()["id"]
+    flow = create_project(client, alice_sign_in, name="Street trees")
+    access.add_editor(alice, flow, "bob")
+    asked = client.post(f"/api/dataflows/{flow}/datasets/requests", json={"datasetId": dataset_id},
+                        headers=auth_headers(TOKENS["bob"]))
+    assert asked.status_code == 201, asked.get_data(as_text=True)
+    request = asked.get_json()["request"]
+    alices = _key(alice)
+    hers = dataset_dir(alices, f"{dataset_id}@1")
+    data_file = _output_in(dataset_dir(_key(bob), f"{dataset_id}@1"))[0]
+    listings = []
+
+    def no_room_to_list(*_args, **_kwargs):
+        """The dataflow's listing of the table: no room for it."""
+        listings.append(hers.is_dir())
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(InstalledDatasetRepository, "mutate_refs", no_room_to_list)
+
+    applied = _answer(client.post(f"/api/dataflows/{flow}/datasets/requests/{request['proposalId']}/apply",
+                                  headers=auth_headers(alice_sign_in)))
+
+    assert listings == [True], "the Apply never came to list the table it copied"
+    assert (applied.status, "could not be added" in applied.said,
+            applied.said.endswith(os.strerror(errno.ENOSPC))) == (409, True, True), applied
+    assert dataset_id not in _listed_in(alices, flow)
+    assert (_output_in(hers), index_repo.get_by_dir(alices, hers.name) is not None) == ((data_file, table), True), (
+        "her store lost the folder, or the row, of the table her Apply copied whole"
+    )
 
 
 def test_an_open_whose_cut_short_copy_cannot_be_removed_says_why(client, people, monkeypatch):
