@@ -74,10 +74,17 @@ that attribute; any other function passed on is called where it is passed.
 A method named on a value whose class the lever cannot tell is followed
 nowhere: each such name of a method that passes the copy's error on is
 listed in :data:`UNRESOLVED`, with why that value's is none of them, and a
-new one fails the lever. A call by a name held in a string (``getattr``) is
-not followed, nor a handler that names an error by another name than those
-of :data:`CATCHES`; and no module refers, as it loads, to a function that
+new one fails the lever. A call by a name held in a string (``getattr``, or
+a module ``importlib`` loads) is not followed, nor a name a star import
+binds, nor a handler that names an error by another name than those of
+:data:`CATCHES`; and no module refers, as it loads, to a function that
 passes the copy's error on.
+
+So the lever follows calls by name, methods and values passed on, through
+the modules of :data:`APP`, up to the routes, sockets' handlers and
+requests' hooks, and up to the functions no module there calls, such as
+those the server calls as it starts; and not ``getattr``, ``importlib`` or
+star imports.
 """
 from __future__ import annotations
 
