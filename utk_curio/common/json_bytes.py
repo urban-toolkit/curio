@@ -18,8 +18,10 @@ _WHITE_SPACE = b" \t\n\r"
 
 #: Each byte JSON holds outside its strings, with the quote that closes a
 #: string, which stands for it in :func:`json_items`: white space,
-#: punctuation, numbers' bytes and those of ``true``, ``false`` and ``null``.
-_OUTSIDE_STRINGS = _WHITE_SPACE + b'[]{},:"0123456789+-.eEtrufalsn'
+#: punctuation, numbers' bytes and those of ``true``, ``false`` and ``null``,
+#: and of ``NaN``, ``Infinity`` and ``-Infinity``, which Python's ``json``
+#: writes and reads (``test_json_row_count.py``).
+_OUTSIDE_STRINGS = _WHITE_SPACE + b'[]{},:"0123456789+-.eEtrufalsnNIiy'
 
 #: Each byte but the brackets and the comma.
 _NOT_BRACKETS = bytes(byte for byte in range(256) if byte not in b"[]{},")
