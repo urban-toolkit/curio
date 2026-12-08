@@ -106,9 +106,12 @@ def test_each_audit_asks_the_accounts_question_only_where_accounts_apply():
 def start_as_deployed(tmp_path, monkeypatch):
     """``(launch folder, shared data folder, execution account's entry)`` for
     a start as the CI image makes one: by the system's first account, with
-    ``curio-exec`` named as the execution account. Fails, never skips,
-    where it cannot start so: the unit job's image starts it."""
+    ``curio-exec`` named as the execution account, and a folder of the
+    test's own as the system's temporary folder the start looks in. Fails,
+    never skips, where it cannot start so: the unit job's image starts it."""
     import pwd
+
+    from utk_curio.sandbox.isolation import hardening
 
     if not sys.platform.startswith("linux") or os.getuid() != 0:
         pytest.fail("these starts need Linux and the system's first account, as in the CI image")
@@ -117,6 +120,10 @@ def start_as_deployed(tmp_path, monkeypatch):
     except KeyError:
         pytest.fail(f"the {EXEC_USER} account is not on this system; the CI image makes it")
     monkeypatch.setenv("CURIO_EXEC_USER", EXEC_USER)
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    os.chmod(temporary, 0o1777)
+    monkeypatch.setattr(hardening, "TEMPORARY_FOLDERS", (str(temporary),), raising=False)
     launch = tmp_path / "launch"
     shared = launch / ".curio" / "data"
     shared.mkdir(parents=True)

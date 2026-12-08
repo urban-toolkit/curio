@@ -1,0 +1,389 @@
+"""The start hands each account's folders to its own system account.
+
+Where each account runs as a system account of its own
+(``isolation/accounts.py``), what earlier starts made in
+``exec-scratch/users/<key>/`` is the execution account's. The sandbox's start
+hands it to the account's system account, once, before any run
+(``account_folders.hand_over_at_start``, in ``hardening.apply_and_report``).
+These tests make such folders as an earlier start left them, the execution
+account's with the modes its runs gave them, in the test's own folder, then
+start as the CI image starts the sandbox: by the system's first account, with
+``curio-exec`` as the execution account.
+"""
+
+import os
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+from utk_curio.sandbox.tests import test_isolation_accounts as account_runs
+
+#: The execution account the CI image makes.
+EXEC_USER = "curio-exec"
+
+#: The system accounts of the accounts whose user ids are 41 and 42, and of
+#: the shared guest account (``accounts.uid_of``).
+ACCOUNT_41 = 2_000_041
+ACCOUNT_42 = 2_000_042
+GUEST = 2_000_000
+
+#: What a file of these tests holds.
+CANARY = "the canary of an account"
+
+#: The name of a run's folder (``media_dirs.kept_media_name``).
+RUN = "k" + "0123456789abcdef" * 2
+
+#: The zygote of ``test_isolation_accounts``, which runs the keys 41 and 42.
+two_accounts = account_runs.two_accounts
+
+
+class _OldFolders:
+    """``exec-scratch`` beside the shared data folder *shared*, of the start
+    whose launch folder is *launch*, and the system's temporary folder the
+    start looks in, *temporary*: what the tests make in an account's folder
+    is the execution account's, *execution*, as an earlier start left it."""
+
+    def __init__(self, launch, shared, execution, temporary):
+        from utk_curio.sandbox.isolation import exec_folders
+
+        self.launch = Path(launch)
+        self.shared = Path(shared)
+        self.execution = execution
+        self.temporary = Path(temporary)
+        self.scratch = Path(exec_folders.scratch_base(str(shared)))
+        self.users = self.scratch / "users"
+        self.users.mkdir(parents=True, exist_ok=True)
+        for folder in (self.scratch, self.users):
+            os.chmod(folder, 0o711)
+
+    def path(self, key, *names) -> Path:
+        return self.users.joinpath(key, *names)
+
+    def folder(self, key, *names, mode=0o755) -> Path:
+        """The folder *names* of the account *key*'s folder, made with each
+        folder above it: the account's folder ``0700``, as earlier starts made
+        it, the others *mode*."""
+        current = self.users / key
+        self.own(current, 0o700, folder=True)
+        for name in names:
+            current = current / name
+            self.own(current, mode, folder=True)
+        return current
+
+    def file(self, key, *names, text=CANARY, mode=0o644) -> Path:
+        """The file *names* of the account *key*'s folder, holding *text*."""
+        path = self.folder(key, *names[:-1]) / names[-1]
+        path.write_text(text)
+        self.own(path, mode)
+        return path
+
+    def own(self, path, mode, *, folder=False) -> Path:
+        """*path* made the execution account's, at *mode*: a folder made
+        first with *folder*."""
+        if folder and not path.is_dir():
+            path.mkdir()
+        os.chmod(path, mode)
+        os.chown(path, self.execution.pw_uid, self.execution.pw_gid, follow_symlinks=False)
+        return path
+
+    def mark(self) -> Path:
+        """The mark the start writes once every account's folders are done."""
+        return self.scratch / ".accounts"
+
+
+def _deployed(monkeypatch, temporary):
+    """The execution account's entry, named as the CI image names it, with
+    *temporary* as the system's temporary folder the start looks in. Fails,
+    never skips, where the start cannot run so: the unit job's image runs
+    it."""
+    import pwd
+
+    from utk_curio.sandbox.isolation import hardening
+
+    if not sys.platform.startswith("linux") or os.getuid() != 0:
+        pytest.fail("these starts need Linux and the system's first account, as in the CI image")
+    try:
+        execution = pwd.getpwnam(EXEC_USER)
+    except KeyError:
+        pytest.fail(f"the {EXEC_USER} account is not on this system; the CI image makes it")
+    monkeypatch.setenv("CURIO_EXEC_USER", EXEC_USER)
+    temporary.mkdir(exist_ok=True)
+    os.chmod(temporary, 0o1777)
+    monkeypatch.setattr(hardening, "TEMPORARY_FOLDERS", (str(temporary),), raising=False)
+    return execution
+
+
+@pytest.fixture
+def old_folders(tmp_path, monkeypatch):
+    """:class:`_OldFolders` of a start in the test's own folder."""
+    execution = _deployed(monkeypatch, tmp_path / "temporary")
+    launch = tmp_path / "launch"
+    shared = launch / ".curio" / "data"
+    shared.mkdir(parents=True)
+    for folder in (launch, launch / ".curio", shared):
+        os.chmod(folder, 0o755)
+    return _OldFolders(launch, shared, execution, tmp_path / "temporary")
+
+
+def _start(old):
+    """The sandbox's start, as it starts with fork isolation."""
+    from utk_curio.sandbox.isolation import hardening
+
+    return hardening.apply_and_report(
+        str(old.launch), str(old.shared), uid=old.execution.pw_uid, gid=None, hosted=False,
+    )
+
+
+def _owner_and_mode(path) -> tuple:
+    status = os.lstat(path)
+    return status.st_uid, status.st_gid, stat.S_IMODE(status.st_mode)
+
+
+def _every_status(top) -> dict:
+    """Each entry below *top*, by its path from it: its inode, owner, group,
+    mode and the time its status last changed."""
+    found = {}
+    for here, folders, files in os.walk(top):
+        for name in folders + files:
+            path = os.path.join(here, name)
+            status = os.lstat(path)
+            found[os.path.relpath(path, top)] = (
+                status.st_ino, status.st_uid, status.st_gid, status.st_mode, status.st_ctime_ns,
+            )
+    return found
+
+
+def test_boot_hands_each_accounts_folder_to_its_uid(old_folders):
+    """Each account's folder, and all it holds, is its system account's, at
+    the modes each account's folders have: its folder and its media
+    folder's folders pass its group through, its cached objects are read by
+    its group, and everything else is its own alone. A second start changes
+    nothing."""
+    for key in ("41", "42"):
+        old_folders.file(key, "notes.txt")
+        old_folders.file(key, "results", "table.csv")
+        old_folders.file(key, "media", "objects", "ds-1", "object.txt")
+        old_folders.file(key, "media", "kept", RUN, "frames", "frame.txt")
+    expected = {
+        (): 0o710,
+        ("work",): 0o700,
+        ("work", "notes.txt"): 0o600,
+        ("work", "results"): 0o700,
+        ("work", "results", "table.csv"): 0o600,
+        ("media",): 0o710,
+        ("media", "objects"): 0o710,
+        ("media", "objects", "ds-1"): 0o710,
+        ("media", "objects", "ds-1", "object.txt"): 0o640,
+        ("media", "kept"): 0o710,
+        ("media", "kept", RUN): 0o700,
+        ("media", "kept", RUN, "frames"): 0o700,
+        ("media", "kept", RUN, "frames", "frame.txt"): 0o600,
+    }
+
+    _start(old_folders)
+
+    for key, uid in (("41", ACCOUNT_41), ("42", ACCOUNT_42)):
+        found = {names: _owner_and_mode(old_folders.path(key, *names)) for names in expected}
+        assert found == {names: (uid, uid, mode) for names, mode in expected.items()}, key
+        assert sorted(os.listdir(old_folders.path(key))) == ["media", "work"]
+    done = _every_status(old_folders.users)
+
+    _start(old_folders)
+
+    assert _every_status(old_folders.users) == done
+    assert old_folders.mark().is_file()
+
+
+def test_boot_moves_the_old_work_files_and_closes_their_modes(two_accounts, monkeypatch):
+    """What the account's runs left at the top of its folder moves into its
+    ``work`` folder, its own alone: a run of the account still opens it by
+    the name it had, and a run of an editor it invited cannot."""
+    _deployed(monkeypatch, two_accounts.base / "temporary")
+    old = _OldFolders(two_accounts.base, two_accounts.shared, two_accounts.execution, two_accounts.base / "temporary")
+    old.file("41", "notes.txt")
+    old.file("41", "results", "table.csv")
+
+    _start(old)
+
+    moved = old.path("41", "work", "notes.txt")
+    assert _owner_and_mode(moved) == (ACCOUNT_41, ACCOUNT_41, 0o600)
+    assert _owner_and_mode(old.path("41", "work", "results")) == (ACCOUNT_41, ACCOUNT_41, 0o700)
+    own = account_runs._answers(account_runs._run(two_accounts, "41", account_runs._tries(
+        read="print('text=' + open('notes.txt').read())",
+        listed="print('names=' + ','.join(os.listdir('results')))",
+    )))
+    assert own == {"text": CANARY, "read": "done", "names": "table.csv", "listed": "done"}
+    editor = account_runs._answers(account_runs._run(two_accounts, "42", account_runs._tries(
+        read=f"open({str(moved)!r}).read()",
+    ), library_keys=["41"]))
+    assert editor == {"read": "refused"}
+
+
+def test_boot_gives_each_account_its_own_copy_of_a_shared_file(old_folders):
+    """A file whose names are in two accounts' folders becomes two files,
+    each its account's alone, with the same bytes."""
+    first = old_folders.file("41", "shared.txt")
+    os.link(first, old_folders.folder("42") / "shared.txt")
+
+    _start(old_folders)
+
+    mine = os.lstat(old_folders.path("41", "work", "shared.txt"))
+    theirs = os.lstat(old_folders.path("42", "work", "shared.txt"))
+    assert (mine.st_uid, mine.st_nlink, theirs.st_uid, theirs.st_nlink) == (ACCOUNT_41, 1, ACCOUNT_42, 1)
+    assert mine.st_ino != theirs.st_ino
+    for key in ("41", "42"):
+        assert old_folders.path(key, "work", "shared.txt").read_text() == CANARY
+
+
+def test_boot_copies_a_file_with_a_name_outside_the_accounts_folders_for_each_account(old_folders):
+    """A file of the execution account's whose name is also outside the
+    accounts' folders, as the files a dataset published before publishing
+    kept fixed copies still are, stays the execution account's as it was,
+    for the backend's start to make that name a fixed copy
+    (``carry.fixed_copies_at_start``) whichever start reaches it first: each
+    account's name of it becomes a copy of the account's own."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    publisher = old_folders.file("41", "media", "kept", RUN, "frame.txt")
+    published = old_folders.launch / ".curio" / "published" / "ds-1@1" / "kept" / RUN
+    published.mkdir(parents=True)
+    os.link(publisher, published / "frame.txt")
+    os.link(publisher, old_folders.folder("42", "media", "kept", RUN) / "frame.txt")
+    was = os.lstat(publisher)
+
+    _start(old_folders)
+
+    kept = os.lstat(published / "frame.txt")
+    assert (kept.st_ino, kept.st_uid, stat.S_IMODE(kept.st_mode)) == (was.st_ino, was.st_uid, 0o644)
+    assert kept.st_nlink == 1
+    for key, uid in (("41", ACCOUNT_41), ("42", ACCOUNT_42)):
+        name = old_folders.path(key, "media", "kept", RUN, "frame.txt")
+        status = os.lstat(name)
+        assert (status.st_uid, status.st_nlink) == (uid, 1), key
+        assert status.st_ino != was.st_ino
+        assert name.read_text() == CANARY
+    # The backend's start opens the published name as the execution account's.
+    with exec_folders.open_base(str(published)) as folder:
+        folder.account = old_folders.execution.pw_uid
+        os.close(folder.open_fd("frame.txt"))
+
+
+def test_boot_leaves_a_fixed_copy_as_it_is(old_folders):
+    """After the backend's start made a published file a fixed copy and
+    pointed an adder's name at it, the start leaves both names of the copy
+    as they are and hands the publisher's own file to the publisher."""
+    publisher = old_folders.file("41", "media", "kept", RUN, "frame.txt")
+    published = old_folders.launch / ".curio" / "published" / "ds-1@1" / "kept" / RUN
+    published.mkdir(parents=True)
+    fixed = published / "frame.txt"
+    fixed.write_text(CANARY)
+    os.chmod(fixed, 0o644)
+    os.link(fixed, old_folders.folder("42", "media", "kept", RUN) / "frame.txt")
+    was = os.lstat(fixed)
+
+    _start(old_folders)
+
+    added = os.lstat(old_folders.path("42", "media", "kept", RUN, "frame.txt"))
+    assert (added.st_ino, added.st_uid, added.st_gid, stat.S_IMODE(added.st_mode)) == (
+        was.st_ino, was.st_uid, was.st_gid, 0o644,
+    )
+    assert added.st_nlink == 2
+    assert _owner_and_mode(publisher) == (ACCOUNT_41, ACCOUNT_41, 0o600)
+
+
+def test_boot_follows_no_link(old_folders):
+    """A link in an account's folder is handed over as a link: what it
+    names, the server's file or the execution account's, keeps its owner
+    and mode."""
+    servers = old_folders.launch / "servers.txt"
+    servers.write_text(CANARY)
+    os.chmod(servers, 0o644)
+    elsewhere = old_folders.launch / "elsewhere.txt"
+    elsewhere.write_text(CANARY)
+    old_folders.own(elsewhere, 0o644)
+    folder = old_folders.folder("41")
+    os.symlink(servers, folder / "to-servers.txt")
+    os.symlink(elsewhere, folder / "to-elsewhere.txt")
+    os.symlink(old_folders.launch, folder / "to-launch")
+    for name in ("to-servers.txt", "to-elsewhere.txt", "to-launch"):
+        os.chown(folder / name, old_folders.execution.pw_uid, old_folders.execution.pw_gid, follow_symlinks=False)
+    targets = {path: _owner_and_mode(path) for path in (servers, elsewhere, old_folders.launch)}
+
+    _start(old_folders)
+
+    for name, target in (("to-servers.txt", servers), ("to-elsewhere.txt", elsewhere), ("to-launch", old_folders.launch)):
+        link = old_folders.path("41", "work", name)
+        assert link.is_symlink(), name
+        assert os.readlink(link) == str(target)
+        assert os.lstat(link).st_uid == ACCOUNT_41
+    assert {path: _owner_and_mode(path) for path in targets} == targets
+
+
+def test_boot_leaves_a_folder_with_another_name_as_it_is(old_folders, capsys):
+    """A folder of ``users`` whose name names no account is left as it is,
+    and the start's log names it."""
+    other = old_folders.folder("ci-x")
+    inside = old_folders.file("ci-x", "notes.txt")
+    was = {path: _owner_and_mode(path) for path in (other, inside)}
+
+    _start(old_folders)
+
+    assert {path: _owner_and_mode(path) for path in was} == was
+    assert "ci-x" in capsys.readouterr().err
+
+
+def test_boot_removes_what_past_runs_left(old_folders):
+    """The execution account's folders of past runs in ``exec-scratch`` go,
+    and so do its entries at the top of the system's temporary folder, and
+    the shared guest account's hosted guests' folders: a folder of a run as
+    an account's system account, and an entry of the server's, stay."""
+    left = old_folders.own(old_folders.scratch / "exec-1a2b3c4d", 0o700, folder=True)
+    (left / "out.txt").write_text(CANARY)
+    old_folders.own(left / "out.txt", 0o644)
+    pip = old_folders.own(old_folders.scratch / "pip-5e6f7a8b", 0o700, folder=True)
+    accounts_run = old_folders.scratch / "exec-9c8d7e6f"
+    accounts_run.mkdir()
+    os.chown(accounts_run, ACCOUNT_41, ACCOUNT_41)
+    temporary_file = old_folders.temporary / "past-run.txt"
+    temporary_file.write_text(CANARY)
+    old_folders.own(temporary_file, 0o644)
+    temporary_folder = old_folders.own(old_folders.temporary / "past-run", 0o755, folder=True)
+    (temporary_folder / "inside.txt").write_text(CANARY)
+    servers = old_folders.temporary / "servers.txt"
+    servers.write_text(CANARY)
+    old_folders.file("guest", "media", "visitors", "v1", "kept", RUN, "frame.txt")
+    guests = old_folders.file("guest", "media", "kept", RUN, "frame.txt")
+
+    _start(old_folders)
+
+    for gone in (left, pip, temporary_file, temporary_folder, old_folders.path("guest", "media", "visitors")):
+        assert not os.path.lexists(gone), gone
+    assert accounts_run.is_dir() and servers.is_file()
+    assert _owner_and_mode(guests) == (GUEST, GUEST, 0o600)
+
+
+def test_an_account_whose_folder_cannot_be_handed_over_is_left_and_the_others_go_on(old_folders, capsys):
+    """An account whose folder another uid holds keeps it as it is, its runs
+    refused, and the start's log names it; the other account's folder is
+    handed over all the same, and a later start that finds the folder the
+    execution account's finishes it."""
+    blocked = old_folders.file("41", "notes.txt").parent
+    os.chown(blocked, 4242, 4242)
+    old_folders.file("42", "notes.txt")
+
+    _start(old_folders)
+
+    assert _owner_and_mode(blocked) == (4242, 4242, 0o700)
+    assert _owner_and_mode(old_folders.path("42")) == (ACCOUNT_42, ACCOUNT_42, 0o710)
+    said = capsys.readouterr().err
+    assert "account 41" in said and "4242" in said, said
+    assert not old_folders.mark().exists()
+
+    os.chown(blocked, old_folders.execution.pw_uid, old_folders.execution.pw_gid)
+    _start(old_folders)
+
+    assert _owner_and_mode(blocked) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    assert _owner_and_mode(old_folders.path("41", "work", "notes.txt")) == (ACCOUNT_41, ACCOUNT_41, 0o600)
+    assert old_folders.mark().is_file()
