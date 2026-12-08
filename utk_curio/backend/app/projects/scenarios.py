@@ -57,6 +57,16 @@ def next_scenario_color(colors: Iterable[str]) -> str:
     return SCENARIO_COLORS[len(worn) % len(SCENARIO_COLORS)]
 
 
+def next_scenario_name(names: Iterable[str], skip: Iterable[str] = ()) -> str:
+    """The name ``Scenario N`` for the smallest N none of *names* or *skip*
+    is; ``nextScenarioName`` in ``scenarioEdits.ts``."""
+    taken = {*names, *skip}
+    n = 1
+    while f"Scenario {n}" in taken:
+        n += 1
+    return f"Scenario {n}"
+
+
 def _is_number(value: object) -> bool:
     return (
         isinstance(value, (int, float)) and not isinstance(value, bool)
