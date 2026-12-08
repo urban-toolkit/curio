@@ -1015,9 +1015,7 @@ class CatalogMutations:
             # holds one, and the add goes on as that item's does.
             item = deepcopy(self._owner.get_dataset(dataset_id, dataflow_id=dataflow_id))
         if item.get("origin") == "hub":
-            from utk_curio.backend.app.datasets.install.installer import install_dataset_from_catalog
-
-            self._copy_from_catalog(item, install_dataset_from_catalog)
+            self._copy_from_catalog(item)
 
         elif item.get("origin") == "computed":
             # ── Promote a node-computed output to a persistent installed dataset.
@@ -1170,26 +1168,34 @@ class CatalogMutations:
         self._list_collections_named(dataflow_id, item["id"])
         return installed_item
 
-    def _copy_from_catalog(self, item: dict[str, Any], install, made: list[Path] | None = None) -> None:
-        """The shared catalog's *item* copied into the account's store by
-        *install*: the installer, or its form for a caller that holds the
-        folder's install lock (``installer.install_from_catalog_under_the_lock``).
-        *item* becomes what an add lists of the copy: its data file, size and
-        folder, its counts where the catalog's manifest gives none, written
-        into the copy's manifest too, and the origin ``imported``. *made*,
-        when given, receives the copy's folder where the copy made it, the
-        store holding none (``InstallResult.made``)."""
+    def _copy_from_catalog(
+        self, item: dict[str, Any], *, under_the_lock: bool = False, made: list[Path] | None = None,
+    ) -> None:
+        """The shared catalog's *item* copied into the account's store by the
+        installer, or, *under_the_lock*, by its form for a caller that holds
+        the install lock of the store's folder
+        (``installer.install_from_catalog_under_the_lock``). *item* becomes
+        what an add lists of the copy: its data file, size and folder, its
+        counts where the catalog's manifest gives none, written into the
+        copy's manifest too, and the origin ``imported``. *made*, when given,
+        receives the copy's folder where the copy made it, the store holding
+        none (``InstallResult.made``)."""
         dir_name = item.get("dirName")
         if not dir_name:
             raise DatasetCatalogError("Catalog dataset is missing catalog directory metadata", 500)
         from utk_curio.backend.app.datasets.install.installer import (
             InstallerError,
+            install_dataset_from_catalog,
+            install_from_catalog_under_the_lock,
             resolve_installed_data_path,
         )
 
         user_key = self._paths._user_key()
         try:
-            result = install(user_key, dir_name)
+            if under_the_lock:
+                result = install_from_catalog_under_the_lock(user_key, dir_name)
+            else:
+                result = install_dataset_from_catalog(user_key, dir_name)
             if made is not None and result.made:
                 made.append(result.dest)
             data_path = resolve_installed_data_path(user_key, result.manifest)
@@ -1420,13 +1426,15 @@ class CatalogMutations:
         """Add each member of the layer group *group_id* to the dataflow, all
         of them listed at once.
 
-        Before its first copy the add takes the install lock of each member's
-        folder in the account's store, in their order by path
-        (:func:`install_locks`), and holds them all until every member is
-        copied: a member of the shared catalog is copied as an add of it
-        alone copies it, and one the store holds is looked at
-        (:meth:`_found_whole`), and resolved once more where it is gone or not
-        whole. A member that cannot be copied refuses the add in its words,
+        The members of the shared catalog are copied under the install lock
+        of each member's folder in the account's store, all held until every
+        copy is done (:meth:`_members_copied`), and each member the store
+        holds already is looked at under those locks first. Where one is gone
+        or not whole, the add lets go before any copy, resolves it once more,
+        as an add of it alone does, and takes the locks again for the copies,
+        with no second look: a dataset is resolved with no install lock held,
+        since its listing can rewrite a dataflow under that dataflow's own
+        lock. A member that cannot be copied refuses the add in its words,
         and the folders this add made, which no other action could use while
         it held them, go with their index rows before it lets go; a folder
         the store held before stays as it was. Once every member is copied,
@@ -1435,26 +1443,21 @@ class CatalogMutations:
         their rows name are listed after them (:meth:`_list_collections_named`),
         and a member with no folder in the store is added after them, as an
         add of it alone adds it."""
-        from utk_curio.backend.app.datasets.install import copy as dataset_copy
-
         member_ids = self._layer_group_member_ids(dataflow_id, group_id)
         if not member_ids:
             raise DatasetCatalogError("Dataset not found", 404)
-        user_key = self._paths._user_key()
         members = [deepcopy(self._owner.get_dataset(member_id, dataflow_id=dataflow_id)) for member_id in member_ids]
         folders = {member["id"]: self._store_folder(member) for member in members}
-        named = {folders[member["id"]]: member.get("title") or member["id"]
-                 for member in members if folders[member["id"]] is not None}
-        copied: list[dict[str, Any]] = []
-        made: list[Path] = []
-        with install_locks(named):
-            try:
-                for member in members:
-                    if folders[member["id"]] is not None:
-                        copied.append(self._member_copied(dataflow_id, member, named, made))
-            except Exception:
-                dataset_copy.forget_placed(user_key, made)
-                raise
+        not_whole = self._members_copied(members, folders, look=True)
+        if not_whole:
+            members = [
+                deepcopy(self._owner.get_dataset(member["id"], dataflow_id=dataflow_id))
+                if member["id"] in not_whole else member
+                for member in members
+            ]
+            folders = {member["id"]: self._store_folder(member) for member in members}
+            self._members_copied(members, folders, look=False)
+        copied = [member for member in members if folders[member["id"]] is not None]
         for item in copied:
             self._keep_its_producer(item)
         refs = [self._ref_from_item(item) for item in copied]
@@ -1471,28 +1474,41 @@ class CatalogMutations:
         # Return the group item so the response reflects the "all installed" state.
         return self._owner.get_dataset(group_id, dataflow_id=dataflow_id)
 
-    def _member_copied(
-        self, dataflow_id: str, item: dict[str, Any], held: dict[Path, str], made: list[Path],
-    ) -> dict[str, Any]:
-        """The layer group's member *item*, the install lock of its store
-        folder held among *held* (:meth:`_install_layer_group`), as the group
-        lists it: copied from the shared catalog under that lock, or, held by
-        the store already, looked at there, and resolved once more where it
-        is gone or not whole. *made* receives the folder a copy made."""
-        from utk_curio.backend.app.datasets.install.installer import install_from_catalog_under_the_lock
+    def _members_copied(
+        self, members: list[dict[str, Any]], folders: dict[str, Path | None], *, look: bool,
+    ) -> set[str]:
+        """Copy the layer group's *members* of the shared catalog into the
+        account's store, *folders* their folders there by id, each as an add
+        of it alone copies it, under the install lock of each member's
+        folder, taken in their order by path and held until every copy is
+        done (:func:`install_locks`). With *look*, each member the store
+        holds already is looked at first under those locks: the ids of those
+        gone or not whole are returned, nothing copied, for the add to
+        resolve them once more after it lets go
+        (:meth:`_install_layer_group`). A copy that fails takes back the
+        folders this hold made, with their index rows, before the locks are
+        let go, and refuses the add in its words."""
+        from utk_curio.backend.app.datasets.install import copy as dataset_copy
 
-        folder = self._store_folder(item)
-        if item.get("origin") != "hub" and folder is not None and not _whole(folder):
-            item = deepcopy(self._owner.get_dataset(item["id"], dataflow_id=dataflow_id))
-            folder = self._store_folder(item)
-            if folder not in held:
-                raise DatasetCatalogError(
-                    f"{item.get('title') or item['id']} changed while its group was added: add the group again.",
-                    409,
-                )
-        if item.get("origin") == "hub":
-            self._copy_from_catalog(item, install_from_catalog_under_the_lock, made)
-        return item
+        named = {folders[member["id"]]: member.get("title") or member["id"]
+                 for member in members if folders[member["id"]] is not None}
+        made: list[Path] = []
+        with install_locks(named):
+            gone = {
+                member["id"] for member in members
+                if look and member.get("origin") != "hub" and folders[member["id"]] is not None
+                and not _whole(folders[member["id"]])
+            }
+            if gone:
+                return gone
+            try:
+                for member in members:
+                    if member.get("origin") == "hub" and folders[member["id"]] is not None:
+                        self._copy_from_catalog(member, under_the_lock=True, made=made)
+            except Exception:
+                dataset_copy.forget_placed(self._paths._user_key(), made)
+                raise
+        return set()
 
     def uninstall_dataset(
         self,

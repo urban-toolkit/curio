@@ -63,10 +63,11 @@ class InstallerError(Exception):
 @dataclass(frozen=True)
 class InstallResult:
     """What an install put in the store: the dataset's manifest and its
-    folder, with *replaced* as each installer sets it. *made*, which only
-    :func:`install_dataset_from_catalog` sets, says the install made the
-    folder where the store held none: false where that install found the
-    folder holding its data file and left it as it was, or replaced a
+    folder, with *replaced* as each installer sets it. *made*, which only a
+    copy from the Data Catalog sets (:func:`install_dataset_from_catalog`
+    and :func:`install_from_catalog_under_the_lock`), says the install made
+    the folder where the store held none: false where that install found
+    the folder holding its data file and left it as it was, or replaced a
     folder that did not hold it."""
 
     manifest: DatasetManifest
@@ -171,7 +172,9 @@ def install_from_catalog_under_the_lock(user_key: str, dir_name: str, *, replace
     install lock of the store's folder, which is not taken again: an
     unpublish, which looks at the publisher's folder and sets it aside under
     that lock before it copies the entry
-    (``CatalogMutations._keep_the_publishers_copy``)."""
+    (``CatalogMutations._keep_the_publishers_copy``), and a layer group's
+    add, which holds the locks of all its layers' folders until each is
+    copied (``CatalogMutations._members_copied``)."""
     src, manifest = _catalog_entry(dir_name)
     return _install_from_catalog(user_key, dir_name, src, manifest, dataset_dir(user_key, dir_name), replace)
 
