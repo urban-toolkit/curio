@@ -108,6 +108,17 @@ def test_the_hosted_guests_account_has_a_number_of_its_own():
         accounts.uid_of(accounts.VISITORS_KEY)
 
 
+def test_a_run_is_a_hosted_guests_only_when_marked_true_and_for_the_shared_guest_account():
+    """The one rule ``/exec`` and ``/execJs`` both follow: the mark counts
+    only when it is exactly true, and only on a run of the shared guest
+    account."""
+    from utk_curio.sandbox.isolation import accounts
+
+    assert accounts.hosted_guests_run(True, "guest") is True
+    for mark, key in ((True, "41"), (True, None), ("true", "guest"), (1, "guest"), (None, "guest"), (False, "guest")):
+        assert accounts.hosted_guests_run(mark, key) is False, (mark, key)
+
+
 # ---------------------------------------------------------------------------
 # The runs, on Linux as the CI image starts the sandbox
 # ---------------------------------------------------------------------------
@@ -429,6 +440,144 @@ def test_the_hosted_guests_folder_goes_at_the_start_and_no_link_in_it_is_followe
 
     assert not os.path.lexists(os.path.join(hosted.guest_folder(), "media", "visitors"))
     assert (outside / "kept.txt").read_text() == CANARY
+
+
+# ---------------------------------------------------------------------------
+# JavaScript runs, each Node started through the exec wrapper
+# ---------------------------------------------------------------------------
+
+
+def _sent(route, code, *, user_key="guest", mark=None, input_path="", data_type="") -> dict:
+    """The reply of this sandbox's *route*, ``/exec`` or ``/execJs``, to
+    *code*, a node's body, run for *user_key* as the backend sends a run,
+    with ``visitor`` set to *mark* as given unless it is None, and the stored
+    output *input_path* of *data_type* as its input."""
+    from utk_curio.sandbox.app import app
+
+    node_type = "curio.builtin/js-computation" if route == "/execJs" else "curio.builtin/python-computation"
+    body = {
+        "code": code, "file_path": input_path, "nodeType": node_type, "dataType": data_type,
+        "save_dataset": False, "user_key": user_key,
+    }
+    if mark is not None:
+        body["visitor"] = mark
+    resp = app.test_client().post(route, json=body)
+    try:
+        return json.loads(resp.get_data(as_text=True))
+    finally:
+        resp.close()
+
+
+def _written_by_node(sandbox, name, code, **sent) -> dict:
+    """What *code*, JavaScript that writes JSON to the file ``__AT__`` names,
+    wrote there when run through ``/execJs`` as :func:`_sent` sends it."""
+    at = sandbox.drop / name
+    reply = _sent("/execJs", code.replace("__AT__", json.dumps(str(at))), **sent)
+    assert at.exists(), f"Node wrote nothing: {reply}"
+    return json.loads(at.read_text())
+
+
+#: JavaScript that writes the ids in its ``/proc/self/status`` and in that of
+#: a process it starts, its working directory, and its HOME's owner and mode.
+_JS_IDS = r"""
+const fs = await import('node:fs');
+const os = await import('node:os');
+const { execFileSync } = await import('node:child_process');
+const ids = (text) => Object.fromEntries(text.split('\n')
+  .filter((line) => /^(Uid|Gid|Groups):/.test(line))
+  .map((line) => [line.slice(0, line.indexOf(':')), line.slice(line.indexOf(':') + 1).trim().split(/\s+/).filter(Boolean)]));
+const home = fs.statSync(os.homedir());
+fs.writeFileSync(__AT__, JSON.stringify({
+  node: ids(fs.readFileSync('/proc/self/status', 'utf8')),
+  child: ids(execFileSync('cat', ['/proc/self/status'], { encoding: 'utf8' })),
+  cwd: process.cwd(), home: [home.uid, home.mode & 0o777],
+}));
+return 1;
+"""
+
+#: JavaScript that writes the uid it runs as.
+_JS_UID = "const fs = await import('node:fs');\nfs.writeFileSync(__AT__, JSON.stringify(process.getuid()));\nreturn 1;\n"
+
+
+def test_a_hosted_guests_javascript_node_runs_as_their_account(hosted):
+    """Node and what it starts run as the hosted guests' account, with the
+    execution account's group and the shared guest account's, in the launch
+    folder, as every account's Node does, with a HOME of the run's own that
+    is their account's at ``0700``."""
+    found = _written_by_node(hosted, "ids.json", _JS_IDS, mark=True)
+
+    group = hosted.execution.pw_gid
+    for who in ("node", "child"):
+        assert found[who]["Uid"] == [str(HOSTED_GUESTS)] * 4, found
+        assert found[who]["Gid"] == [str(HOSTED_GUESTS)] * 4, found
+        assert sorted(found[who]["Groups"], key=int) == sorted([str(group), str(GUEST_ACCOUNT)], key=int), found
+    assert os.path.realpath(found["cwd"]) == os.path.realpath(str(hosted.base)), found
+    assert found["home"] == [HOSTED_GUESTS, 0o700], found
+
+
+def test_the_mark_makes_a_run_the_hosted_guests_alike_in_both_languages(hosted):
+    """``/exec`` and ``/execJs`` follow one rule: a run of the shared guest
+    account marked exactly true runs as the hosted guests' account; a mark
+    of any other value, or on another account's run, changes nothing."""
+    cases = [("guest", True, HOSTED_GUESTS), ("guest", "true", GUEST_ACCOUNT), ("guest", 1, GUEST_ACCOUNT),
+             ("41", True, 2_000_041)]
+    ran = {}
+    for number, (key, mark, _uid) in enumerate(cases):
+        ran[("/exec", key, repr(mark))] = _ids(_sent("/exec", IDS, user_key=key, mark=mark))[0]
+        ran[("/execJs", key, repr(mark))] = _written_by_node(
+            hosted, f"uid-{number}.json", _JS_UID, user_key=key, mark=mark,
+        )
+
+    assert ran == {(route, key, repr(mark)): uid for route in ("/exec", "/execJs") for key, mark, uid in cases}
+
+
+def test_a_hosted_guests_javascript_node_reads_what_their_python_node_made_in_their_own_folder(hosted, monkeypatch):
+    """A JavaScript node downstream of a hosted guest's Python node: the
+    Python run writes a GeoTIFF in its folder in the hosted guests' folder,
+    their account's alone; the JavaScript node's input, a layer whose cells
+    come from that file, is read in a process of its own as their account,
+    which opens it."""
+    template = _geotiff(hosted.drop / "template.tif")
+    with open(template, "rb") as handle:
+        cells = handle.read().hex()
+    made = _answers(_exec((
+        "    derived = curio_derived_file('ds-1', '0123456789abcdef', 0)\n"
+        "    with open(derived['path'], 'wb') as handle:\n"
+        f"        handle.write(bytes.fromhex({cells!r}))\n"
+        "    print('path=' + derived['path'])\n"
+        "    return 1\n"
+    ), visitor=True, media_dir=_run_folder(VISITOR, KEPT)))
+    layer = hosted.base / "theirs.vrt"
+    layer.write_text(LAYER.format(source=escape(made["path"])), encoding="utf-8")
+    os.chmod(layer, 0o644)
+    stored = _stored_raster(layer)
+    read_by = _read_by(monkeypatch)
+
+    reply = _sent("/execJs", "return 1;", mark=True, input_path=stored, data_type="raster")
+
+    assert reply.get("stderr") == "", reply
+    assert read_by == [HOSTED_GUESTS]
+    theirs = os.path.realpath(os.path.join(hosted.guest_folder(), "media", "visitors"))
+    assert os.path.realpath(made["path"]).startswith(theirs + os.sep), made
+
+
+def test_a_hosted_guests_javascript_node_cannot_change_the_guest_accounts_files_or_signal_its_processes(hosted):
+    cached = _cached_object()
+    code = (
+        "const fs = await import('node:fs');\n"
+        "const tried = {};\n"
+        f"try {{ fs.appendFileSync({json.dumps(cached)}, 'v'); tried.appended = 'done'; }} "
+        "catch (error) { tried.appended = error.code; }\n"
+        "try { process.kill(__PID__, 0); tried.signalled = 'done'; } catch (error) { tried.signalled = error.code; }\n"
+        "fs.writeFileSync(__AT__, JSON.stringify(tried));\n"
+        "return 1;\n"
+    )
+    with _a_process_of_the_guest_account(hosted) as pid:
+        tried = _written_by_node(hosted, "tried.json", code.replace("__PID__", str(pid)), mark=True)
+
+    assert tried == {"appended": "EACCES", "signalled": "EPERM"}
+    with open(cached) as handle:
+        assert handle.read() == CANARY
 
 
 # ---------------------------------------------------------------------------

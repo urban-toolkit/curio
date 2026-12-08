@@ -430,3 +430,51 @@ def test_every_process_a_javascript_node_starts_ends_with_it_as_its_accounts_sys
         scenario_test(**{name: given[name] for name in inspect.signature(scenario_test).parameters})
     finally:
         record.kill_the_rest()
+
+
+#: The system account every hosted guest's run runs as (``accounts.VISITORS``),
+#: and the shared guest account's, whose group its runs hold.
+HOSTED_GUESTS = 18_777_216
+GUEST_ACCOUNT = 2_000_000
+
+
+@pytest.fixture
+def as_hosted_guests(as_the_account, monkeypatch):
+    """:func:`as_the_account`, with Node run for a hosted guest: a run of the
+    shared guest account that the backend marks theirs (``visitor``), in a
+    folder the hosted guests' account owns."""
+    from utk_curio.sandbox.app import worker
+
+    os.chown(as_the_account.work, HOSTED_GUESTS, HOSTED_GUESTS)
+    monkeypatch.setattr(
+        worker, "run_js_script", functools.partial(as_the_account.real_run, user_key="guest", visitor=True),
+    )
+    return as_the_account
+
+
+def test_a_hosted_guests_node_runs_as_the_hosted_guests_system_account(as_hosted_guests):
+    status, stderr = _ran(_READS_ITS_STATUS, as_hosted_guests.work, "READS_A_HOSTED_GUESTS_IDS")
+    assert status is not None, "\n".join(stderr)
+    assert status["Uid"].split() == [str(HOSTED_GUESTS)] * 4, status["Uid"]
+    assert status["Gid"].split() == [str(HOSTED_GUESTS)] * 4, status["Gid"]
+    assert sorted(status["Groups"].split(), key=int) == sorted(
+        [str(as_hosted_guests.account.pw_gid), str(GUEST_ACCOUNT)], key=int,
+    ), status["Groups"]
+
+
+@pytest.mark.parametrize("scenario", KILL_SCENARIOS)
+def test_every_process_a_javascript_node_starts_ends_with_it_as_the_hosted_guests_system_account(
+    scenario, as_hosted_guests, monkeypatch,
+):
+    # Owner rule, 11-07: every process a node starts ends when the node returns. Never weaken, skip or remove these tests.
+    """Each scenario of ``test_js_run_kills_at_return.py``, run by its own code
+    with Node as the hosted guests' system account, for a hosted guest's run:
+    what Node starts is that account's too, none can leave Node's process
+    group, and the run still kills it all when Node ends."""
+    record = kills._Record(as_hosted_guests.work / "started.json")
+    given = {"record": record, "tmp_path": as_hosted_guests.work, "monkeypatch": monkeypatch}
+    scenario_test = getattr(kills, scenario)
+    try:
+        scenario_test(**{name: given[name] for name in inspect.signature(scenario_test).parameters})
+    finally:
+        record.kill_the_rest()
