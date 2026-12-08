@@ -542,11 +542,10 @@ def run_through_node(
     # have changed since; an output no record names, or whose record says
     # nothing of what it read, is not known.
     ran_by = acting_key or exec_user_key or user_key
-    # The account the sandbox runs and reads for, as a play names it: under
-    # fork isolation the run reads that account's node libraries and files,
-    # and for an editor the owner invited, hers after his
-    # (``node_exec.library_keys_of``).
-    sandbox_key = acting_key or exec_user_key
+    # What each picked value is read for: the account each node's run below
+    # is for (its ``sandbox_key``), and for an editor the owner invited, hers
+    # after his (``node_exec.library_keys_of``).
+    read_key = acting_key or exec_user_key
     read_owners = library_keys_of(owners).get("library_keys", [])
     slice_reads = None if secrets else run_text.reads(
         list(dataset_paths or {}), list(collections or {}),
@@ -602,7 +601,7 @@ def run_through_node(
         try:
             resolved = spec.node_code(
                 node, "python" if is_py else "javascript", content_text,
-                picked=_picked_values(spec, node, outputs, session_id, account=sandbox_key, owners=read_owners),
+                picked=_picked_values(spec, node, outputs, session_id, account=read_key, owners=read_owners),
             )
         except CodeReferenceError as exc:
             resolved, widget_problem = content_text, str(exc)
@@ -625,7 +624,10 @@ def run_through_node(
             payload["dataset_paths"] = dict(dataset_paths)
         if dataset_formats:
             payload["dataset_formats"] = dict(dataset_formats)
-        # The account the run is for (``sandbox_key``, above).
+        # The account the run is for, as a play names it: under fork isolation
+        # the run reads that account's node libraries, and for an editor the
+        # owner invited, hers after his (``node_exec.library_keys_of``).
+        sandbox_key = acting_key or exec_user_key
         if sandbox_key:
             payload["user_key"] = sandbox_key
         if is_py:
