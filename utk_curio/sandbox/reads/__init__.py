@@ -186,6 +186,28 @@ def read(kind: str, inputs, options=None, *, isolation=None):
     return _read_in_a_child(kind, list(inputs), options, isolation)
 
 
+#: What gives the isolation the sandbox server makes its reads with
+#: (:func:`serve_own_reads_with`), or None in a process that serves none.
+_own_isolation = None
+
+
+def serve_own_reads_with(provider) -> None:
+    """Make *provider* what :func:`own_isolation` asks: the sandbox server's
+    (``api._read_isolation``), which gives the ``runner.IsolationConfig`` it
+    makes its reads with, None when it makes them in its own process, and
+    raises :class:`ReadRefused` when it cannot make one."""
+    global _own_isolation
+    _own_isolation = provider
+
+
+def own_isolation():
+    """The isolation the sandbox server makes its reads with, for a read its
+    own code makes, such as ``staging._wrapper_refs``: None in a process
+    that serves none, or whose reads are made in its own process."""
+    provider = _own_isolation
+    return provider() if provider is not None else None
+
+
 class ReadResult:
     """What a read made: its answer (:attr:`json`) and the files it left in
     its folder, read through :meth:`open` or :meth:`stream`. :meth:`close`

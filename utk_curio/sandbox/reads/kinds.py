@@ -83,6 +83,25 @@ def js_inputs(values, options, folder):
     return {"held": held}, [(INPUTS_FILE, "application/json")]
 
 
+def json_wrapper(values, options, folder):
+    """What a node's one input whose stored list or dict is the JSON file
+    *values* holds reads beside it, when it is an ``outputs`` wrapper: the
+    outputs it names, and whether an element it holds itself holds a
+    Python node's raster (``stored_inputs.wrapper_refs``); None for any
+    other value and for text that is no JSON. Only that answer leaves the
+    read; the value is parsed here."""
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util.stored_inputs import wrapper_refs
+
+    geo_open.require("json")
+    try:
+        with open(values[0], encoding="utf-8") as handle:
+            value = json.load(handle)
+    except ValueError:
+        return None, []
+    return wrapper_refs(value), []
+
+
 def dataset_extent(values, options, folder):
     """A dataset's extent, ``[west, south, east, north]`` in WGS84, or None:
     the file *values* holds, of the format ``format`` names
@@ -331,6 +350,7 @@ KINDS = {
     "artifact.raster": artifact_raster,
     "artifact.envelope": artifact_envelope,
     "js.inputs": js_inputs,
+    "json.wrapper": json_wrapper,
     "dataset.extent": dataset_extent,
     "bundle.zip": bundle_zip,
     "geo.preview": geo_preview,

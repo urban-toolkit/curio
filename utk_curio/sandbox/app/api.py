@@ -61,6 +61,7 @@ from utk_curio.sandbox.util.parsers import (
     shape_saved_paths,
     stored_table_levels,
 )
+from utk_curio.sandbox import reads as _own_reads
 from utk_curio.sandbox.reads import geo_open
 from utk_curio.sandbox.reads.geo_open import ReadInAChild
 from utk_curio.sandbox.util import envelopes
@@ -699,6 +700,10 @@ def _reads_go_to_children():
 
 
 geo_open.mark_server("sandbox", _reads_go_to_children)
+# The reads this server's own code makes, such as the one that tells the
+# outputs a large stored wrapper names (staging._wrapper_refs), are made as
+# its routes' reads are.
+_own_reads.serve_own_reads_with(_read_isolation)
 
 
 def _isolated_runner():

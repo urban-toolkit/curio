@@ -277,33 +277,41 @@ def stage_input(art_id, scratch_dir, *, session_id=None, slot="in", saved_paths=
     return spec
 
 
-def _stage_named_outputs(spec, value, scratch_dir, *, slot, session_id, saved_paths, names=None):
+def _stage_named_outputs(spec, held, scratch_dir, *, slot, session_id, saved_paths, names=None):
     """The outputs a node's one input names, when its stored value is a
     wrapper that names them (``stored_inputs.names_outputs``), each staged
     beside it as one of several inputs, in ``spec["refs"]`` by its place in
-    the wrapper (None for an element it holds itself). *value* is the staged
-    JSON, read from its file when None, and parsed only when it can be a
-    wrapper (:func:`_wrapper_in`). Each raster staged is named in *names*
+    the wrapper (None for an element it holds itself). *held* is the staged
+    JSON, read from its file when None, and told as :func:`_wrapper_refs`
+    tells it: a large wrapper is parsed only in a read of its own, and one
+    that holds a Python node's raster by its name fails the input here
+    (``stored_inputs.STORED_RASTER_BY_NAME``), as the run's own process
+    fails one parsed here. Each raster staged is named in *names*
     (:func:`stage_input`)."""
-    from utk_curio.sandbox.util.stored_inputs import is_ref, names_outputs, ref_name
+    from utk_curio.sandbox.util.stored_inputs import STORED_RASTER_BY_NAME
 
-    if value is None:
-        value = _wrapper_in((scratch_dir / spec["file"]).read_bytes())
-    if not names_outputs(value):
+    staged = scratch_dir / spec["file"]
+    named = _wrapper_refs(held, staged)
+    if named is None:
+        return
+    if named["rasters"] and staged.stat().st_size > WRAPPER_PARSED_HERE:
+        raise KeyError(STORED_RASTER_BY_NAME)
+    if not named["refs"]:
         return
     spec["refs"] = [
-        stage_input(ref_name(item), scratch_dir, session_id=session_id, slot=f"{slot}_{index}",
-                    saved_paths=saved_paths, read_as=READ_AS_CIRCLE, names=names)
-        if is_ref(item) else None
-        for index, item in enumerate(value["data"])
+        None if name is None else stage_input(
+            name, scratch_dir, session_id=session_id, slot=f"{slot}_{index}",
+            saved_paths=saved_paths, read_as=READ_AS_CIRCLE, names=names,
+        )
+        for index, name in enumerate(named["refs"])
     ]
 
 
 def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_as, names=None):
-    """``(spec, value)``: the input spec of *art_id* (:func:`stage_input`),
-    and the JSON value it staged when it parsed one, else None. A list or
-    dict the store keeps in its file is staged as the JSON it holds, none of
-    it parsed here: the run's own process parses it."""
+    """``(spec, held)``: the input spec of *art_id* (:func:`stage_input`),
+    and the JSON of the list or dict it staged when it held it here, else
+    None. A list or dict the store keeps in its file is staged as the JSON
+    it holds, none of it parsed here: the run's own process parses it."""
     try:
         kind, v_int, v_float, v_str, v_json, blob = _read_row(art_id, session_id)
     except Exception as store_error:
@@ -327,11 +335,11 @@ def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_
     if kind in ("list", "dict"):
         name = f"{slot}.json"
         if v_str:
-            (scratch_dir / name).write_bytes(_held_json(_resolve_stored_artifact_path(v_str)))
-            return _json_spec(name, read_as), None
-        value = json.loads(v_json)
-        _write_json(scratch_dir / name, value)
-        return _json_spec(name, read_as), value
+            held = _held_json(_resolve_stored_artifact_path(v_str))
+            (scratch_dir / name).write_bytes(held)
+            return _json_spec(name, read_as), held
+        _write_json(scratch_dir / name, json.loads(v_json))
+        return _json_spec(name, read_as), None
     return _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob,
                       session_id=session_id, slot=slot, names=names), None
 
@@ -537,36 +545,76 @@ def read_outputs_wrapper(art_id, *, session_id=None):
     resolves it here -- reading the store is exactly what the child cannot do --
     and hands the child the same per-slot list the live shape produces.
 
-    Returns None when the artifact is anything else, so the caller can fall
-    back to staging it as an ordinary input. Its JSON is read up to the
-    limit, and refused in words when it holds more or cannot be
-    decompressed (``parsers._held_json``), and parsed only when it can be a
-    wrapper (:func:`_wrapper_in`).
+    Returns None when the artifact is anything else, or a wrapper of more
+    than :data:`WRAPPER_PARSED_HERE` of JSON, so the caller can fall back
+    to staging it as an ordinary input, whose wrapper a read of its own
+    tells (:func:`_wrapper_refs`). Its JSON is read up to the limit, and
+    refused in words when it holds more or cannot be decompressed
+    (``parsers._held_json``), and parsed only when it can be a wrapper
+    (:func:`_wrapper_in`).
     """
+    held = _stored_json(art_id, session_id)
+    wrapper = None if held is None else _wrapper_in(held)
+    return None if wrapper is None else wrapper["data"]
+
+
+def _stored_json(art_id, session_id):
+    """The JSON of the list or dict the store keeps as *art_id*, read up to
+    the limit (``parsers._held_json``), or None for any other kind. Raises
+    ``KeyError`` when *session_id* may read no row of it."""
     kind, _v_int, _v_float, v_str, v_json, _blob = _read_row(art_id, session_id)
     if kind not in ("list", "dict"):
         return None
     try:
-        held = _held_json(_resolve_stored_artifact_path(v_str)) if v_str else v_json.encode("utf-8")
+        return _held_json(_resolve_stored_artifact_path(v_str)) if v_str else v_json.encode("utf-8")
     except OSError:
         return None
-    wrapper = _wrapper_in(held)
-    return None if wrapper is None else wrapper["data"]
 
 
-#: How the JSON of a dict starts, as an ``outputs`` wrapper's does: white
-#: space, then the brace that opens it.
-_A_DICT = re.compile(rb"[ \t\n\r]*+\{")
+#: The most of a stored wrapper's JSON the sandbox server parses itself, as
+#: it parses a read's manifest: a larger one is parsed only in a read of its
+#: own (:func:`_wrapper_refs`).
+WRAPPER_PARSED_HERE = 1 << 20
+
+#: How many bytes of a larger wrapper's file :func:`_wrapper_refs` reads
+#: at a time, looking for what :func:`_may_name_outputs` looks for.
+_LOOK_BYTES = 1 << 20
+
+
+#: JSON's white space, which may come before the brace that opens a dict.
+_WHITE_SPACE = re.compile(rb"[ \t\n\r]*")
+
+
+def _may_name_outputs(chunks):
+    """Whether the JSON read as *chunks*, its bytes in order, can be an
+    ``outputs`` wrapper (``stored_inputs.is_outputs_wrapper``), told with
+    none of it parsed: a dict whose JSON spells ``outputs``, as it is or
+    with a ``\\u`` sequence."""
+    started = False
+    tail = b""
+    for chunk in chunks:
+        if not started:
+            first = _WHITE_SPACE.match(chunk).end()
+            if first == len(chunk):
+                continue
+            if chunk[first:first + 1] != b"{":
+                return False
+            started = True
+        joint = tail + chunk[:6]
+        if b"outputs" in chunk or b"\\u" in chunk or b"outputs" in joint or b"\\u" in joint:
+            return True
+        tail = chunk[-6:]
+    return False
 
 
 def _wrapper_in(held):
     """The ``outputs`` wrapper the JSON *held* is
     (``stored_inputs.is_outputs_wrapper``), or None. It is parsed only when
-    it can be one: a dict whose JSON spells ``outputs``, as it is or with a
-    ``\\u`` sequence. Any other JSON is left unparsed here."""
+    it can be one (:func:`_may_name_outputs`) and holds at most
+    :data:`WRAPPER_PARSED_HERE`. Any other JSON is left unparsed here."""
     from utk_curio.sandbox.util.stored_inputs import is_outputs_wrapper
 
-    if not _A_DICT.match(held) or (b"outputs" not in held and b"\\u" not in held):
+    if len(held) > WRAPPER_PARSED_HERE or not _may_name_outputs([held]):
         return None
     try:
         value = json.loads(held.decode("utf-8"))
@@ -575,40 +623,114 @@ def _wrapper_in(held):
     return value if is_outputs_wrapper(value) else None
 
 
+def _wrapper_refs(held=None, path=None):
+    """What a node's one input whose stored JSON is *held*, or the file
+    *path* when None, reads beside it (``stored_inputs.wrapper_refs``):
+    None for JSON that is no ``outputs`` wrapper, else the output each
+    element names and whether one it holds itself holds a Python node's
+    raster. JSON that cannot be one is left unparsed
+    (:func:`_may_name_outputs`). A wrapper of up to
+    :data:`WRAPPER_PARSED_HERE` is parsed here; a larger one only in a read
+    of its own (``reads/kinds.py``, ``json.wrapper``), made as this server
+    makes its reads (``reads.own_isolation``), whose answer alone reaches
+    this process. Raises ``reads.ReadRefused`` when that read is refused or
+    cannot be made, in words."""
+    from utk_curio.sandbox.util.stored_inputs import wrapper_refs
+
+    if held is None and os.path.getsize(path) <= WRAPPER_PARSED_HERE:
+        held = Path(path).read_bytes()
+    if held is None:
+        with open(path, "rb") as handle:
+            if not _may_name_outputs(iter(lambda: handle.read(_LOOK_BYTES), b"")):
+                return None
+    elif not _may_name_outputs([held]):
+        return None
+    elif len(held) <= WRAPPER_PARSED_HERE:
+        try:
+            value = json.loads(held.decode("utf-8"))
+        except ValueError:
+            return None
+        return _checked_refs(wrapper_refs(value))
+    return _checked_refs(_wrapper_refs_read(held, path))
+
+
+def _wrapper_refs_read(held, path):
+    """What the read ``json.wrapper`` answers for the JSON at *path*, or
+    for *held* when no file holds it, which is written for the read in a
+    folder of its own and removed with it."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.isolation import supervisor
+
+    folder = None
+    try:
+        if path is None:
+            folder = supervisor.make_scratch_dir(str(parsers._shared_data_dir()))
+            path = Path(folder) / "wrapper.json"
+            path.write_bytes(held)
+        result = reads.read("json.wrapper", [reads.file(path)], {}, isolation=reads.own_isolation())
+        try:
+            return result.json
+        finally:
+            result.close()
+    except reads.ReadFailed as failed:
+        raise reads.ReadRefused(500, "read-failed", str(failed)) from None
+    finally:
+        if folder is not None:
+            supervisor.cleanup_scratch(folder)
+
+
+def _checked_refs(told):
+    """*told*, what ``stored_inputs.wrapper_refs`` told of a wrapper, once
+    it holds what that tells: None, or ``{"refs", "rasters"}`` whose every
+    ref names an output by its id or is None. Anything else, such as a ref
+    that names an output by no id, is refused (``reads.ReadRefused``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    if told is None:
+        return None
+    if (isinstance(told, dict) and isinstance(told.get("refs"), list) and isinstance(told.get("rasters"), bool)
+            and all(name is None or isinstance(name, str) for name in told["refs"])):
+        return told
+    raise ReadRefused(500, "read-failed", "The outputs this input's wrapper names could not be told.")
+
+
 def outputs_wrapper_names(art_id, saved_path=None):
     """The outputs a persisted ``outputs`` wrapper stored as *art_id* names,
     which a run whose input it is reads too (``worker._expand_outputs_wrapper``,
     ``isolation/runner._build_input_spec``); [] for any other artifact, or
     none. With no row, the saved output's own file the backend names
     (*saved_path*), which a run reads in its place (``parsers.load_artifact``).
-    For the backend, which asks before a run. One whose JSON is refused
-    (``parsers._held_json``) is one it cannot describe, None: the run that
-    reads it is refused in the same words."""
+    For the backend, which asks before a run. Told as a run's staging tells
+    them (:func:`_wrapper_refs`). One whose JSON is refused
+    (``parsers._held_json``), or that a read could not tell, is one it
+    cannot describe, None: the run that reads it is refused in the same
+    words."""
     from utk_curio.sandbox.reads import ReadRefused
 
     try:
         try:
-            refs = read_outputs_wrapper(art_id, session_id=None)
+            held = _stored_json(art_id, None)
         except KeyError:
-            refs = _saved_wrapper_refs(art_id, saved_path) if saved_path else None
+            named = _saved_wrapper_refs(art_id, saved_path) if saved_path else None
+        else:
+            named = None if held is None else _wrapper_refs(held)
     except ReadRefused:
         return None
     names = []
-    for ref in refs or []:
-        name = ref.get("path") if isinstance(ref, dict) else ref
-        if isinstance(name, str) and name and name not in names:
+    for name in (named or {}).get("refs") or []:
+        if name and name not in names:
             names.append(name)
     return names
 
 
 def _saved_wrapper_refs(art_id, saved_path):
-    """The refs of the wrapper the saved output file *saved_path* holds, or
-    None. Only a file named as a node's JSON can hold one
+    """:func:`_wrapper_refs` of the saved output file *saved_path*, or None.
+    Only a file named as a node's JSON can hold a wrapper
     (``parsers.saved_output_kind``), read as a run reads it
-    (``parsers.load_saved_output``), compressed or not, and parsed only when
-    it can be a wrapper (:func:`_wrapper_in`): a frame, a raster or a
-    bundle holds none. One whose compressed JSON is refused raises
-    ``reads.ReadRefused``."""
+    (``parsers.load_saved_output``), compressed or not: a frame, a raster or
+    a bundle holds none. One whose JSON is refused, or holds more than the
+    limit, raises ``reads.ReadRefused``."""
+    from utk_curio.sandbox.reads import ReadRefused
     from utk_curio.sandbox.util.parsers import saved_output_kind
 
     try:
@@ -620,12 +742,17 @@ def _saved_wrapper_refs(art_id, saved_path):
     try:
         with open(path, "rb") as handle:
             first = handle.read(1)
-        compressed = path.name.endswith(".json.zlib") or first == b"\x78"
-        held = _held_json(path) if compressed else path.read_bytes()
+        if path.name.endswith(".json.zlib") or first == b"\x78":
+            return _wrapper_refs(_held_json(path))
+        if path.stat().st_size > parsers.MAX_JSON_BYTES:
+            raise ReadRefused(
+                400, "too-large",
+                f"This output holds more than {json_zlib.limit_in_words(parsers.MAX_JSON_BYTES)} of JSON, "
+                "more than Curio reads.",
+            )
+        return _wrapper_refs(path=path)
     except OSError:
         return None
-    wrapper = _wrapper_in(held)
-    return None if wrapper is None else wrapper["data"]
 
 
 def _stage_with_companions(source: Path, folder: Path) -> None:
