@@ -254,7 +254,8 @@ def apply(flow, request: dict[str, Any]) -> dict[str, Any]:
             if target is not None:
                 copied.append(target)
         if store and request.get("format") == "collection":
-            cached = _copy_cached_files(store, flow.owner_key, str(request["datasetId"]))
+            cached = _copy_cached_files(store, flow.owner_key, str(request["datasetId"]),
+                                        str(request.get(NAME) or request["datasetId"]))
         item = DatasetCatalogService(flow.user).install_dataset(flow.project_id, str(request["datasetId"]))
     except Exception:
         _forget_cached_files(flow.owner_key, str(request.get("datasetId")), cached)
@@ -267,62 +268,75 @@ def apply(flow, request: dict[str, Any]) -> dict[str, Any]:
 
 def refusal(exc: Exception) -> str | None:
     """Why an Apply that raised *exc* refused, in the words the owner is told;
-    None for a fault that is no refusal."""
+    None for a fault that is no refusal. An ``OSError`` is told by its reason
+    alone, so the words name no path of the server."""
     from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
 
     if isinstance(exc, DatasetCatalogError):
         return str(exc.args[0]) if exc.args else "the dataset could not be added"
-    if isinstance(exc, (DiscoveryError, OSError, ValueError)):
+    if isinstance(exc, OSError):
+        number = exc.errno
+        return os.strerror(number) if isinstance(number, int) and number > 0 else "its files could not be copied"
+    if isinstance(exc, (DiscoveryError, ValueError)):
         return str(exc)
     return None
 
 
 def _copy(from_key: str, to_key: str, dir_name: str) -> Path | None:
     """Copy the dataset folder *dir_name* from the store *from_key* into the
-    store *to_key*, whole or not at all, and index it there; None when that
-    store holds it already. Raises when the first store no longer holds it."""
+    store *to_key*, whole or not at all, and index it there, with the files
+    its rows need (``carry.into_account``); None when that store holds it
+    already. Raises when the first store no longer holds it, and, having
+    taken the copy back, when its folder or the files its rows need cannot
+    be copied, in words that say so and name no path
+    (``carry.files_not_copied``)."""
     from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+    from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
     if not from_key:
         raise DatasetCatalogError(NOT_FOUND, 404)
     source = dataset_dir(from_key, dir_name)
     try:
-        load_dataset_manifest(source)
+        manifest = load_dataset_manifest(source)
     except (ManifestError, OSError, ValueError) as exc:
         raise DatasetCatalogError("the dataset is no longer in the Data Catalog it was asked from", 409) from exc
     target = dataset_dir(to_key, dir_name)
     if (target / "manifest.json").is_file():
         return None
-    user_datasets_dir(to_key).mkdir(parents=True, exist_ok=True)
+    name = manifest.name or dir_name
     staging = target.with_name(f".{dir_name}.{uuid.uuid4().hex[:8]}.copy")
     try:
-        shutil.copytree(source, staging)
+        user_datasets_dir(to_key).mkdir(parents=True, exist_ok=True)
+        carry.copy_folder(source, staging, name)
         os.replace(staging, target)
+    except OSError as error:
+        raise carry.FilesNotCopied(name, error) from error
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
     index_repo.safe_upsert_from_dir(to_key, target)
     # What its rows need beyond the table: the files his nodes derived and the
-    # collections they came from (``datasets/install/carry.py``).
-    from utk_curio.backend.app.datasets.install import carry
-
+    # collections they came from (``datasets/install/carry.py``), which says
+    # why where they cannot be copied.
     try:
-        carry.into_account(carry.Account(from_key), to_key, [target])
-    except OSError:
-        logger.warning("What the rows of %s name could not be brought into the owner's account", dir_name,
-                       exc_info=True)
+        carry.into_account(carry.Account(from_key), to_key, [target], name=name)
+    except Exception:
+        _forget_copy(to_key, target)
+        raise
     return target
 
 
-def _copy_cached_files(from_key: str, to_key: str, dataset_id: str) -> list[Path]:
+def _copy_cached_files(from_key: str, to_key: str, dataset_id: str, dataset_name: str | None = None) -> list[Path]:
     """Copy the files of the collection *dataset_id* that the media cache of
     the store *from_key* holds, a bucket's or a service's, into the cache of the
     store *to_key*, each one it does not hold yet, within that cache's bound
     (``cache_collection.check_room``), each handed to the node that reads it.
     A collection of a folder holds none: its files are read where they are.
-    Returns the files copied.
+    Returns the files copied. A file that cannot be copied stops it, in words
+    that say why, naming the collection *dataset_name*, by default its id
+    (``carry.copy_open_file``).
 
     Both folders are reached by descriptor, following no link
     (``media_dirs.media_folder``), and only a regular file is copied, from
@@ -355,7 +369,7 @@ def _copy_cached_files(from_key: str, to_key: str, dataset_id: str) -> list[Path
             try:
                 for name, size in todo:
                     part = name + ".part"
-                    if _copy_file(source, name, target, part):
+                    if _copy_file(source, name, target, part, dataset_name or dataset_id):
                         cache_collection.land(functools.partial(target.rename_entry, part, target, name), to_key,
                                               dataset_id, size)
                         copied.append(name)
@@ -381,11 +395,14 @@ def _cached_names(user_key: str, dataset_id: str) -> set[str]:
         return {entry.name for entry in folder.entries() if entry.is_file(follow_symlinks=False)}
 
 
-def _copy_file(source, name: str, target, part: str) -> bool:
+def _copy_file(source, name: str, target, part: str, dataset_name: str) -> bool:
     """The regular file *name* of the folder *source* copied into the folder
     *target* as *part*, made anew there, the node's before a byte is
-    written; both folders open by descriptor. False, copying nothing, when
-    *name* is not a file the server opens (``exec_folders``)."""
+    written; both folders open by descriptor (``carry.copy_open_file``,
+    which says why one cannot be copied, naming the collection
+    *dataset_name*). False, copying nothing, when *name* is not a file the
+    server opens (``exec_folders``)."""
+    from utk_curio.backend.app.datasets.install import carry
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
@@ -393,15 +410,7 @@ def _copy_file(source, name: str, target, part: str) -> bool:
     except (exec_folders.NotARegularFile, FileNotFoundError):  # left out
         return False
     with handle:
-        target.remove(part)
-        done = False
-        try:
-            with os.fdopen(target.create(part), "wb") as out:
-                shutil.copyfileobj(handle, out)
-            done = True
-        finally:
-            if not done:
-                target.remove(part)
+        carry.copy_open_file(handle, target, part, dataset_name)
     return True
 
 

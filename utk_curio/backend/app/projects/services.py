@@ -656,12 +656,14 @@ def _to_summary(
 
 def _to_detail(
     p, spec=None, outputs=None, dataset_install_warnings=None, spec_revision=None,
-    categories=None,
+    categories=None, files_not_copied=None,
 ) -> ProjectDetail:
     """*spec_revision* is the project's write counter (memo dev/124) — the
     number a client holds as its basis, which counts every write rather than
     only client saves. ``None`` falls back to the database column, for a
-    caller that has no user key to read the counter with."""
+    caller that has no user key to read the counter with. *files_not_copied*
+    says which files could not be copied and why: a copy's outputs, or a
+    dataset an open or a create copies into the store."""
     return ProjectDetail(
         id=p.id,
         name=p.name,
@@ -678,7 +680,19 @@ def _to_detail(
         dataset_install_warnings=dataset_install_warnings or [],
         categories=categories or {},
         scenarios=scenarios.scenario_summaries(spec),
+        files_not_copied=files_not_copied,
     )
+
+
+def _said_together(words) -> Optional[str]:
+    """One answer's ``files_not_copied`` from the words of each copy that
+    could not be made: each said once, in order, or ``None`` when every
+    copy was made."""
+    said: List[str] = []
+    for each in words:
+        if each and each not in said:
+            said.append(each)
+    return " ".join(said) or None
 
 
 def _output_ref_dict(ref: OutputRef) -> dict:
@@ -884,7 +898,7 @@ def _merge_outputs(
 # Save
 # ---------------------------------------------------------------------------
 
-def _seed_dataset_defaults(user, ukey: str, project_id: str, spec: dict) -> dict:
+def _seed_dataset_defaults(user, ukey: str, project_id: str, spec: dict) -> tuple[dict, list[str]]:
     """Install the user's "in all projects" datasets into a brand-new project.
 
     The dataset half of "adds it to all your projects, present and future". The
@@ -899,35 +913,42 @@ def _seed_dataset_defaults(user, ukey: str, project_id: str, spec: dict) -> dict
     "the project could not be created".
 
     Returns the spec to carry forward: re-read from disk when anything was
-    installed, since the installer writes refs through its own repository.
+    installed, since the installer writes refs through its own repository;
+    and the words of each dataset whose files could not be copied, which the
+    create's answer says (``files_not_copied``), as a copy's does.
 
     Each install is made by the backend process that owns the new dataflow
     (``collaboration/owner_calls.py``), which the create's need not be.
     """
     from utk_curio.backend.app.datasets import defaults as dataset_defaults
+    from utk_curio.backend.app.datasets.install import carry
 
     try:
         wanted = dataset_defaults.load_dataset_defaults(ukey)
     except Exception:  # noqa: BLE001 - a bad defaults file is not fatal
-        return spec
+        return spec, []
     if not wanted:
-        return spec
+        return spec, []
 
     from utk_curio.backend.app.datasets.application import owner_operations as dataset_operations
 
     installed_any = False
+    not_copied: List[str] = []
     for dataset_id in sorted(wanted):
         try:
             owner_calls.run(dataset_operations.install, ukey, project_id, user_id=user.id, dataset_id=dataset_id)
             installed_any = True
         except Exception as exc:  # noqa: BLE001
+            words = carry.not_copied_words(exc)
+            if words:
+                not_copied.append(words)
             logger.warning(
                 "seed dataset default %s into project %s failed: %s",
                 dataset_id, project_id, exc,
             )
     if not installed_any:
-        return spec
-    return storage.read_spec(ukey, project_id) or spec
+        return spec, not_copied
+    return storage.read_spec(ukey, project_id) or spec, not_copied
 
 
 def seed_default_agents(user) -> None:
@@ -1232,7 +1253,7 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     # materialization step behind it, and a second copy of that would drift from
     # the real install within a release. Best-effort: a stale default must never
     # stop a project from being created.
-    effective_spec = _seed_dataset_defaults(user, ukey, project_id, effective_spec)
+    effective_spec, defaults_not_copied = _seed_dataset_defaults(user, ukey, project_id, effective_spec)
     # The answer carries the spec as it is on disk.
     effective_spec = storage.read_spec(ukey, project_id) or effective_spec
 
@@ -1251,23 +1272,32 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     # Copied once the new dataflow is committed: a copy waits for the copied
     # dataflow's spec lock, and none is waited for holding a write (#909).
     copied: List[OutputRef] = []
+    not_copied: Optional[str] = None
     if copied_from is not None:
+        from utk_curio.backend.app.datasets.install.carry import FilesNotCopied
+
         source_id, source_key = copied_from
+        reason = OUTPUT_NOT_FOUND
         try:
             copied = _copy_saved_outputs(
                 source_key, source_id, target_key=ukey, target_id=project_id, target_name=data.name, only=to_copy,
             )
+        except FilesNotCopied as refused:
+            # The files the outputs need could not be copied: no output came,
+            # and the copy's answer says why once, for the toast it shows.
+            reason = not_copied = str(refused)
         except Exception:  # noqa: BLE001 - as an install, a copy never blocks the create
             logger.exception("The saved outputs of %s could not be copied into %s", source_id, project_id)
         brought = {ref.node_id for ref in copied}
         install_warnings.extend(
-            {"node_id": node_id, "filename": filename, "reason": OUTPUT_NOT_FOUND}
+            {"node_id": node_id, "filename": filename, "reason": reason}
             for node_id, filename in to_copy.items() if node_id not in brought
         )
     return _to_detail(project, spec=effective_spec, outputs=persisted_refs + copied,
                       dataset_install_warnings=install_warnings,
                       spec_revision=storage.spec_revision(ukey, project_id),
-                      categories=_categories(user, project_id, effective_spec))
+                      categories=_categories(user, project_id, effective_spec),
+                      files_not_copied=_said_together([*defaults_not_copied, not_copied]))
 
 
 @owner_calls.operation("projects.write-created")
@@ -1805,8 +1835,9 @@ def load_project(user, project_id: str, *, last_results: bool = False) -> dict:
     # palette renders dirName-titled placeholders instead of real rows. Scoped to
     # this spec's refs, so opening a project never copies data it does not use.
     # Before the outputs are restored: one a node reads from such a dataset is
-    # restored from it.
-    ensure_dataflow_datasets_installed(ukey, storage.read_spec(ukey, project_id))
+    # restored from it. One whose files could not be copied is left out, and
+    # the answer says why (``files_not_copied``), as a copy's does.
+    not_copied = ensure_dataflow_datasets_installed(ukey, storage.read_spec(ukey, project_id))
     spec, readable, _missing = _saved_outputs(ukey, project_id)
     spec = _without_history(_with_effective_packages(spec, ukey, project_id))
 
@@ -1839,6 +1870,7 @@ def load_project(user, project_id: str, *, last_results: bool = False) -> dict:
         project, spec=spec, outputs=readable,
         spec_revision=storage.spec_revision(ukey, project_id),
         categories=_categories(user, project_id, opened),
+        files_not_copied=_said_together(not_copied),
     )
     return {
         "project": visitor_copies.with_spec(detail, own) if own is not None else detail,
@@ -2682,8 +2714,12 @@ def reconcile_guest_projects(user) -> int:
 
 def duplicate_project(user, project_id: str) -> ProjectDetail:
     """A copy of *project_id* under a new id, with every saved output its
-    source can still read (:func:`_copy_saved_outputs`)."""
+    source can still read (:func:`_copy_saved_outputs`). Where their files
+    cannot be copied, the copy has none of them, and its answer says why
+    (``files_not_copied``), as Save a copy's does."""
     import dataclasses
+
+    from utk_curio.backend.app.datasets.install.carry import FilesNotCopied
 
     src = repo.get_for_user(project_id, user.id)
     ukey = _user_dir_key(user)
@@ -2698,7 +2734,12 @@ def duplicate_project(user, project_id: str) -> ProjectDetail:
         thumbnail_accent=src.thumbnail_accent or "peach",
     )
     created = save_project(user, create_data, history_from=(ukey, project_id))
-    copied = _copy_saved_outputs(ukey, project_id, target_key=ukey, target_id=created.id, target_name=new_name)
+    try:
+        copied = _copy_saved_outputs(ukey, project_id, target_key=ukey, target_id=created.id, target_name=new_name)
+    except FilesNotCopied as refused:
+        return dataclasses.replace(
+            created, outputs=[], files_not_copied=_said_together([created.files_not_copied, str(refused)]),
+        )
     return dataclasses.replace(created, outputs=copied)
 
 
@@ -2722,9 +2763,13 @@ def _copy_saved_outputs(
     Each project is read or written under its own spec lock, one at a time
     (#941). Into another account, what the copied datasets' rows need beyond
     their tables comes too (``datasets/install/carry.py``): the runs' folders
-    they name, linked into its media folder under the same names, the
-    collections they name under their own ids, and each row's ``path``
-    pointed at its copy of the file.
+    they name, copied into its media folder under the same names, each file
+    its own, the collections they name under their own ids, and each row's
+    ``path`` pointed at its copy of the file, before any output is recorded.
+    Where the outputs' files cannot be copied, their folders or what their
+    rows need, a full disk among the reasons, none of the datasets placed
+    stays and no output is recorded: it raises ``carry.FilesNotCopied``,
+    whose words name the copied dataflow and say why.
     """
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
     from utk_curio.backend.app.datasets.install import carry
@@ -2741,6 +2786,7 @@ def _copy_saved_outputs(
         with storage.spec_write_lock(source_key, source_id):
             spec = storage.read_spec(source_key, source_id)
             manifest = storage.read_manifest(source_key, source_id) or {}
+            name = manifest.get("name") or "the dataflow"
             refs = _output_refs_from_manifest(manifest)
             if only is not None:
                 refs = [ref for ref in refs if only.get(ref.node_id) == ref.filename]
@@ -2750,7 +2796,7 @@ def _copy_saved_outputs(
                     try:
                         staged.append(dataset_copy.stage_computed_copy(
                             source_key, computed, target_key=target_key, node_id=ref.node_id,
-                            dataflow_id=target_id, dataflow_name=target_name,
+                            dataflow_id=target_id, dataflow_name=target_name, name=name,
                         ))
                     except InstallerError as exc:
                         logger.warning(
@@ -2765,13 +2811,15 @@ def _copy_saved_outputs(
         if not entries:
             return []
         with storage.spec_write_lock(target_key, target_id):
-            while staged:
-                copy = staged.pop(0)
-                try:
-                    placed = dataset_copy.place_staged_copy(target_key, copy)
-                    placed_folders.append(placed.dest)
-                except InstallerError as exc:
-                    logger.warning("A copied output could not be put in place in %s: %s", target_id, exc)
+            try:
+                while staged:
+                    copy = staged.pop(0)
+                    placed_folders.append(dataset_copy.place_staged_copy(target_key, copy, name=name).dest)
+                if target_key != source_key and placed_folders:
+                    carry.into_account(carry.Account(source_key), target_key, placed_folders, name=name)
+            except carry.FilesNotCopied:
+                dataset_copy.forget_placed(target_key, placed_folders)
+                raise
             refs = [
                 OutputRef(node_id=node, filename=entry["filename"], data_type=entry.get("data_type"))
                 for node, entry in entries.items()
@@ -2783,12 +2831,6 @@ def _copy_saved_outputs(
     finally:
         for copy in staged:
             dataset_copy.discard_staged_copy(copy)
-    if target_key != source_key and placed_folders:
-        try:
-            carry.into_account(carry.Account(source_key), target_key, placed_folders)
-        except OSError:
-            logger.warning("What the copied outputs of %s name could not be brought into %s",
-                           source_id, target_id, exc_info=True)
     return restored
 
 

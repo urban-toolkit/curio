@@ -143,6 +143,9 @@ class ProjectDetail(ProjectSummary):
     # artifact was missing at save time). Response-only, never persisted — lets
     # the client warn the user about a silently-skipped dataset.
     dataset_install_warnings: List[dict] = field(default_factory=list)
+    # Why a copy's outputs did not come, where their files could not be
+    # copied (Save a copy): said once, for the toast that says it is saved.
+    files_not_copied: Optional[str] = None
 
 
 @dataclass

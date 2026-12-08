@@ -1,7 +1,7 @@
 import React from "react";
 
 import type { MonitorStatus, MonitorStatusItem } from "../../api/monitorApi";
-import { useTooltipContent } from "../../components/tooltip/useTooltipContent";
+import { type TooltipTargetProps, useTooltipContent } from "../../components/tooltip/useTooltipContent";
 import { Chip } from "./StatTile";
 import {
   GROUP_TITLES,
@@ -36,15 +36,22 @@ export const StatusCard: React.FC<{ item: MonitorStatusItem; now: Date }> = ({ i
   );
 };
 
+/** The props that show *card* anywhere on a row, the row's only hover, and
+ *  make the row focusable, so the card shows to the keyboard too. The status
+ *  row's items and the AI row's models take them, so both rows answer a
+ *  hover alike. */
+export function useRowCard(card: React.ReactElement): TooltipTargetProps & { tabIndex: number } {
+  return { ...useTooltipContent(card), tabIndex: 0 };
+}
+
 const StatusItem: React.FC<{ item: MonitorStatusItem; now: Date }> = ({ item, now }) => {
-  const card = useTooltipContent(<StatusCard item={item} now={now} />);
+  const card = useRowCard(<StatusCard item={item} now={now} />);
   return (
     <Chip
       label={itemName(item)}
       value={chipText(item, now)}
       tone={statusTone(item)}
-      // Focusable, so the hover card shows to the keyboard too.
-      rowProps={{ ...card, tabIndex: 0, "data-testid": "monitor-status-item", "data-status-item": item.id }}
+      rowProps={{ ...card, "data-testid": "monitor-status-item", "data-status-item": item.id }}
     />
   );
 };

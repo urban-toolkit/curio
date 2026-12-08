@@ -44,10 +44,10 @@ from utk_curio.backend.app.datasets.domain.manifest import (
     DatasetManifest,
     ManifestError,
     load_dataset_manifest,
-    write_manifest,
 )
 from utk_curio.backend.app.datasets.infrastructure.file_meta import META_SIDECAR_SUFFIX
 from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+from utk_curio.backend.app.datasets.install import carry
 from utk_curio.backend.app.datasets.install.installer import (
     InstallerError,
     InstallResult,
@@ -90,13 +90,17 @@ def stage_computed_copy(
     node_id: str,
     dataflow_id: str,
     dataflow_name: str | None = None,
+    name: str | None = None,
 ) -> StagedCopy:
     """Copy the dataset at *source_dir_name* in the store of the account
     *source_key* to a staging folder in the store of the account *target_key*,
     the same or another, as ``computed.<dataflow>.<node>@1``, its manifest
     naming that node and dataflow as its producer, and its files linked
     (:func:`_link_written_once`). The caller holds the source project's spec
-    lock, so the folder is never read while a save rewrites it."""
+    lock, so the folder is never read while a save rewrites it. A copy that
+    cannot finish, a full disk among the reasons, leaves no staging folder
+    and raises ``carry.FilesNotCopied``, whose words say why, naming *name*,
+    by default the dataset's own."""
     if not dataflow_id or not node_id:
         raise InstallerError("A copied output needs the node and the dataflow that hold it.")
     source = dataset_dir(source_key, source_dir_name)
@@ -105,6 +109,7 @@ def stage_computed_copy(
     except ManifestError as exc:
         raise InstallerError(f"{source_dir_name} cannot be read: {exc}") from exc
 
+    words = name or manifest.name or source_dir_name
     dataset_id = computed_dataset_id(node_id, dataflow_id)
     dest = dataset_dir(target_key, f"{dataset_id}@1")
     if dest == source:
@@ -114,19 +119,17 @@ def stage_computed_copy(
         dest.parent.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=_STAGING_PREFIX, dir=dest.parent))
     except OSError as exc:
-        raise InstallerError(f"{source_dir_name} could not be copied: {exc}") from exc
+        raise carry.FilesNotCopied(words, exc) from exc
     folder = staging / dest.name
     now = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         # The manifest is left out and written anew: a link to the source's
         # would be the source's, and writing one would rewrite both.
-        shutil.copytree(
-            source, folder,
+        carry.copy_folder(
+            source, folder, words,
             ignore=lambda folder_path, names: ["manifest.json"] if Path(folder_path) == source else [],
             copy_function=_link_written_once,
-        )
-        write_manifest(
-            dataclasses.replace(
+            manifest=dataclasses.replace(
                 manifest,
                 id=dataset_id,
                 major=1,
@@ -136,27 +139,29 @@ def stage_computed_copy(
                 created_at=now,
                 updated_at=now,
             ),
-            folder,
         )
         copied = load_dataset_manifest(folder)
-    except (OSError, ManifestError) as exc:
+    except Exception as exc:
         shutil.rmtree(staging, ignore_errors=True)
-        raise InstallerError(f"{source_dir_name} could not be copied: {exc}") from exc
+        if isinstance(exc, carry.FilesNotCopied):
+            raise
+        raise carry.FilesNotCopied(words, exc) from exc
     return StagedCopy(folder=folder, manifest=copied)
 
 
-def place_staged_copy(user_key: str, staged: StagedCopy) -> InstallResult:
+def place_staged_copy(user_key: str, staged: StagedCopy, *, name: str | None = None) -> InstallResult:
     """Put *staged* where its dataset goes in the store of the account
     *user_key*, the one it was staged in, replacing the copy there, and index
     it. The caller holds the target project's spec lock, under which a save of
-    the target installs its outputs."""
+    the target installs its outputs. One that cannot be put in place raises
+    ``carry.FilesNotCopied``, naming *name*, by default the dataset's own."""
     dest = dataset_dir(user_key, staged.folder.name)
     try:
         if dest.exists():
             shutil.rmtree(dest, ignore_errors=True)
         os.replace(staged.folder, dest)
     except OSError as exc:
-        raise InstallerError(f"{staged.folder.name} could not be put in place: {exc}") from exc
+        raise carry.FilesNotCopied(name or staged.manifest.name or staged.folder.name, exc) from exc
     finally:
         discard_staged_copy(staged)
     return _index(user_key, InstallResult(manifest=staged.manifest, dest=dest, replaced=True))
@@ -168,3 +173,15 @@ def discard_staged_copy(staged: StagedCopy) -> None:
     staging = staged.folder.parent
     if staging.name.startswith(_STAGING_PREFIX):
         shutil.rmtree(staging, ignore_errors=True)
+
+
+def forget_placed(user_key: str, placed) -> None:
+    """Take the folders *placed*, the copies an action put in the store of
+    the account *user_key* before a later part of it failed, out of that
+    store and its index: a copy of several saved outputs, a drop of a
+    scenario or an add of a layer group that fails keeps none of them."""
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+
+    for folder in placed:
+        shutil.rmtree(folder, ignore_errors=True)
+        index_repo.safe_forget(user_key, folder.name)

@@ -89,6 +89,22 @@ def _seed_the_shared_guest():
             app.logger.warning("Could not ensure guest user on startup", exc_info=True)
 
 
+def _keep_published_files_fixed():
+    """The files each dataset published before publishing kept fixed copies
+    made fixed copies, once, with each add's name of them pointed at its
+    copy (``datasets/install/carry.py``, ``fixed_copies_at_start``). Startup
+    work (``DOES_STARTUP_WORK``), done before any other process serves."""
+    with app.app_context():
+        try:
+            from utk_curio.backend.app.datasets.install import carry
+
+            done = carry.fixed_copies_at_start()
+            if done:
+                app.logger.info("%s", done)
+        except Exception:
+            app.logger.warning("Could not make the published datasets' files fixed copies", exc_info=True)
+
+
 # In a start of several processes the launcher starts the others once this
 # one serves, so while it does the startup work it owns every dataflow, then
 # keeps no doc of one another process owns (owner_guard.py).
@@ -96,6 +112,7 @@ with owner_guard.before_the_others_serve(DOES_STARTUP_WORK):
     app = create_app(startup_work=DOES_STARTUP_WORK)
     if DOES_STARTUP_WORK:
         _seed_the_shared_guest()
+        _keep_published_files_fixed()
 
 
 @app.route('/health', methods=['GET'])

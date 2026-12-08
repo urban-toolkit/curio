@@ -29,8 +29,9 @@ from utk_curio.backend.app.common.record_clock import utc_now
 from utk_curio.backend.app.common.safe_paths import PathTraversalError, validate_component
 from utk_curio.backend.app.datasets.domain.constants import NETCDF_SIGNATURES, TIFF_SIGNATURES
 from utk_curio.backend.app.datasets.domain.onnx_model import is_onnx_model
+from utk_curio.backend.app.datasets.infrastructure import storage
 from utk_curio.backend.app.datasets.infrastructure.catalog_utils import title_from_filename
-from utk_curio.backend.app.datasets.infrastructure.storage import catalog_root, dataset_dir
+from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
 
 
 def _validate_store_filename(safe_filename: str) -> str:
@@ -116,12 +117,6 @@ def _left_out_data_file(dir_name: str, manifest: DatasetManifest, src: Path) -> 
         raise InstallerError(str(exc)) from exc
 
 
-def _place_copy(source: Path, target: Path) -> None:
-    """Copy *source* to *target* whole or not at all: the install counts as
-    complete once its data file is there."""
-    write_whole(target, lambda partial: shutil.copyfile(source, partial))
-
-
 def write_whole(target: Path, write: Callable[[Path], object]) -> None:
     """Have *write* make the file at *target* under a temporary name in the
     same folder, then move it into place, so a reader that finds *target*
@@ -142,7 +137,9 @@ def install_dataset_from_catalog(
     replace: bool = False,
 ) -> InstallResult:
     """Copy ``<repo_root>/datasets/<dirName>/`` into the user's dataset store."""
-    src = catalog_root() / dir_name
+    # The Data Catalog's folder, asked for at each call: a test that moves it
+    # moves this read too.
+    src = storage.catalog_root() / dir_name
     if not src.is_dir():
         raise InstallerError(f"catalog has no dataset {dir_name}")
 
@@ -173,29 +170,24 @@ def install_dataset_from_catalog(
         shutil.rmtree(dest)
         replaced = True
 
-    try:
-        shutil.copytree(src, dest)
-    except shutil.Error as exc:
-        # copytree() raises shutil.Error (collecting per-file errors) even when
-        # individual files fail to copy.  Clean up the partial destination so
-        # that the next install attempt can start from scratch.
-        if dest.exists():
-            shutil.rmtree(dest, ignore_errors=True)
-        raise InstallerError(f"Failed to copy dataset files: {exc}") from exc
-    if fetched is not None:
-        try:
-            _place_copy(fetched, dest / manifest.data_file)
-        except OSError as exc:
-            shutil.rmtree(dest, ignore_errors=True)
-            raise InstallerError(f"Failed to copy dataset files: {exc}") from exc
-    # What its rows need beyond the table, which publishing kept for it: the
-    # files its nodes derived and the collections they came from (``carry``).
+    # Its folder, the file the pip package leaves out once fetched, and what
+    # its rows need beyond the table, which publishing kept for it: the files
+    # its nodes derived and the collections they came from (``carry``). An
+    # add that cannot copy them keeps none of it, and says why.
     from utk_curio.backend.app.datasets.install import carry
 
+    name = manifest.name or dir_name
     try:
-        carry.from_catalog(dir_name, user_key, dest)
-    except (OSError, ValueError):
-        logger.warning("What the rows of %s name could not be brought with it", dir_name, exc_info=True)
+        carry.copy_folder(src, dest, name)
+        if fetched is not None:
+            carry.copy_file(fetched, dest / manifest.data_file, name)
+        carry.from_catalog(dir_name, user_key, dest, name=name)
+    except Exception as error:
+        shutil.rmtree(dest, ignore_errors=True)
+        if isinstance(error, carry.FilesNotCopied):
+            raise InstallerError(str(error), error.status) from error
+        logger.warning("The files of %s could not be copied", dir_name, exc_info=True)
+        raise InstallerError(carry.files_not_copied(name), 500) from error
 
     return _index(
         user_key,

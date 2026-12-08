@@ -139,13 +139,19 @@ def on_a_thread(call, pipe, *, seconds=10.0):
 
 def refused_or_done(call):
     """What *call* returned, or the error it raised refusing a link
-    (:data:`REFUSALS`); any other error is raised."""
+    (:data:`REFUSALS`), itself or as the reason of the words a copy says
+    it with (``carry.FilesNotCopied``); any other error is raised."""
     try:
         return call()
     except OSError as error:
         if error.errno not in REFUSALS:
             raise
         return error
+    except Exception as error:  # a copy's words: what refused is their reason
+        reason = error.__cause__
+        if not isinstance(reason, OSError) or reason.errno not in REFUSALS:
+            raise
+        return reason
 
 
 class Reached:

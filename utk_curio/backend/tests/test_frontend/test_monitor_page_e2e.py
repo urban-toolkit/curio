@@ -97,6 +97,10 @@ WAITING = "Waiting for the first check"
 AI_FIGURES = "Tokens, requests and failed over the last 7 days."
 #: The key of the AI row's endpoint file, which no request is sent with.
 AI_ROW_KEY = "not-a-key"
+#: Counts as the monitor's tables write them, in the browser's own Intl with
+#: formatCount's options (diagnosticsBundle.ts): 950, 1.2K, 3.4M.
+SHORT_COUNTS = """(counts) => counts.map((count) =>
+    new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(count))"""
 
 
 def _stamp(moment: datetime) -> str:
@@ -234,16 +238,25 @@ def _ai_row_says_what_the_checks_found(page, current_server: str, status_route: 
     expect(_model_chip(page, second_id)).to_have_text(f"Offline, last online {_shown(page, worked)}")
     expect(caption).to_have_text(
         f"1 of 2 online. Checked every hour; last check {_shown(page, checked)}. {AI_FIGURES}")
-    hover_until_tooltip_says(page, f'[data-model-status="{second_id}"]', "the second model's status card", [
-        second,
-        "Offline: HTTP 502",
-        f"Last online {_shown(page, worked)} (2 d ago)",
-        f"Last checked {_shown(page, checked)}",
-        "Used for agent runs of accounts that pick it in API Settings",
-    ], absent=("Curio's default",))
+    # The card shows anywhere on the model's line, as a status item's shows
+    # anywhere on its row: on its name, its chip and a count alike. It is the
+    # line's only hover: no cell asks for one of its own.
+    second_line = f'[data-testid="monitor-ai-model"][data-model-id="{second_id}"]'
+    for cell, part in ((1, "name"), (2, "chip"), (5, "requests")):
+        hover_until_tooltip_says(page, f"{second_line} > td:nth-child({cell})",
+                                 f"the second model's status card, on its {part}", [
+                                     second,
+                                     "Offline: HTTP 502",
+                                     f"Last online {_shown(page, worked)} (2 d ago)",
+                                     f"Last checked {_shown(page, checked)}",
+                                     "Used for agent runs of accounts that pick it in API Settings",
+                                 ], absent=("Curio's default",))
+    expect(ai.locator("[data-tooltip]")).to_have_count(0)
+    expect(ai.locator("[data-tooltip-content]")).to_have_count(2)
+    expect(ai.locator("tr[data-tooltip-content]")).to_have_count(2)
     page.keyboard.press("Escape")
-    move_pointer_away(page, f'[data-model-status="{second_id}"]')
-    no_tooltip(page, "the second model's status card, once the pointer left it", timeout=5000)
+    move_pointer_away(page, second_line)
+    no_tooltip(page, "the second model's status card, once the pointer left its line", timeout=5000)
     text = ai.inner_text()
     assert "gateway" not in text and AI_ROW_KEY not in text, text
     assert EMAIL.search(text) is None and IPV4.search(text) is None, text
@@ -463,13 +476,14 @@ def test_a_turn_on_curios_own_model_shows_in_llm_performance(app_frontend: Front
         line = page.locator(f'[data-testid="monitor-ai-model"][data-model-id="llm:{model}"]')
         line.wait_for(timeout=30000)
         expect(line.locator("td").first).to_have_text(f"{model}Curio default")
+        # Each count as the line shows it: the route's 7-day figure, written
+        # as the monitor writes a count (formatCount: 950, 1.2K, 3.4M). The
+        # line's card is its only hover, so no cell has a tooltip of its own.
+        figures = [week["inputTokens"], week["outputTokens"], week["requests"], week["failed"]]
         cells = line.locator("td")
-        assert [cells.nth(at).get_attribute("data-tooltip") for at in range(2, 6)] == [
-            f"{week['inputTokens']:,} input tokens",
-            f"{week['outputTokens']:,} output tokens",
-            f"{week['requests']:,} requests",
-            f"{week['failed']:,} of {week['requests']:,} requests failed",
-        ], line.inner_text()
+        for at, shown in enumerate(page.evaluate(SHORT_COUNTS, figures), start=2):
+            expect(cells.nth(at)).to_have_text(shown)
+        expect(line.locator("[data-tooltip]")).to_have_count(0)
     finally:
         api_json(f"{current_server}/api/testing/llm-deployment", token, method="DELETE")
 

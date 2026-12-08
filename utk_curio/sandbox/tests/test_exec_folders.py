@@ -6,6 +6,7 @@ descriptor-relative calls, each works by path."""
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import io
 import os
@@ -229,11 +230,13 @@ def test_the_anchor_and_its_way_must_be_closed_to_the_execution_account(status, 
     assert (exec_folders.why_open_to(status, NOBODY, {77}, next_owner=next_owner) is None) is closed
 
 
-def test_a_walk_to_a_base_checks_every_folder_on_its_way(tmp_path):
+def test_a_walk_to_a_base_checks_every_folder_on_its_way(tmp_path, monkeypatch):
     """Walked for an execution account, a base opens when every folder on
     its way is closed to that account; one of the account's on the way is
     refused, the message naming it and why, and the sandbox's start finds
-    it too."""
+    it too. The system's ``fs.protected_hardlinks`` reads 1 here, so the
+    start finds nothing else."""
+    monkeypatch.setattr(exec_folders, "protected_hardlinks", lambda: 1, raising=False)
     mine = os.stat(tmp_path).st_uid
     previous = os.umask(0o022)
     try:
@@ -252,6 +255,35 @@ def test_a_walk_to_a_base_checks_every_folder_on_its_way(tmp_path):
     way = os.path.realpath(tmp_path)
     assert way == named.group(1) or way.startswith(named.group(1).rstrip("/") + "/")
     assert len(findings) == 1 and named.group(1) in findings[0]
+
+
+def test_isolated_runs_need_protected_hardlinks(tmp_path, monkeypatch):
+    """The sandbox's start finds a system whose ``fs.protected_hardlinks``
+    is 0, read through one function of the module, in words that say how
+    to set it and keep it, and nothing where it is 1 or cannot be read. That
+    function reads the setting's file."""
+    read = getattr(exec_folders, "protected_hardlinks", None)
+    found = {}
+    previous = os.umask(0o022)
+    try:
+        for value in (1, None, 0):
+            monkeypatch.setattr(exec_folders, "protected_hardlinks", lambda value=value: value, raising=False)
+            found[value] = exec_folders.anchor_findings(tmp_path / "data", NOBODY)
+    finally:
+        os.umask(previous)
+
+    assert len(found[0]) == 1 and "fs.protected_hardlinks" in found[0][0], found
+    assert found[0] == [
+        "fs.protected_hardlinks is 0 on this system: isolated runs need it at 1 (on the host: "
+        "sysctl -w fs.protected_hardlinks=1, and a file in /etc/sysctl.d to keep it)."
+    ], found
+    assert (found[1], found[None]) == ([], []), found
+    setting = tmp_path / "protected_hardlinks"
+    setting.write_text("0\n", encoding="utf-8")
+    monkeypatch.setattr(exec_folders, "PROTECTED_HARDLINKS", str(setting), raising=False)
+    assert read is not None and read() == 0
+    setting.write_text("1\n", encoding="utf-8")
+    assert read() == 1
 
 
 def test_a_walk_stays_on_the_anchors_filesystem(tree, monkeypatch):
@@ -274,9 +306,13 @@ def test_a_walk_stays_on_the_anchors_filesystem(tree, monkeypatch):
 
 
 def test_a_hard_link_to_a_file_the_account_does_not_own_is_refused(tree):
-    """A file of several names opens only when it is the account's; a file
-    of one name opens whoever's it is."""
+    """A file of several names opens only when it is the account's, or a
+    fixed copy every account may read
+    (:func:`test_a_fixed_copy_with_several_names_is_opened`): one that not
+    every account may read is refused. A file of one name opens whoever's it
+    is."""
     folder_path = tree / "base" / "a" / "b"
+    os.chmod(tree / "source" / "s.txt", 0o600)
     os.link(tree / "source" / "s.txt", folder_path / "second.txt")
     with exec_folders.open_base(folder_path) as folder:
         folder.account = NOBODY
@@ -285,6 +321,127 @@ def test_a_hard_link_to_a_file_the_account_does_not_own_is_refused(tree):
         os.close(folder.open_fd("f.txt"))
         folder.account = os.stat(folder_path / "second.txt").st_uid
         os.close(folder.open_fd("second.txt"))
+
+
+def test_a_fixed_copy_with_several_names_is_opened(tree):
+    """A file of several names that is this process's own, that every
+    account may read and only this process may write, a fixed copy, opens
+    for any account; one its group may write, or that not every account may
+    read, does not."""
+    second = tree / "base" / "a" / "b" / "second.txt"
+    os.link(tree / "source" / "s.txt", second)
+    found = {}
+    for mode in (0o644, 0o664, 0o600):
+        os.chmod(second, mode)
+        with exec_folders.open_base(second.parent) as folder:
+            folder.account = NOBODY
+            try:
+                with folder.open_file(second.name) as handle:
+                    found[mode] = handle.read()
+            except exec_folders.NotARegularFile:
+                found[mode] = None
+
+    assert found[0o644] == b"source", "a fixed copy of several names was not opened"
+    assert (found[0o664], found[0o600]) == (None, None), found
+
+
+def test_the_module_only_reads_a_fixed_copy_or_takes_a_name_of_it_away(tree):
+    """Where a fixed copy has names in a folder of the account's, a take
+    removes its name there, a copy or a new file in place of a name of it
+    leaves it as it was, and a second name of it is the same file: no call
+    of the module writes, truncates, chmods or chowns it. A file of several
+    names its group may write, or that not every account may read, is not
+    opened."""
+    fixed = tree / "source" / "s.txt"
+    os.chmod(fixed, 0o644)
+    folder_path = tree / "base" / "a" / "b"
+    for name in ("taken.txt", "copied.txt", "made.txt", "linked.txt"):
+        os.link(fixed, folder_path / name)
+    before = os.lstat(fixed)
+
+    with exec_folders.open_base(folder_path) as folder:
+        folder.account, folder.owner = NOBODY, NOBODY
+        folder.take("taken.txt")
+        folder.copy_in(io.BytesIO(b"copied"), "copied.txt")
+        with pytest.raises(FileExistsError):
+            os.close(folder.create("made.txt"))
+        with contextlib.suppress(exec_folders.NotARegularFile):  # not opened: no second name made
+            folder.link_in(folder, "linked.txt", "again.txt")
+
+    after = os.lstat(fixed)
+    assert fixed.read_bytes() == b"source"
+    assert (after.st_uid, after.st_gid, stat.S_IMODE(after.st_mode)) == (before.st_uid, before.st_gid, 0o644)
+    assert not os.path.lexists(folder_path / "taken.txt")
+    assert (folder_path / "copied.txt").read_bytes() == b"copied"
+    for mode in (0o664, 0o600):
+        os.chmod(fixed, mode)
+        with exec_folders.open_base(folder_path) as folder:
+            folder.account = NOBODY
+            with pytest.raises(exec_folders.NotARegularFile):
+                os.close(folder.open_fd("made.txt"))
+
+
+def test_a_fixed_copy_of_several_names_is_not_moved_in(tree):
+    """A move hands what it moves to the folder's account first: a fixed
+    copy of several names is refused, and its other name keeps its owner,
+    its mode and its place."""
+    moved = tree / "server.txt"
+    os.chmod(moved, 0o644)
+    other = tree / "source" / "other.txt"
+    os.link(moved, other)
+    before = os.lstat(other)
+    refused = False
+
+    with exec_folders.open_base(tree / "base") as base, base.reach(["a", "b"]) as folder:
+        folder.owner = NOBODY
+        try:
+            folder.move_in(moved, "m.txt")
+        except exec_folders.NotARegularFile:
+            refused = True
+
+    after = os.lstat(other)
+    assert refused, "a fixed copy of several names was moved in"
+    assert (after.st_uid, stat.S_IMODE(after.st_mode), after.st_nlink) == (before.st_uid, 0o644, 2)
+    assert not os.path.lexists(tree / "base" / "a" / "b" / "m.txt")
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o664], ids=["read-by-none", "written-by-its-group"])
+def test_a_file_of_several_names_is_not_moved_in(tree, mode):
+    """A file of several names that is no fixed copy is refused by a move
+    too, whoever's it is, and its other name keeps its owner, its mode and
+    its place."""
+    moved = tree / "server.txt"
+    os.chmod(moved, mode)
+    other = tree / "source" / "other.txt"
+    os.link(moved, other)
+    before = os.lstat(other)
+    refused = False
+
+    with exec_folders.open_base(tree / "base") as base, base.reach(["a", "b"]) as folder:
+        folder.owner = NOBODY
+        try:
+            folder.move_in(moved, "m.txt")
+        except exec_folders.NotARegularFile:
+            refused = True
+
+    after = os.lstat(other)
+    assert refused, "a file of several names was moved in"
+    assert (after.st_uid, stat.S_IMODE(after.st_mode), after.st_nlink) == (before.st_uid, mode, 2)
+    assert not os.path.lexists(tree / "base" / "a" / "b" / "m.txt")
+
+
+def test_a_base_made_with_the_folders_above_it_makes_each_0755(tmp_path):
+    """A base made where the folders above it are not there yet makes each
+    of them, and the base, readable by every account and written by this
+    process alone, under the creation mask 000 too."""
+    previous = os.umask(0)
+    try:
+        exec_folders.open_base(tmp_path / "a" / "b" / "c", create=True).close()
+    finally:
+        os.umask(previous)
+
+    made = [tmp_path / "a", tmp_path / "a" / "b", tmp_path / "a" / "b" / "c"]
+    assert [oct(stat.S_IMODE(os.lstat(folder).st_mode)) for folder in made] == [oct(0o755)] * 3
 
 
 def test_isolation_off_runs_the_same_functions(tree, monkeypatch):
@@ -840,6 +997,38 @@ def test_a_tree_is_linked_in_as_its_source_is_read(tmp_path, monkeypatch):
     assert read_at_first_link and read_at_first_link[0] <= 2, (
         f"the first file was linked once {read_at_first_link[:1]} of the 40 entries were read"
     )
+
+
+def test_a_fixed_copy_put_on_another_filesystem_is_copied_once(tmp_path, monkeypatch):
+    """A fixed copy put into a folder on another filesystem than its own is
+    copied there once, as a file of its own, with no second name tried
+    first."""
+    (tmp_path / "source").mkdir()
+    (tmp_path / "target").mkdir()
+    fixed = tmp_path / "source" / "f.txt"
+    fixed.write_bytes(b"fixed")
+    os.chmod(fixed, 0o644)
+    calls = []
+    real_link_in, real_copy_in = exec_folders.Folder.link_in, exec_folders.Folder.copy_in
+
+    def link_in(folder, *args, **kwargs):
+        calls.append("link")
+        return real_link_in(folder, *args, **kwargs)
+
+    def copy_in(folder, *args, **kwargs):
+        calls.append("copy")
+        return real_copy_in(folder, *args, **kwargs)
+
+    monkeypatch.setattr(exec_folders.Folder, "link_in", link_in)
+    monkeypatch.setattr(exec_folders.Folder, "copy_in", copy_in)
+    with exec_folders.open_base(tmp_path / "source") as source, exec_folders.open_base(tmp_path / "target") as target:
+        target.dev = os.lstat(fixed).st_dev + 1  # the target's filesystem is another than the file's
+        exec_folders._link_fixed_copy(source, target, "f.txt")
+
+    copied = tmp_path / "target" / "f.txt"
+    assert calls == ["copy"], f"put on another filesystem by {calls}"
+    assert copied.read_bytes() == b"fixed"
+    assert os.lstat(copied).st_ino != os.lstat(fixed).st_ino, "the copy is a second name of the fixed copy"
 
 
 def test_a_folder_copied_to_another_filesystem_is_copied_as_it_is_read(tmp_path, monkeypatch):
