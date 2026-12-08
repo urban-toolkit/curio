@@ -56,7 +56,7 @@ USERNAME = f"pkg_refresh_{uuid.uuid4().hex[:10]}"
 
 
 def _package_store(backend: str, **body) -> dict:
-    """Call the dev-only store probe, server-side."""
+    """Call the test-only store probe, server-side."""
     req = Request(
         f"{backend}/api/testing/package-store",
         data=json.dumps(body).encode("utf-8"),

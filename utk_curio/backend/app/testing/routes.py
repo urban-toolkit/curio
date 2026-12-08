@@ -1,4 +1,4 @@
-"""Dev-only HTTP stubs for Playwright E2E tests.
+"""Test-only HTTP stubs for Playwright E2E tests.
 
 Instead of driving the signup form through the browser, a test fixture POSTs
 to ``/api/testing/stub-login`` to create (or fetch) a user + session, then
@@ -11,17 +11,19 @@ out-of-process door to the scripted LLM provider's reply queue, so an E2E test
 can drive a real agent turn against the running backend without a key or a
 network. See ``app/agents/testing_provider.py``.
 
-The blueprint is registered by ``create_app`` in every non-production
-environment (``CURIO_ENV != 'prod'``, see ``backend/config.py::_is_dev``), and
-**every route in it additionally requires ``CURIO_TESTING``**.
+The blueprint is registered by ``create_app`` only on a test rig that is not
+production: ``CURIO_TESTING`` set and ``CURIO_ENV != 'prod'`` (see
+``backend/config.py::_is_dev``). **Every route in it checks both again**, in
+:func:`_guard`.
 
-Both factors are needed. ``CURIO_ENV`` defaults to ``"dev"``, so registration
-alone would mount these on any deployment whose operator never set it, and
+Both factors are needed. ``CURIO_ENV`` defaults to ``"dev"``, so it alone
+would mount these on any deployment whose operator never set it, and
 ``stub-login`` issues a valid session for an arbitrary username with no
 password. ``CURIO_TESTING`` is the deliberate "this process is a test rig"
 signal: ``tests/conftest.py`` exports it at import time and the e2e harness
 passes it to the server subprocess it starts, so both suites see the routes and
-a normal ``curio.py start`` does not.
+a normal ``curio.py start`` does not. There a path under ``/api/testing``
+answers as any unknown path does.
 
 An app built with ``CURIO_TESTING`` also counts the requests it is serving
 (``in_flight.py``), so ``reset-db`` can wait for the ones a test's closed page
@@ -78,13 +80,15 @@ log = logging.getLogger(__name__)
 def _guard():
     """Refuse with 404 unless this is a dev environment *and* a test run.
 
-    Two factors, deliberately. ``_is_dev()`` alone is not a gate: ``CURIO_ENV``
-    defaults to ``"dev"`` (see ``backend/config.py``), so an operator who never
-    sets it gets these routes mounted on a real deployment. That matters more
+    Two factors, deliberately: the two ``create_app`` checks before it
+    registers this blueprint, read again here at each request, so the
+    registration and this guard are two locks. ``_is_dev()`` alone is not a
+    gate: ``CURIO_ENV`` defaults to ``"dev"`` (see ``backend/config.py``), so
+    a deployment whose operator never sets it runs as dev. That matters more
     here than anywhere else in Curio, because ``stub-login`` below issues a
     valid session for an arbitrary username with no password, and ``reset-db``
     empties tables. Requiring ``CURIO_TESTING`` as well means the endpoints
-    exist only when something deliberately said "this process is a test rig".
+    answer only when something deliberately said "this process is a test rig".
 
     ``tests/conftest.py`` exports ``CURIO_TESTING`` at import time and the e2e
     harness passes it to the server subprocess, so both suites are unaffected.
@@ -148,9 +152,10 @@ def _count_request_out(_exc=None):
 def _count_requests(state) -> None:
     """Give an app built for a test rig its request count.
 
-    Decided once, when the blueprint is registered: ``CURIO_ENV`` defaults to
-    dev, so a developer's own ``curio.py start`` mounts this blueprint too, and
-    without ``CURIO_TESTING`` its requests must not pass through any of this.
+    Decided once, when the blueprint is registered, which ``create_app`` does
+    only on a test rig. ``CURIO_TESTING`` is checked here too, so an app that
+    registers this blueprint without it never passes its requests through any
+    of this.
     """
     if not _is_testing():
         return

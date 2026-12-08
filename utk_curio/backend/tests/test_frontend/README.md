@@ -256,7 +256,7 @@ Use when auth is incidental setup rather than the subject of the test (e.g. `tes
 1. `POST /api/testing/stub-login` → create-or-find a user, return `{user, token, created}`. The password is stored only when the account is created; an existing account keeps the hash it had.
 2. `POST /api/testing/stub-project` → seed an empty `Project` owned by that user and return `{id, name, slug, …}`.
 
-The blueprint lives in [`utk_curio/backend/app/testing/routes.py`](../../app/testing/routes.py). `create_app` registers it whenever `_is_dev()` (`CURIO_ENV != 'prod'`), and a blueprint-level `before_request` then refuses with 404 unless **both** `_is_dev()` and `CURIO_TESTING` hold. `CURIO_ENV` defaults to `dev`, so the second factor is what keeps `stub-login` off an ordinary deployment. Helpers:
+The blueprint lives in [`utk_curio/backend/app/testing/routes.py`](../../app/testing/routes.py). `create_app` registers it only when **both** `_is_dev()` (`CURIO_ENV != 'prod'`) and `CURIO_TESTING` hold, and a blueprint-level `before_request` checks both again at each request, refusing with 404 unless they hold. `CURIO_ENV` defaults to `dev`, so the second factor is what keeps `stub-login` off an ordinary deployment. Helpers:
 
 | Helper | What it does |
 |---|---|
