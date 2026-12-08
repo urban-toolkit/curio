@@ -333,6 +333,26 @@ def test_an_entry_whose_data_file_is_missing_is_unpublished_with_no_copy(app, db
     assert _left_of(alice, dataset_id) == []
 
 
+@pytest.mark.parametrize("entry", ["unnamed-folder", "no-manifest"])
+def test_a_delete_that_unpublishes_an_entry_with_no_copy_answers_200(app, db, client, catalog_root, entry):
+    """alice deletes a dataset she published whose entry gives no copy, in a
+    folder not named for a dataset or with no manifest, and her store and
+    her dataflows hold nothing of it: the delete unpublishes it and answers
+    200, since the unpublish removed the entry."""
+    alice = _make_user(db, "alice", "alice-tok")
+    dataset_id = f"computed.{entry}"
+    if entry == "unnamed-folder":
+        pub_dir = _publish_dir(catalog_root, dataset_id, publisher=str(alice), folder=dataset_id)
+    else:
+        pub_dir = _publish_dir(catalog_root, dataset_id, publisher=str(alice))
+        (pub_dir / "manifest.json").unlink()
+
+    resp = client.delete(f"/api/datasets/{dataset_id}", headers=auth_headers("alice-tok"))
+
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    assert not pub_dir.exists()
+
+
 def test_a_directory_with_no_manifest_stays_removable(app, db, client, catalog_root):
     """Legacy/corrupt leftovers with no manifest at all skip the gate.
 
