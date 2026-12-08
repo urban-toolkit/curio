@@ -170,13 +170,6 @@ def install_dataset_from_catalog(
     # Before the destination is touched, so a failed download leaves it as it was.
     fetched = _left_out_data_file(dir_name, manifest, src)
 
-    replaced = False
-    if dest.exists():
-        # Either replace was requested or the previous install was incomplete –
-        # remove the stale/partial directory and start fresh.
-        shutil.rmtree(dest)
-        replaced = True
-
     # Its folder, the file the pip package leaves out once fetched, and what
     # its rows need beyond the table, which publishing kept for it: the files
     # its nodes derived and the collections they came from (``carry``). An
@@ -184,6 +177,17 @@ def install_dataset_from_catalog(
     from utk_curio.backend.app.datasets.install import carry
 
     name = manifest.name or dir_name
+    replaced = False
+    if dest.exists():
+        # Either replace was requested or the previous install was incomplete:
+        # remove the stale or partial directory and start fresh. One that
+        # cannot be removed refuses the install, in carry's words.
+        try:
+            shutil.rmtree(dest)
+        except OSError as error:
+            raise InstallerError(carry.files_not_copied(name, error), 500) from error
+        replaced = True
+
     try:
         carry.copy_folder(src, dest, name)
         if fetched is not None:
