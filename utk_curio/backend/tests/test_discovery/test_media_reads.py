@@ -13,7 +13,9 @@ opened here instead.
 
 from __future__ import annotations
 
+import contextlib
 import io
+import os
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -247,6 +249,62 @@ def test_a_collections_files_are_probed_by_the_sandbox(client, auth, app, discov
     assert dataset["collection"]["crs"] == ["EPSG:32616"]
 
 
+#: How a read ends without a result: the sandbox's exception for it, and its
+#: words. With isolation on, ``/read`` answers each 500, ``read-stopped`` or
+#: ``read-failed``.
+ENDED = {
+    "stopped": ("ReadStopped", "This read was stopped after 1 s."),
+    "failed": ("ReadFailed", "This read ended without a result."),
+}
+
+
+def _probes_end_without_a_result(monkeypatch, ended, when) -> None:
+    """Each read ``collection.probe`` whose files *when* picks ends without a
+    result, as *ended* names it, whether the sandbox makes it or this
+    process; every other read is made as it was."""
+    from utk_curio.sandbox import reads
+
+    exception, words = ENDED[ended]
+    real = reads.read
+
+    def read(kind, inputs, options=None, **kwargs):
+        if kind == "collection.probe" and when(inputs):
+            raise getattr(reads, exception)(words)
+        return real(kind, inputs, options, **kwargs)
+
+    monkeypatch.setattr(reads, "read", read)
+
+
+@pytest.mark.parametrize("ended", sorted(ENDED))
+@pytest.mark.parametrize("isolation", ["on", "off"])
+def test_a_batch_whose_read_ends_without_a_result_is_read_a_file_at_a_time(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, isolation, ended,
+):
+    """A read of a batch of a collection's files that ends without a
+    result, stopped or failed, is made again a file at a time, with
+    isolation on as with it off: an add of three rasters whose batch's read
+    ends so keeps each one's width and bands, and no row holds the batch's
+    words."""
+    import geopandas as gpd
+
+    files = _rasters(tmp_path / "made", "EPSG:32616", count=3)
+    _probes_end_without_a_result(monkeypatch, ended, lambda inputs: len(inputs) > 1)
+    asked = None
+    if isolation == "on":
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        asked = sandbox_reads.answered_here(monkeypatch)
+    else:
+        monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+
+    dataset, _row = _a_collection(client, auth, discovery_dir, tmp_path / "f", "rasters", files)
+
+    index = gpd.read_parquet(dataset["path"])
+    assert index["probe_error"].isna().all(), f"the rows say: {index['probe_error'].tolist()}"
+    assert list(index["width"]) == [4, 4, 4] and list(index["bands"]) == [1, 1, 1]
+    if asked is not None:
+        assert asked.count("collection.probe") == 4, f"the reads the sandbox was asked for: {asked}"
+
+
 def test_a_collection_block_names_systems_from_its_labels(app, discovery_dir, tmp_path, monkeypatch):
     """With isolation on, a collection's block names each coordinate system
     of its rasters by the label the read of its files gave (``crs_label``),
@@ -354,3 +412,41 @@ def test_cached_files_the_sandbox_cannot_describe_now_are_not_read_here(app, tmp
     rows = pd.read_parquet(dataset["path"])
     assert opened == [], f"opened here: {opened}"
     assert "duration_s" not in rows.columns or rows["duration_s"].isna().all(), rows.to_dict("records")
+
+
+@pytest.mark.parametrize("ended", sorted(ENDED))
+@pytest.mark.parametrize("isolation", ["on", "off"])
+def test_a_cached_file_whose_read_ends_without_a_result_says_why(app, tmp_path, monkeypatch, isolation, ended):
+    """The details of a collection's cached clips, read in a batch that ends
+    without a result, stopped or failed, are read again a clip at a time,
+    with isolation on as with it off: the clip whose own read ends so says
+    why in its row's ``probe_error``, and the clip beside it gets its
+    details."""
+    import pandas as pd
+
+    from utk_curio.backend.app.discovery.application import cache_collection
+
+    from .test_cache_collection import CLIP, _index
+
+    dataset = _index(tmp_path, ["walks/a.mp4", "walks/b.mp4"])
+    index = pd.read_parquet(dataset["path"])
+    index["bytes"] = CLIP.stat().st_size
+    index.to_parquet(dataset["path"], index=False)
+    whole, ends = (cache_collection.cached_name(row.file_id, row.ext) for row in index.itertuples())
+    _probes_end_without_a_result(
+        monkeypatch, ended, lambda inputs: any(os.path.basename(str(item.get("held"))) == ends for item in inputs),
+    )
+    if isolation == "off":
+        monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    with folder_links.confined(monkeypatch) if isolation == "on" else contextlib.nullcontext():
+        if isolation == "on":
+            sandbox_reads.answered_here(monkeypatch)
+        folder = cache_collection.objects_dir(KEY, dataset["id"])
+        for name in (whole, ends):
+            (folder / name).write_bytes(CLIP.read_bytes())
+
+        cache_collection._read_cached_details(KEY, dataset)
+
+    rows = pd.read_parquet(dataset["path"]).set_index("relpath").to_dict("index")
+    assert rows["walks/a.mp4"].get("duration_s") == pytest.approx(1.0), rows
+    assert ENDED[ended][1] in str(rows["walks/b.mp4"].get("probe_error")), rows
