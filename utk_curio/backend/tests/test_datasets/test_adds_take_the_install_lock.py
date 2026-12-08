@@ -12,7 +12,10 @@ account's store kept no copy of a dataset its dataflow lists.
   answer 200, the account's folder holds the dataset's whole copy, with
   nothing else of it beside it, and each dataflow lists the dataset: where
   the second starts as the first is about to copy the folder, as the first
-  is about to make it, and while the first copies its files.
+  is about to make it, and while the first copies its files;
+- an add that cannot take the lock, its file finding no room, answers 500 in
+  words that say why, and the store and the dataflow hold nothing of the
+  dataset.
 
 The interleavings are forced with events, and every wait is bounded, so a
 missing wait fails at an assertion and never hangs. The database is a file,
@@ -22,6 +25,7 @@ thread helpers are ``test_unpublish_takes_the_install_lock.py``'s.
 """
 from __future__ import annotations
 
+import errno
 import importlib
 import json
 import os
@@ -171,3 +175,30 @@ def test_two_adds_of_one_catalog_dataset_at_once_both_keep_its_whole_copy(
         ("data/out.csv", ENTRY_BYTES), NOTES_BYTES, [f"{DATASET}@1"],
     )
     assert [_lists_it(bob, flow) for flow in flows] == [True, True]
+
+
+def test_an_add_that_cannot_take_the_install_lock_says_why_and_keeps_nothing(
+    file_db_app, bob, catalog, monkeypatch,
+):
+    """bob adds a dataset the Data Catalog holds, of which his store holds no
+    copy, where the file of his folder's install lock finds no room. The add
+    answers 500 in words that say why, his store holds nothing of the
+    dataset, and his dataflow does not list it."""
+    from utk_curio.backend.app.common import file_locks
+
+    _published(catalog, DATASET, "Curio")
+    flow = create_project(file_db_app.test_client(), TOKEN, name="Bob's streets")
+    lock = _his(bob).parent / f".{DATASET}@1.install.lock"
+    real = file_locks.interprocess_lock
+
+    def no_room_for_the_lock(lock_path, *args, **kwargs):
+        if Path(lock_path) == lock:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(lock_path))
+        return real(lock_path, *args, **kwargs)
+
+    monkeypatch.setattr(file_locks, "interprocess_lock", no_room_for_the_lock)
+
+    added = _add(file_db_app, flow)
+
+    assert added == (500, f"The files of Street counts could not be copied: {os.strerror(errno.ENOSPC)}.")
+    assert (_left_of_it(bob), _lists_it(bob, flow)) == ([], False)
