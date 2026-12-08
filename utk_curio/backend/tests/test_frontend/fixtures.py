@@ -19,6 +19,7 @@ from playwright.sync_api import Page
 from . import diagnostics
 from .utils import (
     FrontendPage,
+    KEEP_VEGA_VIEWS_INIT,
     debug_log,
     REPO_ROOT,
     is_port_in_use,
@@ -629,6 +630,9 @@ def workflow_page(browser):
     # kept only when the test fails (see diagnostics.py).
     diagnostics.start_tracing(context)
     page = context.new_page()
+    # Every Vega view is kept from the page's start, so the checks of what a
+    # chart drew read it through its view (assert_vega_titles_whole).
+    page.add_init_script(KEEP_VEGA_VIEWS_INIT)
     page._curio_browser_log = []  # type: ignore[attr-defined]
 
     def _on_console(msg):

@@ -22,7 +22,7 @@ export interface PackageMetaHeaderProps {
   suggestionActive: boolean;
   /** The node the pills are on, which a request may name (a model dropped on it). */
   nodeId?: string;
-  /** The header is short of room for the node's title (`useHeaderPillsFit`):
+  /** The header is short of room for the node's title (`useHeaderFit`):
    * the category pill is left out, and PACKAGE shows its icon alone, the same
    * button with its name and tooltip. A pill that reads WAITING stays whole. */
   compact?: boolean;
