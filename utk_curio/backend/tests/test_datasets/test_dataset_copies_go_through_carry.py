@@ -47,6 +47,37 @@ scenario drop's (``FULL_STORE_DROPS`` in ``test_copy_under_spec_lock.py``),
 and each checks that its fault was met. An id that is no case fails here, and
 so does a case no function names: a new caller of a copy comes with the case
 that fills the disk under it, or with its reason.
+
+A listed function says why its copy fails, but its callers decide what the
+account is told. So the lever (:func:`_lever`) follows the callers of each
+function of :data:`CALLERS` and :data:`ALLOWED`, its starts, through every
+module of :data:`APP` to a fixpoint, up to a route, a socket's handler or a
+request's hook, whose callers are Flask's. It counts a call, a method's call
+and a function passed on as a value. A function it reaches catches the
+copy's error where a handler around the call names one of :data:`CATCHES`,
+or nothing, and its last statement raises nothing, or a ``suppress`` names
+one; it loops where the call is in a loop's body or a comprehension. Each
+that catches or loops is listed in :data:`REACHED`, with the starts whose
+error it meets there, what it does with the error, and the full-disk cases
+that prove what the account is told, or why none does: a new one fails the
+lever, and so does a listed one that no longer catches or loops.
+
+The lever reads the code and runs none of it. A method's call is followed
+to the classes its value may be of: ``self`` and ``cls``, a class's name, a
+constructor's call, a call of a function whose annotation or ``return``
+names a class, a parameter's annotation, a name a function or a module binds
+to one of those, and an attribute of ``self`` a class annotates or sets from
+one of those, or of any of those values; a value ``threading`` makes has no
+method of the backend's. A function a constructor's keyword hands a class
+that keeps it as an attribute of ``self`` is called where the class calls
+that attribute; any other function passed on is called where it is passed.
+A method named on a value whose class the lever cannot tell is followed
+nowhere: each such name of a method that passes the copy's error on is
+listed in :data:`UNRESOLVED`, with why that value's is none of them, and a
+new one fails the lever. A call by a name held in a string (``getattr``) is
+not followed, nor a handler that names an error by another name than those
+of :data:`CATCHES`; and no module refers, as it loads, to a function that
+passes the copy's error on.
 """
 from __future__ import annotations
 
@@ -188,8 +219,11 @@ CALLERS = {
     ),
     ("datasets/install/installer.py", "install_dataset_from_catalog"): Site(
         {"carry.copy_folder": 1, "carry.copy_file": 1, "carry.from_catalog": 1},
-        "an entry of the shared catalog, into an account: an add, and the publisher's own copy an unpublish keeps",
-        ("add", "unpublish"),
+        "an entry of the shared catalog, into an account: an add (an owner's Apply of a shared dataset, a layer "
+        "group's, an Add to all projects), the datasets an open's or a create's dataflow names, and the publisher's "
+        "own copy an unpublish keeps",
+        ("add", "apply-shared", "add-layer-group", "add-to-all-projects", "open-a-dataflow", "create-with-defaults",
+         "unpublish"),
     ),
     ("projects/services.py", "_copy_saved_outputs"): Site(
         {"carry.into_account": 1}, "what the rows of a copy's saved outputs need, into the copy's account",
@@ -320,6 +354,187 @@ ELSEWHERE = {
     ),
     ("reads.py", "_read_here"): Site(
         {"shutil.copyfileobj": 1}, "the file a read made, into the file its caller asked for", NOT_A_DATASET,
+    ),
+}
+
+
+class Reached(NamedTuple):
+    """A function the copy's error reaches (:func:`_lever`) that catches it
+    and goes on, or runs the copy once per item: what the lever finds it
+    does, the starts whose error it meets there (:func:`_short`), what it
+    does with the error, and the ids of the full-disk cases that prove what
+    the account is told, or why none does."""
+
+    finds: str
+    meets: tuple[str, ...]
+    why: str
+    cases: tuple[str, ...] | str
+
+
+#: Why no full-disk case fails what a function the lever reaches does.
+DOWNLOAD = "a source's download, into the account's own store: no copy of a dataset's files"
+FETCH = ("a fetch on first use of a shipped file the pip package leaves out, which no test's catalog leaves out: it "
+         "says why itself (LeftOutFileUnavailable)")
+
+#: The starts an add of a dataset meets: an entry of the shared catalog's
+#: copy, or a node's output's.
+ADDS = ("bundle.install_computed_bundle_for_node", "installer.install_computed_file",
+        "installer.install_computed_file_for_node", "installer.install_dataset_from_catalog")
+#: The starts an import meets.
+IMPORTS = ("installer._install_imported", "mutations.CatalogMutations._install_imported_path")
+#: The start a fetch on first use meets.
+FETCHES = ("left_out_files._copy_folder",)
+
+#: Each function the copy's error reaches that catches it and goes on, or
+#: runs the copy once per item.
+REACHED = {
+    ("agents/application/proposals/acquire.py", "_add_to_the_dataflow"): Reached(
+        "catches, loops", ADDS,
+        "an agent's pick: each picked dataset added to the dataflow on its own, each refused one returned with its "
+        "error",
+        "an add (case add), each refused one said in its error's words by the pick: test_finder_follow_ups.py's "
+        "test_a_download_that_landed_but_could_not_join_the_dataflow_says_so",
+    ),
+    ("datasets/application/auto_install.py", "auto_install_node_output"): Reached(
+        "catches", ("bundle.install_computed_bundle_for_node", "installer.install_computed_file_for_node"),
+        "a node's output kept as its play ends", NODE_OUTPUT,
+    ),
+    ("datasets/application/editor_requests.py", "_copy_cached_files"): Reached(
+        "loops", ("editor_requests._copy_file",),
+        "an owner's Apply of a collection: each file of the asker's media cache, all taken back when one fails",
+        ("apply-collection",),
+    ),
+    ("datasets/application/editor_requests.py", "apply"): Reached(
+        "loops", ("editor_requests._copy",),
+        "an owner's Apply: each folder of the asker's dataset, all taken back when one fails",
+        ("apply-folder", "apply-folder-runs-folders"),
+    ),
+    ("datasets/application/listing.py", "CatalogListing._preview_layer_group"): Reached(
+        "loops", FETCHES, "a layer group's preview, a member at a time", FETCH,
+    ),
+    ("datasets/application/listing.py", "CatalogListing.resolve_execution_paths.resolve"): Reached(
+        "catches", FETCHES, "the path a run reads each dataset at, one it cannot have left out and said", FETCH,
+    ),
+    ("datasets/application/mutations.py", "CatalogMutations._import_gpkg_layers"): Reached(
+        "loops", ("installer._install_imported",), "an import of a GeoPackage, a dataset per layer", IMPORT,
+    ),
+    ("datasets/application/mutations.py", "CatalogMutations._import_osm_pbf_layers"): Reached(
+        "loops", ("installer._install_imported",), "an import of an OpenStreetMap extract, a dataset per layer", IMPORT,
+    ),
+    ("datasets/application/mutations.py", "CatalogMutations._install_layer_group"): Reached(
+        "loops", ADDS,
+        "an add of a layer group, a member at a time: what the add added taken back when one fails",
+        ("add-layer-group",),
+    ),
+    ("datasets/application/mutations.py", "CatalogMutations._list_collections_named"): Reached(
+        "catches, loops", ADDS, "the collections a dataset's rows name, listed with it in the dataflow",
+        "the collections her store holds and the shared catalog does not (carry.held, carry.collections_named), "
+        "which an add lists in the dataflow and copies nothing of",
+    ),
+    ("datasets/application/mutations.py", "CatalogMutations.delete_dataset"): Reached(
+        "catches", ("installer.install_dataset_from_catalog",),
+        "a delete: an unpublish that could not keep the publisher's copy, which the delete removes next, "
+        "unpublishes again with none",
+        "a delete keeps no copy: test_delete_ownership.py's "
+        "test_a_delete_whose_unpublish_cannot_copy_removes_the_entry_and_her_folder",
+    ),
+    ("datasets/application/mutations.py", "CatalogMutations.install_dataset_to_defaults"): Reached(
+        "catches, loops", ADDS,
+        "an Add to all projects: the dataset added to each of the account's dataflows, the answer naming each one "
+        "it could not be added to, with why",
+        ("add-to-all-projects",),
+    ),
+    ("datasets/application/mutations.py", "CatalogMutations.publish_dataset"): Reached(
+        "catches", ("installer.install_dataset_from_catalog",),
+        "a publish under a new id: the publisher's copy of the entry under it, once the entry is published",
+        "the publish is done by then, and an unpublish later makes her copy whole first or refuses (case unpublish)",
+    ),
+    ("datasets/install/bundle.py", "install_computed_bundle_for_node"): Reached(
+        "loops", ("installer._link_or_copy",), "a bundle's parts, a node's output in its own account's store",
+        NODE_OUTPUT,
+    ),
+    ("datasets/seed.py", "_install_missing"): Reached(
+        "catches, loops", ("installer.install_dataset_from_catalog",),
+        "each dataset an open's dataflow names, and at a start each the examples name, copied into the account: one "
+        "not copied is left out, and its words kept for the open's answer",
+        ("open-a-dataflow",),
+    ),
+    ("discovery/application/acquire.py", "DiscoveryAcquire._add_feed"): Reached(
+        "loops", ("mutations.CatalogMutations._install_imported_path",), "a GTFS feed's download, a dataset per table",
+        DOWNLOAD,
+    ),
+    ("discovery/application/gtfs.py", "convert"): Reached(
+        "loops", ("text_encoding.transcode_file_to_utf8",), "a GTFS feed's tables, each read as UTF-8", DOWNLOAD,
+    ),
+    ("discovery/application/service_acquire.py", "ServiceAcquire.acquire"): Reached(
+        "loops", IMPORTS, "a service's download, a dataset per answer", DOWNLOAD,
+    ),
+    ("discovery/service.py", "DiscoveryService.start_acquire._run"): Reached(
+        "catches", (*IMPORTS, "text_encoding.transcode_file_to_utf8"),
+        "a download's job, which ends failed in its error's words", DOWNLOAD,
+    ),
+    ("discovery/service.py", "DiscoveryService.start_cache._run"): Reached(
+        "catches", ("installer.update_collection",), "a Cache files job, which ends failed in its error's words",
+        DOWNLOAD,
+    ),
+    ("packages/application/factory_install.py", "model_source_for_draft"): Reached(
+        "loops", FETCHES, "the model a new package's node loads", FETCH,
+    ),
+    ("packages/application/model_packages.py", "_fetched"): Reached(
+        "loops", FETCHES, "the weights of a model the pip package leaves out", FETCH,
+    ),
+    ("packages/application/model_packages.py", "_resolve_models"): Reached(
+        "catches, loops", FETCHES, "the models a node's code names", FETCH,
+    ),
+    ("projects/services.py", "_auto_install_computed_outputs"): Reached(
+        "catches, loops",
+        ("bundle.install_computed_bundle_for_node", "installer.install_computed_file_for_node",
+         "installer.keep_installed_output"),
+        "a save's outputs, each kept in its own account's store", NODE_OUTPUT,
+    ),
+    ("projects/services.py", "_copy_saved_outputs"): Reached(
+        "catches, loops", ("copy.stage_computed_copy",),
+        "a copy's saved outputs, each staged, then placed: those placed taken back when one cannot be copied",
+        ("save-a-copy-own-account", "save-a-copy-another-account", "duplicate"),
+    ),
+    ("projects/services.py", "_seed_dataset_defaults"): Reached(
+        "catches, loops", ADDS,
+        "a create's datasets the account adds to all its dataflows, each added on its own: one not copied is left "
+        "out, and its words kept for the create's answer",
+        ("create-with-defaults",),
+    ),
+    ("projects/services.py", "duplicate_project"): Reached(
+        "catches", ("services._copy_saved_outputs",),
+        "a Duplicate, made without its outputs when their files cannot be copied, its answer saying why",
+        ("duplicate",),
+    ),
+    ("projects/services.py", "save_project"): Reached(
+        "catches", ("services._copy_saved_outputs",),
+        "Save a copy, made without its outputs when their files cannot be copied, its answer saying why",
+        ("save-a-copy-own-account", "save-a-copy-another-account"),
+    ),
+    ("scenario_catalog/infrastructure/projects.py", "copy_outputs"): Reached(
+        "loops", ("copy.stage_computed_copy",),
+        "a scenario drop: each saved output staged, then placed, those placed taken back when one cannot be",
+        ("scenario-drop",),
+    ),
+}
+
+
+class Unresolved(NamedTuple):
+    """The methods that pass the copy's error on that a function names on a
+    value whose class the lever cannot tell, and why that value's is none
+    of theirs."""
+
+    names: tuple[str, ...]
+    why: str
+
+
+#: Each function that names a method that passes the copy's error on, on a
+#: value whose class the lever cannot tell.
+UNRESOLVED = {
+    ("agents/application/proposals/cards.py", "_draft_card_payload"): Unresolved(
+        ("preview",), "result.preview, a field of a package build's result read as a value, which calls nothing",
     ),
 }
 
@@ -553,6 +768,606 @@ def _cases() -> set[str]:
     return {*ACTIONS, *FULL_STORE_DROPS}
 
 
+def _case_problems(tables, cases: set[str]) -> list[str]:
+    """What is wrong with the full-disk cases *tables*, each a dict of
+    entries with ``cases``, name, of the ids *cases*: an entry that names no
+    case and gives no reason, an id no case has, and a case no entry names."""
+    entries = [(where, entry) for table in tables for where, entry in table.items()]
+    problems = [f"names no full-disk case and gives no reason: {module}::{function}"
+                for (module, function), entry in entries if not entry.cases]
+    named = {case for _where, entry in entries if isinstance(entry.cases, tuple) for case in entry.cases}
+    problems += [f"an id no full-disk case has: {case}" for case in sorted(named - cases)]
+    problems += [f"a full-disk case no entry names: {case}" for case in sorted(cases - named)]
+    return problems
+
+
+# -- The lever: the callers the copy's error reaches -------------------------------
+#
+# A listed function says why its copy fails, but its callers decide what the
+# account is told. So the scan follows the callers of each function of
+# CALLERS and ALLOWED, the starts, to a fixpoint over APP, and stops at a
+# route, a socket's handler or a request's hook, whose callers are Flask's.
+# Each function reached that catches the copy's error, or runs the copy once
+# per item, is listed in REACHED with what it does with the error, and the
+# full-disk cases that prove it or why none does.
+
+#: The errors whose handler catches the copy's error, by their names: what
+#: carry, the installer, the catalog and a scenario drop raise, their bases,
+#: and ``shutil.Error``. A bare ``except`` catches too.
+CATCHES = frozenset({"BaseException", "Exception", "OSError", "IOError", "EnvironmentError", "Error",
+                     "DatasetCatalogError", "FilesNotCopied", "InstallerError", "CopyFailed"})
+
+#: The decorators that make a function an entry, whose callers are Flask's:
+#: a route, a socket's handler, a request's hook.
+ENTRY_DECORATORS = frozenset({"route", "get", "post", "put", "delete", "patch", "on", "on_event", "before_request",
+                              "after_request", "teardown_request", "before_app_request", "errorhandler"})
+
+#: The methods Python calls itself, which a reference to their class reaches.
+DUNDERS = frozenset({"__init__", "__post_init__", "__new__", "__enter__", "__exit__", "__call__"})
+
+#: The modules a call of which makes a value whose methods are not the
+#: backend's: ``threading``'s locks, semaphores and threads.
+OUTSIDE_MODULES = frozenset({"threading"})
+
+#: The class of a value :data:`OUTSIDE_MODULES` make, among the classes the
+#: lever tells.
+OUTSIDE = "<outside>"
+
+
+def _scopes(tree: ast.Module) -> dict[tuple[str, ...], ast.AST]:
+    """Each function and class *tree* defines, by its name with those it is
+    nested in."""
+    found: dict[tuple[str, ...], ast.AST] = {}
+
+    def visit(node: ast.AST, scope: tuple[str, ...]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                found[(*scope, child.name)] = child
+                visit(child, (*scope, child.name))
+            else:
+                visit(child, scope)
+
+    visit(tree, ())
+    return found
+
+
+def _is_entry(node: ast.AST) -> bool:
+    """Whether the function *node* is a route, a socket's handler or a
+    request's hook (:data:`ENTRY_DECORATORS`)."""
+    for decorator in getattr(node, "decorator_list", []):
+        target = decorator.func if isinstance(decorator, ast.Call) else decorator
+        if isinstance(target, ast.Attribute) and target.attr in ENTRY_DECORATORS:
+            return True
+    return False
+
+
+def _error_names(nodes) -> set[str]:
+    """The names *nodes*, errors as a handler or ``suppress`` names them, give."""
+    return {node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", "") for node in nodes}
+
+
+def _catches(handler: ast.ExceptHandler) -> bool:
+    """Whether *handler* catches the copy's error and goes on: it names one
+    of :data:`CATCHES`, or nothing, and its last statement raises nothing."""
+    if handler.type is not None:
+        named = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+        if not _error_names(named) & CATCHES:
+            return False
+    return not (handler.body and isinstance(handler.body[-1], ast.Raise))
+
+
+def _suppresses(item: ast.withitem) -> bool:
+    """Whether the ``with`` item *item* is a ``suppress`` of one of
+    :data:`CATCHES`."""
+    call = item.context_expr
+    if not isinstance(call, ast.Call):
+        return False
+    name = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", "")
+    return name == "suppress" and bool(_error_names(call.args) & CATCHES)
+
+
+def _own_nodes(function: ast.AST):
+    """The nodes of *function*, but those of the functions and classes it
+    defines."""
+    todo = list(ast.iter_child_nodes(function))
+    while todo:
+        node = todo.pop()
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            yield node
+            todo.extend(ast.iter_child_nodes(node))
+
+
+class _Program:
+    """What the lever reads of *trees*, modules by their paths in
+    :data:`APP`: each module's functions and classes, the names its imports
+    bind, each class's bases, and the classes of the values it can tell: a
+    function's annotated parameter, a name a function or a module binds to a
+    constructor's call or to the call of a function that returns a class's
+    value, by its annotation or a ``return`` of a constructor's call, an
+    attribute of ``self`` a class annotates or sets from such a call or from
+    such a name of its method, and an attribute of any of those."""
+
+    def __init__(self, trees: dict[str, ast.Module]):
+        self.defs = {module: _scopes(tree) for module, tree in trees.items()}
+        self.names = {
+            module: (_imports(ast.walk(tree), _package(module)),
+                     {node.name: f"{_dotted(module)}.{node.name}" for node in tree.body
+                      if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))})
+            for module, tree in trees.items()
+        }
+        self.classes = {f"{_dotted(module)}.{'.'.join(scope)}": (module, scope)
+                        for module, found in self.defs.items()
+                        for scope, node in found.items() if isinstance(node, ast.ClassDef)}
+        self.bases: dict[str, set[str]] = {name: set() for name in self.classes}
+        self.subs: dict[str, set[str]] = {name: set() for name in self.classes}
+        for name, (module, scope) in self.classes.items():
+            bound, own = self.names[module]
+            for base in self.defs[module][scope].bases:
+                for found in self._qualified(base, bound, own) & set(self.classes):
+                    self.bases[name].add(found)
+                    self.subs[found].add(name)
+        # Each function by its full name: a module's own, and a class's
+        # method by its class's; a class's name reaches its Python methods.
+        self.functions: dict[str, set[tuple[str, str]]] = {}
+        self.nested: dict[tuple[str, tuple[str, ...]], dict[str, tuple[str, str]]] = {}
+        self.method_names: set[str] = set()
+        for module, found in self.defs.items():
+            for scope, node in found.items():
+                if isinstance(node, ast.ClassDef):
+                    continue
+                where = (module, ".".join(scope))
+                owner = found.get(scope[:-1])
+                if len(scope) == 1 or isinstance(owner, ast.ClassDef):
+                    self.functions.setdefault(f"{_dotted(module)}.{'.'.join(scope)}", set()).add(where)
+                    if isinstance(owner, ast.ClassDef):
+                        self.method_names.add(scope[-1])
+                else:
+                    self.nested.setdefault((module, scope[:-1]), {})[scope[-1]] = where
+        for name in self.classes:
+            for dunder in DUNDERS:
+                self.functions.setdefault(name, set()).update(self.methods_named(self.ancestors(name), dunder))
+        self.returns: dict[str, set[str]] = {}
+        for module, found in self.defs.items():
+            bound, own = self.names[module]
+            for scope, node in found.items():
+                if len(scope) == 1 and not isinstance(node, ast.ClassDef):
+                    made = self._classes_in(node.returns, bound, own)
+                    for sub in ast.walk(node):
+                        if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Call):
+                            made |= self._classes_in(sub.value, bound, own)
+                    self.returns[f"{_dotted(module)}.{scope[0]}"] = made
+        # A function's names first, which a class's ``self.x = name`` reads.
+        self.local_types: dict[tuple[str, tuple[str, ...]], dict[str, set[str]]] = {}
+        self.local_values: dict[tuple[str, tuple[str, ...]], dict[str, list[ast.AST]]] = {}
+        self.module_types: dict[str, dict[str, set[str]]] = {module: {} for module in trees}
+        for module, found in self.defs.items():
+            bound, own = self.names[module]
+            for scope, node in found.items():
+                if not isinstance(node, ast.ClassDef):
+                    self._read_function(node, self.local_types.setdefault((module, scope), {}),
+                                        self.local_values.setdefault((module, scope), {}), bound, own)
+            self._read_names(trees[module].body, self.module_types[module], bound, own)
+        self.attr_types: dict[str, dict[str, set[str]]] = {name: {} for name in self.classes}
+        for module, found in self.defs.items():
+            bound, own = self.names[module]
+            for scope, node in found.items():
+                if isinstance(node, ast.ClassDef):
+                    self._read_class(module, scope, node, self.attr_types[f"{_dotted(module)}.{'.'.join(scope)}"],
+                                     bound, own)
+        # The functions a class keeps to call later: each keyword of its
+        # ``__init__`` it keeps as an attribute of ``self``, by the keyword,
+        # and the functions each construction in a function hands it.
+        self.callbacks: dict[str, dict[str, str]] = {name: {} for name in self.classes}
+        for name, (module, scope) in self.classes.items():
+            init = self.defs[module].get((*scope, "__init__"))
+            if isinstance(init, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                arguments = init.args
+                keywords = {argument.arg for argument in [*arguments.args, *arguments.kwonlyargs]}
+                for sub in ast.walk(init):
+                    if isinstance(sub, ast.Assign) and isinstance(sub.value, ast.Name) and sub.value.id in keywords:
+                        for target in sub.targets:
+                            if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) \
+                                    and target.value.id == "self":
+                                self.callbacks[name][sub.value.id] = target.attr
+        self.bindings: dict[tuple[str, str], set[tuple[str, str]]] = {}
+        handed = [(keyword.value, module, scope, holders)
+                  for module, found in self.defs.items() for scope, node in found.items()
+                  if not isinstance(node, ast.ClassDef)
+                  for call in _own_nodes(node) for keyword, holders in self.kept(call, module)]
+        grew = True
+        while grew:
+            grew = False
+            for value, module, scope, holders in handed:
+                functions = self.targets(value, module, scope)[0]
+                for holder in holders:
+                    if functions - self.bindings.get(holder, set()):
+                        self.bindings.setdefault(holder, set()).update(functions)
+                        grew = True
+
+    def kept(self, call: ast.AST, module: str) -> list[tuple[ast.keyword, set[tuple[str, str]]]]:
+        """The keywords of *call*, a construction of a class of :data:`APP`
+        in *module*, whose values the class keeps to call later, a name or
+        an attribute: each with the classes that keep it and their
+        attributes."""
+        if not isinstance(call, ast.Call):
+            return []
+        bound, own = self.names[module]
+        classes = self._qualified(call.func, bound, own) & set(self.classes)
+        found = []
+        for keyword in call.keywords:
+            holders = {(holder, self.callbacks[holder][keyword.arg])
+                       for name in classes for holder in self.ancestors(name)
+                       if keyword.arg in self.callbacks[holder]}
+            if holders and isinstance(keyword.value, (ast.Name, ast.Attribute)):
+                found.append((keyword, holders))
+        return found
+
+    def _qualified(self, node: ast.AST, bound, own) -> set[str]:
+        return _qualified(node, bound, own) if isinstance(node, (ast.Name, ast.Attribute)) else set()
+
+    def _classes_in(self, node: ast.AST | None, bound, own) -> set[str]:
+        """The classes of :data:`APP` an annotation or a constructor's call
+        names, and :data:`OUTSIDE` for a name of :data:`OUTSIDE_MODULES`."""
+        if isinstance(node, ast.Call):
+            return self._classes_in(node.func, bound, own)
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            names = self._qualified(node, bound, own)
+            outside = bool(names) and all(name.split(".")[0] in OUTSIDE_MODULES for name in names)
+            return (names & set(self.classes)) | ({OUTSIDE} if outside else set())
+        if isinstance(node, ast.Subscript):
+            parts = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+            return set().union(*(self._classes_in(part, bound, own) for part in parts))
+        if isinstance(node, ast.BinOp):
+            return self._classes_in(node.left, bound, own) | self._classes_in(node.right, bound, own)
+        return set()
+
+    def _made_by(self, call: ast.AST, bound, own) -> set[str]:
+        """The classes whose value *call* makes: a class's call, a call of a
+        function that returns one, or of :data:`OUTSIDE_MODULES`."""
+        if not isinstance(call, ast.Call):
+            return set()
+        names = self._qualified(call.func, bound, own)
+        return self._classes_in(call, bound, own) | set().union(*(self.returns.get(name, set()) for name in names))
+
+    def _read_names(self, body, types: dict[str, set[str]], bound, own) -> None:
+        """The classes of the names *body*, a module's, binds itself."""
+        for item in body:
+            if isinstance(item, ast.Assign):
+                for target in item.targets:
+                    if isinstance(target, ast.Name):
+                        types.setdefault(target.id, set()).update(self._made_by(item.value, bound, own))
+            elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                types.setdefault(item.target.id, set()).update(self._classes_in(item.annotation, bound, own))
+
+    def _read_class(self, module: str, scope: tuple[str, ...], node: ast.ClassDef, types: dict[str, set[str]],
+                    bound, own) -> None:
+        for item in node.body:
+            if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                types.setdefault(item.target.id, set()).update(self._classes_in(item.annotation, bound, own))
+        for method in node.body:
+            if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            names = self.local_types.get((module, (*scope, method.name)), {})
+            for sub in ast.walk(method):
+                if isinstance(sub, ast.Assign):
+                    kinds = self._made_by(sub.value, bound, own)
+                    if isinstance(sub.value, ast.Name):
+                        kinds |= names.get(sub.value.id, set())
+                    for target in sub.targets:
+                        if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) \
+                                and target.value.id == "self":
+                            types.setdefault(target.attr, set()).update(kinds)
+                elif isinstance(sub, ast.AnnAssign) and isinstance(sub.target, ast.Attribute) \
+                        and isinstance(sub.target.value, ast.Name) and sub.target.value.id == "self":
+                    types.setdefault(sub.target.attr, set()).update(self._classes_in(sub.annotation, bound, own))
+
+    def _read_function(self, node: ast.AST, types: dict[str, set[str]], values: dict[str, list[ast.AST]],
+                       bound, own) -> None:
+        arguments = node.args
+        for argument in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]:
+            types.setdefault(argument.arg, set()).update(self._classes_in(argument.annotation, bound, own))
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Assign):
+                for target in sub.targets:
+                    if isinstance(target, ast.Name):
+                        types.setdefault(target.id, set()).update(self._made_by(sub.value, bound, own))
+                        if isinstance(sub.value, (ast.Name, ast.Attribute)):
+                            values.setdefault(target.id, []).append(sub.value)
+            elif isinstance(sub, ast.AnnAssign) and isinstance(sub.target, ast.Name):
+                types.setdefault(sub.target.id, set()).update(self._classes_in(sub.annotation, bound, own))
+            elif isinstance(sub, ast.withitem) and isinstance(sub.optional_vars, ast.Name):
+                types.setdefault(sub.optional_vars.id, set()).update(self._made_by(sub.context_expr, bound, own))
+
+    def ancestors(self, name: str) -> set[str]:
+        """The class *name* and every class it comes from."""
+        return self._closure(name, self.bases)
+
+    def family(self, name: str) -> set[str]:
+        """The class *name*, every class it comes from and every class that
+        comes from it: what a value of it may be, and where its methods are."""
+        return self._closure(name, self.bases) | self._closure(name, self.subs)
+
+    @staticmethod
+    def _closure(name: str, way: dict[str, set[str]]) -> set[str]:
+        seen, todo = set(), [name]
+        while todo:
+            found = todo.pop()
+            if found not in seen:
+                seen.add(found)
+                todo.extend(way.get(found, ()))
+        return seen
+
+    def methods_named(self, classes, name: str) -> set[tuple[str, str]]:
+        """The methods called *name* the classes *classes* define."""
+        found = set()
+        for class_name in set(classes) - {OUTSIDE}:
+            module, scope = self.classes[class_name]
+            node = self.defs[module].get((*scope, name))
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                found.add((module, ".".join((*scope, name))))
+        return found
+
+    def own_class(self, module: str, scope: tuple[str, ...]) -> str | None:
+        """The class whose method *scope* is in, or holds it."""
+        for depth in range(len(scope), 0, -1):
+            if isinstance(self.defs[module].get(scope[:depth]), ast.ClassDef):
+                return f"{_dotted(module)}.{'.'.join(scope[:depth])}"
+        return None
+
+    def targets(self, node: ast.AST, module: str, scope: tuple[str, ...]) -> tuple[set, bool]:
+        """The functions of *trees* that *node*, a name or an attribute read
+        in *scope* of *module*, refers to, and whether it is a method's name
+        on a value whose class the lever cannot tell."""
+        if not (isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load)):
+            return set(), False
+        bound, own = self.names[module]
+        found = set().union(*(self.functions.get(name, set()) for name in _qualified(node, bound, own)))
+        if isinstance(node, ast.Name):
+            for depth in range(len(scope), -1, -1):
+                nested = self.nested.get((module, scope[:depth]), {})
+                if node.id in nested:
+                    found.add(nested[node.id])
+                    break
+            return found, False
+        receiver = node.value
+        home = self.own_class(module, scope)
+        if isinstance(receiver, ast.Name) and receiver.id == "self" and home:
+            for holder in self.family(home):
+                if node.attr in self.callbacks[holder].values():
+                    found |= self.bindings.get((holder, node.attr), set())
+        if node.attr not in self.method_names:
+            return found, False
+        if isinstance(receiver, ast.Call) and getattr(receiver.func, "id", None) == "super" and home:
+            return found | self.methods_named(self.ancestors(home) - {home}, node.attr), False
+        named = self._qualified(receiver, bound, own)
+        if named & set(self.classes):
+            classes = set().union(*(self.ancestors(name) for name in named & set(self.classes)))
+            return found | self.methods_named(classes, node.attr), False
+        classes = self.value_classes(receiver, module, scope)
+        if classes:
+            return found | self.methods_named(classes, node.attr), False
+        # A module's name, or a literal: its full name above says what it is.
+        literal = (ast.Constant, ast.JoinedStr, ast.Dict, ast.List, ast.Set, ast.Tuple)
+        return found, not (bool(named) or isinstance(receiver, literal))
+
+    def value_classes(self, node: ast.AST, module: str, scope: tuple[str, ...],
+                      seen: frozenset = frozenset()) -> set[str]:
+        """The classes the value *node*, read in *scope* of *module*, may be
+        of, those that come from them among them, as far as the lever tells
+        (:class:`_Program`); none when it cannot tell."""
+        bound, own = self.names[module]
+        home = self.own_class(module, scope)
+        if isinstance(node, ast.Name):
+            if node.id in ("self", "cls") and home:
+                return self.family(home)
+            for depth in range(len(scope), 0, -1):
+                where = (module, scope[:depth])
+                kinds = set(self.local_types.get(where, {}).get(node.id, set()))
+                if (where, node.id) not in seen:
+                    for value in self.local_values.get(where, {}).get(node.id, ()):
+                        kinds |= self.value_classes(value, module, scope[:depth], seen | {(where, node.id)})
+                if kinds:
+                    return self._families(kinds)
+            return self._families(self.module_types[module].get(node.id, set()))
+        if isinstance(node, ast.Call):
+            return self._families(self._made_by(node, bound, own))
+        if isinstance(node, ast.Attribute):
+            owners = self.value_classes(node.value, module, scope, seen)
+            kinds = set().union(*(self.attr_types.get(name, {}).get(node.attr, set())
+                                  for owner in owners for name in self.ancestors(owner)))
+            return self._families(kinds)
+        return set()
+
+    def _families(self, kinds) -> set[str]:
+        return set().union(*(self.family(kind) for kind in kinds))
+
+
+class _Graph(NamedTuple):
+    """The references between the functions of a program: each function's,
+    with whether a handler around it catches the copy's error and whether a
+    loop runs it once per item; the references made as a module is imported
+    or a class is made, outside any function; the methods each function
+    names on a value whose class the lever cannot tell; the entries; and the
+    methods, by their names."""
+
+    edges: dict[tuple[str, str], set[tuple[tuple[str, str], bool, bool]]]
+    at_import: dict[tuple[str, str], set[tuple[str, str]]]
+    untold: dict[tuple[str, str], set[str]]
+    entries: set[tuple[str, str]]
+    methods: dict[tuple[str, str], str]
+
+
+def _graph(trees: dict[str, ast.Module]) -> _Graph:
+    """The :class:`_Graph` of *trees*, modules by their paths in :data:`APP`."""
+    program = _Program(trees)
+    graph = _Graph({}, {}, {}, set(), {
+        (module, ".".join(scope)): scope[-1]
+        for module, found in program.defs.items() for scope, node in found.items()
+        if not isinstance(node, ast.ClassDef) and isinstance(found.get(scope[:-1]), ast.ClassDef)
+    })
+    # A function a construction hands its class to call later is called
+    # where the class calls it (_Program.callbacks), not where it is handed.
+    handed: set[int] = set()
+    for module, tree in trees.items():
+
+        def visit(node: ast.AST, scope: tuple[str, ...], catching: bool, looping: bool) -> None:
+            if id(node) in handed:
+                return
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                scope = (*scope, node.name)
+                catching = looping = False
+                if not isinstance(node, ast.ClassDef) and _is_entry(node):
+                    graph.entries.add((module, ".".join(scope)))
+            found, untold = program.targets(node, module, scope)
+            in_function = bool(scope) and not isinstance(program.defs[module][scope], ast.ClassDef)
+            if in_function:
+                handed.update(id(keyword.value) for keyword, _holders in program.kept(node, module))
+            where = (module, ".".join(scope) or "<module>")
+            if found and in_function:
+                graph.edges.setdefault(where, set()).update(
+                    (target, catching, looping) for target in found if target != where)
+            elif found:
+                graph.at_import.setdefault(where, set()).update(found)
+            if untold and in_function:
+                graph.untold.setdefault(where, set()).add(node.attr)
+            if isinstance(node, (ast.Try, getattr(ast, "TryStar", ast.Try))):
+                caught = any(_catches(handler) for handler in node.handlers)
+                for child in node.body:
+                    visit(child, scope, catching or caught, looping)
+                for child in [*node.handlers, *node.orelse, *node.finalbody]:
+                    visit(child, scope, catching, looping)
+            elif isinstance(node, (ast.With, ast.AsyncWith)):
+                caught = any(_suppresses(item) for item in node.items)
+                for item in node.items:
+                    visit(item, scope, catching, looping)
+                for child in node.body:
+                    visit(child, scope, catching or caught, looping)
+            elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+                for child in ast.iter_child_nodes(node):
+                    visit(child, scope, catching, looping or any(child is item for item in node.body))
+            elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                for child in ast.iter_child_nodes(node):
+                    visit(child, scope, catching, True)
+            else:
+                for child in ast.iter_child_nodes(node):
+                    visit(child, scope, catching, looping)
+
+        visit(tree, (), False, False)
+    return graph
+
+
+@functools.lru_cache(maxsize=None)
+def _app_graph() -> _Graph:
+    """The :class:`_Graph` of every module of :data:`APP`."""
+    return _graph(_trees())
+
+
+class _Lever(NamedTuple):
+    """What the lever finds from its starts: each function reached, by what
+    it does with the copy's error (``catches``, ``loops``, both, ``passes it
+    on``, or ``reached`` for one that never meets it); the functions that
+    pass it on; the methods that pass it on that a function names on a
+    value whose class the lever cannot tell, by the function; and the starts
+    whose error each function that catches it or loops meets there."""
+
+    found: dict[tuple[str, str], str]
+    passing: set[tuple[str, str]]
+    untold: dict[tuple[str, str], set[str]]
+    meets: dict[tuple[str, str], set[tuple[str, str]]]
+
+
+def _lever(graph: _Graph, starts) -> _Lever:
+    """Follow the callers of *starts* in *graph* to a fixpoint, up to an
+    entry, and say what each function reached does with the copy's error."""
+    callers: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    for where, hits in graph.edges.items():
+        for target, _catching, _looping in hits:
+            callers.setdefault(target, set()).add(where)
+    reached, todo = set(starts), list(starts)
+    while todo:
+        where = todo.pop()
+        if where in graph.entries:
+            continue
+        for caller in callers.get(where, ()):
+            if caller not in reached:
+                reached.add(caller)
+                todo.append(caller)
+    passing = set(starts)
+    grew = True
+    while grew:
+        grew = False
+        for where in sorted(reached - passing):
+            if any(target in passing and not catching for target, catching, _ in graph.edges.get(where, ())):
+                passing.add(where)
+                grew = True
+    # The starts whose error each function that passes it on passes on.
+    carries = {where: {where} for where in starts}
+    grew = True
+    while grew:
+        grew = False
+        for where in sorted(passing - set(starts)):
+            mine = carries.setdefault(where, set())
+            for target, catching, _looping in graph.edges.get(where, ()):
+                if target in passing and not catching and not carries.get(target, set()) <= mine:
+                    mine |= carries[target]
+                    grew = True
+    found, meets = {}, {}
+    for where in reached:
+        hits = [(target, catching, looping) for target, catching, looping in graph.edges.get(where, ())
+                if target in passing]
+        does = [word for word, there in (("catches", any(hit[1] for hit in hits)),
+                                         ("loops", any(hit[2] for hit in hits))) if there]
+        found[where] = ", ".join(does) or ("passes it on" if where in passing else "reached")
+        if does:
+            meets[where] = set().union(*(carries.get(target, set()) for target, catching, looping in hits
+                                         if catching or looping))
+    passing_methods = {graph.methods[where] for where in passing if where in graph.methods}
+    untold = {where: names & passing_methods for where, names in graph.untold.items() if names & passing_methods}
+    return _Lever(found, passing, untold, meets)
+
+
+def _short(where: tuple[str, str]) -> str:
+    """The name a table gives the function *where*: its module's own name,
+    then its name in it."""
+    module, function = where
+    return f"{Path(module).stem}.{function}"
+
+
+def _reached_problems(lever: _Lever, table) -> list[str]:
+    """What differs between *table* and what *lever* finds of each function
+    it reaches that catches the copy's error or loops: one the table does
+    not list, one it lists doing something else or meeting other starts,
+    and one it lists that does neither."""
+    flagged = {where: does for where, does in lever.found.items() if does not in ("passes it on", "reached")}
+    problems = []
+    for where, does in sorted(flagged.items()):
+        meets = tuple(sorted(_short(start) for start in lever.meets[where]))
+        entry = table.get(where)
+        if entry is None:
+            problems.append(f"{does}, listed nowhere: {where[0]}::{where[1]}, meeting {meets}")
+        elif (entry.finds, tuple(sorted(entry.meets))) != (does, meets):
+            problems.append(f"{does}, meeting {meets}: {where[0]}::{where[1]}, listed as {entry.finds}, "
+                            f"meeting {tuple(sorted(entry.meets))}")
+    problems += [f"listed, but neither catches the copy's error nor loops: {module}::{function}"
+                 for module, function in sorted(set(table) - set(flagged))]
+    return problems
+
+
+def _untold_problems(lever: _Lever, table) -> list[str]:
+    """What differs between *table* and the methods that pass the copy's
+    error on that each function names on a value whose class *lever* cannot
+    tell."""
+    problems = []
+    for (module, function), names in sorted(lever.untold.items()):
+        entry = table.get((module, function))
+        if entry is None or set(entry.names) != names:
+            problems.append(f"names {sorted(names)} on a value the lever cannot tell: {module}::{function}, "
+                            f"listed with {sorted(entry.names) if entry else 'none'}")
+    problems += [f"listed, but names no such method on such a value: {module}::{function}"
+                 for module, function in sorted(set(table) - set(lever.untold))]
+    return problems
+
+
 @pytest.mark.parametrize("form", list(FORMS))
 def test_the_scan_finds_each_form(form):
     found = _scan(FORMS[form], CARRY_MODULE)
@@ -592,11 +1407,161 @@ def test_each_copy_of_a_datasets_files_sits_in_a_listed_function():
 
 
 def test_each_listed_function_names_the_full_disk_cases_that_fail_its_write_or_why_none_does():
-    cases = _cases()
-    sites = _sites()
+    assert _case_problems([CARRY, CALLERS, ALLOWED, ELSEWHERE, REACHED], _cases()) == []
 
-    unsaid = sorted(f"{module}::{function}" for (module, function), site in sites.items() if not site.cases)
-    assert unsaid == [], f"functions that name no full-disk case and give no reason: {unsaid}"
-    named = {case for site in sites.values() if isinstance(site.cases, tuple) for case in site.cases}
-    assert sorted(named - cases) == [], f"ids no full-disk case has: {sorted(named - cases)}"
-    assert sorted(cases - named) == [], f"full-disk cases no listed function names: {sorted(cases - named)}"
+
+def test_the_case_check_fails_for_an_entry_with_neither_an_unknown_id_and_a_case_no_entry_names():
+    tables = [
+        {("a.py", "named"): Site({}, "", ("known", "unknown")), ("a.py", "neither"): Site({}, "", ())},
+        {("b.py", "reason"): Reached("loops", (), "", "why none does")},
+    ]
+
+    assert _case_problems(tables, {"known", "unnamed"}) == [
+        "names no full-disk case and gives no reason: a.py::neither",
+        "an id no full-disk case has: unknown",
+        "a full-disk case no entry names: unnamed",
+    ]
+    assert _case_problems([{("a.py", "named"): Site({}, "", ("known",))}], {"known"}) == []
+
+
+def _starts() -> set[tuple[str, str]]:
+    """The lever's starts: each function of :data:`CALLERS` and :data:`ALLOWED`."""
+    return set(CALLERS) | set(ALLOWED)
+
+
+def test_each_function_the_copys_error_reaches_that_catches_it_or_loops_is_listed():
+    assert _reached_problems(_lever(_app_graph(), _starts()), REACHED) == []
+
+
+def test_each_method_named_on_a_value_the_lever_cannot_tell_is_listed():
+    assert _untold_problems(_lever(_app_graph(), _starts()), UNRESOLVED) == []
+
+
+def test_no_module_refers_to_what_passes_the_copys_error_on_as_it_loads():
+    graph = _app_graph()
+    passing = _lever(graph, _starts()).passing
+
+    assert sorted(f"{module}::{function} -> {_short(target)}" for (module, function), targets in graph.at_import.items()
+                  for target in targets if target in passing) == []
+
+
+#: The module of the copy each form of a caller below calls.
+FORM_INSTALLER = "datasets/install/installer.py"
+#: Each form of a caller of the copy the lever tells, in a module of its own,
+#: with what it finds each of its functions does.
+CALLER_FORMS = {
+    "log-and-go-on": (
+        "def f(key, name):\n    try:\n        install_dataset_from_catalog(key, name)\n"
+        "    except Exception:\n        logger.warning('not copied')\n",
+        {"f": "catches"},
+    ),
+    "bare-except": (
+        "def f(key, name):\n    try:\n        install_dataset_from_catalog(key, name)\n    except:\n        pass\n",
+        {"f": "catches"},
+    ),
+    "suppress": (
+        "import contextlib\n\ndef f(key, name):\n    with contextlib.suppress(OSError):\n"
+        "        install_dataset_from_catalog(key, name)\n",
+        {"f": "catches"},
+    ),
+    "re-raise": (
+        "def f(key, name):\n    try:\n        install_dataset_from_catalog(key, name)\n"
+        "    except Exception:\n        logger.warning('not copied')\n        raise\n",
+        {"f": "passes it on"},
+    ),
+    "another-error": (
+        "def f(key, name):\n    try:\n        install_dataset_from_catalog(key, name)\n"
+        "    except KeyError:\n        pass\n",
+        {"f": "passes it on"},
+    ),
+    "loop": (
+        "def f(key, names):\n    for name in names:\n        install_dataset_from_catalog(key, name)\n",
+        {"f": "loops"},
+    ),
+    "comprehension": (
+        "def f(key, names):\n    return [install_dataset_from_catalog(key, name) for name in names]\n",
+        {"f": "loops"},
+    ),
+    "value-passed-on": (
+        "def f(key, names, pool):\n    try:\n        pool.map(install_dataset_from_catalog, names)\n"
+        "    except Exception:\n        pass\n",
+        {"f": "catches"},
+    ),
+    "through-a-function": (
+        "def g(key, name):\n    return install_dataset_from_catalog(key, name)\n\n"
+        "def f(key, name):\n    try:\n        g(key, name)\n    except Exception:\n        pass\n",
+        {"g": "passes it on", "f": "catches"},
+    ),
+    "method-of-a-value-made-here": (
+        "class C:\n    def g(self, key, name):\n        install_dataset_from_catalog(key, name)\n\n"
+        "def f(key, name):\n    made = C()\n    try:\n        made.g(key, name)\n    except Exception:\n        pass\n",
+        {"C.g": "passes it on", "f": "catches"},
+    ),
+    "method-of-self": (
+        "class C:\n    def g(self, key, name):\n        install_dataset_from_catalog(key, name)\n\n"
+        "    def f(self, key, names):\n        for name in names:\n            self.g(key, name)\n",
+        {"C.g": "passes it on", "C.f": "loops"},
+    ),
+    "kept-to-call-later": (
+        "class C:\n    def __init__(self, *, install):\n        self._install = install\n\n"
+        "    def run(self, key, name):\n        self._install(key, name)\n\n"
+        "def f(key, name):\n    made = C(install=install_dataset_from_catalog)\n    try:\n        made.run(key, name)\n"
+        "    except Exception:\n        pass\n",
+        {"C.run": "passes it on", "f": "catches"},
+    ),
+    "stops-at-a-route": (
+        "@blueprint.route('/copy')\ndef r(key, name):\n    install_dataset_from_catalog(key, name)\n\n"
+        "def f(key, name):\n    try:\n        r(key, name)\n    except Exception:\n        pass\n",
+        {"r": "passes it on"},
+    ),
+}
+
+
+def _form_lever(source: str) -> _Lever:
+    """:func:`_lever` of a program of two modules: the installer's copy, and
+    *source*, a module that imports it."""
+    trees = {
+        FORM_INSTALLER: ast.parse("def install_dataset_from_catalog(key, name):\n    pass\n"),
+        "datasets/application/form.py": ast.parse(
+            "import logging\n\nfrom utk_curio.backend.app.datasets.install.installer import "
+            f"install_dataset_from_catalog\n\nlogger = logging.getLogger(__name__)\n\n{source}"
+        ),
+    }
+    return _lever(_graph(trees), {(FORM_INSTALLER, "install_dataset_from_catalog")})
+
+
+@pytest.mark.parametrize("form", list(CALLER_FORMS))
+def test_the_lever_tells_what_each_form_of_a_caller_does_with_the_copys_error(form):
+    source, does = CALLER_FORMS[form]
+
+    found = {function: what for (module, function), what in _form_lever(source).found.items()
+             if module == "datasets/application/form.py"}
+
+    assert found == does
+
+
+def test_a_caller_that_logs_the_copys_error_and_goes_on_fails_the_lever_until_it_is_listed():
+    lever = _form_lever(CALLER_FORMS["log-and-go-on"][0])
+    listed = {("datasets/application/form.py", "f"): Reached(
+        "catches", ("installer.install_dataset_from_catalog",), "a form", "a form")}
+
+    assert _reached_problems(lever, {}) == [
+        "catches, listed nowhere: datasets/application/form.py::f, meeting ('installer.install_dataset_from_catalog',)",
+    ]
+    assert _reached_problems(lever, listed) == []
+    assert _reached_problems(_form_lever(CALLER_FORMS["re-raise"][0]), listed) == [
+        "listed, but neither catches the copy's error nor loops: datasets/application/form.py::f",
+    ]
+
+
+def test_a_method_named_on_a_value_the_lever_cannot_tell_fails_it_until_it_is_listed():
+    lever = _form_lever(
+        "class C:\n    def g(self, key, name):\n        install_dataset_from_catalog(key, name)\n\n"
+        "def f(value, key, name):\n    value.g(key, name)\n"
+    )
+
+    assert lever.untold == {("datasets/application/form.py", "f"): {"g"}}
+    assert _untold_problems(lever, {}) == [
+        "names ['g'] on a value the lever cannot tell: datasets/application/form.py::f, listed with none",
+    ]
+    assert _untold_problems(lever, {("datasets/application/form.py", "f"): Unresolved(("g",), "a form")}) == []
