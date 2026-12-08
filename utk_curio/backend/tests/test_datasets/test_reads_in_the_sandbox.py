@@ -394,6 +394,43 @@ def test_geo_files_in_two_coordinate_systems_are_refused_by_the_sandbox_in_its_w
     assert _reads(sandbox_calls) == [("post", "/read", "discovery.combine")]
 
 
+def test_geo_files_that_cannot_be_read_fail_as_a_combine_in_words_that_name_no_folder(
+    tmp_path, monkeypatch, sandbox_calls,
+):
+    """Files of a source the reader cannot read fail their combine as a
+    combine of table files does, "<source>: the files could not be combined
+    (<the reader's words>)", with no class name, the reader's words naming
+    the file and none of the folders it was read from: the same words with
+    isolation on and off."""
+    import os
+
+    from utk_curio.backend.app.discovery.application import combine_tables
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    spec, files = _geo_files(tmp_path / "source")
+    files[1].path.write_text("this is not geojson\n", encoding="utf-8")
+
+    def refused(name):
+        work = tmp_path / name
+        work.mkdir()
+        with pytest.raises(combine_tables.CombineError) as caught:
+            combine_tables.combine(
+                spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+            )
+        return str(caught.value)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    words = refused("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = refused("fork")
+
+    assert words.startswith("Stops: the files could not be combined ("), words
+    assert "1715-12.geojson" in words, words
+    assert not any(folder in words for folder in (str(tmp_path), os.path.realpath(tmp_path), "read-inbox")), words
+    assert through_the_sandbox == words
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.combine")]
+
+
 def _remote(name, crs):
     """A remote GeoParquet file whose geometry column names the coordinate
     system *crs*, as its footer gives it, with one row group in any area."""
