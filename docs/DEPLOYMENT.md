@@ -89,18 +89,21 @@ network goes in that file ([LLM configurations](#llm-configurations)).
 What a deployment should know:
 
 - **A source manifest can never exempt a host from that policy.** The one
-  exemption in the codebase is for an operator-configured search provider, and
-  this catalog does not use it.
+  exemption in the codebase is the web search provider's origin: the one
+  `--agent-search-url` names, or DuckDuckGo's API when none is set. This
+  catalog does not use it.
 - **A connection goes only to an address the policy passed.** Each
-  connection, but one to the operator's search provider or through a SOCKS
-  proxy, looks its host up again and is made only when every address that
-  lookup gives is public, to one of those addresses. Otherwise nothing is
-  sent, and the request is refused with the policy's reason. Through an HTTP
-  proxy the environment names, the proxy looks the host up: the connection
-  goes to the proxy, whose address is checked the same way. A connection
-  through a SOCKS proxy is made by urllib3's SOCKS support, which this check
-  does not cover: the peer re-check alone reads where its answer came from,
-  once its request line and headers have gone out.
+  connection, but one to the web search provider's origin or through a
+  SOCKS proxy, looks its host up again and is made only when every address
+  that lookup gives is public, to one of those addresses. Otherwise nothing
+  is sent, and the request is refused with the policy's reason. Through an
+  HTTP proxy the environment names, the proxy looks the host up: the
+  connection goes to the proxy, whose address is checked the same way, and
+  the target's addresses are checked only by the policy's check of the URL,
+  since the peer re-check reads the proxy's address. A connection through a
+  SOCKS proxy is made by urllib3's SOCKS support, which this check does not
+  cover: the peer re-check alone reads where its answer came from, once its
+  request line and headers have gone out.
 - **A user's key goes only to its source.** A key sent in a header goes to the
   host of the source's `baseUrl` and to nothing else: not to the image hosts
   Mapillary's photos come from, and not on a redirect to another origin. Google
