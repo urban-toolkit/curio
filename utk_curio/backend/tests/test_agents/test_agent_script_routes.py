@@ -32,8 +32,9 @@ def _testing_enabled(monkeypatch):
 
 class TestGuards:
     def test_404_when_not_a_test_run(self, client, monkeypatch):
-        """The claim that matters: a dev server without CURIO_TESTING has no
-        prompt-readback surface, even though the blueprint is registered."""
+        """The claim that matters: a server without CURIO_TESTING has no
+        prompt-readback surface. ``create_app`` registers no testing route
+        there; on an app a test rig built, the routes refuse as well."""
         monkeypatch.setattr(testing_provider, "enabled", lambda: False)
         assert client.get(SCRIPT_URL).status_code == 404
         assert client.post(SCRIPT_URL, json={"replies": []}).status_code == 404
