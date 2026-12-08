@@ -71,20 +71,21 @@ runs, so no sandbox either.
 - **Graded:** a test case's answer goes to the grader through the same code,
   with the words of the base entry's ``skill-evals.md``: the model measured,
   or the one ``CURIO_EVAL_GRADER_MODEL`` names on the same endpoint, the
-  benchmark's one grader for every model. A
-  grader reply its output cap cut is not read, however much of it parses: the
-  grader is asked again, and a grade that never came whole says it was cut,
-  and whether the grader spent the whole cap thinking. A model that thinks
-  before it answers spends the cap on its thinking too, so the cap
-  (:data:`GRADER_MAX_TOKENS`) holds a long thinking and then the grade. The
-  grade records what the grader's last answered try spent: its output tokens
-  (``outputTokens``), and ``thinking`` when its server streamed the model's
-  thinking apart from its reply.
+  benchmark's one grader for every model. The grader is asked with no output
+  limit of its own, as a run's turn is, so it may think as long as its model
+  thinks and then write its grade. A grader reply its server cut is not
+  read, however much of it parses: the grader is asked again, and a grade
+  that never came whole says its server stopped it, and whether the grader
+  was still thinking. The grade records what the grader's last answered try
+  spent: its output tokens (``outputTokens``), and ``thinking`` when its
+  server streamed the model's thinking apart from its reply.
 - **Each model call** of a run, its delegates' among them, is recorded in
   its ``run.json`` (``modelCalls``, :func:`_model_call`): its output tokens,
-  the cap it was asked with, the room for thinking included, whether its
-  model's thinking came apart, whether the cap cut it and whether its server
-  refused the room, so how long a model thinks can be read call by call.
+  the output limit it was asked with when it carried one (an Anthropic
+  model's longest reply, a small request's limit with its room for
+  thinking), whether its model's thinking came apart, whether its server cut
+  it and whether its server refused the room, so how long a model thinks can
+  be read call by call.
 
 Every file is scrubbed of the key, the base URL and its host before it is
 written (``report.scrub``), and so is every log line.
@@ -126,18 +127,12 @@ from utk_curio.common import llm_endpoint  # noqa: E402
 GRADER_PAGE = "skill-evals.md"
 GRADER_SECTION = "grader"
 GRADER_TASK_SECTION = "grader-task"
-#: What the grader may write, its thinking included, and how many times it is
-#: asked for JSON. A model whose server counts its thinking against the cap
-#: (gemma4 on vLLM) spends most of the cap thinking: a whole grade of five
-#: results is under about 600 tokens, yet checks that follow ids from node to
-#: edge to scenario kept gemma4's grader going past 2,048 tokens in nine tries
-#: of twelve (scenarios' case 2, 11-03). Qwen3.8-27B, the benchmark's grader
-#: since 11-04, then thought past 8,192 tokens on one grade of each of the
-#: 11-05 runs (node-functions' case 2 in the baseline, map-edits' case 4 on
-#: #1330), each of them a run left in an error. So the cap is four times a
-#: run's own (``turns.policy.DEPLOYMENT_MAX_OUTPUT_TOKENS``): the grader may
-#: think three times as long as a run's whole turn and still write its grade.
-GRADER_MAX_TOKENS = 16384
+#: How many times the grader is asked for JSON. It is asked with no output
+#: limit: a whole grade of five results is under about 600 tokens, yet a
+#: model whose server counts its thinking against a limit thought past every
+#: one the grader was given (gemma4 on vLLM past 2,048 tokens in nine tries of
+#: twelve, scenarios' case 2, 11-03; Qwen3.8-27B past 8,192 on one grade of
+#: each of the 11-05 runs), each of them a run left in an error.
 GRADER_ATTEMPTS = 3
 #: The variable that names one grader for every model measured, on the same endpoint.
 ENV_GRADER = "CURIO_EVAL_GRADER_MODEL"
@@ -512,10 +507,11 @@ def _model_call(usage: dict, turn: "providers.ChatTurn") -> dict:
     """One model call of a run, for its ``run.json``: its output tokens when
     the provider reported them (its thinking among them, on a server that
     counts it, and both tries of a call asked again with room to think), the
-    cap its answer was asked with (``outputLimit``), ``thinking`` when its
-    model's thinking came apart from its reply, ``cut`` when the cap cut it,
-    and ``thinkingRoomRefused`` when its server refused the room for
-    thinking, so it was asked without."""
+    output limit its answer was asked with when it carried one
+    (``outputLimit``), ``thinking`` when its model's thinking came apart from
+    its reply, ``cut`` when its server cut it, and ``thinkingRoomRefused``
+    when its server refused the room for thinking, so it was asked
+    without."""
     call: dict = {}
     if isinstance(usage.get("outputTokens"), int):
         call["outputTokens"] = usage["outputTokens"]
@@ -962,7 +958,7 @@ class Worker:
         for attempt in range(1, GRADER_ATTEMPTS + 1):
             usage: dict = {}
             try:
-                turn = providers.ChatTurn.of(providers.run_chat_turn(config, messages, GRADER_MAX_TOKENS, usage))
+                turn = providers.ChatTurn.of(providers.run_chat_turn(config, messages, usage_out=usage))
             except providers.ServerStoppedSending as exc:
                 # Not asked again: a new try would only wait out the silence again.
                 problem = provider_config.redact_error(exc, config)
@@ -974,9 +970,10 @@ class Worker:
                 continue
             spent = _grader_spent(usage, turn)
             if turn.cut_at_output_cap:
-                problem = f"its reply was cut off at the grader's output limit of {GRADER_MAX_TOKENS:,} tokens"
+                limit = f"its limit of {turn.cut_at:,} tokens" if turn.cut_at else "its own limit"
+                problem = f"its reply was cut off: the grader's server stopped it at {limit}"
                 if turn.thinking and not turn.text.strip():
-                    problem += ", all of them spent thinking, before it wrote its grade"
+                    problem += ", while it was still thinking, before it wrote its grade"
                 continue
             parsed = _json_object(turn.text)
             results = parsed.get("assertion_results") if parsed else None

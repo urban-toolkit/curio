@@ -36,9 +36,10 @@ and output tokens its provider reported; and whether it raised. A request asked 
 after a cut reply counts each time it was asked, a stream its caller stopped
 counts as it stood, not as failed, and the scripted provider's turn counts as
 one request. A request the endpoint refused (400 or 422) is not counted:
-Curio asks again without what it refused (room for thinking, native tools or
-a reply schema), and the request it asks again counts. A request on a key a
-user set for their own is not counted.
+Curio asks again without what it refused (room for thinking, native tools, a
+reply schema, or a turn's older tool results when the request was too long for
+the model's context window), and the request it asks again counts. A request
+on a key a user set for their own is not counted.
 
 **Native tools.** ``tools`` offers the model tools, each ``{name, description,
 parameters}`` (``tools.native_tools``), and ``tool_choice`` is ``"auto"`` or
@@ -107,40 +108,66 @@ than the reply's end or the output cap, a streamed one after its last piece. A
 stream that ends with no finish reason raises :class:`ReplyCutShort` after its
 last piece, as an OpenAI-compatible one does.
 
-**A turn the output cap cut.** A turn carries its provider's stop reason
+**A turn the server cut.** A turn carries its provider's stop reason
 (``ChatTurn.stop_reason``), on both paths: :func:`stream_chat_turn` writes it,
 once the stream has ended, into the ``finish`` dict its caller hands it, as
-:func:`run_chat_turn` reads it into its turn. A model that stopped because the
-turn reached its output cap (``max_output_tokens``) says so by that reason: an
-OpenAI-compatible server's ``length``, Anthropic's ``max_tokens``, Gemini's
-``MAX_TOKENS``; its text and calls are then only the start of its reply
-(``ChatTurn.cut_at_output_cap``). This module only reports it; what the reply
-then says is the run's (``turns/turn_loop.py``, ``delegation.py``). A server
-that streams the model's thinking apart from its reply (an OpenAI-compatible
-delta's ``reasoning_content`` or ``reasoning``, as vLLM's reasoning parsers,
-Ollama and DeepSeek send it) never has it read as the reply: the turn notes
-only that it came (``ChatTurn.thinking``), so a turn that spent its cap
-thinking can say so.
+:func:`run_chat_turn` reads it into its turn. A run's turn asks for no output
+limit of its own (only the three small requests below do), so its reply ends
+where the model ends it, or where the model's server stops it at its own
+limit: the model's longest reply, or the end of its context window. A reply
+its server stopped says so by that reason: an OpenAI-compatible server's
+``length``, Anthropic's ``max_tokens`` or ``model_context_window_exceeded``,
+Gemini's ``MAX_TOKENS``; its text and calls are then only the start of the
+reply (``ChatTurn.cut_at_output_cap``). This module only reports it; what the
+reply then says is the run's (``turns/turn_loop.py``, ``delegation.py``). A
+server that streams the model's thinking apart from its reply (an
+OpenAI-compatible delta's ``reasoning_content`` or ``reasoning``, as vLLM's
+reasoning parsers, Ollama and DeepSeek send it) never has it read as the
+reply: the turn notes only that it came (``ChatTurn.thinking``), so a turn
+stopped while its model still thought can say so.
 
-**A model that thinks.** A model's thinking may count against the turn's
-output cap: vLLM counts gemma4's, Gemini 2.5 and later count their thoughts,
-and Anthropic counts Claude's, which is on by default from Claude 5. Such a
-model can spend the whole cap thinking before it writes a word of its reply.
-So a caller may offer ``thinking_tokens``, the room a model that thinks gets
-on top of the cap (a run's turns and delegates, and the title, do). An
-endpoint whose model was seen thinking is asked for ``max_output_tokens +
-thinking_tokens`` from then on in this process (:func:`_room_for`). It is seen
-thinking by its stream's thinking, by an Anthropic thinking block, or by a
-reply the cap cut before it wrote anything, whose tokens went to output that
-does not show. A reply the cap cut before it wrote anything, asked without the
-room, is asked again once with it: nothing of it reached the caller, which
-sees only the second, and the tokens of both are counted. A model that never
-thinks is asked as before. A request given the room that its server refuses
-(a 400 or a 422, such as a context window the room does not fit in) is asked
-again without it, and that endpoint gets no room again in this process; the
-turn says so (``ChatTurn.thinking_room_refused``), and the refusal is never
-read as one of the tools or the reply schema. ``ChatTurn.output_limit`` is the
-cap the request that answered carried.
+**An Anthropic turn's limit.** Anthropic's API takes no request without a
+``max_tokens``. A turn that asks for no limit is sent its model's own longest
+reply, as Anthropic's Models API lists it (``models.retrieve``, its
+``max_tokens``), read once per model and base URL in this process
+(:func:`_anthropic_max_tokens`); a model the listing gives no number for, or
+a listing that fails, gets :data:`ANTHROPIC_FALLBACK_MAX_TOKENS`. The SDK
+sends so large a request only as a stream, so every such request is
+streamed, and a whole turn is read from its stream's final message.
+``ChatTurn.output_limit`` is that number: a run's turn carries no other.
+
+**A model that thinks.** A model's thinking may count against a request's
+output limit: vLLM counts gemma4's, Gemini 2.5 and later count their
+thoughts, and Anthropic counts Claude's, which is on by default from Claude
+5. Such a model can spend a small limit thinking before it writes a word of
+its reply. Three requests still carry a small limit of their own: the
+conversation's title (``turns/titles.py``), the native-tools trial and
+/monitor's check of a model (below). The title and the trial offer
+``thinking_tokens``, the room a model that thinks gets on top of the limit.
+An endpoint whose model was seen thinking is asked for ``max_output_tokens +
+thinking_tokens`` from then on in this process (:func:`_room_for`). It is
+seen thinking by its stream's thinking, by an Anthropic thinking block, or by
+a reply a limit cut before it wrote anything, whose tokens went to output
+that does not show, on any request, a run's turns among them. A reply the
+limit cut before it wrote anything, asked without the room, is asked again
+once with it: nothing of it reached the caller, which sees only the second,
+and the tokens of both are counted. A model that never thinks is asked as
+before. A request given the room that its server refuses (a 400 or a 422,
+such as a context window the room does not fit in) is asked again without
+it, and that endpoint gets no room again in this process; the turn says so
+(``ChatTurn.thinking_room_refused``), and the refusal is never read as one of
+the tools or the reply schema. ``ChatTurn.output_limit`` is the limit the
+request that answered carried, the room included.
+
+**The model's context window.** A request too long for its model's context
+window is refused by its server: an OpenAI-compatible server's 400 that names
+the context length (OpenAI's ``context_length_exceeded``, the "maximum context
+length" of vLLM's and DeepSeek's), Anthropic's "prompt is too long" (and, for
+a model older than Claude Sonnet 4.5, input and ``max_tokens`` that "exceed
+context limit"), and Gemini's 400 whose input token count exceeds the
+model's maximum. A turn and a stream raise :class:`ContextWindowExceeded`
+for it, before it could be read as a refusal of the tools or of the reply
+schema; what the run does then is its own (``turns/turn_loop.py``).
 
 **The native-tools trial.** :func:`probe_native_tools` asks an
 OpenAI-compatible endpoint whether its model calls tools natively, as a turn
@@ -215,6 +242,12 @@ class ReplySchemaRefused(RuntimeError):
     422). The message is the endpoint's reason, with the key taken out."""
 
 
+class ContextWindowExceeded(RuntimeError):
+    """The endpoint refused a request too long for its model's context window
+    (see the module docstring). The message is the endpoint's reason, with the
+    key taken out."""
+
+
 class ReplyCutShort(RuntimeError):
     """The endpoint's stream ended before the model finished its reply: no
     finish reason came. What arrived is only a part of the reply, so a caller
@@ -239,10 +272,26 @@ class ReplyWithheld(RuntimeError):
     a part of the reply."""
 
 
-#: The stop reasons that say the model stopped because the turn reached its
-#: output cap: an OpenAI-compatible server's ``length``, Anthropic's
-#: ``max_tokens`` and Gemini's ``MAX_TOKENS`` (its finish reason's name).
+#: The stop reasons that say the model stopped at an output limit, the
+#: request's or its server's own: an OpenAI-compatible server's ``length``,
+#: Anthropic's ``max_tokens`` and Gemini's ``MAX_TOKENS`` (its finish reason's
+#: name).
 _OUTPUT_CAP_STOP_REASONS = frozenset({"length", "max_tokens", "MAX_TOKENS"})
+#: The stop reasons of a reply its server cut: an output limit's, and
+#: Anthropic's ``model_context_window_exceeded``, a reply that reached the end
+#: of the model's context window, which no output limit stopped.
+_CUT_STOP_REASONS = _OUTPUT_CAP_STOP_REASONS | {"model_context_window_exceeded"}
+#: What a server's refusal of a request too long for its model's context
+#: window says (see the module docstring), each matched in its error's text:
+#: OpenAI's code and the words of vLLM's and DeepSeek's, Anthropic's two, and
+#: Gemini's.
+_CONTEXT_WINDOW_WORDS = (
+    "context_length_exceeded",
+    "maximum context length",
+    "prompt is too long",
+    "exceed context limit",
+    "exceeds the maximum number of tokens",
+)
 
 #: How long one read of an OpenAI-compatible request may wait: for the first
 #: chunk of its answer, while the server reads a long prompt in, and, where no
@@ -252,10 +301,11 @@ _OUTPUT_CAP_STOP_REASONS = frozenset({"length", "max_tokens", "MAX_TOKENS"})
 FIRST_CHUNK_S = 300.0
 #: How long a stream may send nothing once a chunk has come. A healthy stream
 #: sends a chunk every fraction of a second (a live vLLM stream at 47 tokens a
-#: second was never silent for more than 1.1 s); a server that holds a whole
-#: reply back until it ends, as a tool parser may hold a call, sends within the
-#: time the model takes to write it: 87 s for the 4,096-token output cap at
-#: that pace.
+#: second was never silent for more than 1.1 s). A server that holds a reply
+#: back while the model writes it, as a tool parser may hold a call, is
+#: silent for as long as the model writes, and a turn's request carries no
+#: output limit to bound that: a call of 5,600 tokens at that pace takes this
+#: long, and a longer one held back ends as a server that stopped sending.
 STREAM_SILENCE_S = 120.0
 #: How long connecting may take: the SDK's own limit.
 _CONNECT_S = 5.0
@@ -279,6 +329,17 @@ _GEMINI_API_VERSION = "v1beta"
 #: named so no setting of the SDK's environment (``ANTHROPIC_BASE_URL``)
 #: moves it.
 _ANTHROPIC_BASE_URL = "https://api.anthropic.com/"
+#: The ``max_tokens`` of an Anthropic turn whose model the Models API gives
+#: no number for, or that could not be asked (:func:`_anthropic_max_tokens`):
+#: 64,000, Claude Haiku 4.5's longest reply.
+ANTHROPIC_FALLBACK_MAX_TOKENS = 64_000
+#: How long the Models API's answer for a model may take, once per model.
+_ANTHROPIC_LISTING_S = 20.0
+#: Each Anthropic model's longest reply, by ``(model, base URL)``, as the
+#: Models API listed it, or :data:`ANTHROPIC_FALLBACK_MAX_TOKENS`: read once
+#: in this process.
+_anthropic_maxima: dict[tuple[str, str], int] = {}
+_anthropic_maxima_lock = threading.Lock()
 #: The finish reasons a whole Gemini turn is taken with, by their names: none
 #: given, the reply's end, and the output cap. The old SDK raised on any other.
 _GEMINI_WHOLE_REASONS = frozenset({"", "FINISH_REASON_UNSPECIFIED", "STOP", "MAX_TOKENS"})
@@ -448,27 +509,38 @@ class ChatTurn:
     """One model turn: its text, the native tool calls it made (none while no
     tools are offered), the provider's stop reason, and whether the endpoint
     sent the model's thinking apart from its reply (``thinking``; the text
-    never holds it). ``output_limit`` is the output cap the request that
-    answered carried, the room for thinking included (0 when no cap was
-    asked, or for a turn no provider made), and ``thinking_room_refused``
-    says the server refused that room, so the turn was asked without it (see
-    the module docstring). Those two say how the turn was asked, not what it
-    holds, so two turns that hold the same are equal whatever they say."""
+    never holds it). ``output_limit`` is the output limit the request that
+    answered carried: a small request's, the room for thinking included, or
+    an Anthropic turn's model's longest reply; None when it carried none, as
+    a run's turn on any other provider does, or for a turn no provider made.
+    ``thinking_room_refused`` says the server refused that room, so the turn
+    was asked without it (see the module docstring). Those two say how the
+    turn was asked, not what it holds, so two turns that hold the same are
+    equal whatever they say."""
 
     text: str
     tool_calls: tuple = ()
     stop_reason: str = ""
     thinking: bool = False
-    output_limit: int = field(default=0, compare=False)
+    output_limit: int | None = field(default=None, compare=False)
     thinking_room_refused: bool = field(default=False, compare=False)
 
     @property
     def cut_at_output_cap(self) -> bool:
-        """Whether the model stopped because the turn reached its output cap
-        (``max_output_tokens``): its text and calls are then only the start
-        of its reply. A turn with no stop reason, such as a scripted one, is
-        whole."""
-        return self.stop_reason in _OUTPUT_CAP_STOP_REASONS
+        """Whether the model's server cut its reply: at an output limit, the
+        request's or its own, or at the end of its context window. Its text
+        and calls are then only the start of its reply. A turn with no stop
+        reason, such as a scripted one, is whole."""
+        return self.stop_reason in _CUT_STOP_REASONS
+
+    @property
+    def cut_at(self) -> int | None:
+        """The output limit a cut turn's reply stopped at, when its request
+        carried one and that limit stopped it; None when the server's own
+        limit did, which no request named."""
+        if self.stop_reason in _OUTPUT_CAP_STOP_REASONS and self.output_limit:
+            return self.output_limit
+        return None
 
     @classmethod
     def of(cls, value) -> "ChatTurn":
@@ -650,6 +722,31 @@ def _anthropic_client(config: ProviderConfig, **settings):
     ``max_retries`` and one, and refused at each before any connection: it
     is never sent, and the turn raises :class:`llm_egress.LlmAddressRefused`."""
     return _sdk("anthropic", config, api_key=config.api_key, base_url=_provider_base_url(config), **settings)
+
+
+def _anthropic_max_tokens(config: ProviderConfig) -> int:
+    """The ``max_tokens`` of an Anthropic turn on *config* that asks for no
+    limit: its model's longest reply, as Anthropic's Models API lists it
+    (``models.retrieve``, its ``max_tokens``), read once per model and base
+    URL in this process. A model the listing gives no number for, or a
+    listing that fails, gets :data:`ANTHROPIC_FALLBACK_MAX_TOKENS`: whatever
+    the listing raises stays here, so the turn is asked all the same."""
+    key = (config.model, _provider_base_url(config))
+    with _anthropic_maxima_lock:
+        known = _anthropic_maxima.get(key)
+    if known is not None:
+        return known
+    try:
+        listed = getattr(
+            _anthropic_client(config, timeout=_ANTHROPIC_LISTING_S, max_retries=0).models.retrieve(config.model),
+            "max_tokens", None,
+        )
+    except Exception:  # noqa: BLE001 - a listing that fails gives the fallback
+        listed = None
+    if not isinstance(listed, int) or isinstance(listed, bool) or listed <= 0:
+        listed = ANTHROPIC_FALLBACK_MAX_TOKENS
+    with _anthropic_maxima_lock:
+        return _anthropic_maxima.setdefault(key, listed)
 
 
 def _anthropic_system(messages: list, not_given):
@@ -993,7 +1090,7 @@ def _gemini_client(config: ProviderConfig, seconds: float):
 
 def _gemini_config(messages: list, max_output_tokens, tools, tool_choice) -> dict:
     """The config of a Gemini request: its system instruction, its output
-    cap, the tools it offers and how. The SDK calls none of the tools
+    limit when it asks for one, the tools it offers and how. The SDK calls none of the tools
     itself, and sends the request once: a reply Gemini ends to be continued
     is not asked for again in pieces (its automatic continuation)."""
     config: dict = {"automatic_function_calling": {"disable": True}, "automatic_continuation": False}
@@ -1201,12 +1298,13 @@ def _asked_with_room(config: ProviderConfig, max_output_tokens, thinking_tokens,
             _note_room_refused(config)
         if turn.thinking:
             _note_thinking(config)
-        if turn.cut_at_output_cap and _wrote_nothing(turn.text, turn.tool_calls):
+        if turn.stop_reason in _OUTPUT_CAP_STOP_REASONS and _wrote_nothing(turn.text, turn.tool_calls):
             _note_thinking(config)
             if not room and not refused and _may_give_room(config, max_output_tokens, thinking_tokens):
                 room = int(thinking_tokens)
                 continue
-        return replace(turn, output_limit=limit or 0, thinking_room_refused=refused)
+        # A request that asked for no limit keeps the one its provider sent (Anthropic's).
+        return replace(turn, output_limit=limit or turn.output_limit, thinking_room_refused=refused)
 
 
 def _streamed_with_room(config: ProviderConfig, max_output_tokens, thinking_tokens, usage_out, finish, ask):
@@ -1287,17 +1385,20 @@ def run_chat_turn(
 
     ``messages`` is the OpenAI-style ``[{"role", "content"}, ...]`` list, whose
     system message may carry ``slots`` (see the module docstring).
-    ``max_output_tokens`` is the effective resource policy (memo dev/24); when
-    unset the anthropic backend keeps its former 4096 and the others use
-    provider defaults. ``thinking_tokens`` is the room a model that thinks
-    gets on top of it (see the module docstring); none when unset. ``tools``
-    and ``tool_choice`` offer native tools, and ``reply_schema`` holds the
-    reply to a schema (see the module docstring); an endpoint that refuses
-    either raises :class:`NativeToolsRefused` or :class:`ReplySchemaRefused`.
-    An OpenAI-compatible endpoint is asked for a stream, read whole; one that
+    ``max_output_tokens`` is the request's output limit, which only a small
+    request gives (the conversation's title, the native-tools trial); unset,
+    the request carries none, and an Anthropic one its model's longest reply
+    (see the module docstring). ``thinking_tokens`` is the room a model that
+    thinks gets on top of a limit (see the module docstring); none when
+    unset. ``tools`` and ``tool_choice`` offer native tools, and
+    ``reply_schema`` holds the reply to a schema (see the module docstring);
+    an endpoint that refuses either raises :class:`NativeToolsRefused` or
+    :class:`ReplySchemaRefused`, and one that refuses a request too long for
+    its model's context window raises :class:`ContextWindowExceeded`. An
+    OpenAI-compatible endpoint is asked for a stream, read whole; one that
     ends it before the model finished raises :class:`ReplyCutShort`, and one
-    that stops sending raises :class:`ServerStoppedSending`. A turn the
-    output cap cut is returned as it came, its stop reason saying so
+    that stops sending raises :class:`ServerStoppedSending`. A turn its
+    server cut is returned as it came, its stop reason saying so
     (:attr:`ChatTurn.cut_at_output_cap`).
 
     The model reads no saved key: every text of *messages* is scrubbed of
@@ -1315,6 +1416,8 @@ def run_chat_turn(
             raise llm_egress.LlmAddressRefused() from None
         # With a key sent, no failure it was raised in goes on with it.
         cause = None if keys else exc
+        if _too_long(exc):
+            raise ContextWindowExceeded(keys.text(_redacted(exc, config))) from cause
         if _status_code_of(exc) in (400, 422):
             if tools:
                 raise NativeToolsRefused(keys.text(_redacted(exc, config))) from cause
@@ -1363,7 +1466,7 @@ def _scripted_turn(config, messages, sink: dict, **asked) -> ChatTurn:
 
 
 def _one_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice, reply_schema) -> ChatTurn:
-    """One request of a whole turn, *max_output_tokens* its cap."""
+    """One request of a whole turn, *max_output_tokens* its limit, or none."""
     api_type = config.api_type
     if api_type == "anthropic":
         import anthropic
@@ -1375,19 +1478,28 @@ def _one_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice
             create_kwargs["output_config"] = {
                 "format": {"type": "json_schema", "schema": reply_schema["schema"]}
             }
-        resp = client.messages.create(
-            model=config.model,
-            system=_anthropic_system(messages, anthropic.NOT_GIVEN),
-            messages=_anthropic_messages(messages),
-            max_tokens=max_output_tokens or 4096,
+        asked = {
+            "model": config.model,
+            "system": _anthropic_system(messages, anthropic.NOT_GIVEN),
+            "messages": _anthropic_messages(messages),
             **create_kwargs,
-        )
+        }
+        limit = max_output_tokens or _anthropic_max_tokens(config)
+        if max_output_tokens:
+            # A small request's own limit, which the SDK sends whole.
+            resp = client.messages.create(max_tokens=limit, **asked)
+        else:
+            # The model's longest reply, which the SDK sends only as a stream:
+            # the turn is its final message.
+            with client.messages.stream(max_tokens=limit, **asked) as stream:
+                resp = stream.get_final_message()
         _anthropic_usage(usage_out, getattr(resp, "usage", None))
         return ChatTurn(
             text=_anthropic_text(resp),
             tool_calls=_anthropic_calls(resp) if tools else (),
             stop_reason=str(getattr(resp, "stop_reason", "") or ""),
             thinking=_anthropic_thinking(resp),
+            output_limit=limit,
         )
     elif api_type == "gemini":
         contents = _gemini_contents(messages)
@@ -1723,14 +1835,16 @@ def stream_chat_turn(
     :class:`ToolCall`, yielded once the call is complete. *finish*, when
     given, gets what the whole turn's :class:`ChatTurn` carries besides them
     once the stream has ended: the stop reason (``reason``), ``thinking``
-    when the model's thinking came apart from its reply, the cap the request
-    that answered carried (``limit``), and ``thinking_room_refused``.
-    ``thinking_tokens`` is the room a model that thinks gets (see the module
-    docstring).
+    when the model's thinking came apart from its reply, the limit the
+    request that answered carried, when it carried one (``limit``), and
+    ``thinking_room_refused``. ``thinking_tokens`` is the room a model that
+    thinks gets on top of a limit (see the module docstring).
 
     Same provider dispatch and message handling. Callers that stop iterating
     close the underlying provider stream. A refusal of the offered tools raises
-    :class:`NativeToolsRefused`, which an endpoint gives before any event. An
+    :class:`NativeToolsRefused`, and one of a request too long for the
+    model's context window :class:`ContextWindowExceeded`, which an endpoint
+    gives before any event. An
     OpenAI-compatible or a Gemini stream that ends with no finish reason
     raises :class:`ReplyCutShort` after its last event, and an
     OpenAI-compatible one whose server stops sending raises
@@ -1752,6 +1866,8 @@ def stream_chat_turn(
     except Exception as exc:
         if llm_egress.refused(exc):
             raise llm_egress.LlmAddressRefused() from None
+        if not started and _too_long(exc):
+            raise ContextWindowExceeded(keys.text(_redacted(exc, config))) from (None if keys else exc)
         if tools and not started and _status_code_of(exc) in (400, 422):
             raise NativeToolsRefused(keys.text(_redacted(exc, config))) from (None if keys else exc)
         if not keys:
@@ -1783,8 +1899,10 @@ def _stream_chat_turn(config, messages, max_output_tokens, usage_out, tools, too
 
 
 def _one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choice, finish):
-    """One request of a streamed turn, *max_output_tokens* its cap: its
-    events, and how it ended, in *finish*."""
+    """One request of a streamed turn, *max_output_tokens* its limit, or
+    none: its events, and how it ended, in *finish*. An Anthropic request
+    that asks for none carries its model's longest reply, which *finish*
+    names (``limit``)."""
     api_type = config.api_type
     if api_type == "anthropic":
         import anthropic
@@ -1792,11 +1910,14 @@ def _one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choi
         create_kwargs = {}
         if tools:
             create_kwargs = {"tools": _anthropic_tools(tools), "tool_choice": {"type": tool_choice}}
+        limit = max_output_tokens or _anthropic_max_tokens(config)
+        if not max_output_tokens:
+            finish["limit"] = limit
         with client.messages.stream(
             model=config.model,
             system=_anthropic_system(messages, anthropic.NOT_GIVEN),
             messages=_anthropic_messages(messages),
-            max_tokens=max_output_tokens or 4096,
+            max_tokens=limit,
             **create_kwargs,
         ) as stream:
             for text in stream.text_stream:
@@ -2242,6 +2363,16 @@ def _unanswered(exc: BaseException) -> bool:
             return True
         cause = cause.__cause__ or cause.__context__
     return False
+
+
+def _too_long(exc: BaseException) -> bool:
+    """Whether *exc* is a server's refusal of a request too long for its
+    model's context window: a 400 whose text says so
+    (:data:`_CONTEXT_WINDOW_WORDS`, see the module docstring)."""
+    if _status_code_of(exc) != 400:
+        return False
+    text = str(exc).lower()
+    return any(words in text for words in _CONTEXT_WINDOW_WORDS)
 
 
 def _status_code_of(exc: Exception) -> int | None:
