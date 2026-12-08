@@ -102,9 +102,9 @@ def stage_saved_output(saved, scratch_dir, *, name, slot="in", read_as=None, nam
     """Stage the saved output *name* of the run's dataflow from the file its
     owner's store holds (*saved*, ``{"path", "dataType"}``, as
     ``parsers.shape_saved_paths`` gives it), as its store row would be
-    staged, with nothing re-encoded and no row added: a frame, a raster or a
-    JSON value is linked, a scalar given by value, and a bundle staged part
-    by part from its dataset's folder. A dict or list kept compressed, as
+    staged, with nothing re-encoded and no row added: a frame, a raster, a
+    JSON value or a scalar is linked, and a bundle staged part by part from
+    its dataset's folder. A dict or list kept compressed, as
     ``<id>.json.zlib``, is staged as the JSON it holds, as its store row
     would be: read up to the limit every read of one in this process reads
     (``parsers._held_json``). A JSON value is read as *read_as* says
@@ -161,14 +161,12 @@ def _stage_saved_file(path, kind, scratch_dir, *, name, slot, in_bundle=False, r
         (scratch_dir / name).write_bytes(_held_json(path))
         return _json_spec(name, read_as)
     if kind in _SAVED_SCALAR_KINDS and path.suffix == ".json":
-        value = json.loads(path.read_text(encoding="utf-8"))
-        if in_bundle:
-            if not isinstance(value, dict) or "value" not in value:
-                raise KeyError(f"No artifact with id {name}")
-            value = value["value"]
-        if kind == "null" or value is None:
-            return {"kind": "null"}
-        return {"kind": kind, "value": bool(value) if kind == "bool" else value}
+        # A saved scalar, a bundle's part keeping it as {"value": ...}: the
+        # JSON its file holds, linked, which the run's own process parses
+        # (child.rebuild_input). None of it is parsed here.
+        target = scratch_dir / f"{slot}.json"
+        _link_or_copy(path, target)
+        return {"kind": "saved-scalar", "file": target.name, "as": kind, "part": bool(in_bundle), "name": name}
     raise KeyError(f"No artifact with id {name}")
 
 
