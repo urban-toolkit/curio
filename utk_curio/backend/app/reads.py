@@ -113,9 +113,7 @@ def in_the_inbox(groups) -> tuple[Path, list[Path]]:
     group of files *groups* lists, a group's files in a folder of their own
     under their own names, which a read's process may read; and the copy of
     each group's first file. A link is refused (``reads.ReadRefused``, 403),
-    not followed."""
-    from utk_curio.sandbox.reads import ReadRefused
-
+    not followed (:func:`_copy_unfollowed`)."""
     folder = inbox_folder()
     firsts = []
     try:
@@ -123,15 +121,37 @@ def in_the_inbox(groups) -> tuple[Path, list[Path]]:
             place = folder / f"{index:06d}"
             place.mkdir()
             for path in map(Path, group):
-                if path.is_symlink():
-                    raise ReadRefused(403, "a-link", f"{path.name} is a link, which a read does not follow.")
-                shutil.copyfile(path, place / path.name)
-                os.chmod(place / path.name, 0o644)
+                _copy_unfollowed(path, place / path.name)
             firsts.append(place / Path(group[0]).name)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
     return folder, firsts
+
+
+def _copy_unfollowed(path: Path, target: Path) -> None:
+    """A copy of the file at *path* written at *target*, which a read's
+    process may read (``0644``), from the file *path* opens without
+    following a link: one that is a link when it is opened is refused
+    (``reads.ReadRefused``, 403), as is one that is no regular file."""
+    import errno
+    import stat
+
+    from utk_curio.sandbox.reads import ReadRefused
+
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ReadRefused(403, "a-link", f"{path.name} is a link, which a read does not follow.") from exc
+        raise
+    with open(descriptor, "rb") as source:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ReadRefused(403, "not-a-file", f"{path.name} is not a file, so a read does not copy it.")
+        with open(target, "xb") as copy:
+            shutil.copyfileobj(source, copy, CHUNK_BYTES)
+    os.chmod(target, 0o644)
 
 
 def converted_layers(kind, blob, name) -> list:
