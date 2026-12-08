@@ -622,6 +622,15 @@ describe("AgentCatalogDrawer tab transitions + state sync (memo dev/47)", () => 
     });
   });
 
+  it("a card's square says View details in a tooltip to its right, clear of the tabs above the list", async () => {
+    // Above the square, a tooltip of a card at the top of the list lay over
+    // the drawer's tabs and took the click meant for Browse all.
+    render(<AgentCatalogDrawer presented projectId="p1" pinned={false} onPinToggle={jest.fn()} />);
+    const square = await screen.findByRole("button", { name: "View my-explainer details" });
+    expect(square).toHaveAttribute("data-tooltip", "View my-explainer details");
+    expect(square).toHaveAttribute("data-tooltip-side", "right");
+  });
+
   it("out-of-order responses are dropped (race guard)", async () => {
     let resolveSlow: (v: unknown) => void = () => undefined;
     const slow = new Promise((r) => {

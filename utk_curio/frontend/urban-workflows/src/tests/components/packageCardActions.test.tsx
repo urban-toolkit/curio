@@ -92,6 +92,15 @@ describe("PackageCard - primary action", () => {
   });
 });
 
+describe("PackageCard - the square", () => {
+  it("says View details in a tooltip to its right, clear of the drawer's tabs above the list", () => {
+    renderCard({ onOpenDetails: jest.fn() });
+    const square = button("View Demo details")!;
+    expect(square).toHaveAttribute("data-tooltip", "View Demo details");
+    expect(square).toHaveAttribute("data-tooltip-side", "right");
+  });
+});
+
 describe("PackageCard - curio.builtin", () => {
   const builtin = pkg({
     dirName: "curio.builtin@1",

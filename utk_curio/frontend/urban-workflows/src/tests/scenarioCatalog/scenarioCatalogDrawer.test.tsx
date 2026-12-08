@@ -257,6 +257,14 @@ describe("the canvas Scenario Catalog drawer", () => {
     expect(api.getScenario).toHaveBeenCalledWith("p-heat", "s-cool");
   });
 
+  test("a card's square says View details in a tooltip to its right, clear of the tabs above the list", async () => {
+    renderDrawer();
+    await within(root()).findByText("Cool roofs");
+    const square = screen.getByRole("button", { name: "View Cool roofs (Heat study) details" });
+    expect(square).toHaveAttribute("data-tooltip", "View Cool roofs (Heat study) details");
+    expect(square).toHaveAttribute("data-tooltip-side", "right");
+  });
+
   test("a card's graph marks its scenario as its details do", async () => {
     api.listCatalog.mockResolvedValue({
       items: [heatScenario({ marks: { members: ["year", "filter"], context: ["load"], outcomes: ["chart"] } })],
