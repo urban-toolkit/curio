@@ -83,6 +83,23 @@ def js_inputs(values, options, folder):
     return {"held": held}, [(INPUTS_FILE, "application/json")]
 
 
+def js_dataset(values, options, folder):
+    """The table a JavaScript node's stored list or dict output, *values*,
+    is (``parsers.js_value_to_saveable_frame``), which the node saves as a
+    frame output of its own, written as a run's frame output is
+    (``child.serialize_output``). Answers that output's descriptor, which the
+    server keeps as a run's (``staging.persist_output``), or None for a value
+    that is no table."""
+    from utk_curio.sandbox.isolation.child import serialize_output
+    from utk_curio.sandbox.util.parsers import js_value_to_saveable_frame
+
+    _kind, frame = js_value_to_saveable_frame(values[0])
+    if frame is None:
+        return None, []
+    made = serialize_output(frame, folder)
+    return made, [(made["file"], "application/vnd.apache.parquet")]
+
+
 def json_wrapper(values, options, folder):
     """What a node's one input whose stored list or dict is the JSON file
     *values* holds reads beside it, when it is an ``outputs`` wrapper: the
@@ -350,6 +367,7 @@ KINDS = {
     "artifact.raster": artifact_raster,
     "artifact.envelope": artifact_envelope,
     "js.inputs": js_inputs,
+    "js.dataset": js_dataset,
     "json.wrapper": json_wrapper,
     "dataset.extent": dataset_extent,
     "bundle.zip": bundle_zip,

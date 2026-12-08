@@ -30,7 +30,6 @@ import re
 import shutil
 from pathlib import Path
 
-from utk_curio.common import json_zlib
 from utk_curio.sandbox.util.db import get_connection, get_read_connection, init_db
 from utk_curio.sandbox.util import codec, output_files, parsers
 from utk_curio.sandbox.util.parsers import (
@@ -1047,13 +1046,7 @@ def _persist(con, descriptor, *, node_id, session_id, exec_uid=None, art_id=None
         with handle:
             limit = parsers.MAX_JSON_BYTES
             if os.fstat(handle.fileno()).st_size > limit:
-                from utk_curio.sandbox.reads import ReadRefused
-
-                raise ReadRefused(
-                    400, "too-large",
-                    f"This node's output holds more than {json_zlib.limit_in_words(limit)} of JSON, "
-                    "more than Curio keeps.",
-                )
+                raise parsers.output_past_the_limit(limit)
             rel_path = _keep_json_artifact(art_id, handle)
         _insert_row(con, art_id, kind, node_id=node_id, session_id=session_id,
                     value_str=rel_path)

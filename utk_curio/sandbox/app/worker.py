@@ -29,6 +29,7 @@ import time
 
 from utk_curio.common.backend_address import backend_base_url
 from utk_curio.common.exec_pool import js_parallelism
+from utk_curio.common.json_zlib import MAX_JSON_BYTES
 from utk_curio.common.redaction import redact_lines, redact_text
 from utk_curio.sandbox import run_place
 from utk_curio.sandbox.util.node_runtime import (
@@ -757,28 +758,6 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
         }
 
 
-def _js_value_to_saveable_frame(value):
-    """Best-effort convert a JS node's JSON result into a ``(kind, frame)`` pair
-    to store as a frame artifact, or ``(None, None)`` when it isn't tabular.
-
-    JS nodes return plain JSON, so - mirroring how ``parseInput`` reconstructs
-    tabular inputs - a GeoJSON ``FeatureCollection`` becomes a GeoDataFrame and a
-    non-empty list of record objects becomes a DataFrame. Anything else (scalars,
-    plain dicts, lists of scalars) is not a dataset and yields ``(None, None)``.
-    """
-    from utk_curio.sandbox.util.parsers import parse_dataframe, parse_geodataframe
-
-    if (
-        isinstance(value, dict)
-        and value.get('type') == 'FeatureCollection'
-        and isinstance(value.get('features'), list)
-    ):
-        return 'geodataframe', parse_geodataframe(value)
-    if isinstance(value, list) and value and all(isinstance(row, dict) for row in value):
-        return 'dataframe', parse_dataframe(value)
-    return None, None
-
-
 # ── Node-internal stream crash ───────────────────────────────────────────────
 
 # Node's bundled HTTP client asserts on its own state rather than raising:
@@ -866,10 +845,80 @@ _RUN_MARK = 'CURIO_JS_RUN'
 #: How often a reader waiting on a quiet pipe looks whether to stop.
 _PIPE_POLL_SECONDS = 0.1
 
+#: The longest line of Node's standard output a run reads, in characters:
+#: the most JSON Curio keeps of a node's output (``json_zlib.MAX_JSON_BYTES``).
+#: A result line longer than this fails its run (:func:`run_js_script`).
+MAX_RESULT_LINE = MAX_JSON_BYTES
 
-def _read_node_pipe(pipe, keep, stop):
+#: How much of a line longer than a reader reads is kept: its start, which
+#: says what the line was.
+_CUT_LINE_START = 2_000
+
+
+class _CutLine(str):
+    """The start of a line of Node's output longer than its reader reads
+    (:func:`_read_node_pipe`), the rest of it read and dropped."""
+
+
+class _Line:
+    """The parts of one line of Node's output read so far: all of them up to
+    *most* characters (None: any number), then only the line's start."""
+
+    def __init__(self, most):
+        self._most = most
+        self._parts = []
+        self._held = 0
+        self._cut = False
+
+    def __bool__(self):
+        return bool(self._parts)
+
+    def add(self, part):
+        if self._cut:
+            return
+        if self._most is not None and self._held + len(part) > self._most:
+            start, count = [], 0
+            for piece in self._parts + [part]:
+                start.append(piece[:_CUT_LINE_START - count])
+                count += len(start[-1])
+                if count >= _CUT_LINE_START:
+                    break
+            self._parts, self._cut = [''.join(start)], True
+            return
+        self._parts.append(part)
+        self._held += len(part)
+
+    def taken(self):
+        """The line read, ended: its text, or its start (:class:`_CutLine`)."""
+        text = ''.join(self._parts)
+        line = _CutLine(text) if self._cut else text
+        self._parts, self._held, self._cut = [], 0, False
+        return line
+
+
+def _pipe_lines(pipe, most):
+    """Each line the text pipe *pipe* reads, without its newline, one longer
+    than *most* characters as its start alone (:class:`_CutLine`), the rest
+    of it read and dropped."""
+    while True:
+        line = pipe.readline() if most is None else pipe.readline(most + 1)
+        if not line:
+            return
+        if most is None or line.endswith('\n') or len(line) <= most:
+            yield line.rstrip('\n')
+            continue
+        start = _CutLine(line[:_CUT_LINE_START])
+        while line and not line.endswith('\n'):
+            line = pipe.readline(most + 1)
+        yield start
+
+
+def _read_node_pipe(pipe, keep, stop, most=None):
     """Hand *keep* each line of one of Node's pipes, without its newline,
-    until the pipe ends or *stop* is set, then close the pipe.
+    until the pipe ends or *stop* is set, then close the pipe. A line longer
+    than *most* characters is handed as its start alone (:class:`_CutLine`),
+    the rest of it read and dropped, so the reader holds at most *most*
+    characters of a line.
 
     On POSIX it reads the pipe's descriptor only when a selector says
     something came, so it is never inside a read: it sees *stop* while a
@@ -888,8 +937,8 @@ def _read_node_pipe(pipe, keep, stop):
             with contextlib.suppress(AttributeError, OSError, ValueError):
                 fd = pipe.fileno()
         if fd is None:
-            for line in pipe:
-                keep(line.rstrip('\n'))
+            for line in _pipe_lines(pipe, most):
+                keep(line)
                 if stop.is_set():
                     break
             return
@@ -897,7 +946,7 @@ def _read_node_pipe(pipe, keep, stop):
         # line ended by \r\n or \r as by \n.
         decoder = io.IncrementalNewlineDecoder(
             codecs.getincrementaldecoder('utf-8')(errors='replace'), translate=True)
-        line = []
+        line = _Line(most)
         with getattr(selectors, 'PollSelector', selectors.SelectSelector)() as selector:
             selector.register(fd, selectors.EVENT_READ)
             while not stop.is_set():
@@ -909,15 +958,14 @@ def _read_node_pipe(pipe, keep, stop):
                     data = b''
                 *ends, rest = decoder.decode(data, final=not data).split('\n')
                 for end in ends:
-                    line.append(end)
-                    keep(''.join(line))
-                    line.clear()
+                    line.add(end)
+                    keep(line.taken())
                 if rest:
-                    line.append(rest)
+                    line.add(rest)
                 if not data:
                     break
         if line:
-            keep(''.join(line))
+            keep(line.taken())
     finally:
         with contextlib.suppress(OSError):
             pipe.close()
@@ -1151,7 +1199,10 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
 
     :func:`execute_js_code` runs Node through this. Returns
     ``(result_json, user_log_lines, stderr_lines)``: the
-    text of the result line, or None when Node printed none. A missing Node
+    text of the result line, or None when Node printed none. A result line
+    longer than :data:`MAX_RESULT_LINE` is read no further than its start
+    and raises ``reads.ReadRefused`` in the words a Python node's output of
+    that size fails with (``parsers.output_past_the_limit``). A missing Node
     raises, as ``subprocess`` does. Node runs at most ``JS_TIMEOUT_SECONDS``:
     past it, it is killed, and this raises ``subprocess.TimeoutExpired``.
     Every process Node started is killed when Node exits, or at that timeout
@@ -1343,7 +1394,8 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
         threads = (
             threading.Thread(target=_write_stdin, args=(proc, script), daemon=True),
             threading.Thread(target=_read_node_pipe, daemon=True,
-                             args=(proc.stdout, _keeper(stdout_lines, 'stdout'), stop)),
+                             args=(proc.stdout, _keeper(stdout_lines, 'stdout'), stop),
+                             kwargs={'most': MAX_RESULT_LINE}),
             threading.Thread(target=_read_node_pipe, daemon=True,
                              args=(proc.stderr, _keeper(stderr_lines, 'stderr'), stop)),
         )
@@ -1382,12 +1434,19 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
     # Extract result from stdout - a single line prefixed with __CURIO_JSON_RESULT__.
     RESULT_PREFIX = '__CURIO_JSON_RESULT__'
     result_json = None
+    cut = False
     user_log_lines = []
     for line in stdout_lines:
         if line.startswith(RESULT_PREFIX):
-            result_json = line[len(RESULT_PREFIX):]
+            result_json, cut = line[len(RESULT_PREFIX):], isinstance(line, _CutLine)
         else:
             user_log_lines.append(line)
+    if cut:
+        # A result line longer than MAX_RESULT_LINE, read no further than its
+        # start: the run fails as a Python node's output of that size fails.
+        from utk_curio.sandbox.util.parsers import output_past_the_limit
+
+        raise output_past_the_limit(MAX_RESULT_LINE)
 
     return result_json, user_log_lines, stderr_lines
 
@@ -1477,6 +1536,130 @@ def _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_p
     return {name: True if value else None for name, value in held.items()}, text
 
 
+#: How the result line Curio's wrapper writes starts (``util/js_wrapper.mjs``),
+#: by whether its run succeeded, and the key of what follows its logs: the
+#: run's value, or its error.
+_RESULT_STARTS = {
+    True: ('{"success":true,"logs":', ',"value":'),
+    False: ('{"success":false,"logs":', ',"error":'),
+}
+
+
+def _js_result(text):
+    """``(run_result, kept)`` of the result line *text* of a JavaScript run,
+    what follows its prefix: ``run_result`` its ``success``, ``logs`` and
+    ``error`` or ``value``, and ``kept`` a value that is a list or dict as
+    ``(kind, its JSON)``, which stays the text Node wrote, unparsed; else
+    None. A line as Curio's wrapper writes it has only its logs, its error
+    and a value that is no list or dict parsed here (:func:`_wrapper_result`).
+    A line of another layout, which a run's code can print itself, is parsed
+    here whole, up to the most a run's manifest holds, in characters
+    (``protocol.MAX_MANIFEST_BYTES``). Raises ``ValueError`` for a line past
+    that, and for one that is no JSON object."""
+    import json
+
+    from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
+
+    found = _wrapper_result(text)
+    if found is not None:
+        return found
+    if len(text) > MAX_MANIFEST_BYTES:
+        raise ValueError("a result line of another layout, longer than Curio parses here")
+    run_result = json.loads(text)
+    if not isinstance(run_result, dict):
+        raise ValueError("a result line that is no JSON object")
+    return run_result, None
+
+
+def _wrapper_result(text):
+    """:func:`_js_result` of a line as Curio's wrapper writes it, its logs
+    first (:data:`_RESULT_STARTS`); None for a line of any other layout.
+    Its logs are a list of strings, in whose JSON a ``]`` followed by the
+    key outside a string is their end: the first one."""
+    import json
+
+    for success, (start, key) in _RESULT_STARTS.items():
+        if text.startswith(start) and text.endswith('}'):
+            break
+    else:
+        return None
+    end = text.find(']' + key, len(start))
+    if end < 0:
+        return None
+    rest = text[end + 1 + len(key):-1]
+    try:
+        logs = json.loads(text[len(start):end + 1])
+        if not (isinstance(logs, list) and all(isinstance(line, str) for line in logs)):
+            return None
+        if not success:
+            error = json.loads(rest)
+            return ({'success': False, 'logs': logs, 'error': error}, None) if isinstance(error, str) else None
+        if rest[:1] in ('[', '{'):
+            return {'success': True, 'logs': logs}, ('list' if rest[0] == '[' else 'dict', rest)
+        return {'success': True, 'logs': logs, 'value': json.loads(rest)}, None
+    except ValueError:
+        return None
+
+
+def _keep_js_value(kind, text, node_type, session_id):
+    """Keep the list or dict a JavaScript node returned, *kind*, *text* its
+    JSON as Node wrote it, unparsed, compressed as the store keeps a Python
+    node's (``parsers._keep_json_artifact``): its id. One whose JSON holds
+    more than :data:`MAX_RESULT_LINE` bytes is refused as a Python node's
+    output of that size is (``parsers.output_past_the_limit``)."""
+    import io
+
+    from utk_curio.sandbox.util import parsers, staging
+    from utk_curio.sandbox.util.db import get_connection, init_db
+
+    held = text.encode('utf-8')
+    if len(held) > MAX_RESULT_LINE:
+        raise parsers.output_past_the_limit(MAX_RESULT_LINE)
+    art_id = parsers._make_id()
+    rel_path = parsers._keep_json_artifact(art_id, io.BytesIO(held))
+    init_db()
+    staging._insert_row(get_connection(), art_id, kind, node_id=node_type, session_id=session_id,
+                        value_str=rel_path)
+    return art_id
+
+
+def _may_be_a_table(kind, text):
+    """Whether the list or dict a JavaScript node returned, *text* its JSON
+    as Node wrote it, may be a table (``parsers.js_value_to_saveable_frame``),
+    told without parsing it: a list whose first element is an object, or a
+    dict that names a FeatureCollection."""
+    return text.startswith('[{') if kind == 'list' else '"FeatureCollection"' in text
+
+
+def _js_dataset(art_id, node_type, session_id, read_isolation):
+    """The table the JavaScript node's stored list or dict output *art_id*
+    is (``parsers.js_value_to_saveable_frame``), kept as a frame output of
+    its own, as a Python node's run's frame is kept
+    (``staging.persist_output``): its id, or None for a value that is no
+    table. A read makes the table (``js.dataset``), in a process of its own
+    under *read_isolation*'s ``runner.IsolationConfig`` while this sandbox
+    parses a node's JSON only there (``geo_open.in_a_child_only``), else
+    here, the same function either way."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.isolation import protocol
+    from utk_curio.sandbox.reads.geo_open import in_a_child_only
+    from utk_curio.sandbox.util import staging
+
+    isolation = read_isolation() if read_isolation is not None and in_a_child_only("json") else None
+    result = reads.read("js.dataset", [reads.artifact(art_id, session_id=session_id)], isolation=isolation)
+    try:
+        if result.json is None:
+            return None
+        made = protocol.validate_payload(result.json)
+        if made["kind"] not in ("dataframe", "geodataframe"):
+            raise protocol.ProtocolError(f"a JavaScript node's table was read as a {made['kind']}")
+        protocol._resolve_files(made, result.folder)
+        return staging.persist_output(made, node_id=node_type, session_id=session_id,
+                                      exec_uid=isolation.exec_uid if isolation is not None else None)
+    finally:
+        result.close()
+
+
 def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, session_id=None, save_dataset=True,
                     input_slots=None, saved_paths=None, read_isolation=None):
     """
@@ -1504,13 +1687,15 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
 
     Input is loaded from Python DuckDB, serialized to JSON, and embedded directly
     in the script piped to `node --input-type=commonjs` via stdin - no temp files.
-    The result arrives as a specially-prefixed stdout line and is stored in Python
-    DuckDB, mirroring execute_code()'s behaviour exactly. Each raster read for
-    the run is closed once Node has ended, whatever the run ends with.
+    The result arrives as a specially-prefixed stdout line (:func:`_js_result`)
+    and is stored in Python DuckDB: a list or dict as the JSON Node wrote,
+    unparsed (:func:`_keep_js_value`), the table it is, when the node saves it,
+    made by a read (:func:`_js_dataset`), and any other value as execute_code()
+    stores it. Each raster read for the run is closed once Node has ended,
+    whatever the run ends with.
 
     Returns {'stdout': [str, ...], 'stderr': str, 'output': {'path': str, 'dataType': str}}
     """
-    import json
     import os
     import subprocess
     import sys as _sys
@@ -1625,8 +1810,8 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
             return {'stdout': [], 'stderr': err, 'output': {'path': '', 'dataType': 'str'}}
 
         try:
-            run_result = json.loads(result_json)
-        except (json.JSONDecodeError, ValueError):
+            run_result, kept = _js_result(result_json)
+        except ValueError:
             return {'stdout': [], 'stderr': 'Node.js returned malformed result JSON.',
                     'output': {'path': '', 'dataType': 'str'}}
 
@@ -1637,21 +1822,28 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                 'output': {'path': '', 'dataType': 'str'},
             }
 
-        raw_value = run_result.get('value')
-        result_artifact = save_to_duckdb(raw_value, node_id=node_type, session_id=session_id)
-        out_kind = detect_kind(raw_value)
+        if kept is not None:
+            # A list or dict: kept as the JSON Node wrote, none of it parsed.
+            out_kind, text = kept
+            result_artifact = _keep_js_value(out_kind, text, node_type, session_id)
+        else:
+            raw_value = run_result.get('value')
+            result_artifact = save_to_duckdb(raw_value, node_id=node_type, session_id=session_id)
+            out_kind = detect_kind(raw_value)
 
         output = {'path': result_artifact, 'dataType': out_kind}
 
         # A JS node's value is JSON in the store. When the node saves its
         # output and the value is a table, the table is stored once more as a
         # frame artifact of its own, whose parquet the Data Catalog links as a
-        # Python node's is: output['dataset'] names it.
-        if save_dataset:
+        # Python node's is: output['dataset'] names it. A read makes it of the
+        # stored value (_js_dataset), in a process of its own while isolation
+        # is on.
+        if save_dataset and out_kind in ('list', 'dict') and (kept is None or _may_be_a_table(*kept)):
             try:
-                _kind, frame = _js_value_to_saveable_frame(raw_value)
-                if frame is not None:
-                    output['dataset'] = save_to_duckdb(frame, node_id=node_type, session_id=session_id)
+                dataset = _js_dataset(result_artifact, node_type, session_id, read_isolation)
+                if dataset is not None:
+                    output['dataset'] = dataset
             except Exception:  # noqa: BLE001 - dataset save is best-effort
                 print(f"[execJs] save_dataset failed for node={node_type}",
                       file=_sys.__stderr__, flush=True)
@@ -1667,7 +1859,8 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
         # raised a KeyError, or a read the sandbox refused, as a hosted
         # instance whose isolated runner cannot start refuses its reads, and
         # any sandbox whose zygote exited and cannot start again: Node never
-        # starts.
+        # starts. A result past the most Curio keeps of a node's output
+        # (run_js_script, _keep_js_value) fails the run once Node has ended.
         reply = {'stdout': [], 'stderr': str(refused), 'output': {'path': '', 'dataType': 'str'}}
         if getattr(refused, 'code', None) == 'runner-unavailable':
             # Refused before any of the node's code ran, marked as /exec

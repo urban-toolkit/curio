@@ -108,6 +108,27 @@ def parse_geodataframe(data_value):
 
     return gdf
 
+
+def js_value_to_saveable_frame(value):
+    """Best-effort convert a JS node's JSON result into a ``(kind, frame)`` pair
+    to store as a frame artifact, or ``(None, None)`` when it isn't tabular.
+
+    JS nodes return plain JSON, so - mirroring how ``parseInput`` reconstructs
+    tabular inputs - a GeoJSON ``FeatureCollection`` becomes a GeoDataFrame and a
+    non-empty list of record objects becomes a DataFrame. Anything else (scalars,
+    plain dicts, lists of scalars) is not a dataset and yields ``(None, None)``.
+    The ``js.dataset`` read makes it of a stored result (``reads/kinds.py``).
+    """
+    if (
+        isinstance(value, dict)
+        and value.get('type') == 'FeatureCollection'
+        and isinstance(value.get('features'), list)
+    ):
+        return 'geodataframe', parse_geodataframe(value)
+    if isinstance(value, list) and value and all(isinstance(row, dict) for row in value):
+        return 'dataframe', parse_dataframe(value)
+    return None, None
+
 # Parsing Functions
 def parseInput(parsed_json, *, raster_from=None):
     # parsed_json = json.loads(input_str)
@@ -713,6 +734,20 @@ def json_past_the_limit():
     return ReadRefused(
         400, "too-large",
         f"This output holds more than {json_zlib.limit_in_words(MAX_JSON_BYTES)} of JSON, more than Curio reads.",
+    )
+
+
+def output_past_the_limit(limit):
+    """The refusal of a node's dict or list output that holds more than
+    *limit* bytes of JSON, more than Curio keeps (:data:`MAX_JSON_BYTES`),
+    400, in words that name the limit (``reads.ReadRefused``): a Python
+    node's, as its run's own process wrote it (``staging.persist_output``),
+    and a JavaScript node's, as Node wrote it (``worker.run_js_script``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    return ReadRefused(
+        400, "too-large",
+        f"This node's output holds more than {json_zlib.limit_in_words(limit)} of JSON, more than Curio keeps.",
     )
 
 
