@@ -202,7 +202,7 @@ class ReadDeathTests(unittest.TestCase):
             told = runner.execute_read(request, config=config)
 
         self.assertEqual(
-            told, "Reading this output used more than its memory budget of 64 MB, so it was stopped. Its peak was 70 MB.",
+            told, "This read used more than its memory budget of 64 MB, so it was stopped. Its peak was 70 MB.",
         )
         self.assertEqual(metrics.snapshot()["childDeaths"], {"oom": 1})
         [error] = metrics.errors()

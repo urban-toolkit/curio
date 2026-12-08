@@ -273,7 +273,7 @@ def read_result(folder) -> dict:
     from utk_curio.sandbox.isolation.child import RESULT_FILENAME
 
     if not os.path.lexists(os.path.join(folder, RESULT_FILENAME)):
-        raise ReadFailed("Reading this output ended without a result.")
+        raise ReadFailed("This read ended without a result.")
     try:
         with _open_result(folder, RESULT_FILENAME, protocol.MAX_MANIFEST_BYTES) as handle:
             raw = handle.read(protocol.MAX_MANIFEST_BYTES + 1)
@@ -528,18 +528,18 @@ def _saved_output(item):
 #: takes (``supervisor.NODE_DEATH_WORDS``), filled as a node run's words are
 #: (``supervisor.describe_death``).
 READ_DEATH_WORDS = {
-    "timeout": "Reading this output was stopped after {wall_timeout} s.",
-    "budget": "Reading this output used more than its memory budget of {memory_mb} MB, so it was stopped.{peak}",
+    "timeout": "This read was stopped after {wall_timeout} s.",
+    "budget": "This read used more than its memory budget of {memory_mb} MB, so it was stopped.{peak}",
     "oom": (
-        "Reading this output was stopped by the operating system. The usual cause is going "
+        "This read was stopped by the operating system. The usual cause is going "
         "over its memory budget of {memory_mb} MB."
     ),
-    "cpu": "Reading this output used up its CPU allowance of {cpu_seconds} s.",
-    "signal": "Reading this output ended with signal {signal_number}.",
+    "cpu": "This read used up its CPU allowance of {cpu_seconds} s.",
+    "signal": "This read ended with signal {signal_number}.",
     "refused": (
         "The sandbox could not confine this read, so it did not make it. Check the sandbox "
         "log for the failing step."
     ),
-    "exit": "Reading this output ended with status {exit_code} without a result.",
-    "unknown": "Reading this output ended without a result.",
+    "exit": "This read ended with status {exit_code} without a result.",
+    "unknown": "This read ended without a result.",
 }
