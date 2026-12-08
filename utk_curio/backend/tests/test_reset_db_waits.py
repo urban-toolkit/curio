@@ -414,9 +414,10 @@ def test_an_agent_job_past_the_bound_is_named_and_the_reset_goes_ahead(
 
 
 def test_only_a_test_rig_counts_its_requests(tmp_curio, monkeypatch):  # noqa: F811
-    """Guard: an app built without ``CURIO_TESTING`` (a developer's own
-    ``curio.py start``, where ``CURIO_ENV`` defaults to dev and so mounts the
-    testing routes) gets no part of the request count."""
+    """Guard: the request count is a test rig's alone. The testing blueprint
+    checks ``CURIO_TESTING`` itself when it is registered, apart from
+    ``create_app``'s check before it registers it, so an app built while that
+    check says no gets no part of the request count."""
     rig = create_app(TestConfig)
     monkeypatch.setattr(testing_routes, "_is_testing", lambda: False)
     plain = create_app(TestConfig)

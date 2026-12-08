@@ -76,9 +76,17 @@ def _record(done: list, name: str, answer):
 
 
 @pytest.fixture()
-def start(monkeypatch):
+def server_globals() -> dict:
+    """The server module's globals as the last run of ``start`` left them, its
+    ``app`` among them."""
+    return {}
+
+
+@pytest.fixture()
+def start(monkeypatch, server_globals):
     """Run the server module with the environment given (None unsets a
-    variable); which pieces of the startup work it did, and how often."""
+    variable); which pieces of the startup work it did, and how often. Its
+    globals are ``server_globals``."""
     from flask_socketio import SocketIO
 
     from utk_curio.backend import config
@@ -103,7 +111,8 @@ def start(monkeypatch):
             else:
                 monkeypatch.setenv(name, value)
         done.clear()
-        runpy.run_module("utk_curio.backend.server", run_name="__main__")
+        server_globals.clear()
+        server_globals.update(runpy.run_module("utk_curio.backend.server", run_name="__main__"))
         return dict(collections.Counter(done))
 
     return run
@@ -162,3 +171,27 @@ def test_under_the_reloader_only_the_process_that_serves_does_the_startup_work(s
     assert watching == {}, (
         f"the reloader's watcher, which serves nothing, did startup work: {sorted(watching)}"
     )
+
+
+def test_a_start_that_is_no_test_rig_seeds_the_guest_and_has_no_testing_route(monkeypatch, tmp_path, start,
+                                                                               server_globals):
+    """A start without ``--testing``, as a deployment's: ``CURIO_TESTING`` unset,
+    and ``CURIO_STATE_DIR`` in ``tmp_path``, since without it the state folder
+    is the checkout's real ``.curio/``. It does each piece of the startup work
+    once, the shared guest's package seed among them, and its app has no rule
+    under ``/api/testing`` or ``/internal/testing``: ``create_app`` registers
+    those only on a test rig, and a seed moved under that condition would not
+    run here."""
+    # The monitor's status rounds, which a start without --testing arms in this
+    # process for good (monitor/status.py), are none of the startup work this
+    # file counts.
+    monkeypatch.setattr("utk_curio.backend.app.monitor.status.start", lambda app=None: False)
+    plain = start(CURIO_TESTING=None, CURIO_DISCOVERY_FIXTURES=None, CURIO_STATE_DIR=str(tmp_path / ".curio"),
+                  CURIO_BACKEND_PROCESS=None, CURIO_BACKEND_PROCESSES=None,
+                  FLASK_USE_RELOADER="0", WERKZEUG_RUN_MAIN=None)
+    assert plain == ONCE, (
+        f"a start without --testing did not do each piece of the startup work once: {_differences(plain)}"
+    )
+    testing_rules = sorted(rule.rule for rule in server_globals["app"].url_map.iter_rules()
+                           if rule.rule.startswith(("/api/testing", "/internal/testing")))
+    assert testing_rules == [], f"a start without --testing registered the test-only routes: {testing_rules}"
