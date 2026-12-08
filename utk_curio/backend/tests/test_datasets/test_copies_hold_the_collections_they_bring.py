@@ -19,7 +19,11 @@ holds the collection's too, taken with its own.
   with the file the table's rows name;
 - her Apply of the collection that starts as her Apply of the table is
   about to put the collection in her store waits for it, and both answer
-  200.
+  200;
+- her delete of the collection that starts as her add of a published
+  dataset adds rows to the collection's index leaves no folder of the
+  collection without its manifest, and a later Apply of the table puts the
+  collection in her store whole.
 
 The interleavings are forced with events, and every wait is bounded; no
 wait is asserted. A hook records where each step came, and that is asserted
@@ -62,6 +66,9 @@ FILES = ("0123456789abcdef", "0123456789abcdee")
 TABLE = "imported.x0123456789cd"
 #: bob's table, whose rows name no file.
 PLAIN = "imported.x0123456789aa"
+#: A dataset the shared catalog holds, whose rows name the second of
+#: :data:`FILES`, and for which publishing kept :data:`COLLECTION`.
+PUBLISHED = "imported.x0123456789ef"
 #: How the words of an Apply that finds no room end.
 NO_ROOM = f" could not be copied: {os.strerror(errno.ENOSPC)}."
 
@@ -141,6 +148,25 @@ def _bobs(people) -> None:
     _table(_folder(people.bob, PLAIN), PLAIN, "Street trees")
 
 
+def _kept_for(entry: Path, files) -> None:
+    """:data:`COLLECTION`, its index of *files*, kept for the shared
+    catalog's entry *entry* beside the accounts' folders, as publishing
+    keeps each collection the rows of a dataset it publishes name
+    (``carry.companion``)."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    _collection(carry.companion(entry.name) / carry.COLLECTIONS / f"{COLLECTION}@1", files)
+
+
+def _published(people, publisher: str = "bob") -> Path:
+    """:data:`PUBLISHED` in the shared catalog, published by *publisher*, and
+    :data:`COLLECTION`, with each of :data:`FILES`, kept for it."""
+    entry = people.catalog / f"{PUBLISHED}@1"
+    _table(entry, PUBLISHED, "Street counts", FILES[1:], publisher=publisher)
+    _kept_for(entry, FILES)
+    return entry
+
+
 def _dataflows(people, *names: str) -> list:
     """Dataflows of alice's, named *names*, which bob is invited to edit."""
     from utk_curio.backend.app.projects import access
@@ -171,6 +197,20 @@ def _apply(people, flow: str, request: dict) -> tuple:
         f"/api/dataflows/{flow}/datasets/requests/{request['proposalId']}/apply",
         headers=auth_headers(SIGN_INS["alice"]),
     ))
+
+
+def _add(people, flow: str, dataset_id: str, given: dict | None = None, *, by: str = "alice") -> tuple:
+    """The add of *dataset_id* to the dataflow *flow* by *by*, given the
+    item *given* where one is: its answer."""
+    body = {"datasetId": dataset_id, **({"sourceItem": given} if given else {})}
+    return _answer(people.app.test_client().post(f"/api/dataflows/{flow}/datasets/install", json=body,
+                                                 headers=auth_headers(SIGN_INS[by])))
+
+
+def _delete(people, dataset_id: str) -> tuple:
+    """alice's delete of her dataset *dataset_id*: its answer."""
+    return _answer(people.app.test_client().delete(f"/api/datasets/{dataset_id}",
+                                                   headers=auth_headers(SIGN_INS["alice"])))
 
 
 def _listed(user, flow: str) -> set:
@@ -285,6 +325,11 @@ def _no_room_once_held(monkeypatch, module, name: str, threads: dict, dataset_na
     monkeypatch.setattr(module, name, no_room)
 
 
+def _status(outcome: dict):
+    """The status of a thread's answer, as :func:`_start` keeps it."""
+    return (outcome.get("value") or (None, ""))[0]
+
+
 # -- A copy's collections and another action's at once ---------------------------
 
 def test_an_apply_whose_table_needs_a_collection_another_apply_takes_back_puts_it_in_her_store_whole(
@@ -363,3 +408,47 @@ def test_an_apply_of_a_collection_that_starts_as_a_copy_is_about_to_put_it_in_pl
     ), (first, second, collection.seen)
     assert (TABLE in _listed(people.alice, flows[0]), COLLECTION in _listed(people.alice, flows[1])) == (True, True)
     assert (FILES[0] in _files_in(_folder(people.alice, COLLECTION)), _strays(people.alice)) == (True, [])
+
+
+def test_a_delete_of_a_collection_that_starts_as_an_add_adds_rows_to_its_index_leaves_no_folder_of_it_cut_short(
+    people, monkeypatch,
+):
+    """alice's store holds bob's collection with one of its files, as an
+    earlier add brought it. She adds to a dataflow of hers a dataset the
+    shared catalog holds whose rows name the other file, and the add is held
+    as it writes the rows it adds to the collection's index. Her delete of
+    the collection starts then, and is let run until it asks for the
+    collection's install lock while the add holds it, or ends. Once both
+    ended, both answer 200, and no folder of the collection is left in her
+    store without its manifest. bob, invited to edit another of her
+    dataflows, asks her to add his table, whose rows name the first file:
+    her Apply answers 200, and her store holds the collection whole, with
+    that file."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    _bobs(people)
+    _published(people)
+    hers = _folder(people.alice, COLLECTION)
+    _collection(hers, FILES[:1])
+    flows = _dataflows(people, "Street counts", "Street frames")
+    request = _asked(people, flows[1], TABLE)
+    index = hers / "data" / "index.parquet"
+    reached, release = _held_at(monkeypatch, carry, "_write_over", "add",
+                                lambda path, *_args, **_kwargs: Path(path) == index)
+    delete = _Watched(monkeypatch, "delete", hers, release)
+    threads: list = []
+    try:
+        added = _start(threads, "add", lambda: _add(people, flows[0], PUBLISHED))
+        reached.wait(STEP_SECONDS)
+        deleted = _start(threads, "delete", delete.run(lambda: _delete(people, COLLECTION)))
+        delete.came[0].wait(STEP_SECONDS)
+    finally:
+        _release_and_join(threads, release)
+
+    assert (reached.is_set(), delete.early(), added.get("value"), _status(deleted)) == (
+        True, [(True,)], (200, ""), 200,
+    ), (added, deleted, delete.seen)
+    assert not hers.exists() or (hers / "manifest.json").is_file(), (
+        "a folder of the collection is left in her store without its manifest"
+    )
+    assert (_apply(people, flows[1], request), FILES[0] in _files_in(hers)) == ((200, ""), True)
