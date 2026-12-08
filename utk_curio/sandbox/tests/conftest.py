@@ -315,6 +315,8 @@ def _start_read_zygote(folder, config, *, exec_user=None):
         command.append("--require-seccomp")
     if memory_limit == node_cgroups.CGROUP:
         command += ["--cgroup-memory-mb", str(config.limits["memory_mb"])]
+        if config.limits.get("nproc"):
+            command += ["--cgroup-pids-max", str(config.limits["nproc"])]
     process = subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=None, text=True,
         env=lifecycle.zygote_environment(config.limits, memory_limit=memory_limit), start_new_session=True,
