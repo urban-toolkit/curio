@@ -302,11 +302,11 @@ def monitor():
 def get_artifact():
     """A stored value's envelope, as JSON, or its table as Arrow.
 
-    A value that holds a raster, a bundle or a geo table is read in a
-    process of its own when this sandbox's isolation is on
-    (``reads/geo_open.py``), and its envelope is the one that read writes
-    (:func:`_envelope_read_in_a_child`); a geo table asked for by its first
-    ``maxRows`` rows is read no further. A hosted instance whose isolated
+    A value that holds a raster, a bundle or a geo table, and the JSON of a
+    node's list or dict, is read in a process of its own when this
+    sandbox's isolation is on (``reads/geo_open.py``), and its envelope is
+    the one that read writes (:func:`_envelope_read_in_a_child`); a geo
+    table asked for by its first ``maxRows`` rows is read no further. A hosted instance whose isolated
     runner cannot start answers 503 ``runner-unavailable`` instead, as does
     any sandbox whose zygote exited and cannot start again.
     """
@@ -431,8 +431,8 @@ def _envelope_here(art_id, session_id, max_rows):
 
 
 def _envelope_read_in_a_child(art_id, session_id, isolation, max_rows=None):
-    """``/get``'s answer for a stored value that holds a raster, a bundle or
-    a geo table, read in a process of its own (``reads.read``,
+    """``/get``'s answer for a stored value that holds a raster, a bundle, a
+    geo table or a node's JSON, read in a process of its own (``reads.read``,
     ``artifact.envelope``): the envelope that read wrote, streamed from its
     folder, a geo table's first *max_rows* rows when it is given, read no
     further. A read that answered with a refusal is answered with it."""
@@ -1440,9 +1440,10 @@ def exec_js():
     metrics.record_dispatch(False)
 
     def run():
-        # An input that holds a raster, a bundle or a geo table is prepared
-        # whole in a process of its own when this sandbox's isolation is on
-        # (worker._js_inputs_read_in_a_child); any other is read here.
+        # An input that holds a raster, a bundle, a geo table or a node's
+        # JSON is prepared whole in a process of its own when this
+        # sandbox's isolation is on (worker._js_inputs_read_in_a_child);
+        # any other is read here.
         return execute_js_code(
             code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,
             session_id=session_id, save_dataset=bool(save_dataset), input_slots=input_slots,

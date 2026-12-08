@@ -36,7 +36,8 @@ def artifact_raster(values, options, folder):
 
 def artifact_envelope(values, options, folder):
     """What ``/get`` answers for a stored value that holds a raster, a
-    bundle or a geo table: the envelope ``parsers.parseOutput`` makes of it,
+    bundle, a geo table or a node's JSON, parsed here: the envelope
+    ``parsers.parseOutput`` makes of it,
     with the artifact's name (``filename``), written as the route writes
     JSON (``envelopes.envelope_json``). Each raster is named by the file its
     output names, as a read in the server names it
@@ -67,7 +68,9 @@ def js_inputs(values, options, folder):
     read as an isolated Python node's is, split over the node's circles
     (``input_names.split_inputs``, *options*' ``slots`` and ``dataType``),
     as JSON (``js_inputs.inputs_json``), each raster named as the sandbox
-    names it when it reads the input itself."""
+    names it when it reads the input itself. Answers ``held``: whether each
+    input, by its name, holds a value, which the run tells from the JSON
+    without parsing it."""
     from utk_curio.sandbox.reads import INPUTS_FILE
     from utk_curio.sandbox.util import input_names
     from utk_curio.sandbox.util import js_inputs as inputs_of_js
@@ -76,7 +79,8 @@ def js_inputs(values, options, folder):
     text = inputs_of_js.inputs_json(inputs, names=options.get("names") or {}, folder=folder)
     with open(os.path.join(folder, INPUTS_FILE), "w", encoding="utf-8") as handle:
         handle.write(text)
-    return None, [(INPUTS_FILE, "application/json")]
+    held = {name: value is not None for name, value in inputs.items()}
+    return {"held": held}, [(INPUTS_FILE, "application/json")]
 
 
 def dataset_extent(values, options, folder):

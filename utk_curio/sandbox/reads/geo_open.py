@@ -17,6 +17,10 @@ A coordinate system an authority code names (:func:`authority_crs`), as a
 layer's value names its own, and the transform between two of Curio's own
 (:func:`autark_workspace_to_wgs84`) read no file, and are built in any
 process.
+
+The JSON of a node's list or dict output is parsed by ``util/parsers.py``,
+which asks :func:`require` of the kind ``json`` first. Only the sandbox's
+own isolation holds that parse to a read's process (:data:`SANDBOX_ONLY`).
 """
 from __future__ import annotations
 
@@ -24,8 +28,14 @@ import threading
 
 #: The kinds of read a server whose isolation is on makes in a child only:
 #: rasters, bundles, whose parts can be rasters, geo tables, vector files,
-#: and coordinate systems built from what a file names.
-IN_A_CHILD = frozenset({"raster", "bundle", "geoframe", "vector", "crs"})
+#: coordinate systems built from what a file names, and the JSON of a node's
+#: list or dict output.
+IN_A_CHILD = frozenset({"raster", "bundle", "geoframe", "vector", "crs", "json"})
+
+#: The kinds of :data:`IN_A_CHILD` that only the sandbox's isolation makes
+#: in a child only: the JSON of a node's output, which the backend asks the
+#: sandbox for.
+SANDBOX_ONLY = frozenset({"json"})
 
 #: The coordinate system autk-db keeps every layer in (World Mercator).
 AUTARK_WORKSPACE_CRS = "EPSG:3395"
@@ -56,11 +66,13 @@ def mark_server(name: str, isolation_on) -> None:
 
 
 def in_a_child_only(kind: str) -> bool:
-    """Whether a read of *kind* is made in a child only, here."""
+    """Whether a read of *kind* is made in a child only, here: while the
+    isolation of a server this process is says so, the sandbox's alone for
+    a kind :data:`SANDBOX_ONLY` names."""
     if kind not in IN_A_CHILD:
         return False
     with _servers_lock:
-        marks = list(_servers.values())
+        marks = [mark for name, mark in _servers.items() if name == "sandbox" or kind not in SANDBOX_ONLY]
     return any(isolation_on() for isolation_on in marks)
 
 

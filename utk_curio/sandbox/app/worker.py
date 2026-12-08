@@ -1395,8 +1395,9 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
 def _js_inputs_read_in_a_child(file_path, data_type, session_id=None, saved_paths=None) -> bool:
     """Whether a JavaScript node's input, read as :func:`execute_js_code`
     reads it here, reads what this sandbox reads only in a process of its
-    own: a raster, a bundle or a geo table, told from the request and the
-    store's rows alone, with no value read (``parsers.artifact_read_in_a_child``):
+    own: a raster, a bundle, a geo table or the JSON of a node's list or
+    dict, told from the request and the store's rows alone, with no value
+    read (``parsers.artifact_read_in_a_child``):
     an element of its list that holds a Python node's raster
     (``stored_inputs.python_rasters``) or names an output that holds one, or
     the one output it names. A stored wrapper that one output turns out to
@@ -1441,15 +1442,17 @@ def _wrapper_names_a_read_in_a_child(value, session_id=None, saved_paths=None) -
 def _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_paths, isolation):
     """``(inputs, text)``: a JavaScript node's inputs prepared in a process
     of its own (``reads.read``, ``js.inputs``) under *isolation*, read as an
-    isolated Python node's are, and the JSON the run hands Node: *text*, and
-    *inputs* read from it, ``{"input_k": value}``. Its read slot is given
-    back before Node takes a JavaScript slot. Raises ``KeyError`` for an
-    input that is not there for the session, and :class:`InputNotLoaded`
-    for one that could not be read."""
-    import json
-
+    isolated Python node's are, and the JSON the run hands Node: *text*,
+    which is not parsed here, and *inputs*, ``{"input_k": True}`` for each
+    input that holds a value and None for one that holds none, as the read
+    answers. Text that holds anything but JSON's parts
+    (``js_inputs.inert_json``) is refused. Its read slot is given back
+    before Node takes a JavaScript slot. Raises ``KeyError`` for an input
+    that is not there for the run, and :class:`InputNotLoaded` for one
+    that could not be read."""
     from utk_curio.sandbox import reads
     from utk_curio.sandbox.util.input_names import INPUT_NAME_RE
+    from utk_curio.sandbox.util.js_inputs import inert_json
 
     try:
         result = reads.read(
@@ -1463,14 +1466,15 @@ def _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_p
     try:
         with result.open(reads.INPUTS_FILE) as handle:
             text = handle.read().decode("utf-8")
-        inputs = json.loads(text)
     except (OSError, ValueError, reads.ReadFailed) as unread:
         raise InputNotLoaded(f"its inputs as prepared could not be read: {unread}") from None
     finally:
         result.close()
-    if not isinstance(inputs, dict) or not all(isinstance(name, str) and INPUT_NAME_RE.match(name) for name in inputs):
+    held = result.json.get("held") if isinstance(result.json, dict) else None
+    if (not isinstance(held, dict) or not all(isinstance(name, str) and INPUT_NAME_RE.match(name) for name in held)
+            or not inert_json(text)):
         raise InputNotLoaded("its inputs as prepared are not the node's inputs")
-    return inputs, text
+    return {name: True if value else None for name, value in held.items()}, text
 
 
 def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, session_id=None, save_dataset=True,
@@ -1488,15 +1492,15 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
 
     read_isolation: what gives the ``runner.IsolationConfig`` this sandbox
     reads rasters with in processes of their own, or None. When it gives one
-    and the node's input holds a raster, a bundle or a geo table
-    (:func:`_js_inputs_read_in_a_child`,
+    and the node's input holds a raster, a bundle, a geo table or a node's
+    JSON (:func:`_js_inputs_read_in_a_child`,
     :func:`_wrapper_names_a_read_in_a_child`), the whole input is prepared
     in one such process (:func:`_js_inputs_in_a_child`), before Node starts,
     and none of it is read here. Any other input is read here, once, as with
     isolation off, and asks *read_isolation* nothing, so its run starts no
     isolated runner. A hosted instance whose isolated runner cannot start
-    refuses a run whose input holds a raster, a bundle or a geo table, as
-    ``/exec`` refuses a Python node's run.
+    refuses a run whose input holds a raster, a bundle, a geo table or a
+    node's JSON, as ``/exec`` refuses a Python node's run.
 
     Input is loaded from Python DuckDB, serialized to JSON, and embedded directly
     in the script piped to `node --input-type=commonjs` via stdin - no temp files.
@@ -1573,9 +1577,9 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
         # a node whose input could not be loaded says, then the read's. A
         # sandbox that cannot run code refuses the read as it is, marked
         # below as /exec marks it. With isolation on, an input that holds a
-        # raster, a bundle or a geo table is read whole, once, in one
-        # process of its own; any other input is read here, once, as this
-        # sandbox reads it with isolation off.
+        # raster, a bundle, a geo table or a node's JSON is read whole,
+        # once, in one process of its own; any other input is read here,
+        # once, as this sandbox reads it with isolation off.
         prepared = None
         try:
             if file_path and in_children() and _js_inputs_read_in_a_child(
@@ -1586,9 +1590,9 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                 try:
                     load()
                 except ReadInAChild:
-                    # A raster, a bundle or a geo table met as the input was
-                    # read here: what was read goes, and the whole input is
-                    # read in one process of its own.
+                    # A raster, a bundle, a geo table or a node's JSON met
+                    # as the input was read here: what was read goes, and
+                    # the whole input is read in one process of its own.
                     if read_isolation is None:
                         raise
                     close_datasets(input_data)

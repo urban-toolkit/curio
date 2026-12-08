@@ -1,11 +1,33 @@
 """A JavaScript node's inputs as the JSON its run hands Node
 (``worker.run_js_script``): made by the sandbox when it reads the inputs
 itself, and by a read's child (``reads/kinds.py``, ``js.inputs``) when they
-hold a raster, the same functions either way.
+hold what it reads only in a process of its own, the same functions either
+way. The JSON a read's child made reaches Node only when it holds JSON's
+parts alone (:func:`inert_json`), and is not parsed on its way.
 """
 from __future__ import annotations
 
 import json
+import re
+
+#: JSON's parts as ``json.dumps`` writes them: strings, numbers (NaN,
+#: Infinity and -Infinity among them), true, false and null, brackets,
+#: braces, commas and colons, and the white space between them, any number
+#: of each, in any order. Each repeat is possessive, so a check reads its
+#: text once, holding nothing more than the text.
+_JSON_PARTS = re.compile(
+    r'(?:[ \t\n\r]++|[\[\]{},:]'
+    r'|"(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+"'
+    r'|-?+(?:0|[1-9][0-9]*+)(?:\.[0-9]++)?+(?:[eE][+-]?+[0-9]++)?+'
+    r'|true|false|null|NaN|-?+Infinity)*+'
+)
+
+
+def inert_json(text: str) -> bool:
+    """Whether *text* holds JSON's parts alone (:data:`_JSON_PARTS`), told
+    without parsing it: text Node reads as values and nothing else, which
+    :func:`inputs_json` writes and a read's child hands back."""
+    return _JSON_PARTS.fullmatch(text) is not None
 
 
 def to_js_value(obj, names=None, folder=None):

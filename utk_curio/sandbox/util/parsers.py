@@ -647,7 +647,28 @@ def _write_json_artifact(art_id, value):
 MAX_JSON_BYTES = json_zlib.MAX_JSON_BYTES
 
 
+def _keep_json_artifact(art_id, handle):
+    """Keep the JSON *handle* reads as the dict or list output *art_id*,
+    compressed as :func:`_write_json_artifact` keeps one, a part at a time
+    as it is read, none of it parsed: the JSON a run's own process wrote as
+    that writer writes it (``isolation/child.py``)."""
+    rel_path = _json_artifact_rel_path(art_id)
+    full_path = _resolve_stored_artifact_path(rel_path, create_parent=True)
+    compressor = zlib.compressobj()
+    with open(full_path, "wb") as target:
+        for part in iter(lambda: handle.read(json_zlib.READ_BYTES), b""):
+            target.write(compressor.compress(part))
+        target.write(compressor.flush())
+    return rel_path
+
+
 def _read_json_artifact(rel_path):
+    """The value of the dict or list output kept at *rel_path*, its JSON
+    read up to the limit (:func:`_held_json`). A server whose isolation is
+    on parses it only in a read's own process (``geo_open.require``)."""
+    from utk_curio.sandbox.reads import geo_open
+
+    geo_open.require("json")
     return json.loads(_held_json(_resolve_stored_artifact_path(rel_path)).decode("utf-8"))
 
 
@@ -1332,7 +1353,9 @@ def _decode_output_file(path, name, missing):
     """The value the output file at *path* holds, the output being called
     *name*; ``missing`` raised for bytes this cannot decode. A dict or list
     output's compressed JSON is read up to the limit, and one that holds more
-    or cannot be decompressed is refused in words (:func:`_held_json`)."""
+    or cannot be decompressed is refused in words (:func:`_held_json`). A
+    server whose isolation is on parses a file named as a node's JSON only
+    in a read's own process (``geo_open.require``)."""
     with open(path, "rb") as handle:
         header = handle.read(64)
 
@@ -1353,6 +1376,13 @@ def _decode_output_file(path, name, missing):
             return geo_open.raster(str(path))
         except Exception:
             raise missing
+
+    # A node's JSON, by the names saved_output_kind tells as one: a server
+    # whose isolation is on parses it only in a read's own process.
+    if path.name.endswith((".json", ".json.zlib")):
+        from utk_curio.sandbox.reads import geo_open
+
+        geo_open.require("json")
 
     # dict/list artifacts are stored zlib-compressed (see _write_json_artifact);
     # an installed copy of one keeps those bytes. They are read up to the
@@ -1513,13 +1543,14 @@ _HOLDING_KINDS = ("outputs", "list_of_ids", "dict_of_ids")
 
 #: The kind of read ``reads/geo_open.py`` names for each kind of store row
 #: whose value it reads: what :func:`artifact_read_in_a_child` asks of it.
-_ROW_READS = {"raster": "raster", "geodataframe": "geoframe"}
+_ROW_READS = {"raster": "raster", "geodataframe": "geoframe", "list": "json", "dict": "json"}
 
 
 def artifact_read_in_a_child(art_id, session_id=None, saved_paths=None) -> bool:
     """Whether :func:`load_artifact` of *art_id*, with the same *session_id*
     and *saved_paths*, reads what this server reads only in a process of its
-    own (``geo_open.in_a_child_only``): a raster, a bundle or a geo table.
+    own (``geo_open.in_a_child_only``): a raster, a bundle, a geo table or
+    the JSON of a node's list or dict.
     Told where :func:`load_artifact` finds the output, from the store's rows,
     a saved output's first bytes and a Parquet file's key alone, with no
     value read: a row of such a kind (:data:`_ROW_READS`), or one that a
