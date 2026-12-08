@@ -692,6 +692,18 @@ def _held_json(path):
         raise ReadRefused(500, "unreadable", f"Could not decompress this output to read it: {exc}") from exc
 
 
+def json_past_the_limit():
+    """The refusal of a dict or list output's plain JSON that holds more than
+    :data:`MAX_JSON_BYTES`, 400, in the words :func:`_held_json` refuses
+    compressed JSON past it in (``reads.ReadRefused``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    return ReadRefused(
+        400, "too-large",
+        f"This output holds more than {json_zlib.limit_in_words(MAX_JSON_BYTES)} of JSON, more than Curio reads.",
+    )
+
+
 def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
     """
     Save a Python value to the artifacts table.
@@ -1331,9 +1343,9 @@ def saved_output_kind(path) -> str:
     told as :func:`_decode_output_file` tells it, by its first bytes, its
     name and a Parquet file's key, without reading its value: ``raster``,
     ``geodataframe`` for GeoParquet (:func:`parquet_is_geo`),
-    ``dataframe`` for any other Parquet, ``list`` for a list or dict
-    output's JSON, plain or compressed, by its name (``.json``,
-    ``.json.zlib``), else ``""``."""
+    ``dataframe`` for any other Parquet, ``list`` for any other file, which
+    it reads as a list or dict output's JSON, plain or compressed, whatever
+    its name; ``""`` for a file it cannot open."""
     path = Path(path)
     try:
         with open(path, "rb") as handle:
@@ -1344,18 +1356,17 @@ def saved_output_kind(path) -> str:
         return "geodataframe" if parquet_is_geo(path) else "dataframe"
     if _is_raster(header):
         return "raster"
-    if path.name.endswith((".json", ".json.zlib")):
-        return "list"
-    return ""
+    return "list"
 
 
 def _decode_output_file(path, name, missing):
     """The value the output file at *path* holds, the output being called
     *name*; ``missing`` raised for bytes this cannot decode. A dict or list
-    output's compressed JSON is read up to the limit, and one that holds more
-    or cannot be decompressed is refused in words (:func:`_held_json`). A
-    server whose isolation is on parses a file named as a node's JSON only
-    in a read's own process (``geo_open.require``)."""
+    output's JSON, compressed or plain, is read up to the limit, and one that
+    holds more, or cannot be decompressed, is refused in words
+    (:func:`_held_json`, :func:`json_past_the_limit`). A server whose
+    isolation is on parses a node's JSON, whatever its file's name, only in
+    a read's own process (``geo_open.require``)."""
     with open(path, "rb") as handle:
         header = handle.read(64)
 
@@ -1377,24 +1388,31 @@ def _decode_output_file(path, name, missing):
         except Exception:
             raise missing
 
-    # A node's JSON, by the names saved_output_kind tells as one: a server
-    # whose isolation is on parses it only in a read's own process.
-    if path.name.endswith((".json", ".json.zlib")):
-        from utk_curio.sandbox.reads import geo_open
+    # A node's JSON, whatever its file's name, as saved_output_kind tells
+    # it: a server whose isolation is on parses it only in a read's own
+    # process.
+    from utk_curio.sandbox.reads import geo_open
 
-        geo_open.require("json")
+    geo_open.require("json")
 
     # dict/list artifacts are stored zlib-compressed (see _write_json_artifact);
     # an installed copy of one keeps those bytes. They are read up to the
     # limit, and refused in words when they hold more or cannot be
-    # decompressed (_held_json).
+    # decompressed (_held_json); plain JSON is read up to the same limit.
     if path.name.endswith(".json.zlib") or header[:1] == b"\x78":
         try:
             return json.loads(_held_json(path).decode("utf-8"))
         except ValueError:
             raise missing
     try:
-        value = json.loads(path.read_bytes().decode("utf-8"))
+        with open(path, "rb") as handle:
+            held = handle.read(MAX_JSON_BYTES + 1)
+    except OSError:
+        raise missing
+    if len(held) > MAX_JSON_BYTES:
+        raise json_past_the_limit()
+    try:
+        value = json.loads(held.decode("utf-8"))
     except Exception:
         raise missing
     if _is_bundle_description(value, name):

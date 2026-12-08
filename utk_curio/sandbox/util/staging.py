@@ -148,17 +148,18 @@ def _stage_saved_file(path, kind, scratch_dir, *, name, slot, in_bundle=False, r
         _link_or_copy(path, target)
         _name_staged(names, target.name, str(path))
         return {"kind": "raster", "file": target.name}
-    if kind in _SAVED_JSON_KINDS and path.suffix == ".json":
-        target = scratch_dir / f"{slot}.json"
-        _link_or_copy(path, target)
-        return _json_spec(target.name, read_as)
-    if kind in _SAVED_JSON_KINDS and path.name.endswith(".json.zlib") and not in_bundle:
-        # A saved output kept compressed, as the store keeps one: staged as
-        # the JSON it holds, as its row's is, which a run in the server's
-        # process reads in place (parsers.load_saved_output). None of it is
-        # parsed here: the run's own process parses it.
+    if kind in _SAVED_JSON_KINDS and (path.suffix == ".json" or not in_bundle):
+        # A saved list or dict, whatever its file's name, as a run in the
+        # server's process reads it in place (parsers.load_saved_output):
+        # one kept compressed, as the store keeps one, is staged as the JSON
+        # it holds, as its row's is, and any other is linked. A bundle's
+        # part is linked. None of it is parsed here: the run's own process
+        # parses it.
         name = f"{slot}.json"
-        (scratch_dir / name).write_bytes(_held_json(path))
+        if not in_bundle and _kept_compressed(path):
+            (scratch_dir / name).write_bytes(_held_json(path))
+        else:
+            _link_or_copy(path, scratch_dir / name)
         return _json_spec(name, read_as)
     if kind in _SAVED_SCALAR_KINDS and path.suffix == ".json":
         # A saved scalar, a bundle's part keeping it as {"value": ...}: the
@@ -168,6 +169,16 @@ def _stage_saved_file(path, kind, scratch_dir, *, name, slot, in_bundle=False, r
         _link_or_copy(path, target)
         return {"kind": "saved-scalar", "file": target.name, "as": kind, "part": bool(in_bundle), "name": name}
     raise KeyError(f"No artifact with id {name}")
+
+
+def _kept_compressed(path) -> bool:
+    """Whether the saved output's file *path* keeps its JSON compressed, as
+    ``parsers.load_saved_output`` tells it: by its name (``.json.zlib``) or
+    its first byte."""
+    if path.name.endswith(".json.zlib"):
+        return True
+    with open(path, "rb") as handle:
+        return handle.read(1) == b"\x78"
 
 
 def _name_staged(names, staged, stored):
@@ -723,12 +734,11 @@ def outputs_wrapper_names(art_id, saved_path=None):
 
 def _saved_wrapper_refs(art_id, saved_path):
     """:func:`_wrapper_refs` of the saved output file *saved_path*, or None.
-    Only a file named as a node's JSON can hold a wrapper
+    Only a file a run reads as a node's JSON can hold a wrapper
     (``parsers.saved_output_kind``), read as a run reads it
     (``parsers.load_saved_output``), compressed or not: a frame, a raster or
     a bundle holds none. One whose JSON is refused, or holds more than the
     limit, raises ``reads.ReadRefused``."""
-    from utk_curio.sandbox.reads import ReadRefused
     from utk_curio.sandbox.util.parsers import saved_output_kind
 
     try:
@@ -738,16 +748,10 @@ def _saved_wrapper_refs(art_id, saved_path):
     if path.name == "bundle.json" or not path.is_file() or saved_output_kind(path) != "list":
         return None
     try:
-        with open(path, "rb") as handle:
-            first = handle.read(1)
-        if path.name.endswith(".json.zlib") or first == b"\x78":
+        if _kept_compressed(path):
             return _wrapper_refs(_held_json(path))
         if path.stat().st_size > parsers.MAX_JSON_BYTES:
-            raise ReadRefused(
-                400, "too-large",
-                f"This output holds more than {json_zlib.limit_in_words(parsers.MAX_JSON_BYTES)} of JSON, "
-                "more than Curio reads.",
-            )
+            raise parsers.json_past_the_limit()
         return _wrapper_refs(path=path)
     except OSError:
         return None
