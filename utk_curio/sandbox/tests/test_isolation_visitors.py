@@ -383,6 +383,28 @@ def test_a_hosted_guests_run_works_where_a_run_of_the_guest_account_made_its_med
     assert (status.st_uid, status.st_gid, stat.S_IMODE(status.st_mode)) == (GUEST_ACCOUNT, GUEST_ACCOUNT, 0o710)
 
 
+def test_the_hosted_guests_folder_is_made_again_where_another_account_made_it(hosted):
+    """A run of the shared guest account makes ``media/visitors`` itself,
+    its own, with a file in it: the next hosted guest's run removes it and
+    makes it again, their account's alone at ``0700``, and works there."""
+    work = os.path.join(hosted.guest_folder(), "media", "visitors")
+    made = _guest_accounts_run(hosted, (
+        "    import os\n"
+        f"    os.makedirs({work!r}, exist_ok=True)\n"
+        f"    with open({os.path.join(work, 'left.txt')!r}, 'w') as f:\n"
+        "        f.write('left')\n"
+        "    return 1\n"
+    ))
+    assert made["stderr"] == "", made
+
+    said = _answers(_exec("    import os\n    print('cwd=' + os.getcwd())\n    return 1\n", visitor=True))
+
+    assert os.path.realpath(said["cwd"]) == os.path.realpath(work), said
+    status = os.lstat(work)
+    assert (status.st_uid, status.st_gid, stat.S_IMODE(status.st_mode)) == (HOSTED_GUESTS, HOSTED_GUESTS, 0o700)
+    assert not os.path.lexists(os.path.join(work, "left.txt"))
+
+
 def test_what_a_hosted_guests_run_derives_is_their_accounts_in_their_own_folder(hosted):
     media_dir = _run_folder(VISITOR, KEPT)
 
