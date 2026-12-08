@@ -625,7 +625,7 @@ The build also installs the sandbox's Node.js packages (autk-db and autk-grammar
 
 The overlay also lets the container arrange the cgroups below its own (`cgroup: private` and `security_opt: [writable-cgroups=true]`), so that each isolated node runs in a cgroup at its memory budget. Docker Engine 28 or newer grants this; an older Docker refuses the option, and the stack does not start. Root in the container can make cgroups below its own and set their limits, never the container's own limits, and node code can write no cgroup at all.
 
-The overlay also holds the stack to 32768 processes and threads in all (`pids_limit`), its servers' and every node's together, whatever the number of accounts. Within it, each account's node code keeps to a count of its own, 256 for each of the sandbox's run slots: Python, JavaScript and reads.
+The overlay also holds the stack to 32768 processes and threads in all (`pids_limit`), its servers' and every node's together.
 
 ```bash
 cd /srv/curio

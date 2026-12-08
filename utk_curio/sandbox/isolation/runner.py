@@ -534,11 +534,10 @@ class IsolationConfig:
         # RLIMIT_NPROC is per real UID on Linux, not per process, and every
         # isolated child of one account runs as that account's system account
         # (accounts.py), so this number is a budget the concurrent children
-        # of an account SHARE, not one each. When every child ran as one
-        # execution user, at parallelism 2 nobody noticed; at 8 the 100-user
-        # stress run started failing nodes with "can't start new thread"
-        # inside ordinary library code, because numpy, pyogrio and friends
-        # all start threads of their own.
+        # of an account SHARE, not one each. A budget of one child's allowance
+        # fails nodes with "can't start new thread" inside ordinary library
+        # code once several children run at once, because numpy, pyogrio and
+        # friends all start threads of their own.
         #
         # Scaled with parallelism so each child keeps the allowance it always
         # had. Deliberately not lowered per child instead: a node is allowed
