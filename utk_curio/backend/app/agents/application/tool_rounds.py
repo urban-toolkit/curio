@@ -9,8 +9,10 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import json as _json
+import logging
 import re
 import time
+import traceback
 
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.domain import content
@@ -24,6 +26,8 @@ from utk_curio.backend.app.agents.application.proposals import plans as agents_p
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
 from utk_curio.backend.app.agents.domain import agent_text
+
+log = logging.getLogger(__name__)
 
 
 def _plan_correction_message(errors: list[str], *, native: bool = False) -> dict:
@@ -434,7 +438,10 @@ def _execute_tool_request(
     mint: a change to the dataflow lands as the agent's change, and an
     install becomes a proposal the person reviews (`DEC-006`). Everything
     else resolves to a synthetic result the model can recover from: loudly
-    to the model, invisibly to the user, never a run error. Appends to
+    to the model, invisibly to the user, never a run error. A granted call
+    that raises, read or mutate, answers ``error`` with the read tools' words
+    for a failure (``tools.tool-failed``), so no tool's failure ends the
+    turn; the server's log keeps its traceback. Appends to
     ``tool_calls`` (the execution record's tool history) and ``minted`` (the
     change and proposal parts for the persisted turn). A granted call that
     failed also records the line the chat may show for it
@@ -449,52 +456,64 @@ def _execute_tool_request(
         # crawling. The refusal is data the model must surface honestly.
         status, text = "error", agent_text.message("tool-round.egress-spent", calls=egress.MAX_CALLS_PER_RUN)
     else:
-        if tool_id in _EGRESS_TOOLS:
-            # Charged by the number of requests the call will ACTUALLY make,
-            # not one per tool call. A federated discovery.search contacts every
-            # searchable portal, so a flat tick would let one call issue five
-            # requests against a budget of four - the same undercount
-            # CallBudget's docstring records being fixed once already, where a
-            # Socrata verification fetched twice per row.
-            loop_ctx["egressCalls"] = loop_ctx.get("egressCalls", 0) + _egress_cost(
-                tool_id, req.get("params") or {}
-            )
-        contract = tools.REGISTRY.get(tool_id)
-        if contract is None:
-            status, text = "refused", agent_text.message("tool-round.not-available", tool=repr(tool_id))
-        elif tool_id == agents_skill_runs.TOOL and loop_ctx.get("skills") is not None:
-            # A skill, from the run's own list, recorded as loaded; a name or
-            # a path the model can fix is a parameter refusal.
-            status, text = agents_skill_runs.read(loop_ctx["skills"], req.get("params") or {})
-            if status == "refused":
-                text = ParamRefusal(text)
+        try:
+            if tool_id in _EGRESS_TOOLS:
+                # Charged by the number of requests the call will ACTUALLY make,
+                # not one per tool call. A federated discovery.search contacts every
+                # searchable portal, so a flat tick would let one call issue five
+                # requests against a budget of four - the same undercount
+                # CallBudget's docstring records being fixed once already, where a
+                # Socrata verification fetched twice per row.
+                loop_ctx["egressCalls"] = loop_ctx.get("egressCalls", 0) + _egress_cost(
+                    tool_id, req.get("params") or {}
+                )
+            contract = tools.REGISTRY.get(tool_id)
+            if contract is None:
+                status, text = "refused", agent_text.message("tool-round.not-available", tool=repr(tool_id))
+            elif tool_id == agents_skill_runs.TOOL and loop_ctx.get("skills") is not None:
+                # A skill, from the run's own list, recorded as loaded; a name or
+                # a path the model can fix is a parameter refusal.
+                status, text = agents_skill_runs.read(loop_ctx["skills"], req.get("params") or {})
+                if status == "refused":
+                    text = ParamRefusal(text)
+                else:
+                    # The agent at work in the room lists what it loaded.
+                    agents_room.uses_skills(project_id, loop_ctx.get("attachment_id"), loop_ctx["skills"].loaded)
+            elif contract.effect == "mutate":
+                status, text, part = agents_mint._mint_proposal(user_key, project_id, loop_ctx, req)
+                if part is not None:
+                    minted.append(part)
             else:
-                # The agent at work in the room lists what it loaded.
-                agents_room.uses_skills(project_id, loop_ctx.get("attachment_id"), loop_ctx["skills"].loaded)
-        elif contract.effect == "mutate":
-            status, text, part = agents_mint._mint_proposal(user_key, project_id, loop_ctx, req)
-            if part is not None:
-                minted.append(part)
-        else:
-            status, text = tools.execute_read_tool(
-                tool_id,
-                user_key=user_key,
-                project_id=project_id,
-                target=loop_ctx.get("target"),
-                params=req.get("params") or {},
-                # Who the run is for: the asker a Solve's thread names, else
-                # the request's account, which a chat turn's job reads in a
-                # request of its own (``askers.as_asked``). What a run printed
-                # is theirs to read or not.
-                reader=loop_ctx.get("asker"),
-            )
-            if status == "refused" and tool_id in _WEB_READS:
-                # A web read with no URL or no query, which the model can
-                # give, is a parameter refusal, as a skill's name is. It
-                # made no request, so it gives back the web call charged
-                # above, and the reads after it keep the whole budget.
-                text = ParamRefusal(text)
-                loop_ctx["egressCalls"] -= _egress_cost(tool_id, req.get("params") or {})
+                status, text = tools.execute_read_tool(
+                    tool_id,
+                    user_key=user_key,
+                    project_id=project_id,
+                    target=loop_ctx.get("target"),
+                    params=req.get("params") or {},
+                    # Who the run is for: the asker a Solve's thread names, else
+                    # the request's account, which a chat turn's job reads in a
+                    # request of its own (``askers.as_asked``). What a run printed
+                    # is theirs to read or not.
+                    reader=loop_ctx.get("asker"),
+                )
+                if status == "refused" and tool_id in _WEB_READS:
+                    # A web read with no URL or no query, which the model can
+                    # give, is a parameter refusal, as a skill's name is. It
+                    # made no request, so it gives back the web call charged
+                    # above, and the reads after it keep the whole budget.
+                    text = ParamRefusal(text)
+                    loop_ctx["egressCalls"] -= _egress_cost(tool_id, req.get("params") or {})
+        except Exception as exc:  # noqa: BLE001 - a tool's failure is its result, never the turn's end
+            # Whatever raised, a read or a mint, answers the model with the
+            # read tools' words for a failure (``tools.execute_read_tool``),
+            # and the turn goes on. Logged as a failed turn is, so a bug in a
+            # mint still shows: the job's key scope takes every key out of
+            # the line (``sink_keys.install_log_scrub``), and a refusal of an
+            # address says only the host and the policy's reason, its address
+            # kept as data (``EgressRefused``).
+            log.error("tool %s of attachment %s failed:\n%s", tool_id, loop_ctx.get("attachment_id"),
+                      traceback.format_exc())
+            status, text = "error", agent_text.message("tools.tool-failed", exc=exc)
     record = {
         "tool": tool_id,
         "status": status,
