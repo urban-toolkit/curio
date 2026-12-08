@@ -45,3 +45,14 @@ def change_first(monkeypatch, **fields) -> Endpoint:
 def withdraw(monkeypatch) -> None:
     """No endpoint file: Curio offers no endpoint and no Deployment default."""
     offer(monkeypatch)
+
+
+def start_without_deploy(monkeypatch) -> None:
+    """Run as a start without ``--deploy`` (``config.CURIO_NO_AUTH`` on), as
+    a test does whose own LLM configuration names the test's own model
+    server: on a hosted stack, which the suite is by default, a user's own
+    configuration sends only to public addresses
+    (``agents/infrastructure/llm_egress.py``)."""
+    from utk_curio.backend import config
+
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)

@@ -10,11 +10,16 @@ here, so its own callers are unchanged and see the same objects.
 Default-deny:
 
 - ``https``/``http`` only (no other schemes, ever);
-- private, loopback, link-local, reserved, and multicast addresses are
-  refused AFTER DNS resolution (a hostname that resolves to 169.254.169.254
-  is refused even though the URL looks public - the classic SSRF shapes);
+- private, loopback, link-local, IPv6 site-local, reserved, and multicast
+  addresses are refused AFTER DNS resolution (a hostname that resolves to
+  169.254.169.254 is refused even though the URL looks public - the classic
+  SSRF shapes);
 - redirects are followed manually by the caller, each hop re-checked here,
   capped at :data:`MAX_REDIRECTS`.
+
+:class:`PinnedTransport` applies the same check inside an httpx2 client: each
+request's host is resolved once, and the connection goes to an address that
+lookup returned and the check passed.
 
 The resolver is injectable so tests never touch the network.
 """
@@ -24,6 +29,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
+import threading
 from urllib.parse import unquote, urlsplit
 
 ALLOWED_SCHEMES = ("https", "http")
@@ -341,6 +347,10 @@ def _address_is_public(address: str, host: str) -> tuple[bool, str]:
     multicast or unspecified, so it passed every check while being directly
     reachable internal space on CGNAT and cloud-NAT deployments. ``is_global``
     is the property actually wanted, and CPython keeps it current.
+
+    ``is_global`` passes multicast addresses and IPv6 site-local ones
+    (``fec0::/10``), so the check refuses those itself (:func:`_public`), in
+    the address and in an IPv4 address it carries.
     """
     try:
         ip = ipaddress.ip_address(address)
@@ -352,11 +362,141 @@ def _address_is_public(address: str, host: str) -> tuple[bool, str]:
     mapped = getattr(ip, "ipv4_mapped", None)
     if mapped is not None:
         ip = mapped
-    if not ip.is_global:
+    inside = _ipv4_inside(ip)
+    if not _public(ip) or (inside is not None and not _public(inside)):
         return False, (
             f"host {host!r} resolves to a non-public address ({address}) - refused"
         )
     return True, ""
+
+
+def _public(ip) -> bool:
+    """Whether the address *ip* is public: global (``is_global``), and
+    neither multicast nor IPv6 site-local."""
+    return ip.is_global and not ip.is_multicast and not (ip.version == 6 and ip.is_site_local)
+
+
+#: The IPv6 ranges whose addresses carry an IPv4 address in their last 32
+#: bits: NAT64's well-known prefix and its local-use block (RFC 6052, RFC
+#: 8215), the IPv4-compatible addresses (RFC 4291) and the IPv4-translated
+#: ones (RFC 2765).
+_IPV4_INSIDE = tuple(
+    ipaddress.IPv6Network(network) for network in ("64:ff9b::/96", "64:ff9b:1::/48", "::/96", "::ffff:0:0:0/96")
+)
+
+
+def _ipv4_inside(ip) -> ipaddress.IPv4Address | None:
+    """The IPv4 address an IPv6 address of :data:`_IPV4_INSIDE` carries,
+    which the check reads as well as the IPv6 address itself; None for any
+    other address."""
+    if ip.version != 6 or not any(ip in network for network in _IPV4_INSIDE):
+        return None
+    return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+
+
+def _dial_directly(host: str):
+    """The transport :class:`PinnedTransport` sends a request for *host*
+    through when no dialer is given: httpx2's own, with no proxy."""
+    import httpx2
+
+    return httpx2.HTTPTransport()
+
+
+def _refused_by_policy(host: str, reason: str) -> BaseException:
+    """What :class:`PinnedTransport` raises for a refused *host* when no
+    ``refused`` is given: :class:`EgressRefused` with the check's reason."""
+    return EgressRefused(reason)
+
+
+class PinnedTransport:
+    """An httpx2 transport that sends each request only to an address the
+    policy passed, the request's host resolved once for it.
+
+    For every request it is handed, every hop of a redirect among them, it
+    reads the host the client would dial (``request.url.raw_host``), resolves
+    it once through :func:`public_addresses` and raises ``refused(host,
+    reason)`` when any address is not public or none resolves, before any
+    connection. Otherwise it sends a copy of the request to the first
+    address, the URL's host replaced by that address and the request's own
+    headers, its ``Host`` among them, its stream and its extensions (the
+    timeouts) kept, with ``sni_hostname`` set to the host for https, so TLS
+    names and verifies the host as it would have. A connection that cannot
+    be made tries the next address. Each host has a transport of its own
+    (``dialer(host)``, httpx2's own by default), so a connection made for one
+    name never carries another's request. The response is the inner
+    transport's, untouched.
+
+    It mounts no proxy: a client made with it is made with ``trust_env``
+    off, and its own transports take no proxy. *resolver*, *dialer* and
+    *refused* are seams for tests and callers; it is an httpx2 transport by
+    its methods, so this module imports httpx2 only once one is used.
+    """
+
+    def __init__(self, *, resolver=None, dialer=None, refused=None) -> None:
+        self._resolver = resolver
+        self._dialer = dialer or _dial_directly
+        self._refused = refused or _refused_by_policy
+        self._transports: dict = {}
+        self._lock = threading.Lock()
+
+    def handle_request(self, request):
+        import httpx2
+
+        host = request.url.raw_host.decode("ascii")
+        try:
+            addresses = public_addresses(host, resolver=self._resolver)
+        except EgressRefused as exc:
+            raise self._refused(host, str(exc)) from None
+        transport = self._transport_for(host)
+        extensions = dict(request.extensions)
+        if request.url.scheme == "https":
+            extensions["sni_hostname"] = host
+        *others, last = addresses
+        for address in others:
+            try:
+                return transport.handle_request(_pinned(request, address, extensions))
+            except (httpx2.ConnectError, httpx2.ConnectTimeout):
+                continue  # the next address the check passed
+        return transport.handle_request(_pinned(request, last, extensions))
+
+    def _transport_for(self, host: str):
+        with self._lock:
+            transport = self._transports.get(host)
+            if transport is None:
+                transport = self._transports[host] = self._dialer(host)
+            return transport
+
+    def close(self) -> None:
+        with self._lock:
+            transports, self._transports = list(self._transports.values()), {}
+        for transport in transports:
+            transport.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        # As an SDK's own client does once nothing holds it: its connections
+        # close with it.
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001 - a close that fails here has no one to tell
+            return
+
+
+def _pinned(request, address: str, extensions: dict):
+    """A copy of *request* sent to *address*: the same method, URL but its
+    host, headers, stream and *extensions*."""
+    import httpx2
+
+    host = f"[{address}]" if ":" in address else address
+    return httpx2.Request(
+        request.method, request.url.copy_with(host=host), headers=request.headers,
+        stream=request.stream, extensions=extensions,
+    )
 
 
 def _connection_socket(resp):
