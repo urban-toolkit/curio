@@ -31,5 +31,6 @@ def shapefile_to_parquet(shp: Path, dest: Path) -> int:
     try:
         answer = reads.read("import.shapefile", [copy], into=dest)
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
     return int(answer["features"])

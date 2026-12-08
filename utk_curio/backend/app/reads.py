@@ -10,8 +10,10 @@ process of its own (its ``POST /read``); with it off, this process makes it.
 Either way the same function makes it (``sandbox/reads/kinds.py``).
 
 A file a read is made of that lies in no folder the sandbox reads from
-(``sandbox/reads.read_folders``), an upload among them, is written first in
-the read inbox, ``<state>/read-inbox`` (:func:`inbox_folder`).
+(``sandbox/reads.read_folders``) is copied first into the read inbox,
+``<state>/read-inbox`` (:func:`inbox_folder`), when isolation is on
+(:func:`in_the_inbox`); an upload is written there either way
+(:func:`converted_layers`).
 """
 from __future__ import annotations
 
@@ -108,12 +110,24 @@ def inbox_folder() -> Path:
     return Path(tempfile.mkdtemp(dir=inbox))
 
 
-def in_the_inbox(groups) -> tuple[Path, list[Path]]:
+def in_the_inbox(groups) -> tuple[Path | None, list[Path]]:
     """A new inbox folder (:func:`inbox_folder`) holding a copy of each
     group of files *groups* lists, a group's files in a folder of their own
     under their own names, which a read's process may read; and the copy of
     each group's first file. A link is refused (``reads.ReadRefused``, 403),
-    not followed (:func:`_copy_unfollowed`)."""
+    not followed (:func:`_copy_unfollowed`).
+
+    With isolation off this process makes the read, of the files where they
+    are: no folder (None) and each group's first file, a link refused as
+    well."""
+    from utk_curio.backend.app.discovery.infrastructure.media_dirs import isolation_on
+    from utk_curio.sandbox.reads import ReadRefused
+
+    if not isolation_on():
+        for path in (Path(path) for group in groups for path in group):
+            if path.is_symlink():
+                raise ReadRefused(403, "a-link", f"{path.name} is a link, which a read does not follow.")
+        return None, [Path(group[0]) for group in groups]
     folder = inbox_folder()
     firsts = []
     try:

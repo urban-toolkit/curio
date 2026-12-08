@@ -208,7 +208,8 @@ def _combine_with_duckdb(spec: ResourceSpec, staged, *, tmp: Path, dest: Path) -
 def _combine_geo(spec: ResourceSpec, staged, *, dest: Path) -> Combined:
     """The geo files *staged* combined into one GeoParquet table at *dest*,
     by the read ``discovery.combine`` (``combine.combine_geo``), from a copy
-    of each in the read inbox, a shapefile with the files read beside it.
+    of each in the read inbox when isolation is on (``reads.in_the_inbox``),
+    a shapefile with the files read beside it.
     Files in two coordinate systems raise :class:`CombineError`; any other
     failure raises the read's own (``reads.ReadRefused``)."""
     import shutil
@@ -236,7 +237,8 @@ def _combine_geo(spec: ResourceSpec, staged, *, dest: Path) -> Combined:
             raise
         raise CombineError(str(exc)) from exc
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
     return Combined(path=dest, rows=int(answer["rows"]), columns=tuple(answer["columns"]))
 
 
