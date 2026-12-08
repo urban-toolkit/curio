@@ -405,6 +405,38 @@ def test_the_hosted_guests_folder_is_made_again_where_another_account_made_it(ho
     assert not os.path.lexists(os.path.join(work, "left.txt"))
 
 
+def test_a_hosted_guests_run_never_works_in_a_folder_another_account_made(hosted, monkeypatch):
+    """A run of the shared guest account makes ``media/visitors`` itself,
+    and a folder of that account's is there again between the server's
+    removing it and making the hosted guests' own (here, made as the removal
+    ends): the next hosted guest's run stops, its folder not ready for it,
+    and leaves nothing in that account's folder."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    media = os.path.join(hosted.guest_folder(), "media")
+    work = os.path.join(media, "visitors")
+    made = _guest_accounts_run(hosted, f"    import os\n    os.makedirs({work!r}, exist_ok=True)\n    return 1\n")
+    assert made["stderr"] == "", made
+    removing = exec_folders.Folder.remove
+
+    def made_again_as_it_is_removed(folder, name):
+        removed = removing(folder, name)
+        if name == "visitors" and os.path.realpath(folder.path) == os.path.realpath(media):
+            os.mkdir(work)
+            os.chown(work, GUEST_ACCOUNT, GUEST_ACCOUNT)
+            os.chmod(work, 0o750)
+        return removed
+
+    monkeypatch.setattr(exec_folders.Folder, "remove", made_again_as_it_is_removed)
+
+    reply = _exec("    import os\n    print('cwd=' + os.getcwd())\n    return 1\n", visitor=True)
+
+    assert "is not ready for it" in str(reply.get("stderr")), reply
+    status = os.lstat(work)
+    assert (status.st_uid, status.st_gid) == (GUEST_ACCOUNT, GUEST_ACCOUNT)
+    assert os.listdir(work) == []
+
+
 def test_what_a_hosted_guests_run_derives_is_their_accounts_in_their_own_folder(hosted):
     media_dir = _run_folder(VISITOR, KEPT)
 
