@@ -1219,7 +1219,7 @@ class CatalogMutations:
                 patch_manifest_file(result.dest / "manifest.json", row_count, feature_count)
                 write_file_meta(data_path, row_count, feature_count)
 
-        # Project install is a user-store copy — not a global hub row.
+        # Project install is a user-store copy, not a global hub row.
         item["origin"] = "imported"
         item["uri"] = f"curio://datasets/{dir_name}"
 
@@ -1233,7 +1233,7 @@ class CatalogMutations:
         # connection badge in the catalog card/palette. Resolve the
         # authoritative producer from the producing dataflow, falling back to
         # the id-encoded NODE segment (never the full ``<dataflow>.<node>``
-        # pair), so the link — and the computed origin — is never lost.
+        # pair), so the link, and the computed origin, is never lost.
         from utk_curio.backend.app.datasets.install.installer import (
             node_segment_from_computed_id,
         )
