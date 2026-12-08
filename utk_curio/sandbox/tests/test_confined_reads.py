@@ -27,7 +27,10 @@ twelve need no zygote.
 The last tests take each route that reads a node's list or dict output: with
 isolation on, none parses any of it in the server's own process, and each
 answers as it does with isolation off; and a JavaScript node's result past
-the most Curio keeps fails in words, none of it parsed here.
+the most Curio keeps fails in words, none of it parsed here. A result line
+in its wrapper's layout whose list value closes a bracket it never opened
+fails as one that is no JSON, and a line is read as the wrapper's only when
+its value's brackets close at its end; these need no zygote.
 """
 from __future__ import annotations
 
@@ -1371,6 +1374,12 @@ JAVASCRIPT_WITH_LOGS_THAT_ARE_NO_STRINGS = _javascript_writing_its_result(
     "'{\"success\":true,\"logs\":[' + rows.length + '],\"value\":' + JSON.stringify(rows) + '}'"
 )
 
+#: The code of a JavaScript node that writes its result line for
+#: :func:`_rows` as its wrapper writes one, but with a key after its value.
+JAVASCRIPT_WITH_A_KEY_AFTER_THE_VALUE = _javascript_writing_its_result(
+    "'{\"success\":true,\"logs\":[],\"value\":' + JSON.stringify(rows) + ',\"note\":2}'"
+)
+
 
 def _python_run(code, file_path, data_type, saved_paths=None):
     """The value a Python node whose one circle gets *file_path* returns,
@@ -1601,6 +1610,13 @@ def _a_javascript_result_with_logs_that_are_no_strings_case(children, monkeypatc
     )
 
 
+def _a_javascript_result_with_a_key_after_its_value_case(children, monkeypatch):
+    return (
+        (lambda: _javascript_run(JAVASCRIPT_WITH_A_KEY_AFTER_THE_VALUE, save_dataset=True)), _what_it_kept,
+        THE_ROWS_KEPT,
+    )
+
+
 def _the_backends_preview_case(children, monkeypatch):
     from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
 
@@ -1695,6 +1711,7 @@ ROUTES = {
     "a-javascript-result-of-another-layout": _a_javascript_result_of_another_layout_case,
     "a-javascript-result-with-white-space-before-its-value": _a_javascript_result_with_white_space_case,
     "a-javascript-result-whose-logs-are-no-strings": _a_javascript_result_with_logs_that_are_no_strings_case,
+    "a-javascript-result-with-a-key-after-its-value": _a_javascript_result_with_a_key_after_its_value_case,
     "the-backends-preview": _the_backends_preview_case,
     "the-backends-preview-of-one-dict": _the_backends_preview_of_one_dict_case,
     "the-backends-row-count": _the_backends_row_count_case,
@@ -1715,8 +1732,8 @@ def test_no_route_parses_a_nodes_list_or_dict_output_in_the_servers_process(read
     a saved file not named ``.json``, and a store row that keeps its list
     inline; a JavaScript node's result, kept with the table it saves, in
     the line its wrapper writes, in that line with white space before the
-    value or with logs that are no list of strings, and in a line of
-    another layout the node writes itself; and
+    value, with logs that are no list of strings or with a key after the
+    value, and in a line of another layout the node writes itself; and
     the backend's preview, row count, Export and install of a dataset saved
     from a node's JSON, with the preview of one that is a dict, whose one
     row holds more JSON than a page of a preview holds."""
@@ -1755,3 +1772,33 @@ def test_a_javascript_nodes_result_past_the_most_curio_keeps_fails_in_words(work
     )
     assert parsed_here == [], f"this process parsed the node's result, as JSON texts of {parsed_here} characters"
     assert _the_value_it_made(small) == [1, 2, 3]
+
+
+def test_a_javascript_result_line_whose_value_closes_a_bracket_it_never_opened_fails_as_malformed(workspace):
+    """A JavaScript node that writes its own result line in its wrapper's
+    layout, whose list value closes one bracket more than it opens
+    (``"value":[1]]}``), fails in the words of a result line that is no
+    JSON, as on main, and keeps no output."""
+    answer = _javascript_run(_javascript_writing_its_result("'{\"success\":true,\"logs\":[],\"value\":[1]]}'"))
+
+    assert (answer["output"]["path"], answer["stderr"]) == ("", "Node.js returned malformed result JSON.")
+
+
+@pytest.mark.parametrize("line,read", [
+    ('{"success":true,"logs":[],"value":[1]}', ({"success": True, "logs": []}, ("list", "[1]"))),
+    ('{"success":true,"logs":["a"],"value":{"a":"]}"}}', ({"success": True, "logs": ["a"]}, ("dict", '{"a":"]}"}'))),
+    ('{"success":true,"logs":[],"value":[1],"note":2}', None),
+    ('{"success":true,"logs":[],"value":[1]]}', None),
+    ('{"success":true,"logs":[],"value":{"a":1}}}', None),
+    ('{"success":true,"logs":[],"value":["a]"}', None),
+], ids=["a-list", "a-dict-holding-brackets-in-a-string", "a-key-after-the-value", "a-bracket-closed-twice",
+        "a-brace-closed-twice", "a-bracket-closed-only-in-a-string"])
+def test_a_result_line_is_read_as_its_wrappers_only_when_its_value_closes_at_its_end(line, read):
+    """A result line in its wrapper's layout is read as the wrapper's
+    (``worker._wrapper_result``), its list or dict kept as its text, only
+    when that value's brackets, those outside its strings, close in turn and
+    the first closes at its end; any other line is read as a line of another
+    layout (None)."""
+    from utk_curio.sandbox.app import worker
+
+    assert worker._wrapper_result(line) == read
