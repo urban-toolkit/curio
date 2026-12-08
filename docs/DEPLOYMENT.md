@@ -70,10 +70,11 @@ has, with no address policy, loopback included; isolated Python node code has
 no network. Every Discovery Catalog URL - search,
 describe, download, and each redirect hop - passes the same default-deny
 address policy the agent tools use: https/http only, private, loopback,
-link-local and reserved addresses refused *after* DNS resolution, and the
-connected peer re-checked before any response body is read. A download started
-from the Dataset Finder's card, or from an agent's approved proposal, is the
-same download under the same policy.
+link-local and reserved addresses refused *after* DNS resolution, each
+connection, but one through a SOCKS proxy, made only to an address the policy
+passed, and the connected peer re-checked before any response body is read. A
+download started from the Dataset Finder's card, or from an agent's approved
+proposal, is the same download under the same policy.
 
 Under `--deploy`, each request of a user's own LLM configuration, API
 Settings' model list among them, resolves the host of its URL once and goes
@@ -88,12 +89,24 @@ network goes in that file ([LLM configurations](#llm-configurations)).
 What a deployment should know:
 
 - **A source manifest can never exempt a host from that policy.** The one
-  exemption in the codebase is for an operator-configured search provider, and
-  this catalog does not use it.
-- **The residual documented in `app/common/egress_policy.py` applies here
-  too**: the request line and headers are on the wire before the peer can be
-  confirmed, so a blind request to an internal service is not *prevented*, only
-  its response is withheld. Closing that needs connection-factory work.
+  exemption in the codebase is the web search provider's origin: the one
+  `--agent-search-url` names, or DuckDuckGo's API when none is set. This
+  catalog does not use it.
+- **A connection goes only to an address the policy passed.** Each
+  connection, but one to the web search provider's origin or through a
+  SOCKS proxy, looks its host up again and is made only when every address
+  that lookup gives is public, to one of those addresses. Otherwise nothing
+  is sent, and the request is refused with the policy's reason. Through an
+  HTTP proxy the environment names, the proxy looks the host up: the
+  connection goes to the proxy, whose address is checked the same way, and
+  the target's addresses are checked only by the policy's check of the URL,
+  since the peer re-check reads the proxy's address. A connection through a
+  SOCKS proxy is made by urllib3's SOCKS support, which this check does not
+  cover: the peer re-check alone reads where its answer came from, once its
+  request line and headers have gone out.
+- **A refusal of an address gives the host and the policy's reason**, but
+  one of a user's own LLM configuration, which reads the one sentence above.
+  The server's log names the address.
 - **A user's key goes only to its source.** A key sent in a header goes to the
   host of the source's `baseUrl` and to nothing else: not to the image hosts
   Mapillary's photos come from, and not on a redirect to another origin. Google

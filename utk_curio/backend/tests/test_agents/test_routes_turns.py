@@ -959,7 +959,7 @@ class TestToolLoop:
 
         def _refuse(url, **kwargs):
             raise egress.EgressRefused(
-                "host '127.0.0.1' resolves to a non-public address (127.0.0.1) - refused"
+                "host '127.0.0.1' resolves to a non-public address - refused"
             )
 
         monkeypatch.setattr(egress, "fetch", _refuse)
@@ -1008,6 +1008,70 @@ class TestToolLoop:
         assert call["tool"] == "web.fetch" and call["status"] == "error"
         assert call["reason"] == tool_result["reason"]
         assert call["egress"] is True
+
+    def test_a_refusal_of_the_address_check_gives_the_chat_and_the_model_the_host_and_the_reason(
+            self, client, user_and_token, tmp_curio, alice_project, monkeypatch, caplog):
+        """A web.fetch the address check itself refuses for an address its
+        host resolves to: the ``tool_result`` event's reason, the saved turn
+        and what the model reads next give the host and the policy's reason,
+        and the server's log has the address. The host's stub lookup gives
+        one private address no other text holds."""
+        import logging
+
+        from utk_curio.backend.app.common import egress_policy
+
+        host, address = "data.private-turn.example", "10.213.17.43"
+
+        def _resolve(name):
+            if name == host:
+                return [address]
+            raise OSError(f"no address for {name} in this test")
+
+        monkeypatch.setattr(egress_policy, "_default_resolver", _resolve)
+        caplog.set_level(logging.WARNING, logger="utk_curio.backend.app.common.egress_policy")
+        request = json.dumps({"toolRequest": {"tool": "web.fetch", "params": {"url": f"http://{host}/data.json"}}})
+        calls = []
+
+        def _fake_stream(config, messages, usage_out=None, **kwargs):
+            calls.append(messages)
+            if len(calls) == 1:
+                yield f"```curio.v1\n{request}\n```"
+            else:
+                yield "The egress policy refuses that host."
+
+        monkeypatch.setattr(
+            'utk_curio.backend.app.agents.infrastructure.providers.stream_chat_turn', _fake_stream
+        )
+        monkeypatch.setattr(
+            'utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn',
+            lambda c, m, **kw: "Fetch Title",
+        )
+        _, token = user_and_token
+        att_id = self._install_attach(
+            client, token, alice_project, "agent.curio.researcher@1", {"kind": "canvas"},
+        )
+        r = client.post(
+            f"/api/agents/projects/{alice_project}/attachments/{att_id}/run/stream",
+            json={"message": "check the data endpoint"}, headers=_auth(token),
+        )
+        events = self._sse_events(r)
+        tool_result = next(p for k, p in events if k == "tool_result")
+        turns = client.get(
+            f"/api/agents/projects/{alice_project}/attachments/{att_id}/session",
+            headers=_auth(token),
+        ).get_json()["turns"]
+        (call,) = turns[1]["execution"]["toolCalls"]
+        model_reads = calls[1][-1]["content"]
+        for text in (tool_result["reason"], json.dumps(call), model_reads):
+            assert address not in text
+        assert tool_result["tool"] == "web.fetch" and tool_result["status"] == "error"
+        assert tool_result["egress"] is True and call["egress"] is True
+        for text in (tool_result["reason"], call["reason"], model_reads):
+            assert "refused by the egress policy" in text
+            assert host in text and "non-public address" in text
+        assert any(host in record.getMessage() and address in record.getMessage() for record in caplog.records), [
+            record.getMessage() for record in caplog.records
+        ]
 
     def test_an_ungranted_request_carries_no_reason(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
         """#447 keeps dev/41's rule for a tool the agent is not granted: the

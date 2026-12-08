@@ -123,8 +123,9 @@ DEFAULT_LLM_ENDPOINTS = _deployment_endpoints()
 def _is_dev() -> bool:
     """True when the backend is NOT running in production.
 
-    Gates dev-only surfaces (e.g. /api/testing/* stub endpoints) without
-    forcing the caller to opt into the dedicated test DB.
+    With :func:`_is_testing`, one of the two factors of the test-only routes
+    (/api/testing/*, /internal/testing/*) and of a recorded Discovery corpus;
+    alone, the gate of the shared guest's package seed at startup.
     """
     return CURIO_ENV != "prod"
 

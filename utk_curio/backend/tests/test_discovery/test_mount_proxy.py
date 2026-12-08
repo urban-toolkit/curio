@@ -284,6 +284,33 @@ class TestRefusals:
         assert any(host in record.getMessage() and "non-public address" in record.getMessage()
                    for record in caplog.records)
 
+    def test_an_admitted_host_the_check_refuses_gives_the_host_and_the_reason_and_the_log_has_the_address(
+        self, start_proxy, upstream, monkeypatch, caplog,
+    ):
+        """The address policy itself, its lookup stubbed to a private
+        address: the 403's reason phrase and the note a failed listing reads
+        back name the host and the check's reason, and the server's log names
+        the address."""
+        host = "walks.example.org"
+        caplog.set_level(logging.WARNING, logger="utk_curio.backend.app.common.egress_policy")
+        monkeypatch.setattr(egress_policy, "_default_resolver",
+                            lambda name: ["10.213.17.43"] if name == host else fake_dns(name))
+        proxy, port = start_proxy(addresses_of=None)
+        proxy.admit("source.example.bucket@1", host, upstream)
+        before = time.time()
+
+        client, head = tunnel(port, f"{host}:{upstream}")
+        client.close()
+
+        phrase = head.split("\r\n", 1)[0]
+        noted = proxy.refusal_since(host, upstream, before) or ""
+        assert "10.213.17.43" not in phrase and "10.213.17.43" not in noted, (phrase, noted)
+        assert phrase.startswith("HTTP/1.1 403 Curio's bucket mount proxy refused the request: "), phrase
+        assert host in phrase and "non-public address" in phrase
+        assert host in noted and "non-public address" in noted
+        assert any(host in record.getMessage() and "10.213.17.43" in record.getMessage()
+                   for record in caplog.records)
+
     def test_a_request_that_is_not_connect(self, start_proxy, upstream, caplog):
         caplog.set_level(logging.WARNING, logger=mount_proxy.__name__)
         request = f"GET http://{UPSTREAM_NAME}:{upstream}/key?token=abc HTTP/1.1\r\nHost: x\r\n\r\n".encode()
