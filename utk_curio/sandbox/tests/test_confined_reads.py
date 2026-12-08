@@ -12,9 +12,11 @@ its kind's function in a child and in the server's own process alike, a
 sandbox whose isolation is on opens no raster itself, nor lets a route open
 one, a raster GDAL cannot open is refused alike with isolation off, a file a
 read made that cannot be opened is answered as a failed read, a read's
-folder goes as soon as the file a route streams from it is open, and the
+folder goes as soon as the file a route streams from it is open, the
 backend's read is made only of a file in the folders reads come from, at the
-path its check passed. The last six need no zygote.
+path its check passed, a sandbox whose isolation is on reads no vector file
+itself, and a layer's coordinate system is built from its authority code
+alone. The last eight need no zygote.
 """
 from __future__ import annotations
 
@@ -864,3 +866,104 @@ def test_the_backends_read_stages_the_file_its_check_passed(workspace, monkeypat
     read_at = made[0][0]
     assert read_at == os.path.realpath(source), f"the read was made at {read_at}, not at the path its check passed"
     assert os.path.realpath(read_at) == read_at, f"{read_at} holds a link or a step up"
+
+
+def _named_collection(name):
+    """A FeatureCollection of one point in Web Mercator that names its
+    coordinate system *name*."""
+    return {
+        "type": "FeatureCollection",
+        "crs": {"type": "name", "properties": {"name": name}},
+        "features": [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-9754000.0, 5143000.0]},
+                      "properties": {"stop": "alpha"}}],
+    }
+
+
+def test_a_server_with_isolation_on_reads_no_vector_file_itself(monkeypatch, tmp_path):
+    """With its isolation on, the sandbox's own reading of a GeoJSON file,
+    node code's read of a catalog's among them, and its turning of a frame
+    into another coordinate system are refused (``geo_open.ReadInAChild``),
+    as its opening of a raster is; rows kept from a page still take the
+    coordinate system their authority code names."""
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util import catalog_helpers
+
+    path = tmp_path / "stops.geojson"
+    frame = gpd.GeoDataFrame({"stop": ["alpha"]}, geometry=[Point(-87.63, 41.88)], crs="EPSG:4326")
+    frame.to_file(path, driver="GeoJSON")
+    monkeypatch.setattr(api, "_isolation_state", ("isolation", "on"))
+
+    with pytest.raises(geo_open.ReadInAChild):
+        geo_open.vector(str(path))
+    with pytest.raises(geo_open.ReadInAChild):
+        catalog_helpers.read_dataset(str(path), "geojson")
+    with pytest.raises(geo_open.ReadInAChild):
+        geo_open.in_crs(frame, 3857)
+    kept = api.stored_frame({"dataType": "geodataframe", "data": _named_collection("EPSG:3857")})
+
+    assert kept.crs is not None and kept.crs.to_epsg() == 3857, kept.crs
+
+
+def test_a_layers_named_system_is_built_from_its_authority_code_only(monkeypatch, tmp_path):
+    """Rows kept from a page whose FeatureCollection names its coordinate
+    system by an authority code (``EPSG:3857``) are in that system, and rows
+    that name it by a PROJ string are in none, as before. Each place that
+    sets a layer's coordinate system from what its value names builds it
+    through ``geo_open.authority_crs``: rows kept from a page, an input's
+    stored layer, a layer record, a scenario's layer and an Autark raster's
+    grid."""
+    import copy
+
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util import input_layers, rasters, scenario_stack, stored_inputs
+
+    from .test_rasters import cases
+
+    built = []
+    real = getattr(geo_open, "authority_crs", None)
+
+    def authority_crs(name):
+        built.append(name)
+        return real(name)
+
+    monkeypatch.setattr(geo_open, "authority_crs", authority_crs, raising=False)
+    mercator, proj_string = "EPSG:3857", "+proj=merc +datum=WGS84 +units=m +no_defs"
+
+    kept = {
+        name: api.stored_frame({"dataType": "geodataframe", "data": _named_collection(name)}).crs
+        for name in (mercator, proj_string)
+    }
+    assert kept[mercator] is not None and kept[mercator].to_epsg() == 3857, kept
+    assert kept[proj_string] is None, kept
+    assert built == [mercator], "rows kept from a page took their system other than through geo_open.authority_crs"
+
+    envelope = {"dataType": "geodataframe", "data": _named_collection(mercator)}
+    grid = copy.deepcopy(cases()[0]["envelope"])
+    grid["data"]["grid"]["crs"] = "EPSG:32616"
+    places = {
+        "an input's stored layer": lambda: stored_inputs.read_element(envelope),
+        "a layer record": lambda: input_layers._frame_of_record({"geojson": _named_collection(mercator)}),
+        "a scenario's layer": lambda: scenario_stack._unwrap(envelope),
+        "an Autark raster's grid": lambda: rasters.raster_from_envelope(grid, tmp_path / "grids"),
+    }
+    named = {}
+    for place, read in places.items():
+        built.clear()
+        value = read()
+        try:
+            named[place] = (value.crs.to_epsg() if value.crs is not None else None, list(built))
+        finally:
+            if hasattr(value, "close"):
+                value.close()
+
+    assert named == {
+        "an input's stored layer": (3857, [mercator]),
+        "a layer record": (3857, [mercator]),
+        "a scenario's layer": (3857, [mercator]),
+        "an Autark raster's grid": (32616, ["EPSG:32616"]),
+    }
