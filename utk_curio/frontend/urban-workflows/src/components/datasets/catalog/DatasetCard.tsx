@@ -234,6 +234,8 @@ export const DatasetCard: React.FC<DatasetCardProps> = ({
                 className={styles.btnSecondary}
                 disabled={cardBusy}
                 data-tooltip={`Permanently delete ${dataset.title} from your Data Catalog`}
+                // Below, so it never covers Add or Remove above it.
+                data-tooltip-side="bottom"
                 onClick={() => onDelete(dataset)}
               >
                 Delete

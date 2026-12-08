@@ -268,6 +268,8 @@ export const PackageCard: React.FC<PackageCardProps> = ({
                   ? `Remove ${pkg.name} from this project`
                   : `Remove ${pkg.name}; this saves the dataflow first`
               }
+              // Below, so it never covers Update above it.
+              data-tooltip-side="bottom"
               onClick={() => onUninstall(pkg)}
             >
               Remove from project
