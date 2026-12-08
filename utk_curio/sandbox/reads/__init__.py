@@ -703,28 +703,36 @@ def _names_below(path, beneath) -> list:
 
 
 @contextlib.contextmanager
+def _held_open(item):
+    """The descriptor of the file *item* names (:func:`held_file`), taken
+    open once (:func:`open_held`) and closed when the block ends, however it
+    ends."""
+    fd = open_held(item["held"], item["beneath"])
+    try:
+        yield fd
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
+@contextlib.contextmanager
 def _handed(inputs):
     """*inputs*, each file a read takes open (:func:`held_file`) opened once
-    here (:func:`open_held`), for either way of making the read, as ``{"fd",
-    "name"}``. Its descriptor is closed when the read ends, and each one
-    opened before a file that cannot be is closed then. More than
-    :data:`MAX_HELD_FILES` of them is refused, 400."""
+    here (:func:`_held_open`), for either way of making the read, as
+    ``{"fd", "name"}``. Its descriptor is closed when the read ends, and each
+    one opened before a file that cannot be is closed then
+    (``test_media_reads_in_children.py``'s
+    ``test_the_files_a_read_takes_open_are_closed_when_it_ends_or_one_is_refused``).
+    More than :data:`MAX_HELD_FILES` of them is refused, 400, before any is
+    opened."""
     if sum(1 for item in inputs if "held" in item) > MAX_HELD_FILES:
         raise ReadRefused(400, "too-many-files", f"A read takes at most {MAX_HELD_FILES} files open.")
-    opened = []
-    try:
-        handed = []
-        for item in inputs:
-            if "held" in item:
-                opened.append(open_held(item["held"], item["beneath"]))
-                handed.append({"fd": opened[-1], "name": os.path.basename(item["held"])})
-            else:
-                handed.append(item)
-        yield handed
-    finally:
-        for fd in opened:
-            with contextlib.suppress(OSError):
-                os.close(fd)
+    with contextlib.ExitStack() as held:
+        yield [
+            {"fd": held.enter_context(_held_open(item)), "name": os.path.basename(item["held"])}
+            if "held" in item else item
+            for item in inputs
+        ]
 
 
 def _held_value(fd):
