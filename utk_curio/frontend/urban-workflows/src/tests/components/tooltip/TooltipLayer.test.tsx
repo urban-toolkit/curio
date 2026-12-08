@@ -236,6 +236,48 @@ describe("the one Curio tooltip", () => {
       await advance(1000);
       expect(shown()).toHaveLength(0);
     });
+
+    test("to the right of a target its list cuts off, it goes beside the part in view", async () => {
+      setup(
+        <div data-testid="list" style={{ overflowY: "auto" }}>
+          <button data-tooltip="View details" data-tooltip-side="right">
+            square
+          </button>
+        </div>,
+      );
+      const list = screen.getByTestId("list");
+      const square = screen.getByText("square");
+      const box = (left: number, top: number, width: number, height: number) =>
+        ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+      // The list shows from y = 100; 36 of the square's 72 px lie above that, under the tabs.
+      jest.spyOn(list, "getBoundingClientRect").mockReturnValue(box(0, 100, 300, 400));
+      jest.spyOn(square, "getBoundingClientRect").mockReturnValue(box(16, 64, 72, 72));
+      moveTo(square);
+      await advance(400 + FRAME);
+      const tip = tooltip() as HTMLElement;
+      expect(tip.dataset.placement).toBe("right");
+      // Centered on the 36 px in view, 100 to 136: not on the whole square, whose middle is at 100.
+      // The test window gives the tooltip no size, so its top is that middle.
+      expect(tip.style.top).toBe("118px");
+      expect(tip.style.left).toBe("94px");
+    });
+
+    test("a target above or beside no list is placed from its whole box", async () => {
+      setup(
+        <div data-testid="plain">
+          <button data-tooltip="View details" data-tooltip-side="right">
+            square
+          </button>
+        </div>,
+      );
+      const square = screen.getByText("square");
+      const box = (left: number, top: number, width: number, height: number) =>
+        ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+      jest.spyOn(square, "getBoundingClientRect").mockReturnValue(box(16, 64, 72, 72));
+      moveTo(square);
+      await advance(400 + FRAME);
+      expect((tooltip() as HTMLElement).style.top).toBe("100px");
+    });
   });
 
   describe("hiding it", () => {

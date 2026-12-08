@@ -13,7 +13,7 @@
  * The numbers are the plan's, written out, so a change to any of them shows
  * here.
  */
-import { placeTooltip, tooltipMaxSize } from "../../../components/tooltip/tooltipPlacement";
+import { placeTooltip, tooltipMaxSize, visiblePart } from "../../../components/tooltip/tooltipPlacement";
 
 /** A box as getBoundingClientRect gives it. */
 function box(left: number, top: number, width: number, height: number) {
@@ -152,6 +152,36 @@ describe("at the pointer, for a chart's data tooltip", () => {
     expect(
       placeTooltip({ target: chart, size: SIZE, viewport: WINDOW, side: "pointer", pointer: { x: 990, y: 250 } }),
     ).toEqual({ left: 872, top: 204, placement: "top" });
+  });
+});
+
+describe("beside the part of a target its list shows", () => {
+  // A list that shows from y = 100 to 500, under the tabs of a drawer.
+  const list = box(0, 100, 300, 400);
+
+  test("a target in view is whole", () => {
+    expect(visiblePart(box(16, 140, 72, 72), list)).toEqual({ left: 16, top: 140, width: 72, height: 72 });
+  });
+
+  test("one cut at the top is the part below the list's top edge", () => {
+    expect(visiblePart(box(16, 64, 72, 72), list)).toEqual({ left: 16, top: 100, width: 72, height: 36 });
+  });
+
+  test("one cut at the bottom is the part above the list's bottom edge", () => {
+    expect(visiblePart(box(16, 460, 72, 72), list)).toEqual({ left: 16, top: 460, width: 72, height: 40 });
+  });
+
+  test("one that none of the list shows is itself", () => {
+    expect(visiblePart(box(16, 20, 72, 72), list)).toEqual({ left: 16, top: 20, width: 72, height: 72 });
+  });
+
+  test("a tooltip to the right goes beside the part in view", () => {
+    // The whole square's middle is at y = 100, on the list's top edge; the
+    // 36 px in view are 100 to 136, middle 118, and a 40 px tooltip centered
+    // there starts at 98.
+    expect(
+      placeTooltip({ target: visiblePart(box(16, 64, 72, 72), list), size: SIZE, viewport: WINDOW, side: "right" }),
+    ).toEqual({ left: 94, top: 98, placement: "right" });
   });
 });
 
