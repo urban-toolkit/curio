@@ -1101,7 +1101,9 @@ def test_a_layers_named_system_is_built_from_its_authority_code_only(monkeypatch
     ('{"input_0": 1}; process.exit(7)', False),
     ('{"input_0": `${process.pid}`}', False),
     ('{"input_0": 1}\n// a comment', False),
-], ids=["json", "a-statement", "a-template", "a-comment"])
+    ('{"input_0": truefalse}', False),
+    ('{"input_0": 1true}', False),
+], ids=["json", "a-statement", "a-template", "a-comment", "two-words-as-one", "a-number-and-a-word-as-one"])
 def test_a_javascript_nodes_inputs_as_a_read_prepared_them_reach_node_only_as_plain_json(
     monkeypatch, tmp_path, text, handed,
 ):
