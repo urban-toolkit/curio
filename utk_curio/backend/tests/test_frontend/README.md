@@ -904,9 +904,9 @@ handed. Three things make that usable from a test:
 | Script a created node's id | `script_agent_replies(backend, *replies, node_ids=(uuid,), dataflow=project_id)`: the next nodes an agent's change creates get these ids, in order, until the next reset. Use it when a capture shows the change card: it prints the id, and a random one wraps that line or not by its width, moving the transcript by a line |
 | Read what reached the model | `captured_system_prompt(backend, dataflow=project_id)` / `captured_agent_prompts(backend, dataflow=project_id)` -> `GET /api/testing/agent-script`; `captured_agent_calls(...)` says which configuration answered each call, and `captured_agent_offers(...)` which native tools and which reply schema each call carried |
 
-The `agent-script` routes 404 unless `CURIO_TESTING` is set, on top of the
-production guard every route in that blueprint carries - unlike `stub-login`,
-they read prompt text back out of the process.
+Like every route in that blueprint, the `agent-script` routes answer only on a
+test rig that is not production; they also check the scripted provider's own
+switch, since unlike `stub-login` they read prompt text back out of the process.
 
 Every one of these helpers takes `dataflow`, the dataflow whose turns it
 scripts or reads, and none has a default. The scripted model's queues are each

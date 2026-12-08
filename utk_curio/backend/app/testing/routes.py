@@ -1095,9 +1095,10 @@ def _seeded_as_an_example(user, name: str, spec: dict, *, description, accent: s
 # door, and they are the reason an agent turn is testable end to end without a
 # key, a network, or a model that answers differently twice.
 #
-# Guarded twice over: out of production like every other route here, AND off a
-# developer's ordinary dev server, because unlike stub-login these read prompt
-# text back out of the process.
+# Behind ``_guard`` like every route here (a test rig that is not production),
+# and behind ``_scripted_guard`` as well, which also asks the scripted
+# provider's switch, because unlike stub-login these read prompt text back out
+# of the process.
 
 
 def _scripted_guard():
