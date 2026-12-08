@@ -351,9 +351,9 @@ def read_dataset(path: str, fmt: str | None, *, layer_type: str | None = None, j
 
         return pd.read_csv(path)
     if fmt in ("geojson", "shp"):
-        import geopandas as gpd
+        from utk_curio.sandbox.reads import geo_open
 
-        frame = gpd.read_file(path)
+        frame = geo_open.vector(path)
         if layer_type:
             frame.metadata = {"layerType": layer_type}
         return frame

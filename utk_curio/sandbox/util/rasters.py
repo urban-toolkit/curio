@@ -264,10 +264,8 @@ def raster_from_envelope(envelope, directory):
     """The rasterio dataset an Autark raster envelope describes, opened from a
     GeoTIFF written into *directory* (named after its content, so the same
     raster is written once), each band described by its label, in the
-    coordinate system of the EPSG code its grid names (``EPSG:32616``), else
-    none."""
-    from rasterio.crs import CRS
-
+    coordinate system of the EPSG code its grid names (``EPSG:32616``,
+    ``geo_open.authority_crs``), else none."""
     from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util.input_layers import authority_code
 
@@ -289,7 +287,7 @@ def raster_from_envelope(envelope, directory):
         with geo_open.raster(
             partial, mode="w", driver="GTiff",
             width=int(grid["width"]), height=int(grid["height"]), count=len(ids),
-            dtype="float32", crs=None if epsg is None else CRS.from_epsg(epsg),
+            dtype="float32", crs=None if epsg is None else geo_open.authority_crs(f"EPSG:{epsg}"),
             transform=envelope_transform(grid), nodata=float("nan"),
         ) as target:
             target.write(values)

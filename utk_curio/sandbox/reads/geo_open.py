@@ -12,14 +12,23 @@ function opens as it always did.
 A server marks itself as it starts (:func:`mark_server`): the sandbox's
 routes and the backend's app factory, each with what says whether its
 isolation is on.
+
+A coordinate system an authority code names (:func:`authority_crs`), as a
+layer's value names its own, and the transform between two of Curio's own
+(:func:`autark_workspace_to_wgs84`) read no file, and are built in any
+process.
 """
 from __future__ import annotations
 
 import threading
 
 #: The kinds of read a server whose isolation is on makes in a child only:
-#: rasters, bundles, whose parts can be rasters, and geo tables.
-IN_A_CHILD = frozenset({"raster", "bundle", "geoframe"})
+#: rasters, bundles, whose parts can be rasters, geo tables, vector files,
+#: and coordinate systems built from what a file names.
+IN_A_CHILD = frozenset({"raster", "bundle", "geoframe", "vector", "crs"})
+
+#: The coordinate system autk-db keeps every layer in (World Mercator).
+AUTARK_WORKSPACE_CRS = "EPSG:3395"
 
 
 class ReadInAChild(BaseException):
@@ -197,3 +206,53 @@ def area_box(crs, box):
         return box
     moved = Transformer.from_crs(lonlat, target, always_xy=True).transform_bounds(*box, densify_pts=21)
     return tuple(float(value) for value in moved)
+
+
+def epsg_code(crs):
+    """The EPSG code of the coordinate system *crs* names (``EPSG:4326``,
+    4326, a pyproj CRS), None when it has none."""
+    require("crs")
+    from pyproj import CRS
+
+    return CRS.from_user_input(crs).to_epsg()
+
+
+def authority_crs(name):
+    """The coordinate system *name* names by its authority code
+    (``EPSG:3857``, ``urn:ogc:def:crs:EPSG::3395``;
+    ``input_layers.authority_code``), built from PROJ's own database: None
+    when *name* is no authority code. Raises pyproj's ``CRSError`` for a code
+    PROJ does not know."""
+    from utk_curio.sandbox.util.input_layers import authority_code
+
+    if not authority_code(name):
+        return None
+    from pyproj import CRS
+
+    return CRS.from_user_input(name.strip())
+
+
+def in_authority_crs(frame, name, *, inplace=False):
+    """*frame* declared in the coordinate system *name* names by its
+    authority code (:func:`authority_crs`), its coordinates left as they
+    are; set in place with *inplace*. A frame whose *name* is no authority
+    code or one PROJ does not know, or that takes no coordinate system, is
+    left as it was: its rows are read with none."""
+    try:
+        crs = authority_crs(name)
+        if crs is None:
+            return frame
+        declared = frame.set_crs(crs, inplace=inplace)
+    except Exception:  # noqa: BLE001 - a code PROJ does not know
+        # The rows are read with no coordinate system.
+        return frame
+    return frame if inplace else declared
+
+
+def autark_workspace_to_wgs84():
+    """The transform of a position from the coordinate system autk-db keeps
+    every layer in (:data:`AUTARK_WORKSPACE_CRS`) into longitude and
+    latitude (EPSG:4326), x before y: built from these two alone."""
+    from pyproj import Transformer
+
+    return Transformer.from_crs(AUTARK_WORKSPACE_CRS, "EPSG:4326", always_xy=True).transform

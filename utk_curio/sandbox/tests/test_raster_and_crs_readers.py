@@ -141,13 +141,23 @@ ALLOWED = {
     ("sandbox/reads/geo_open.py", "area_box"): (
         4, "builds the coordinate system a remote GeoParquet names and turns an area into it",
     ),
+    ("sandbox/reads/geo_open.py", "epsg_code"): (1, "names the EPSG code of a frame's coordinate system"),
+    ("sandbox/reads/geo_open.py", "authority_crs"): (
+        1, "builds a coordinate system from its authority code alone, as a layer's FeatureCollection names it",
+    ),
+    ("sandbox/reads/geo_open.py", "in_authority_crs"): (
+        1, "declares a frame's coordinate system from its authority code alone",
+    ),
+    ("sandbox/reads/geo_open.py", "autark_workspace_to_wgs84"): (
+        1, "builds the transform from the Autark workspace's coordinate system to longitude and latitude",
+    ),
 }
 
 #: Each function that refers to a reader until a later pull request moves it
 #: into ``geo_open``: ``(references, which pull request of the series moves
-#: it, what it does)``. This one is the first; the second moves geo tables,
-#: the third imported and combined files and coordinate systems, the fourth
-#: thumbnails and collection details.
+#: it, what it does)``. The first moved rasters, the second geo tables, the
+#: third imported and combined files and coordinate systems; the fourth moves
+#: what is left, thumbnails and collection details.
 NOT_YET_MOVED = {
     ("backend/app/discovery/application/index_collection.py", "_crs_label"): (
         1, 4, "names the coordinate system a collection raster's header gave, as a person reads it",
@@ -161,33 +171,6 @@ NOT_YET_MOVED = {
     ),
     ("backend/app/discovery/application/probe.py", "probe_raster"): (
         1, 4, "turns a collection raster's bounds into longitude and latitude",
-    ),
-    ("backend/app/discovery/application/service_acquire.py", "to_wgs84"): (
-        1, 3, "builds the transform from the Autark workspace's coordinate system to longitude and latitude",
-    ),
-    ("sandbox/app/api.py", "stored_frame"): (
-        1, 3, "sets the rows' coordinate system to the authority code their FeatureCollection names",
-    ),
-    ("sandbox/util/catalog_helpers.py", "read_dataset"): (
-        1, 3, "reads a catalog dataset's GeoJSON or shapefile for node code (curio_load_data)",
-    ),
-    ("sandbox/util/feature_edits.py", "_geojson_crs"): (
-        1, 3, "names the EPSG code of a layer's coordinate system for node code (curio_edit_features)",
-    ),
-    ("sandbox/util/feature_edits.py", "_shape"): (
-        1, 3, "turns a drawn shape into its layer's coordinate system for node code (curio_edit_features)",
-    ),
-    ("sandbox/util/input_layers.py", "_frame_of_record"): (
-        1, 3, "sets a layer's coordinate system to the authority code its FeatureCollection names",
-    ),
-    ("sandbox/util/rasters.py", "raster_from_envelope"): (
-        1, 3, "builds the coordinate system of an Autark raster's grid from its EPSG code",
-    ),
-    ("sandbox/util/scenario_stack.py", "_unwrap"): (
-        1, 3, "sets a layer's coordinate system to the authority code its FeatureCollection names",
-    ),
-    ("sandbox/util/stored_inputs.py", "_in_declared_crs"): (
-        1, 3, "sets a frame's coordinate system to the authority code its FeatureCollection names",
     ),
 }
 
@@ -325,7 +308,7 @@ def test_rasters_and_coordinate_systems_are_opened_only_in_listed_functions():
         assert module in scanned, f"the scan must reach {module}"
     assert len(modules) > 300, "the scan found too few modules to cover the sandbox and the backend"
     assert not set(ALLOWED) & set(NOT_YET_MOVED), "a function is listed as allowed and as not yet moved"
-    assert all(pr in (2, 3, 4) for _count, pr, _does in NOT_YET_MOVED.values())
+    assert all(pr == 4 for _count, pr, _does in NOT_YET_MOVED.values())
 
     found = Counter()
     for path in modules:

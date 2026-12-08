@@ -102,17 +102,16 @@ def keep_layer_identity(value, envelope):
 
 def _in_declared_crs(value, envelope):
     """*value*, a frame read from *envelope*, in the coordinate system its
-    FeatureCollection names, when it has none of its own. Set in place, so the
-    frame keeps its ``metadata``; an unknown name leaves the rows without one."""
+    FeatureCollection names by its authority code, when it has none of its
+    own (``geo_open.in_authority_crs``). Set in place, so the frame keeps its
+    ``metadata``; an unknown name leaves the rows without one."""
+    from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util.codec import is_geospatial_frame
     from utk_curio.sandbox.util.input_layers import _crs_named_by
 
     declared = _crs_named_by(envelope.get("data"))
     if declared and is_geospatial_frame(value) and value.crs is None:
-        try:
-            value.set_crs(declared, inplace=True)
-        except Exception:  # noqa: BLE001  (an unknown CRS name: the rows are read without one)
-            pass
+        geo_open.in_authority_crs(value, declared, inplace=True)
     return value
 
 

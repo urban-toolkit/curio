@@ -664,11 +664,12 @@ _isolation_lock = __import__('threading').Lock()
 
 
 def _reads_go_to_children():
-    """Whether this sandbox reads rasters and bundles only in processes of
-    their own (``reads/geo_open.py``): while its isolation is on, as
-    resolved, else as its environment asks for it, without starting the
-    zygote for it. A start whose isolation the platform cannot give counts
-    as on, so such a read fails rather than being made here."""
+    """Whether this sandbox makes the reads ``geo_open.IN_A_CHILD`` names
+    only in processes of their own (``reads/geo_open.py``): while its
+    isolation is on, as resolved, else as its environment asks for it,
+    without starting the zygote for it. A start whose isolation the platform
+    cannot give counts as on, so such a read fails rather than being made
+    here."""
     state = _isolation_state
     if state is not None:
         return bool(state)
@@ -1018,9 +1019,10 @@ STORABLE_KINDS = ('dataframe', 'geodataframe')
 def stored_frame(value):
     """The frame *value* holds, ``{dataType, data}`` as a node hands rows on:
     rebuilt as an input layer is (``parsers.parseInput``), with the columns'
-    own types and the coordinate system its FeatureCollection names. Rows
-    that name a system pyproj does not know are read with none, as an input
-    layer's are (``input_layers._frame_of_record``)."""
+    own types and the coordinate system its FeatureCollection names by its
+    authority code (``geo_open.in_authority_crs``). Rows that name a system
+    pyproj does not know are read with none, as an input layer's are
+    (``input_layers._frame_of_record``)."""
     from utk_curio.sandbox.util.input_layers import _crs_named_by
     from utk_curio.sandbox.util.parsers import parseInput
 
@@ -1030,11 +1032,7 @@ def stored_frame(value):
         return frame.infer_objects()
     declared = _crs_named_by(value['data'])
     if declared and frame.crs is None and 'geometry' in frame.columns:
-        try:
-            frame = frame.set_crs(declared)
-        except Exception:  # noqa: BLE001 - a name pyproj does not know
-            # The rows are read with no coordinate system.
-            pass
+        frame = geo_open.in_authority_crs(frame, declared)
     return frame
 
 

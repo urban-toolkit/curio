@@ -596,9 +596,11 @@ def _shape(geometry, frame, crs):
     import geopandas as gpd
     from shapely.geometry import shape
 
+    from utk_curio.sandbox.reads import geo_open
+
     drawn = gpd.GeoSeries([shape(geometry)], crs=crs or frame.crs)
     if frame.crs is not None and drawn.crs is not None and drawn.crs != frame.crs:
-        drawn = drawn.to_crs(frame.crs)
+        drawn = geo_open.in_crs(drawn, frame.crs)
     return drawn.iloc[0]
 
 
@@ -821,10 +823,10 @@ def _geojson_crs(crs):
         return None
     if isinstance(crs, dict):
         return crs
-    try:
-        from pyproj import CRS
+    from utk_curio.sandbox.reads import geo_open
 
-        code = CRS.from_user_input(crs).to_epsg()
+    try:
+        code = geo_open.epsg_code(crs)
     except Exception:
         return None
     if code is None:

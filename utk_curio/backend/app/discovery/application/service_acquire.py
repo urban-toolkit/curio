@@ -28,9 +28,7 @@ from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, Resour
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest
 from utk_curio.backend.app.discovery.domain.osm_values import with_numbers
 from utk_curio.backend.app.discovery.infrastructure import ratelimit
-
-#: autk-db keeps every layer in this CRS (World Mercator).
-AUTARK_WORKSPACE_CRS = "EPSG:3395"
+from utk_curio.sandbox.reads import geo_open
 
 #: Decimal places kept for a longitude or latitude: about a centimetre.
 COORDINATE_PLACES = 7
@@ -77,9 +75,7 @@ def to_wgs84(collection: dict[str, Any]) -> dict[str, Any]:
     each feature's ``id`` (``way/301``), which its ``osm_type`` and ``osm_id``
     already give.
     """
-    from pyproj import Transformer
-
-    transform = Transformer.from_crs(AUTARK_WORKSPACE_CRS, "EPSG:4326", always_xy=True).transform
+    transform = geo_open.autark_workspace_to_wgs84()
 
     def move(coords):
         if not coords:
@@ -174,7 +170,7 @@ class ServiceAcquire:
         work = self._work_dir()
         # Autark's layers are in its workspace CRS; a service that answers in
         # longitude and latitude says so.
-        in_wgs84 = getattr(service, "crs", AUTARK_WORKSPACE_CRS) == "EPSG:4326"
+        in_wgs84 = getattr(service, "crs", geo_open.AUTARK_WORKSPACE_CRS) == "EPSG:4326"
         try:
             layers = service.load(
                 spec, values, work, stage=stage, cancelled=cancelled

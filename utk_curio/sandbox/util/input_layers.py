@@ -147,15 +147,15 @@ def _crs_named_by(fc):
 def _frame_of_record(record):
     import geopandas as gpd
 
+    from utk_curio.sandbox.reads import geo_open
+
     fc = record["geojson"]
     features = fc.get("features") if isinstance(fc.get("features"), list) else []
     frame = gpd.GeoDataFrame.from_features(features)
     declared = _crs_named_by(fc)
     if declared and "geometry" in frame.columns:
-        try:
-            frame = frame.set_crs(declared)
-        except Exception:  # noqa: BLE001  (an unknown CRS name: the rows are read without one)
-            pass
+        # An unknown CRS name leaves the rows without one.
+        frame = geo_open.in_authority_crs(frame, declared)
     return frame
 
 

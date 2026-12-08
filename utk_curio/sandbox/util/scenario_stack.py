@@ -85,16 +85,15 @@ def _unwrap(value):
     ``{dataType, data}`` envelope: read it as the value it holds, in the
     coordinate system its FeatureCollection names."""
     if isinstance(value, dict) and "dataType" in value and "data" in value:
+        from utk_curio.sandbox.reads import geo_open
         from utk_curio.sandbox.util.parsers import parseInput
 
         parsed = parseInput(value)
         if parsed is not None:
             declared = _declared_crs(value)
             if declared and _is_geo(parsed) and parsed.crs is None:
-                try:
-                    parsed = parsed.set_crs(declared)
-                except Exception:  # noqa: BLE001  (an unknown CRS name: the rows are read without one)
-                    pass
+                # An unknown CRS name leaves the rows without one.
+                parsed = geo_open.in_authority_crs(parsed, declared)
             return parsed
     return value
 
