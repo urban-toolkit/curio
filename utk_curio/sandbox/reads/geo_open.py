@@ -41,7 +41,7 @@ IN_A_CHILD = frozenset({"raster", "bundle", "geoframe", "vector", "crs", "json",
 #: one, the backend's preview and zip are reads of the sandbox
 #: (``json.preview``, which hands it a page of at most 16 MiB, and
 #: ``bundle.zip``), and its row count reads the dataset's bytes alone
-#: (``file_meta.json_items``).
+#: (``common/json_bytes.json_items``).
 SANDBOX_ONLY = frozenset({"json"})
 
 #: The coordinate system autk-db keeps every layer in (World Mercator).
