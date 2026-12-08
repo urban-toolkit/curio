@@ -672,6 +672,18 @@ def _read_json_artifact(rel_path):
     return json.loads(_held_json(_resolve_stored_artifact_path(rel_path)).decode("utf-8"))
 
 
+def _inline_json(text):
+    """The value of a dict or list output a store row keeps inline, in
+    ``value_json``, as rows did before the store kept one in a file. A
+    server whose isolation is on parses it only in a read's own process
+    (``geo_open.require``), as it parses one kept in its file
+    (:func:`_read_json_artifact`)."""
+    from utk_curio.sandbox.reads import geo_open
+
+    geo_open.require("json")
+    return json.loads(text)
+
+
 def _held_json(path):
     """The JSON the compressed file *path* of a dict or list output holds,
     decompressed up to :data:`MAX_JSON_BYTES` of it (``json_zlib.decompressed``).
@@ -952,9 +964,9 @@ def load_from_duckdb(art_id, session_id=None):
         elif kind == 'str':
             result = v_str
         elif kind == 'list':
-            result = _read_json_artifact(v_str) if v_str else json.loads(v_json)
+            result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
         elif kind == 'dict':
-            result = _read_json_artifact(v_str) if v_str else json.loads(v_json)
+            result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
         elif kind == 'dataframe':
             source = _parquet_source(v_str, blob)
             result = pd.read_parquet(source)

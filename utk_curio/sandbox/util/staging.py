@@ -319,8 +319,9 @@ def _stage_named_outputs(spec, held, scratch_dir, *, slot, session_id, saved_pat
 def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_as, names=None):
     """``(spec, held)``: the input spec of *art_id* (:func:`stage_input`),
     and the JSON of the list or dict it staged when it held it here, else
-    None. A list or dict the store keeps in its file is staged as the JSON
-    it holds, none of it parsed here: the run's own process parses it."""
+    None. A list or dict the store keeps, in its file or inline in its row,
+    is staged as the JSON it holds, none of it parsed here: the run's own
+    process parses it."""
     try:
         kind, v_int, v_float, v_str, v_json, blob = _read_row(art_id, session_id)
     except Exception as store_error:
@@ -342,13 +343,11 @@ def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_
         raise store_error
 
     if kind in ("list", "dict"):
+        # Kept in its file, or inline in its row as rows kept one before.
         name = f"{slot}.json"
-        if v_str:
-            held = _held_json(_resolve_stored_artifact_path(v_str))
-            (scratch_dir / name).write_bytes(held)
-            return _json_spec(name, read_as), held
-        _write_json(scratch_dir / name, json.loads(v_json))
-        return _json_spec(name, read_as), None
+        held = _held_json(_resolve_stored_artifact_path(v_str)) if v_str else v_json.encode("utf-8")
+        (scratch_dir / name).write_bytes(held)
+        return _json_spec(name, read_as), held
     return _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob,
                       session_id=session_id, slot=slot, names=names), None
 
