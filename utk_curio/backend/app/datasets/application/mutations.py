@@ -2212,16 +2212,23 @@ def _drop_set_aside(dest: Path) -> None:
 def _drop_beside(folder: Path, start: str, end: str) -> None:
     """Remove what was set aside in *folder*: each name in it that starts
     with *start* and ends with *end*, a folder with what it holds, and a
-    file or a link alone."""
-    if not folder.is_dir():
+    file or a link alone. What cannot be removed is logged, and stays: the
+    request that set it aside, or found it, has its answer already."""
+    of = start.strip(".@")
+    try:
+        aside = [path for path in folder.iterdir()
+                 if path.name.startswith(start) and path.name.endswith(end)] if folder.is_dir() else []
+    except OSError:
+        logger.warning("What was set aside of %s could not be removed", of, exc_info=True)
         return
-    for path in folder.iterdir():
-        if not (path.name.startswith(start) and path.name.endswith(end)):
-            continue
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path, ignore_errors=True)
-        else:
-            path.unlink(missing_ok=True)
+    for path in aside:
+        try:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("What was set aside of %s could not be removed", of, exc_info=True)
 
 
 def _gives_a_copy(catalog_dir: Path):
