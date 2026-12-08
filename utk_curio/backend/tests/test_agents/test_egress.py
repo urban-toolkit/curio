@@ -1608,9 +1608,10 @@ _POLICY_LOG = "utk_curio.backend.app.common.egress_policy"
 
 class TestARefusalOfAnAddressGivesTheHostAndTheReason:
     """The address check's refusal of an address it read gives whoever asked
-    the host and the policy's reason, in words that hold no address. The
-    address rides on the refusal (``host``, ``address``), and one line of the
-    server's log names the host and the address."""
+    the host and the policy's reason, in words that hold no address but the
+    host's own text. The address rides on the refusal (``host``,
+    ``address``), and one line of the server's log names the host and the
+    address."""
 
     @pytest.mark.parametrize(("address", "inside"), [
         pytest.param("10.0.0.5", None, id="private"),
@@ -1651,6 +1652,8 @@ class TestARefusalOfAnAddressGivesTheHostAndTheReason:
         assert "10.0.0.256" not in words, words
         assert "'host.example'" in words and "cannot read" in words, words
         assert (refused.value.host, refused.value.address) == ("host.example", "10.0.0.256")
+        ok, reason = egress.check_url("https://host.example/x", resolver=lambda host: ["10.0.0.256"])
+        assert (ok, reason) == (False, words)
 
     @pytest.mark.parametrize("check", ["lookup", "peer"])
     def test_each_refusal_writes_one_line_that_names_the_host_and_the_address(self, caplog, check):

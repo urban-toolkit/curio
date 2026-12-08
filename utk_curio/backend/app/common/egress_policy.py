@@ -25,11 +25,11 @@ the web search provider's origin (``agents/infrastructure/egress.py``): the
 connection's own lookup goes through :func:`public_addresses`, and only an
 address it passed is dialled.
 
-A refusal's words are for whoever asked: the host and the policy's reason,
-never an address the check read. A refusal of an address carries that
-address as data (:class:`EgressRefused`'s ``host`` and ``address``), and one
-line of the server's log names the host and the address
-(:func:`_refused_address`).
+A refusal's words are for whoever asked. A refusal of an address says the
+host and the policy's reason, with no address but the host's own text. It
+carries the address as data (:class:`EgressRefused`'s ``host`` and
+``address``), and one line of the server's log names the host and the
+address (:func:`_refused_address`).
 
 The resolver is injectable so tests never touch the network.
 """
@@ -53,17 +53,20 @@ MAX_CALLS_PER_RUN = 4
 
 
 class EgressRefused(ValueError):
-    """The URL violates the egress policy - refused before any connection.
+    """The egress policy refuses the request: before it connects, at its
+    connection, or at its answer, as the peer check (:func:`confirm_peer`)
+    does once the request has gone out.
 
-    Its words (its one argument) are for whoever asked: the host and the
-    policy's reason, never an address the check read. A refusal of an
-    address the check read carries it as data, for the server's log and for
-    tests, never for words: ``host``, the name looked up, and ``address``,
-    what its lookup gave or the peer its connection reached
-    (:func:`_refused_address`). Every other refusal carries None, and so
-    does one made again from its words: a fetch's refusal at the check's
-    lookup, made from :func:`check_url`'s reason; Discovery's transport's,
-    made without a source's key; and :class:`PinnedTransport`'s.
+    Its words (its one argument) are for whoever asked. A refusal of an
+    address says the host and the policy's reason, and no address but the
+    host's own text. It carries the address as data, for tests, never for
+    words: ``host``, the name looked up, and ``address``, what its lookup
+    gave or the peer its connection reached. The check's one line of the
+    server's log names both (:func:`_refused_address`). Every other refusal
+    carries None, and so does one made again from its words: a fetch's or a
+    download's refusal at the check's lookup, made from :func:`check_url`'s
+    reason; Discovery's transport's, made without a source's key; and
+    :class:`PinnedTransport`'s.
     """
 
     host: str | None = None
@@ -362,7 +365,7 @@ def public_addresses(host: str, *, resolver=None) -> list[str]:
     the bucket mount proxy's (``discovery/infrastructure/mount_proxy.py``).
 
     A refusal of an address names the host and the reason, and carries the
-    first address that is not public (:func:`_refused_address`), whose one
+    first address the check refuses (:func:`_refused_address`), whose one
     line of the server's log names it. A host that does not resolve is
     refused with no line.
     """
@@ -388,7 +391,7 @@ def _refused_address(host: str, address: str, reason: str, *, peer: bool = False
     written: one warning on the server's log names the host and the
     address."""
     reached = "its connection reached" if peer else "it resolves to"
-    log.warning("The egress policy refused host %r: %s %r, which is not public", host, reached, address)
+    log.warning("The egress policy refused host %r: %s %r, which the check refuses", host, reached, address)
     return EgressRefused(reason, host=host, address=address)
 
 
@@ -407,8 +410,9 @@ def _address_is_public(address: str, host: str) -> tuple[bool, str]:
     (``fec0::/10``), so the check refuses those itself (:func:`_public`), in
     the address and in an IPv4 address it carries.
 
-    The reason names *host* and no address: neither *address*, nor an IPv4
-    address it carries, nor the text of one the check cannot read.
+    The reason names *host*, and no address but the host's own text (an
+    address only when the host is written as one): neither *address*, nor
+    an IPv4 address it carries, nor the text of one the check cannot read.
     """
     try:
         ip = ipaddress.ip_address(address)

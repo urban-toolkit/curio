@@ -682,9 +682,9 @@ class TestUnpackingIsBounded:
 
 
 class TestARefusedDownloadGivesTheHostAndThePolicysReason:
-    """A download job the address check refuses ends ``refused``, and the
-    job's row gives the host and the policy's reason. The server's log has
-    the address the host resolves to."""
+    """A download job whose host resolves to an address the address check
+    refuses ends ``refused``, and the job's row gives the host and the
+    policy's reason. The server's log has the address."""
 
     def test_a_direct_link_whose_host_the_check_refuses_ends_refused_with_the_host_and_the_reason(
         self, client, auth, app, shipped_root, monkeypatch, caplog,

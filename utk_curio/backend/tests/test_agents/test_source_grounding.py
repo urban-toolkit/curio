@@ -604,10 +604,10 @@ class TestVerdicts:
 
 
 class TestARefusedUrlsNoteGivesTheHostAndTheReason:
-    """A URL in code whose host the address check refuses is refused, and
-    the note a model reads, the violation and the refusal text that holds
-    it, gives the host and the policy's reason; the server's log has the
-    address the host resolves to. The probe is the runtime's
+    """A URL in code whose host resolves to an address the address check
+    refuses is refused, and the note a model reads, the violation and the
+    refusal text that holds it, gives the host and the policy's reason; the
+    server's log has the address. The probe is the runtime's
     (``verify.verify_external_source``), with only its name lookup stood
     in for."""
 

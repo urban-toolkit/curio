@@ -465,9 +465,9 @@ class TestARefusedRequest:
 
 
 class TestTheServersLogOfARefusal:
-    """A refused request of a user's own configuration: its caller reads the
-    check's one sentence, and the server's log names the host and the
-    address its lookup gave."""
+    """A request of a user's own configuration refused for an address its
+    lookup gave: its caller reads the check's one sentence, and the server's
+    log names the host and the address."""
 
     def test_the_caller_reads_the_one_sentence_and_the_log_has_the_host_and_the_address(self, monkeypatch, caplog):
         host = "models.example.org"

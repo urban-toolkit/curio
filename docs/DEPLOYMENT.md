@@ -104,8 +104,9 @@ What a deployment should know:
   SOCKS proxy is made by urllib3's SOCKS support, which this check does not
   cover: the peer re-check alone reads where its answer came from, once its
   request line and headers have gone out.
-- **A refusal message gives the host and the policy's reason.** The
-  server's log has the details.
+- **A refusal of an address gives the host and the policy's reason**, but
+  one of a user's own LLM configuration, which reads the one sentence above.
+  The server's log names the address.
 - **A user's key goes only to its source.** A key sent in a header goes to the
   host of the source's `baseUrl` and to nothing else: not to the image hosts
   Mapillary's photos come from, and not on a redirect to another origin. Google

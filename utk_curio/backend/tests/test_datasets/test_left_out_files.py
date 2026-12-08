@@ -551,10 +551,10 @@ def test_the_download_goes_through_the_egress_policy(pip_tree, monkeypatch):
 
 
 def test_a_refused_download_gives_the_host_and_the_reason_and_the_log_has_the_address(pip_tree, monkeypatch, caplog):
-    """A download the address check refuses fails with a message that gives
-    the host and the policy's reason, and so does what ``failures()`` keeps
-    for a node's run to fail with; the server's log has the address the
-    host resolves to."""
+    """A download whose host resolves to an address the address check
+    refuses fails with a message that gives the host and the policy's
+    reason, and so does what ``failures()`` keeps for a node's run to fail
+    with; the server's log has the address."""
     m = pip_tree.module
     address = "10.213.17.43"
 

@@ -1011,10 +1011,11 @@ class TestToolLoop:
 
     def test_a_refusal_of_the_address_check_gives_the_chat_and_the_model_the_host_and_the_reason(
             self, client, user_and_token, tmp_curio, alice_project, monkeypatch, caplog):
-        """A web.fetch the address check itself refuses: the ``tool_result``
-        event's reason, the saved turn and what the model reads next give the
-        host and the policy's reason, and the server's log has the address.
-        The host's stub lookup gives one private address no other text holds."""
+        """A web.fetch the address check itself refuses for an address its
+        host resolves to: the ``tool_result`` event's reason, the saved turn
+        and what the model reads next give the host and the policy's reason,
+        and the server's log has the address. The host's stub lookup gives
+        one private address no other text holds."""
         import logging
 
         from utk_curio.backend.app.common import egress_policy

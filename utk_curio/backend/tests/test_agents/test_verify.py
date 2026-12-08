@@ -346,10 +346,10 @@ class TestAProbePastItsDeadline:
 
 
 class TestARefusedLinkGivesTheHostAndTheReason:
-    """A link whose host the address check refuses reads refused. Its
-    outcome, whose detail the candidates card shows and the grounding note
-    quotes, gives the host and the policy's reason; the server's log has the
-    address the host resolves to."""
+    """A link whose host resolves to an address the address check refuses
+    reads refused. Its outcome, whose detail the candidates card shows and
+    the grounding note quotes, gives the host and the policy's reason; the
+    server's log has the address."""
 
     HOST = "probe-refused.example"
     ADDRESS = "10.213.17.43"

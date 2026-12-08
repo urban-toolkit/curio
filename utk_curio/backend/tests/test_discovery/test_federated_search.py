@@ -229,9 +229,9 @@ def _row(rid: str) -> DiscoveryResource:
 
 
 class TestARefusedLegGivesTheHostAndThePolicysReason:
-    """A portal whose host the address check refuses is a ``refused`` leg,
-    whose detail gives the host and the policy's reason. The server's log
-    has the address the host resolves to."""
+    """A portal whose host resolves to an address the address check refuses
+    is a ``refused`` leg, whose detail gives the host and the policy's
+    reason. The server's log has the address."""
 
     def test_a_portal_whose_host_the_check_refuses_is_a_refused_leg_with_the_host_and_the_reason(
         self, tmp_path, monkeypatch, caplog,

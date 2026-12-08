@@ -287,9 +287,10 @@ class TestRefusals:
     def test_an_admitted_host_the_check_refuses_gives_the_host_and_the_reason_and_the_log_has_the_address(
         self, start_proxy, upstream, monkeypatch, caplog,
     ):
-        """The address policy itself, its lookup stubbed: the 403's reason
-        phrase and the note a failed listing reads back name the host and
-        the check's reason, and the server's log names the address."""
+        """The address policy itself, its lookup stubbed to a private
+        address: the 403's reason phrase and the note a failed listing reads
+        back name the host and the check's reason, and the server's log names
+        the address."""
         host = "walks.example.org"
         caplog.set_level(logging.WARNING, logger="utk_curio.backend.app.common.egress_policy")
         monkeypatch.setattr(egress_policy, "_default_resolver",

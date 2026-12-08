@@ -1412,10 +1412,10 @@ def test_a_long_result_holds_no_key(form):
 
 class TestARefusalOfTheAddressCheckGivesTheHostAndTheReason:
     """``web.fetch``, ``web.search`` and a ``discovery.search`` of one source
-    that the address check refuses give the model the host and the policy's
-    reason, and the server's log has the address. Each test's host has a stub
-    lookup that gives one private address no other text holds, and the check
-    itself reads it."""
+    that the address check refuses for an address its host resolves to give
+    the model the host and the policy's reason, and the server's log has the
+    address. Each test's host has a stub lookup that gives one private
+    address no other text holds, and the check itself reads it."""
 
     ADDRESS = "10.213.17.43"
 

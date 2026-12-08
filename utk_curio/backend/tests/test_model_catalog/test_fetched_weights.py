@@ -1217,11 +1217,11 @@ def test_the_download_goes_through_the_egress_policy(catalog, monkeypatch):
 def test_a_run_the_check_refuses_gives_the_host_and_the_reason_and_the_log_has_the_address(
     client, user_and_token, catalog, monkeypatch, caplog,
 ):
-    """A node's first use whose download the address check refuses fails the
-    run with the download's message, which gives the host and the policy's
-    reason, and so does the entry the run adds to the monitor's error log;
-    the server's log has the address the host resolves to. The sandbox is
-    not asked."""
+    """A node's first use whose download's host resolves to an address the
+    address check refuses fails the run with the download's message, which
+    gives the host and the policy's reason, and so does the entry the run
+    adds to the monitor's error log; the server's log has the address. The
+    sandbox is not asked."""
     from utk_curio.backend.app.datasets.infrastructure import left_out_files
     from utk_curio.backend.app.monitor import errors as monitor_errors
 

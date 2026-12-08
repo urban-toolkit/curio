@@ -159,9 +159,9 @@ class TestTheRosterNeedsNoNetwork:
 
 
 class TestARefusedRequestIsA502WithTheHostAndThePolicysReason:
-    """A live route whose request the address check refuses answers 502 in
-    words that give the host and the policy's reason. The server's log has
-    the address the host resolves to."""
+    """A live route whose request the address check refuses for an address
+    its host resolves to answers 502 in words that give the host and the
+    policy's reason. The server's log has the address."""
 
     def test_a_describe_whose_host_the_check_refuses_gives_the_host_and_the_reason(
         self, client, auth, discovery_dir, monkeypatch, caplog,
