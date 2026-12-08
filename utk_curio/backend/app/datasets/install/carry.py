@@ -17,12 +17,15 @@ and Save a copy and Apply a copy of its own of each file, handed to the
 execution account as the folder's other files are. It puts each collection
 they name that the shared catalog does not hold in the target's store under
 its own id, with only the files they name; and it points each row's ``path``
-at the target's copy of its file (:func:`point_paths_at`). A copy that
-cannot finish first takes back all it put: the runs' folders, each
-collection it made, and the index of each collection it added rows to, as
-it was (:func:`_take_back`), then raises :class:`FilesNotCopied`, whose words
-say so, with the reason of an ``OSError`` that stopped it, a full disk among
-the reasons (:func:`files_not_copied`).
+at the target's copy of its file (:func:`point_paths_at`). Each collection
+it makes waits beside its store folder until the rest is done, then goes in
+place by a rename (:func:`_place_staged`), so the store holds none a copy
+could still take back. A copy that cannot finish first takes back all it
+put: the runs' folders, each collection it made, and the index of each
+collection it added rows to, as it was (:func:`_take_back`), then raises
+:class:`FilesNotCopied`, whose words say so, with the reason of an
+``OSError`` that stopped it, a full disk among the reasons
+(:func:`files_not_copied`).
 
 Every other copy of a dataset's files is one of this module's too: of a
 folder (:func:`copy_folder`), of a file (:func:`copy_file`) and of an open
@@ -308,10 +311,12 @@ class _Extended:
 class _Put:
     """What a copy into an account put there, for it to take back when it
     cannot finish (:func:`_take_back`): the runs' folders it put, by name,
-    the collections it made, by store folder, and those it added rows to."""
+    the collections it made, each staged beside the store folder it goes
+    to until the copy puts it in place (:func:`_place_staged`), and those
+    it added rows to."""
 
     folders: list = field(default_factory=list)
-    made: list = field(default_factory=list)
+    staged: list = field(default_factory=list)
     extended: list = field(default_factory=list)
 
 
@@ -475,14 +480,15 @@ def _write_carried_manifest(source: Path, target: Path) -> None:
 
 def _carry_collection(source: Path, target: Path, wanted: set[str], put: _Put | None = None) -> bool:
     """The collection in the store folder *source*, with only its rows of the
-    files *wanted*, put in the store folder *target*: copied there under a
-    temporary name and renamed when *target* holds none, its folders
+    files *wanted*, put in the store folder *target*: copied beside it under
+    a temporary name and renamed when *target* holds none, its folders
     ``0755`` and its files :data:`_FILE_MODE` whatever the creation mask,
     else the rows it lacks added to its index. Its files stay in their
     source, read with the reading account's own access. *put*, when given,
-    records a collection made, and one whose index it added rows to, with a
-    second name of the index it replaced (:func:`_take_back`). Whether it
-    changed."""
+    records a collection made, left under its temporary name for the copy
+    to put in place once all of it is done (:func:`_place_staged`), and one
+    whose index it added rows to, with a second name of the index it
+    replaced (:func:`_take_back`). Whether it changed."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -507,16 +513,19 @@ def _carry_collection(source: Path, target: Path, wanted: set[str], put: _Put | 
     # The folders that hold it, each made 0755 by descriptor when it is not there.
     exec_folders.open_base(target.parent, create=True).close()
     staging = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.partial")
+    staged = False
     try:
         exec_folders.open_base(staging, create=True).close()
         _write_carried_manifest(source / "manifest.json", staging / "manifest.json")
         _write_over(staging / manifest.data_file, rows)
-        os.replace(staging, target)
+        if put is None:
+            os.replace(staging, target)
+        else:
+            put.staged.append((staging, target))
+            staged = True
     finally:
-        if staging.exists():
+        if not staged and staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
-    if put is not None:
-        put.made.append(target)
     return True
 
 
@@ -661,19 +670,35 @@ def _bring_in(source, target_key: str, folders: list) -> None:
                             put.folders.append(run_name)
             for dataset_id, wanted in sorted(needs.files.items()):
                 held = None if _shared(dataset_id) else source.collection(dataset_id)
-                if held is None:
-                    continue
-                target = dataset_dir(target_key, held.name)
-                if _carry_collection(held, target, wanted, put):
-                    index_repo.safe_upsert_from_dir(target_key, target)
+                if held is not None:
+                    _carry_collection(held, dataset_dir(target_key, held.name), wanted, put)
             for file in data_files:
                 point_paths_at(file, target_key)
+            # Last, once nothing else is left to copy: each collection it
+            # made goes in place, by a rename, which needs no room.
+            _place_staged(target_key, put)
         except Exception:
             _take_back(target_key, put)
             raise
         for extended in put.extended:
+            index_repo.safe_upsert_from_dir(target_key, extended.folder)
             if extended.earlier is not None:
                 extended.earlier.unlink(missing_ok=True)
+
+
+def _place_staged(target_key: str, put: _Put) -> None:
+    """Put each collection *put* staged (:func:`_carry_collection`) in its
+    store folder in the account *target_key*, by a rename, and index it.
+    One in place is the store's: it leaves *put*, so no take-back removes
+    it. A rename that fails raises, and leaves the rest staged for the
+    take-back (:func:`_take_back`)."""
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+
+    while put.staged:
+        staging, target = put.staged[0]
+        os.replace(staging, target)
+        put.staged.pop(0)
+        index_repo.safe_upsert_from_dir(target_key, target)
 
 
 def _name_of(folders: list) -> str:
@@ -691,20 +716,19 @@ def _name_of(folders: list) -> str:
 
 def _take_back(target_key: str, put: _Put) -> None:
     """Take back what a copy into the account *target_key* put and could not
-    finish (:func:`into_account`), *put*: each collection it made, from its
-    store and its index of datasets; the index of each collection it added
-    rows to, put back as it was, the collection kept; and the runs' folders
-    it put in its media folder, by descriptor
-    (``exec_folders.Folder.remove``). What cannot be removed stays where
-    nothing names it, for the sweep of such folders
+    finish (:func:`into_account`), *put*: each collection it made and did
+    not put in place yet, from beside its store folder, where no listing
+    finds it; the index of each collection it added rows to, put back as it
+    was, the collection kept; and the runs' folders it put in its media
+    folder, by descriptor (``exec_folders.Folder.remove``). What cannot be
+    removed stays where nothing names it, for the sweep of such folders
     (``kept.sweep_kept_media``)."""
     from utk_curio.backend.app.datasets.repositories import index as index_repo
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
-    for made in put.made:
-        shutil.rmtree(made, ignore_errors=True)
-        index_repo.safe_forget(target_key, made.name)
+    for staging, _target in put.staged:
+        shutil.rmtree(staging, ignore_errors=True)
     for extended in put.extended:
         try:
             if extended.earlier is not None:
