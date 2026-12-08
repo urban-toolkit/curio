@@ -246,6 +246,9 @@ export const DiscoveryCatalogDrawer: React.FC<DiscoveryCatalogDrawerProps> = ({
                           onSelect={() => openSource(source.dirName)}
                           onBrowse={() => openSource(source.dirName)}
                           onViewDetails={() => setDetailDir(source.dirName)}
+                          // To their right, as the other drawers' card
+                          // pictures: above, they lie over the search field.
+                          tooltipSide="right"
                         />
                       ))}
                     </div>

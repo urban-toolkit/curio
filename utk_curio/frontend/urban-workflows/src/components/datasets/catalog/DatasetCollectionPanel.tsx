@@ -179,8 +179,15 @@ const StripThumb: React.FC<{ datasetId: string; fileId: string; name: string; da
       dataflowId,
     ),
   );
+  // Its name opens below: above, it lies over the tabs over the strip.
   return url ? (
-    <img className={stripStyles.thumb} src={url} alt={name} data-tooltip={name} />
+    <img
+      className={stripStyles.thumb}
+      src={url}
+      alt={name}
+      data-tooltip={name}
+      data-tooltip-side="bottom"
+    />
   ) : (
     // An empty thumbnail stands in for the image, named as its tooltip says.
     <span
@@ -188,6 +195,7 @@ const StripThumb: React.FC<{ datasetId: string; fileId: string; name: string; da
       role="img"
       aria-label={failed ? `${name} has no preview` : name}
       data-tooltip={failed ? `${name} has no preview` : name}
+      data-tooltip-side="bottom"
     />
   );
 };
