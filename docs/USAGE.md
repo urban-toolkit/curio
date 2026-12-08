@@ -2638,11 +2638,13 @@ it, until you or someone else clears the chat. While a message runs and the
 box is empty, **Stop** is in **Send**'s place: it stops the message at its next
 step, keeping
 what it said and changed
-so far. A reply that reaches the output limit (4,096
-tokens) stops there and ends with a line that says it was cut off. When the
-agent uses its three tool rounds before it writes an answer, the reply says so:
-ask again to continue. A web search or a page read that works uses none of
-them, for up to four a reply.
+so far. The agent works on a message until it answers, calling its tools as
+many times as it needs. A message also ends after 15 minutes, after 4 rounds in
+a row that change nothing, or when the conversation, its older tool results
+left out, still grows past what the model can read at once: what it did until
+then stays, a line says why it ended, and you can ask again to go on. A reply
+the model's server stops at its own limit ends with a line that says it was cut
+off.
 
 Type `/` at the start of a message to list the agent's
 [skills](SKILL-CATALOG.md#3-using-a-skill). Pick one with the arrow keys and Enter, or a

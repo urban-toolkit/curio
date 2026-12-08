@@ -103,9 +103,9 @@ PROPOSAL_CONTENT_MAX_CHARS = 65536
 # never product ceilings — far above what one review meaningfully covers,
 # present only so a hostile tail can't allocate unbounded structures. Plans
 # get their own tail budget (the classic TAIL_MAX_BYTES was sized for prompts
-# and tool requests, dev/39); the practical governors of plan size are
-# maxOutputTokens (policy) and per-child quota admission — and large designs
-# chain across successive additive plans, so nothing here is a ceiling.
+# and tool requests, dev/39); the practical governor of plan size is the
+# model's own output limit, and large designs chain across successive
+# additive plans, so nothing here is a ceiling.
 PLAN_TAIL_MAX_BYTES = 256 * 1024
 _PLAN_MAX_NODES = 200
 _PLAN_MAX_EDGES = 600

@@ -1,8 +1,8 @@
 """One chat turn on an attachment, as an object (memo dev/142, B3; re-derived on enh/agent-catalog).
 
 ``run_attachment`` and ``stream_attachment`` (memo dev/22) used to be two
-copies of the same tool loop (memos dev/41/48) — one blocking, one
-streaming with dev/39's tail withholding — that drifted by a branch here and
+copies of the same tool loop (memos dev/41/48), one blocking, one
+streaming with dev/39's tail withholding, that drifted by a branch here and
 an event there. :class:`AttachmentTurn` is that loop once. Every turn runs as
 a job (``turn_jobs.py``) whose events reach the dataflow's room, so it always
 yields them (:meth:`_emit`). Its provider round is two methods with one result

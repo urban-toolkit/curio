@@ -23,8 +23,8 @@ TURN_DEADLINE_S = 15 * 60
 
 #: Rounds in a row that change nothing, after which a turn ends: rounds whose
 #: every call was refused, written as text, or made again with the result it
-#: had before (``turn_loop``, "What ends a turn"). Four is the tries a plan
-#: had when a turn had three tool rounds and a last one to answer in.
+#: had before (``turn_loop``, "What ends a turn"). Four gives a model three
+#: corrections of a plan or a call it wrote wrong before the turn ends.
 UNCHANGED_ROUNDS = 4
 
 
@@ -41,14 +41,12 @@ def _run_policy(
     spec: dict,
     attachment_record: dict | None = None,
 ) -> dict:
-    """Dispatch inputs for one run.
+    """Dispatch inputs for one run: the two keys the ledger records, so a
+    run can be attributed to a template and an attachment, and the pins of
+    what ends a turn.
 
-    This was admission, then a policy resolver, then a deployment-wide output
-    cap with room for thinking on top of it. A run's requests now carry no
-    output limit of their own: each model's server stops a reply at its own
-    limit (``providers``, "A turn the server cut"). What remains is the two
-    keys the ledger records, so a run can be attributed to a template and an
-    attachment, and the pins of what ends a turn.
+    A run's requests carry no output limit of their own: each model's server
+    stops a reply at its own limit (``providers``, "A turn the server cut").
     """
     attachment_id = (attachment_record or {}).get("attachmentId")
     return {

@@ -56,12 +56,12 @@ def _handle_plan_reply(
 ) -> tuple[str, list]:
     """In-loop plan handling (dev/52 mint, dev/54 correction rounds).
 
-    Returns ``(kind, payload, visible_override)``: ``("none", parts, None)``
-    — not a plan situation (ungranted agents keep the informational part;
-    generic fail-open untouched); ``("mint", parts, override?)`` — the
+    Returns ``(kind, payload, visible_override)``: ``("none", parts, None)``,
+    not a plan situation (ungranted agents keep the informational part;
+    generic fail-open untouched); ``("mint", parts, override?)``, the
     plan landed (its change card appended to *minted*; the override strips a
     scanned fence block from the persisted text, dev/56); ``("correct", errors,
-    None)`` — feed the errors back and re-round, a round that changes
+    None)``, feed the errors back and re-round, a round that changes
     nothing: a turn that ends on such rounds ends with
     :func:`_plan_cap_card`, failing loudly, never silently."""
     if "dataflow.plan.write" not in loop_ctx.get("granted", []):
@@ -190,10 +190,10 @@ def _handle_tool_reply(
     here, exactly as ``extract_plan_attempt`` does for plans.
 
     Returns ``(kind, payload, visible_override, extra)``:
-    ``("none", parts, None, None)`` — not a request attempt, generic fail-open
-    applies; ``("request", parts, stripped, req)`` — recovered, and the caller
+    ``("none", parts, None, None)``, not a request attempt, generic fail-open
+    applies; ``("request", parts, stripped, req)``, recovered, and the caller
     runs it through the ordinary request path (grant check and mint
-    unchanged); ``("correct", errors, stripped, card)`` — feed the errors back
+    unchanged); ``("correct", errors, stripped, card)``, feed the errors back
     and re-round, a round that changes nothing. Should the turn end on such
     rounds, it fails loudly, never silently: it shows the reply's text without
     the block (*stripped*) and *card* (:func:`_tool_cap_card`) says why the
@@ -271,9 +271,9 @@ def _handle_tool_reply(
             errors = request_errors + [fence_guidance]
         visible_override = stripped
 
-    # Should the turn end on it: unlike a plan tail (dev/54 releases it — a
+    # Should the turn end on it: unlike a plan tail (dev/54 releases it: a
     # plan is a spec the user can read), a mutate request's params are an
-    # entire source file: releasing it IS the bug this fixes (#245 — 60KB of
+    # entire source file: releasing it IS the bug this fixes (#245: 60KB of
     # Python rendered as chat prose under an Apply button that never
     # existed). The model's own prose still shows; only the machine block
     # drops, and the card names precisely why, which is more actionable than

@@ -430,7 +430,7 @@ def _scripted_turn(reply, tools: list | None, tool_choice: str):
     if scripted_calls and (not tools or tool_choice == "none"):
         raise ValueError(
             "the script makes a native tool call, but this call offered no tool "
-            "to call (the run speaks the fenced protocol, or this is its last round)"
+            "to call (the run speaks the fenced protocol, or the call asked for no tool call)"
         )
     calls = []
     for call in scripted_calls:

@@ -149,7 +149,6 @@ from utk_curio.backend.app.agents.application.turns.delegates import (
 )
 from utk_curio.backend.app.agents.application.turns.policy import (
     CONTEXT_MAX_CHARS,
-    DEPLOYMENT_MAX_OUTPUT_TOKENS,
 )
 from utk_curio.backend.app.agents.application.turns.titles import (
     TITLE_MAX_OUTPUT_TOKENS,
@@ -249,7 +248,6 @@ __all__ = [
     "withdraw_turn",
     "PACKAGE_AUTHORING_CAPABILITIES",
     "CONTEXT_MAX_CHARS",
-    "DEPLOYMENT_MAX_OUTPUT_TOKENS",
     "TITLE_MAX_OUTPUT_TOKENS",
     "sanitize_title",
     "title_prompt",
