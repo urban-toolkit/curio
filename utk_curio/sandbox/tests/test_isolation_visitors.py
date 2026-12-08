@@ -361,6 +361,28 @@ def test_hosted_guests_runs_work_in_their_own_folder_of_the_guest_accounts_media
         assert os.path.islink(os.path.join(work, "docs"))
 
 
+def test_a_hosted_guests_run_works_where_a_run_of_the_guest_account_made_its_media_folder(hosted):
+    """A run of the shared guest account leaves its ``media`` folder its own
+    alone, ``0700``, as a run's mask makes a folder: the next hosted guest's
+    run still works in the hosted guests' folder there, for the server
+    settles that ``media`` folder first, the account's at ``0710``, which
+    their account passes through by the account's group."""
+    media = os.path.join(hosted.guest_folder(), "media")
+    made = _guest_accounts_run(hosted, (
+        "    import os\n"
+        f"    os.makedirs({media!r}, exist_ok=True)\n"
+        f"    os.chmod({media!r}, 0o700)\n"
+        "    return 1\n"
+    ))
+    assert made["stderr"] == "", made
+
+    said = _answers(_exec("    import os\n    print('cwd=' + os.getcwd())\n    return 1\n", visitor=True))
+
+    assert os.path.realpath(said["cwd"]) == os.path.realpath(os.path.join(media, "visitors")), said
+    status = os.lstat(media)
+    assert (status.st_uid, status.st_gid, stat.S_IMODE(status.st_mode)) == (GUEST_ACCOUNT, GUEST_ACCOUNT, 0o710)
+
+
 def test_what_a_hosted_guests_run_derives_is_their_accounts_in_their_own_folder(hosted):
     media_dir = _run_folder(VISITOR, KEPT)
 
