@@ -532,21 +532,25 @@ class IsolationConfig:
         parallelism = _int("CURIO_EXEC_PARALLELISM", _default_parallelism())
         reads = read_parallelism(env)
         # RLIMIT_NPROC is per real UID on Linux, not per process, and every
-        # isolated child runs as the same execution user -- so this number is
-        # a budget the concurrent children SHARE, not one each. At parallelism
-        # 2 nobody noticed; at 8 the 100-user stress run started failing nodes
-        # with "can't start new thread" inside ordinary library code, because
-        # numpy, pyogrio and friends all start threads of their own.
+        # isolated child of one account runs as that account's system account
+        # (accounts.py) -- so this number is a budget the concurrent children
+        # of an account SHARE, not one each. When every child ran as one
+        # execution user, at parallelism 2 nobody noticed; at 8 the 100-user
+        # stress run started failing nodes with "can't start new thread"
+        # inside ordinary library code, because numpy, pyogrio and friends
+        # all start threads of their own.
         #
         # Scaled with parallelism so each child keeps the allowance it always
         # had. Deliberately not lowered per child instead: a node is allowed
         # its threads, and taking them away would make user code slower rather
         # than the instance safer.
         #
-        # A JavaScript node's Node runs as the same account (worker's
-        # _node_command), so its threads count against the same budget: each
-        # Node slot adds the allowance a child has. So does each read slot,
-        # whose child runs as that account too.
+        # A JavaScript node's Node runs as its account's system account under
+        # the same limit (worker's _node_command), so its threads count against
+        # that account's budget: each Node slot adds the allowance a child has.
+        # So does each read slot, whose child runs as an account too. The
+        # zygote's runs of every account together are held to the same number
+        # by their cgroups where the container has them (node_cgroups.Places).
         limits["nproc"] = _int(
             "CURIO_EXEC_NPROC",
             supervisor.DEFAULT_LIMITS["nproc"] * (parallelism + js_parallelism(env) + reads),

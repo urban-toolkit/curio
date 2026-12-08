@@ -408,6 +408,12 @@ def _start(config, *, exec_user, require_seccomp, memory_limit):
         command.append("--require-seccomp")
     if kind == node_cgroups.CGROUP:
         command += ["--cgroup-memory-mb", str(memory_mb)]
+        # The processes of all its runs together: the count each account's
+        # runs share (RLIMIT_NPROC), as one count held them all before each
+        # account ran as a system account of its own.
+        nproc = (config.limits or {}).get("nproc")
+        if nproc:
+            command += ["--cgroup-pids-max", str(nproc)]
 
     try:
         process = subprocess.Popen(
