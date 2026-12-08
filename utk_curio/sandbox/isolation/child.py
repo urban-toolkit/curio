@@ -565,10 +565,12 @@ def rebuild_input(spec, scratch_dir):
         return codec.restore_table_metadata(frame, spec.get("frame_metadata"))
 
     if kind == "geodataframe":
+        # A read of a geo table's first rows names how many it reads
+        # (``reads._staged``): those alone are read.
         from utk_curio.sandbox.reads import geo_open
         from utk_curio.sandbox.util import codec
 
-        frame = geo_open.geoframe(os.path.join(scratch_dir, spec["file"]))
+        frame = geo_open.geoframe(os.path.join(scratch_dir, spec["file"]), rows=spec.get("rows"))
         frame = codec._restore_frame_from_parquet(
             frame,
             spec.get("encoded_object_columns") or [],

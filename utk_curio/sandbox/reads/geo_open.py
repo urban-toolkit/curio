@@ -18,8 +18,8 @@ from __future__ import annotations
 import threading
 
 #: The kinds of read a server whose isolation is on makes in a child only:
-#: rasters, and bundles, whose parts can be rasters.
-IN_A_CHILD = frozenset({"raster", "bundle"})
+#: rasters, bundles, whose parts can be rasters, and geo tables.
+IN_A_CHILD = frozenset({"raster", "bundle", "geoframe"})
 
 
 class ReadInAChild(BaseException):
@@ -87,12 +87,33 @@ def netcdf(path, **options):
     return xarray.open_dataset(path, **options)
 
 
-def geoframe(path, **options):
-    """The GeoParquet file at *path*, read as a GeoDataFrame."""
+def geoframe(path, *, rows=None, **options):
+    """The GeoParquet file at *path*, read as a GeoDataFrame: its first
+    *rows* rows alone when *rows* is given, read a batch at a time and no
+    further (:func:`_first_rows`)."""
     require("geoframe")
     import geopandas
 
-    return geopandas.read_parquet(path, **options)
+    source = path if rows is None else _first_rows(path, rows)
+    return geopandas.read_parquet(source, **options)
+
+
+def _first_rows(path, rows):
+    """The first *rows* rows of the Parquet file at *path*, with its schema
+    and the metadata it keeps (its ``geo`` and ``pandas`` keys), as a
+    Parquet file in memory: what pyarrow reads of its first batch alone."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    with pq.ParquetFile(path) as source:
+        schema = source.schema_arrow
+        batches = []
+        if rows > 0 and source.metadata.num_rows > 0:
+            batches = [next(source.iter_batches(batch_size=rows))]
+        table = pa.Table.from_batches(batches, schema=schema)
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink)
+    return pa.BufferReader(sink.getvalue())
 
 
 def vector(path, **options):

@@ -178,13 +178,15 @@ def load_dataset_parquet(path):
     """Read a dataset parquet written by :func:`save_dataset_parquet`, restoring
     any JSON-encoded object columns recorded in the ``<file>.decode.json`` sidecar.
 
-    Reads as a GeoDataFrame when the file is GeoParquet, otherwise a plain
-    DataFrame. The inverse of :func:`save_dataset_parquet`.
+    Reads as a GeoDataFrame when the file is GeoParquet
+    (``tabular_preview.is_geoparquet``), through ``reads/geo_open.py``,
+    otherwise, or when geopandas refuses it, a plain DataFrame. The inverse
+    of :func:`save_dataset_parquet`.
     """
-    try:
-        frame = gpd.read_parquet(path)
+    frame = geoparquet_frame(path)
+    if frame is not None:
         geometry_col = active_geometry_name(frame)
-    except Exception:
+    else:
         frame = rows_numbered_from_0(pd.read_parquet(path))
         geometry_col = None
 
@@ -196,6 +198,37 @@ def load_dataset_parquet(path):
         frame.__dict__['metadata'] = frame_metadata
 
     return frame
+
+
+def geoparquet_frame(path):
+    """The GeoDataFrame the Parquet file at *path* holds when it is
+    GeoParquet (:func:`_parquet_is_geo`) and geopandas reads it, else None,
+    for a plain table's read: the one test of every reader of a dataset's
+    or a collection's Parquet (``catalog_helpers``, ``collections``). A
+    server whose isolation is on reads it only in a process of its own
+    (``geo_open.ReadInAChild``)."""
+    from utk_curio.sandbox.reads import geo_open
+
+    if not _parquet_is_geo(path):
+        return None
+    try:
+        return geo_open.geoframe(path)
+    except Exception:  # noqa: BLE001 - a key geopandas refuses: the file is read as a plain table
+        return None
+
+
+def _parquet_is_geo(path) -> bool:
+    """Whether the Parquet file at *path* is GeoParquet, by its key alone
+    (``tabular_preview.is_geoparquet``); a file pyarrow cannot read is not."""
+    import pyarrow.parquet as pq
+
+    from utk_curio.sandbox.util.tabular_preview import is_geoparquet
+
+    try:
+        with pq.ParquetFile(path) as parquet_file:
+            return is_geoparquet(parquet_file)
+    except Exception:  # noqa: BLE001 - a file pyarrow cannot read: pandas' read says why
+        return False
 
 
 def _json_cell(value):
@@ -895,7 +928,9 @@ def load_from_duckdb(art_id, session_id=None):
             result = _restore_frame_from_parquet(result, encoded_object_columns, source=source)
             result = restore_table_metadata(result, frame_meta)
         elif kind == 'geodataframe':
-            result = gpd.read_parquet(_parquet_source(v_str, blob))
+            from utk_curio.sandbox.reads import geo_open
+
+            result = geo_open.geoframe(_parquet_source(v_str, blob))
             frame_meta, encoded_object_columns = _parse_parquet_meta(v_json)
             result = _restore_frame_from_parquet(
                 result,
@@ -1269,6 +1304,29 @@ def saved_output_is_raster(path) -> bool:
     return not _is_parquet(header, path) and _is_raster(header)
 
 
+def saved_output_kind(path) -> str:
+    """The kind of store row the saved output's file at *path* reads as,
+    told as :func:`_decode_output_file` tells it, by its first bytes, its
+    name and a Parquet file's key, without reading its value: ``raster``,
+    ``geodataframe`` for GeoParquet (:func:`_parquet_is_geo`),
+    ``dataframe`` for any other Parquet, ``list`` for a list or dict
+    output's JSON, plain or compressed, by its name (``.json``,
+    ``.json.zlib``), else ``""``."""
+    path = Path(path)
+    try:
+        with open(path, "rb") as handle:
+            header = handle.read(64)
+    except OSError:
+        return ""
+    if _is_parquet(header, path):
+        return "geodataframe" if _parquet_is_geo(path) else "dataframe"
+    if _is_raster(header):
+        return "raster"
+    if path.name.endswith((".json", ".json.zlib")):
+        return "list"
+    return ""
+
+
 def _decode_output_file(path, name, missing):
     """The value the output file at *path* holds, the output being called
     *name*; ``missing`` raised for bytes this cannot decode. A dict or list
@@ -1452,22 +1510,31 @@ def load_artifact(art_id, session_id=None, saved_paths=None):
 _HOLDING_KINDS = ("outputs", "list_of_ids", "dict_of_ids")
 
 
-def artifact_holds_a_raster(art_id, session_id=None, saved_paths=None) -> bool:
+#: The kind of read ``reads/geo_open.py`` names for each kind of store row
+#: whose value it reads: what :func:`artifact_read_in_a_child` asks of it.
+_ROW_READS = {"raster": "raster", "geodataframe": "geoframe"}
+
+
+def artifact_read_in_a_child(art_id, session_id=None, saved_paths=None) -> bool:
     """Whether :func:`load_artifact` of *art_id*, with the same *session_id*
-    and *saved_paths*, opens a raster or a bundle, which a server whose
-    isolation is on reads only in a process of its own
-    (``reads/geo_open.py``). Told where :func:`load_artifact` finds the
-    output, from the store's rows and a saved output's first bytes alone,
-    with no value read: a raster's row, or one that a tuple, list or dict
-    of outputs holds, at any depth (:func:`load_from_duckdb`); else the
-    rows of an output the owner's runs kept, under the kept session that
-    made it, or a saved output whose file is a bundle's ``bundle.json`` or
-    a raster (:func:`load_saved_output`). An output neither has holds none:
-    reading it fails as it always does."""
+    and *saved_paths*, reads what this server reads only in a process of its
+    own (``geo_open.in_a_child_only``): a raster, a bundle or a geo table.
+    Told where :func:`load_artifact` finds the output, from the store's rows,
+    a saved output's first bytes and a Parquet file's key alone, with no
+    value read: a row of such a kind (:data:`_ROW_READS`), or one that a
+    tuple, list or dict of outputs holds, at any depth
+    (:func:`load_from_duckdb`); else the rows of an output the owner's runs
+    kept, under the tag the kept run gave them, or a saved output whose file
+    is a bundle's ``bundle.json`` or holds such a kind
+    (:func:`saved_output_kind`). An output neither has holds none: reading
+    it fails as it always does."""
+    from utk_curio.sandbox.reads import geo_open
+
     if not isinstance(art_id, str):
         return False
+    kinds = frozenset(row for row, read in _ROW_READS.items() if geo_open.in_a_child_only(read))
     try:
-        return _rows_hold_a_raster(art_id, session_id)
+        return _rows_read_in_a_child(art_id, session_id, kinds)
     except Exception:  # noqa: BLE001 - any failure of the store's read, as load_artifact takes it
         pass  # load_artifact reads a saved output next
     saved = (saved_paths or {}).get(art_id)
@@ -1475,20 +1542,24 @@ def artifact_holds_a_raster(art_id, session_id=None, saved_paths=None) -> bool:
         return False
     if saved.get("session"):
         try:
-            return _rows_hold_a_raster(art_id, saved["session"])
+            return _rows_read_in_a_child(art_id, saved["session"], kinds)
         except Exception:  # noqa: BLE001 - no row there either: reading it fails as it does
             return False
     try:
         path = Path(saved.get("path")).resolve()
     except (OSError, TypeError, ValueError):
         return False
-    return path.is_file() and (path.name == "bundle.json" or saved_output_is_raster(path))
+    if not path.is_file():
+        return False
+    if path.name == "bundle.json":
+        return geo_open.in_a_child_only("bundle")
+    return saved_output_kind(path) in kinds
 
 
-def _rows_hold_a_raster(art_id, session_id) -> bool:
+def _rows_read_in_a_child(art_id, session_id, kinds) -> bool:
     """Whether the store's row *art_id*, read under *session_id* as
-    :func:`load_from_duckdb` reads it, is a raster's or holds one, at any
-    depth, read from its kind and the ids it holds alone. Raises
+    :func:`load_from_duckdb` reads it, is of one of *kinds* or holds one,
+    at any depth, read from its kind and the ids it holds alone. Raises
     ``KeyError`` for a row that is not there, or that the session may not
     read."""
     con = get_read_connection()
@@ -1502,13 +1573,13 @@ def _rows_hold_a_raster(art_id, session_id) -> bool:
     if row is None or (session_id is not None and not session_may_read(row[1], session_id)):
         raise KeyError(f"No artifact with id {art_id}")
     kind, held = row[0], row[2]
-    if kind == "raster":
+    if kind in kinds:
         return True
     if kind not in _HOLDING_KINDS:
         return False
     held = json.loads(held)
     parts = held.values() if kind == "dict_of_ids" else held
-    return any(_rows_hold_a_raster(part, session_id) for part in parts)
+    return any(_rows_read_in_a_child(part, session_id, kinds) for part in parts)
 
 
 def stored_table_levels(art_id, session_id=None, saved_paths=None):

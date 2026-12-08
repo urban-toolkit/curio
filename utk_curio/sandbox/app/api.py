@@ -302,12 +302,13 @@ def monitor():
 def get_artifact():
     """A stored value's envelope, as JSON, or its table as Arrow.
 
-    A value that holds a raster or a bundle is read in a process of its own
-    when this sandbox's isolation is on (``reads/geo_open.py``), and its
-    envelope is the one that read writes (:func:`_envelope_read_in_a_child`).
-    A hosted instance whose isolated runner cannot start answers 503
-    ``runner-unavailable`` instead, as does any sandbox whose zygote exited
-    and cannot start again.
+    A value that holds a raster, a bundle or a geo table is read in a
+    process of its own when this sandbox's isolation is on
+    (``reads/geo_open.py``), and its envelope is the one that read writes
+    (:func:`_envelope_read_in_a_child`); a geo table asked for by its first
+    ``maxRows`` rows is read no further. A hosted instance whose isolated
+    runner cannot start answers 503 ``runner-unavailable`` instead, as does
+    any sandbox whose zygote exited and cannot start again.
     """
     import traceback as _tb
 
@@ -334,7 +335,7 @@ def get_artifact():
         except ReadInAChild:
             isolation = _read_isolation()
             if isolation is not None:
-                return _envelope_read_in_a_child(art_id, session_id, isolation)
+                return _envelope_read_in_a_child(art_id, session_id, isolation, max_rows)
             # A local launch whose zygote could not be started reads in its
             # own process, as it runs nodes there.
             data, total_rows = _envelope_here(art_id, session_id, max_rows)
@@ -429,17 +430,20 @@ def _envelope_here(art_id, session_id, max_rows):
         return parseOutput(raw, stored_levels), total_rows
 
 
-def _envelope_read_in_a_child(art_id, session_id, isolation):
-    """``/get``'s answer for a stored value that holds a raster or a bundle,
-    read in a process of its own (``reads.read``, ``artifact.envelope``):
-    the envelope that read wrote, streamed from its folder. A read that
-    answered with a refusal is answered with it."""
+def _envelope_read_in_a_child(art_id, session_id, isolation, max_rows=None):
+    """``/get``'s answer for a stored value that holds a raster, a bundle or
+    a geo table, read in a process of its own (``reads.read``,
+    ``artifact.envelope``): the envelope that read wrote, streamed from its
+    folder, a geo table's first *max_rows* rows when it is given, read no
+    further. A read that answered with a refusal is answered with it."""
     from utk_curio.sandbox import reads
 
     try:
         result = reads.read(
             "artifact.envelope",
-            [reads.artifact(art_id, session_id=session_id, saved_path=request.args.get('savedPath') or None)],
+            [reads.artifact(
+                art_id, session_id=session_id, saved_path=request.args.get('savedPath') or None, rows=max_rows,
+            )],
             {"filename": art_id}, isolation=isolation,
         )
     except reads.ReadRefused as refused:
@@ -1438,9 +1442,9 @@ def exec_js():
     metrics.record_dispatch(False)
 
     def run():
-        # An input that holds a raster or a bundle is prepared whole in a
-        # process of its own when this sandbox's isolation is on
-        # (worker._js_inputs_hold_a_raster); any other is read here.
+        # An input that holds a raster, a bundle or a geo table is prepared
+        # whole in a process of its own when this sandbox's isolation is on
+        # (worker._js_inputs_read_in_a_child); any other is read here.
         return execute_js_code(
             code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,
             session_id=session_id, save_dataset=bool(save_dataset), input_slots=input_slots,

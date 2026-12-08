@@ -186,14 +186,8 @@ NOT_YET_MOVED = {
     ("sandbox/app/api.py", "stored_frame"): (
         1, 3, "sets the rows' coordinate system to the authority code their FeatureCollection names",
     ),
-    ("sandbox/util/catalog_helpers.py", "_read_parquet"): (
-        1, 2, "reads a catalog dataset's GeoParquet file for node code (curio_load_data)",
-    ),
     ("sandbox/util/catalog_helpers.py", "read_dataset"): (
         1, 3, "reads a catalog dataset's GeoJSON or shapefile for node code (curio_load_data)",
-    ),
-    ("sandbox/util/collections.py", "make_collection_helpers.curio_load_collection"): (
-        1, 2, "reads a collection's index for node code (curio_load_collection)",
     ),
     ("sandbox/util/feature_edits.py", "_geojson_crs"): (
         1, 3, "names the EPSG code of a layer's coordinate system for node code (curio_edit_features)",
@@ -203,10 +197,6 @@ NOT_YET_MOVED = {
     ),
     ("sandbox/util/input_layers.py", "_frame_of_record"): (
         1, 3, "sets a layer's coordinate system to the authority code its FeatureCollection names",
-    ),
-    ("sandbox/util/parsers.py", "load_dataset_parquet"): (1, 2, "reads a GeoParquet file save_dataset_parquet wrote"),
-    ("sandbox/util/parsers.py", "load_from_duckdb"): (
-        1, 2, "reads a stored geo table's GeoParquet, from its file or its row's bytes",
     ),
     ("sandbox/util/rasters.py", "raster_from_envelope"): (
         1, 3, "builds the coordinate system of an Autark raster's grid from its EPSG code",

@@ -332,11 +332,11 @@ def make_collection_helpers(resolve_index, collections, media_dir, *, output_dir
         index_path = resolve_index(dataset_id)
         import pandas as pd
 
-        try:
-            import geopandas as gpd
+        from utk_curio.sandbox.util.parsers import geoparquet_frame
 
-            frame = gpd.read_parquet(index_path)
-        except Exception:  # noqa: BLE001 - an index without positions
+        frame = geoparquet_frame(index_path)
+        if frame is None:
+            # An index without positions.
             frame = pd.read_parquet(index_path)
         return collection_rows(frame, dataset_id, entry)
 

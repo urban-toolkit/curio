@@ -35,19 +35,28 @@ def artifact_raster(values, options, folder):
 
 
 def artifact_envelope(values, options, folder):
-    """What ``/get`` answers for a stored value that holds a raster: the
-    envelope ``parsers.parseOutput`` makes of it, with the artifact's name
-    (``filename``), written as the route writes JSON
-    (``envelopes.envelope_json``). Each raster is named by the file its
+    """What ``/get`` answers for a stored value that holds a raster, a
+    bundle or a geo table: the envelope ``parsers.parseOutput`` makes of it,
+    with the artifact's name (``filename``), written as the route writes
+    JSON (``envelopes.envelope_json``). Each raster is named by the file its
     output names, as a read in the server names it
-    (``envelopes.with_stored_names``)."""
-    from utk_curio.sandbox.reads import ENVELOPE_FILE
+    (``envelopes.with_stored_names``). A geo table read as its first rows
+    (``reads.FirstRows``) is answered as ``/get`` answers a page of a
+    table: ``preview``, ``previewRows`` and ``totalRows`` beside them."""
+    from utk_curio.sandbox.reads import ENVELOPE_FILE, FirstRows
     from utk_curio.sandbox.util import envelopes
     from utk_curio.sandbox.util.parsers import parseOutput
 
-    data = parseOutput(values[0])
+    value, total = values[0], None
+    if isinstance(value, FirstRows):
+        value, total = value.frame, value.total
+    data = parseOutput(value)
     envelopes.with_stored_names(data, options.get("names") or {}, folder)
     data["filename"] = options.get("filename")
+    if total is not None:
+        data["preview"] = True
+        data["previewRows"] = min(len(value), total)
+        data["totalRows"] = total
     with open(os.path.join(folder, ENVELOPE_FILE), "w", encoding="utf-8") as handle:
         handle.write(envelopes.envelope_json(data))
     return None, [(ENVELOPE_FILE, "application/json")]

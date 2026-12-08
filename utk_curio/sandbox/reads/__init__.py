@@ -54,11 +54,21 @@ class ReadFailed(Exception):
     sandbox refused: why, in words a page shows."""
 
 
-def artifact(art_id, *, session_id=None, saved_path=None) -> dict:
+def artifact(art_id, *, session_id=None, saved_path=None, rows=None) -> dict:
     """An input: the stored output *art_id*, read under *session_id*, or a
     dataflow's saved output from its own file, *saved_path*, which only the
-    backend names (``parsers.load_artifact``)."""
-    return {"artifact": str(art_id), "session": session_id, "saved": saved_path}
+    backend names (``parsers.load_artifact``). With *rows*, a geo table is
+    read as its first *rows* rows alone (:class:`FirstRows`)."""
+    return {"artifact": str(art_id), "session": session_id, "saved": saved_path, "rows": rows}
+
+
+class FirstRows:
+    """The first rows of a table a read was given (:func:`artifact`'s
+    *rows*): *frame*, those rows, and *total*, the rows the table has."""
+
+    def __init__(self, frame, total):
+        self.frame = frame
+        self.total = total
 
 
 def node_input(file_path, data_type, *, session_id=None, saved_paths=None) -> dict:
@@ -317,11 +327,19 @@ def run_in_a_child(read_request, folder) -> dict:
 
 def _rebuilt(spec, folder):
     """The value of the staged input *spec*: a staged file's path, or what
-    ``child.rebuild_input`` makes of an artifact or a node's input."""
+    ``child.rebuild_input`` makes of an artifact or a node's input; a geo
+    table staged with ``rows`` as its first rows (:class:`FirstRows`), read
+    no further."""
     from utk_curio.sandbox.isolation.child import rebuild_input
 
     if spec.get("kind") == STAGED_FILE:
         return os.path.join(folder, spec["file"])
+    if spec.get("rows") is not None:
+        import pyarrow.parquet as pq
+
+        with pq.ParquetFile(os.path.join(folder, spec["file"])) as parquet_file:
+            total = parquet_file.metadata.num_rows
+        return FirstRows(rebuild_input(spec, folder), total)
     return rebuild_input(spec, folder)
 
 
@@ -367,10 +385,12 @@ def _read_here(kind, inputs, options) -> ReadResult:
 
 def _loaded(item, folder):
     """The value of the input *item*, read in this process: an artifact as
-    ``parsers.load_artifact`` reads it, a file as its path, and a node's
-    input as an isolated run's child rebuilds it."""
+    ``parsers.load_artifact`` reads it, a geo table asked for by its first
+    rows as those rows of the whole (:class:`FirstRows`), a file as its
+    path, and a node's input as an isolated run's child rebuilds it."""
     from utk_curio.sandbox.isolation import runner
     from utk_curio.sandbox.isolation.child import rebuild_input
+    from utk_curio.sandbox.util.codec import is_geospatial_frame
     from utk_curio.sandbox.util.parsers import load_artifact
 
     if "path" in item:
@@ -379,7 +399,10 @@ def _loaded(item, folder):
         return item["path"]
     if "artifact" in item:
         saved = {item["artifact"]: {"path": item["saved"]}} if item.get("saved") else None
-        return load_artifact(item["artifact"], session_id=item.get("session"), saved_paths=saved)
+        value = load_artifact(item["artifact"], session_id=item.get("session"), saved_paths=saved)
+        if item.get("rows") is not None and is_geospatial_frame(value):
+            return FirstRows(value.head(item["rows"]), len(value))
+        return value
     spec = runner._build_input_spec(
         item["node_input"], item["dataType"], folder, item.get("session"), item.get("saved_paths"),
     )
@@ -429,7 +452,9 @@ def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
 
 def _staged(inputs, folder):
     """``(specs, names)``: each input staged into *folder* as a node run's
-    are, and the name of each stored raster by the file staged for it."""
+    are, and the name of each stored raster by the file staged for it. A
+    geo table asked for by its first rows is staged whole, and its spec
+    says how many its child reads (:func:`_rebuilt`)."""
     from pathlib import Path
 
     from utk_curio.sandbox.isolation import runner
@@ -446,10 +471,13 @@ def _staged(inputs, folder):
                 raise ReadRefused(404, "not-found", f"{Path(item['path']).name} is not there.")
             specs.append({"kind": STAGED_FILE, "file": staged_files[slot]})
         elif "artifact" in item:
-            specs.append(staging.stage_input(
+            spec = staging.stage_input(
                 item["artifact"], folder, session_id=item.get("session"), slot=slot,
                 saved_paths=_saved_output(item), read_as=None, names=names,
-            ))
+            )
+            if item.get("rows") is not None and spec.get("kind") == "geodataframe":
+                spec = {**spec, "rows": int(item["rows"])}
+            specs.append(spec)
         else:
             specs.append(runner._build_input_spec(
                 item["node_input"], item["dataType"], folder, item.get("session"), item.get("saved_paths"),
@@ -460,11 +488,11 @@ def _staged(inputs, folder):
 
 def _saved_output(item):
     """The saved output an artifact input names, as staging takes it: its
-    file, and a raster's kind when its first bytes say it is one, as
-    ``parsers.load_saved_output`` tells one."""
+    file, and the kind its first bytes and its name say it holds, as
+    ``parsers.load_saved_output`` tells one (``parsers.saved_output_kind``)."""
     from pathlib import Path
 
-    from utk_curio.sandbox.util.parsers import saved_output_is_raster
+    from utk_curio.sandbox.util.parsers import saved_output_kind
 
     if not item.get("saved"):
         return None
@@ -472,7 +500,7 @@ def _saved_output(item):
         path = Path(item["saved"]).resolve()
     except (OSError, ValueError):
         return None
-    return {item["artifact"]: {"path": str(path), "dataType": "raster" if saved_output_is_raster(path) else ""}}
+    return {item["artifact"]: {"path": str(path), "dataType": saved_output_kind(path)}}
 
 
 #: What a read whose child died answers, by the branch a node run's death
