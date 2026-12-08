@@ -72,6 +72,14 @@ USER = "--user"
 #: ``--groups GID,GID``.
 GROUPS = "--groups"
 
+#: The wrapper's flag for the processes and threads that account's runs may
+#: have at once, ``--nproc N`` (``RLIMIT_NPROC``, which counts them by uid).
+NPROC = "--nproc"
+
+#: The mask a process that drops runs under, the isolated child's
+#: (``child.ACCOUNT_UMASK``): what it makes is its account's alone.
+ACCOUNT_UMASK = 0o077
+
 #: Signals Python ignores when it starts. An ignored signal stays ignored
 #: across ``exec``, so the wrapper puts them back to their defaults first, as
 #: ``subprocess`` does in a child before it execs (``restore_signals``).
@@ -220,19 +228,22 @@ def drop_privileges(uid, gid, groups=()):
         )
 
 
-def exec_command(argv, *, required, user=None, groups=()):
+def exec_command(argv, *, required, user=None, groups=(), nproc=None):
     """The command that runs *argv*, its first item a path, through this
     file's exec wrapper, which denies :data:`NODE_CODE_DENIED` to it and to
     every process it starts. With *required*, a wrapper that cannot install
     the filter fails; without it, the wrapper then runs *argv* unfiltered.
     With *user*, ``(uid, gid)``, the wrapper then drops to those ids with
-    the supplementary *groups* and no other, as an isolated child does, and
-    fails when it cannot, whatever *required* says."""
+    the supplementary *groups* and no other, as an isolated child does,
+    under :data:`ACCOUNT_UMASK` and at most *nproc* processes of that uid
+    when it is given, and fails when it cannot, whatever *required* says."""
+    dropped = user is not None
     return [
         sys.executable, "-P", os.path.abspath(__file__),
         *([REQUIRED] if required else []),
-        *([USER, f"{user[0]}:{user[1]}"] if user is not None else []),
-        *([GROUPS, ",".join(str(int(group)) for group in groups)] if user is not None and groups else []),
+        *([USER, f"{user[0]}:{user[1]}"] if dropped else []),
+        *([GROUPS, ",".join(str(int(group)) for group in groups)] if dropped and groups else []),
+        *([NPROC, str(int(nproc))] if dropped and nproc is not None else []),
         "--", *argv,
     ]
 
@@ -247,27 +258,32 @@ def _install_node_filter():
 
 def main(args):
     """The exec wrapper:
-    ``[--required] [--user UID:GID [--groups GID,GID]] -- <path> <arguments>``.
+    ``[--required] [--user UID:GID [--groups GID,GID] [--nproc N]] -- <path> <arguments>``.
 
-    It installs the filter, then with ``--user`` drops to that uid and gid,
-    with the supplementary groups ``--groups`` names and no other, the
-    isolated child's order (``child.confine``), then execs *path* with
-    *path* and *arguments* as its argv. When the filter cannot be installed,
-    it fails with one line on stderr under ``--required``, and otherwise goes
-    on without it, writing nothing: its stderr is the run's, which the run's
-    user reads. When the drop fails, it fails with one line whatever
-    ``--required`` says, so *path* never runs as the wrapper's own account in
-    the place of the account it is given. It looks no account up: it is
-    given the numbers.
+    It installs the filter, then with ``--user`` sets :data:`ACCOUNT_UMASK`
+    and, with ``--nproc``, the limit on the processes of that uid, and drops
+    to that uid and gid, with the supplementary groups ``--groups`` names
+    and no other, the isolated child's order (``child.confine``), then
+    execs *path* with *path* and *arguments* as its argv. When the filter
+    cannot be installed, it fails with one line on stderr under
+    ``--required``, and otherwise goes on without it, writing nothing: its
+    stderr is the run's, which the run's user reads. When the drop fails, it
+    fails with one line whatever ``--required`` says, so *path* never runs
+    as the wrapper's own account in the place of the account it is given.
+    It looks no account up: it is given the numbers.
     """
-    required, user, groups = False, None, ""
-    while args[:1] in ([REQUIRED], [USER], [GROUPS]):
+    required, user, groups, nproc = False, None, "", None
+    while args[:1] in ([REQUIRED], [USER], [GROUPS], [NPROC]):
         if args[0] == REQUIRED:
             required, args = True, args[1:]
-        elif args[0] == USER:
-            user, args = (args[1] if len(args) > 1 else ""), args[2:]
+            continue
+        flag, given, args = args[0], (args[1] if len(args) > 1 else ""), args[2:]
+        if flag == USER:
+            user = given
+        elif flag == GROUPS:
+            groups = given
         else:
-            groups, args = (args[1] if len(args) > 1 else ""), args[2:]
+            nproc = given
     if args[:1] == ["--"]:
         args = args[1:]
     try:
@@ -288,6 +304,13 @@ def main(args):
             # Set with the filter; again here for a run whose filter was not
             # required and could not be installed.
             set_no_new_privs()
+            os.umask(ACCOUNT_UMASK)
+            if nproc is not None:
+                import resource
+
+                # Counted by the real uid, so the limit is that account's
+                # runs' together: an isolated child of it runs under the same.
+                resource.setrlimit(resource.RLIMIT_NPROC, (int(nproc), int(nproc)))
             drop_privileges(uid, gid, supplementary)
         except Exception as exc:  # noqa: BLE001 - any failure means no drop
             os.write(2, (

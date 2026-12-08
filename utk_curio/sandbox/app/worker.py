@@ -1014,12 +1014,13 @@ def _joined(threads, seconds):
 
 
 def _node_account(user_key=None, library_keys=None):
-    """What a JavaScript run's Node switches to, ``{"uid", "gid", "groups"}``,
-    or None where Node runs as the sandbox does: the system account of the
-    account the run is for, *user_key*, with the execution account's group
-    and the group of each account whose files the run reads, *library_keys*,
-    as an isolated Python run of that account switches
-    (``runner.run_identity``).
+    """What a JavaScript run's Node switches to, ``{"uid", "gid", "groups",
+    "nproc"}``, or None where Node runs as the sandbox does: the system
+    account of the account the run is for, *user_key*, with the execution
+    account's group and the group of each account whose files the run reads,
+    *library_keys*, as an isolated Python run of that account switches
+    (``runner.run_identity``), and the limit on that account's processes
+    such a run has (``nproc``, ``CURIO_EXEC_NPROC``).
 
     Node switches exactly where an isolated Python child does: under
     ``CURIO_ISOLATION=fork``, with ``CURIO_EXEC_USER`` naming an account, and
@@ -1041,7 +1042,9 @@ def _node_account(user_key=None, library_keys=None):
     # Looked up here first: the isolation config takes a name no account
     # has for no execution account at all.
     pwd.getpwnam(name)
-    return runner.run_identity(runner.IsolationConfig.from_environment(), user_key, library_keys)
+    config = runner.IsolationConfig.from_environment()
+    identity = runner.run_identity(config, user_key, library_keys)
+    return None if identity is None else {**identity, "nproc": config.limits["nproc"]}
 
 
 @contextlib.contextmanager
@@ -1092,8 +1095,9 @@ def _node_command(env, user=None):
     does not start Node and fails, saying why, as an isolated child that
     cannot confine itself does; otherwise Node then runs without it. With
     *user*, the system account :func:`_node_account` gives, the wrapper then
-    switches to its uid, gid and groups with the isolated child's code, and
-    a run it cannot switch fails: Node never starts as the sandbox's account
+    switches to its uid, gid and groups with the isolated child's code,
+    under the child's mask and its limit on the account's processes, and a
+    run it cannot switch fails: Node never starts as the sandbox's account
     in its place. Node is found on *env*'s PATH, as Popen finds it, so a
     missing Node raises FileNotFoundError here, as Popen does. Off Linux,
     Node starts as it is.
@@ -1113,6 +1117,7 @@ def _node_command(env, user=None):
         [node, '--input-type=commonjs'], required=requested == mode.FORK,
         user=None if user is None else (user["uid"], user["gid"]),
         groups=() if user is None else user["groups"],
+        nproc=None if user is None else user.get("nproc"),
     )
 
 
@@ -1170,8 +1175,9 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
     Where an isolated Python run of the account *user_key* would switch to
     that account's system account, Node runs as it, with the groups of the
     accounts whose files the run reads, *library_keys*
-    (:func:`_node_account`), and with a HOME and TMPDIR of its own
-    (:func:`_node_home`). There a run that names no account does not start
+    (:func:`_node_account`), with a HOME and TMPDIR of its own
+    (:func:`_node_home`), the account's USER and LOGNAME, its mask and its
+    limit on processes. There a run that names no account does not start
     Node, as ``/exec`` starts no Python node for it, and neither does one
     whose execution account does not exist: this returns
     ``(None, [], [why])``.
@@ -1333,7 +1339,9 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
         since = time.time() - 2
         env = {**node_env_vars, _RUN_MARK: mark}
         if home is not None:
-            env.update(HOME=home, TMPDIR=home)
+            # HOME and TMPDIR the run's folder, USER and LOGNAME the system
+            # account's name, as an isolated child of the account has them.
+            env.update(accounts.run_environment(account["uid"], home))
         proc = subprocess.Popen(
             _node_command(env, user=account),
             stdin=subprocess.PIPE,
