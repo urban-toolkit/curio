@@ -1846,8 +1846,11 @@ class CatalogMutations:
 
         # 1. Unpublish from the hub if a committed catalog copy exists. Best-effort:
         # unpublish restores the manifest into the store, which step 3 then removes.
+        # An entry it removed is what this delete did, when nothing else is.
+        unpublished = False
         try:
             self.unpublish_dataset(dataset_id)
+            unpublished = True
         except DatasetCatalogError as exc:
             # A 403 (caller is not the publisher) must abort the whole delete —
             # otherwise a non-owner would fall through to the ref-removal and
@@ -1861,6 +1864,7 @@ class CatalogMutations:
                 # anyway: the catalog's entry goes without it.
                 with contextlib.suppress(DatasetCatalogError):
                     self.unpublish_dataset(dataset_id, keep_own_copy=False)
+                    unpublished = True
 
         # 2. Remove the dataset's references from every dataflow that holds any
         #    (#176) — both the ``dataflow.datasets`` ref and node-level
@@ -1956,7 +1960,7 @@ class CatalogMutations:
             except Exception:  # noqa: BLE001 - the dataset itself is gone
                 logger.warning("Could not remove the runs' folders %s recorded", dataset_id, exc_info=True)
 
-        if not deleted_any and not failed_dirs and not removed_from:
+        if not deleted_any and not failed_dirs and not removed_from and not unpublished:
             raise DatasetCatalogError(
                 f"Dataset '{dataset_id}' was not found in your catalog", 404
             )
