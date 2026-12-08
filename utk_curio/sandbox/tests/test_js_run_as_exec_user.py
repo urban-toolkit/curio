@@ -18,6 +18,7 @@ the account owns, under folders it can traverse, as ``test_isolation_linux.py``'
 the owner rule holds whoever Node runs as. That file stays as it is.
 """
 
+import functools
 import inspect
 import json
 import os
@@ -31,6 +32,15 @@ from utk_curio.sandbox.tests import test_js_run_kills_at_return as kills
 
 #: Created by the Dockerfile. Only exists inside the image.
 EXEC_USER = "curio-exec"
+
+#: The account the runs here are for, by its storage key, and its system
+#: account (``accounts.uid_of``), whose group is the same number.
+ACCOUNT_KEY = "41"
+ACCOUNT_UID = 2_000_041
+
+#: An account that invited :data:`ACCOUNT_KEY` to edit, and her system account.
+EDITOR_KEY = "42"
+EDITOR_UID = 2_000_042
 
 #: An account no host has.
 MISSING_ACCOUNT = "curio-exec-no-such-account"
@@ -79,13 +89,29 @@ return {
 """
 
 
+#: Node code that writes the lines of its ``/proc/self/status``, by name, as
+#: JSON, to the file ``__AT__`` names.
+_WRITES_ITS_STATUS = r"""
+const fs = await import('node:fs');
+const status = {};
+for (const line of fs.readFileSync('/proc/self/status', 'utf8').split('\n')) {
+  const at = line.indexOf(':');
+  if (at > 0) status[line.slice(0, at)] = line.slice(at + 1).trim();
+}
+fs.writeFileSync(__AT__, JSON.stringify(status));
+return 1;
+"""
+
+
 @pytest.fixture
 def as_the_account(tmp_path_factory, monkeypatch):
     """Node run as the sandbox runs it under fork isolation with an execution
-    user, and a folder the account owns for its working directory, where the
-    scenarios write their records. The folders above it gain execute for
-    everyone where they lack it, so the account reaches its own without
-    listing any of them."""
+    user, for the account :data:`ACCOUNT_KEY` (``worker.run_js_script`` is
+    given its key; *real_run* is the function itself), with a folder that
+    account's system account owns for its working directory, where the
+    scenarios write their records, and *drop*, a folder every account may
+    write in. The folders above them gain execute for everyone where they
+    lack it, so the account reaches its own without listing any of them."""
     import pwd
 
     if not sys.platform.startswith("linux"):
@@ -106,14 +132,36 @@ def as_the_account(tmp_path_factory, monkeypatch):
         current = current.parent
     work = root / "work"
     work.mkdir()
-    os.chown(work, account.pw_uid, account.pw_gid)
+    os.chown(work, ACCOUNT_UID, ACCOUNT_UID)
     os.chmod(work, 0o700)
+    drop = root / "drop"
+    drop.mkdir()
+    os.chmod(drop, 0o1777)
 
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
     monkeypatch.setenv("CURIO_EXEC_USER", EXEC_USER)
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(root))
     monkeypatch.setenv("CURIO_SHARED_DATA", str(root / "data"))
-    return types.SimpleNamespace(account=account, work=work)
+    from utk_curio.sandbox.app import worker
+
+    real_run = worker.run_js_script
+    monkeypatch.setattr(worker, "run_js_script", functools.partial(real_run, user_key=ACCOUNT_KEY))
+    return types.SimpleNamespace(account=account, work=work, drop=drop, real_run=real_run)
+
+
+def _posted(code, node_type, **account):
+    """The sandbox's reply to *code* posted to ``/execJs`` as the backend
+    posts a JavaScript node's run, with *account*'s ``user_key`` and
+    ``library_keys``."""
+    from utk_curio.sandbox.app import app
+
+    response = app.test_client().post("/execJs", json={
+        "code": code, "file_path": "", "nodeType": node_type, "dataType": "", "save_dataset": False, **account,
+    })
+    try:
+        return response.get_json()
+    finally:
+        response.close()
 
 
 def _ran(code, cwd, node_type):
@@ -159,6 +207,44 @@ def test_node_runs_as_the_execution_account(as_the_account):
     for name in ("CapEff", "CapPrm", "CapAmb"):
         assert int(status[name], 16) == 0, f"Node holds capabilities: {name} {status[name]}"
     assert status["NoNewPrivs"] == "1", "nothing Node runs is kept from gaining privileges"
+
+
+def test_a_javascript_node_runs_as_the_system_account_its_request_names(as_the_account, monkeypatch):
+    """``/execJs`` takes the account a run is for as ``/exec`` takes it: Node
+    runs as that account's own system account, all four uids and gids, with
+    the execution account's group and the group of each account whose files
+    the run reads by name (``library_keys``: here an invited editor's run of
+    the owner's dataflow), and no other group."""
+    from utk_curio.sandbox.app import worker
+
+    monkeypatch.setattr(worker, "run_js_script", as_the_account.real_run)
+    seen = as_the_account.drop / "status.json"
+    reply = _posted(_WRITES_ITS_STATUS.replace("__AT__", json.dumps(str(seen))), "READS_ITS_IDS_FROM_ITS_REQUEST",
+                    user_key=EDITOR_KEY, library_keys=[ACCOUNT_KEY])
+    assert seen.exists(), f"Node did not run: {reply}"
+    status = json.loads(seen.read_text())
+    assert status["Uid"].split() == [str(EDITOR_UID)] * 4, (
+        f"Node ran with the uids {status['Uid'].split()}, not the system account {EDITOR_UID} of {EDITOR_KEY}"
+    )
+    assert status["Gid"].split() == [str(EDITOR_UID)] * 4, f"Node ran with the gids {status['Gid'].split()}"
+    assert sorted(status["Groups"].split(), key=int) == sorted(
+        [str(as_the_account.account.pw_gid), str(ACCOUNT_UID)], key=int,
+    ), f"Node's groups are {status['Groups']!r}"
+
+
+def test_a_javascript_run_that_names_no_account_is_refused_before_node_starts(as_the_account, monkeypatch):
+    """Where each account runs as a system account of its own, a JavaScript
+    run whose request names no account does not start Node, and says so in
+    the words a Python node's run says it: Node never runs for no account."""
+    from utk_curio.sandbox.app import worker
+
+    monkeypatch.setattr(worker, "run_js_script", as_the_account.real_run)
+    marker = as_the_account.drop / "node-started"
+    reply = _posted(_writes_then_returns(marker), "WITH_NO_ACCOUNT")
+    assert not marker.exists(), f"Node started, as uid {marker.read_text()}, for a run that names no account"
+    from utk_curio.sandbox.isolation import runner
+
+    assert reply["stderr"] == runner.NO_ACCOUNT_WORDS, reply
 
 
 def test_home_and_tmpdir_are_a_folder_of_the_runs_own_that_ends_with_it(as_the_account):
