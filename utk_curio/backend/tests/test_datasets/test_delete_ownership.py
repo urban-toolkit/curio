@@ -333,6 +333,40 @@ def test_an_entry_whose_data_file_is_missing_is_unpublished_with_no_copy(app, db
     assert _left_of(alice, dataset_id) == []
 
 
+def test_an_unpublish_replaces_her_copy_whose_manifest_names_a_file_outside_it(
+    app, db, client, catalog_root, tmp_path,
+):
+    """alice's copy of a dataset she published has a manifest that names a
+    file outside her folder, which is there, and no data file of its own:
+    her copy is not whole, so the unpublish answers 200 with the entry's copy
+    in its place, its manifest naming its own data file, and the file
+    outside as it was."""
+    from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
+
+    alice = _make_user(db, "alice", "alice-tok")
+    dataset_id = "computed.names-outside"
+    pub_dir = _publish_dir(catalog_root, dataset_id, publisher=str(alice))
+    outside = tmp_path / "elsewhere.csv"
+    outside.write_text("a,b\n9,9\n", encoding="utf-8")
+    hers = _hers(alice, dataset_id)
+    hers.mkdir(parents=True)
+    write_manifest(
+        DatasetManifest(
+            id=dataset_id, name="Owned dataset", version="1.0.0", format="csv", description="",
+            publisher=str(alice), license="MIT", tags=[], data_file=str(outside), major=1,
+        ),
+        hers,
+    )
+
+    status, said = _unpublished(client, dataset_id)
+
+    assert status == 200, said
+    assert not pub_dir.exists()
+    assert load_dataset_manifest(hers).data_file == "data/out.csv"
+    assert (hers / "data" / "out.csv").read_text(encoding="utf-8") == "a,b\n1,2\n"
+    assert outside.read_text(encoding="utf-8") == "a,b\n9,9\n"
+
+
 @pytest.mark.parametrize("entry", ["unnamed-folder", "no-manifest"])
 def test_a_delete_that_unpublishes_an_entry_with_no_copy_answers_200(app, db, client, catalog_root, entry):
     """alice deletes a dataset she published whose entry gives no copy, in a
