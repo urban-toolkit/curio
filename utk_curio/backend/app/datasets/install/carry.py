@@ -459,18 +459,19 @@ def _new_file(path, flags) -> int:
             os.close(fd)
 
 
-def _write_over(path: Path, table) -> None:
+def _write_over(path: Path, table, *, create: bool = True) -> None:
     """Write the Arrow *table* as the parquet file *path*: a new file renamed
     over it, never a write into it, since a copy's file may be a second name
     of its source's (``datasets/install/copy.py``). The file is
     :data:`_FILE_MODE`, and the folders that hold it, made where they are
     not there, ``0755`` by descriptor (``exec_folders.open_base``), whatever
-    the creation mask."""
+    the creation mask. Not *create*, the folder that holds it is not made
+    again: where it is gone, the write raises ``FileNotFoundError``."""
     import pyarrow.parquet as pq
 
     from utk_curio.sandbox.isolation import exec_folders
 
-    exec_folders.open_base(path.parent, create=True).close()
+    exec_folders.open_base(path.parent, create=create).close()
     partial = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.partial")
     try:
         with open(partial, "xb", opener=_new_file) as handle:
@@ -524,7 +525,9 @@ def _carry_collection(source: Path, target: Path, wanted: set[str], put: _Put | 
     records a collection made, left under its temporary name for the copy
     to put in place once all of it is done (:func:`_place_staged`), and one
     whose index it added rows to, with a second name of the index it
-    replaced (:func:`_take_back`). Whether it changed."""
+    replaced (:func:`_take_back`). The index of a collection *target* holds
+    is written in its folder as it is: one gone meanwhile is not made
+    again (:func:`_write_over`). Whether it changed."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -544,7 +547,7 @@ def _carry_collection(source: Path, target: Path, wanted: set[str], put: _Put | 
             return False
         if put is not None:
             put.extended.append(_Extended(target, index, _second_name(index), held))
-        _write_over(index, pa.concat_tables([held, extra], promote_options="permissive"))
+        _write_over(index, pa.concat_tables([held, extra], promote_options="permissive"), create=False)
         return True
     # The folders that hold it, each made 0755 by descriptor when it is not there.
     exec_folders.open_base(target.parent, create=True).close()
@@ -817,9 +820,10 @@ def _take_back(target_key: str, put: _Put) -> None:
     finish (:func:`into_account`), *put*: each collection it made and did
     not put in place yet, from beside its store folder, where no listing
     finds it; the index of each collection it added rows to, put back as it
-    was, the collection kept; and the runs' folders it put in its media
-    folder, by descriptor (``exec_folders.Folder.remove``). What cannot be
-    removed stays where nothing names it, for the sweep of such folders
+    was, the collection kept, in its folder as it is: one gone is not made
+    again; and the runs' folders it put in its media folder, by descriptor
+    (``exec_folders.Folder.remove``). What cannot be removed stays where
+    nothing names it, for the sweep of such folders
     (``kept.sweep_kept_media``)."""
     from utk_curio.backend.app.datasets.repositories import index as index_repo
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
@@ -834,7 +838,7 @@ def _take_back(target_key: str, put: _Put) -> None:
                 # Still there where the index was not replaced yet: the rename did nothing.
                 extended.earlier.unlink(missing_ok=True)
             else:
-                _write_over(extended.index, extended.table)
+                _write_over(extended.index, extended.table, create=False)
         except OSError:
             logger.warning("The index of %s could not be put back as it was", extended.folder.name, exc_info=True)
         index_repo.safe_upsert_from_dir(target_key, extended.folder)
