@@ -283,8 +283,8 @@ class TestStreaming:
                 return False
 
         class FakeClient:
-            def __init__(self, api_key):
-                seen["api_key"] = api_key
+            def __init__(self, api_key, base_url):
+                seen["api_key"], seen["base_url"] = api_key, base_url
                 self.messages = t.SimpleNamespace(stream=self._stream)
             def _stream(self, model, system, messages, max_tokens):
                 seen["model"], seen["system"], seen["messages"] = model, system, messages
@@ -301,6 +301,8 @@ class TestStreaming:
         assert out == ["a", "b"]
         assert seen["system"] == "sys"
         assert seen["messages"] == [{"role": "user", "content": "hi"}]
+        # A user's own configuration goes to Anthropic's own API, named.
+        assert seen["base_url"] == "https://api.anthropic.com/"
 
     def test_stopping_iteration_stops_consumption(self, monkeypatch):
         import types as t
@@ -366,7 +368,7 @@ class TestMaxOutputTokens:
         seen = {}
 
         class FakeClient:
-            def __init__(self, api_key):
+            def __init__(self, api_key, base_url):
                 self.messages = t.SimpleNamespace(create=self._create)
             def _create(self, model, system, messages, max_tokens):
                 seen["max_tokens"] = max_tokens
@@ -431,7 +433,7 @@ class TestUsageCapture:
                 return t.SimpleNamespace(usage=t.SimpleNamespace(input_tokens=3, output_tokens=5))
 
         class FakeClient:
-            def __init__(self, api_key):
+            def __init__(self, api_key, base_url):
                 self.messages = t.SimpleNamespace(stream=lambda **kw: FakeStream())
 
         monkeypatch.setitem(
@@ -817,7 +819,7 @@ class TestNativeToolsOnAnthropic:
                 return types.SimpleNamespace(content=content_blocks, usage=None)
 
         class FakeClient:
-            def __init__(self, api_key):
+            def __init__(self, api_key, base_url):
                 self.messages = types.SimpleNamespace(create=self._create, stream=self._stream)
 
             def _create(self, **kwargs):
@@ -991,6 +993,38 @@ class TestNativeToolsOnGemini:
         assert read["functionCall"] == {"name": "node__read", "args": {"nodeId": "n1"}}
         assert decoded(read.get("thoughtSignature", "")) == signature
         assert delegate == {"functionCall": {"name": "delegate", "args": {"capability": "node.content.generate"}}}
+
+
+#: Where an Anthropic request goes, by its configuration: whether it is a
+#: section of ``--llm-endpoint-file`` and the ``base_url`` it holds; then the
+#: host each request goes to, the path there before the SDK's own
+#: (``/v1/...``), and the ``base_url`` the SDK's client is made with.
+_ANTHROPIC_PLACES = [
+    (True, "https://gw.invalid/anthropic", "gw.invalid", "/anthropic", "https://gw.invalid/anthropic/"),
+    (True, "https://gw.invalid/anthropic/", "gw.invalid", "/anthropic", "https://gw.invalid/anthropic/"),
+    (True, "https://anthropic.example.invalid", "anthropic.example.invalid", "", "https://anthropic.example.invalid/"),
+    (True, "", "api.anthropic.com", "", "https://api.anthropic.com/"),
+    (False, "https://gw.invalid/anthropic", "api.anthropic.com", "", "https://api.anthropic.com/"),
+    (False, "", "api.anthropic.com", "", "https://api.anthropic.com/"),
+]
+#: Where a Gemini request goes, as :data:`_ANTHROPIC_PLACES` says, the path
+#: before google-genai's own (``/v1beta/...``).
+_GEMINI_PLACES = [
+    (True, "https://gw.invalid/gemini", "gw.invalid", "/gemini"),
+    (True, "https://gw.invalid/gemini/", "gw.invalid", "/gemini"),
+    (True, "https://gemini.example.invalid", "gemini.example.invalid", ""),
+    (True, "", "generativelanguage.googleapis.com", ""),
+    (False, "https://gw.invalid/gemini", "generativelanguage.googleapis.com", ""),
+    (False, "", "generativelanguage.googleapis.com", ""),
+]
+_PLACE_IDS = [
+    "a-section-with-a-path",
+    "a-section-with-a-path-and-a-slash",
+    "a-section-at-a-host",
+    "a-section-with-none",
+    "a-users-own-with-one",
+    "a-users-own-with-none",
+]
 
 
 class TestTheRealSDKs:
@@ -1596,6 +1630,346 @@ class TestTheRealSDKs:
             assert pieces == ["par", "t"], _ending
             assert finish == {}, _ending
 
+    # -- /monitor's check of one of Curio's own models (model_reply_outcome) --
+
+    @staticmethod
+    def _short_reply(finish_reason: str) -> dict:
+        return {"id": "chatcmpl-1", "object": "chat.completion", "created": 0, "model": "m",
+                "choices": [{"index": 0, "finish_reason": finish_reason,
+                             "message": {"role": "assistant", "content": "OK"}}],
+                "usage": {"prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11}}
+
+    def test_openai_the_monitors_reply_check_asks_once_for_a_short_streamed_reply(self, monkeypatch):
+        """/monitor's check of one of Curio's own models asks it as a turn is
+        asked, streamed, for "Reply with OK." with a cap of 32 output tokens
+        and no tools, on a client that sends nothing again, each read waiting
+        at most the check's limit. Online for a whole reply, and for one the
+        cap cut (``length``)."""
+        import openai
+
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+
+        reasons = iter(["stop", "length"])
+        waits: list = []
+
+        def respond(request):
+            waits.append(request.extensions["timeout"])
+            return self._openai_reply(request, self._short_reply(next(reasons)))
+
+        seen = self._openai(monkeypatch, respond)
+        # The settings the check makes its client with, before _openai puts the mock transport in.
+        made: list = []
+        sdk_client = openai.OpenAI
+
+        def client(**settings):
+            made.append(settings)
+            return sdk_client(**settings)
+
+        monkeypatch.setattr(openai, "OpenAI", client)
+        cfg = _cfg(base_url="http://endpoint.invalid/v1", model="deepseek-chat")
+        outcomes = [providers.model_reply_outcome(cfg, seconds=15) for _ in range(2)]
+        assert outcomes == [service_checks.online()] * 2
+        assert len(seen) == 2
+        assert [(settings["max_retries"], settings["timeout"].read) for settings in made] == [(0, 15), (0, 15)]
+        for sent in seen:
+            assert sent["model"] == "deepseek-chat"
+            assert [(message["role"], message["content"]) for message in sent["messages"]] == [
+                ("user", "Reply with OK.")]
+            assert (sent["max_tokens"], sent["stream"]) == (32, True)
+            assert "tools" not in sent
+        assert [wait["read"] for wait in waits] == [15, 15]
+
+    def test_openai_the_monitors_reply_check_sends_nothing_again(self, monkeypatch):
+        """A 502 and a 429, which a turn sends again, are asked once and read
+        Offline with their status; a stream that ends before the model
+        finished is a query issue; a model with no key is not asked."""
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+
+        httpx = self._http("openai")
+        monkeypatch.setattr(providers, "_RESEND_WAITS_S", (0.0, 0.0))
+        cut = self._sse([
+            ('data: {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": '
+             '[{"index": 0, "delta": {"role": "assistant", "content": "O"}, "finish_reason": null}]}\n\n'),
+            "data: [DONE]\n\n",
+        ])
+        answers = iter([
+            httpx.Response(502, json={"error": {"message": "Bad gateway"}}),
+            httpx.Response(429, headers={"retry-after": "0"}, json={"error": {"message": "Slow down"}}),
+            httpx.Response(200, headers={"content-type": "text/event-stream"}, content=cut),
+        ])
+        seen = self._openai(monkeypatch, lambda request: next(answers))
+        cfg = _cfg(base_url="http://endpoint.invalid/v1")
+        outcomes = [providers.model_reply_outcome(cfg, seconds=15) for _ in range(3)]
+        assert outcomes == [
+            service_checks.offline(service_checks.HTTP_STATUS, http_status=502),
+            service_checks.offline(service_checks.HTTP_STATUS, http_status=429),
+            service_checks.query_issue(service_checks.UNREADABLE),
+        ]
+        assert len(seen) == 3
+        keyless = providers.model_reply_outcome(_cfg(base_url="http://endpoint.invalid/v1", api_key=""), seconds=15)
+        assert keyless == service_checks.offline(service_checks.NO_ANSWER)
+        assert len(seen) == 3
+
+    def test_openai_an_error_a_gateway_sends_in_its_stream_reads_offline(self, monkeypatch, caplog):
+        """A gateway (LiteLLM) opens a 2xx stream, then sends an error event
+        in it when a model's server is down, and OpenAI's SDK raises it with
+        no status code. The check reads Offline with the HTTP error status
+        (400 to 599) the error's ``code`` names, as digits or a number, else
+        no answer: a word, digits out of that range, none, or a number out of
+        it (200, 0, 600), which is never read as a status the endpoint
+        answered with. The error's text, which names the server behind the
+        gateway, reaches no outcome and no log, and no log but the HTTP
+        library's names the endpoint."""
+        import json as _json
+        import logging
+
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+
+        httpx = self._http("openai")
+        codes = ["500", 503, "rate_limit_exceeded", "999", None, 200, 0, 600]
+        named = iter(codes)
+
+        def respond(request):
+            error = {"message": "litellm.APIConnectionError: Cannot connect to host deepseek.zqx.invalid:443",
+                     "type": None, "param": None, "code": next(named)}
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=self._sse([
+                f"data: {_json.dumps({'error': error})}\n\n", "data: [DONE]\n\n"]))
+
+        seen = self._openai(monkeypatch, respond)
+        caplog.set_level(logging.INFO)
+        cfg = _cfg(base_url="http://endpoint.invalid/v1", model="deepseek-chat")
+        outcomes = [providers.model_reply_outcome(cfg, seconds=15) for _ in codes]
+        assert outcomes == [
+            service_checks.offline(service_checks.HTTP_STATUS, http_status=500),
+            service_checks.offline(service_checks.HTTP_STATUS, http_status=503),
+            service_checks.offline(service_checks.NO_ANSWER),
+            service_checks.offline(service_checks.NO_ANSWER),
+            service_checks.offline(service_checks.NO_ANSWER),
+            service_checks.offline(service_checks.NO_ANSWER),
+            service_checks.offline(service_checks.NO_ANSWER),
+            service_checks.offline(service_checks.NO_ANSWER),
+        ]
+        assert len(seen) == len(codes)
+        assert "zqx" not in repr(outcomes)
+        assert "zqx" not in caplog.text
+        # The HTTP library logs each request's URL. A running Curio writes
+        # only its app logger's records to backend.log, which leaves the HTTP
+        # library's out; every other record names neither the endpoint nor
+        # the server behind it, its traceback included.
+        http_loggers = {"httpx2", "httpx", "httpcore2", "httpcore"}
+        kept = [caplog.handler.format(record) for record in caplog.records
+                if record.name.split(".")[0] not in http_loggers]
+        assert [line for line in kept if "endpoint.invalid" in line or "deepseek.zqx.invalid" in line] == []
+
+    def test_anthropic_the_monitors_reply_check_asks_once_within_its_limit(self, monkeypatch):
+        """One request of a client of the check's limit and no retry, for
+        "Reply with OK." with a cap of 32 and no tools: Online for a reply
+        the cap cut, Offline with the status of a server that turned it down,
+        asked once."""
+        import json as _json
+
+        import anthropic
+
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+
+        httpx = self._http("anthropic")
+        answers = iter([
+            httpx.Response(200, json={
+                "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-x",
+                "stop_reason": "max_tokens", "stop_sequence": None,
+                "content": [{"type": "text", "text": "OK"}], "usage": {"input_tokens": 9, "output_tokens": 32}}),
+            httpx.Response(529, json={"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}),
+        ])
+        made: list = []
+        seen: list = []
+
+        def handler(request):
+            seen.append(_json.loads(request.content))
+            return next(answers)
+
+        real = anthropic.Anthropic
+
+        def client(**kwargs):
+            made.append(kwargs)
+            return real(**kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+        monkeypatch.setattr(anthropic, "Anthropic", client)
+        cfg = _cfg(api_type="anthropic", model="claude-x")
+        outcomes = [providers.model_reply_outcome(cfg, seconds=15) for _ in range(2)]
+        assert outcomes == [
+            service_checks.online(),
+            service_checks.offline(service_checks.HTTP_STATUS, http_status=529),
+        ]
+        assert len(seen) == 2
+        assert [(kwargs["max_retries"], kwargs["timeout"]) for kwargs in made] == [(0, 15), (0, 15)]
+        for sent in seen:
+            assert (sent["model"], sent["max_tokens"]) == ("claude-x", 32)
+            assert not sent.get("stream")
+            assert "Reply with OK." in _json.dumps(sent["messages"])
+            assert "tools" not in sent and "thinking" not in sent
+
+    def test_gemini_the_monitors_reply_check_asks_once_within_its_limit(self, monkeypatch):
+        """One request on the model's key, each wait within the check's
+        limit, for "Reply with OK." with a cap of 32: Online for a reply the
+        cap cut, Offline with the status of a busy server, which a turn asks
+        again and the check does not, and a query issue for a reply Gemini
+        withheld."""
+        import json as _json
+
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        monkeypatch.setattr(providers, "_RESEND_WAITS_S", (0.0, 0.0))
+        answers = iter([
+            gemini.answered(gemini.reply(finish="MAX_TOKENS")),
+            gemini.refused(503, "UNAVAILABLE", "The model is overloaded."),
+            gemini.answered(gemini.reply(finish="SAFETY")),
+        ])
+        requests = gemini.send_to(monkeypatch, lambda request: next(answers))
+        cfg = _cfg(api_type="gemini", api_key="check-key", model="gemini-x")
+        outcomes = [providers.model_reply_outcome(cfg, seconds=15) for _ in range(3)]
+        assert outcomes == [
+            service_checks.online(),
+            service_checks.offline(service_checks.HTTP_STATUS, http_status=503),
+            service_checks.query_issue(service_checks.UNREADABLE),
+        ]
+        assert len(requests) == 3
+        for request in requests:
+            assert request.url.path == "/v1beta/models/gemini-x:generateContent"
+            assert gemini.key(request) == "check-key"
+            assert request.extensions["timeout"] == dict.fromkeys(("connect", "read", "write", "pool"), 15.0)
+            assert request.headers["x-server-timeout"] == "15"
+            sent = gemini.body(request)
+            assert sent["generationConfig"]["maxOutputTokens"] == 32
+            assert "Reply with OK." in _json.dumps(sent["contents"])
+            assert "tools" not in sent
+
+    @pytest.mark.parametrize("on_deployment, base_url, host, prefix, made_at", _ANTHROPIC_PLACES, ids=_PLACE_IDS)
+    def test_anthropic_requests_go_to_a_sections_base_url_and_nowhere_else(
+            self, monkeypatch, on_deployment, base_url, host, prefix, made_at):
+        """Every Anthropic request on a section of ``--llm-endpoint-file``
+        that names a base URL goes there, any path the URL holds kept before
+        the SDK's own: a whole turn, a streamed turn, /monitor's check of its
+        model and the listing of its models. A section that names none, and
+        any other configuration, a user's own whatever URL it holds among
+        them, go to Anthropic's own API. The server's environment moves none
+        of them."""
+        import json as _json
+
+        import anthropic
+
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+
+        httpx = self._http("anthropic")
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://environment.invalid/elsewhere")
+        # A section's turns count on the monitor; this test's are none of its figures.
+        monkeypatch.setattr(providers.monitor_llm_performance, "record", lambda *args, **kwargs: None)
+
+        def event(kind, data):
+            return f"event: {kind}\ndata: {_json.dumps({'type': kind, **data})}\n\n"
+
+        whole = {"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-x",
+                 "stop_reason": "end_turn", "stop_sequence": None,
+                 "content": [{"type": "text", "text": "OK"}], "usage": {"input_tokens": 9, "output_tokens": 1}}
+        streamed = self._sse([
+            event("message_start", {"message": {**whole, "content": [], "stop_reason": None}}),
+            event("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}}),
+            event("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": "OK"}}),
+            event("content_block_stop", {"index": 0}),
+            event("message_delta", {"delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                                    "usage": {"output_tokens": 1}}),
+            event("message_stop", {}),
+        ])
+        listing = {"data": [{"type": "model", "id": "claude-x", "display_name": "Claude X",
+                             "created_at": "2026-01-01T00:00:00Z"}],
+                   "has_more": False, "first_id": "claude-x", "last_id": "claude-x"}
+        made: list = []
+        requests: list = []
+
+        def handler(request):
+            requests.append(request)
+            if request.method == "GET":
+                return httpx.Response(200, json=listing)
+            if _json.loads(request.content).get("stream"):
+                return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=streamed)
+            return httpx.Response(200, json=whole)
+
+        real = anthropic.Anthropic
+
+        def client(**kwargs):
+            made.append(kwargs)
+            return real(**{**kwargs, "max_retries": 0}, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+        monkeypatch.setattr(anthropic, "Anthropic", client)
+        go = [{"role": "user", "content": "go"}]
+        cfg = _cfg(api_type="anthropic", base_url=base_url, model="claude-x", on_deployment=on_deployment)
+        assert providers.run_chat_turn(cfg, go).text == "OK"
+        assert list(providers.stream_chat_turn(cfg, go)) == ["OK"]
+        assert providers.model_reply_outcome(cfg, seconds=15) == service_checks.online()
+        assert providers.list_provider_models(cfg) == ["claude-x"]
+        assert [(request.method, request.url.scheme, request.url.host, request.url.path)
+                for request in requests] == [
+            ("POST", "https", host, f"{prefix}/v1/messages"),
+            ("POST", "https", host, f"{prefix}/v1/messages"),
+            ("POST", "https", host, f"{prefix}/v1/messages"),
+            ("GET", "https", host, f"{prefix}/v1/models"),
+        ]
+        assert made == [
+            {"api_key": "k", "base_url": made_at},
+            {"api_key": "k", "base_url": made_at},
+            {"api_key": "k", "base_url": made_at, "timeout": 15, "max_retries": 0},
+            {"api_key": "k", "base_url": made_at, "timeout": 20.0},
+        ]
+
+    @pytest.mark.parametrize("on_deployment, base_url, host, prefix", _GEMINI_PLACES, ids=_PLACE_IDS)
+    def test_gemini_requests_go_to_a_sections_base_url_and_nowhere_else(
+            self, monkeypatch, on_deployment, base_url, host, prefix):
+        """Every Gemini request on a section of ``--llm-endpoint-file`` that
+        names a base URL goes there, in the API's version and on the model's
+        key, any path the URL holds kept before google-genai's own
+        (``/v1beta/...``): a whole turn, a streamed turn, /monitor's check of
+        its model and the listing of its models. A section that names none,
+        and any other configuration, a user's own whatever URL it holds among
+        them, go to the Gemini API's own address. The server's environment
+        moves none of them."""
+        from utk_curio.backend.app.agents.infrastructure import providers
+        from utk_curio.backend.app.common import service_checks
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "https://environment.invalid/elsewhere/")
+        # A section's turns count on the monitor; this test's are none of its figures.
+        monkeypatch.setattr(providers.monitor_llm_performance, "record", lambda *args, **kwargs: None)
+
+        def answer(request):
+            if request.method == "GET":
+                return gemini.listing(("models/gemini-x", ["generateContent"]))
+            if gemini.streamed(request):
+                return gemini.stream_of(gemini.reply({"text": "OK"}))
+            return gemini.answered(gemini.reply({"text": "OK"}))
+
+        requests = gemini.send_to(monkeypatch, answer)
+        go = [{"role": "user", "content": "go"}]
+        cfg = _cfg(api_type="gemini", api_key="gemini-key", base_url=base_url, model="gemini-x",
+                   on_deployment=on_deployment)
+        assert providers.run_chat_turn(cfg, go).text == "OK"
+        assert list(providers.stream_chat_turn(cfg, go)) == ["OK"]
+        assert providers.model_reply_outcome(cfg, seconds=15) == service_checks.online()
+        assert providers.list_provider_models(cfg) == ["gemini-x"]
+        assert [(request.method, request.url.scheme, request.url.host, request.url.path)
+                for request in requests] == [
+            ("POST", "https", host, f"{prefix}/v1beta/models/gemini-x:generateContent"),
+            ("POST", "https", host, f"{prefix}/v1beta/models/gemini-x:streamGenerateContent"),
+            ("POST", "https", host, f"{prefix}/v1beta/models/gemini-x:generateContent"),
+            ("GET", "https", host, f"{prefix}/v1beta/models"),
+        ]
+        assert [gemini.key(request) for request in requests] == ["gemini-key"] * 4
+
 
 # --- Reply schemas -----------------------------------------------------------
 
@@ -1631,7 +2005,7 @@ class TestReplySchemas:
         seen = {}
 
         class FakeClient:
-            def __init__(self, api_key):
+            def __init__(self, api_key, base_url):
                 self.messages = types.SimpleNamespace(create=self._create)
 
             def _create(self, **kwargs):

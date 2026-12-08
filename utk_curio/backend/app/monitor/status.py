@@ -25,6 +25,13 @@ and keeps what they found:
   says them in words (``pages/monitor/statusWords.ts``). A value the file
   holds that is not one of the codes is shown as no value, so nothing but
   the codes reaches the public payload.
+- **The AI row.** The page's row under this one: each model of the endpoint
+  file (``checks.models``), its check's outcome kept with the items', under
+  the model's id (``llm:`` and its name), and its requests, failed requests,
+  input and output tokens over the last 7 days, read from LLM performance's
+  7-day view (``llm_performance.snapshot``, cached as that route's body is).
+  Its names are the only free text :func:`payload` gives, this Curio's own
+  models as LLM performance names them.
 """
 
 from __future__ import annotations
@@ -38,7 +45,7 @@ from datetime import datetime, timezone
 from typing import Callable, Optional
 
 from utk_curio.backend.app.common import file_locks, service_checks
-from utk_curio.backend.app.monitor import history
+from utk_curio.backend.app.monitor import history, llm_performance
 
 log = logging.getLogger(__name__)
 
@@ -54,8 +61,9 @@ WAITING = "waiting"
 #: Language models with no endpoint file, and web search with no URL it can ask.
 NOT_SET_UP = "not_set_up"
 
-#: How long the row's items, which the shipped manifests give, are kept in
-#: memory for the route.
+#: How long the row's items, which the shipped manifests give, and the AI
+#: row's models, which the endpoint file gives, are kept in memory for the
+#: route.
 ITEMS_TTL_SECONDS = 60
 
 _ISO = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
@@ -77,7 +85,9 @@ _timer_factory: Callable = threading.Timer
 _checks_of: Optional[Callable] = None
 
 _items_lock = threading.Lock()
+#: The row's items and the AI row's models, each with when it was listed.
 _items_cache: dict = {"at": None, "items": None}
+_models_cache: dict = {"at": None, "items": None}
 
 
 # -- the rounds -------------------------------------------------------------------
@@ -146,10 +156,11 @@ def _tick() -> None:
 
 
 def run_round(checks_of: Optional[Callable] = None) -> bool:
-    """One round: each item of the row checked in turn, each outcome kept as
-    its check ends, then the round's end. *checks_of* turns the items into
-    their checks (``checks.plan``, the network, by default, which refuses
-    under ``--testing``). Whether the round ran."""
+    """One round: each item of the row, then each model of the AI row,
+    checked in turn, each outcome kept as its check ends, then the round's
+    end. *checks_of* turns the items into their checks (``checks.plan``, the
+    network, by default, which refuses under ``--testing`` and adds the
+    models' checks). Whether the round ran."""
     from utk_curio.backend.app.monitor import checks
 
     items = checks.roster()
@@ -206,9 +217,10 @@ def finish_round(*, at: datetime) -> bool:
 
 def put_items(items: dict, *, last_round: str | None) -> bool:
     """The store set to *items*, each item's entry by its id as
-    :func:`payload` shows it, and *last_round*: the testing route's, which
-    sets the row's states for the e2e test. An empty *items* and no
-    *last_round* clear it. Whether it was written."""
+    :func:`payload` shows it, a model's by its id too (``llm:`` and its
+    name), and *last_round*: the testing route's, which sets the rows'
+    states for the e2e test. An empty *items* and no *last_round* clear it.
+    Whether it was written."""
 
     def change(document: dict) -> None:
         document["items"] = {str(key): _entry(value) for key, value in items.items()}
@@ -319,11 +331,12 @@ def _is_stamp(value) -> bool:
 # -- the route --------------------------------------------------------------------
 
 def payload() -> dict:
-    """``/api/monitor``'s ``status``: the end of the last round, and every
-    item of the row in order, each with its id, its group, a Discovery item's
+    """``/api/monitor``'s ``status``: the end of the last round, every item
+    of the row in order, each with its id, its group, a Discovery item's
     name, the shipped sources it stands for, its state (the store's, else
     ``waiting``; ``not_set_up`` for one that is not), why it is not online,
-    and when it was last online, last checked and first checked."""
+    and when it was last online, last checked and first checked; and the AI
+    row's models (:func:`_model_entries`)."""
     kept = read()
     items = []
     for item in _items():
@@ -346,7 +359,58 @@ def payload() -> dict:
             "lastChecked": entry.get("lastChecked"),
             "since": entry.get("since"),
         })
-    return {"lastRound": kept["lastRound"], "items": items}
+    return {"lastRound": kept["lastRound"], "items": items, "models": _model_entries(kept)}
+
+
+def _model_entries(kept: dict) -> list[dict]:
+    """The AI row: each model of the endpoint file in order
+    (``checks.models``), with its id, its name, whether it is Curio's
+    default, what its check found as an item's entry says it (its state, the
+    store's else ``waiting``, why it is not online, its HTTP status, and when
+    it was last online, last checked and first checked), and its requests,
+    failed requests, input and output tokens over the last 7 days, from LLM
+    performance's 7-day view by its name, 0 for a model it has none of. Two
+    models of one name show that name's counts, which LLM performance keeps
+    by name alone."""
+    models = _models()
+    week = _week_by_model() if models else {}
+    entries = []
+    for model in models:
+        entry = kept["items"].get(model.id) or {}
+        used = week.get(model.name) or {}
+        entries.append({
+            "id": model.id,
+            "name": model.name,
+            "default": model.default,
+            "state": entry.get("state") or WAITING,
+            "reason": entry.get("reason"),
+            "httpStatus": entry.get("httpStatus"),
+            "lastOnline": entry.get("lastOnline"),
+            "lastChecked": entry.get("lastChecked"),
+            "since": entry.get("since"),
+            "requests": _count(used.get("requests")),
+            "failed": _count(used.get("failed")),
+            "inputTokens": _count(used.get("inputTokens")),
+            "outputTokens": _count(used.get("outputTokens")),
+        })
+    return entries
+
+
+def _week_by_model() -> dict:
+    """Each model's stats over the last 7 days by its name, from LLM
+    performance's cached body (``llm_performance.snapshot``), which a poll
+    reads again only once the file changed or a minute passed; empty when
+    it cannot be read, its kind alone logged."""
+    try:
+        return {entry["model"]: entry for entry in llm_performance.snapshot()["views"]["7d"]["models"]}
+    except Exception as exc:  # noqa: BLE001 - the row shows no counts rather than failing; its kind alone is logged
+        log.warning("Could not read the AI row's counts: %s", type(exc).__name__)
+        return {}
+
+
+def _count(value) -> int:
+    """A count of LLM performance's, a whole number; 0 for anything else."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
 def _items() -> list:
@@ -354,32 +418,55 @@ def _items() -> list:
     :data:`ITEMS_TTL_SECONDS`: the page asks every few seconds."""
     from utk_curio.backend.app.monitor import checks
 
+    return _listed(_items_cache, checks.roster, "the status row's items")
+
+
+def _models() -> list:
+    """The AI row's models, as ``checks.models`` lists them, kept as the
+    row's items are."""
+    from utk_curio.backend.app.monitor import checks
+
+    return _listed(_models_cache, checks.models, "the AI row's models")
+
+
+def _listed(cache: dict, listing: Callable[[], list], what: str) -> list:
+    """What *listing* lists, kept in *cache* for :data:`ITEMS_TTL_SECONDS`;
+    empty, and not kept, when it raises, its kind alone logged."""
     now = time.monotonic()
     with _items_lock:
-        at = _items_cache["at"]
-        if _items_cache["items"] is not None and at is not None and now - at < ITEMS_TTL_SECONDS:
-            return _items_cache["items"]
+        at = cache["at"]
+        if cache["items"] is not None and at is not None and now - at < ITEMS_TTL_SECONDS:
+            return cache["items"]
     try:
-        items = checks.roster()
+        listed = listing()
     except Exception as exc:  # noqa: BLE001 - the route shows no row rather than failing; its kind alone is logged
-        log.warning("Could not list the status row's items: %s", type(exc).__name__)
+        log.warning("Could not list %s: %s", what, type(exc).__name__)
         return []
     with _items_lock:
-        _items_cache.update(at=time.monotonic(), items=items)
-    return items
+        cache.update(at=time.monotonic(), items=listed)
+    return listed
+
+
+def forget_lists() -> None:
+    """Drop the row's items and the AI row's models kept in memory, so the
+    next request lists them anew: the testing route's, which changes this
+    Curio's endpoints in every process (``testing/routes.py``'s
+    ``llm-deployment``)."""
+    with _items_lock:
+        _items_cache.update(at=None, items=None)
+        _models_cache.update(at=None, items=None)
 
 
 def reset() -> None:
-    """Forget the timer, the visit and the items kept in memory. For tests
-    only: the store is a file in the monitor folder, which each test has its
-    own of."""
+    """Forget the timer, the visit and the items and models kept in memory.
+    For tests only: the store is a file in the monitor folder, which each
+    test has its own of."""
     global _timer, _armed, _began, _app
     with _lock:
         if _timer is not None:
             _timer.cancel()
         _timer, _armed, _began, _app = None, False, False, None
-    with _items_lock:
-        _items_cache.update(at=None, items=None)
+    forget_lists()
 
 
 def _stamp(at: datetime) -> str:

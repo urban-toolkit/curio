@@ -25,6 +25,7 @@ import {
   formatDuration,
   toMarkdown,
 } from "../../utils/diagnosticsBundle";
+import { AiRow } from "./AiRow";
 import ErrorLogPanel from "./ErrorLogPanel";
 import { DurationHistogram, StoreSizeHistogram } from "./MonitorCharts";
 import { MonitorUsage } from "./MonitorUsage";
@@ -99,7 +100,8 @@ function missingProcessesText(missing: number[]): string | null {
 
 /**
  * What the monitor shows, in two tabs (`monitorTabs.ts`): Status, the status
- * row of the outside services Curio relies on (`StatusRow`), then the
+ * row of the outside services Curio relies on (`StatusRow`), the AI row of
+ * this Curio's own models (`AiRow`), then the
  * deployment, hardware (each server's open files over time among it),
  * execution, accounts and storage sections, and the recent errors; and Usage
  * (`MonitorUsage`), what the deployment did over the last 90 days, LLM
@@ -210,6 +212,7 @@ export const MonitorContent: React.FC<{
         {onStatus ? (
           <>
             {m?.status ? <StatusRow status={m.status} compact={compact} /> : null}
+            {m?.status ? <AiRow status={m.status} compact={compact} /> : null}
 
             <section className={styles.section} aria-labelledby="mon-deployment">
               <h2 id="mon-deployment" className={styles.heading}>

@@ -1,14 +1,22 @@
 /**
- * The status row's words: what each code `/api/monitor`'s `status` sends
- * (`monitor/status.py`, `common/service_checks.py`) reads as, and how its
- * times read. The one place they live: the row, its hover cards and the
- * diagnostics bundle say them through these functions.
+ * The status row's words, and the AI row's under it: what each code
+ * `/api/monitor`'s `status` sends (`monitor/status.py`,
+ * `common/service_checks.py`) reads as, and how its times read. The one
+ * place they live: the rows, their hover cards and the diagnostics bundle
+ * say them through these functions. A model of the AI row carries the state
+ * fields an item does, so the chip, tone and time words are the same
+ * functions for both.
  *
  * Times are in the browser's time zone: today's read "14:05", an earlier
  * day's "Dec 3, 09:12". A hover card adds how long ago, "(3 h 37 min ago)".
  * Every function that reads a time takes *now*, so a test fixes it.
  */
-import type { MonitorStatus, MonitorStatusItem } from "../../api/monitorApi";
+import type {
+  MonitorStatus,
+  MonitorStatusFields,
+  MonitorStatusItem,
+  MonitorStatusModel,
+} from "../../api/monitorApi";
 
 export type StatusTone = "good" | "warn" | "danger" | "neutral";
 
@@ -52,6 +60,25 @@ export const QUERY_ISSUE = "Query issue";
 export const WAITING = "Waiting for the first check";
 export const NOT_SET_UP = "Not set up";
 export const FIRST_CHECK_RUNNING = "First check running";
+
+export const AI_HEADING = "AI";
+/** The AI row's columns, in order. */
+export const AI_COLUMNS = {
+  model: "Model",
+  status: "Status",
+  inputTokens: "Input tokens",
+  outputTokens: "Output tokens",
+  requests: "Requests",
+  failed: "Failed",
+} as const;
+/** The mark beside Curio's default model. */
+export const CURIO_DEFAULT = "Curio default";
+const MODEL_UNREADABLE = `${QUERY_ISSUE}: the model answers, but Curio cannot read the answer`;
+const DEFAULT_MODEL_USED_FOR = "Used for agent runs; Curio's default, the model guests and new accounts answer with";
+const MODEL_USED_FOR = "Used for agent runs of accounts that pick it in API Settings";
+/** What the AI row's figures cover, after its caption's count. */
+const AI_FIGURES = "Tokens, requests and failed over the last 7 days.";
+const AI_FIGURES_COMPACT = "figures over 7 days";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -100,8 +127,8 @@ export function itemName(item: MonitorStatusItem): string {
   return item.group === "curio" ? SERVICE_NAMES[item.id] ?? item.id : item.name ?? item.id;
 }
 
-/** The colour of an item's chip, which its words always say too. */
-export function statusTone(item: MonitorStatusItem): StatusTone {
+/** The colour of an item's chip, or a model's, which its words always say too. */
+export function statusTone(item: MonitorStatusFields): StatusTone {
   switch (item.state) {
     case "online":
       return "good";
@@ -114,8 +141,8 @@ export function statusTone(item: MonitorStatusItem): StatusTone {
   }
 }
 
-/** The words of an item's chip. */
-export function chipText(item: MonitorStatusItem, now: Date): string {
+/** The words of an item's chip, or a model's. */
+export function chipText(item: MonitorStatusFields, now: Date): string {
   switch (item.state) {
     case "online":
       return ONLINE;
@@ -134,26 +161,31 @@ export function chipText(item: MonitorStatusItem, now: Date): string {
   }
 }
 
+/** An offline check's line, an item's or a model's: why, in words.
+ *  *endpoints* is the language models item's count of endpoints offline,
+ *  "1 of 2", or null. */
+function offlineLine(found: MonitorStatusFields, endpoints: string | null): string {
+  switch (found.reason) {
+    case "no_answer":
+      return `${OFFLINE}: no answer`;
+    case "timed_out":
+      return `${OFFLINE}: timed out`;
+    case "http_status":
+      return found.httpStatus ? `${OFFLINE}: HTTP ${found.httpStatus}` : OFFLINE;
+    case "endpoints":
+      return endpoints ? `${OFFLINE}: ${endpoints} endpoints offline` : OFFLINE;
+    default:
+      return OFFLINE;
+  }
+}
+
 /** The hover card's line of what the check found. */
 export function stateLine(item: MonitorStatusItem): string {
   switch (item.state) {
     case "online":
       return ONLINE;
     case "offline":
-      switch (item.reason) {
-        case "no_answer":
-          return `${OFFLINE}: no answer`;
-        case "timed_out":
-          return `${OFFLINE}: timed out`;
-        case "http_status":
-          return item.httpStatus ? `${OFFLINE}: HTTP ${item.httpStatus}` : OFFLINE;
-        case "endpoints":
-          return item.failed != null && item.of != null
-            ? `${OFFLINE}: ${item.failed} of ${item.of} endpoints offline`
-            : OFFLINE;
-        default:
-          return OFFLINE;
-      }
+      return offlineLine(item, item.failed != null && item.of != null ? `${item.failed} of ${item.of}` : null);
     case "query_issue":
       switch (item.reason) {
         case "unreadable":
@@ -170,9 +202,9 @@ export function stateLine(item: MonitorStatusItem): string {
   }
 }
 
-/** The hover card's line of when the item last worked, or why it is not set
- *  up; null for neither. */
-export function timeLine(item: MonitorStatusItem, now: Date): string | null {
+/** The hover card's line of when the item, or the model, last worked, or why
+ *  it is not set up; null for neither. */
+export function timeLine(item: MonitorStatusFields, now: Date): string | null {
   const since = item.since ? `, ${formatWhen(item.since, now)}` : "";
   switch (item.state) {
     case "offline":
@@ -190,8 +222,9 @@ export function timeLine(item: MonitorStatusItem, now: Date): string | null {
   }
 }
 
-/** The hover card's line of when the item was last checked, or null. */
-export function checkedLine(item: MonitorStatusItem, now: Date): string | null {
+/** The hover card's line of when the item, or the model, was last checked,
+ *  or null. */
+export function checkedLine(item: MonitorStatusFields, now: Date): string | null {
   if (item.state === "waiting" || item.state === "not_set_up" || !item.lastChecked) return null;
   return `Last checked ${formatWhen(item.lastChecked, now)}`;
 }
@@ -233,5 +266,55 @@ export function statusSummary(status: MonitorStatus, now: Date): string[] {
   return status.items.map((item) => {
     const why = item.state === "offline" || item.state === "query_issue" ? ` (${stateLine(item)})` : "";
     return `- ${itemName(item)}: ${chipText(item, now)}${why}`;
+  });
+}
+
+/** A model's hover card line of what its check found: an item's words, but
+ *  a query issue's, which names the model. */
+export function modelStateLine(model: MonitorStatusModel): string {
+  switch (model.state) {
+    case "online":
+      return ONLINE;
+    case "offline":
+      return offlineLine(model, null);
+    case "query_issue":
+      return model.reason === "unreadable" ? MODEL_UNREADABLE : QUERY_ISSUE;
+    case "not_set_up":
+      return NOT_SET_UP;
+    default:
+      return WAITING;
+  }
+}
+
+/** A model's hover card line of what it is used for. */
+export function modelUsedForLine(model: MonitorStatusModel): string {
+  return model.default ? DEFAULT_MODEL_USED_FOR : MODEL_USED_FOR;
+}
+
+/** The line beside the AI row's heading: how many models are online, when
+ *  the last check ran and what the figures cover, shorter in the drawer
+ *  (*compact*); before the first check of its models, that it is running:
+ *  before the row's first round, and while every model still waits, as
+ *  models a new endpoint file named do until a round checks them. */
+export function aiCaption(status: MonitorStatus, now: Date, compact = false): string {
+  const models = status.models ?? [];
+  const waiting = models.length > 0 && models.every((model) => model.state === "waiting");
+  if (!status.lastRound || waiting) {
+    return compact ? `${FIRST_CHECK_RUNNING}; ${AI_FIGURES_COMPACT}` : `${FIRST_CHECK_RUNNING}. ${AI_FIGURES}`;
+  }
+  const online = models.filter((model) => model.state === "online").length;
+  const when = formatWhen(status.lastRound, now);
+  return compact
+    ? `${online} of ${models.length} online; last check ${when}; ${AI_FIGURES_COMPACT}`
+    : `${online} of ${models.length} online. Checked every hour; last check ${when}. ${AI_FIGURES}`;
+}
+
+/** One line per model, for the diagnostics bundle: its name, Curio's
+ *  default marked, its chip's words, and why. */
+export function aiSummary(status: MonitorStatus, now: Date): string[] {
+  return (status.models ?? []).map((model) => {
+    const why = model.state === "offline" || model.state === "query_issue" ? ` (${modelStateLine(model)})` : "";
+    const mark = model.default ? ` (${CURIO_DEFAULT})` : "";
+    return `- ${model.name}${mark}: ${chipText(model, now)}${why}`;
   });
 }

@@ -129,9 +129,11 @@ from utk_curio.backend.app.agents.application.tools import (
 )
 from utk_curio.backend.app.agents.infrastructure.provider_config import (
     deployment_endpoint_configs,
+    deployment_model_configs,
 )
 from utk_curio.backend.app.agents.infrastructure.providers import (
     model_listing_outcome,
+    model_reply_outcome,
 )
 from utk_curio.backend.app.agents.application.turns.attachment_turn import (
     run_attachment,
@@ -239,7 +241,9 @@ __all__ = [
     "search_provider",
     "web_search_outcome",
     "deployment_endpoint_configs",
+    "deployment_model_configs",
     "model_listing_outcome",
+    "model_reply_outcome",
     "run_attachment",
     "stream_attachment",
     "ask_turn",

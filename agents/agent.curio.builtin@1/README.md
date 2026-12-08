@@ -15,6 +15,7 @@ This folder is the base entry of the Agent Catalog: the pages every agent Curio 
 - `autark-grammar.md`: the words of the `autark` skill's section on Autark documents, one section per line, which the runtime fills from the vendored Autark schema.
 - `messages.md`: what a check tells a model when it refuses or corrects what the model wrote: a tool call the runtime does not run, a change it makes to the dataflow or does not, an install it proposes for the user's review, a plan, a request, code or a document it sends back for another attempt. One section per message, by its id.
 - `skill-evals.md`: the words of the model that grades a skill evaluation's answers against the assertions of the skill's `evals/evals.json` ([EXTENDING § Evaluating a skill](../../docs/EXTENDING.md#evaluating-a-skill)). No agent run reads it.
+- `model-checks.md`: the words of the short requests Curio sends a model to check it, each a request of its own that no run's conversation holds: the native-tools trial's message and the description of the one tool it offers, asked while a run is prepared, and the message of /monitor's check of each model of `--llm-endpoint-file`, apart from any run. One section each, read by its name. In the trial's two, `{tool}` stays where the code writes the name of the tool it offers.
 
 An agent names a page as `curio:<path>`, its path in this folder, such as `curio:default_preamble.md`. A user's agent may name one too.
 

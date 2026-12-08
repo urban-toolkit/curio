@@ -1,0 +1,25 @@
+/* The monitor's AI row: LLM performance's "By model" table (MonitorPage's
+   .card, .tableScroll, .table and .tokenTable), its status chips StatTile's
+   and its hover cards the status row's. Every color is a token. */
+
+/* The mark beside Curio's default model. */
+.defaultMark {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--curio-text-secondary);
+  border: 1px solid var(--curio-border-strong);
+  border-radius: var(--curio-radius-pill);
+  vertical-align: middle;
+}
+
+/* A status chip in its cell, whole: a chip row cuts a chip's words, a cell
+   keeps them. */
+.statusCell > span {
+  display: inline-block;
+  max-width: none;
+  overflow: visible;
+}

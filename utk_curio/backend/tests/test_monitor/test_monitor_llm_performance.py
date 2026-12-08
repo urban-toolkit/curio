@@ -4,9 +4,10 @@
 Two halves. The record (``monitor/llm_performance.py``): what a request adds,
 what each view of the rows reads (the last 24 hours in 5-minute rows, 7 days
 in hourly rows, 90 days in daily rows: requests, failures, average and 95th
-percentile time, time to the first token, output tokens per second), the 90
-days the history keeps, the file every process writes, which a backend start
-keeps, and which model names a public page may show. The hook
+percentile time, time to the first token, output tokens per second, input and
+output tokens), the 90 days the history keeps, the file every process writes,
+which a backend start keeps, a row an earlier version wrote without input
+tokens, and which model names a public page may show. The hook
 (``agents/infrastructure/providers.py``): only a request on this Curio's own
 endpoint counts, once, as it ends, timed from before it was asked; one on a
 key a user set for their own records nothing. A turn asked again counts each
@@ -42,7 +43,7 @@ from utk_curio.backend.app.monitor import llm_performance
 NOW = datetime(2026, 11, 6, 15, 20, 7, tzinfo=timezone.utc)
 ASKED = [{"role": "user", "content": "How many parks are in the loader?"}]
 #: The sums a row holds besides its duration buckets.
-SUMS = ("requests", "failed", "ms", "firstTokenMs", "firstTokens", "outputTokens", "outputMs")
+SUMS = ("requests", "failed", "ms", "firstTokenMs", "firstTokens", "inputTokens", "outputTokens", "outputMs")
 
 
 @pytest.fixture()
@@ -127,22 +128,23 @@ class TestTheRecord:
         assert llm_performance.HISTORY.rows() == [
             {"at": "2026-11-06T15:20:00Z", "span": "5m", "model": "gemma4", "requests": 2, "failed": 1,
              "ms": 2000, "buckets": _buckets(b9=1, b10=1), "firstTokenMs": 300, "firstTokens": 1,
-             "outputTokens": 80, "outputMs": 2000},
+             "inputTokens": 0, "outputTokens": 80, "outputMs": 2000},
             {"at": "2026-11-06T15:20:00Z", "span": "5m", "model": "qwen3", "requests": 1, "failed": 0,
              "ms": 4000, "buckets": _buckets(b11=1), "firstTokenMs": 0, "firstTokens": 0,
-             "outputTokens": 0, "outputMs": 0},
+             "inputTokens": 0, "outputTokens": 0, "outputMs": 0},
         ]
         view = _view("24h")
         # Most requests first. The 95th percentile is read from the buckets:
         # 1,000 to 2,500 ms holds gemma4's rank, 1.9 of its 2 requests.
         assert view["models"] == [
             {"model": "gemma4", "requests": 2, "failed": 1, "averageMs": 1000, "p95Ms": 2350,
-             "firstTokenMs": 300, "tokensPerSecond": 40.0},
+             "firstTokenMs": 300, "tokensPerSecond": 40.0, "inputTokens": 0, "outputTokens": 80},
             {"model": "qwen3", "requests": 1, "failed": 0, "averageMs": 4000, "p95Ms": 4875,
-             "firstTokenMs": None, "tokensPerSecond": None},
+             "firstTokenMs": None, "tokensPerSecond": None, "inputTokens": 0, "outputTokens": 0},
         ]
         assert view["all"] == {"requests": 3, "failed": 1, "averageMs": 2000, "p95Ms": 4625,
-                               "firstTokenMs": 300, "tokensPerSecond": 40.0}
+                               "firstTokenMs": 300, "tokensPerSecond": 40.0, "inputTokens": 0,
+                               "outputTokens": 80}
         assert [(row["at"], row["model"], row["requests"], row["failed"], row["ms"]) for row in view["rows"]] == [
             ("2026-11-06T15:20:00Z", "gemma4", 2, 1, 2000),
             ("2026-11-06T15:20:00Z", "qwen3", 1, 0, 4000),
@@ -233,10 +235,10 @@ class TestTheRecord:
         assert doc["rows"] == llm_performance.HISTORY.rows() == [
             {"at": "2026-11-06T15:20:00Z", "span": "5m", "model": "gemma4", "requests": 2, "failed": 0,
              "ms": 2000, "buckets": _buckets(b9=1, b10=1), "firstTokenMs": 300, "firstTokens": 1,
-             "outputTokens": 80, "outputMs": 2000},
+             "inputTokens": 0, "outputTokens": 80, "outputMs": 2000},
             {"at": "2026-11-06T15:20:00Z", "span": "5m", "model": "qwen3", "requests": 1, "failed": 1,
              "ms": 40, "buckets": _buckets(b5=1), "firstTokenMs": 0, "firstTokens": 0,
-             "outputTokens": 0, "outputMs": 0},
+             "inputTokens": 0, "outputTokens": 0, "outputMs": 0},
         ]
         # Sums alone, each a whole number, which every write adds up exactly,
         # and nothing of where a model ran.
@@ -253,7 +255,7 @@ class TestTheRecord:
         _record("gemma4", ms=800, first_token_ms=100, output_tokens=20, failed=True)
 
         assert _sums("gemma4") == {"requests": 2, "failed": 1, "ms": 2000, "firstTokenMs": 400, "firstTokens": 2,
-                                   "outputTokens": 80, "outputMs": 2000}
+                                   "inputTokens": 0, "outputTokens": 80, "outputMs": 2000}
         assert [row["buckets"] for row in llm_performance.HISTORY.rows()] == [_buckets(b9=1, b10=1)]
 
     def test_a_file_of_the_earlier_buckets_reads_as_empty_and_the_next_write_replaces_it(self, clock):
@@ -278,10 +280,12 @@ class TestTheRecord:
 
     def test_a_time_that_is_not_one_reads_as_0_ms_and_a_count_that_is_not_one_as_not_reported(self, clock):
         """Never raised: a request still counts once."""
-        llm_performance.record("gemma4", ms="soon", first_token_ms=None, output_tokens=True, failed=False)
-        llm_performance.record("gemma4", ms=-5, first_token_ms=float("nan"), output_tokens="12", failed=False)
+        llm_performance.record("gemma4", ms="soon", first_token_ms=None, input_tokens=False, output_tokens=True,
+                               failed=False)
+        llm_performance.record("gemma4", ms=-5, first_token_ms=float("nan"), input_tokens="900", output_tokens="12",
+                               failed=False)
         assert _sums("gemma4") == {"requests": 2, "failed": 0, "ms": 0, "firstTokenMs": 0, "firstTokens": 1,
-                                   "outputTokens": 0, "outputMs": 0}
+                                   "inputTokens": 0, "outputTokens": 0, "outputMs": 0}
 
     def test_a_backend_start_keeps_the_rows(self, clock):
         from utk_curio.backend.app import create_app
@@ -317,7 +321,51 @@ class TestTheRecord:
 
         monkeypatch.setattr(monitor_history, "_folder", lambda: folder)
         assert _sums("gemma4") == {"requests": 1, "failed": 0, "ms": 1200, "firstTokenMs": 0, "firstTokens": 0,
-                                   "outputTokens": 60, "outputMs": 1200}
+                                   "inputTokens": 0, "outputTokens": 60, "outputMs": 1200}
+
+    def test_input_tokens_are_recorded_and_each_view_totals_them_by_model(self, clock):
+        """The input tokens a provider reported add up as the output tokens
+        do, and each view gives each model's totals of both, with every
+        model's: the AI row reads the 7 days' by model. A request whose
+        provider reported none adds 0."""
+        llm_performance.record("gemma4", ms=1200, input_tokens=900, output_tokens=60)
+        clock.at = NOW - timedelta(days=3)
+        llm_performance.record("gemma4", ms=800, input_tokens=100, output_tokens=20, failed=True)
+        clock.at = NOW
+        llm_performance.record("qwen3", ms=400, output_tokens=8)
+
+        assert _sums("gemma4")["inputTokens"] == 1000
+        assert _sums("qwen3")["inputTokens"] == 0
+        week = _models("7d")
+        assert {model: (entry["requests"], entry["failed"], entry["inputTokens"], entry["outputTokens"])
+                for model, entry in week.items()} == {"gemma4": (2, 1, 1000, 80), "qwen3": (1, 0, 0, 8)}
+        assert (_view("7d")["all"]["inputTokens"], _view("7d")["all"]["outputTokens"]) == (1000, 88)
+        # The last 24 hours hold the request of 3 days ago in no row.
+        assert (_models("24h")["gemma4"]["inputTokens"], _models("24h")["gemma4"]["outputTokens"]) == (900, 60)
+
+    def test_a_row_written_before_input_tokens_were_kept_reads_none_of_them_and_keeps_its_other_sums(self, clock):
+        """``llm.json`` keeps its format: a row an earlier version wrote holds
+        no input tokens, and reads as 0 of them, its requests, times and
+        output tokens counted as they were. A request of its slot written
+        later adds its own input tokens to it."""
+        path = llm_performance.HISTORY.path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        earlier = {"at": "2026-11-06T15:20:00Z", "span": "5m", "model": "gemma4", "requests": 2, "failed": 1,
+                   "ms": 2000, "buckets": _buckets(b9=1, b10=1), "firstTokenMs": 300, "firstTokens": 1,
+                   "outputTokens": 80, "outputMs": 2000}
+        path.write_text(json.dumps({"name": "llm", "format": llm_performance.FILE_FORMAT, "rows": [earlier]}),
+                        encoding="utf-8")
+
+        gemma = _models("24h", llm_performance.snapshot())["gemma4"]
+        assert gemma == {"model": "gemma4", "requests": 2, "failed": 1, "averageMs": 1000, "p95Ms": 2350,
+                         "firstTokenMs": 300, "tokensPerSecond": 40.0, "inputTokens": 0, "outputTokens": 80}
+        assert _models("7d", llm_performance.snapshot())["gemma4"] == gemma
+
+        llm_performance.record("gemma4", ms=1000, input_tokens=300, output_tokens=20)
+        _written()
+        [row] = llm_performance.HISTORY.rows()
+        assert (row["requests"], row["ms"], row["inputTokens"], row["outputTokens"]) == (3, 3000, 300, 100)
+        assert (_models("24h")["gemma4"]["inputTokens"], _models("24h")["gemma4"]["requests"]) == (300, 3)
 
 
 class TestModelNames:
@@ -476,11 +524,12 @@ class TestEachRequestOnCuriosEndpointCountsOnce:
 
         assert usage == {"inputTokens": 400, "outputTokens": 60}
         assert _sums("monitor-timed") == {"requests": 1, "failed": 0, "ms": 1500, "firstTokenMs": 0,
-                                          "firstTokens": 0, "outputTokens": 60, "outputMs": 1500}
+                                          "firstTokens": 0, "inputTokens": 400, "outputTokens": 60,
+                                          "outputMs": 1500}
         # 60 output tokens in 1.5 s; no first token, as the turn was not streamed.
         assert _models("24h")["monitor-timed"] == {
             "model": "monitor-timed", "requests": 1, "failed": 0, "averageMs": 1500, "p95Ms": 2425,
-            "firstTokenMs": None, "tokensPerSecond": 40.0,
+            "firstTokenMs": None, "tokensPerSecond": 40.0, "inputTokens": 400, "outputTokens": 60,
         }
 
     def test_a_streams_first_token_is_its_first_word(self, clock, timer, monkeypatch):
@@ -509,10 +558,11 @@ class TestEachRequestOnCuriosEndpointCountsOnce:
 
         assert usage == {"inputTokens": 500, "outputTokens": 40}
         assert _sums("monitor-first-word") == {"requests": 1, "failed": 0, "ms": 4000, "firstTokenMs": 750,
-                                               "firstTokens": 1, "outputTokens": 40, "outputMs": 4000}
+                                               "firstTokens": 1, "inputTokens": 500, "outputTokens": 40,
+                                               "outputMs": 4000}
         assert _models("24h")["monitor-first-word"] == {
             "model": "monitor-first-word", "requests": 1, "failed": 0, "averageMs": 4000, "p95Ms": 4875,
-            "firstTokenMs": 750, "tokensPerSecond": 10.0,
+            "firstTokenMs": 750, "tokensPerSecond": 10.0, "inputTokens": 500, "outputTokens": 40,
         }
 
     def test_a_streams_first_call_is_its_first_token_too(self, clock, timer, monkeypatch):
@@ -531,7 +581,7 @@ class TestEachRequestOnCuriosEndpointCountsOnce:
 
         assert events == [ToolCall("call-1", "dataflow.read", {})]
         assert _sums("monitor-first-call") == {"requests": 1, "failed": 0, "ms": 1000, "firstTokenMs": 500,
-                                               "firstTokens": 1, "outputTokens": 0, "outputMs": 0}
+                                               "firstTokens": 1, "inputTokens": 0, "outputTokens": 0, "outputMs": 0}
 
     def test_a_request_that_raised_counts_as_failed_with_its_time(self, clock, timer, monkeypatch):
         config = ProviderConfig(api_key="k", api_type="openai_compatible", base_url="", model="monitor-raised",
@@ -557,7 +607,7 @@ class TestEachRequestOnCuriosEndpointCountsOnce:
             next(events)
 
         assert _sums("monitor-raised") == {"requests": 2, "failed": 2, "ms": 1750, "firstTokenMs": 250,
-                                           "firstTokens": 1, "outputTokens": 0, "outputMs": 0}
+                                           "firstTokens": 1, "inputTokens": 0, "outputTokens": 0, "outputMs": 0}
         stats = _models("24h")["monitor-raised"]
         assert (stats["requests"], stats["failed"], stats["averageMs"], stats["tokensPerSecond"]) == (2, 2, 875, None)
 
@@ -587,7 +637,8 @@ class TestEachRequestOnCuriosEndpointCountsOnce:
         assert (turn.text, limits) == ("The reply.", [32, 32 + 1024])
         assert usage == {"inputTokens": 200, "outputTokens": 82}
         assert _sums("monitor-asked-again") == {"requests": 2, "failed": 0, "ms": 1500, "firstTokenMs": 0,
-                                                "firstTokens": 0, "outputTokens": 82, "outputMs": 1500}
+                                                "firstTokens": 0, "inputTokens": 200, "outputTokens": 82,
+                                                "outputMs": 1500}
 
     def test_a_request_refused_with_room_counts_nothing_and_its_second_counts(self, clock, timer, monkeypatch):
         """The endpoint refused the room (400): Curio asks again without it,
@@ -618,7 +669,8 @@ class TestEachRequestOnCuriosEndpointCountsOnce:
         assert (turn.thinking_room_refused, limits) == (True, [32 + 1024, 32])
         assert usage == {"inputTokens": 90, "outputTokens": 12}
         assert _sums("monitor-room-refused") == {"requests": 1, "failed": 0, "ms": 1000, "firstTokenMs": 0,
-                                                 "firstTokens": 0, "outputTokens": 12, "outputMs": 1000}
+                                                 "firstTokens": 0, "inputTokens": 90, "outputTokens": 12,
+                                                 "outputMs": 1000}
 
     def test_a_request_refused_for_its_tools_counts_nothing(self, clock, timer, monkeypatch):
         """An endpoint that refuses the offered tools (422) raises
@@ -660,7 +712,7 @@ class TestEachRequestOnCuriosEndpointCountsOnce:
             providers.run_chat_turn(config, ASKED, 4096, tools=tools)
 
         assert _sums("monitor-unavailable") == {"requests": 1, "failed": 1, "ms": 500, "firstTokenMs": 0,
-                                                "firstTokens": 0, "outputTokens": 0, "outputMs": 0}
+                                                "firstTokens": 0, "inputTokens": 0, "outputTokens": 0, "outputMs": 0}
 
     def test_a_stream_its_caller_stopped_counts_what_its_provider_had_reported_and_did_not_fail(
             self, clock, timer, monkeypatch):
@@ -677,7 +729,7 @@ class TestEachRequestOnCuriosEndpointCountsOnce:
         assert closed == [True]
         assert usage == {"inputTokens": 500, "outputTokens": 1}
         assert _sums("monitor-stopped") == {"requests": 1, "failed": 0, "ms": 250, "firstTokenMs": 250,
-                                            "firstTokens": 1, "outputTokens": 1, "outputMs": 250}
+                                            "firstTokens": 1, "inputTokens": 500, "outputTokens": 1, "outputMs": 250}
 
     def test_a_whole_stream_counts_its_last_report_once(self, clock, timer, monkeypatch):
         closed: list = []
@@ -693,7 +745,7 @@ class TestEachRequestOnCuriosEndpointCountsOnce:
         assert finish["reason"] == "stop"
         assert usage == {"inputTokens": 500, "outputTokens": 40}
         assert _sums("monitor-whole") == {"requests": 1, "failed": 0, "ms": 1000, "firstTokenMs": 250,
-                                          "firstTokens": 1, "outputTokens": 40, "outputMs": 1000}
+                                          "firstTokens": 1, "inputTokens": 500, "outputTokens": 40, "outputMs": 1000}
 
     def test_the_scripted_provider_counts_each_turn_on_both_paths(self, clock, timer):
         config = ProviderConfig(api_key="", api_type="testing", base_url="", model="scripted-monitor",
@@ -709,7 +761,7 @@ class TestEachRequestOnCuriosEndpointCountsOnce:
         assert (whole, streamed) == ({"inputTokens": 7, "outputTokens": 3}, {"inputTokens": 11, "outputTokens": 5})
         # Its whole reply comes at once, before any of it is yielded: no first token.
         assert _sums("scripted-monitor") == {"requests": 2, "failed": 0, "ms": 0, "firstTokenMs": 0,
-                                             "firstTokens": 0, "outputTokens": 8, "outputMs": 0}
+                                             "firstTokens": 0, "inputTokens": 18, "outputTokens": 8, "outputMs": 0}
 
     def test_a_scripted_call_that_fails_counts_as_failed_on_curios_endpoint_and_nothing_on_an_own_key(
             self, clock, timer):
@@ -726,4 +778,4 @@ class TestEachRequestOnCuriosEndpointCountsOnce:
         _written()
         assert [row["model"] for row in llm_performance.HISTORY.rows()] == ["scripted-curio"]
         assert _sums("scripted-curio") == {"requests": 1, "failed": 1, "ms": 0, "firstTokenMs": 0,
-                                           "firstTokens": 0, "outputTokens": 0, "outputMs": 0}
+                                           "firstTokens": 0, "inputTokens": 0, "outputTokens": 0, "outputMs": 0}

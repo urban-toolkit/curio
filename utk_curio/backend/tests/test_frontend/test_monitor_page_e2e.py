@@ -9,7 +9,12 @@ its Status tab, then the Usage tab by a click (/monitor/usage), and Status again
 On the Status tab it reads the status row: no check runs under ``--testing``, so
 the test sets what the checks found as they keep it
 (``/api/testing/monitor-status``), then reads each chip's words, its times in
-the browser's time zone, the caption's count and a hover card.
+the browser's time zone, the caption's count and a hover card. Then it gives
+this Curio an endpoint file of two models of its own
+(``/api/testing/llm-deployment``) and reads the AI row under the status row:
+the models in the file's order, the first Curio's default, each waiting for
+its first check, then what the checks found, set the same way, and a hover
+card.
 
 The browser-error step is the only coverage that path gets anywhere: the
 window handler, the public POST, the ring buffer and the render are four
@@ -20,7 +25,9 @@ The second makes the scripted provider this Curio's own endpoint
 set for their own is not, under a model name of the test's own, so no other
 test's requests count on it; runs one scripted agent turn on it
 (``utils/scripted_llm.py``); and reads its requests and their times back from
-the route and from the page, opened on the Usage tab by its URL.
+the route and from the page, opened on the Usage tab by its URL, then its
+line in the Status tab's AI row, with its tokens, requests and failed
+requests over the 7 days the route counts.
 
 The third runs two Python nodes through the backend as Play does
 (``/processPythonCode``), one that fails, and reads them in the Usage tab's
@@ -76,6 +83,20 @@ STATUS_FIRST = """() => {
     return Boolean(status && deployment
                    && status.compareDocumentPosition(deployment) & Node.DOCUMENT_POSITION_FOLLOWING);
 }"""
+#: Whether the AI row comes after the status row and before the deployment.
+AI_BETWEEN = """() => {
+    const [status, ai, deployment] = ["monitor-status", "monitor-ai", "monitor-deployment"].map(
+        (id) => document.querySelector(`[data-testid="${id}"]`));
+    const before = (first, second) => Boolean(first && second
+        && first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return before(status, ai) && before(ai, deployment);
+}"""
+#: A chip's words before the first check, the status row's and the AI row's.
+WAITING = "Waiting for the first check"
+#: What the AI row's figures cover, after its caption's count.
+AI_FIGURES = "Tokens, requests and failed over the last 7 days."
+#: The key of the AI row's endpoint file, which no request is sent with.
+AI_ROW_KEY = "not-a-key"
 
 
 def _stamp(moment: datetime) -> str:
@@ -155,6 +176,79 @@ def _status_row_says_what_the_checks_found(page, status_route: str) -> None:
     no_tooltip(page, "Overpass's status card, once the pointer left it", timeout=5000)
 
 
+def _endpoint_file(first: str, second: str) -> str:
+    """An endpoint file of one endpoint offering *first* and *second*, at an
+    address no request reaches: nothing is asked of it under ``--testing``."""
+    return ("[AI row test]\nbase_url=https://gateway.invalid/v1\n"
+            f"api_key={AI_ROW_KEY}\nmodels={first},{second}\n")
+
+
+def _model_chip(page, model_id: str):
+    """The chip of the AI row's model *model_id*."""
+    return page.locator(f'[data-model-status="{model_id}"]')
+
+
+def _ai_row_says_what_the_checks_found(page, current_server: str, status_route: str) -> None:
+    """With an endpoint file of two models, the AI row lists both under the
+    status row, in the file's order, the first marked as Curio's default,
+    each waiting for its first check, with no tokens, requests or failures
+    over the last 7 days; once the checks found one online and one offline
+    with an HTTP status, each chip says so in words, the caption counts the
+    models online, and a hover card gives the details. The row names neither
+    the address nor the key."""
+    suffix = uuid.uuid4().hex[:8]
+    first, second = f"ai-row-first-{suffix}", f"ai-row-second-{suffix}"
+    first_id, second_id = f"llm:{first}", f"llm:{second}"
+    api_json(f"{current_server}/api/testing/llm-deployment", "", method="POST",
+             payload={"file": _endpoint_file(first, second)})
+    ai = page.get_by_test_id("monitor-ai")
+    # The page lists the new models within its next poll.
+    ai.wait_for(timeout=30000)
+    assert page.evaluate(AI_BETWEEN), "the AI row is not between the status row and the deployment"
+    expect(ai.get_by_role("heading", name="AI", exact=True)).to_be_visible()
+    expect(ai.locator("thead th")).to_have_text(
+        ["Model", "Status", "Input tokens", "Output tokens", "Requests", "Failed"])
+    lines = ai.get_by_test_id("monitor-ai-model")
+    expect(lines).to_have_count(2)
+    assert [lines.nth(at).get_attribute("data-model-id") for at in range(2)] == [first_id, second_id]
+    # The first cell is the model's name, then the default's mark.
+    expect(lines.nth(0).locator("td")).to_have_text([f"{first}Curio default", WAITING, "0", "0", "0", "0"])
+    expect(lines.nth(1).locator("td")).to_have_text([second, WAITING, "0", "0", "0", "0"])
+    caption = page.get_by_test_id("monitor-ai-caption")
+    expect(caption).to_have_text(f"First check running. {AI_FIGURES}")
+
+    now = datetime.now(timezone.utc)
+    checked = _stamp(now - timedelta(minutes=1))
+    worked = _stamp(now - timedelta(days=2))
+    began = _stamp(now - timedelta(days=5))
+    api_json(status_route, "", method="POST", payload={
+        "lastRound": checked,
+        "items": {
+            first_id: {"state": "online", "lastOnline": checked, "lastChecked": checked, "since": began},
+            second_id: {"state": "offline", "reason": "http_status", "httpStatus": 502, "lastOnline": worked,
+                        "lastChecked": checked, "since": began},
+        },
+    })
+    # The page asks again within its next poll.
+    expect(_model_chip(page, first_id)).to_have_text("Online", timeout=30000)
+    expect(_model_chip(page, second_id)).to_have_text(f"Offline, last online {_shown(page, worked)}")
+    expect(caption).to_have_text(
+        f"1 of 2 online. Checked every hour; last check {_shown(page, checked)}. {AI_FIGURES}")
+    hover_until_tooltip_says(page, f'[data-model-status="{second_id}"]', "the second model's status card", [
+        second,
+        "Offline: HTTP 502",
+        f"Last online {_shown(page, worked)} (2 d ago)",
+        f"Last checked {_shown(page, checked)}",
+        "Used for agent runs of accounts that pick it in API Settings",
+    ], absent=("Curio's default",))
+    page.keyboard.press("Escape")
+    move_pointer_away(page, f'[data-model-status="{second_id}"]')
+    no_tooltip(page, "the second model's status card, once the pointer left it", timeout=5000)
+    text = ai.inner_text()
+    assert "gateway" not in text and AI_ROW_KEY not in text, text
+    assert EMAIL.search(text) is None and IPV4.search(text) is None, text
+
+
 def test_monitor_page_shows_stats_errors_and_polls(app_frontend: FrontendPage, page, current_server: str):
     base = app_frontend.base_url
     # The status row as a start before its first check has it.
@@ -176,9 +270,16 @@ def test_monitor_page_shows_stats_errors_and_polls(app_frontend: FrontendPage, p
 
     # 2. The status row, first: no check runs under --testing, so the test
     #    sets what the checks found, and puts the row back as it found it.
+    #    Then the AI row under it, of an endpoint file the test sets and
+    #    takes back, so no later test of the stack finds its models.
     try:
         _status_row_says_what_the_checks_found(page, status_route)
     finally:
+        api_json(status_route, "", method="POST", payload={"items": {}})
+    try:
+        _ai_row_says_what_the_checks_found(page, current_server, status_route)
+    finally:
+        api_json(f"{current_server}/api/testing/llm-deployment", "", method="DELETE")
         api_json(status_route, "", method="POST", payload={"items": {}})
 
     # 3. Real numbers arrived. The harness always has at least the shared guest
@@ -282,6 +383,11 @@ def _counts(stats: dict | None) -> tuple[int, int]:
     return (stats["requests"], stats["failed"]) if stats else (0, 0)
 
 
+def _tokens(stats: dict | None) -> tuple[int, int]:
+    """A window's input and output tokens, none in a window with no request."""
+    return (stats["inputTokens"], stats["outputTokens"]) if stats else (0, 0)
+
+
 def test_a_turn_on_curios_own_model_shows_in_llm_performance(app_frontend: FrontendPage, page,
                                                              current_server: str):
     # 1. The scripted provider is this Curio's own endpoint while the test
@@ -323,6 +429,9 @@ def test_a_turn_on_curios_own_model_shows_in_llm_performance(app_frontend: Front
             (requests, failed), (requests_before, failed_before) = _counts(after[window]), _counts(before[window])
             assert (requests - requests_before, failed - failed_before) == (len(calls), 0), (window, before, after)
             assert after[window]["averageMs"] is not None and after[window]["p95Ms"] is not None, after[window]
+            # The scripted provider reports each call's tokens, as a model's endpoint does.
+            tokens, tokens_before = _tokens(after[window]), _tokens(before[window])
+            assert tokens[0] > tokens_before[0] and tokens[1] > tokens_before[1], (window, before, after)
         assert model in {row["model"] for row in body["views"]["24h"]["rows"]}, body["views"]["24h"]["rows"]
 
         # 3. The page shows them on its Usage tab, opened by its URL: the
@@ -345,6 +454,22 @@ def test_a_turn_on_curios_own_model_shows_in_llm_performance(app_frontend: Front
         section = page.get_by_test_id("monitor-llm-performance")
         section.locator('[role="img"] svg').first.wait_for(timeout=30000)
         section.locator("svg text", has_text=model).first.wait_for(timeout=30000)
+
+        # 4. The Status tab's AI row, by a click: the model, this Curio's only
+        #    one and so its default, with its tokens, requests and failed
+        #    requests over the same 7 days, as the route counts them.
+        page.get_by_role("tab", name="Status", exact=True).click()
+        page.wait_for_url(re.compile(r"/monitor$"), timeout=30000)
+        line = page.locator(f'[data-testid="monitor-ai-model"][data-model-id="llm:{model}"]')
+        line.wait_for(timeout=30000)
+        expect(line.locator("td").first).to_have_text(f"{model}Curio default")
+        cells = line.locator("td")
+        assert [cells.nth(at).get_attribute("data-tooltip") for at in range(2, 6)] == [
+            f"{week['inputTokens']:,} input tokens",
+            f"{week['outputTokens']:,} output tokens",
+            f"{week['requests']:,} requests",
+            f"{week['failed']:,} of {week['requests']:,} requests failed",
+        ], line.inner_text()
     finally:
         api_json(f"{current_server}/api/testing/llm-deployment", token, method="DELETE")
 

@@ -31,8 +31,8 @@ reports them. A reply Gemini withheld counts what its request spent too.
 **The monitor.** Each request on this Curio's own endpoint
 (``ProviderConfig.on_deployment``) reaches the monitor once, as it ends
 (:func:`_counted`, ``monitor/llm_performance.py``): its time, from before it
-was asked to its end; a stream's time to its first word or call; the output
-tokens its provider reported; and whether it raised. A request asked again
+was asked to its end; a stream's time to its first word or call; the input
+and output tokens its provider reported; and whether it raised. A request asked again
 after a cut reply counts each time it was asked, a stream its caller stopped
 counts as it stood, not as failed, and the scripted provider's turn counts as
 one request. A request the endpoint refused (400 or 422) is not counted:
@@ -151,6 +151,21 @@ of :data:`TRIAL_THINKING_TOKENS`, and reads that wait at most
 :data:`TRIAL_WAIT_S`, since it runs before the run's first call. A trial its
 limit still cut before a call answers nothing about the tools.
 
+**/monitor's check of a model.** :func:`model_reply_outcome` asks one of this
+Curio's own models for one short reply each hour, as a turn is asked, since
+only a reply tells whether a model's server answers: a gateway lists the
+models its settings name whether or not their servers answer. Its sizes are
+its own: a cap of :data:`REPLY_CHECK_MAX_TOKENS` with no room for thinking,
+reads that wait at most the check's limit, and no request sent again
+(:func:`_ask_for_stream`'s *resend* off). It never counts on the monitor, and
+what failed is read by its kind and status, never its text.
+
+The words the trial and the check send, the trial's tool's description among
+them, are sections of the base entry's :data:`CHECKS_PAGE`, read through
+``agent_text`` when they are sent, as every text a model reads is. The code
+writes the trial's tool's name, :data:`_TRIAL_TOOL_NAME`, where its two
+sections say ``{tool}``.
+
 The dispatch below was extracted verbatim from ``app/api/routes.py::_call_llm``
 (behavior-preserving) and is the seam a future LangChain adapter would sit behind.
 
@@ -237,11 +252,17 @@ _RETRY_AFTER_MAX_S = 60.0
 #: (google-generativeai) gave each request, and the limit Anthropic's SDK
 #: gives each of its own. Gemini's SDK has none of its own.
 GEMINI_WAIT_S = 600.0
-#: Where a Gemini request goes: the Gemini API's own address, in the version
-#: of its API the old SDK asked, named so no setting of the SDK's
-#: environment moves it.
+#: Where a Gemini request goes when no section of ``--llm-endpoint-file``
+#: names another place (:func:`_provider_base_url`): the Gemini API's own
+#: address, in the version of its API the old SDK asked, named so no setting
+#: of the SDK's environment moves it.
 _GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/"
 _GEMINI_API_VERSION = "v1beta"
+#: Where an Anthropic request goes when no section of the endpoint file
+#: names another place: the address Anthropic's SDK sends to by default,
+#: named so no setting of the SDK's environment (``ANTHROPIC_BASE_URL``)
+#: moves it.
+_ANTHROPIC_BASE_URL = "https://api.anthropic.com/"
 #: The finish reasons a whole Gemini turn is taken with, by their names: none
 #: given, the reply's end, and the output cap. The old SDK raised on any other.
 _GEMINI_WHOLE_REASONS = frozenset({"", "FINISH_REASON_UNSPECIFIED", "STOP", "MAX_TOKENS"})
@@ -264,8 +285,13 @@ class ProviderConfig:
 
     ``api_type`` selects the backend: ``"anthropic"``, ``"gemini"``, or
     ``"openai_compatible"`` (the default, used by OpenAI, Ollama, vLLM, a
-    LiteLLM gateway, etc.). ``base_url`` applies only to the
-    openai-compatible backend; the others ignore it.
+    LiteLLM gateway, etc.). ``base_url`` is the openai-compatible backend's
+    endpoint. An Anthropic or Gemini request, a turn, /monitor's check of a
+    model and a listing of the models alike, goes to it only on a section of
+    ``--llm-endpoint-file`` (``on_deployment``), else to the provider's own
+    API (:func:`_provider_base_url`): a user's configuration of either
+    takes none (``llm_configs``), and API Settings' listing of their models,
+    which holds what a person typed, asks the provider's own API too.
 
     The rest say where the config came from (``provider_config.resolve_llm``):
     the LLM configuration's id and label, and ``source`` (``default``,
@@ -539,6 +565,32 @@ def _cache_breakpoints(kinds: list[str]) -> list[int]:
     shared = [at for at, kind in enumerate(kinds) if kind in _SHARED_SLOTS]
     handed = [at for at, kind in enumerate(kinds) if kind == _SKILLS_SLOT]
     return sorted({*shared[-1:], *handed[-1:]})
+
+
+def _provider_base_url(config: ProviderConfig) -> str:
+    """Where every Anthropic or Gemini request on *config* goes: a turn,
+    whole or streamed, /monitor's check of a model, and a listing of the
+    models. On a section of ``--llm-endpoint-file`` (``config.on_deployment``)
+    that names a ``base_url``, that URL, ending in one slash, so each SDK
+    keeps its path when it adds its own (``v1/messages``, ``v1beta/models``);
+    on any other configuration, a user's own and the one API Settings lists
+    models with among them, the provider's own API
+    (:data:`_ANTHROPIC_BASE_URL`, :data:`_GEMINI_BASE_URL`), whatever URL it
+    holds."""
+    named = (config.base_url or "").strip() if config.on_deployment else ""
+    if named:
+        return named.rstrip("/") + "/"
+    return _ANTHROPIC_BASE_URL if (config.api_type or "").strip() == "anthropic" else _GEMINI_BASE_URL
+
+
+def _anthropic_client(config: ProviderConfig, **settings):
+    """A client of Anthropic's SDK on *config*'s key, made with *settings*
+    (a limit, retries), for each request on Anthropic: a turn, whole or
+    streamed, /monitor's check of a model and a listing of the models, each
+    sent to :func:`_provider_base_url`."""
+    import anthropic
+
+    return anthropic.Anthropic(api_key=config.api_key, base_url=_provider_base_url(config), **settings)
 
 
 def _anthropic_system(messages: list, not_given):
@@ -864,8 +916,9 @@ def _gemini_client(config: ProviderConfig, seconds: float):
     own header, never in its URL. Each wait of the request is at most
     *seconds*. A configuration with no key sends one Google refuses, never
     a key of the server's environment, which the SDK reads when given none.
-    The request goes to the Gemini API, never Vertex AI, at
-    :data:`_GEMINI_BASE_URL` in :data:`_GEMINI_API_VERSION`."""
+    The request goes to the Gemini API, never Vertex AI, in
+    :data:`_GEMINI_API_VERSION`, at :func:`_provider_base_url`: a turn, a
+    check and a listing alike."""
     from google import genai
     from google.genai import types
 
@@ -873,7 +926,8 @@ def _gemini_client(config: ProviderConfig, seconds: float):
         api_key=(config.api_key or "").strip() or "no-key",
         vertexai=False,
         http_options=types.HttpOptions(
-            base_url=_GEMINI_BASE_URL, api_version=_GEMINI_API_VERSION, timeout=round(seconds * 1000),
+            base_url=_provider_base_url(config), api_version=_GEMINI_API_VERSION,
+            timeout=round(seconds * 1000),
         ),
     )
 
@@ -1028,29 +1082,36 @@ def _counted(config: ProviderConfig, sink: dict, *, started: float, first: float
     """One request on the monitor (``monitor/llm_performance.py``), counted
     once, as it ends: its time, from *started* (:data:`_clock`, read before
     it was asked) to now; a stream's time to its first word or call (*first*,
-    None for a request that is not streamed or that wrote none); the output
-    tokens its provider reported, which a failed or stopped request may have
-    too; and whether it raised (*error*). Only a request on this Curio's own
-    endpoint (``config.on_deployment``) is counted: one on a key a user set
-    for their own records nothing, and so does one the endpoint refused (400
-    or 422), which Curio asks again without what it refused. Never raises."""
+    None for a request that is not streamed or that wrote none); the input
+    and output tokens its provider reported, which a failed or stopped
+    request may have too; and whether it raised (*error*). Only a request on
+    this Curio's own endpoint (``config.on_deployment``) is counted: one on a
+    key a user set for their own records nothing, and so does one the
+    endpoint refused (400 or 422), which Curio asks again without what it
+    refused. Never raises."""
     try:
         if not config.on_deployment:
             return
         if error is not None and _status_code_of(error) in (400, 422):
             return
         now = _clock()
-        output = sink.get("outputTokens")
         monitor_llm_performance.record(
             config.model,
             ms=(now - started) * 1000,
             first_token_ms=None if first is None else (first - started) * 1000,
-            output_tokens=output if isinstance(output, int) and not isinstance(output, bool) else None,
+            input_tokens=_reported(sink.get("inputTokens")),
+            output_tokens=_reported(sink.get("outputTokens")),
             failed=error is not None,
         )
     except Exception:  # noqa: BLE001
         # A request never fails over its bookkeeping.
         return
+
+
+def _reported(count) -> int | None:
+    """A token count as its provider reported it, a whole number; None for
+    anything else."""
+    return count if isinstance(count, int) and not isinstance(count, bool) else None
 
 
 def _asked_with_room(config: ProviderConfig, max_output_tokens, thinking_tokens, usage_out, ask) -> ChatTurn:
@@ -1245,7 +1306,7 @@ def _one_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice
     api_type = config.api_type
     if api_type == "anthropic":
         import anthropic
-        client = anthropic.Anthropic(api_key=config.api_key)
+        client = _anthropic_client(config)
         create_kwargs = {}
         if tools:
             create_kwargs = {"tools": _anthropic_tools(tools), "tool_choice": {"type": tool_choice}}
@@ -1289,18 +1350,20 @@ def _one_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice
 
 
 def _openai_whole_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice,
-                       reply_schema, *, first_chunk_s: float | None = None) -> ChatTurn:
+                       reply_schema, *, first_chunk_s: float | None = None, resend: bool = True) -> ChatTurn:
     """One OpenAI-compatible turn, read whole from its stream (see the module
     docstring): its text, its native calls, its finish reason and whether the
     model's thinking came apart. A stream that ends with no finish reason
     raises :class:`ReplyCutShort`. *first_chunk_s* is the longest any one
-    read waits (:data:`FIRST_CHUNK_S` when None)."""
+    read waits (:data:`FIRST_CHUNK_S` when None); without *resend*, a request
+    the server turned down is not sent again (:func:`_ask_for_stream`)."""
     started = time.monotonic()
     finish: dict = {}
     texts: list[str] = []
     calls: list = []
     for event in _openai_events(config, messages, max_output_tokens, usage_out, tools, tool_choice,
-                                reply_schema=reply_schema, finish=finish, first_chunk_s=first_chunk_s):
+                                reply_schema=reply_schema, finish=finish, first_chunk_s=first_chunk_s,
+                                resend=resend):
         if isinstance(event, ToolCall):
             calls.append(event)
         else:
@@ -1322,16 +1385,18 @@ def _finished(finish: dict, started: float) -> None:
 
 
 def _openai_events(config, messages, max_output_tokens, usage_out, tools, tool_choice, *,
-                   reply_schema=None, finish: dict | None = None, first_chunk_s: float | None = None):
+                   reply_schema=None, finish: dict | None = None, first_chunk_s: float | None = None,
+                   resend: bool = True):
     """An OpenAI-compatible turn as the endpoint streams it: each text delta
     as it arrives, then each native call whole. *finish* gets the choice's
     finish reason (``reason``), and ``thinking`` once a delta carries the
     model's thinking apart from its reply (``reasoning_content``, or
     ``reasoning``), which is never yielded. A server that stops sending raises
     :class:`ServerStoppedSending` (see the module docstring). A streamed turn
-    and a whole one both ask through here, and so does the native-tools
-    trial, whose reads wait less (*first_chunk_s*, :data:`FIRST_CHUNK_S` for
-    a turn)."""
+    and a whole one both ask through here, and so do the native-tools trial,
+    whose reads wait less (*first_chunk_s*, :data:`FIRST_CHUNK_S` for a
+    turn), and /monitor's check of a model, which also sends nothing again
+    (*resend* off, :func:`_ask_for_stream`)."""
     import openai
     first_chunk_s = FIRST_CHUNK_S if first_chunk_s is None else first_chunk_s
     kwargs = {"api_key": config.api_key or "no-key", "max_retries": 0,
@@ -1354,7 +1419,7 @@ def _openai_events(config, messages, max_output_tokens, usage_out, tools, tool_c
         create_kwargs["response_format"] = {"type": "json_schema", "json_schema": {
             "name": reply_schema["name"], "schema": reply_schema["schema"], "strict": True,
         }}
-    stream = _ask_for_stream(client, create_kwargs, first_chunk_s)
+    stream = _ask_for_stream(client, create_kwargs, first_chunk_s, resend=resend)
     silence = _Silence(stream)
     # A call arrives in pieces, by index: its id and name first, then its
     # arguments as fragments of one JSON text.
@@ -1414,7 +1479,7 @@ def _openai_events(config, messages, max_output_tokens, usage_out, tools, tool_c
         yield _call_from_json(slot["id"] or _call_id(), slot["name"], slot["arguments"])
 
 
-def _ask_for_stream(client, create_kwargs, first_chunk_s: float):
+def _ask_for_stream(client, create_kwargs, first_chunk_s: float, *, resend: bool = True):
     """The stream an OpenAI-compatible server answers *create_kwargs* with.
 
     The SDK sends the request once (``max_retries=0``). A request the server
@@ -1427,10 +1492,11 @@ def _ask_for_stream(client, create_kwargs, first_chunk_s: float):
     the server, which a new try would wait on as long. A connection a proxy
     drops while it holds the request (after 60 s of silence, say) is a
     dropped connection like any other, and is sent again, as the SDK sent
-    it."""
+    it. Without *resend*, as /monitor's check of a model asks, nothing is
+    sent again: the first answer is the one read."""
     import openai
 
-    for wait in (*_RESEND_WAITS_S, None):
+    for wait in (*_RESEND_WAITS_S, None) if resend else (None,):
         try:
             return client.chat.completions.create(**create_kwargs)
         except openai.APIStatusError as exc:
@@ -1657,7 +1723,7 @@ def _one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choi
     api_type = config.api_type
     if api_type == "anthropic":
         import anthropic
-        client = anthropic.Anthropic(api_key=config.api_key)
+        client = _anthropic_client(config)
         create_kwargs = {}
         if tools:
             create_kwargs = {"tools": _anthropic_tools(tools), "tool_choice": {"type": tool_choice}}
@@ -1733,14 +1799,50 @@ def stream_chat_completion(
             yield event
 
 
-#: The one tool a native-tools trial offers, in the shape a run's tools are
-#: given. It does nothing: the trial only learns whether the model calls it.
-_TRIAL_TOOL = {
-    "name": "ping",
-    "description": "Answer this check by calling ping.",
-    "parameters": {"type": "object", "properties": {}},
-}
-_TRIAL_MESSAGES = ({"role": "user", "content": "Call the ping tool."},)
+#: The base entry's page of the words the native-tools trial and /monitor's
+#: check of a model send, a section each, read when they are sent: the
+#: trial's message, the description of the tool it offers, and the check's
+#: message.
+CHECKS_PAGE = "model-checks.md"
+#: The name of the one tool a native-tools trial offers, which both of the
+#: trial's sections of :data:`CHECKS_PAGE` say where they hold ``{tool}``.
+#: The tool does nothing: the trial only learns whether the model calls it.
+_TRIAL_TOOL_NAME = "ping"
+
+
+def _checks_section(name: str, **values: str) -> str:
+    """The section *name* of :data:`CHECKS_PAGE`, each place it holds, such
+    as ``{tool}``, filled from *values*. Raises ``AgentTextError``, naming
+    the page and the section, when the section has no place for a value or
+    keeps one no value fills."""
+    where = f"{agent_text.PAGE_PREFIX}{CHECKS_PAGE}, section {name}"
+    return agent_text.fill(agent_text.section(CHECKS_PAGE, name), values, where)
+
+
+def _trial_tool() -> dict:
+    """The one tool a native-tools trial offers, in the shape a run's tools
+    are given, its description the section ``native-tools-trial-tool`` of
+    :data:`CHECKS_PAGE`, which names the tool."""
+    return {
+        "name": _TRIAL_TOOL_NAME,
+        "description": _checks_section("native-tools-trial-tool", tool=_TRIAL_TOOL_NAME),
+        "parameters": {"type": "object", "properties": {}},
+    }
+
+
+def _trial_messages() -> list:
+    """What a native-tools trial asks: the section ``native-tools-trial`` of
+    :data:`CHECKS_PAGE`, which names the tool."""
+    return [{"role": "user", "content": _checks_section("native-tools-trial", tool=_TRIAL_TOOL_NAME)}]
+
+
+def _reply_check_messages() -> list:
+    """What /monitor's check of each of this Curio's own models asks it
+    (:func:`model_reply_outcome`): the section ``reply-check`` of
+    :data:`CHECKS_PAGE`, one short reply, capped as the trial is."""
+    return [{"role": "user", "content": _checks_section("reply-check")}]
+
+
 #: The trial's output cap, and the room a model that thinks gets on top of it
 #: (see the module docstring). On 11-03 gemma4 behind vLLM, which counts its
 #: thinking against the cap, spent the trial's 32 tokens thinking (finish
@@ -1750,6 +1852,9 @@ _TRIAL_MESSAGES = ({"role": "user", "content": "Call the ping tool."},)
 #: the title's does.
 TRIAL_MAX_TOKENS = 32
 TRIAL_THINKING_TOKENS = 1024
+#: The output cap of /monitor's check of a model: the trial's, with no room
+#: for thinking, as the check needs only an answer, not a whole reply.
+REPLY_CHECK_MAX_TOKENS = TRIAL_MAX_TOKENS
 #: How long any one read of the trial waits, where a turn waits
 #: :data:`FIRST_CHUNK_S`. The trial's whole reply with the room, 1,056 tokens,
 #: takes 22 s at the 48 tokens a second that vLLM server streamed gemma4 at,
@@ -1785,13 +1890,15 @@ def probe_native_tools(config: ProviderConfig, usage_out: dict | None = None) ->
     calling it; ``None`` when the trial's limit still cut the reply before a
     call, which says nothing of the tools, or when the endpoint could not
     answer at all. The requests are charged; their usage, summed, lands in
-    *usage_out*.
+    *usage_out*. The trial's words are read before it is asked, so a page
+    that cannot be read raises rather than read as an answer.
     """
+    messages, tool = _trial_messages(), _trial_tool()
     try:
         turn = _asked_with_room(
             config, TRIAL_MAX_TOKENS, TRIAL_THINKING_TOKENS, usage_out,
             lambda limit, sink: _openai_whole_turn(
-                config, list(_TRIAL_MESSAGES), limit, sink, [_TRIAL_TOOL],
+                config, list(messages), limit, sink, [tool],
                 # As a run asks: some servers take tools but refuse a stated choice.
                 "auto", None, first_chunk_s=TRIAL_WAIT_S,
             ),
@@ -1837,6 +1944,10 @@ def list_provider_models(config: ProviderConfig, *, timeout: float = 20.0,
     turned down with a 503 is sent again after each wait of
     :data:`_RESEND_WAITS_S`.
 
+    An Anthropic or Gemini listing asks where that provider's turns go
+    (:func:`_provider_base_url`); an OpenAI-compatible one asks ``base_url``
+    whenever it holds one.
+
     Raises :class:`ModelListingUnavailable` when the endpoint cannot answer. The
     caller decides what to do about that; ``model_catalog`` holds the fallback.
     """
@@ -1854,9 +1965,7 @@ def list_provider_models(config: ProviderConfig, *, timeout: float = 20.0,
 
     try:
         if api_type == "anthropic":
-            import anthropic
-
-            client = anthropic.Anthropic(api_key=config.api_key, timeout=timeout, **retries)
+            client = _anthropic_client(config, timeout=timeout, **retries)
             return sorted(
                 {m.id for m in client.models.list() if getattr(m, "id", None)}
             )
@@ -1911,6 +2020,112 @@ def model_listing_outcome(config: ProviderConfig, *, seconds: float) -> service_
     if not models:
         return service_checks.query_issue(service_checks.NO_RESULTS)
     return service_checks.online()
+
+
+def model_reply_outcome(config: ProviderConfig, *, seconds: float) -> service_checks.Outcome:
+    """Whether *config*'s model answers: /monitor's check of each of this
+    Curio's own models, which a listing cannot tell, as a gateway lists the
+    models its settings name whether or not their servers answer. One short
+    reply (:func:`_reply_check_messages`, at most
+    :data:`REPLY_CHECK_MAX_TOKENS` output tokens), asked as a turn asks it,
+    once: no retry, nothing sent again, each wait at most *seconds*. An
+    OpenAI-compatible model is asked through a turn's stream
+    (:func:`_openai_whole_turn`), an Anthropic or Gemini model by one request
+    of a client of that limit. The check never counts on the monitor's LLM
+    performance (:func:`_counted`), and its usage reaches no sink.
+
+    Online for any reply that came whole: its text, its thinking alone, or
+    one the cap cut. What failed is read by its kind and the status it
+    carries, never its text, which can name the endpoint's address or a
+    server behind it, as :func:`model_listing_outcome` reads it: Offline with
+    that status, timed out (a server that stopped sending among them) or no
+    answer; Query issue for an answer that cannot be read, a stream that
+    ended before the model finished, or a reply Gemini withheld. An error a
+    gateway sends inside a stream it opened with a 2xx, as LiteLLM does when
+    a model's server is down, reads Offline: with the HTTP status the error
+    names, else no answer. A configuration with no key reads Offline, and
+    nothing is sent. The check's words are read before it is asked, so a page
+    that cannot be read raises rather than read as the model's state."""
+    if not (config.api_key or "").strip():
+        # Refused before asking, as the listing refuses: nothing answers a request with no key.
+        return service_checks.offline(service_checks.NO_ANSWER)
+    messages = _reply_check_messages()
+    try:
+        _ask_for_a_reply(config, messages, seconds)
+    except (ReplyCutShort, ReplyWithheld):
+        return service_checks.query_issue(service_checks.UNREADABLE)
+    except ServerStoppedSending:
+        return service_checks.offline(service_checks.TIMED_OUT)
+    except Exception as exc:  # noqa: BLE001 - every failure is an outcome, read by its kind alone
+        return _reply_outcome(exc)
+    return service_checks.online()
+
+
+def _ask_for_a_reply(config: ProviderConfig, messages: list, seconds: float) -> None:
+    """The one request of :func:`model_reply_outcome`, which asks *messages*,
+    each wait at most *seconds*. Raises what it failed with."""
+    if config.api_type == "anthropic":
+        import anthropic
+
+        with _anthropic_client(config, timeout=seconds, max_retries=0) as client:
+            client.messages.create(
+                model=config.model,
+                system=_anthropic_system(messages, anthropic.NOT_GIVEN),
+                messages=_anthropic_messages(messages),
+                max_tokens=REPLY_CHECK_MAX_TOKENS,
+            )
+    elif config.api_type == "gemini":
+        contents = _gemini_contents(messages)
+        asked = _gemini_config(messages, REPLY_CHECK_MAX_TOKENS, None, None)
+        with _gemini_client(config, seconds) as client:
+            # No waits: a request Gemini turns down as busy is not sent again.
+            response = _gemini_resent(
+                lambda: client.models.generate_content(model=config.model, contents=contents, config=asked), ()
+            )
+        _gemini_withheld(response, whole=True)
+    else:  # openai_compatible (default)
+        _openai_whole_turn(config, messages, REPLY_CHECK_MAX_TOKENS, None, None, None, None,
+                           first_chunk_s=seconds, resend=False)
+
+
+def _reply_outcome(cause: BaseException) -> service_checks.Outcome:
+    """What a reply check that raised *cause* found: as a listing's
+    (:func:`_listing_outcome`), but for an error a gateway sent inside a
+    stream it opened with a 2xx (:func:`_sent_in_the_stream`), which carries
+    no status of a response, and reads Offline: with the HTTP status it
+    names (:func:`_named_status`), else no answer. Such an error is told
+    first, since its ``code``, a number as much as digits, is the event's
+    word, never a status the endpoint answered with: a 200, a 0 or a 600 it
+    names reads no answer."""
+    if _sent_in_the_stream(cause):
+        named = _named_status(cause)
+        if named is not None:
+            return service_checks.offline(service_checks.HTTP_STATUS, http_status=named)
+        return service_checks.offline(service_checks.NO_ANSWER)
+    return _listing_outcome(cause)
+
+
+def _sent_in_the_stream(exc: BaseException) -> bool:
+    """Whether *exc* is the OpenAI SDK's error for an error event in a
+    stream its server opened with a 2xx: its ``APIError`` itself, not one of
+    its kinds for a status, a connection, or an answer it could not read."""
+    import openai
+
+    return isinstance(exc, openai.APIError) and not isinstance(
+        exc, (openai.APIStatusError, openai.APIConnectionError, openai.APIResponseValidationError)
+    )
+
+
+def _named_status(exc: BaseException) -> int | None:
+    """The HTTP error status (400 to 599) an error event names in its
+    ``code``, a number or its digits as LiteLLM writes it (``"500"``), read
+    from the SDK's error or the event's body; None when it names none."""
+    body = getattr(exc, "body", None)
+    for code in (getattr(exc, "code", None), body.get("code") if isinstance(body, dict) else None):
+        number = int(code) if isinstance(code, str) and code.isascii() and code.isdigit() else code
+        if isinstance(number, int) and not isinstance(number, bool) and 400 <= number <= 599:
+            return number
+    return None
 
 
 def _listing_outcome(cause: BaseException | None) -> service_checks.Outcome:

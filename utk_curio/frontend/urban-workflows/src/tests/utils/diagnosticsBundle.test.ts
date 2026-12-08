@@ -408,6 +408,54 @@ describe("toMarkdown", () => {
     expect(toMarkdown(bundle)).not.toContain("### Status");
   });
 
+  test("gives the AI row under the status row, a line per model in the endpoint file's order", () => {
+    // Moments in the browser's time zone, so the words do not depend on it.
+    const at = (day: number, hours: number, minutes: number) => new Date(2026, 8, day, hours, minutes).toISOString();
+    const checked = { lastChecked: at(22, 13, 5), since: at(20, 9, 0) };
+    const counts = { requests: 120, failed: 2, inputTokens: 48210, outputTokens: 3115 };
+    const m = monitor();
+    m.generatedAt = at(22, 14, 3);
+    m.status = {
+      lastRound: at(22, 13, 5),
+      items: [
+        { id: "llm", group: "curio", name: null, sources: [], state: "online", reason: null, httpStatus: null,
+          failed: null, of: null, lastOnline: at(22, 13, 5), ...checked },
+      ],
+      models: [
+        { id: "llm:deepseek-chat", name: "deepseek-chat", default: true, state: "online", reason: null,
+          httpStatus: null, lastOnline: at(22, 13, 5), ...checked, ...counts },
+        { id: "llm:qwen3-coder", name: "qwen3-coder", default: false, state: "offline", reason: "http_status",
+          httpStatus: 502, lastOnline: at(22, 12, 5), ...checked, ...counts },
+        { id: "llm:gemma-3-27b", name: "gemma-3-27b", default: false, state: "query_issue", reason: "unreadable",
+          httpStatus: null, lastOnline: null, ...checked, ...counts },
+      ],
+    };
+    const md = toMarkdown({ ...bundle, monitor: m });
+    expect(md).toContain(
+      [
+        "- Language models: Online",
+        "",
+        "### AI",
+        "_1 of 3 online. Checked every hour; last check 13:05. Tokens, requests and failed over the last 7 days._",
+        "",
+        "- deepseek-chat (Curio default): Online",
+        "- qwen3-coder: Offline, last online 12:05 (Offline: HTTP 502)",
+        "- gemma-3-27b: Query issue, not working since checks began " +
+          "(Query issue: the model answers, but Curio cannot read the answer)",
+      ].join("\n")
+    );
+  });
+
+  test("leaves the AI row out without models, as with no endpoint file", () => {
+    const m = monitor();
+    m.status = { lastRound: null, items: [] };
+    expect(toMarkdown({ ...bundle, monitor: m })).toContain("### Status");
+    expect(toMarkdown({ ...bundle, monitor: m })).not.toContain("### AI");
+    m.status = { lastRound: null, items: [], models: [] };
+    expect(toMarkdown({ ...bundle, monitor: m })).toContain("### Status");
+    expect(toMarkdown({ ...bundle, monitor: m })).not.toContain("### AI");
+  });
+
   test("lists each model's performance in each window, every count in full", () => {
     const md = toMarkdown({ ...bundle, llm: llm() });
     expect(md).toContain("### LLM performance");
