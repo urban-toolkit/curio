@@ -105,6 +105,21 @@ describe("PackageCard - the square", () => {
   });
 });
 
+describe("PackageCard - the lower button", () => {
+  // Opened above, Remove's tooltip lay over Update and took a click aimed at
+  // it: the lowest button of the card opens its tooltip below.
+  it("opens Remove's tooltip below, clear of Update above it", () => {
+    renderCard({
+      isInstalled: true,
+      hasUpdate: true,
+      catalogRow: pkg({ version: "2.0.0" }),
+      onUninstall: jest.fn(),
+    });
+    expect(button("Update")).toBeTruthy();
+    expect(button("Remove from project")).toHaveAttribute("data-tooltip-side", "bottom");
+  });
+});
+
 describe("PackageCard - the square under the pointer", () => {
   beforeEach(() => {
     jest.useFakeTimers();

@@ -381,6 +381,17 @@ describe("the Scenario Catalog drawer's In project tab", () => {
     expect(mockActions.renameSet).toHaveBeenCalledWith("heights", "Building heights");
   });
 
+  test("a set's pencil opens its tooltip below, clear of the drawer's tabs over the list", async () => {
+    // Opened above, it lay over the tab buttons once the list had scrolled.
+    mockFlow.scenarios = [{ ...DOUBLED, set: "heights" }];
+    mockFlow.scenarioSets = [{ id: "heights", name: "Heights" }];
+    await openInProject();
+    expect(within(root()).getByRole("button", { name: "Rename Heights" })).toHaveAttribute(
+      "data-tooltip-side",
+      "bottom",
+    );
+  });
+
   test("a name another scenario of its set has is refused as it is typed", async () => {
     mockFlow.scenarios = [
       { ...DOUBLED, set: "heights" },

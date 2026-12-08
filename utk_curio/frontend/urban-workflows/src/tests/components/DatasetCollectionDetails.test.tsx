@@ -129,6 +129,43 @@ describe("a collection's details", () => {
     );
   });
 
+  it("opens a file's name below its thumbnail, clear of the tabs above the strip", async () => {
+    // Opened above, the first thumbnails' tooltips lay over the tab buttons.
+    // One file is drawn and one has no preview: both kinds of thumbnail.
+    const { createObjectURL, revokeObjectURL } = (global as any).URL;
+    (global as any).URL.createObjectURL = jest.fn(() => "blob:thumb");
+    (global as any).URL.revokeObjectURL = jest.fn();
+    (global as any).fetch = jest.fn((url: string) =>
+      Promise.resolve(
+        url.includes(`/media/${"a".repeat(16)}`)
+          ? { ok: true, blob: () => Promise.resolve(new Blob(["jpg"], { type: "image/jpeg" })) }
+          : { ok: false, status: 404 },
+      ),
+    );
+    try {
+      apiFetch.mockResolvedValue(
+        status({
+          samples: [
+            { fileId: "a".repeat(16), name: "x.jpg", kind: "image" },
+            { fileId: "b".repeat(16), name: "y.jpg", kind: "image" },
+          ],
+        }),
+      );
+      await renderPanel(item());
+      await waitFor(() => expect(screen.getByRole("img", { name: "x.jpg" }).tagName).toBe("IMG"));
+      expect(screen.getByRole("img", { name: "x.jpg" })).toHaveAttribute("data-tooltip-side", "bottom");
+      expect(await screen.findByRole("img", { name: "y.jpg has no preview" })).toHaveAttribute(
+        "data-tooltip-side",
+        "bottom",
+      );
+    } finally {
+      // Unmounted first: the drawn thumbnail gives its object URL back.
+      cleanup();
+      (global as any).URL.createObjectURL = createObjectURL;
+      (global as any).URL.revokeObjectURL = revokeObjectURL;
+    }
+  });
+
   it("says how many files a files resource's collection holds, and draws none of them", async () => {
     apiFetch.mockResolvedValue(status({ fileCount: 4, samples: [] }));
     await renderPanel(

@@ -142,3 +142,13 @@ describe("DatasetCard square", () => {
     });
   });
 });
+
+describe("DatasetCard lower button", () => {
+  // Opened above, Delete's tooltip lay over the button above it and took a
+  // click aimed there: the lowest button of the card opens its tooltip below.
+  test("Delete opens its tooltip below, clear of Remove above it", () => {
+    renderCard(card(), { isInstalled: true, onUninstall: jest.fn() });
+    expect(screen.getByRole("button", { name: "Remove from project" })).toBeInTheDocument();
+    expect(deleteButton()).toHaveAttribute("data-tooltip-side", "bottom");
+  });
+});

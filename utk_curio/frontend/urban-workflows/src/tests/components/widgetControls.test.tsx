@@ -22,6 +22,7 @@ import WidgetControl from "../../components/editing/widgets/WidgetControl";
 import WidgetsEditor from "../../components/editing/WidgetsEditor";
 import { placePoint } from "../../components/editing/widgets/LocationControl";
 import type { WidgetDef, WidgetValue } from "../../utils/widgets/widgetModel";
+import { getByTooltip } from "../_support/tooltips";
 
 function renderControl(widget: WidgetDef, value: WidgetValue = widget.default) {
   const onChange = jest.fn();
@@ -145,6 +146,8 @@ describe("choices", () => {
     expect([...add.options].map((o) => o.value)).toEqual(["", "walk", "drive"]);
     fireEvent.change(add, { target: { value: "walk" } });
     expect(onChange).toHaveBeenLastCalledWith(["walk", "bike"]);
+    // A chip's × says on hover what it takes off.
+    expect(getByTooltip(document.body, "Remove bike")).toBe(screen.getByRole("button", { name: "Remove bike" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove bike" }));
     expect(onChange).toHaveBeenLastCalledWith([]);
   });

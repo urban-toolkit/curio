@@ -201,6 +201,12 @@ describe('the account', () => {
     expect(screen.getByLabelText('user avatar').textContent).toBe('GH');
     expect(screen.queryByTestId('signout-button')).toBeNull();
   });
+
+  test("reads a name's first and last words, as a teammate's dock and a node's lock chip read it", () => {
+    mockUser = { user: { name: 'Ana María López', username: 'ana' }, signout: jest.fn(), enableUserAuth: false };
+    renderAt('/projects/x');
+    expect(screen.getByLabelText('user avatar').textContent).toBe('AL');
+  });
 });
 
 describe('a standalone dashboard', () => {

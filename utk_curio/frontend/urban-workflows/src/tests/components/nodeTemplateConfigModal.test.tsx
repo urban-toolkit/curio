@@ -24,6 +24,7 @@ jest.mock("../../registry/nodeRegistry", () => ({
 }));
 
 import { NodeTemplateConfigModal } from "../../components/packages/editing/NodeTemplateConfigModal";
+import { getByTooltip } from "../_support/tooltips";
 
 const descriptor = (over: Record<string, any> = {}) =>
   ({
@@ -277,6 +278,10 @@ describe("NodeTemplateConfigModal - port editor", () => {
     expect(
       within(inputs).getByLabelText("Remove Input ports port 1 type 1"),
     ).toBeDisabled();
+    // Its ✕ says on hover what it removes.
+    expect(getByTooltip(inputs, "Remove Input ports port 1 type 1")).toBe(
+      within(inputs).getByLabelText("Remove Input ports port 1 type 1"),
+    );
   });
 
   test("the row remove button drops only that row", () => {
@@ -285,6 +290,10 @@ describe("NodeTemplateConfigModal - port editor", () => {
 
     fireEvent.click(within(inputs).getByLabelText("Add Input ports port"));
     fireEvent.change(typeSelect("Input ports", 2, 1), { target: { value: "RASTER" } });
+    // Its ✕ says on hover what it removes.
+    expect(getByTooltip(inputs, "Remove Input ports port 1")).toBe(
+      within(inputs).getByLabelText("Remove Input ports port 1"),
+    );
     // Remove port 1; the appended one must survive with its edit intact.
     fireEvent.click(within(inputs).getByLabelText("Remove Input ports port 1"));
 

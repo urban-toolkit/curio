@@ -7,6 +7,7 @@ import { DiscoverySourceDetail } from '../../pages/discovery/DiscoverySourceDeta
 import { invalidateDiscoveryCatalogCache, notifyDiscoveryCatalogRefresh } from '../../services/discoveryCatalog';
 import type { DiscoveryCatalogResponse, DiscoverySourceRow } from '../../services/discoveryCatalog';
 import { SEARCH_WAIT, answerSearchesLate } from '../_support/discoverySearch';
+import { getByTooltip } from '../_support/tooltips';
 
 jest.mock('../../utils/authApi', () => ({
   apiFetch: jest.fn(),
@@ -238,6 +239,17 @@ describe('DiscoveryCatalogBrowse', () => {
     expect(tile.getByText('Token needed')).toBeInTheDocument();
   });
 
+  test("a card's glyph and mark keep their tooltips above: no search field or tab strip sits over the page's list", async () => {
+    // The canvas's drawer opens them to the right
+    // (discoveryCatalogDrawerTooltips.test.tsx); the page asks for no side.
+    apiFetch.mockResolvedValue(response([source()]));
+    renderPage();
+    await screen.findAllByText('Alpha Portal');
+    const tile = card('source.a.portal@1');
+    expect(getByTooltip(tile, 'Source')).not.toHaveAttribute('data-tooltip-side');
+    expect(getByTooltip(tile, 'Alpha Portal')).not.toHaveAttribute('data-tooltip-side');
+  });
+
   test('an empty roster explains itself rather than showing a blank grid', async () => {
     apiFetch.mockResolvedValue(response([]));
     renderPage();
@@ -251,6 +263,9 @@ describe('DiscoveryCatalogBrowse', () => {
     renderPage();
     expect(await screen.findByText('backend is down')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    // Its face is only ↻: hovering it says Retry, as the Node and Model
+    // Catalog pages' Retry does.
+    expect(getByTooltip(document.body, 'Retry')).toBe(screen.getByRole('button', { name: 'Retry' }));
   });
 
   test('a failed load does not say the deployment has no sources', async () => {
