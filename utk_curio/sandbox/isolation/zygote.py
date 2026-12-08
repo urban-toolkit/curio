@@ -690,18 +690,19 @@ def _read_request(connection):
     a plain read of it would drop them. A request sent with more than
     :data:`MAX_DESCRIPTORS` raises ``OSError``, and every descriptor taken
     is closed when the read of its line fails."""
-    first, descriptors, flags, _address = socket.recv_fds(
+    first, descriptors, flags = socket.recv_fds(
         connection, 1, MAX_DESCRIPTORS, getattr(socket, "MSG_CMSG_CLOEXEC", 0),
-    )
+    )[:3]
+    done = False
     try:
         if flags & getattr(socket, "MSG_CTRUNC", 0):
             raise OSError(errno.EMSGSIZE, f"a request is sent with at most {MAX_DESCRIPTORS} descriptors")
-        if first in (b"", b"\n"):
-            return b"", descriptors
-        return first + _read_line(connection), descriptors
-    except BaseException:
-        _close_descriptors(descriptors)
-        raise
+        line = b"" if first in (b"", b"\n") else first + _read_line(connection)
+        done = True
+        return line, descriptors
+    finally:
+        if not done:
+            _close_descriptors(descriptors)
 
 
 def _close_descriptors(descriptors):
