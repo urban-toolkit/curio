@@ -1478,31 +1478,21 @@ def test_an_add_of_a_layer_group_whose_second_layer_finds_no_room_leaves_the_fol
     assert _listed_in(bobs, project_id) & set(LAYERS) == set()
 
 
-@pytest.mark.parametrize("kind", LAYER_KINDS)
-def test_an_add_of_a_layer_group_that_finds_no_room_keeps_the_folder_another_dataflow_lists_by_then(
-    kind, file_db_app, db, tmp_path, monkeypatch,
-):
-    """bob adds a group of two layers the shared catalog holds to a dataflow
-    of his, and the add copies the first layer's folder into his store, which
-    held none. As the add is about to copy the second layer's, he adds the
-    first layer alone to another dataflow of his, which lists it. The second
-    layer then finds no room: the group's add answers 500 in its words and
-    its dataflow lists neither layer, his other dataflow lists the first
-    layer still, and his store holds that layer's folder whole, with its
-    index row where a dataset of its kind has one (:data:`LAYER_KINDS`). The
-    database is a file, as on a server (``file_db_app``), and every wait is
-    bounded."""
+def _a_layer_group_add_to_hold(file_db_app, db, tmp_path, monkeypatch, kind: str) -> SimpleNamespace:
+    """What the tests below of a group's add and an add of one of its layers
+    at once start from: bob, in the file database, as on a server
+    (``file_db_app``), with two dataflows, ``flows``; a shared catalog of the
+    test's own with a group of two layers of *kind* (:data:`LAYER_KINDS`),
+    ``layers``, neither in his store, whose folders there would be ``near``
+    and ``far``; no room in his store for the second layer's (``full``); and
+    the hold of the group's add, on the thread ``group``, as it is about to
+    copy the second layer's folder, the first layer's copied and listed by
+    then (``reached``, ``release``). ``add`` is bob's add of a dataset to a
+    dataflow of his: its status and the words of its error."""
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
     from utk_curio.backend.app.datasets.install import carry
-    from utk_curio.backend.app.datasets.repositories import index as index_repo
     from utk_curio.backend.tests._support.full_disk import NoRoom
-    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
-        STEP_SECONDS,
-        _held_at,
-        _output_in,
-        _release_and_join,
-        _start,
-    )
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import _held_at
 
     layers = (f"{kind}.layer-near", f"{kind}.layer-far")
     catalog = tmp_path / "catalog"
@@ -1510,8 +1500,7 @@ def test_an_add_of_a_layer_group_that_finds_no_room_keeps_the_folder_another_dat
     _two_layers(catalog, layers)
     bobs = _key(_account(db, "bob"))
     client = file_db_app.test_client()
-    group_flow = create_project(client, TOKENS["bob"], name="Bob's layers")
-    other_flow = create_project(client, TOKENS["bob"], name="Bob's street")
+    flows = [create_project(client, TOKENS["bob"], name=name) for name in ("Bob's layers", "Bob's street")]
     near, far = (dataset_dir(bobs, f"{layer}@1") for layer in layers)
     full = NoRoom(monkeypatch)
     full.fill(far)
@@ -1527,30 +1516,120 @@ def test_an_add_of_a_layer_group_that_finds_no_room_keeps_the_folder_another_dat
         ))
         return answer.status, answer.said
 
+    return SimpleNamespace(catalog=catalog, bobs=bobs, layers=layers, flows=flows, near=near, far=far, full=full,
+                           reached=reached, release=release, add=add)
+
+
+def _left_of_the_first_layer(held) -> tuple:
+    """After the group's add of :func:`_a_layer_group_add_to_hold`: the
+    layers each of bob's two dataflows lists, what his folder of the first
+    layer holds (its manifest's data file, and that file's bytes), and
+    whether the folder has its index row."""
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import _output_in
+
+    return (
+        _listed_in(held.bobs, held.flows[0]) & set(held.layers),
+        _listed_in(held.bobs, held.flows[1]) & set(held.layers),
+        _output_in(held.near),
+        index_repo.get_by_dir(held.bobs, held.near.name) is not None,
+    )
+
+
+def _the_first_layer_kept(held) -> tuple:
+    """:func:`_left_of_the_first_layer` where the group's dataflow lists
+    neither layer, bob's other dataflow lists the first, and his store holds
+    the first layer's folder whole, with its index row where a dataset of
+    its kind has one (:data:`LAYER_KINDS`)."""
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+
+    data = (held.catalog / held.near.name / "data" / "layer.csv").read_bytes()
+    return set(), {held.layers[0]}, ("data/layer.csv", data), index_repo.origin_for_dir(held.near.name) is not None
+
+
+@pytest.mark.parametrize("kind", LAYER_KINDS)
+def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_dataflow_listed_meanwhile(
+    kind, file_db_app, db, tmp_path, monkeypatch,
+):
+    """bob adds a group of two layers the shared catalog holds to a dataflow
+    of his, and the add copies the first layer's folder into his store, which
+    held none. As the add is about to copy the second layer's, he adds the
+    first layer alone to another dataflow of his, which lists it. The second
+    layer then finds no room: the group's add answers 500 in its words and
+    its dataflow lists neither layer, his other dataflow lists the first
+    layer still, and his store holds that layer's folder whole, with its
+    index row where a dataset of its kind has one. Every wait is bounded."""
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
+        STEP_SECONDS,
+        _release_and_join,
+        _start,
+    )
+
+    held = _a_layer_group_add_to_hold(file_db_app, db, tmp_path, monkeypatch, kind)
     ended = threading.Event()
     threads: list = []
     try:
-        group = _start(threads, "group", lambda: add(group_flow, LAYER_GROUP))
-        reached_in_time = reached.wait(STEP_SECONDS)
+        group = _start(threads, "group", lambda: held.add(held.flows[0], LAYER_GROUP))
+        reached_in_time = held.reached.wait(STEP_SECONDS)
         assert reached_in_time, "the group's add never copied the second layer's folder"
-        alone = _start(threads, "alone", lambda: add(other_flow, layers[0]), ended=ended)
+        alone = _start(threads, "alone", lambda: held.add(held.flows[1], held.layers[0]), ended=ended)
         ended_in_time = ended.wait(STEP_SECONDS)
         assert ended_in_time, "the add of the first layer alone never ended"
     finally:
-        _release_and_join(threads, release)
+        _release_and_join(threads, held.release)
 
-    assert full.failed, "the group's add wrote nothing where the disk had no room"
+    assert held.full.failed, "the group's add wrote nothing where the disk had no room"
     status, said = group.get("value") or (None, "")
     assert (alone.get("value"), status, "The files of " in said, said.endswith(NO_ROOM)) == (
         (200, ""), 500, True, True,
     ), (alone, group)
-    assert (_listed_in(bobs, group_flow) & set(layers), _listed_in(bobs, other_flow) & set(layers)) == (
-        set(), {layers[0]},
+    assert _left_of_the_first_layer(held) == _the_first_layer_kept(held)
+
+
+@pytest.mark.parametrize("kind", LAYER_KINDS)
+def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_dataflow_is_about_to_list(
+    kind, file_db_app, db, tmp_path, monkeypatch,
+):
+    """As the test above, but the add of the first layer alone is held once
+    it found the layer's folder in his store, as it is about to list the
+    layer in his other dataflow, while the second layer finds no room and the
+    group's add takes back what it added. Once both ended, the answers, the
+    dataflows and his store are as above. The group's add ends before the add
+    alone is let go where it does not wait for it, and after where it does:
+    only what is left at the end is asserted."""
+    from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
+        STEP_SECONDS,
+        _held_at,
+        _release_and_join,
+        _start,
     )
-    data = (catalog / near.name / "data" / "layer.csv").read_bytes()
-    assert (_output_in(near), index_repo.get_by_dir(bobs, near.name) is not None) == (
-        ("data/layer.csv", data), index_repo.origin_for_dir(near.name) is not None,
-    ), "his store lost the folder, or the row, of the layer his other dataflow lists"
+
+    held = _a_layer_group_add_to_hold(file_db_app, db, tmp_path, monkeypatch, kind)
+    about_to_list, release_alone = _held_at(monkeypatch, InstalledDatasetRepository, "mutate_refs", "alone")
+    group_ended = threading.Event()
+    threads: list = []
+    try:
+        group = _start(threads, "group", lambda: held.add(held.flows[0], LAYER_GROUP), ended=group_ended)
+        reached_in_time = held.reached.wait(STEP_SECONDS)
+        assert reached_in_time, "the group's add never copied the second layer's folder"
+        alone = _start(threads, "alone", lambda: held.add(held.flows[1], held.layers[0]))
+        about_to_list_in_time = about_to_list.wait(STEP_SECONDS)
+        assert about_to_list_in_time, "the add of the first layer alone never came to list it"
+        held.release.set()
+        # Not asserted: a group's add that waits for the add alone ends only
+        # once that add is let go, below.
+        group_ended.wait(STEP_SECONDS)
+    finally:
+        held.release.set()
+        _release_and_join(threads, release_alone)
+
+    assert held.full.failed, "the group's add wrote nothing where the disk had no room"
+    status, said = group.get("value") or (None, "")
+    assert (alone.get("value"), status, "The files of " in said, said.endswith(NO_ROOM)) == (
+        (200, ""), 500, True, True,
+    ), (alone, group)
+    assert _left_of_the_first_layer(held) == _the_first_layer_kept(held)
 
 
 def test_an_open_whose_cut_short_copy_cannot_be_removed_says_why(client, people, monkeypatch):
