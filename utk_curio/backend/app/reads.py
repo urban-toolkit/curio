@@ -1,15 +1,22 @@
 """The reads the backend makes of a dataset's files: a dataset's extent, the
-zip of a dataset of several parts, and a page of a GeoParquet file's rows
-and its GeoJSON.
+zip of a dataset of several parts, a page of a GeoParquet file's rows and its
+GeoJSON, and an imported GeoPackage's, OpenStreetMap extract's or
+shapefile's GeoParquet.
 
 With isolation on (``media_dirs.isolation_on``) the sandbox makes each, in a
 process of its own (its ``POST /read``); with it off, this process makes it.
 Either way the same function makes it (``sandbox/reads/kinds.py``).
+
+A file a read is made of that lies in no folder the sandbox reads from
+(``sandbox/reads.read_folders``), an upload among them, is written first in
+the read inbox, ``<state>/read-inbox`` (:func:`inbox_folder`).
 """
 from __future__ import annotations
 
 import json
+import os
 import shutil
+from pathlib import Path
 
 #: The header the sandbox's ``/read`` sends a read's answer in when it
 #: answers with the file the read wrote (``sandbox/app/api.py``).
@@ -83,6 +90,58 @@ def _read_by_the_sandbox(kind, files, options, into):
         return json.loads(response.headers[ANSWER_HEADER] or "null")
     finally:
         response.close()
+
+
+def inbox_folder() -> Path:
+    """A new folder of its own in the read inbox, ``<state>/read-inbox``,
+    which only the server's account enters (``0700``). The caller removes
+    it."""
+    import tempfile
+
+    from utk_curio.backend.app.common.user_storage import curio_root
+
+    inbox = curio_root() / "read-inbox"
+    inbox.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(inbox, 0o700)
+    return Path(tempfile.mkdtemp(dir=inbox))
+
+
+def in_the_inbox(paths) -> Path:
+    """A new inbox folder (:func:`inbox_folder`) holding a copy of each file
+    of *paths* under its own name, which a read's process may read. A link
+    is refused (``reads.ReadRefused``, 403), not followed."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    folder = inbox_folder()
+    try:
+        for path in map(Path, paths):
+            if path.is_symlink():
+                raise ReadRefused(403, "a-link", f"{path.name} is a link, which a read does not follow.")
+            shutil.copyfile(path, folder / path.name)
+            os.chmod(folder / path.name, 0o644)
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    return folder
+
+
+def converted_layers(kind, blob, name) -> list:
+    """The layers the read *kind* converts the upload *blob* into, written
+    in the read inbox as *name*: ``[(layer, Parquet bytes, features, has
+    geometry)]`` (``imports.unpack_layers``). Raises as :func:`read` does,
+    and ``ValueError`` for a converted file that does not read."""
+    from utk_curio.sandbox.reads.imports import unpack_layers
+
+    folder = inbox_folder()
+    try:
+        source = folder / name
+        source.write_bytes(blob)
+        os.chmod(source, 0o644)
+        target = folder / "layers"
+        read(kind, [source], into=target)
+        return unpack_layers(target)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _json_of(response) -> dict:

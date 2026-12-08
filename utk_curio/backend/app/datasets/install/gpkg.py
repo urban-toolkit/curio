@@ -24,17 +24,16 @@ Two things genuinely differ from the OSM path:
 
 Geospatial libraries are imported lazily and failures degrade to a user-facing
 ``GpkgError``, mirroring ``osm_pbf`` - the framework declares only non-geo deps.
+
+The layers are read and converted by the read ``import.gpkg``
+(``sandbox/reads/imports.py``, through ``backend/app/reads.py``): by the
+sandbox, in a process of its own, when isolation is on.
 """
 
 from __future__ import annotations
 
-import logging
 import re
-import tempfile
 from dataclasses import dataclass
-from pathlib import Path
-
-logger = logging.getLogger(__name__)
 
 #: Layer names come from inside the uploaded file, so they are attacker-supplied
 #: and reach a filename. ``secure_filename`` has already run on the upload's own
@@ -88,70 +87,25 @@ def _import_geo():
     return gpd, pd, pyogrio
 
 
-def _to_wgs84(gdf, layer_name: str):
-    """Reproject *gdf* to EPSG:4326, or declare it when it says nothing.
-
-    ``set_crs`` on a layer that already has one is a relabel, not a transform,
-    so the two cases are kept strictly apart: declare only when ``crs is None``.
-    """
-    if gdf.crs is None:
-        logger.info("GeoPackage layer %s declares no CRS; assuming EPSG:4326", layer_name)
-        return gdf.set_crs("EPSG:4326")
-    try:
-        if gdf.crs.to_epsg() == 4326:
-            return gdf
-    except Exception:  # noqa: BLE001 - an exotic CRS with no EPSG code still reprojects
-        pass
-    return gdf.to_crs("EPSG:4326")
-
-
 def convert_gpkg_layers(gpkg_bytes: bytes) -> list[GpkgLayer]:
     """Convert GeoPackage bytes to one parquet per layer.
 
     Spatial layers become GeoParquet in EPSG:4326; attribute-only tables become
-    plain parquet. Raises :class:`GpkgError` when the geo stack is unavailable,
-    the file is not a readable GeoPackage, or it holds nothing importable.
+    plain parquet (``imports.gpkg_layers``). Raises :class:`GpkgError` when the
+    geo stack is unavailable, the file is not a readable GeoPackage, it holds
+    nothing importable, or its read could not be made, in the words that say
+    so.
     """
-    gpd, _pd, pyogrio = _import_geo()
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
-    with tempfile.TemporaryDirectory() as tmp:
-        src = Path(tmp) / "input.gpkg"
-        src.write_bytes(gpkg_bytes)
-
-        try:
-            listed = [(str(name), geom) for name, geom in pyogrio.list_layers(src)]
-        except Exception as exc:  # noqa: BLE001
-            raise GpkgError(
-                "Could not read the GeoPackage file - it may be corrupt or not "
-                "a valid .gpkg."
-            ) from exc
-
-        layers: list[GpkgLayer] = []
-        for name, geom_type in listed:
-            try:
-                frame = gpd.read_file(src, layer=name, engine="pyogrio")
-            except Exception:  # noqa: BLE001 - skip a single unreadable layer
-                logger.warning("Skipping unreadable GeoPackage layer %s", name, exc_info=True)
-                continue
-            if len(frame) == 0:
-                continue
-
-            # list_layers reports None for a table with no geometry column.
-            has_geometry = geom_type is not None and hasattr(frame, "crs")
-            if has_geometry:
-                frame = _to_wgs84(frame, name)
-
-            out = Path(tmp) / f"{safe_layer_name(name)}.parquet"
-            frame.to_parquet(out)
-            layers.append(
-                GpkgLayer(
-                    name=name,
-                    parquet_bytes=out.read_bytes(),
-                    feature_count=int(len(frame)),
-                    has_geometry=bool(has_geometry),
-                )
-            )
-
-        if not layers:
-            raise GpkgError("The GeoPackage contains no importable layers.")
-        return layers
+    _import_geo()
+    try:
+        converted = reads.converted_layers("import.gpkg", gpkg_bytes, "input.gpkg")
+    except (ReadRefused, ReadFailed, SandboxTransportError, ValueError) as exc:
+        raise GpkgError(str(exc)) from exc
+    return [
+        GpkgLayer(name=name, parquet_bytes=data, feature_count=features, has_geometry=geometry)
+        for name, data, features, geometry in converted
+    ]

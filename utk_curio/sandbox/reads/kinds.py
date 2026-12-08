@@ -211,6 +211,36 @@ def geo_geojson(values, options, folder):
     return {"geo": True}, [(GEOJSON_FILE, "application/geo+json")]
 
 
+def import_gpkg(values, options, folder):
+    """The layers of the GeoPackage *values* holds, as the Data Catalog
+    imports them (``imports.gpkg_layers``), in one file
+    (``imports.pack_layers``)."""
+    from utk_curio.sandbox.reads import LAYERS_FILE, imports
+
+    imports.pack_layers(imports.gpkg_layers(values[0], folder), os.path.join(folder, LAYERS_FILE))
+    return None, [(LAYERS_FILE, "application/octet-stream")]
+
+
+def import_osm_pbf(values, options, folder):
+    """The layers of the OpenStreetMap extract *values* holds, as the Data
+    Catalog imports them (``imports.osm_pbf_layers``), in one file
+    (``imports.pack_layers``)."""
+    from utk_curio.sandbox.reads import LAYERS_FILE, imports
+
+    imports.pack_layers(imports.osm_pbf_layers(values[0], folder), os.path.join(folder, LAYERS_FILE))
+    return None, [(LAYERS_FILE, "application/octet-stream")]
+
+
+def import_shapefile(values, options, folder):
+    """The shapefile *values* holds, with its siblings, as the Data Catalog
+    imports it (``imports.shapefile_parquet``), answered with how many
+    ``features`` it holds."""
+    from utk_curio.sandbox.reads import PARQUET_FILE, imports
+
+    features = imports.shapefile_parquet(values[0], os.path.join(folder, PARQUET_FILE))
+    return {"features": features}, [(PARQUET_FILE, "application/vnd.apache.parquet")]
+
+
 def _json_limit(options) -> int:
     """The most JSON a zip's read decompresses of a part: the request's
     ``maxJsonBytes``, else the one every read of a compressed list or dict
@@ -272,4 +302,7 @@ KINDS = {
     "bundle.zip": bundle_zip,
     "geo.preview": geo_preview,
     "geo.geojson": geo_geojson,
+    "import.gpkg": import_gpkg,
+    "import.osm_pbf": import_osm_pbf,
+    "import.shapefile": import_shapefile,
 }

@@ -6,20 +6,30 @@ source (``discovery/application/storage_acquire.py``).
 
 The ``.shp`` must have its ``.dbf`` and ``.shx`` beside it with the same name;
 a ``.prj`` and ``.cpg`` are read when they are there.
+
+The shapefile is read and converted by the read ``import.shapefile``
+(``sandbox/reads/imports.py``, through ``backend/app/reads.py``): by the
+sandbox, in a process of its own, when isolation is on, from a copy of it and
+its siblings in the read inbox.
 """
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 
 def shapefile_to_parquet(shp: Path, dest: Path) -> int:
     """Convert a shapefile with its siblings to GeoParquet in EPSG:4326 at
-    *dest*, and return how many features it holds."""
-    import geopandas as gpd
+    *dest*, and return how many features it holds. A shapefile that cannot
+    be read raises the read's refusal (``reads.ReadRefused``) in the
+    reader's own words."""
+    from utk_curio.backend.app import reads
+    from utk_curio.sandbox.util.catalog_helpers import files_read_beside
 
-    frame = gpd.read_file(shp)
-    if frame.crs is not None and frame.crs.to_epsg() != 4326:
-        frame = frame.to_crs(4326)
-    frame.to_parquet(dest)
-    return int(len(frame))
+    folder = reads.in_the_inbox([shp, *files_read_beside(shp)])
+    try:
+        answer = reads.read("import.shapefile", [folder / Path(shp).name], into=dest)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return int(answer["features"])

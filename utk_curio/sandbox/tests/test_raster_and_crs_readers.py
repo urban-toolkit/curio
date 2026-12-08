@@ -132,6 +132,9 @@ ALLOWED = {
     ("sandbox/reads/geo_open.py", "vector_info"): (
         1, "asks GDAL what a vector file holds, its extent and coordinate system among it",
     ),
+    ("sandbox/reads/geo_open.py", "layers"): (1, "lists a vector file's layers with GDAL"),
+    ("sandbox/reads/geo_open.py", "with_crs"): (1, "declares the coordinate system of a frame whose file named none"),
+    ("sandbox/reads/geo_open.py", "in_crs"): (1, "turns a frame's coordinates into another coordinate system"),
     ("sandbox/reads/geo_open.py", "crs_to_wgs84_box"): (
         4, "builds the coordinate system a file names and turns a box in it into longitude and latitude",
     ),
@@ -143,18 +146,6 @@ ALLOWED = {
 #: the third imported and combined files and coordinate systems, the fourth
 #: thumbnails and collection details.
 NOT_YET_MOVED = {
-    ("backend/app/datasets/install/gpkg.py", "_to_wgs84"): (
-        2, 3, "turns an imported GeoPackage layer into longitude and latitude",
-    ),
-    ("backend/app/datasets/install/gpkg.py", "convert_gpkg_layers"): (
-        2, 3, "lists and reads an imported GeoPackage's layers",
-    ),
-    ("backend/app/datasets/install/osm_pbf.py", "convert_osm_pbf_layers"): (
-        3, 3, "lists and reads an imported OpenStreetMap extract's layers and sets their coordinate system",
-    ),
-    ("backend/app/datasets/install/shapefile.py", "shapefile_to_parquet"): (
-        2, 3, "reads an imported shapefile and turns it into longitude and latitude",
-    ),
     ("backend/app/discovery/application/combine_tables.py", "_combine_geo"): (
         2, 3, "reads the geo files a source holds and turns them into longitude and latitude",
     ),

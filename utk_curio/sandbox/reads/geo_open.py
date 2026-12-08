@@ -134,6 +134,29 @@ def vector_info(path, **options):
     return pyogrio.read_info(path, **options)
 
 
+def layers(path):
+    """The layers of the vector file at *path*, as GDAL lists them: each
+    one's name and geometry type, None for a table with no geometry."""
+    require("vector")
+    import pyogrio
+
+    return pyogrio.list_layers(path)
+
+
+def with_crs(frame, crs):
+    """*frame* declared in the coordinate system *crs* names, its
+    coordinates left as they are, for a frame whose file named none."""
+    require("crs")
+    return frame.set_crs(crs)
+
+
+def in_crs(frame, crs):
+    """*frame* with its coordinates turned into the coordinate system *crs*
+    names."""
+    require("crs")
+    return frame.to_crs(crs)
+
+
 def crs_to_wgs84_box(crs, box):
     """*box*, ``[west, south, east, north]`` in the coordinate system *crs*
     names (a file's own words for it), in longitude and latitude

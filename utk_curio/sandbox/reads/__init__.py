@@ -33,6 +33,11 @@ ZIP_FILE = "bundle.zip"
 PREVIEW_FILE = "preview.json"
 #: The file ``geo.geojson`` writes: a GeoParquet file as GeoJSON.
 GEOJSON_FILE = "export.geojson"
+#: The file ``import.gpkg`` and ``import.osm_pbf`` write: each layer's
+#: Parquet, listed first (``imports.pack_layers``).
+LAYERS_FILE = "layers"
+#: The file ``import.shapefile`` writes: the shapefile as GeoParquet.
+PARQUET_FILE = "import.parquet"
 
 #: How many bytes of a result file are read at a time when it is streamed.
 CHUNK_BYTES = 1 << 20
@@ -113,9 +118,11 @@ def read_folders() -> list:
     """The folders a file the backend names for a read must lie in, their
     links followed: those a sandbox whose isolation is on closes to node
     runs and stages from by link (``hardening.HARDLINK_SOURCES``, under the
-    launch folder), the store, the folders of each account's files and of
-    fetched files where the server keeps its state (``CURIO_STATE_DIR``, its
-    test rig's when ``CURIO_TESTING`` is on), the Data Catalog
+    launch folder), the store, the folders of each account's files, of
+    fetched files and of the backend's read inbox, where it writes a file a
+    read is made of first (``backend/app/reads.py``), where the server keeps
+    its state (``CURIO_STATE_DIR``, its test rig's when ``CURIO_TESTING`` is
+    on), the Data Catalog
     (``CURIO_CATALOG_ROOT``, and the shipped ``datasets/``), and the folders
     of Workspace data and of Curio's sample data
     (``data_roots.data_root_dirs``)."""
@@ -133,7 +140,7 @@ def read_folders() -> list:
     states = [state]
     if os.environ.get("CURIO_TESTING", "").strip().lower() in ("1", "true", "yes"):
         states.append(os.path.join(state, "test"))
-    folders += [os.path.join(top, name) for top in states for name in ("users", "fetched")]
+    folders += [os.path.join(top, name) for top in states for name in ("users", "fetched", "read-inbox")]
     folders += [str(_shared_data_dir()), str(shipped.path("datasets"))]
     folders += [str(data) for data in data_root_dirs()]
     if os.environ.get("CURIO_CATALOG_ROOT", "").strip():

@@ -1,0 +1,185 @@
+"""Imported vector files as the Data Catalog keeps them: a GeoPackage's layers,
+an OpenStreetMap extract's layers and a shapefile, each as Parquet, its
+geometry in longitude and latitude (EPSG:4326). The reads ``import.gpkg``,
+``import.osm_pbf`` and ``import.shapefile`` (``kinds.py``) make them, and the
+backend's importers (``backend/app/datasets/install/``) take what they write.
+
+A read of several layers writes them in one file (:func:`pack_layers`): a
+line of JSON that lists each layer, then each layer's Parquet in that order,
+which :func:`unpack_layers` reads back.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+
+logger = logging.getLogger(__name__)
+
+#: The most bytes the list of a file of layers may take (:func:`unpack_layers`).
+MAX_LIST_BYTES = 1 << 20
+
+
+def _refused(message):
+    """The refusal of an import, in the words a page shows."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    return ReadRefused(422, "not-importable", message)
+
+
+def gpkg_layers(src, folder) -> list:
+    """Each layer of the GeoPackage at *src* as Parquet in *folder*: a
+    spatial layer as GeoParquet in EPSG:4326 (:func:`_to_wgs84`), an
+    attribute-only table as plain Parquet, kept rather than dropped.
+    ``[(name, file, features, has geometry)]``; a layer that does not read,
+    or holds no rows, is left out. Refused when the file is not a readable
+    GeoPackage or holds nothing importable."""
+    from utk_curio.sandbox.reads import geo_open
+
+    try:
+        listed = [(str(name), geom) for name, geom in geo_open.layers(src)]
+    except Exception as exc:  # noqa: BLE001
+        raise _refused("Could not read the GeoPackage file - it may be corrupt or not a valid .gpkg.") from exc
+
+    layers = []
+    for index, (name, geom_type) in enumerate(listed):
+        try:
+            frame = geo_open.vector(src, layer=name, engine="pyogrio")
+        except Exception:  # noqa: BLE001 - skip a single unreadable layer
+            logger.warning("Skipping unreadable GeoPackage layer %s", name, exc_info=True)
+            continue
+        if len(frame) == 0:
+            continue
+        # list_layers reports None for a table with no geometry column.
+        has_geometry = geom_type is not None and hasattr(frame, "crs")
+        if has_geometry:
+            frame = _to_wgs84(frame, name)
+        out = os.path.join(folder, f"layer-{index}.parquet")
+        frame.to_parquet(out)
+        layers.append((name, out, int(len(frame)), bool(has_geometry)))
+
+    if not layers:
+        raise _refused("The GeoPackage contains no importable layers.")
+    return layers
+
+
+def _to_wgs84(gdf, layer_name: str):
+    """Reproject *gdf* to EPSG:4326, or declare it when it says nothing.
+
+    Declaring a coordinate system on a layer that already has one is a
+    relabel, not a transform, so the two cases are kept strictly apart:
+    declare only when ``crs is None``. Relabelling a layer authored in
+    another system would move it to a different place on Earth.
+    """
+    from utk_curio.sandbox.reads import geo_open
+
+    if gdf.crs is None:
+        logger.info("GeoPackage layer %s declares no CRS; assuming EPSG:4326", layer_name)
+        return geo_open.with_crs(gdf, "EPSG:4326")
+    try:
+        already = gdf.crs.to_epsg() == 4326
+    except Exception:  # noqa: BLE001
+        # An exotic CRS with no EPSG code still reprojects.
+        already = False
+    return gdf if already else geo_open.in_crs(gdf, "EPSG:4326")
+
+
+def osm_pbf_layers(src, folder) -> list:
+    """Each non-empty layer of the OpenStreetMap extract at *src* (points,
+    lines, multipolygons, ...) as GeoParquet in *folder*, declared in
+    EPSG:4326 when GDAL names no coordinate system, as every OSM layer is.
+    ``[(name, file, features, True)]``; a layer that does not read is left
+    out. Refused when the file is not a readable extract or has no
+    features in any layer."""
+    from utk_curio.sandbox.reads import geo_open
+
+    try:
+        names = [name for name, _geom in geo_open.layers(src)]
+    except Exception as exc:  # noqa: BLE001
+        raise _refused(
+            "Could not read the OSM PBF file - it may be corrupt or not a valid OpenStreetMap PBF extract."
+        ) from exc
+
+    layers = []
+    for index, name in enumerate(names):
+        try:
+            gdf = geo_open.vector(src, layer=name, engine="pyogrio")
+        except Exception:  # noqa: BLE001 - skip a single unreadable layer
+            logger.debug("Skipping unreadable OSM layer %s", name, exc_info=True)
+            continue
+        if len(gdf) == 0:
+            continue
+        if gdf.crs is None:
+            gdf = geo_open.with_crs(gdf, "EPSG:4326")
+        out = os.path.join(folder, f"layer-{index}.parquet")
+        gdf.to_parquet(out)
+        layers.append((name, out, int(len(gdf)), True))
+
+    if not layers:
+        raise _refused("The OSM PBF extract contains no importable features.")
+    return layers
+
+
+def shapefile_parquet(shp, dest) -> int:
+    """The shapefile at *shp*, with the ``.dbf`` and ``.shx`` beside it and
+    its ``.prj`` and ``.cpg`` when they are there, as GeoParquet in EPSG:4326
+    at *dest*; how many features it holds."""
+    from utk_curio.sandbox.reads import geo_open
+
+    frame = geo_open.vector(shp)
+    if frame.crs is not None and frame.crs.to_epsg() != 4326:
+        frame = geo_open.in_crs(frame, 4326)
+    frame.to_parquet(dest)
+    return int(len(frame))
+
+
+def pack_layers(layers, path) -> None:
+    """Write *layers*, ``[(name, file, features, has geometry)]``, into the
+    one file *path*: a line of JSON that lists each layer's ``name``, the
+    ``bytes`` of its file, its ``features`` and whether it has a
+    ``geometry``, then each file's bytes in that order. Each file is
+    removed once it is in."""
+    listing = [
+        {"name": str(name), "bytes": os.path.getsize(file), "features": int(features), "geometry": bool(geometry)}
+        for name, file, features, geometry in layers
+    ]
+    with open(path, "wb") as target:
+        target.write(json.dumps(listing).encode("utf-8") + b"\n")
+        for _name, file, _features, _geometry in layers:
+            with open(file, "rb") as source:
+                shutil.copyfileobj(source, target, 1 << 20)
+            os.remove(file)
+
+
+def unpack_layers(path) -> list:
+    """The layers :func:`pack_layers` wrote into the file at *path*:
+    ``[(name, Parquet bytes, features, has geometry)]``. Raises
+    ``ValueError`` for a file that is not one: a list longer than
+    :data:`MAX_LIST_BYTES` or not of layers, or sizes that do not add up to
+    the file's."""
+    with open(path, "rb") as source:
+        size = os.fstat(source.fileno()).st_size
+        line = source.readline(MAX_LIST_BYTES + 1)
+        if not line.endswith(b"\n"):
+            raise ValueError("the converted file's list of layers is cut short or too long")
+        listing = json.loads(line)
+        if not isinstance(listing, list) or not all(_a_layer(entry) for entry in listing):
+            raise ValueError("the converted file does not list its layers")
+        if sum(entry["bytes"] for entry in listing) != size - len(line):
+            raise ValueError("the converted file's layers do not add up to its size")
+        return [
+            (entry["name"], source.read(entry["bytes"]), entry["features"], entry["geometry"])
+            for entry in listing
+        ]
+
+
+def _a_layer(entry) -> bool:
+    """Whether *entry* of a list of layers names one, as
+    :func:`pack_layers` writes it."""
+    return (
+        isinstance(entry, dict) and isinstance(entry.get("name"), str)
+        and type(entry.get("bytes")) is int and entry["bytes"] >= 0
+        and type(entry.get("features")) is int and entry["features"] >= 0
+        and type(entry.get("geometry")) is bool
+    )
