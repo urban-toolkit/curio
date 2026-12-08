@@ -162,6 +162,8 @@ export const DatasetGroupRow = memo(function DatasetGroupRow({
   const groupFormat = layerGroupFormat(group);
   const formatLabel = DATASET_FORMAT_LABEL[groupFormat];
   const formatChipClass = rowStyles[`chip_${groupFormat}`] ?? rowStyles.formatChip;
+  // The caret's name, to a screen reader and in its tooltip: it shows only a chevron.
+  const caretLabel = `${open ? "Collapse" : "Expand"} ${group.title}: ${formatLabel} import with ${layerCount} layer${layerCount === 1 ? "" : "s"}`;
   // Dragging the parent creates one node loading ALL layers (the full import).
   const dragPayload = useMemo(() => createOsmGroupDragPayload(group), [group]);
 
@@ -239,7 +241,11 @@ export const DatasetGroupRow = memo(function DatasetGroupRow({
           className={rowStyles.groupCaretButton}
           onClick={() => setOpen((value) => !value)}
           aria-expanded={open}
-          aria-label={`${open ? "Collapse" : "Expand"} ${group.title}: ${formatLabel} import with ${layerCount} layer${layerCount === 1 ? "" : "s"}`}
+          aria-label={caretLabel}
+          data-tooltip={caretLabel}
+          // To its right, as its row's: the layer reads the side from the
+          // element that carries the words.
+          data-tooltip-side="right"
         >
           <FontAwesomeIcon
             icon={open ? faChevronUp : faChevronDown}

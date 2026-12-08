@@ -195,6 +195,7 @@ export const DiscoveryCatalogDrawer: React.FC<DiscoveryCatalogDrawerProps> = ({
                       type="button"
                       className={browseStyles.browseBannerDismiss}
                       aria-label="Retry"
+                      data-tooltip="Retry"
                       onClick={reload}
                     >
                       ↻

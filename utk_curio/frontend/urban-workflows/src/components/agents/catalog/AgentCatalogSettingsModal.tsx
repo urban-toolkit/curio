@@ -125,6 +125,10 @@ const SettingEditor: React.FC<{
     setRows((prev) => prev.map((row, i) => (i === index ? { ...row, [name]: text } : row)));
   };
 
+  // A row's × names the row it removes, by its first field, to a screen
+  // reader and in its tooltip.
+  const removeLabel = (row: Row, index: number) => `Remove ${row[item.fields[0].name] || `row ${index + 1}`}`;
+
   return (
     <section className={styles.setting} aria-labelledby={`setting-${setting.key}`}>
       <h3 id={`setting-${setting.key}`} className={styles.settingTitle}>
@@ -167,7 +171,8 @@ const SettingEditor: React.FC<{
                   <button
                     type="button"
                     className={styles.remove}
-                    aria-label={`Remove ${row[item.fields[0].name] || `row ${index + 1}`}`}
+                    aria-label={removeLabel(row, index)}
+                    data-tooltip={removeLabel(row, index)}
                     onClick={() => {
                       setSaved(false);
                       setRows((prev) => prev.filter((_, i) => i !== index));

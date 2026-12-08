@@ -282,7 +282,12 @@ export function WidgetControl({ widget, value, onChange, disabled = false, ariaL
                     if (!disabled) commit(selected.filter((c) => c !== choice));
                   }}
                   deleteIcon={
-                    <span role="button" aria-label={`Remove ${choice}`} style={{ fontSize: 14, lineHeight: 1 }}>
+                    <span
+                      role="button"
+                      aria-label={`Remove ${choice}`}
+                      data-tooltip={`Remove ${choice}`}
+                      style={{ fontSize: 14, lineHeight: 1 }}
+                    >
                       ×
                     </span>
                   }

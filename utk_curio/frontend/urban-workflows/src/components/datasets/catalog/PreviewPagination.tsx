@@ -90,6 +90,7 @@ export const PreviewPagination: React.FC<PreviewPaginationProps> = ({
           className={styles.pageButton}
           disabled={page <= 1 || disabled}
           aria-label="Previous page"
+          data-tooltip="Previous page"
           onClick={() => onPageChange(Math.max(1, page - 1))}
         >
           -
@@ -118,6 +119,7 @@ export const PreviewPagination: React.FC<PreviewPaginationProps> = ({
           className={styles.pageButton}
           disabled={page >= totalPages || disabled || totalRows === 0}
           aria-label="Next page"
+          data-tooltip="Next page"
           onClick={() => onPageChange(Math.min(totalPages, page + 1))}
         >
           +
