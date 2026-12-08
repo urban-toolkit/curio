@@ -1597,13 +1597,14 @@ def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_datafl
 def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_dataflow_is_about_to_list(
     kind, file_db_app, db, tmp_path, monkeypatch,
 ):
-    """As the test above, but the add of the first layer alone is held once
-    it found the layer's folder in his store, as it is about to list the
-    layer in his other dataflow, while the second layer finds no room and the
-    group's add takes back what it added. Once both ended, the answers, the
-    dataflows and his store are as above. The group's add ends before the add
-    alone is let go where it does not wait for it, and after where it does:
-    only what is left at the end is asserted."""
+    """As the test above, but the add of the first layer alone is held where
+    it is about to list the layer in his other dataflow, while the second
+    layer finds no room and the group's add takes back what it added. The
+    add alone comes to list the layer only after the group's add ends: the
+    waits for it to come there and for the group's add to end are bounded
+    and not asserted, and the add alone is let go once the group's add
+    ended. Once both ended, the answers, the dataflows and his store are as
+    above."""
     from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
     from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
         STEP_SECONDS,
@@ -1621,11 +1622,11 @@ def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_datafl
         reached_in_time = held.reached.wait(STEP_SECONDS)
         assert reached_in_time, "the group's add never copied the second layer's folder"
         alone = _start(threads, "alone", lambda: held.add(held.flows[1], held.layers[0]))
-        about_to_list_in_time = about_to_list.wait(STEP_SECONDS)
-        assert about_to_list_in_time, "the add of the first layer alone never came to list it"
+        # Not asserted: an add alone that waits for the group's add to end
+        # comes to list the layer only after it.
+        about_to_list.wait(STEP_SECONDS)
         held.release.set()
-        # Not asserted: a group's add that waits for the add alone ends only
-        # once that add is let go, below.
+        # Not asserted either: the group's add ends once it is let go.
         group_ended.wait(STEP_SECONDS)
     finally:
         held.release.set()
