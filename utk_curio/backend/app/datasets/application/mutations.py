@@ -1819,13 +1819,23 @@ class CatalogMutations:
         her folder, when she has one, is set aside in her store, and goes
         once the copy is whole. A copy that is not whole afterwards, whatever
         stopped it, refuses the unpublish in words that say why, and leaves
-        the entry, and her folder, as they were."""
+        the entry, and her folder, as they were.
+
+        All of it, from the look at her copy on, is done under her folder's
+        install lock, which each install of the dataset's output into it
+        takes (``installer.output_install_lock``): another unpublish of the
+        entry, or a play that installs the dataset's output, waits for it,
+        and it waits for them."""
         import os
         import uuid
 
         from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
         from utk_curio.backend.app.datasets.install import carry
-        from utk_curio.backend.app.datasets.install.installer import InstallerError, install_dataset_from_catalog
+        from utk_curio.backend.app.datasets.install.installer import (
+            InstallerError,
+            install_dataset_from_catalog,
+            output_install_lock,
+        )
 
         entry = _gives_a_copy(catalog_dir)
         if entry is None:
@@ -1833,29 +1843,31 @@ class CatalogMutations:
         dir_name = catalog_dir.name
         user_key = self._paths._user_key()
         own = dataset_dir(user_key, dir_name)
-        if _whole(own):
-            return
         name = entry.name or dir_name
-        aside: Path | None = None
-        placed = False
-        try:
-            if own.exists() or own.is_symlink():
-                aside = own.with_name(f".{dir_name}.{uuid.uuid4().hex}.aside")
-                os.replace(own, aside)
-            placed = True
-            install_dataset_from_catalog(user_key, dir_name)
-            if not _whole(own):
-                raise carry.FilesNotCopied(name)
-        except Exception as exc:
-            words = str(exc) if isinstance(exc, (carry.FilesNotCopied, InstallerError)) else carry.files_not_copied(name)
-            logger.warning("The publisher's copy of %s could not be made whole", dir_name, exc_info=True)
-            if placed:
-                shutil.rmtree(own, ignore_errors=True)
+        with output_install_lock(own):
+            if _whole(own):
+                return
+            aside: Path | None = None
+            placed = False
+            try:
+                if own.exists() or own.is_symlink():
+                    aside = own.with_name(f".{dir_name}.{uuid.uuid4().hex}.aside")
+                    os.replace(own, aside)
+                placed = True
+                install_dataset_from_catalog(user_key, dir_name)
+                if not _whole(own):
+                    raise carry.FilesNotCopied(name)
+            except Exception as exc:
+                words = (str(exc) if isinstance(exc, (carry.FilesNotCopied, InstallerError))
+                         else carry.files_not_copied(name))
+                logger.warning("The publisher's copy of %s could not be made whole", dir_name, exc_info=True)
+                if placed:
+                    shutil.rmtree(own, ignore_errors=True)
+                if aside is not None:
+                    _her_folder_back(aside, own)
+                raise DatasetCatalogError(words, 500) from exc
             if aside is not None:
-                _her_folder_back(aside, own)
-            raise DatasetCatalogError(words, 500) from exc
-        if aside is not None:
-            shutil.rmtree(aside, ignore_errors=True)
+                shutil.rmtree(aside, ignore_errors=True)
 
     def delete_dataset(self, dataset_id: str) -> dict[str, Any]:
         """Permanently remove an account-level dataset from the user's catalog.
