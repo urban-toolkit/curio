@@ -50,7 +50,9 @@ def _map_discovery_errors(view):
             # 502: the failure is about a host we were asked to reach, not
             # about the request. The policy reason is included because it is
             # actionable ("not https", "resolves to a private address"); a
-            # resolved ADDRESS never is, and is not in the message.
+            # resolved ADDRESS never is, and is not in the message: the
+            # address check makes its words with none
+            # (``common/egress_policy.py``), and the server's log has it.
             return jsonify({"error": f"refused by the egress policy: {exc}"}), 502
 
     return wrapper

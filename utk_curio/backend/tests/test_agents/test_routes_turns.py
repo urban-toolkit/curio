@@ -959,7 +959,7 @@ class TestToolLoop:
 
         def _refuse(url, **kwargs):
             raise egress.EgressRefused(
-                "host '127.0.0.1' resolves to a non-public address (127.0.0.1) - refused"
+                "host '127.0.0.1' resolves to a non-public address - refused"
             )
 
         monkeypatch.setattr(egress, "fetch", _refuse)

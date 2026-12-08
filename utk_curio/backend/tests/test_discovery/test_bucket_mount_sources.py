@@ -733,7 +733,7 @@ class TestFailures:
         said: no request reached it."""
 
         def turned_private(host):
-            raise egress_policy.EgressRefused(f"host {host!r} resolves to a non-public address (10.1.2.3) - refused")
+            raise egress_policy.EgressRefused(f"host {host!r} resolves to a non-public address - refused")
 
         service = FakeRclone()
         proxy = MountProxy(addresses_of=turned_private)
