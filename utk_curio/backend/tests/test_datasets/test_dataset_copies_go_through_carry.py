@@ -1429,7 +1429,7 @@ def test_each_listed_function_names_the_full_disk_cases_that_fail_its_write_or_w
     assert _case_problems([CARRY, CALLERS, ALLOWED, ELSEWHERE, REACHED], _cases()) == []
 
 
-def test_the_case_check_fails_for_an_entry_with_neither_an_unknown_id_and_a_case_no_entry_names():
+def test_the_case_check_fails_for_an_entry_with_no_case_or_reason_for_an_unknown_id_and_for_a_case_no_entry_names():
     tables = [
         {("a.py", "named"): Site({}, "", ("known", "unknown")), ("a.py", "neither"): Site({}, "", ())},
         {("b.py", "reason"): Reached("loops", (), "", "why none does")},
@@ -1456,12 +1456,17 @@ def test_each_method_named_on_a_value_the_lever_cannot_tell_is_listed():
     assert _untold_problems(_lever(_app_graph(), _starts()), UNRESOLVED) == []
 
 
+def _at_import_problems(graph: _Graph, lever: _Lever) -> list[str]:
+    """Each reference *graph* holds that a module makes as it loads, outside
+    any function, to a function that passes the copy's error on (*lever*)."""
+    return sorted(f"{module}::{function} -> {_short(target)}" for (module, function), targets in graph.at_import.items()
+                  for target in targets if target in lever.passing)
+
+
 def test_no_module_refers_to_what_passes_the_copys_error_on_as_it_loads():
     graph = _app_graph()
-    passing = _lever(graph, _starts()).passing
 
-    assert sorted(f"{module}::{function} -> {_short(target)}" for (module, function), targets in graph.at_import.items()
-                  for target in targets if target in passing) == []
+    assert _at_import_problems(graph, _lever(graph, _starts())) == []
 
 
 #: The module of the copy each form of a caller below calls.
@@ -1533,6 +1538,40 @@ CALLER_FORMS = {
         "def f(key, name):\n    try:\n        r(key, name)\n    except Exception:\n        pass\n",
         {"r": "passes it on"},
     ),
+    "annotated-parameter": (
+        "class C:\n    def g(self, key, name):\n        install_dataset_from_catalog(key, name)\n\n"
+        "def f(made: C, key, name):\n    try:\n        made.g(key, name)\n    except Exception:\n        pass\n",
+        {"C.g": "passes it on", "f": "catches"},
+    ),
+    "attribute-of-self-a-constructor-sets": (
+        "class C:\n    def g(self, key, name):\n        install_dataset_from_catalog(key, name)\n\n"
+        "class User:\n    def __init__(self):\n        self.held = C()\n\n"
+        "    def f(self, key, name):\n        try:\n            self.held.g(key, name)\n        except Exception:\n"
+        "            pass\n",
+        {"C.g": "passes it on", "User.f": "catches"},
+    ),
+    "name-the-module-binds": (
+        "class C:\n    def g(self, key, name):\n        install_dataset_from_catalog(key, name)\n\n"
+        "HELD = C()\n\n"
+        "def f(key, name):\n    try:\n        HELD.g(key, name)\n    except Exception:\n        pass\n",
+        {"C.g": "passes it on", "f": "catches"},
+    ),
+    "nested-function": (
+        "def f(key, names):\n    def one(name):\n        install_dataset_from_catalog(key, name)\n\n"
+        "    for name in names:\n        try:\n            one(name)\n        except Exception:\n            pass\n",
+        {"f.one": "passes it on", "f": "catches, loops"},
+    ),
+    "two-hops": (
+        "def h(key, name):\n    return install_dataset_from_catalog(key, name)\n\n"
+        "def g(key, name):\n    return h(key, name)\n\n"
+        "def f(key, name):\n    try:\n        g(key, name)\n    except Exception:\n        pass\n",
+        {"h": "passes it on", "g": "passes it on", "f": "catches"},
+    ),
+    "re-export": (
+        "from utk_curio.backend.app.datasets.install import install_dataset_from_catalog as add\n\n"
+        "def f(key, name):\n    try:\n        add(key, name)\n    except Exception:\n        pass\n",
+        {"f": "catches"},
+    ),
     "imported-instance": (
         "from utk_curio.backend.app.datasets.application.holder import HOLDER\n\n"
         "def f(key, name):\n    try:\n        HOLDER.g(key, name)\n    except Exception:\n"
@@ -1561,6 +1600,7 @@ HOLDER_SOURCE = (
 #: The modules a form of a caller imports from beside the installer's, by
 #: the form.
 FORM_MODULES = {
+    "re-export": {"datasets/install/__init__.py": "from .installer import install_dataset_from_catalog\n"},
     "imported-instance": {FORM_HOLDER: HOLDER_SOURCE},
     "module-dot-instance": {FORM_HOLDER: HOLDER_SOURCE},
 }
@@ -1646,3 +1686,34 @@ def test_a_method_named_on_a_receiver_of_a_kind_the_lever_does_not_resolve_is_un
     lever = _form_lever(UNTOLD_RECEIVERS[receiver], {FORM_HOLDER: HOLDER_SOURCE})
 
     assert lever.untold == {("datasets/application/form.py", "f"): {"g"}}
+
+
+def test_the_reached_check_fails_for_an_entry_that_lists_another_doing_or_other_starts():
+    lever = _form_lever(CALLER_FORMS["log-and-go-on"][0])
+    where = ("datasets/application/form.py", "f")
+
+    assert _reached_problems(lever, {where: Reached("loops", ("installer.install_dataset_from_catalog",), "", "")}) == [
+        "catches, meeting ('installer.install_dataset_from_catalog',): datasets/application/form.py::f, "
+        "listed as loops, meeting ('installer.install_dataset_from_catalog',)",
+    ]
+    assert _reached_problems(lever, {where: Reached("catches", ("installer.another_copy",), "", "")}) == [
+        "catches, meeting ('installer.install_dataset_from_catalog',): datasets/application/form.py::f, "
+        "listed as catches, meeting ('installer.another_copy',)",
+    ]
+
+
+def test_the_untold_check_fails_for_an_entry_whose_function_names_no_such_method():
+    lever = _form_lever(CALLER_FORMS["log-and-go-on"][0])
+
+    assert lever.untold == {}
+    assert _untold_problems(lever, {("datasets/application/form.py", "f"): Unresolved(("g",), "a form")}) == [
+        "listed, but names no such method on such a value: datasets/application/form.py::f",
+    ]
+
+
+def test_the_check_at_import_fails_for_a_module_that_names_what_passes_the_copys_error_on_as_it_loads():
+    graph = _form_graph("copy = install_dataset_from_catalog\n")
+
+    assert _at_import_problems(graph, _lever(graph, {FORM_START})) == [
+        "datasets/application/form.py::<module> -> installer.install_dataset_from_catalog",
+    ]
