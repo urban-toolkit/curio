@@ -1557,27 +1557,31 @@ def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_datafl
     """bob adds a group of two layers the shared catalog holds to a dataflow
     of his, and the add copies the first layer's folder into his store, which
     held none. As the add is about to copy the second layer's, he adds the
-    first layer alone to another dataflow of his, which lists it. The second
-    layer then finds no room: the group's add answers 500 in its words and
-    its dataflow lists neither layer, his other dataflow lists the first
-    layer still, and his store holds that layer's folder whole, with its
-    index row where a dataset of its kind has one. Every wait is bounded."""
+    first layer alone to another dataflow of his, and that add is let run
+    until it ends or asks for the layer folder's install lock. The second
+    layer then finds no room. Once both ended: the group's add answers 500
+    in its words and its dataflow lists neither layer; the add alone answers
+    200 and his other dataflow lists the first layer; and his store holds
+    that layer's folder whole, with its index row where a dataset of its
+    kind has one. Every wait is bounded."""
     from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
         STEP_SECONDS,
         _release_and_join,
+        _signal_at_the_install_lock,
         _start,
     )
 
     held = _a_layer_group_add_to_hold(file_db_app, db, tmp_path, monkeypatch, kind)
-    ended = threading.Event()
+    settled = threading.Event()
+    _signal_at_the_install_lock(monkeypatch, "alone", settled)
     threads: list = []
     try:
         group = _start(threads, "group", lambda: held.add(held.flows[0], LAYER_GROUP))
         reached_in_time = held.reached.wait(STEP_SECONDS)
         assert reached_in_time, "the group's add never copied the second layer's folder"
-        alone = _start(threads, "alone", lambda: held.add(held.flows[1], held.layers[0]), ended=ended)
-        ended_in_time = ended.wait(STEP_SECONDS)
-        assert ended_in_time, "the add of the first layer alone never ended"
+        alone = _start(threads, "alone", lambda: held.add(held.flows[1], held.layers[0]), ended=settled)
+        settled_in_time = settled.wait(STEP_SECONDS)
+        assert settled_in_time, "the add of the first layer alone neither asked for the install lock nor ended"
     finally:
         _release_and_join(threads, held.release)
 
