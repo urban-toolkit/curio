@@ -15,7 +15,13 @@ account's store kept no copy of a dataset its dataflow lists.
   is about to make it, and while the first copies its files;
 - an add that cannot take the lock, its file finding no room, answers 500 in
   words that say why, and the store and the dataflow hold nothing of the
-  dataset.
+  dataset;
+- an add of a dataset whose rows name files of two collections the Data
+  Catalog does not hold brings the first into the account's store, and is
+  held as it writes the second's index, which then finds no room. An add of
+  the first collection alone to another dataflow, started meanwhile, lists
+  it only where the store holds it whole once both ended, and the dataset's
+  add answers 500 in words that say why and keeps nothing of it.
 
 The interleavings are forced with events, and every wait is bounded, so a
 missing wait fails at an assertion and never hangs. The database is a file,
@@ -38,6 +44,7 @@ from utk_curio.backend.extensions import db
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers, create_project
 from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
     ENTRY_BYTES,
+    HOLD_SECONDS,
     STEP_SECONDS,
     _held_at,
     _output_in,
@@ -63,6 +70,12 @@ HELD_AT = {
     "as-the-folder-is-made": ("shutil", "copytree"),
     "partway": ("shutil", "copyfile"),
 }
+#: A dataset of the Data Catalog whose rows name a file of each of
+#: :data:`COLLECTIONS`, collections the Data Catalog does not hold, which
+#: publishing kept for it, and the file of each its rows name.
+FRAMES = "data.curio.street-frames"
+COLLECTIONS = ("imported.x0123456789ab", "imported.x0123456789cd")
+FILE_ID = "0123456789abcdef"
 
 
 @pytest.fixture()
@@ -93,23 +106,24 @@ def _key(user) -> str:
     return _user_dir_key(user)
 
 
-def _his(user) -> Path:
-    """The folder of the dataset in the store of *user*."""
+def _his(user, dataset_id: str = DATASET) -> Path:
+    """The folder of *dataset_id*, :data:`DATASET` by default, in the store
+    of *user*."""
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
 
-    return dataset_dir(_key(user), f"{DATASET}@1")
+    return dataset_dir(_key(user), f"{dataset_id}@1")
 
 
-def _left_of_it(user) -> list[str]:
-    """What the store of *user* holds of the dataset: each name in it that
-    names the dataset's folder, a folder set aside or cut short among them,
-    but the file of the folder's install lock, which stays beside the
-    folder."""
-    store = _his(user).parent
-    lock = f".{DATASET}@1.install.lock"
+def _left_of_it(user, dataset_id: str = DATASET) -> list[str]:
+    """What the store of *user* holds of *dataset_id*, :data:`DATASET` by
+    default: each name in it that names the dataset's folder, a folder set
+    aside or cut short among them, but the file of the folder's install
+    lock, which stays beside the folder."""
+    store = _his(user, dataset_id).parent
+    lock = f".{dataset_id}@1.install.lock"
     if not store.is_dir():
         return []
-    return sorted(name for name in os.listdir(store) if f"{DATASET}@1" in name and name != lock)
+    return sorted(name for name in os.listdir(store) if f"{dataset_id}@1" in name and name != lock)
 
 
 def _notes_in(folder: Path) -> bytes | None:
@@ -119,20 +133,21 @@ def _notes_in(folder: Path) -> bytes | None:
     return notes.read_bytes() if notes.is_file() else None
 
 
-def _lists_it(user, dataflow_id: str) -> bool:
-    """Whether the dataflow *dataflow_id* of *user* lists the dataset."""
+def _lists_it(user, dataflow_id: str, dataset_id: str = DATASET) -> bool:
+    """Whether the dataflow *dataflow_id* of *user* lists *dataset_id*,
+    :data:`DATASET` by default."""
     from utk_curio.backend.app.projects import storage as projects_storage
 
     spec = projects_storage.read_spec(_key(user), dataflow_id) or {}
-    return DATASET in {ref.get("datasetId") for ref in (spec.get("dataflow") or {}).get("datasets") or []}
+    return dataset_id in {ref.get("datasetId") for ref in (spec.get("dataflow") or {}).get("datasets") or []}
 
 
-def _add(application, dataflow_id: str) -> tuple:
-    """bob's add of the dataset to his dataflow *dataflow_id*: its status and
-    the words of its error."""
+def _add(application, dataflow_id: str, dataset_id: str = DATASET) -> tuple:
+    """bob's add of *dataset_id*, :data:`DATASET` by default, to his dataflow
+    *dataflow_id*: its status and the words of its error."""
     resp = application.test_client().post(
         f"/api/dataflows/{dataflow_id}/datasets/install",
-        data=json.dumps({"datasetId": DATASET}), headers=auth_headers(TOKEN),
+        data=json.dumps({"datasetId": dataset_id}), headers=auth_headers(TOKEN),
     )
     return resp.status_code, str((resp.get_json(silent=True) or {}).get("error", ""))
 
@@ -202,3 +217,94 @@ def test_an_add_that_cannot_take_the_install_lock_says_why_and_keeps_nothing(
 
     assert added == (500, f"The files of Street counts could not be copied: {os.strerror(errno.ENOSPC)}.")
     assert (_left_of_it(bob), _lists_it(bob, flow)) == ([], False)
+
+
+def _frames_with_their_collections(catalog: Path) -> None:
+    """:data:`FRAMES` in the Data Catalog *catalog*, its rows naming
+    :data:`FILE_ID` of each of :data:`COLLECTIONS`, and each of those
+    collections kept for it beside the accounts' folders, its manifest and
+    its index of that file, as publishing keeps each collection the rows of
+    a dataset it publishes name that the Data Catalog does not hold
+    (``carry.companion``)."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from utk_curio.backend.app.datasets.domain.manifest import DatasetManifest, write_manifest
+    from utk_curio.backend.app.datasets.install import carry
+
+    entry = catalog / f"{FRAMES}@1"
+    (entry / "data").mkdir(parents=True)
+    rows = [{"image_url": f"/api/datasets/{collection}/media/{FILE_ID}?variant=original"} for collection in COLLECTIONS]
+    (entry / "data" / "rows.json").write_text(json.dumps(rows), encoding="utf-8")
+    write_manifest(DatasetManifest(
+        id=FRAMES, name="Street frames", version="1.0.0", format="json", description="",
+        publisher="alice", license="MIT", tags=[], data_file="data/rows.json", major=1,
+    ), entry)
+    for collection in COLLECTIONS:
+        kept = carry.companion(entry.name) / carry.COLLECTIONS / f"{collection}@1"
+        (kept / "data").mkdir(parents=True)
+        (kept / "manifest.json").write_text(json.dumps({
+            "id": collection, "name": "Street photos", "version": "1.0.0", "format": "collection",
+            "dataFile": "data/index.parquet", "compatibility": {"major": 1},
+            "collection": {"kind": "image", "sourceId": "source.curio.example-storage@1", "resourceId": collection,
+                           "fileCount": 1},
+        }), encoding="utf-8")
+        pq.write_table(pa.table({"file_id": [FILE_ID], "kind": ["image"]}), kept / "data" / "index.parquet")
+
+
+def test_an_add_of_a_collection_another_add_brings_lists_it_only_where_the_store_keeps_it_whole(
+    file_db_app, bob, catalog, monkeypatch,
+):
+    """bob adds :data:`FRAMES`, of which his store holds nothing, to a
+    dataflow of his: the add copies its folder, brings the first of the two
+    collections its rows name into his store, and is held as it writes the
+    second's index. He adds the first collection alone to another dataflow
+    of his then, and that add is let run until it ends or asks for an
+    install lock. The second collection's index then finds no room. Once
+    both ended, the dataset's add answers 500 in words that say why, and
+    neither his store nor his first dataflow holds anything of the dataset;
+    and his other dataflow lists the first collection only where his store
+    holds it whole: the add of it alone answers 200 and lists it, or 404 and
+    lists nothing, his store holding none of it."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    _frames_with_their_collections(catalog)
+    client = file_db_app.test_client()
+    flows = [create_project(client, TOKEN, name=flow) for flow in ("Bob's frames", "Bob's photos")]
+    reached, release = threading.Event(), threading.Event()
+    real = carry._write_over
+
+    def no_room_for_the_second(path, *args, **kwargs):
+        """The dataset's add's write of the second collection's index: held,
+        then no room."""
+        if (threading.current_thread().name == "first" and f"{COLLECTIONS[1]}@1" in str(path)
+                and not reached.is_set()):
+            reached.set()
+            release.wait(timeout=HOLD_SECONDS)
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(carry, "_write_over", no_room_for_the_second)
+    settled = threading.Event()
+    _signal_at_the_install_lock(monkeypatch, "alone", settled)
+    threads: list = []
+    try:
+        first = _start(threads, "first", lambda: _add(file_db_app, flows[0], FRAMES))
+        reached_in_time = reached.wait(STEP_SECONDS)
+        assert reached_in_time, "the dataset's add never wrote the second collection's index"
+        alone = _start(threads, "alone", lambda: _add(file_db_app, flows[1], COLLECTIONS[0]), ended=settled)
+        settled_in_time = settled.wait(STEP_SECONDS)
+        assert settled_in_time, "the add of the collection alone neither asked for an install lock nor ended"
+    finally:
+        _release_and_join(threads, release)
+
+    assert first.get("value") == (
+        500, f"The files of Street frames could not be copied: {os.strerror(errno.ENOSPC)}.",
+    ), first
+    assert (_left_of_it(bob, FRAMES), _lists_it(bob, flows[0], FRAMES)) == ([], False)
+    status = (alone.get("value") or (None, ""))[0]
+    listed = _lists_it(bob, flows[1], COLLECTIONS[0])
+    whole = _output_in(_his(bob, COLLECTIONS[0]))[1] is not None
+    assert (status, listed, whole) in {(200, True, True), (404, False, False)}, (
+        "his other dataflow lists the collection, and his store does not hold it whole", alone,
+    )
