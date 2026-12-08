@@ -663,27 +663,19 @@ def _wrapper_refs(held=None, path=None):
 
 def _wrapper_refs_read(held, path):
     """What the read ``json.wrapper`` answers for the JSON at *path*, or
-    for *held* when no file holds it, which is written for the read in a
-    folder of its own and removed with it."""
+    for *held* when no file holds it, which the read writes into its own
+    folder (``reads.held``) and removes with it."""
     from utk_curio.sandbox import reads
-    from utk_curio.sandbox.isolation import supervisor
 
-    folder = None
     try:
-        if path is None:
-            folder = supervisor.make_scratch_dir(str(parsers._shared_data_dir()))
-            path = Path(folder) / "wrapper.json"
-            path.write_bytes(held)
-        result = reads.read("json.wrapper", [reads.file(path)], {}, isolation=reads.own_isolation())
+        source = reads.file(path) if path is not None else reads.held(held)
+        result = reads.read("json.wrapper", [source], {}, isolation=reads.own_isolation())
         try:
             return result.json
         finally:
             result.close()
     except reads.ReadFailed as failed:
         raise reads.ReadRefused(500, "read-failed", str(failed)) from None
-    finally:
-        if folder is not None:
-            supervisor.cleanup_scratch(folder)
 
 
 def _checked_refs(told):
