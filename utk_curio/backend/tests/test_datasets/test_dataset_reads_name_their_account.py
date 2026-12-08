@@ -18,16 +18,22 @@ from __future__ import annotations
 import io
 import json
 import logging
+from pathlib import Path
+
+import pytest
 
 #: The header a read names its account in, then the owners it reads for.
 ACCOUNT_HEADER = "X-Curio-Account"
 
+#: The example data Curio ships, an OpenStreetMap extract and a shapefile among it.
+EXAMPLE_DATA = Path(__file__).resolve().parents[4] / "docs" / "examples" / "data"
+
 
 def heard_by_this_sandbox(monkeypatch) -> list:
-    """The account each call of the sandbox names (its ``X-Curio-Account``
-    header, None for none), in order; each call made by the backend's own
-    client of the sandbox and answered by the sandbox's own route in this
-    process, with its isolation off."""
+    """The account each read the backend asks the sandbox's ``/read`` for
+    names (its ``X-Curio-Account`` header, None for none), in order; each
+    call the backend's own client of the sandbox makes answered by the
+    sandbox's own route in this process, with its isolation off."""
     from urllib.parse import urlsplit
 
     import requests
@@ -40,7 +46,8 @@ def heard_by_this_sandbox(monkeypatch) -> list:
     def answering(method):
         def call(url, timeout=None, **kwargs):
             headers = dict(kwargs.get("headers") or {})
-            heard.append(headers.get(ACCOUNT_HEADER))
+            if urlsplit(url).path == "/read":
+                heard.append(headers.get(ACCOUNT_HEADER))
             with monkeypatch.context() as inside:
                 inside.setenv("CURIO_ISOLATION", "off")
                 inside.setattr(api, "_isolation_state", False)
@@ -118,21 +125,39 @@ def test_a_read_a_request_makes_names_its_account_then_the_owner_for_an_editor_s
     assert heard == [str(owner.id), f"{editor.id},{owner.id}", str(stranger.id)]
 
 
-def test_a_geopackage_import_is_read_for_the_account_that_imports_it(client, user_and_token, tmp_path, monkeypatch):
-    import geopandas as gpd
-    from shapely.geometry import Point
+def _upload(kind, tmp_path) -> tuple:
+    """``(bytes, file name)`` of an upload of *kind*: a GeoPackage, an
+    OpenStreetMap extract or a zipped shapefile."""
+    import zipfile
 
+    if kind == "geopackage":
+        import geopandas as gpd
+        from shapely.geometry import Point
+
+        gpkg = tmp_path / "chicago.gpkg"
+        gpd.GeoDataFrame(
+            {"name": ["alpha", "beta"]}, geometry=[Point(-87.62, 41.88), Point(-87.63, 41.89)], crs="EPSG:4326",
+        ).to_file(gpkg, layer="stops", driver="GPKG")
+        return gpkg.read_bytes(), gpkg.name
+    if kind == "osm-extract":
+        return (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes(), "back_bay.osm.pbf"
+    archive = tmp_path / "roads.zip"
+    with zipfile.ZipFile(archive, "w") as packed:
+        for part in sorted((EXAMPLE_DATA / "storage" / "city").glob("roads.*")):
+            packed.write(part, part.name)
+    return archive.read_bytes(), archive.name
+
+
+@pytest.mark.parametrize("kind", ["geopackage", "osm-extract", "zipped-shapefile"])
+def test_an_import_is_read_for_the_account_that_imports_it(client, user_and_token, tmp_path, monkeypatch, kind):
     user, token = user_and_token
-    gpkg = tmp_path / "chicago.gpkg"
-    gpd.GeoDataFrame(
-        {"name": ["alpha", "beta"]}, geometry=[Point(-87.62, 41.88), Point(-87.63, 41.89)], crs="EPSG:4326",
-    ).to_file(gpkg, layer="stops", driver="GPKG")
+    blob, name = _upload(kind, tmp_path)
     heard = heard_by_this_sandbox(monkeypatch)
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
 
     imported = client.post(
         "/api/datasets/import", headers={"Authorization": f"Bearer {token}"},
-        data={"file": (io.BytesIO(gpkg.read_bytes()), "chicago.gpkg")}, content_type="multipart/form-data",
+        data={"file": (io.BytesIO(blob), name)}, content_type="multipart/form-data",
     )
 
     assert imported.status_code == 201, imported.get_data(as_text=True)

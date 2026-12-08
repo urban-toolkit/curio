@@ -65,7 +65,7 @@ REQUEST_SERVED = {
     "utk_curio.backend.app.datasets.application.extent.dataset_extent":
         "the Data Catalog's extent of a dataset",
     "utk_curio.backend.app.datasets.application.preview._geo_page":
-        "the Data Catalog's preview of a GeoParquet file, and an agent's, under its request",
+        "the Data Catalog's preview of a GeoParquet file or of a collection's index",
 }
 
 #: The functions that pass ``account=None``, with why the read is no
