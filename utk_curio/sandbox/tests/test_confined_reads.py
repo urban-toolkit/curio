@@ -1321,6 +1321,13 @@ JAVASCRIPT_WITH_WHITE_SPACE_BEFORE_THE_VALUE = _javascript_writing_its_result(
     "'{\"success\":true,\"logs\":[],\"value\": ' + JSON.stringify(rows) + '}'"
 )
 
+#: The code of a JavaScript node that writes its result line for
+#: :func:`_rows` as its wrapper writes one, but with logs that are no list
+#: of strings: the count of its rows.
+JAVASCRIPT_WITH_LOGS_THAT_ARE_NO_STRINGS = _javascript_writing_its_result(
+    "'{\"success\":true,\"logs\":[' + rows.length + '],\"value\":' + JSON.stringify(rows) + '}'"
+)
+
 
 def _python_run(code, file_path, data_type, saved_paths=None):
     """The value a Python node whose one circle gets *file_path* returns,
@@ -1544,6 +1551,13 @@ def _a_javascript_result_with_white_space_case(children, monkeypatch):
     )
 
 
+def _a_javascript_result_with_logs_that_are_no_strings_case(children, monkeypatch):
+    return (
+        (lambda: _javascript_run(JAVASCRIPT_WITH_LOGS_THAT_ARE_NO_STRINGS, save_dataset=True)), _what_it_kept,
+        THE_ROWS_KEPT,
+    )
+
+
 def _the_backends_preview_case(children, monkeypatch):
     from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
 
@@ -1637,6 +1651,7 @@ ROUTES = {
     "a-javascript-result": _a_javascript_result_case,
     "a-javascript-result-of-another-layout": _a_javascript_result_of_another_layout_case,
     "a-javascript-result-with-white-space-before-its-value": _a_javascript_result_with_white_space_case,
+    "a-javascript-result-whose-logs-are-no-strings": _a_javascript_result_with_logs_that_are_no_strings_case,
     "the-backends-preview": _the_backends_preview_case,
     "the-backends-preview-of-one-dict": _the_backends_preview_of_one_dict_case,
     "the-backends-row-count": _the_backends_row_count_case,
@@ -1657,7 +1672,8 @@ def test_no_route_parses_a_nodes_list_or_dict_output_in_the_servers_process(read
     a saved file not named ``.json``, and a store row that keeps its list
     inline; a JavaScript node's result, kept with the table it saves, in
     the line its wrapper writes, in that line with white space before the
-    value, and in a line of another layout the node writes itself; and
+    value or with logs that are no list of strings, and in a line of
+    another layout the node writes itself; and
     the backend's preview, row count, Export and install of a dataset saved
     from a node's JSON, with the preview of one that is a dict, whose one
     row holds more JSON than a page of a preview holds."""
