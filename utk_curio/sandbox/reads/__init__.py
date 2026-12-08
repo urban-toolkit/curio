@@ -7,7 +7,8 @@
 - With isolation on (*isolation*, the node runs' ``runner.IsolationConfig``),
   the inputs are staged into a scratch directory as a node run's are, and a
   child the zygote forks, confined as a node run is and with a memory budget
-  of its own (``runner.READ_MEMORY_MB``), runs the kind's function, once a read
+  of its own (``runner.READ_MEMORY_MB``, or a node run's for the kinds
+  ``runner.RUN_BUDGET_READS`` names), runs the kind's function, once a read
   slot is free. It leaves what it made in that directory: a manifest, read as
   hostile input (``protocol.parse_read_result``), and the files it names.
 - With isolation off, the same function runs in this process.
@@ -528,7 +529,7 @@ def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
         specs, names = _staged(inputs, folder)
         if names:
             options = {**options, "names": names}
-        limits = runner.read_limits(config)
+        limits = runner.read_limits(config, kind)
         # The child runs in the launch folder, as a node run and an
         # in-process read do, so a path a raster names from there reads the
         # same file.

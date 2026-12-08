@@ -426,9 +426,22 @@ def execute_isolated(
 READ_MEMORY_MB = 1024
 
 
-def read_limits(config):
-    """The limits of a read's child: the node runs' own, with
-    :data:`READ_MEMORY_MB` as its memory budget."""
+#: The reads whose memory budget is a node run's (``--exec-memory-mb``), not
+#: :data:`READ_MEMORY_MB`: what a node's one input names when it is a dict
+#: that spells ``outputs`` (``json.wrapper``), read for the run it is staged
+#: for, whose own process parses that input at the run's budget, and for the
+#: backend's ask of the same before a run (``/artifacts/wraps``)
+#: (``test_confined_reads.py``'s
+#: ``test_a_python_nodes_input_that_names_outputs_is_read_at_the_runs_budget``).
+RUN_BUDGET_READS = frozenset({"json.wrapper"})
+
+
+def read_limits(config, kind=None):
+    """The limits of a read's child, of the kind *kind*: the node runs' own,
+    with :data:`READ_MEMORY_MB` as its memory budget, or with their own
+    budget for a read of :data:`RUN_BUDGET_READS`."""
+    if kind in RUN_BUDGET_READS:
+        return dict(config.limits)
     return {**config.limits, "memory_mb": READ_MEMORY_MB}
 
 
