@@ -2,8 +2,9 @@
  * The Map Editor node's Edit view (#662, `LayerWorkbench`), linked to an
  * Autark map: the layers it finds on its input, by geometry; a new layer and its properties; a
  * property added to a layer; an edit on a layer other than the node's,
- * which names that layer and its id column; and a feature picked on a layer
- * other than the one the node starts on, which stays picked across the
+ * which names that layer and its id column; the Edit form's words on how to
+ * pick a feature, with the article its noun takes; and a feature picked on a
+ * layer other than the one the node starts on, which stays picked across the
  * node's first edit (#1111).
  */
 import React from "react";
@@ -209,6 +210,21 @@ test("a property added to a layer is an add_column edit, and a second layer's ed
   fireEvent.click(screen.getByTestId("interaction-property-add"));
   expect(settings()?.keys).toEqual({ table_osm_roads: "osm_id" });
   expect(settings()?.edits?.[1]).toEqual({ op: "add_column", layer: "table_osm_roads", column: "surface", value: null });
+});
+
+test("nothing picked yet, the Edit form says how to pick a feature, with the article its noun takes: a line, an area", async () => {
+  mountLive();
+  // The sentence under the form's title, whole.
+  const lead = () => within(screen.getByTestId("interaction-active-layer")).getByText(/to select it\. Shift-click adds one\.$/).textContent;
+  fireEvent.click(await screen.findByTestId("interaction-layer-table_osm_roads"));
+  fireEvent.click(screen.getByTestId("interaction-action-edit"));
+  expect(lead()).toBe("Click a line on the map to select it. Shift-click adds one.");
+  // The buildings are areas.
+  fireEvent.click(screen.getByTestId("interaction-back"));
+  fireEvent.click(screen.getByText("← All layers"));
+  fireEvent.click(screen.getByTestId("interaction-layer-table_osm_buildings"));
+  fireEvent.click(screen.getByTestId("interaction-action-edit"));
+  expect(lead()).toBe("Click an area on the map to select it. Shift-click adds one.");
 });
 
 test("a building picked on the second layer stays picked across the node's first edit, which writes that layer and its key into its code (#1111)", async () => {
