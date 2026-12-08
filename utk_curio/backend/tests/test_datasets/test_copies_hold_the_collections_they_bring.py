@@ -1,0 +1,365 @@
+"""A copy that brings a collection into a store holds the collection's
+install lock, and an add lists a folder of the store only once it found it
+whole under its lock.
+
+A dataset's rows can name files of a collection the shared catalog does not
+hold, which a copy of the dataset into another store brings with it
+(``datasets/install/carry.py``): it puts the collection in that store, with
+only the files the rows name, or adds the rows it lacks to the index of the
+collection the store holds. Each action that makes, replaces or removes a
+folder of a store holds the folder's install lock
+(``installer.output_install_lock``), and a copy that brings a collection
+holds the collection's too, taken with its own.
+
+- bob, invited to edit two dataflows of alice's, asks her to add his
+  collection to one and a table whose rows name a file of it to the other.
+  Her Apply of the collection puts it in her store, then finds no room for
+  its cached files, while her Apply of the table starts: the collection's
+  answers 409, the table's 200, and her store holds the collection whole,
+  with the file the table's rows name;
+- her Apply of the collection that starts as her Apply of the table is
+  about to put the collection in her store waits for it, and both answer
+  200.
+
+The interleavings are forced with events, and every wait is bounded; no
+wait is asserted. A hook records where each step came, and that is asserted
+with the end state once the threads ended. The database is a file, as on a
+server (``file_db_app``), and the shared catalog is the test's own, named by
+``CURIO_CATALOG_ROOT``. The thread helpers are
+``test_unpublish_takes_the_install_lock.py``'s. Names main lacks are looked
+up inside the tests, so the module imports there and each test fails on its
+own.
+"""
+from __future__ import annotations
+
+import contextlib
+import errno
+import json
+import os
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from utk_curio.backend.extensions import db
+from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers, create_project
+from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
+    HOLD_SECONDS,
+    STEP_SECONDS,
+    _held_at,
+    _release_and_join,
+    _start,
+)
+
+#: How alice and bob sign in.
+SIGN_INS = {"alice": "alice-sign-in-for-collections-held", "bob": "bob-sign-in-for-collections-held"}
+#: bob's collection, by its id in his store, which the shared catalog does
+#: not hold, and the files it holds.
+COLLECTION = "imported.x0123456789ab"
+FILES = ("0123456789abcdef", "0123456789abcdee")
+#: bob's table, whose rows name the first of :data:`FILES`.
+TABLE = "imported.x0123456789cd"
+#: bob's table, whose rows name no file.
+PLAIN = "imported.x0123456789aa"
+#: How the words of an Apply that finds no room end.
+NO_ROOM = f" could not be copied: {os.strerror(errno.ENOSPC)}."
+
+
+def _signed_in(username: str):
+    """The account *username*, signed in as :data:`SIGN_INS` names it."""
+    from utk_curio.backend.app.users.models import User, UserSession
+
+    user = User(username=username, name=username.title(), email=f"{username}@test.com")
+    db.session.add(user)
+    db.session.flush()
+    db.session.add(UserSession(user_id=user.id, token=SIGN_INS[username]))
+    db.session.commit()
+    return user
+
+
+@pytest.fixture()
+def people(file_db_app, tmp_path, monkeypatch):
+    """alice and bob, in the file database, as on a server, and a shared
+    catalog of the test's own."""
+    catalog = tmp_path / "data_catalog"
+    catalog.mkdir()
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
+    return SimpleNamespace(alice=_signed_in("alice"), bob=_signed_in("bob"), catalog=catalog, app=file_db_app)
+
+
+def _key(user) -> str:
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    return _user_dir_key(user)
+
+
+def _folder(user, dataset_id: str) -> Path:
+    """The folder of *dataset_id* in the store of *user*."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+    return dataset_dir(_key(user), f"{dataset_id}@1")
+
+
+def _collection(folder: Path, files) -> None:
+    """:data:`COLLECTION` in the store folder *folder*, its index of
+    *files*, as an add from the Discovery Catalog keeps one."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    (folder / "data").mkdir(parents=True)
+    (folder / "manifest.json").write_text(json.dumps({
+        "id": COLLECTION, "name": "Street photos", "version": "1.0.0", "format": "collection",
+        "dataFile": "data/index.parquet", "compatibility": {"major": 1},
+        "collection": {"kind": "image", "sourceId": "source.curio.example-storage@1", "resourceId": COLLECTION,
+                       "fileCount": len(files)},
+    }), encoding="utf-8")
+    pq.write_table(pa.table({"file_id": list(files), "kind": ["image"] * len(files)}),
+                   folder / "data" / "index.parquet")
+
+
+def _table(folder: Path, dataset_id: str, name: str, files=(), *, publisher: str = "bob", **fields) -> None:
+    """The table *dataset_id*, named *name*, in the folder *folder*, of a
+    store or of the shared catalog: a row for each of *files*, naming it as
+    a file of :data:`COLLECTION`, or one row that names none."""
+    from utk_curio.backend.app.datasets.domain.manifest import DatasetManifest, write_manifest
+
+    rows = [{"image_url": f"/api/datasets/{COLLECTION}/media/{file_id}?variant=original"} for file_id in files]
+    (folder / "data").mkdir(parents=True)
+    (folder / "data" / "rows.json").write_text(json.dumps(rows or [{"tree": "oak"}]), encoding="utf-8")
+    write_manifest(DatasetManifest(
+        id=dataset_id, name=name, version="1.0.0", format="json", description="", publisher=publisher,
+        license="MIT", tags=[], data_file="data/rows.json", major=1, **fields,
+    ), folder)
+
+
+def _bobs(people) -> None:
+    """bob's store: :data:`COLLECTION`, with each of :data:`FILES`,
+    :data:`TABLE` and :data:`PLAIN`."""
+    _collection(_folder(people.bob, COLLECTION), FILES)
+    _table(_folder(people.bob, TABLE), TABLE, "Street frames", FILES[:1])
+    _table(_folder(people.bob, PLAIN), PLAIN, "Street trees")
+
+
+def _dataflows(people, *names: str) -> list:
+    """Dataflows of alice's, named *names*, which bob is invited to edit."""
+    from utk_curio.backend.app.projects import access
+
+    client = people.app.test_client()
+    flows = [create_project(client, SIGN_INS["alice"], name=name) for name in names]
+    for flow in flows:
+        access.add_editor(people.alice, flow, "bob")
+    return flows
+
+
+def _answer(resp) -> tuple:
+    """A route's answer: its status and the words of its error."""
+    return resp.status_code, str((resp.get_json(silent=True) or {}).get("error", ""))
+
+
+def _asked(people, flow: str, dataset_id: str) -> dict:
+    """bob's request that alice add his *dataset_id* to her dataflow *flow*."""
+    asked = people.app.test_client().post(f"/api/dataflows/{flow}/datasets/requests", json={"datasetId": dataset_id},
+                                          headers=auth_headers(SIGN_INS["bob"]))
+    assert asked.status_code == 201, asked.get_data(as_text=True)
+    return asked.get_json()["request"]
+
+
+def _apply(people, flow: str, request: dict) -> tuple:
+    """alice's Apply of *request* on her dataflow *flow*: its answer."""
+    return _answer(people.app.test_client().post(
+        f"/api/dataflows/{flow}/datasets/requests/{request['proposalId']}/apply",
+        headers=auth_headers(SIGN_INS["alice"]),
+    ))
+
+
+def _listed(user, flow: str) -> set:
+    """The ids of the datasets the dataflow *flow* of *user* lists."""
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    spec = projects_storage.read_spec(_key(user), flow) or {}
+    return {ref.get("datasetId") for ref in (spec.get("dataflow") or {}).get("datasets") or []}
+
+
+def _whole(folder: Path) -> bool:
+    """Whether *folder* is whole: its manifest loads and names a data file
+    it holds."""
+    from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
+
+    try:
+        return (folder / load_dataset_manifest(folder).data_file).is_file()
+    except (ManifestError, OSError, ValueError):
+        return False
+
+
+def _files_in(folder: Path) -> set:
+    """The ids of the files the index of the collection in *folder* holds;
+    none where the folder is not whole."""
+    import pyarrow.parquet as pq
+
+    from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
+
+    if not _whole(folder):
+        return set()
+    return set(pq.read_table(folder / load_dataset_manifest(folder).data_file)["file_id"].to_pylist())
+
+
+def _strays(user) -> list:
+    """What a copy stopped partway could leave in the store of *user*: a
+    folder or a file under a temporary name, by its name."""
+    store = _folder(user, COLLECTION).parent
+    if not store.is_dir():
+        return []
+    return sorted(name for name in os.listdir(store) if name.endswith((".partial", ".copy", ".earlier", ".aside")))
+
+
+class _Watched:
+    """What the thread *name* came to, each recorded as it came: an ask for
+    the install lock of the store folder *folder* while another hold has it
+    (``"asked"``), and its end (``"ended"``), which :meth:`run` records.
+    ``came[k]`` is set as it comes to the (k + 1)th of those, and every one
+    as it ends; ``seen`` holds, for each, what it was and, for each of
+    *releases*, whether it was not set yet."""
+
+    def __init__(self, monkeypatch, name: str, folder: Path, *releases: threading.Event, steps: int = 1):
+        from utk_curio.backend.app.datasets.install import installer
+
+        self.folder = folder.resolve()
+        self.releases = releases
+        self.came = [threading.Event() for _ in range(steps)]
+        self.seen: list = []
+        real = installer.output_install_lock
+
+        @contextlib.contextmanager
+        def watched(dest):
+            if (threading.current_thread().name == name and Path(dest).resolve() == self.folder
+                    and self._held()):
+                self._record("asked")
+            with real(dest):
+                yield
+
+        monkeypatch.setattr(installer, "output_install_lock", watched)
+
+    def _held(self) -> bool:
+        from utk_curio.backend.app.common import file_locks
+
+        return file_locks.is_held(self.folder.parent / f".{self.folder.name}.install.lock")
+
+    def _record(self, what: str) -> None:
+        self.seen.append((what, tuple(not release.is_set() for release in self.releases)))
+        for event in self.came if what == "ended" else self.came[len(self.seen) - 1:len(self.seen)]:
+            event.set()
+
+    def run(self, work):
+        """*work*, with its end recorded."""
+        def ran():
+            try:
+                return work()
+            finally:
+                self._record("ended")
+        return ran
+
+    def early(self, steps: int = 1) -> list:
+        """For each of the first *steps* it came to, whether each release
+        was not set yet."""
+        return [releases for _what, releases in self.seen[:steps]]
+
+
+def _no_room_once_held(monkeypatch, module, name: str, threads: dict, dataset_name: str) -> None:
+    """Hold each thread *threads* names at its first call of *module*'s
+    *name* until its release, ``threads[thread] = (reached, release)``, then
+    raise that its files find no room, naming *dataset_name*; a held thread
+    waits for its release HOLD_SECONDS at most."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    real = getattr(module, name)
+
+    def no_room(*args, **kwargs):
+        held = threads.get(threading.current_thread().name)
+        if held is not None and not held[0].is_set():
+            held[0].set()
+            held[1].wait(timeout=HOLD_SECONDS)
+            raise carry.FilesNotCopied(dataset_name, OSError(errno.ENOSPC, os.strerror(errno.ENOSPC)))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, no_room)
+
+
+# -- A copy's collections and another action's at once ---------------------------
+
+def test_an_apply_whose_table_needs_a_collection_another_apply_takes_back_puts_it_in_her_store_whole(
+    people, monkeypatch,
+):
+    """bob, invited to edit two of alice's dataflows, asks her to add his
+    collection to the first and his table, whose rows name a file of it, to
+    the second. Her Apply of the collection puts it in her store, which held
+    none, and is held as it copies its cached files. Her Apply of the table
+    starts then, and is let run until it asks for the collection's install
+    lock while the first holds it, or ends. The cached files then find no
+    room. Once both ended: the collection's Apply answers 409 in words that
+    say why; the table's answers 200 and its dataflow lists the table; and
+    her store holds the collection whole, with the file the table's rows
+    name."""
+    from utk_curio.backend.app.datasets.application import editor_requests as dataset_requests
+
+    _bobs(people)
+    flows = _dataflows(people, "Street photos", "Street frames")
+    requests = [_asked(people, flows[0], COLLECTION), _asked(people, flows[1], TABLE)]
+    reached, release = threading.Event(), threading.Event()
+    _no_room_once_held(monkeypatch, dataset_requests, "_copy_cached_files", {"collection": (reached, release)},
+                       "Street photos")
+    table = _Watched(monkeypatch, "table", _folder(people.alice, COLLECTION), release)
+    threads: list = []
+    try:
+        first = _start(threads, "collection", lambda: _apply(people, flows[0], requests[0]))
+        reached.wait(STEP_SECONDS)
+        second = _start(threads, "table", table.run(lambda: _apply(people, flows[1], requests[1])))
+        table.came[0].wait(STEP_SECONDS)
+    finally:
+        _release_and_join(threads, release)
+
+    status, said = first.get("value") or (None, "")
+    assert (reached.is_set(), table.early(), status, said.endswith(NO_ROOM), second.get("value")) == (
+        True, [(True,)], 409, True, (200, ""),
+    ), (first, second, table.seen)
+    assert TABLE in _listed(people.alice, flows[1])
+    assert FILES[0] in _files_in(_folder(people.alice, COLLECTION)), (
+        "her store lost the collection, or the file, the table her dataflow lists names"
+    )
+
+
+def test_an_apply_of_a_collection_that_starts_as_a_copy_is_about_to_put_it_in_place_waits_and_both_answer_200(
+    people, monkeypatch,
+):
+    """bob, invited to edit two of alice's dataflows, asks her to add his
+    table, whose rows name a file of his collection, to the first and the
+    collection to the second. Her Apply of the table copies it into her
+    store, which held neither, and is held as it is about to put the
+    collection, made beside its place, in place. Her Apply of the
+    collection starts then, and is let run until it asks for the
+    collection's install lock while the first holds it, or ends. Once both
+    ended: both answer 200, each dataflow lists what it asked for, and her
+    store holds the collection whole, with the file the table's rows name,
+    and nothing beside it."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    _bobs(people)
+    flows = _dataflows(people, "Street frames", "Street photos")
+    requests = [_asked(people, flows[0], TABLE), _asked(people, flows[1], COLLECTION)]
+    reached, release = _held_at(monkeypatch, carry, "_place_staged", "table",
+                                lambda _key, put, *_args, **_kwargs: bool(put.staged))
+    collection = _Watched(monkeypatch, "collection", _folder(people.alice, COLLECTION), release)
+    threads: list = []
+    try:
+        first = _start(threads, "table", lambda: _apply(people, flows[0], requests[0]))
+        reached.wait(STEP_SECONDS)
+        second = _start(threads, "collection", collection.run(lambda: _apply(people, flows[1], requests[1])))
+        collection.came[0].wait(STEP_SECONDS)
+    finally:
+        _release_and_join(threads, release)
+
+    assert (reached.is_set(), collection.early(), first.get("value"), second.get("value")) == (
+        True, [(True,)], (200, ""), (200, ""),
+    ), (first, second, collection.seen)
+    assert (TABLE in _listed(people.alice, flows[0]), COLLECTION in _listed(people.alice, flows[1])) == (True, True)
+    assert (FILES[0] in _files_in(_folder(people.alice, COLLECTION)), _strays(people.alice)) == (True, [])
