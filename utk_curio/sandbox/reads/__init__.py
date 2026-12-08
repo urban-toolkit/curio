@@ -164,11 +164,16 @@ def _within(folder, top) -> bool:
         return False
 
 
-def read(kind: str, inputs, options=None, *, isolation=None):
+def read(kind: str, inputs, options=None, *, isolation=None, user_key=None, library_keys=None):
     """Make the read *kind* of *inputs* with *options*, in a child of its own
     when *isolation* is given, else in this process. Returns a
     :class:`ReadResult`; raises :class:`ReadRefused` or :class:`ReadFailed`,
-    and ``KeyError`` for an artifact that is not there for the session."""
+    and ``KeyError`` for an artifact that is not there for the session.
+
+    The child runs as the system account of the account the read is made
+    for, *user_key*, with the group of each account whose files it reads for
+    it, *library_keys*, where each account runs as one of its own
+    (``runner.read_identity``)."""
     from utk_curio.sandbox.reads.kinds import KINDS
 
     if kind not in KINDS:
@@ -176,7 +181,7 @@ def read(kind: str, inputs, options=None, *, isolation=None):
     options = dict(options or {})
     if isolation is None:
         return _read_here(kind, list(inputs), options)
-    return _read_in_a_child(kind, list(inputs), options, isolation)
+    return _read_in_a_child(kind, list(inputs), options, isolation, user_key, library_keys)
 
 
 class ReadResult:
@@ -427,14 +432,14 @@ def _loaded(item, folder):
 # In a child of its own
 # ---------------------------------------------------------------------------
 
-def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
+def _read_in_a_child(kind, inputs, options, config, user_key=None, library_keys=None) -> ReadResult:
     """:func:`read` with isolation on."""
     from utk_curio.sandbox.isolation import protocol, runner, supervisor
     from utk_curio.sandbox.util.parsers import _shared_data_dir
 
     # Where each account runs as a system account of its own, the read's
-    # child switches to one: here none is named (runner.read_identity).
-    identity = runner.read_identity(config)
+    # child switches to the one of the account it is made for.
+    identity = runner.read_identity(config, user_key, library_keys)
     try:
         folder = supervisor.make_scratch_dir(
             str(_shared_data_dir()),
