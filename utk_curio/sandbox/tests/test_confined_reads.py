@@ -1372,15 +1372,15 @@ def _the_backends_isolation_on(monkeypatch):
     _the_backend_asks_this_sandbox(monkeypatch)
 
 
-def _a_dataset_of_rows(folder, *, compressed=True):
-    """:func:`_rows`, saved from a node as a dataset of the Data Catalog
-    under *folder*, compressed as a dict or list output is kept, or plain:
-    its data file."""
+def _a_dataset_of_rows(folder, *, compressed=True, value=None):
+    """:func:`_rows`, or *value* when given, saved from a node as a dataset
+    of the Data Catalog under *folder*, compressed as a dict or list output
+    is kept, or plain: its data file."""
     import zlib
 
     data = folder / "datasets" / "rows@1" / "data"
     data.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(_rows()).encode("utf-8")
+    text = json.dumps(_rows() if value is None else value).encode("utf-8")
     path = data / ("rows.json.zlib" if compressed else "rows.json")
     path.write_bytes(zlib.compress(text) if compressed else text)
     return path
@@ -1503,6 +1503,21 @@ def _the_backends_preview_case(children, monkeypatch):
     )
 
 
+def _the_backends_preview_of_one_dict_case(children, monkeypatch):
+    from utk_curio.backend.app.datasets.application import preview
+
+    path = _a_dataset_of_rows(children.folder, value={"rows": _rows()})
+    _the_backends_isolation_on(monkeypatch)
+    # The most JSON a page of a preview holds, 16 MiB, is 1 MiB here, less
+    # than the dict's one row.
+    monkeypatch.setattr(preview, "MAX_PAGE_BYTES", 1 << 20, raising=False)
+    return (
+        (lambda: preview.DatasetPreviewService().preview({"path": str(path), "format": "json"}, row_limit=50)),
+        (lambda page: (page.get("rows"), page.get("message"))),
+        ([], "A page of this dataset holds more than 1 MiB of JSON, more than a preview shows."),
+    )
+
+
 def _the_backends_row_count_case(children, monkeypatch):
     from utk_curio.backend.app.datasets.infrastructure.file_meta import count_file
 
@@ -1557,6 +1572,7 @@ ROUTES = {
     "a-legacy-inline-row-as-an-input": _a_legacy_inline_row_as_an_input_case,
     "a-javascript-result": _a_javascript_result_case,
     "the-backends-preview": _the_backends_preview_case,
+    "the-backends-preview-of-one-dict": _the_backends_preview_of_one_dict_case,
     "the-backends-row-count": _the_backends_row_count_case,
     "the-backends-export": _the_backends_export_case,
     "the-backends-install": _the_backends_install_case,
@@ -1575,7 +1591,8 @@ def test_no_route_parses_a_nodes_list_or_dict_output_in_the_servers_process(read
     a saved file not named ``.json``, and a store row that keeps its list
     inline; a JavaScript node's result, kept with the table it saves; and
     the backend's preview, row count, Export and install of a dataset saved
-    from a node's JSON."""
+    from a node's JSON, with the preview of one that is a dict, whose one
+    row holds more JSON than a page of a preview holds."""
     from utk_curio.sandbox.app import api
 
     call, read, expected = ROUTES[route](read_children, monkeypatch)
