@@ -330,6 +330,78 @@ def test_get_describes_a_raster_from_a_child(read_children):
     assert read_children.reads() == ["artifact.envelope"], "no child described the raster"
 
 
+def _get(art_id, **params):
+    """What ``/get`` answers for *art_id* as JSON: its status, its body."""
+    from utk_curio.sandbox.app import app
+
+    response = app.test_client().get("/get", query_string={"fileName": art_id, **params})
+    try:
+        return response.status_code, response.get_data(as_text=True)
+    finally:
+        response.close()
+
+
+@pytest.mark.parametrize("kept", ["in-the-store", "a-saved-output"])
+def test_get_reads_a_geo_table_in_a_child(read_children, monkeypatch, kept):
+    """``/get`` of a geo table, stored or a dataflow's saved output, answers
+    the envelope it answers with isolation off, made in one child."""
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    params = {}
+    if kept == "in-the-store":
+        art_id = save_to_duckdb(_a_geo_table())
+    else:
+        art_id = "1700000000000_9e0d0b1e"
+        saved = read_children.folder / "saved" / f"{art_id}.parquet"
+        saved.parent.mkdir()
+        _a_geo_table().to_parquet(saved)
+        params["savedPath"] = str(saved)
+
+    isolated = _get(art_id, **params)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    in_process = _get(art_id, **params)
+
+    assert isolated[0] == 200, isolated[1][:500]
+    assert in_process[0] == 200, in_process[1][:500]
+    assert read_children.reads() == ["artifact.envelope"], "no child read the geo table"
+    assert json.loads(isolated[1]) == json.loads(in_process[1])
+
+
+def test_a_geo_tables_preview_reads_only_its_first_rows(read_children, monkeypatch):
+    """With reads held to 128 MB, ``/get`` of a geo table's first 100 rows
+    is served from a child, as a page of it, while the whole table, whose
+    envelope needs more, is stopped there and answered with the budget it
+    went over. Each of its 20,000 rows holds 4 KB of text, about 80 MB in
+    all."""
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from utk_curio.sandbox.isolation import node_cgroups, runner
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    if read_children.memory_limit != node_cgroups.CGROUP:
+        pytest.fail("the zygote's children have no cgroup here; CI gives them one")
+    monkeypatch.setattr(runner, "READ_MEMORY_MB", 128, raising=False)
+    rows = 20_000
+    art_id = save_to_duckdb(gpd.GeoDataFrame(
+        {"note": [f"{index:08d}" + "x" * 4088 for index in range(rows)]},
+        geometry=[Point(index % 360 - 180, index % 170 - 85) for index in range(rows)], crs="EPSG:4326",
+    ))
+
+    first_status, first_body = _get(art_id, maxRows=100)
+    whole_status, whole_body = _get(art_id)
+
+    assert first_status == 200, f"the first rows were not served at that budget: {first_body[:500]}"
+    first = json.loads(first_body)
+    assert (first.get("preview"), first.get("previewRows"), first.get("totalRows")) == (True, 100, rows)
+    assert [feature["properties"]["note"][:8] for feature in first["data"]["features"]] == [
+        f"{index:08d}" for index in range(100)
+    ]
+    assert whole_status == 500, f"served {len(whole_body)} bytes of a geo table read past its budget"
+    assert "128 MB" in json.loads(whole_body)["message"], whole_body[:500]
+
+
 def _js_run(file_path, input_slots, *, data_type="outputs", saved_paths=None):
     """What ``/execJs`` answers for a JavaScript node whose circles get the
     outputs *file_path* lists, or whose one circle gets the output it names
@@ -434,12 +506,11 @@ def _a_json_value():
     return {"a": [1, 2], "name": "rows"}
 
 
-@pytest.mark.parametrize("made", [_a_table, _a_geo_table, _a_json_value], ids=["a-table", "a-geo-table", "a-json-value"])
+@pytest.mark.parametrize("made", [_a_table, _a_json_value], ids=["a-table", "a-json-value"])
 def test_a_javascript_node_whose_input_holds_no_raster_has_it_read_here_once(read_children, monkeypatch, made):
-    """With isolation on, a JavaScript node whose input is a table, a geo
-    table or a JSON value has it read here, once, as with isolation off: no
-    child is started, and the node is handed what it is handed with
-    isolation off."""
+    """With isolation on, a JavaScript node whose input is a table or a JSON
+    value has it read here, once, as with isolation off: no child is
+    started, and the node is handed what it is handed with isolation off."""
     from utk_curio.sandbox.app import api, worker
     from utk_curio.sandbox.util.parsers import save_to_duckdb
 
@@ -456,6 +527,31 @@ def test_a_javascript_node_whose_input_holds_no_raster_has_it_read_here_once(rea
     assert in_process["stderr"] == "", in_process
     assert read_children.reads() == [], "a child read an input that holds no raster"
     assert read_while_isolated == [art_id], f"with isolation on, the input was read here as {read_while_isolated}"
+    assert len(handed) == 2, handed
+    assert handed[0] == handed[1], "the node was handed other inputs with isolation on"
+
+
+@pytest.mark.parametrize("made", [_a_geo_table], ids=["a-geo-table"])
+def test_a_javascript_node_whose_input_is_a_geo_table_has_it_read_in_one_child(read_children, monkeypatch, made):
+    """With isolation on, a JavaScript node whose input is a geo table has
+    it read once, in one child, none of it here, and is handed what it is
+    handed with isolation off."""
+    from utk_curio.sandbox.app import api, worker
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    worker._worker_init()
+    art_id = save_to_duckdb(made(), session_id="mine")
+    handed, read = _recorded_js_runs(monkeypatch)
+
+    isolated = _js_run([{"path": art_id}], [0])
+    read_while_isolated = list(read)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    in_process = _js_run([{"path": art_id}], [0])
+
+    assert isolated["stderr"] == "", isolated
+    assert in_process["stderr"] == "", in_process
+    assert read_children.reads() == ["js.inputs"], "no one child read the node's input"
+    assert read_while_isolated == [], f"with isolation on, the input was read here as {read_while_isolated}"
     assert len(handed) == 2, handed
     assert handed[0] == handed[1], "the node was handed other inputs with isolation on"
 
