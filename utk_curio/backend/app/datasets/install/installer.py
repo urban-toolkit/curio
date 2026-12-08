@@ -11,7 +11,7 @@ import os
 import re
 import shutil
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
@@ -144,7 +144,40 @@ def install_dataset_from_catalog(
     *,
     replace: bool = False,
 ) -> InstallResult:
-    """Copy ``<repo_root>/datasets/<dirName>/`` into the user's dataset store."""
+    """Copy ``<repo_root>/datasets/<dirName>/`` into the user's dataset store.
+
+    All of it, from the look at the store's folder on, is done under the
+    folder's install lock (:func:`output_install_lock`): two installs of one
+    dataset into one store at once take turns at the folder, and the second
+    finds the first's whole copy. A lock that cannot be taken, its file
+    finding no room for one, refuses the install in carry's words, status
+    500, before anything of the folder is looked at. A caller that holds the
+    lock calls :func:`install_from_catalog_under_the_lock`."""
+    src, manifest = _catalog_entry(dir_name)
+    dest = dataset_dir(user_key, dir_name)
+    from utk_curio.backend.app.datasets.install import carry
+
+    with ExitStack() as held:
+        try:
+            held.enter_context(output_install_lock(dest))
+        except OSError as error:
+            logger.warning("The install lock of %s could not be taken", dir_name, exc_info=True)
+            raise InstallerError(carry.files_not_copied(manifest.name or dir_name, error), 500) from error
+        return _install_from_catalog(user_key, dir_name, src, manifest, dest, replace)
+
+
+def install_from_catalog_under_the_lock(user_key: str, dir_name: str, *, replace: bool = False) -> InstallResult:
+    """:func:`install_dataset_from_catalog` for a caller that holds the
+    install lock of the store's folder, which is not taken again: an
+    unpublish, which looks at the publisher's folder and sets it aside under
+    that lock before it copies the entry
+    (``CatalogMutations._keep_the_publishers_copy``)."""
+    src, manifest = _catalog_entry(dir_name)
+    return _install_from_catalog(user_key, dir_name, src, manifest, dataset_dir(user_key, dir_name), replace)
+
+
+def _catalog_entry(dir_name: str) -> tuple[Path, DatasetManifest]:
+    """The Data Catalog's folder of *dir_name* and its manifest."""
     # The Data Catalog's folder, asked for at each call: a test that moves it
     # moves this read too.
     src = storage.catalog_root() / dir_name
@@ -155,8 +188,15 @@ def install_dataset_from_catalog(
         manifest = load_dataset_manifest(src)
     except ManifestError as exc:
         raise InstallerError(str(exc)) from exc
+    return src, manifest
 
-    dest = dataset_dir(user_key, dir_name)
+
+def _install_from_catalog(
+    user_key: str, dir_name: str, src: Path, manifest: DatasetManifest, dest: Path, replace: bool,
+) -> InstallResult:
+    """The Data Catalog's folder *src* copied into the store's folder *dest*
+    unless *dest* holds its data file already, by a caller that holds the
+    install lock of *dest*."""
     if dest.exists():
         # Check whether the existing install is complete (data file is present).
         # A previous failed copy can leave a partial directory behind, so we
@@ -189,13 +229,17 @@ def install_dataset_from_catalog(
             raise InstallerError(carry.files_not_copied(name, error), 500) from error
         replaced = True
 
+    # The lock is held since before the look at the folder, so a folder at
+    # *dest* after a failed copy is this install's alone, and only then goes.
+    made_here = not os.path.lexists(dest)
     try:
         carry.copy_folder(src, dest, name)
         if fetched is not None:
             carry.copy_file(fetched, dest / manifest.data_file, name)
         carry.from_catalog(dir_name, user_key, dest, name=name)
     except Exception as error:
-        shutil.rmtree(dest, ignore_errors=True)
+        if made_here:
+            shutil.rmtree(dest, ignore_errors=True)
         if isinstance(error, carry.FilesNotCopied):
             raise InstallerError(str(error), error.status) from error
         logger.warning("The files of %s could not be copied", dir_name, exc_info=True)

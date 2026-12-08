@@ -1839,7 +1839,7 @@ class CatalogMutations:
         from utk_curio.backend.app.datasets.install import carry
         from utk_curio.backend.app.datasets.install.installer import (
             InstallerError,
-            install_dataset_from_catalog,
+            install_from_catalog_under_the_lock,
             output_install_lock,
         )
 
@@ -1864,7 +1864,7 @@ class CatalogMutations:
                         aside = own.with_name(f".{dir_name}.{uuid.uuid4().hex}{_ASIDE}")
                         os.replace(own, aside)
                     placed = True
-                    install_dataset_from_catalog(user_key, dir_name)
+                    install_from_catalog_under_the_lock(user_key, dir_name)
                     if not _whole(own):
                         raise carry.FilesNotCopied(name)
                 except Exception as exc:
