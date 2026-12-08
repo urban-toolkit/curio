@@ -63,27 +63,52 @@ that prove what the account is told, or why none does: a new one fails the
 lever, and so does a listed one that no longer catches or loops.
 
 The lever reads the code and runs none of it. A method's call is followed
-to the classes its value may be of: ``self`` and ``cls``, a class's name, a
-constructor's call, a call of a module's function whose annotation or
-``return`` names a class, a parameter's annotation, a name a function or a
-module binds to one of those, imported from that module or named on it, and
-an attribute of ``self`` a class annotates or sets from one of those, or of
-any of those values; a value ``threading`` makes has no method of the
-backend's. A function a constructor's keyword hands a class that keeps it as
-an attribute of ``self`` is called where the class calls that attribute; any
-other function passed on is called where it is passed. Any other value is
-one whose class the lever cannot tell, but a literal and a name of a module,
-a class or a function of :data:`APP`, or of what is outside it: a value a
-method returns, an attribute of a subscript or of a call's result among
-them. A method named on such a value is followed nowhere: each such name of
-a method that passes the copy's error on is listed in :data:`UNRESOLVED`,
-with why that value's is none of them, and a new one fails the lever. A call
-by a name held in a string (``getattr``, or a module ``importlib`` loads) is
-not followed, nor a name a star import binds, nor a handler that names an
-error by another name than those of :data:`CATCHES`; a decorator, or a
-context manager but ``suppress``, is read as passing the error on, and a
-function a name binds outside a ``try`` is called where it is bound; and no
-module refers, as it loads, to a function that passes the copy's error on.
+to the classes its value may be of, which the lever reads from each
+statement that binds the value, where Python binds it: a name a function
+reads is bound in the function if any of its statements binds it, else in
+a function around it that does, else in its module; a name a function or a
+class declares ``global`` or ``nonlocal`` is bound where it lives; and a
+module's name is also bound by each store to it through the module or
+through a value the lever cannot tell. It tells a value only where each of
+those statements gives one of these: a method's first parameter, ``self``
+or ``cls``, but a static method's; a module or a class of :data:`APP`, or
+a function of it under no decorator but :data:`PLAIN_DECORATORS`; a call of
+such a class, where neither it nor a class it comes from defines
+``__new__``; a call of such a function that is no method, by what its
+annotation names, or else by what each of its ``return`` statements gives,
+and nothing of the program for a coroutine's or a generator's maker; a
+parameter's or an assignment's annotation that names only classes of the
+program, none of them a ``Protocol``, or ``None``; a name a module binds to
+one of these, imported from that module or named on it; an attribute of a
+value of a class of the program, where no class of its family has
+``__getattr__``, by what a class-level annotation of it there names, which
+holds alone, or else by each statement there that binds it and each store
+to it through a value that may be of that family or that the lever cannot
+tell, a property by what it returns; a literal, ``*args`` and ``**kwargs``,
+which have no method of the program; and a name exactly as an import binds
+it from outside :data:`APP`, on which a method is followed nowhere, but is
+untold where a class of the program that comes from one of that package's
+classes has it. A function a constructor's keyword hands a class that keeps
+it as an attribute of ``self`` is called where the class calls that
+attribute; any other function passed on is called where it is passed. Any
+other value is one whose class the lever cannot tell: what a method or a
+name from outside :data:`APP` returns, a subscript, an attribute of a name
+from outside :data:`APP` or of another value it cannot tell, a parameter
+with no such annotation, an unpacking's, a loop's, a ``with``'s, an
+``except``'s, a ``match``'s or a comprehension's target, and a value one of
+whose statements gives none of these, among them. A method named on such a
+value is followed to what the statements the lever tells give, and each
+such name of a method that passes the copy's error on, in a function or as
+a module or a class loads, is listed in :data:`UNRESOLVED`, with why that
+value's is none of them: a new one fails the lever. A call by a name held
+in a string (``getattr``, or a module ``importlib`` loads) is not followed,
+nor a name a star import binds, nor a handler that names an error by
+another name than those of :data:`CATCHES`, and a store ``setattr`` or a
+``__dict__`` makes to an attribute no literal string names is not read; a
+class is read as its class whatever decorates it; a decorator, or a context
+manager but ``suppress``, is read as passing the error on, and a function a
+name binds outside a ``try`` is called where it is bound; and no module
+refers, as it loads, to a function that passes the copy's error on.
 
 So the lever follows calls by name, methods and values passed on, through
 the modules of :data:`APP`, up to the routes, sockets' handlers and
@@ -95,6 +120,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import re
 from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
@@ -537,19 +563,39 @@ REACHED = {
 
 
 class Unresolved(NamedTuple):
-    """The methods that pass the copy's error on that a function names on a
-    value whose class the lever cannot tell, and why that value's is none
-    of theirs."""
+    """The methods that pass the copy's error on that a function, or a
+    module or a class as it loads, names on a value whose class the lever
+    cannot tell, and why that value's is none of theirs."""
 
     names: tuple[str, ...]
     why: str
 
 
 #: Each function that names a method that passes the copy's error on, on a
-#: value whose class the lever cannot tell.
+#: value whose class the lever cannot tell, and each module (``<module>``)
+#: or class that names one as it loads.
 UNRESOLVED = {
     ("agents/application/proposals/cards.py", "_draft_card_payload"): Unresolved(
         ("preview",), "result.preview, a field of a package build's result read as a value, which calls nothing",
+    ),
+    ("collaboration/dataflow_docs.py", "_DocLock.__enter__"): Unresolved(
+        ("acquire",), "self._lock, the lock threading.RLock() makes in its __init__, whose acquire is threading's",
+    ),
+    ("common/file_locks.py", "exclusive_lock"): Unresolved(
+        ("acquire",), "thread_lock, the threading.Lock keyed_thread_lock returns, whose acquire is threading's",
+    ),
+    ("common/shared_budgets.py", "Semaphore.acquire"): Unresolved(
+        ("acquire",),
+        "self._alone, the semaphore threading.BoundedSemaphore() makes in its __init__, whose acquire is threading's",
+    ),
+    ("discovery/infrastructure/mount_proxy.py", "MountProxy._handle"): Unresolved(
+        ("acquire",),
+        "self._tunnels, the semaphore threading.BoundedSemaphore() makes in its __init__, whose acquire is threading's",
+    ),
+    ("discovery/infrastructure/mount_proxy.py", "MountProxy._serve"): Unresolved(
+        ("acquire",),
+        "self._connections, the semaphore threading.BoundedSemaphore() makes in its __init__, whose acquire is "
+        "threading's",
     ),
 }
 
@@ -829,13 +875,25 @@ ENTRY_DECORATORS = frozenset({"route", "get", "post", "put", "delete", "patch", 
 #: The methods Python calls itself, which a reference to their class reaches.
 DUNDERS = frozenset({"__init__", "__post_init__", "__new__", "__enter__", "__exit__", "__call__"})
 
-#: The modules a call of which makes a value whose methods are not the
-#: backend's: ``threading``'s locks, semaphores and threads.
-OUTSIDE_MODULES = frozenset({"threading"})
+#: What the lever tells a value is: an instance of a class of :data:`APP`,
+#: the class itself, a module, a function or a method of :data:`APP`, or a
+#: name an import binds from outside :data:`APP`.
+INSTANCE, CLASS, MODULE, FUNCTION, METHOD, OUTSIDE = "instance", "class", "module", "function", "method", "outside"
 
-#: The class of a value :data:`OUTSIDE_MODULES` make, among the classes the
-#: lever tells.
-OUTSIDE = "<outside>"
+#: The decorators that leave a function, and what it returns, as they are.
+PLAIN_DECORATORS = frozenset({"abstractmethod", "cache", "classmethod", "lru_cache", "staticmethod", "wraps"})
+
+#: The decorators that make a method a property, read as what it returns.
+PROPERTIES = frozenset({"property", "cached_property"})
+
+#: The decorators of a property's other parts, which bind no other value.
+PROPERTY_PARTS = frozenset({"setter", "deleter", "getter"})
+
+#: The expressions whose value is a literal's.
+LITERALS = (ast.Constant, ast.JoinedStr, ast.Dict, ast.List, ast.Set, ast.Tuple)
+
+#: The comprehensions, whose targets are their own.
+COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
 def _scopes(tree: ast.Module) -> dict[tuple[str, ...], ast.AST]:
@@ -901,16 +959,82 @@ def _own_nodes(function: ast.AST):
             todo.extend(ast.iter_child_nodes(node))
 
 
+class _Told(NamedTuple):
+    """What the lever tells of a value: the kinds it may be, each with its
+    name, and whether it may be nothing else."""
+
+    kinds: frozenset
+    whole: bool
+
+
+#: A value of no kind the lever tells, and nothing else: a literal's.
+_NOTHING = _Told(frozenset(), True)
+#: A value the lever cannot tell.
+_UNTOLD = _Told(frozenset(), False)
+
+
+def _one(kind: str, name) -> _Told:
+    """A value of the kind *kind* by the name *name*, and nothing else."""
+    return _Told(frozenset({(kind, name)}), True)
+
+
+def _join(parts) -> _Told:
+    """A value that may be what any of *parts* tells."""
+    parts = list(parts)
+    return _Told(frozenset().union(*(part.kinds for part in parts)), all(part.whole for part in parts))
+
+
+def _last(node: ast.AST) -> str:
+    """The last part of the name or the attribute *node*."""
+    return node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", "")
+
+
+def _decorated(node: ast.AST) -> set[str]:
+    """The last part of the name of each decorator of *node*."""
+    return {_last(item.func if isinstance(item, ast.Call) else item) for item in getattr(node, "decorator_list", [])}
+
+
+def _read_where_it_is(node: ast.AST) -> list[ast.AST]:
+    """What *node*, a function's, a class's or a lambda's definition, reads
+    where it is as it runs: its decorators, its bases and keywords, and its
+    defaults; nothing for any other node."""
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+        return []
+    arguments = getattr(node, "args", None)
+    parts = [*getattr(node, "decorator_list", ()), *getattr(node, "bases", ()),
+             *(keyword.value for keyword in getattr(node, "keywords", ())),
+             *getattr(arguments, "defaults", ()), *getattr(arguments, "kw_defaults", ())]
+    return [part for part in parts if part is not None]
+
+
+class _Binding(NamedTuple):
+    """A statement that binds a name or an attribute: how it binds it, what
+    it reads, and the module and the scope it reads that in."""
+
+    how: str
+    what: tuple
+    module: str
+    scope: tuple[str, ...]
+
+
+class _Scope:
+    """A module, a class or a function: its nodes, what it binds by each
+    name, and the names it declares ``global`` or ``nonlocal``."""
+
+    def __init__(self, kind: str):
+        self.kind = kind
+        self.nodes: list[ast.AST] = []
+        self.binds: dict[str, list[_Binding]] = {}
+        self.globals: set[str] = set()
+        self.nonlocals: set[str] = set()
+
+
 class _Program:
     """What the lever reads of *trees*, modules by their paths in
     :data:`APP`: each module's functions and classes, the names its imports
-    bind, each class's bases, and the classes of the values it can tell: a
-    function's annotated parameter, a name a function or a module binds to a
-    constructor's call or to the call of a function that returns a class's
-    value, by its annotation or a ``return`` of a constructor's call, such a
-    name of a module imported from it or named on it, an attribute of
-    ``self`` a class annotates or sets from such a call or from such a name of
-    its method, and an attribute of any of those."""
+    bind, each class's bases, and what each name and each attribute is bound
+    to, where Python binds it, which tells what a value may be
+    (:meth:`tell`)."""
 
     def __init__(self, trees: dict[str, ast.Module]):
         # What the program's own modules import as they load, which its
@@ -933,8 +1057,22 @@ class _Program:
             bound, own = self.names[module]
             for base in self.defs[module][scope].bases:
                 for found in self._qualified(base, bound, own) & set(self.classes):
-                    self.bases[name].add(found)
-                    self.subs[found].add(name)
+                    self._derives(name, found)
+        # A class an abstract base registers comes from it.
+        for module, tree in trees.items():
+            bound, own = self.names[module]
+            for node in ast.walk(tree):
+                pairs = []
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                        and node.func.attr == "register" and len(node.args) == 1:
+                    pairs.append((node.func.value, node.args[0]))
+                elif isinstance(node, ast.ClassDef):
+                    pairs += [(item.value, ast.Name(id=node.name, ctx=ast.Load())) for item in node.decorator_list
+                              if isinstance(item, ast.Attribute) and item.attr == "register"]
+                for parent, child in pairs:
+                    for above in self._qualified(parent, bound, own) & set(self.classes):
+                        for below in self._qualified(child, bound, own) & set(self.classes):
+                            self._derives(below, above)
         # Each function by its full name: a module's own, and a class's
         # method by its class's; a class's name reaches its Python methods.
         self.functions: dict[str, set[tuple[str, str]]] = {}
@@ -955,34 +1093,32 @@ class _Program:
         for name in self.classes:
             for dunder in DUNDERS:
                 self.functions.setdefault(name, set()).update(self.methods_named(self.ancestors(name), dunder))
-        self.returns: dict[str, set[str]] = {}
-        for module, found in self.defs.items():
+        # The classes that are a Protocol, and the names of the methods a
+        # value of a class from outside APP may have of the program's: each
+        # method of a class of the program that comes from such a class.
+        self.protocols = {name for name, (module, scope) in self.classes.items()
+                          if any(_last(base.value if isinstance(base, ast.Subscript) else base) == "Protocol"
+                                 for base in self.defs[module][scope].bases)}
+        self.outside_methods: dict[str, set[str]] = {}
+        for name, (module, scope) in self.classes.items():
             bound, own = self.names[module]
-            for scope, node in found.items():
-                if len(scope) == 1 and not isinstance(node, ast.ClassDef):
-                    made = self._classes_in(node.returns, bound, own)
-                    for sub in ast.walk(node):
-                        if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Call):
-                            made |= self._classes_in(sub.value, bound, own)
-                    self.returns[f"{_dotted(module)}.{scope[0]}"] = made
-        # A function's names first, which a class's ``self.x = name`` reads.
-        self.local_types: dict[tuple[str, tuple[str, ...]], dict[str, set[str]]] = {}
-        self.local_values: dict[tuple[str, tuple[str, ...]], dict[str, list[ast.AST]]] = {}
-        self.module_types: dict[str, dict[str, set[str]]] = {module: {} for module in trees}
-        for module, found in self.defs.items():
-            bound, own = self.names[module]
-            for scope, node in found.items():
-                if not isinstance(node, ast.ClassDef):
-                    self._read_function(node, self.local_types.setdefault((module, scope), {}),
-                                        self.local_values.setdefault((module, scope), {}), bound, own)
-            self._read_names(trees[module].body, self.module_types[module], bound, own)
-        self.attr_types: dict[str, dict[str, set[str]]] = {name: {} for name in self.classes}
-        for module, found in self.defs.items():
-            bound, own = self.names[module]
-            for scope, node in found.items():
-                if isinstance(node, ast.ClassDef):
-                    self._read_class(module, scope, node, self.attr_types[f"{_dotted(module)}.{'.'.join(scope)}"],
-                                     bound, own)
+            for base in self.defs[module][scope].bases:
+                found = self._qualified(base, bound, own)
+                if found and not found & set(self.classes):
+                    methods = {method for heir in self._closure(name, self.subs) for above in self.ancestors(heir)
+                               for method in self._own_methods(above)}
+                    for package in {full.split(".")[0] for full in found}:
+                        self.outside_methods.setdefault(package, set()).update(methods)
+        # What each scope binds, each attribute's stores by its name, and
+        # the names a comprehension's target or a lambda's parameter binds.
+        self.scopes: dict[str, dict[tuple[str, ...], _Scope]] = {}
+        self.stores: dict[str, list[tuple[ast.AST, _Binding]]] = {}
+        self.inner: set[int] = set()
+        for module, tree in trees.items():
+            self._read_scopes(module, tree)
+        self._told: dict[tuple, _Told] = {}
+        self._open: dict[tuple, int] = {}
+        self._low = 0
         # The functions a class keeps to call later: each keyword of its
         # ``__init__`` it keeps as an attribute of ``self``, by the keyword,
         # and the functions each construction in a function hands it.
@@ -1013,6 +1149,157 @@ class _Program:
                         self.bindings.setdefault(holder, set()).update(functions)
                         grew = True
 
+    def _derives(self, name: str, base: str) -> None:
+        """Record that the class *name* comes from the class *base*."""
+        self.bases[name].add(base)
+        self.subs[base].add(name)
+
+    def _own_methods(self, name: str) -> set[str]:
+        """The names of the methods the class *name* defines itself."""
+        module, scope = self.classes[name]
+        return {node.name for node in self.defs[module][scope].body
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def _read_scopes(self, module: str, tree: ast.Module) -> None:
+        """Each scope of *tree*, the module *module*, with what each of its
+        statements binds, where Python binds it: a definition's decorators,
+        bases and defaults are read where it is defined, and a name a
+        function or a class declares ``global`` or ``nonlocal`` is bound
+        where it lives."""
+        scopes = self.scopes[module] = {}
+        package = _package(module)
+
+        def visit(node: ast.AST, path: tuple[str, ...], kind: str) -> None:
+            here = scopes.setdefault(path, _Scope(kind))
+            here.nodes.append(node)
+
+            def bind(name: str, how: str, *what) -> None:
+                here.binds.setdefault(name, []).append(_Binding(how, what, module, path))
+
+            def store(target: ast.AST, how: str, *what) -> None:
+                binding = _Binding(how, what, module, path)
+                if isinstance(target, ast.Name):
+                    bind(target.id, how, *what)
+                elif isinstance(target, ast.Attribute):
+                    self.stores.setdefault(target.attr, []).append((target.value, binding))
+                elif isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) \
+                        and isinstance(target.slice.value, str):
+                    # A name a ``__dict__`` or ``globals()`` holds by its string.
+                    if isinstance(target.value, ast.Attribute) and target.value.attr == "__dict__":
+                        self.stores.setdefault(target.slice.value, []).append((target.value.value, binding))
+                    elif isinstance(target.value, ast.Call) and _last(target.value.func) == "globals":
+                        scopes[()].binds.setdefault(target.slice.value, []).append(binding)
+                elif isinstance(target, (ast.Tuple, ast.List)):
+                    for item in target.elts:
+                        store(item, "unpacked")
+                elif isinstance(target, ast.Starred):
+                    store(target.value, "unpacked")
+
+            if kind == "function":
+                owner = scopes.get(path[:-1])
+                method_of = None
+                if owner is not None and owner.kind == "class" and "staticmethod" not in _decorated(node):
+                    method_of = f"{_dotted(module)}.{'.'.join(path[:-1])}"
+                arguments = node.args
+                positional = [*arguments.posonlyargs, *arguments.args]
+                for index, argument in enumerate([*positional, *arguments.kwonlyargs]):
+                    bind(argument.arg, "parameter", argument, method_of if index == 0 and positional else None)
+                for argument in (arguments.vararg, arguments.kwarg):
+                    if argument is not None:
+                        bind(argument.arg, "packed")
+
+            def walk(item: ast.AST) -> None:
+                for part in _read_where_it_is(item):
+                    walk(part)
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    inside = (*path, item.name)
+                    if isinstance(item, ast.ClassDef):
+                        bind(item.name, "class", inside)
+                    else:
+                        bind(item.name, "defined", item, inside)
+                    visit(item, inside, "class" if isinstance(item, ast.ClassDef) else "function")
+                    return
+                if isinstance(item, ast.Lambda):
+                    # Its body binds names of its own; a setattr in it
+                    # stores an attribute.
+                    for sub in ast.walk(item.body):
+                        if isinstance(sub, ast.Call):
+                            self._read_setattr(sub, module, path)
+                    return
+                if isinstance(item, ast.Assign):
+                    for target in item.targets:
+                        store(target, "assigned", item.value)
+                elif isinstance(item, ast.AnnAssign):
+                    store(item.target, "annotated", item.annotation, item.value)
+                elif isinstance(item, ast.AugAssign):
+                    store(item.target, "augmented")
+                elif isinstance(item, (ast.For, ast.AsyncFor)):
+                    store(item.target, "looped")
+                elif isinstance(item, ast.withitem) and item.optional_vars is not None:
+                    store(item.optional_vars, "entered")
+                elif isinstance(item, ast.ExceptHandler) and item.name:
+                    bind(item.name, "caught")
+                elif isinstance(item, ast.NamedExpr):
+                    bind(item.target.id, "assigned", item.value)
+                elif isinstance(item, (ast.Import, ast.ImportFrom)):
+                    for name, full in _imports([item], package).items():
+                        for each in full:
+                            if name != "*":
+                                bind(name, "imported", each)
+                elif isinstance(item, ast.Global):
+                    here.globals.update(item.names)
+                elif isinstance(item, ast.Nonlocal):
+                    here.nonlocals.update(item.names)
+                elif isinstance(item, (ast.MatchAs, ast.MatchStar)) and item.name:
+                    bind(item.name, "matched")
+                elif isinstance(item, ast.MatchMapping) and item.rest:
+                    bind(item.rest, "matched")
+                elif isinstance(item, ast.Call):
+                    self._read_setattr(item, module, path)
+                for child in ast.iter_child_nodes(item):
+                    walk(child)
+
+            for statement in node.body:
+                walk(statement)
+
+        visit(tree, (), "module")
+        # A name a function or a class declares global or nonlocal is bound
+        # where it lives.
+        for path, here in scopes.items():
+            if not path:
+                continue
+            for name in here.globals:
+                scopes[()].binds.setdefault(name, []).extend(here.binds.pop(name, []))
+            for name in here.nonlocals:
+                moved, outer = here.binds.pop(name, []), path[:-1]
+                while outer and not (scopes[outer].kind == "function" and name in scopes[outer].binds):
+                    outer = outer[:-1]
+                if outer:
+                    scopes[outer].binds[name].extend(moved)
+        # A comprehension's targets and a lambda's parameters are their own.
+        for node in ast.walk(tree):
+            if isinstance(node, COMPREHENSIONS):
+                names = {sub.id for part in node.generators for sub in ast.walk(part.target)
+                         if isinstance(sub, ast.Name)}
+            elif isinstance(node, ast.Lambda):
+                names = {argument.arg for argument in ast.walk(node.args) if isinstance(argument, ast.arg)}
+            else:
+                continue
+            self.inner.update(id(sub) for sub in ast.walk(node)
+                              if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Load) and sub.id in names)
+
+    def _read_setattr(self, call: ast.Call, module: str, path: tuple[str, ...]) -> None:
+        """The store a call of ``setattr`` or ``__setattr__`` makes of an
+        attribute named by a string."""
+        arguments = list(call.args)
+        if _last(call.func) == "__setattr__" and isinstance(call.func, ast.Attribute) and len(arguments) == 2:
+            arguments.insert(0, call.func.value)
+        if _last(call.func) not in ("setattr", "__setattr__") or len(arguments) != 3:
+            return
+        holder, attr, value = arguments
+        if isinstance(attr, ast.Constant) and isinstance(attr.value, str):
+            self.stores.setdefault(attr.value, []).append((holder, _Binding("assigned", (value,), module, path)))
+
     def kept(self, call: ast.AST, module: str) -> list[tuple[ast.keyword, set[tuple[str, str]]]]:
         """The keywords of *call*, a construction of a class of :data:`APP`
         in *module*, whose values the class keeps to call later, a name or
@@ -1033,79 +1320,6 @@ class _Program:
 
     def _qualified(self, node: ast.AST, bound, own) -> set[str]:
         return _qualified(node, bound, own, self.exports) if isinstance(node, (ast.Name, ast.Attribute)) else set()
-
-    def _classes_in(self, node: ast.AST | None, bound, own) -> set[str]:
-        """The classes of :data:`APP` an annotation or a constructor's call
-        names, and :data:`OUTSIDE` for a name of :data:`OUTSIDE_MODULES`."""
-        if isinstance(node, ast.Call):
-            return self._classes_in(node.func, bound, own)
-        if isinstance(node, (ast.Name, ast.Attribute)):
-            names = self._qualified(node, bound, own)
-            outside = bool(names) and all(name.split(".")[0] in OUTSIDE_MODULES for name in names)
-            return (names & set(self.classes)) | ({OUTSIDE} if outside else set())
-        if isinstance(node, ast.Subscript):
-            parts = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
-            return set().union(*(self._classes_in(part, bound, own) for part in parts))
-        if isinstance(node, ast.BinOp):
-            return self._classes_in(node.left, bound, own) | self._classes_in(node.right, bound, own)
-        return set()
-
-    def _made_by(self, call: ast.AST, bound, own) -> set[str]:
-        """The classes whose value *call* makes: a class's call, a call of a
-        function that returns one, or of :data:`OUTSIDE_MODULES`."""
-        if not isinstance(call, ast.Call):
-            return set()
-        names = self._qualified(call.func, bound, own)
-        return self._classes_in(call, bound, own) | set().union(*(self.returns.get(name, set()) for name in names))
-
-    def _read_names(self, body, types: dict[str, set[str]], bound, own) -> None:
-        """The classes of the names *body*, a module's, binds itself."""
-        for item in body:
-            if isinstance(item, ast.Assign):
-                for target in item.targets:
-                    if isinstance(target, ast.Name):
-                        types.setdefault(target.id, set()).update(self._made_by(item.value, bound, own))
-            elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
-                types.setdefault(item.target.id, set()).update(self._classes_in(item.annotation, bound, own))
-
-    def _read_class(self, module: str, scope: tuple[str, ...], node: ast.ClassDef, types: dict[str, set[str]],
-                    bound, own) -> None:
-        for item in node.body:
-            if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
-                types.setdefault(item.target.id, set()).update(self._classes_in(item.annotation, bound, own))
-        for method in node.body:
-            if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            names = self.local_types.get((module, (*scope, method.name)), {})
-            for sub in ast.walk(method):
-                if isinstance(sub, ast.Assign):
-                    kinds = self._made_by(sub.value, bound, own)
-                    if isinstance(sub.value, ast.Name):
-                        kinds |= names.get(sub.value.id, set())
-                    for target in sub.targets:
-                        if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) \
-                                and target.value.id == "self":
-                            types.setdefault(target.attr, set()).update(kinds)
-                elif isinstance(sub, ast.AnnAssign) and isinstance(sub.target, ast.Attribute) \
-                        and isinstance(sub.target.value, ast.Name) and sub.target.value.id == "self":
-                    types.setdefault(sub.target.attr, set()).update(self._classes_in(sub.annotation, bound, own))
-
-    def _read_function(self, node: ast.AST, types: dict[str, set[str]], values: dict[str, list[ast.AST]],
-                       bound, own) -> None:
-        arguments = node.args
-        for argument in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]:
-            types.setdefault(argument.arg, set()).update(self._classes_in(argument.annotation, bound, own))
-        for sub in ast.walk(node):
-            if isinstance(sub, ast.Assign):
-                for target in sub.targets:
-                    if isinstance(target, ast.Name):
-                        types.setdefault(target.id, set()).update(self._made_by(sub.value, bound, own))
-                        if isinstance(sub.value, (ast.Name, ast.Attribute)):
-                            values.setdefault(target.id, []).append(sub.value)
-            elif isinstance(sub, ast.AnnAssign) and isinstance(sub.target, ast.Name):
-                types.setdefault(sub.target.id, set()).update(self._classes_in(sub.annotation, bound, own))
-            elif isinstance(sub, ast.withitem) and isinstance(sub.optional_vars, ast.Name):
-                types.setdefault(sub.optional_vars.id, set()).update(self._made_by(sub.context_expr, bound, own))
 
     def ancestors(self, name: str) -> set[str]:
         """The class *name* and every class it comes from."""
@@ -1129,7 +1343,7 @@ class _Program:
     def methods_named(self, classes, name: str) -> set[tuple[str, str]]:
         """The methods called *name* the classes *classes* define."""
         found = set()
-        for class_name in set(classes) - {OUTSIDE}:
+        for class_name in classes:
             module, scope = self.classes[class_name]
             node = self.defs[module].get((*scope, name))
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -1146,7 +1360,7 @@ class _Program:
     def targets(self, node: ast.AST, module: str, scope: tuple[str, ...]) -> tuple[set, bool]:
         """The functions of *trees* that *node*, a name or an attribute read
         in *scope* of *module*, refers to, and whether it is a method's name
-        on a value whose class the lever cannot tell."""
+        on a value the lever cannot tell is only of the kinds it follows."""
         if not (isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load)):
             return set(), False
         bound, own = self.names[module]
@@ -1168,80 +1382,276 @@ class _Program:
             return found, False
         if isinstance(receiver, ast.Call) and getattr(receiver.func, "id", None) == "super" and home:
             return found | self.methods_named(self.ancestors(home) - {home}, node.attr), False
-        named = self._qualified(receiver, bound, own)
-        if named & set(self.classes):
-            classes = set().union(*(self.ancestors(name) for name in named & set(self.classes)))
-            return found | self.methods_named(classes, node.attr), False
-        classes = self.value_classes(receiver, module, scope)
-        if classes:
-            return found | self.methods_named(classes, node.attr), False
-        # A literal, or a value whose every full name says what it is: any
-        # other is one the lever cannot tell.
-        literal = (ast.Constant, ast.JoinedStr, ast.Dict, ast.List, ast.Set, ast.Tuple)
-        said = bool(named) and all(self._says_what_it_is(name) for name in named)
-        return found, not (said or isinstance(receiver, literal))
+        told = self.tell(receiver, module, scope)
+        whole = told.whole
+        for kind, name in told.kinds:
+            if kind == INSTANCE:
+                found |= self.methods_named(self.family(name), node.attr)
+            elif kind == CLASS:
+                found |= self.methods_named(self.ancestors(name), node.attr)
+            elif kind == MODULE:
+                found |= set().union(*(self.functions.get(full, set())
+                                       for full in _followed(f"{name}.{node.attr}", exports=self.exports)))
+            elif kind == OUTSIDE and node.attr in self.outside_methods.get(name.split(".")[0], ()):
+                whole = False
+        return found, not whole
 
-    def _says_what_it_is(self, name: str) -> bool:
-        """Whether the full name *name* says what its value is: a module, a
-        class or a function of the program, or a name from outside
-        :data:`APP`, whose values have no method of the backend's."""
-        return (name in self.modules or name in self.classes or name in self.functions
-                or not name.startswith(f"{PACKAGE}."))
-
-    def _bound_elsewhere(self, node: ast.AST, bound, own) -> set[str]:
-        """The classes of the value another module of the program binds by
-        the name *node*, a name or an attribute, stands for: its own name of
-        a constructor's call or of what :class:`_Program` reads as one."""
-        found = set()
-        for name in self._qualified(node, bound, own):
-            home, _, attr = name.rpartition(".")
-            if home in self.modules:
-                found |= self.module_types[self.modules[home]].get(attr, set())
-        return found
-
-    def value_classes(self, node: ast.AST, module: str, scope: tuple[str, ...],
-                      seen: frozenset = frozenset()) -> set[str]:
-        """The classes the value *node*, read in *scope* of *module*, may be
-        of, those that come from them among them, as far as the lever tells
-        (:class:`_Program`); none when it cannot tell."""
-        bound, own = self.names[module]
-        home = self.own_class(module, scope)
+    def tell(self, node: ast.AST, module: str, scope: tuple[str, ...]) -> _Told:
+        """What the value *node*, read in *scope* of *module*, may be: a
+        name by every statement that binds it where Python looks it up, an
+        attribute by its owner's, a call by what it makes or returns, and a
+        literal; any other value is untold."""
         if isinstance(node, ast.Name):
-            if node.id in ("self", "cls") and home:
-                return self.family(home)
-            for depth in range(len(scope), 0, -1):
-                where = (module, scope[:depth])
-                kinds = set(self.local_types.get(where, {}).get(node.id, set()))
-                if (where, node.id) not in seen:
-                    for value in self.local_values.get(where, {}).get(node.id, ()):
-                        kinds |= self.value_classes(value, module, scope[:depth], seen | {(where, node.id)})
-                if kinds:
-                    return self._families(kinds)
-            kinds = self.module_types[module].get(node.id, set())
-            return self._families(kinds or self._bound_elsewhere(node, bound, own))
-        if isinstance(node, ast.Call):
-            return self._families(self._made_by(node, bound, own))
+            if id(node) in self.inner:
+                return _UNTOLD
+            return self._global_or_local(node.id, module, self._home(node.id, module, scope))
         if isinstance(node, ast.Attribute):
-            kinds = self._bound_elsewhere(node, bound, own)
-            if kinds:
-                return self._families(kinds)
-            owners = self.value_classes(node.value, module, scope, seen)
-            kinds = set().union(*(self.attr_types.get(name, {}).get(node.attr, set())
-                                  for owner in owners for name in self.ancestors(owner)))
-            return self._families(kinds)
-        return set()
+            return self._attribute_of(node, module, scope)
+        if isinstance(node, ast.Call):
+            return self._called(node, module, scope)
+        if isinstance(node, LITERALS):
+            return _NOTHING
+        return _UNTOLD
 
-    def _families(self, kinds) -> set[str]:
-        return set().union(*(self.family(kind) for kind in kinds))
+    def _once(self, key: tuple, read) -> _Told:
+        """What *read* tells, kept by *key*. A key read again while it is
+        being read is a cycle, which adds nothing; what was read through a
+        cycle to a key read before it is not kept."""
+        if key in self._told:
+            return self._told[key]
+        if key in self._open:
+            self._low = min(self._low, self._open[key])
+            return _NOTHING
+        depth = len(self._open)
+        self._open[key] = depth
+        outer, self._low = self._low, depth
+        try:
+            told = read()
+        finally:
+            del self._open[key]
+        if self._low >= depth:
+            self._told[key] = told
+        self._low = min(outer, self._low)
+        return told
+
+    def _home(self, name: str, module: str, scope: tuple[str, ...]) -> tuple[str, ...]:
+        """The scope that binds *name* as *scope* of *module* reads it: its
+        own, an enclosing function's or the module's."""
+        scopes = self.scopes[module]
+        here = scopes.get(scope)
+        if here is not None and name in here.globals:
+            return ()
+        if here is not None and here.kind != "module" and name in here.binds:
+            return scope
+        outer = scope[:-1]
+        while outer:
+            above = scopes.get(outer)
+            if above is not None and above.kind == "function" and name in above.binds:
+                return outer
+            outer = outer[:-1]
+        return ()
+
+    def _global_or_local(self, name: str, module: str, home: tuple[str, ...]) -> _Told:
+        return self._once(("name", module, home, name), lambda: self._name(name, module, home))
+
+    def _name(self, name: str, module: str, home: tuple[str, ...]) -> _Told:
+        """What the name *name* that *home* of *module* binds may be: what
+        each of its statements binds it to, and for a module's name, what
+        each store to it through the module or through a value the lever
+        cannot tell binds it to; else, for a module's name, its module of
+        that name."""
+        binds = list(self.scopes[module][home].binds.get(name, ()))
+        if not home:
+            binds += [binding for receiver, binding in self.stores.get(name, ())
+                      for told in [self.tell(receiver, binding.module, binding.scope)]
+                      if not told.whole or (MODULE, _dotted(module)) in told.kinds]
+        if binds:
+            return _join(self._bound(binding) for binding in binds)
+        inside = f"{_dotted(module)}.{name}"
+        return _one(MODULE, inside) if not home and inside in self.modules else _UNTOLD
+
+    def _named(self, name: str) -> _Told:
+        """What an import that binds the full name *name* gives: what it says
+        it is, or what its module binds by that name."""
+        said = self._says_what_it_is(name)
+        if said is not None:
+            return said
+        home, _, attr = name.rpartition(".")
+        return self._global_or_local(attr, self.modules[home], ()) if home in self.modules else _UNTOLD
+
+    def _says_what_it_is(self, name: str) -> _Told | None:
+        """What the full name *name* an import binds says its value is: a
+        module of the program, or a name from outside :data:`APP`, as the
+        import binds it. None for any other name of :data:`APP`, a class or
+        a function among them, which its module's binding of it tells."""
+        if name in self.modules:
+            return _one(MODULE, name)
+        if not name.startswith(f"{PACKAGE}."):
+            return _one(OUTSIDE, name)
+        return None
+
+    def _bound(self, binding: _Binding) -> _Told:
+        """What the statement *binding* binds its name or attribute to."""
+        how, what, module, scope = binding
+        if how == "assigned":
+            return self.tell(what[0], module, scope)
+        if how == "annotated":
+            told = self._annotation(what[0], module, scope)
+            return told if told.whole or what[1] is None else self.tell(what[1], module, scope)
+        if how == "parameter":
+            argument, owner = what
+            if owner:
+                return _one(INSTANCE, owner)
+            told = self._annotation(argument.annotation, module, scope[:-1])
+            return told if told.whole else _UNTOLD
+        if how == "packed":
+            return _NOTHING
+        if how == "imported":
+            return self._named(what[0])
+        if how == "class":
+            return _one(CLASS, f"{_dotted(module)}.{'.'.join(what[0])}")
+        if how == "defined":
+            node, path = what
+            decorators = _decorated(node)
+            if self.scopes[module][scope].kind == "class":
+                if decorators & PROPERTY_PARTS:
+                    return _NOTHING
+                if decorators & PROPERTIES:
+                    return self._returned(module, path)
+                return _one(METHOD, (module, path)) if decorators <= PLAIN_DECORATORS else _UNTOLD
+            return _one(FUNCTION, (module, path)) if decorators <= PLAIN_DECORATORS else _UNTOLD
+        # An augmented assignment, an unpacking's, a loop's, a ``with``'s,
+        # an ``except``'s or a ``match``'s target: untold.
+        return _UNTOLD
+
+    def _returned(self, module: str, path: tuple[str, ...]) -> _Told:
+        return self._once(("returned", module, path), lambda: self._returns(module, path))
+
+    def _returns(self, module: str, path: tuple[str, ...]) -> _Told:
+        """What a call of the function *path* of *module* gives: what its
+        annotation names, or else what each of its ``return`` statements
+        gives; nothing of the program for a coroutine's or a generator's
+        maker, and untold under a decorator but those of
+        :data:`PLAIN_DECORATORS` and :data:`PROPERTIES`."""
+        parts = []
+        for node in self.scopes[module][path].nodes:
+            decorators = _decorated(node)
+            if decorators & PROPERTY_PARTS:
+                continue
+            own = list(_own_nodes(node))
+            if isinstance(node, ast.AsyncFunctionDef) \
+                    or any(isinstance(sub, (ast.Yield, ast.YieldFrom)) for sub in own):
+                parts.append(_NOTHING)
+                continue
+            if not decorators <= PLAIN_DECORATORS | PROPERTIES:
+                return _UNTOLD
+            told = self._annotation(node.returns, module, path[:-1])
+            if told.whole:
+                parts.append(told)
+                continue
+            parts += [self.tell(sub.value, module, path) if sub.value is not None else _NOTHING
+                      for sub in own if isinstance(sub, ast.Return)]
+        return _join(parts)
+
+    def _annotation(self, node: ast.AST | None, module: str, scope: tuple[str, ...]) -> _Told:
+        """The instances an annotation names, read in *scope* of *module*:
+        whole only when every part names a class of the program that is no
+        ``Protocol``, ``None``, or a class itself (``type[X]``)."""
+        if isinstance(node, ast.Constant) and node.value is None:
+            return _NOTHING
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            try:
+                return self._annotation(ast.parse(node.value, mode="eval").body, module, scope)
+            except SyntaxError:
+                return _UNTOLD
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            told = self.tell(node, module, scope)
+            if told.whole and told.kinds and all(kind == CLASS and name not in self.protocols
+                                                 for kind, name in told.kinds):
+                return _Told(frozenset((INSTANCE, name) for _kind, name in told.kinds), True)
+            return _UNTOLD
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            return _join([self._annotation(node.left, module, scope), self._annotation(node.right, module, scope)])
+        if not isinstance(node, ast.Subscript):
+            return _UNTOLD
+        parts = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+        generic = self._annotation(node.value, module, scope)
+        if generic.whole:
+            return generic
+        wrapper = _last(node.value)
+        if wrapper in ("type", "Type"):
+            told = self._annotation(parts[0], module, scope)
+            return _Told(frozenset((CLASS, name) for _kind, name in told.kinds), told.whole)
+        if wrapper == "Annotated":
+            return self._annotation(parts[0], module, scope)
+        if wrapper in ("Optional", "Union"):
+            return _join(self._annotation(part, module, scope) for part in parts)
+        return _UNTOLD
+
+    def _attribute_of(self, node: ast.Attribute, module: str, scope: tuple[str, ...]) -> _Told:
+        """What the attribute *node* may be: a module's name, or a class's
+        attribute, by what its owner may be; untold on any other owner."""
+        owner = self.tell(node.value, module, scope)
+        parts = [] if owner.whole else [_UNTOLD]
+        for kind, name in owner.kinds:
+            if kind == MODULE:
+                parts.append(self._global_or_local(node.attr, self.modules[name], ()))
+            elif kind in (INSTANCE, CLASS):
+                parts.append(self._once(("attribute", name, node.attr),
+                                        lambda name=name: self._attribute(name, node.attr)))
+            else:
+                parts.append(_UNTOLD)
+        return _join(parts)
+
+    def _attribute(self, owner: str, attr: str) -> _Told:
+        """What the attribute *attr* of a value of the class *owner* may be:
+        what a class-level annotation of a class of its family names, which
+        holds alone; else what every class-level statement of those classes
+        binds it to, and every store to it through a value of them or
+        through a value the lever cannot tell. Untold where one of them has
+        ``__getattr__``."""
+        region = set().union(*(self.ancestors(name) for name in self.family(owner)))
+        if any(self._own_methods(name) & {"__getattr__", "__getattribute__"} for name in region):
+            return _UNTOLD
+        binds = []
+        for name in region:
+            module, scope = self.classes[name]
+            binds += self.scopes[module][scope].binds.get(attr, [])
+        fixed = [told for told in (self._annotation(binding.what[0], binding.module, binding.scope)
+                                   for binding in binds if binding.how == "annotated") if told.whole]
+        if fixed:
+            return _join(fixed)
+        for receiver, binding in self.stores.get(attr, ()):
+            told = self.tell(receiver, binding.module, binding.scope)
+            if not told.whole or any(kind in (INSTANCE, CLASS) and name in region for kind, name in told.kinds):
+                binds.append(binding)
+        return _join(self._bound(binding) for binding in binds) if binds else _UNTOLD
+
+    def _called(self, node: ast.Call, module: str, scope: tuple[str, ...]) -> _Told:
+        """What the call *node* gives: an instance of a class it makes, and
+        what a function it calls returns; untold for any other call."""
+        callee = node.func.value if isinstance(node.func, ast.Subscript) else node.func
+        told = self.tell(callee, module, scope)
+        if not told.kinds:
+            return _UNTOLD
+        parts = [] if told.whole else [_UNTOLD]
+        for kind, name in told.kinds:
+            if kind == CLASS and not self.methods_named(self.ancestors(name), "__new__"):
+                parts.append(_one(INSTANCE, name))
+            elif kind == FUNCTION:
+                parts.append(self._returned(*name))
+            else:
+                parts.append(_UNTOLD)
+        return _join(parts)
 
 
 class _Graph(NamedTuple):
     """The references between the functions of a program: each function's,
     with whether a handler around it catches the copy's error and whether a
     loop runs it once per item; the references made as a module is imported
-    or a class is made, outside any function; the methods each function
-    names on a value whose class the lever cannot tell; the entries; and the
-    methods, by their names."""
+    or a class is made, outside any function; the methods each function, or
+    a module or a class as it loads, names on a value whose class the lever
+    cannot tell; the entries; and the methods, by their names."""
 
     edges: dict[tuple[str, str], set[tuple[tuple[str, str], bool, bool]]]
     at_import: dict[tuple[str, str], set[tuple[str, str]]]
@@ -1281,7 +1691,7 @@ def _graph(trees: dict[str, ast.Module]) -> _Graph:
                     (target, catching, looping) for target in found if target != where)
             elif found:
                 graph.at_import.setdefault(where, set()).update(found)
-            if untold and in_function:
+            if untold:
                 graph.untold.setdefault(where, set()).add(node.attr)
             if isinstance(node, (ast.Try, getattr(ast, "TryStar", ast.Try))):
                 caught = any(_catches(handler) for handler in node.handlers)
@@ -1319,9 +1729,10 @@ class _Lever(NamedTuple):
     """What the lever finds from its starts: each function reached, by what
     it does with the copy's error (``catches``, ``loops``, both, ``passes it
     on``, or ``reached`` for one that never meets it); the functions that
-    pass it on; the methods that pass it on that a function names on a
-    value whose class the lever cannot tell, by the function; and the starts
-    whose error each function that catches it or loops meets there."""
+    pass it on; the methods that pass it on that a function, or a module or
+    a class as it loads, names on a value whose class the lever cannot tell,
+    by where it names them; and the starts whose error each function that
+    catches it or loops meets there."""
 
     found: dict[tuple[str, str], str]
     passing: set[tuple[str, str]]
@@ -1408,8 +1819,8 @@ def _reached_problems(lever: _Lever, table) -> list[str]:
 
 def _untold_problems(lever: _Lever, table) -> list[str]:
     """What differs between *table* and the methods that pass the copy's
-    error on that each function names on a value whose class *lever* cannot
-    tell."""
+    error on that each function, or a module or a class as it loads, names
+    on a value whose class *lever* cannot tell."""
     problems = []
     for (module, function), names in sorted(lever.untold.items()):
         entry = table.get((module, function))
@@ -1704,7 +2115,12 @@ def test_a_method_named_on_a_value_the_lever_cannot_tell_fails_it_until_it_is_li
 #: that names on it the method ``g`` of :data:`FORM_HOLDER`'s class, which
 #: makes the copy: a name another module binds to what a function makes,
 #: which the lever cannot read, an attribute of a subscript, and one of a
-#: call's result.
+#: call's result; an attribute of a name an import binds from outside
+#: :data:`APP` (flask's ``g`` and ``current_app``); a name the function binds
+#: to a value the lever tells and to another; a local and a loop's target of
+#: the name of a name of its module; an attribute a class sets from a value
+#: the lever tells and from another; and a parameter a ``Protocol``
+#: annotates.
 UNTOLD_RECEIVERS = {
     "made-in-another-module": (
         "from utk_curio.backend.app.datasets.application.holder import MADE\n\n"
@@ -1712,6 +2128,35 @@ UNTOLD_RECEIVERS = {
     ),
     "attribute-of-a-subscript": "def f(held, key, name):\n    held[0].value.g(key, name)\n",
     "attribute-of-a-calls-result": "def f(make, key, name):\n    make().value.g(key, name)\n",
+    "attribute-of-flasks-g": "from flask import g\n\ndef f(key, name):\n    g.catalog.g(key, name)\n",
+    "attribute-of-flasks-current-app": (
+        "from flask import current_app\n\ndef f(key, name):\n    current_app.catalog.g(key, name)\n"
+    ),
+    "name-bound-to-a-value-it-tells-and-to-another": (
+        "from utk_curio.backend.app.datasets.application.holder import C, make\n\n"
+        "class Shelf:\n    def count(self):\n        return 0\n\n"
+        "def f(key, name, fresh):\n    store = Shelf()\n    if fresh:\n        store = make(C)\n"
+        "    store.g(key, name)\n"
+    ),
+    "local-with-the-name-of-a-name-of-its-module": (
+        "from utk_curio.backend.app.datasets.application.holder import C, make\n\n"
+        "class Shelf:\n    def count(self):\n        return 0\n\n"
+        "store = Shelf()\n\ndef f(key, name):\n    store = make(C)\n    store.g(key, name)\n"
+    ),
+    "loop-target-with-the-name-of-a-name-of-its-module": (
+        "class Shelf:\n    def count(self):\n        return 0\n\n"
+        "store = Shelf()\n\ndef f(key, name, stores):\n    for store in stores:\n        store.g(key, name)\n"
+    ),
+    "attribute-a-class-sets-from-a-value-it-tells-and-from-another": (
+        "class Shelf:\n    def count(self):\n        return 0\n\n"
+        "class Desk:\n    def __init__(self):\n        self.store = Shelf()\n\n"
+        "    def swap(self, store):\n        self.store = store\n\n"
+        "def f(desk: Desk, key, name):\n    desk.store.g(key, name)\n"
+    ),
+    "parameter-annotated-with-a-protocol": (
+        "from typing import Protocol\n\nclass Adds(Protocol):\n    def g(self, key, name) -> None:\n        ...\n\n"
+        "def f(store: Adds, key, name):\n    store.g(key, name)\n"
+    ),
 }
 
 
@@ -1720,6 +2165,43 @@ def test_a_method_named_on_a_receiver_of_a_kind_the_lever_does_not_resolve_is_un
     lever = _form_lever(UNTOLD_RECEIVERS[receiver], {FORM_HOLDER: HOLDER_SOURCE})
 
     assert lever.untold == {("datasets/application/form.py", "f"): {"g"}}
+
+
+#: Receivers whose value the lever tells, each in a function ``f`` that names
+#: ``g`` on it: a module of :data:`APP` with no function ``g``, a function of
+#: :data:`APP`, and a name exactly as an import binds it from outside
+#: :data:`APP`.
+TOLD_RECEIVERS = {
+    "module-of-the-program": (
+        "from utk_curio.backend.app.datasets.application import holder\n\n"
+        "def f(key, name):\n    holder.g(key, name)\n"
+    ),
+    "function-of-the-program": (
+        "from utk_curio.backend.app.datasets.application.holder import make\n\n"
+        "def f(key, name):\n    make.g(key, name)\n"
+    ),
+    "name-from-outside-as-its-import-binds-it": (
+        "from flask import g as store\n\ndef f(key, name):\n    store.g(key, name)\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("receiver", list(TOLD_RECEIVERS))
+def test_a_method_named_on_a_receiver_the_lever_tells_is_not_untold(receiver):
+    lever = _form_lever(TOLD_RECEIVERS[receiver], {FORM_HOLDER: HOLDER_SOURCE})
+
+    assert lever.untold == {}
+
+
+def test_a_method_named_on_a_value_the_lever_cannot_tell_as_a_module_or_a_class_loads_is_untold():
+    lever = _form_lever(
+        "from flask import g\n\ng.catalog.g('key', 'name')\n\n"
+        "class Shelf:\n    kept = g.catalog.g('key', 'name')\n",
+        {FORM_HOLDER: HOLDER_SOURCE},
+    )
+
+    assert lever.untold == {("datasets/application/form.py", "<module>"): {"g"},
+                            ("datasets/application/form.py", "Shelf"): {"g"}}
 
 
 def test_the_reached_check_fails_for_an_entry_that_lists_another_doing_or_other_starts():
@@ -1751,3 +2233,1352 @@ def test_the_check_at_import_fails_for_a_module_that_names_what_passes_the_copys
     assert _at_import_problems(graph, _lever(graph, {FORM_START})) == [
         "datasets/application/form.py::<module> -> installer.install_dataset_from_catalog",
     ]
+
+
+# -- The generated sweep -----------------------------------------------------------
+#
+# Forms of a receiver of a method, generated from their parts, never picked.
+# Each is a program of the installer's copy, modules of the sweep's library,
+# whose class C's method g makes the copy and whose class Plain has no g, and
+# a module whose function names g on the receiver, inside a try that catches
+# the copy's error and goes on. Its parts: what the receiver's name is bound
+# to (SWEEP_VALUES); how the name is bound (SWEEP_CONSTRUCTS), and where: in
+# the function, an enclosing function, the module, a function or a class of
+# the module later (SWEEP_SETTERS), another module (SWEEP_ACCESSES), or as an
+# attribute of a class or of its instance (SWEEP_ATTRS, reached as
+# SWEEP_OWNERS say); the receiver's expression over it (SWEEP_EXPRS); and a
+# second binding of the name or of the attribute (SWEEP_DECOYS,
+# SWEEP_SCOPE_DECOYS, SWEEP_INITIALS, SWEEP_ATTR_DECOYS). The lever answers
+# whether a function of the form catches the copy's error, as it does once
+# the lever follows the receiver to a method g that makes the copy, and
+# whether it names g on a value the lever cannot tell: followed, untold, both
+# or neither. Each form's expected answer comes from its parts alone: the
+# value's answer, as the construct keeps it, makes it followed by an
+# annotation that names the value's class, makes it neither for a tuple or a
+# dict, or makes it untold; untold for any receiver's expression but the
+# name; and with an untold part beside it where a second binding the lever
+# reads is untold, or binds the name to ``Plain()`` and the receiver is an
+# attribute or a call of the name.
+
+#: The package of the sweep's modules, and the module :func:`_form_graph`
+#: puts each form in.
+SWEEP_PACKAGE = "utk_curio.backend.app.datasets.application"
+SWEEP_FORM = "datasets/application/form.py"
+#: The sweep's library, each module by its name in :data:`SWEEP_PACKAGE`:
+#: ``core``'s class ``C`` has the method ``g``, which makes the copy, and its
+#: class ``Plain`` has none. A form's program holds ``core``, each module of
+#: the library its modules import, each module those import, and the modules
+#: its value needs.
+SWEEP_LIBRARY = {
+    "core": '''\
+from utk_curio.backend.app.datasets.install.installer import install_dataset_from_catalog
+
+
+class C:
+    def g(self, key=None, name=None):
+        install_dataset_from_catalog(key, name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error):
+        return False
+
+
+class Plain:
+    pass
+
+
+def make(kind):
+    return kind()
+
+
+def put(holders, key, value):
+    holders[key] = value
+    holders["inner"] = value
+    setattr(holders, key, value)
+    return getattr(holders, "inner", make(Plain))
+''',
+    "sub": '''\
+from utk_curio.backend.app.datasets.application.core import C
+
+
+class Sub(C):
+    pass
+''',
+    "failing": '''\
+from utk_curio.backend.app.datasets.application.core import make
+from utk_curio.backend.app.datasets.install.installer import install_dataset_from_catalog
+
+
+class Failing(Exception):
+    def g(self, key=None, name=None):
+        install_dataset_from_catalog(key, name)
+
+
+def make_failing() -> Failing:
+    return make(Failing)
+''',
+    "protocols": '''\
+from typing import Protocol, TypeVar
+
+from utk_curio.backend.app.datasets.application.core import C, make
+
+T = TypeVar("T")
+
+
+class Store(Protocol):
+    def g(self, key=None, name=None):
+        ...
+
+
+class Keeper(Protocol[T]):
+    def g(self, key=None, name=None):
+        ...
+
+
+def make_store() -> Store:
+    return make(C)
+
+
+def make_keeper() -> Keeper[C]:
+    return make(C)
+''',
+    "abstracts": '''\
+import abc
+
+from utk_curio.backend.app.datasets.application.core import make
+from utk_curio.backend.app.datasets.install.installer import install_dataset_from_catalog
+
+
+class Abstract(abc.ABC):
+    @abc.abstractmethod
+    def g(self, key=None, name=None):
+        ...
+
+
+class Concrete(Abstract):
+    def g(self, key=None, name=None):
+        install_dataset_from_catalog(key, name)
+
+
+def make_abstract() -> Abstract:
+    return make(Concrete)
+''',
+    "registered": '''\
+import abc
+
+from utk_curio.backend.app.datasets.application.core import make
+from utk_curio.backend.app.datasets.install.installer import install_dataset_from_catalog
+
+
+class Registered(abc.ABC):
+    @abc.abstractmethod
+    def g(self, key=None, name=None):
+        ...
+
+
+class Virtual:
+    def g(self, key=None, name=None):
+        install_dataset_from_catalog(key, name)
+
+
+Registered.register(Virtual)
+
+
+def make_virtual() -> Registered:
+    return make(Virtual)
+
+
+class Recorded(abc.ABC):
+    @abc.abstractmethod
+    def g(self, key=None, name=None):
+        ...
+
+
+@Recorded.register
+class Record:
+    def g(self, key=None, name=None):
+        install_dataset_from_catalog(key, name)
+
+
+def make_record() -> Recorded:
+    return make(Record)
+''',
+    "generic": '''\
+from typing import Generic, TypeVar
+
+from utk_curio.backend.app.datasets.install.installer import install_dataset_from_catalog
+
+T = TypeVar("T")
+
+
+class Gen(Generic[T]):
+    def g(self, key=None, name=None):
+        install_dataset_from_catalog(key, name)
+''',
+    "factories": '''\
+import functools
+
+from utk_curio.backend.app.datasets.application.core import C, Plain, make
+
+
+def make_c() -> C:
+    return make(C)
+
+
+def new_c():
+    return C()
+
+
+def pick(flag):
+    if flag:
+        return make(C)
+    return Plain()
+
+
+def again(flag):
+    if flag:
+        return C()
+    return again(True)
+
+
+def maybe_c(flag):
+    if flag:
+        return C()
+    return
+
+
+@functools.lru_cache(maxsize=None)
+def cached_c():
+    return C()
+''',
+    "fresh": '''\
+from utk_curio.backend.app.datasets.application.core import C
+
+
+class Fresh(C):
+    def __new__(cls):
+        return super().__new__(cls)
+''',
+    "decorators": '''\
+def logged(function):
+    return function
+''',
+    "elsewhere": '''\
+from utk_curio.backend.app.datasets.application.core import C, Plain, make
+
+HOLDER = C()
+MADE = make(C)
+PLAIN = Plain()
+MIXED = Plain()
+MIXED = make(C)
+EITHER = C()
+EITHER = make(C)
+SWAPPED = Plain()
+HOLDERS = [C()]
+REGISTRY = {"a": C()}
+
+
+def swap():
+    global SWAPPED
+    SWAPPED = make(C)
+''',
+    "holders": '''\
+class Box:
+    def __init__(self, inner):
+        self.inner = inner
+
+
+class Box2:
+    def __init__(self, inner):
+        self.a = Box(inner)
+
+
+class Giver:
+    def __init__(self, value):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+
+def give(value):
+    return value
+''',
+    "managers": '''\
+import contextlib
+
+
+class Entering:
+    def __init__(self, value):
+        self.value = value
+
+    def __enter__(self):
+        return self.value
+
+    def __exit__(self, *error):
+        return False
+
+
+class Adder:
+    def __add__(self, other):
+        return other
+
+
+@contextlib.contextmanager
+def entering(value):
+    yield value
+''',
+    "coroutines": '''\
+async def aw(value):
+    return value
+
+
+async def agen(value):
+    yield value
+
+
+def gen(value):
+    yield value
+    return value
+''',
+    "functions": '''\
+from utk_curio.backend.app.datasets.install.installer import install_dataset_from_catalog
+
+
+def g(key=None, name=None):
+    install_dataset_from_catalog(key, name)
+''',
+    "webapp": '''\
+from flask import Flask
+
+from utk_curio.backend.app.datasets.install.installer import install_dataset_from_catalog
+
+
+class App(Flask):
+    def g(self, key=None, name=None):
+        install_dataset_from_catalog(key, name)
+''',
+    "worker": '''\
+import threading
+
+from utk_curio.backend.app.datasets.install.installer import install_dataset_from_catalog
+
+
+class Worker(threading.Thread):
+    def g(self, key=None, name=None):
+        install_dataset_from_catalog(key, name)
+''',
+}
+#: The names a form imports from each module of the library.
+SWEEP_NAMES = {
+    "core": "C Plain make",
+    "sub": "Sub",
+    "failing": "Failing make_failing",
+    "protocols": "Store Keeper make_store make_keeper",
+    "abstracts": "Abstract Concrete make_abstract",
+    "registered": "Registered Virtual make_virtual Recorded Record make_record",
+    "generic": "Gen",
+    "factories": "make_c new_c pick again maybe_c cached_c",
+    "fresh": "Fresh",
+    "decorators": "logged",
+    "elsewhere": "HOLDER MADE PLAIN MIXED EITHER SWAPPED HOLDERS REGISTRY",
+    "holders": "Box Box2 Giver give",
+    "managers": "Entering Adder entering",
+    "coroutines": "aw agen gen",
+}
+#: The module another module binds a form's name in (``THING``, ``held``),
+#: and one that imports that name from it.
+SWEEP_OTHER = "datasets/application/other.py"
+SWEEP_THIRD = "datasets/application/third.py"
+
+#: The import of each name a form may use, put at the top of its module.
+SWEEP_IMPORTS = {
+    **{name: f"from {SWEEP_PACKAGE}.{module} import {name}"
+       for module, names in SWEEP_NAMES.items() for name in names.split()},
+    **{module: f"from {SWEEP_PACKAGE} import {module}" for module in ("elsewhere", "functions")},
+    "store": "from flask import g as store",
+    "current_app": "from flask import current_app",
+    "common": "from utk_curio import common",
+    "cast": "from typing import cast",
+    "Optional": "from typing import Optional",
+    "Union": "from typing import Union",
+    "Any": "from typing import Any",
+    "Annotated": "from typing import Annotated",
+    "NamedTuple": "from typing import NamedTuple",
+    "dataclass": "from dataclasses import dataclass",
+    "functools": "import functools",
+    "contextlib": "import contextlib",
+    "threading": "import threading",
+}
+
+
+#: What the lever answers of a form, by whether a function of it catches
+#: the copy's error and whether one names ``g`` on a value it cannot tell.
+SWEEP_ANSWERS = {(True, False): "followed", (False, True): "untold", (True, True): "both", (False, False): "neither"}
+
+
+class _Value(NamedTuple):
+    """What a form binds its name to: its expression and what the lever
+    answers of ``g`` named on it; the class an annotation of it names, the
+    abstract class it comes from and whether the ``Protocol`` ``Store`` fits
+    it; a value of it to raise; whether it reads the parameter ``value``; and
+    the modules it needs beside the library."""
+
+    expr: str
+    answer: str
+    cls: str | None = None
+    abstract: str | None = None
+    proto: bool = False
+    raises: str | None = None
+    param: bool = False
+    modules: tuple[str, ...] = ()
+
+
+SWEEP_VALUES = {
+    "ctor": _Value("C()", "followed", "C", proto=True, raises="Failing()"),
+    "subclass": _Value("Sub()", "followed", "Sub", proto=True),
+    "factory-annotated": _Value("make_c()", "followed", "C", proto=True, raises="make_failing()"),
+    "factory-returns-ctor": _Value("new_c()", "followed", "C", proto=True),
+    "factory-opaque": _Value("make(C)", "untold", "C", proto=True, raises="make(Failing)"),
+    "factory-mixed-returns": _Value("pick(True)", "untold", "C", proto=True),
+    "factory-annotated-protocol": _Value("make_store()", "untold", "C", proto=True),
+    "abc-inherited": _Value("make_abstract()", "followed", "Concrete", "Abstract", proto=True),
+    "abc-registered": _Value("make_virtual()", "followed", "Virtual", "Registered", proto=True),
+    "generic-ctor": _Value("Gen[Plain]()", "followed", "Gen[Plain]", proto=True),
+    "class-itself": _Value("C", "followed", "type[C]"),
+    "program-module": _Value("functions", "followed"),
+    "program-function": _Value("make", "neither"),
+    "literal": _Value("'text'", "neither", "str"),
+    "outside-exact": _Value("store", "neither"),
+    "outside-own-subclass": _Value("current_app", "untold", modules=("webapp",)),
+    "outside-attr-g": _Value("store.holder", "untold", "C", proto=True),
+    "outside-attr-app": _Value("current_app.holder", "untold", "C", proto=True),
+    "outside-extension": _Value('current_app.extensions["holder"]', "untold", "C", proto=True),
+    "unknown-parameter": _Value("value", "untold", "C", proto=True, param=True),
+    "cast": _Value("cast(C, value)", "untold", "C", proto=True, param=True),
+    "elsewhere-ctor": _Value("HOLDER", "followed", "C", proto=True),
+    "elsewhere-opaque": _Value("MADE", "untold", "C", proto=True),
+    "elsewhere-mixed": _Value("MIXED", "untold", "C", proto=True),
+    "elsewhere-told-and-untold": _Value("EITHER", "both", "C", proto=True),
+    "elsewhere-global": _Value("SWAPPED", "untold", "C", proto=True),
+    "module-dot-ctor": _Value("elsewhere.HOLDER", "followed", "C", proto=True),
+    "module-dot-opaque": _Value("elsewhere.MADE", "untold", "C", proto=True),
+    "module-dot-global": _Value("elsewhere.SWAPPED", "untold", "C", proto=True),
+    "partial": _Value("functools.partial(C)()", "untold", "C", proto=True),
+    "list-item": _Value("HOLDERS[0]", "untold", "C", proto=True),
+    "list-iterated": _Value("next(iter(HOLDERS))", "untold", "C", proto=True),
+    "dict-item": _Value('REGISTRY["a"]', "untold", "C", proto=True),
+    "thread-made": _Value("threading.Lock()", "untold"),
+    "thread-current": _Value("threading.current_thread()", "untold", modules=("worker",)),
+    "factory-recursive": _Value("again(False)", "followed", "C", proto=True),
+    "factory-bare-return": _Value("maybe_c(True)", "followed", "C", proto=True),
+    "coroutine-made": _Value("aw(C())", "neither"),
+    "generator-made": _Value("gen(C())", "neither"),
+    "ctor-with-new": _Value("Fresh()", "untold", "Fresh", proto=True),
+    "program-decorated-function": _Value("entering", "untold"),
+    "factory-under-a-plain-decorator-call": _Value("cached_c()", "followed", "C", proto=True),
+    "factory-annotated-generic-protocol": _Value("make_keeper()", "untold", "C", proto=True),
+    "abc-registered-by-a-decorator": _Value("make_record()", "followed", "Record", "Recorded", proto=True),
+    "outside-name-of-curios-own-package": _Value("common", "neither", modules=("sub",)),
+}
+#: The values whose answer turns on what a function or a class of the
+#: program is: a call of a factory that calls itself, of one with a bare
+#: ``return``, of one under a plain decorator's call, of one a generic
+#: ``Protocol`` annotates, of one an abstract class annotates that registers
+#: a class by a decorator, of a coroutine's and of a generator's maker, and
+#: of a class with ``__new__``; a function under a decorator; and a name
+#: from outside :data:`APP` in Curio's own package, where a class of the
+#: program comes from another. Each is crossed with every construct, with
+#: no second binding.
+SWEEP_CALLED_VALUES = ("factory-recursive", "factory-bare-return", "coroutine-made", "generator-made", "ctor-with-new",
+                       "program-decorated-function", "factory-under-a-plain-decorator-call",
+                       "factory-annotated-generic-protocol", "abc-registered-by-a-decorator",
+                       "outside-name-of-curios-own-package")
+#: The values a scope that only binds, and an attribute, are crossed with.
+SWEEP_FEW_VALUES = ("ctor", "factory-opaque", "factory-mixed-returns", "class-itself", "program-function", "literal",
+                    "elsewhere-ctor", "outside-exact", "outside-attr-g", "generic-ctor", "abc-registered")
+
+
+class _Bound(NamedTuple):
+    """What a construct writes to bind the name: the statements before the
+    use, the block headers the use sits in, the declarations, the
+    function's parameters, the expression over the name that reads the value back, a template of
+    the whole call, the other module's statements, where the value is
+    written (``scope``, a ``parameter``, the ``module``, the ``other``
+    module), whether the function is a coroutine, and the name."""
+
+    pre: tuple[str, ...] = ()
+    opens: tuple[tuple[str, ...], ...] = ()
+    decls: tuple[str, ...] = ()
+    sig: str | None = None
+    base: str = "{n}"
+    call: str | None = None
+    other: tuple[str, ...] = ()
+    site: str = "scope"
+    is_async: bool = False
+    name: str = "held"
+
+
+def _annotated(template: str, needs: str = "cls"):
+    def bind(value: _Value, embedded: str) -> _Bound | None:
+        wanted = {"cls": value.cls, "abstract": value.abstract, "proto": "Store" if value.proto else None}[needs]
+        return _Bound(pre=(template.format(cls=wanted, v=embedded),)) if wanted else None
+    return bind
+
+
+def _parameter(annotation: str | None = None, *, needs: str = "cls", sig: str = "{p}, key, name", base: str = "{n}"):
+    def bind(value: _Value, _embedded: str) -> _Bound | None:
+        wanted = {"cls": value.cls, "abstract": value.abstract, "proto": "Store" if value.proto else None,
+                  "none": "-"}[needs]
+        if not wanted:
+            return None
+        parameter = "held" if annotation is None else f"held: {annotation.format(cls=wanted)}"
+        return _Bound(sig=sig.format(p=parameter), base=base, site="parameter")
+    return bind
+
+
+def _raised(handler: str):
+    def bind(value: _Value, embedded: str) -> _Bound | None:
+        if not value.raises or embedded != value.expr:
+            return None
+        return _Bound(opens=(("try:", f"    raise {value.raises}", f"except {handler} as held:"),))
+    return bind
+
+
+def _imported(statement: str, base: str = "{n}", name: str = "held"):
+    def bind(_value: _Value, embedded: str) -> _Bound:
+        return _Bound(pre=(statement,), base=base, other=(f"THING = {embedded}",), site="other", name=name)
+    return bind
+
+
+def _opened(*header: str, call: str | None = None, is_async: bool = False):
+    def bind(_value: _Value, embedded: str) -> _Bound:
+        if call is not None:
+            return _Bound(call=call.format(v=embedded))
+        return _Bound(opens=(tuple(line.format(v=embedded) for line in header),), is_async=is_async)
+    return bind
+
+
+def _statements(*lines: str, decls: tuple[str, ...] = (), base: str = "{n}"):
+    def bind(_value: _Value, embedded: str) -> _Bound:
+        return _Bound(pre=tuple(line.format(v=embedded) for line in lines), decls=decls, base=base)
+    return bind
+
+
+#: Each construct that binds the name: what it writes for a value, or None
+#: where Python cannot bind it that way; whether a scope that only binds can
+#: hold it; and what it makes of the value's answer: ``keep`` it, ``derived``
+#: (kept, the receiver an expression over the name), ``annotated``
+#: (followed where the annotation names the value's class, else kept),
+#: ``parameter`` (followed where the annotation names it, else untold),
+#: ``nothing`` (a tuple or a dict, which has no ``g``: neither), or
+#: ``untold``.
+SWEEP_CONSTRUCTS = {
+    "direct": (lambda _value, embedded: _Bound(base=embedded), False, "keep"),
+    "assign": (_statements("held = {v}"), True, "keep"),
+    "assign-annotated-class": (_annotated("held: {cls} = {v}"), True, "annotated"),
+    "assign-annotated-string": (_annotated('held: "{cls}" = {v}'), True, "annotated"),
+    "assign-annotated-optional": (_annotated("held: Optional[{cls}] = {v}"), True, "annotated"),
+    "assign-annotated-or-none": (_annotated("held: {cls} | None = {v}"), True, "annotated"),
+    "assign-annotated-union-string-part": (_annotated('held: Union[Plain, "{cls}"] = {v}'), True, "annotated"),
+    "assign-annotated-annotated": (_annotated('held: Annotated[{cls}, "x"] = {v}'), True, "annotated"),
+    "assign-annotated-abstract": (_annotated("held: {cls} = {v}", "abstract"), True, "annotated"),
+    "assign-annotated-protocol": (_annotated("held: {cls} = {v}", "proto"), True, "keep"),
+    "assign-annotated-any": (_statements("held: Any = {v}"), True, "keep"),
+    "assign-augmented": (_statements("held = Adder()", "held += {v}"), True, "untold"),
+    "assign-chained": (_statements("held = spare = {v}"), True, "keep"),
+    "assign-tuple": (_statements("held, spare = {v}, None"), True, "untold"),
+    "assign-starred": (_statements("held, *spare = {v}, None"), True, "untold"),
+    "assign-starred-itself": (_statements("spare, *held = None, {v}"), True, "untold"),
+    "walrus": (_statements("(held := {v})"), True, "keep"),
+    "walrus-in-a-comprehension": (_statements("[(held := {v}) for _ in [0]]"), True, "keep"),
+    "walrus-in-a-default": (_statements("def maker(given=(held := {v})):", "    return given"), True, "keep"),
+    "for": (_opened("for held in [{v}]:"), True, "untold"),
+    "for-tuple": (_opened("for held, spare in [({v}, None)]:"), True, "untold"),
+    "async-for": (_opened("async for held in agen({v}):", is_async=True), False, "untold"),
+    "with-itself": (_opened("with {v} as held:"), True, "untold"),
+    "with-outside-manager": (_opened("with contextlib.nullcontext({v}) as held:"), True, "untold"),
+    "with-program-function": (_opened("with entering({v}) as held:"), True, "untold"),
+    "with-program-class": (_opened("with Entering({v}) as held:"), True, "untold"),
+    "async-with-itself": (_opened("async with {v} as held:", is_async=True), False, "untold"),
+    "async-with-program-class": (_opened("async with Entering({v}) as held:", is_async=True), False, "untold"),
+    "except-its-class": (_raised("Failing"), False, "untold"),
+    "except-broad": (_raised("Exception"), False, "untold"),
+    "comprehension-target": (_opened(call="[{{call}} for held in [{v}]]"), False, "untold"),
+    "generator-target": (_opened(call="list({{call}} for held in [{v}])"), False, "untold"),
+    "lambda-parameter": (_opened(call="(lambda held: {{call}})({v})"), False, "untold"),
+    "match-capture": (_opened("match {v}:", "    case held:"), True, "untold"),
+    "match-class-as": (_opened("match {v}:", "    case object() as held:"), True, "untold"),
+    "match-sequence": (_opened("match [{v}]:", "    case [held]:"), True, "untold"),
+    "match-mapping-rest": (_opened('match {{"a": {v}}}:', "    case {{**held}}:"), True, "untold"),
+    "parameter-bare": (_parameter(needs="none"), False, "untold"),
+    "parameter-annotated-class": (_parameter("{cls}"), False, "parameter"),
+    "parameter-annotated-string": (_parameter('"{cls}"'), False, "parameter"),
+    "parameter-annotated-optional": (_parameter("Optional[{cls}]"), False, "parameter"),
+    "parameter-annotated-or-none": (_parameter("{cls} | None"), False, "parameter"),
+    "parameter-annotated-protocol": (_parameter("{cls}", needs="proto"), False, "untold"),
+    "parameter-annotated-abstract": (_parameter("{cls}", needs="abstract"), False, "parameter"),
+    "parameter-annotated-union-string-part": (_parameter('Union[Plain, "{cls}"]'), False, "parameter"),
+    "parameter-annotated-annotated": (_parameter('Annotated[{cls}, "x"]'), False, "parameter"),
+    "parameter-annotated-any": (_parameter("Any", needs="none"), False, "untold"),
+    "parameter-annotated-union-with-an-outside-name": (_parameter("{cls} | str"), False, "untold"),
+    "parameter-default-none": (_parameter(needs="none", sig="key, name, {p}=None"), False, "untold"),
+    "parameter-default-is-the-value": (
+        lambda _value, embedded: _Bound(sig=f"key, name, held={embedded}", site="module"), False, "untold"),
+    "parameter-varargs": (_parameter(needs="none", sig="key, name, *held", base="{n}[0]"), False, "untold"),
+    "parameter-kwargs": (_parameter(needs="none", sig="key, name, **held", base='{n}["x"]'), False, "untold"),
+    "parameter-varargs-itself": (_parameter(needs="none", sig="key, name, *held"), False, "nothing"),
+    "parameter-kwargs-itself": (_parameter(needs="none", sig="key, name, **held"), False, "nothing"),
+    "parameter-keyword-only": (_parameter(needs="none", sig="key, name, *, {p}"), False, "untold"),
+    "parameter-positional-only": (_parameter(needs="none", sig="{p}, /, key, name"), False, "untold"),
+    "import-from": (_imported(f"from {SWEEP_PACKAGE}.other import THING as held"), True, "keep"),
+    "import-from-relative": (_imported("from .other import THING as held"), True, "keep"),
+    "import-module-from": (_imported(f"from {SWEEP_PACKAGE} import other as held", "{n}.THING"), True, "derived"),
+    "import-module-as": (_imported(f"import {SWEEP_PACKAGE}.other as held", "{n}.THING"), True, "derived"),
+    "import-dotted": (
+        _imported(f"import {SWEEP_PACKAGE}.other", f"{SWEEP_PACKAGE}.other.THING", "utk_curio"), True, "untold"),
+    "import-from-a-module-not-read": (_statements(f"from {SWEEP_PACKAGE}.unread import THING as held"), True, "untold"),
+    "nested-def": (_statements("def held():", "    return {v}", base="{n}()"), True, "derived"),
+    "nested-class": (_statements("class held:", "    thing = {v}", base="{n}.thing"), True, "derived"),
+    "global-declared": (_statements("held = {v}", decls=("global held",)), False, "keep"),
+}
+
+
+class _Decoy(NamedTuple):
+    """A second binding of the name: where it sits in the function (before
+    the binding, in a branch, after the use), in an enclosing function, or
+    in the module; and whether it tells nothing the lever follows (it binds
+    ``Plain``, or a name from elsewhere) or is untold."""
+
+    pre: tuple[str, ...] = ()
+    open: str | None = None
+    orelse: tuple[str, ...] = ()
+    post: tuple[str, ...] = ()
+    outer: tuple[str, ...] = ()
+    module: tuple[str, ...] = ()
+    after: tuple[str, ...] = ()
+    untold: bool = False
+
+
+SWEEP_DECOYS = {
+    "none": _Decoy(),
+    "same-function-before": _Decoy(pre=("{n} = Plain()",)),
+    "same-function-other-branch": _Decoy(open="if key:", orelse=("else:", "    {n} = Plain()")),
+    "same-function-branch-not-taken": _Decoy(pre=("if not key:", "    {n} = Plain()")),
+    "same-function-after-the-use": _Decoy(post=("{n} = Plain()",)),
+    "same-function-deleted-before": _Decoy(pre=("{n} = Plain()", "del {n}")),
+    "same-function-untold": _Decoy(pre=("{n} = make(Plain)",), untold=True),
+    "enclosing-function": _Decoy(outer=("{n} = Plain()",)),
+    "enclosing-function-untold": _Decoy(outer=("{n} = make(Plain)",), untold=True),
+    "sibling-function": _Decoy(outer=("def sibling():", "    {n} = Plain()", "    return {n}")),
+    "module-assign": _Decoy(module=("{n} = Plain()",)),
+    "module-assign-untold": _Decoy(module=("{n} = make(Plain)",), untold=True),
+    "module-import-outside": _Decoy(module=("from flask import g as {n}",)),
+    "module-function": _Decoy(module=("def {n}():", "    return Plain()")),
+    "module-class": _Decoy(module=("class {n}(Plain):", "    pass")),
+    "module-import-told": _Decoy(module=(f"from {SWEEP_PACKAGE}.elsewhere import PLAIN as {{n}}",)),
+    "module-import-program-module": _Decoy(module=(f"from {SWEEP_PACKAGE} import elsewhere as {{n}}",)),
+    "import-in-another-function": _Decoy(after=("def another():", "    from flask import g as {n}", "    return {n}")),
+}
+#: The second binding of the name in a scope that only binds it, before it,
+#: in its other branch or after it, which tells ``Plain`` or is untold; or
+#: one a function or a class it holds makes, declaring the name ``global``
+#: in a module and ``nonlocal`` in a function (``{decl}``), which is untold.
+SWEEP_SCOPE_DECOYS = {
+    "none": ((), ()),
+    "same-scope-before": (("{n} = Plain()",), ()),
+    "same-scope-other-branch": (("if not {flag}:", "    {n} = Plain()", "else:"), ()),
+    "same-scope-after": ((), ("if not {flag}:", "    {n} = Plain()")),
+    "same-scope-untold": (("{n} = make(Plain)",), ()),
+    "nested-function-untold": ((), ("def fill():", "    {decl} {n}", "    {n} = make(Plain)")),
+    "nested-class-untold": ((), ("class Fill:", "    {decl} {n}", "    {n} = make(Plain)")),
+}
+#: The second bindings crossed with the assignment alone.
+SWEEP_NESTED_DECOYS = ("nested-function-untold", "nested-class-untold")
+
+
+class _Expr(NamedTuple):
+    """A receiver's expression: how the value is wrapped where it is bound
+    (``{v}``), the receiver over what reads it back (``{r}``), a statement
+    before the use, a template of the whole call, and whether the function
+    is a coroutine."""
+
+    embed: str = "{v}"
+    recv: str = "{r}"
+    pre: tuple[str, ...] = ()
+    call: str | None = None
+    is_async: bool = False
+
+
+def _expr_and_attribute(name: str, recv: str, embed: str = "{v}", **more) -> dict[str, _Expr]:
+    """The expression *name*, and an attribute of it."""
+    return {name: _Expr(embed, recv, **more),
+            f"attribute-of-{name}": _Expr(embed.format(v="Box({v})"), f"{recv}.inner", **more)}
+
+
+SWEEP_EXPRS = {
+    "name": _Expr(),
+    "attribute-one-level": _Expr("Box({v})", "{r}.inner"),
+    "attribute-two-levels": _Expr("Box2({v})", "{r}.a.inner"),
+    **_expr_and_attribute("subscript", "{r}[0]", "[{v}]"),
+    **_expr_and_attribute("call-result", "{r}()", "(lambda: {v})"),
+    **_expr_and_attribute("method-result", "{r}.get()", "Giver({v})"),
+    **_expr_and_attribute("conditional", "({r} if key else None)"),
+    **_expr_and_attribute("boolean-or", "({r} or None)"),
+    **_expr_and_attribute("walrus", "(taken := {r})"),
+    **_expr_and_attribute("await", "(await {r})", "aw({v})", is_async=True),
+    **_expr_and_attribute("lambda-result", "(lambda: {r})()"),
+    **_expr_and_attribute("dict-literal-read", '{{"a": {r}}}["a"]'),
+    **_expr_and_attribute("list-literal-read", "[{r}][0]"),
+    "unpacked": _Expr(pre=("first, second = {r}, None",), recv="first"),
+    "attribute-of-unpacked": _Expr("Box({v})", "first.inner", pre=("first, second = {r}, None",)),
+    "comprehension-element": _Expr(call="[each.g(key, name) for each in [{r}]]"),
+    "attribute-of-comprehension-element": _Expr("Box({v})", call="[each.inner.g(key, name) for each in [{r}]]"),
+    "return-value-through-a-local": _Expr(pre=("local = give({r})",), recv="local"),
+    "attribute-of-return-value-through-a-local": _Expr("Box({v})", "local.inner", pre=("local = give({r})",)),
+}
+
+
+def _indent(lines, level: int) -> list[str]:
+    return [("    " * level + line) if line else line for line in lines]
+
+
+#: The use of the receiver: a call of ``g`` whose error is caught.
+SWEEP_TRY = ("try:", "    {call}", "except Exception:", "    logger.warning('not copied')")
+
+
+def _with_imports(body: str) -> str:
+    """*body*, a module's text, under the imports of the names it reads."""
+    lines = sorted({SWEEP_IMPORTS[name] for name in re.findall(r"[A-Za-z_]\w*", body) if name in SWEEP_IMPORTS})
+    return ("\n".join(lines) + "\n\n" if lines else "") + body
+
+
+class _Form(NamedTuple):
+    """A generated form: its parts, its module's text, the other modules
+    of its program, and the answer its parts say the lever gives."""
+
+    parts: tuple[str, ...]
+    source: str
+    modules: dict[str, str]
+    expected: str
+
+
+def _form(parts: tuple[str, ...], lines: list[str], value: _Value | None, expected: str,
+          others: dict[str, str] | None = None) -> _Form:
+    """The form *parts* name, whose module is *lines* and whose program
+    holds the modules *others*, each module under the imports of the names
+    it reads, and the library's modules they import or *value* needs."""
+    source = _with_imports("\n".join(lines) + "\n")
+    modules = {path: _with_imports(text) for path, text in (others or {}).items()}
+    names = {"core", *(value.modules if value else ())}
+    todo = [source, *modules.values(), *(SWEEP_LIBRARY[name] for name in names)]
+    imports = SWEEP_PACKAGE.replace(".", r"\.") + r"(?:\.(\w+) import | import (\w+))"
+    while todo:
+        for inside, whole in re.findall(imports, todo.pop()):
+            name = inside or whole
+            if name in SWEEP_LIBRARY and name not in names:
+                names.add(name)
+                todo.append(SWEEP_LIBRARY[name])
+    modules.update({f"datasets/application/{name}.py": SWEEP_LIBRARY[name] for name in sorted(names)})
+    return _Form(parts, source, modules, expected)
+
+
+def _other(bound: _Bound) -> dict[str, str]:
+    """The other module a construct binds the name in, if any."""
+    return {SWEEP_OTHER: "\n".join(bound.other) + "\n"} if bound.other else {}
+
+
+def _bound_answer(construct_kind: str, value: _Value, tells: bool) -> str:
+    """What a construct of *construct_kind* makes of *value*'s answer, where
+    *tells* says whether its annotation names the value's class."""
+    if construct_kind in ("annotated", "parameter") and tells:
+        return "followed"
+    if construct_kind == "parameter":
+        return "untold"
+    if construct_kind == "nothing":
+        return "neither"
+    return "untold" if construct_kind == "untold" else value.answer
+
+
+def _with_untold(answer: str) -> str:
+    """*answer*, with a binding the lever cannot tell beside it."""
+    return "both" if answer in ("followed", "both") else "untold"
+
+
+def _tells(construct: str, value: _Value) -> bool:
+    """Whether the annotation *construct* writes for *value* names a class
+    of the program: an abstract class or the value's own, but ``str``."""
+    return construct.endswith("abstract") or bool(value.cls) and value.cls != "str"
+
+
+def _function_form(construct: str, value_id: str, decoy_id: str, expr_id: str) -> _Form | None:
+    """The form whose function binds the name itself, with a second binding
+    *decoy_id*, the receiver *expr_id* over it; None where Python cannot
+    write it."""
+    value, decoy, expr = SWEEP_VALUES[value_id], SWEEP_DECOYS[decoy_id], SWEEP_EXPRS[expr_id]
+    bind, _in_scope, kind = SWEEP_CONSTRUCTS[construct]
+    embedded = expr.embed.format(v=value.expr)
+    bound = bind(value, embedded)
+    if bound is None or (value.param and bound.site in ("module", "other")) \
+            or (construct == "direct" and decoy != _Decoy()):
+        return None
+    if bound.call is not None and (expr.pre or (expr.is_async and bound.call.startswith("(lambda"))):
+        return None
+    if kind == "nothing" and expr_id != "name":
+        # The tuple or the dict holds no value to wrap.
+        return None
+    n = bound.name
+    base = bound.base.format(n=n)
+    call = f"{expr.recv.format(r=base)}.g(key, name)" if expr.call is None else expr.call.format(r=base)
+    if bound.call is not None:
+        call = bound.call.format(call=call)
+    sig = bound.sig or "key, name"
+    if value.param and bound.site == "scope":
+        sig = f"{sig}, value"
+    body = [*bound.decls, *(line.format(n=n) for line in decoy.pre)]
+    depth = 0
+    if decoy.open:
+        body.append(decoy.open)
+        depth = 1
+    body += _indent(bound.pre, depth)
+    for header in bound.opens:
+        body += _indent(header, depth)
+        depth += 1 + (len(header[-1]) - len(header[-1].lstrip())) // 4
+    body += _indent([line.format(r=base) for line in expr.pre], depth)
+    body += _indent([line.format(call=call) for line in SWEEP_TRY], depth)
+    body += [line.format(n=n) for line in (*decoy.orelse, *decoy.post)]
+    lines = [line.format(n=n) for line in decoy.module] + ([""] if decoy.module else [])
+    level = 1 if decoy.outer else 0
+    if decoy.outer:
+        lines += ["def outer():", *_indent([line.format(n=n) for line in decoy.outer], 1)]
+    lines += _indent([f"{'async ' if bound.is_async or expr.is_async else ''}def f({sig}):", *_indent(body, 1)], level)
+    if decoy.outer:
+        lines.append("    return f")
+    if decoy.after:
+        lines += ["", *(line.format(n=n) for line in decoy.after)]
+    answer = _bound_answer(kind, value, _tells(construct, value))
+    if expr_id != "name":
+        answer = "untold"
+    # A second binding the lever reads beside the construct's: one in the
+    # function, or one of the module for a name the function declares global.
+    read = bool(decoy.pre or decoy.orelse or decoy.post) if construct != "global-declared" else bool(
+        decoy.module or decoy.pre or decoy.orelse or decoy.post)
+    if read and (decoy.untold or kind == "derived"):
+        answer = _with_untold(answer)
+    return _form((construct, value_id, decoy_id, expr_id), lines, value, answer, _other(bound))
+
+
+def _scoped(bound: _Bound, decoy: str, level: int, flag: str, decl: str = "global") -> list[str]:
+    """A construct's statements in a scope that only binds the name, each
+    block it opens holding ``pass``, with the scope's second binding."""
+    before, after = SWEEP_SCOPE_DECOYS[decoy]
+    lines = [line.format(n=bound.name, flag=flag) for line in before]
+    inner = list(bound.pre)
+    depth = 0
+    for header in bound.opens:
+        inner += _indent(header, depth)
+        depth += 1 + (len(header[-1]) - len(header[-1].lstrip())) // 4
+    if bound.opens:
+        inner += _indent(["pass"], depth)
+    lines += _indent(inner, 1 if before and before[-1] == "else:" else 0)
+    lines += [line.format(n=bound.name, flag=flag, decl=decl) for line in after]
+    return _indent(lines, level)
+
+
+def _use(receiver: str, decls: tuple[str, ...], level: int, name: str) -> list[str]:
+    return _indent([*(line.format(n=name) for line in decls),
+                    *(line.format(call=f"{receiver}.g(key, name)") for line in SWEEP_TRY)], level)
+
+
+def _scope_answer(construct: str, value: _Value, decoy: str) -> str:
+    """What the lever answers of a name a scope that only binds it binds by
+    *construct* to *value*, with the second binding *decoy*."""
+    kind = SWEEP_CONSTRUCTS[construct][2]
+    answer = _bound_answer(kind, value, _tells(construct, value))
+    if decoy != "none" and (decoy.endswith("untold") or kind == "derived"):
+        answer = _with_untold(answer)
+    return answer
+
+
+def _statement_bound(construct: str, value: _Value) -> _Bound | None:
+    """What *construct* writes in a scope that only binds the name, or None
+    where it cannot."""
+    bind, in_scope, _kind = SWEEP_CONSTRUCTS[construct]
+    bound = bind(value, value.expr) if in_scope else None
+    return None if bound is None or bound.call is not None or value.param else bound
+
+
+#: How the function reads a name an enclosing function binds, or its module.
+SWEEP_ENCLOSING_READS = {"closure": (), "nonlocal-declared": ("nonlocal {n}",)}
+SWEEP_MODULE_READS = {"global": (), "global-declared": ("global {n}",)}
+
+
+def _enclosing_form(construct: str, value_id: str, read: str, decoy: str) -> _Form | None:
+    """The form whose enclosing function binds the name."""
+    value = SWEEP_VALUES[value_id]
+    bound = _statement_bound(construct, value)
+    if bound is None or (read == "nonlocal-declared" and bound.name != "held"):
+        return None
+    lines = ["def outer(flag=True):", *_scoped(bound, decoy, 1, "flag", "nonlocal"), "    def f(key, name):",
+             *_use(bound.base.format(n=bound.name), SWEEP_ENCLOSING_READS[read], 2, bound.name), "    return f"]
+    return _form((construct, value_id, read, decoy), lines, value, _scope_answer(construct, value, decoy),
+                 _other(bound))
+
+
+def _module_form(construct: str, value_id: str, read: str, decoy: str) -> _Form | None:
+    """The form whose module binds the name, as it loads."""
+    value = SWEEP_VALUES[value_id]
+    bound = _statement_bound(construct, value)
+    if bound is None:
+        return None
+    lines = ["FLAG = True", *_scoped(bound, decoy, 0, "FLAG"), "", "def f(key, name):",
+             *_use(bound.base.format(n=bound.name), SWEEP_MODULE_READS[read], 1, bound.name)]
+    return _form((construct, value_id, read, decoy), lines, value, _scope_answer(construct, value, decoy),
+                 _other(bound))
+
+
+#: How a function or a class of the module binds the module's name after it
+#: loads, or stores to an attribute of that name of another value, or to an
+#: item of that name of a dict a call returns, and whether the lever reads
+#: it as a binding of the module's name: a store through a value it cannot
+#: tell may be one through the module. And what the module binds the name
+#: to first, with what the lever answers of that alone.
+SWEEP_SETTERS = {
+    "global-statement": (("def fill():", "    global held", "    held = {v}"), True),
+    "class-body-global": (("class Fill:", "    global held", "    held = {v}"), True),
+    "module-attribute": (("def fill():", f"    from {SWEEP_PACKAGE} import form as this", "    this.held = {v}"), True),
+    "attribute-of-a-value-it-cannot-tell": (("def fill(other):", "    other.held = {v}"), True),
+    "attribute-of-another-told-value": (("def fill():", "    Plain().held = {v}"), False),
+    "globals-dict": (("def fill():", "    globals()['held'] = {v}"), True),
+    "item-of-a-dict-a-call-returns": (("def fill(options):", "    options.setdefault('extra', {{}})['held'] = {v}"),
+                                      False),
+}
+SWEEP_INITIALS = {"none": ((), "untold"), "to-none": (("held = None",), "neither"),
+                  "to-plain": (("held = Plain()",), "neither"),
+                  "annotated-plain-or-none": (("held: Plain | None = None",), "neither")}
+
+
+def _setter_form(setter: str, value_id: str, initial: str) -> _Form | None:
+    """The form whose module's name a function or a class of the module
+    binds later, or that stores to an attribute of that name of another
+    value."""
+    value = SWEEP_VALUES[value_id]
+    if value.param:
+        return None
+    statements, binds = SWEEP_SETTERS[setter]
+    first, alone = SWEEP_INITIALS[initial]
+    lines = [*first, "", *(line.format(v=value.expr) for line in statements), "", "def f(key, name):",
+             *_use("held", (), 1, "held")]
+    return _form((setter, value_id, initial), lines, value, value.answer if binds else alone)
+
+
+#: How the form reaches a name another module binds: the import, and the
+#: receiver; and whether the lever tells it. A package's module is named
+#: on the package, whose ``__init__`` binds no name of it.
+SWEEP_ACCESSES = {
+    "from-import": (f"from {SWEEP_PACKAGE}.other import held", "held", True),
+    "from-import-as": (f"from {SWEEP_PACKAGE}.other import held as theirs", "theirs", True),
+    "from-import-relative": ("from .other import held", "held", True),
+    "module-from": (f"from {SWEEP_PACKAGE} import other", "other.held", True),
+    "module-from-relative": ("from . import other", "other.held", True),
+    "module-as": (f"import {SWEEP_PACKAGE}.other as theirs", "theirs.held", True),
+    "module-dotted": (f"import {SWEEP_PACKAGE}.other", f"{SWEEP_PACKAGE}.other.held", False),
+    "through-a-third-module": (f"from {SWEEP_PACKAGE}.third import held", "held", True),
+    "package-attribute": ("from utk_curio.backend.app.datasets import application", "application.other.held", True),
+}
+#: The package of the sweep's modules, as the access through it holds it.
+SWEEP_PACKAGE_INIT = "datasets/application/__init__.py"
+
+
+def _other_module_form(construct: str, value_id: str, access: str, inside: bool, decoy: str) -> _Form | None:
+    """The form whose name another module binds, as it loads, read by
+    *access*, imported in the module or in the function (*inside*)."""
+    value = SWEEP_VALUES[value_id]
+    bound = _statement_bound(construct, value)
+    if bound is None or bound.other or bound.name != "held" or bound.base != "{n}":
+        return None
+    statement, receiver, told = SWEEP_ACCESSES[access]
+    lines = ([] if inside else [statement, ""]) + ["def f(key, name):"]
+    lines += _indent([statement], 1) if inside else []
+    lines += _use(receiver, (), 1, "held")
+    others = {SWEEP_OTHER: "\n".join(["FLAG = True", *_scoped(bound, decoy, 0, "FLAG")]) + "\n"}
+    if access == "through-a-third-module":
+        others[SWEEP_THIRD] = f"from {SWEEP_PACKAGE}.other import held\n"
+    if access == "package-attribute":
+        others[SWEEP_PACKAGE_INIT] = "\n"
+    answer = _scope_answer(construct, value, decoy) if told else "untold"
+    return _form((construct, value_id, access, "in-the-function" if inside else "in-the-module", decoy), lines,
+                 value, answer, others)
+
+
+class _Attr(NamedTuple):
+    """How a class binds its attribute ``inner``: its own statements, its
+    ``__init__``'s parameters and statements, its other methods, a function
+    outside it, what a construction passes, its decorator and its bases."""
+
+    body: tuple[str, ...] = ()
+    init_sig: str = "self"
+    init: tuple[str, ...] = ()
+    methods: tuple[str, ...] = ()
+    outside: tuple[str, ...] = ()
+    ctor: str = ""
+    decorator: str = ""
+    bases: str = ""
+
+
+def _attr(needs: str = "none", **fields):
+    def bind(value: _Value) -> _Attr | None:
+        wanted = {"cls": value.cls, "proto": "Store" if value.proto else None, "none": "-"}[needs]
+        if not wanted:
+            return None
+        fill = {"v": value.expr, "cls": wanted}
+        return _Attr(**{key: tuple(line.format(**fill) for line in item) if isinstance(item, tuple)
+                        else item.format(**fill) for key, item in fields.items()})
+    return bind
+
+
+#: Each binding of the attribute: what it writes for a value, or None where
+#: it cannot, and what it makes of the value's answer, as
+#: :data:`SWEEP_CONSTRUCTS` says, ``class`` for an annotation of the class's
+#: own, which holds alone where it names the value's class, else what its
+#: last item says.
+SWEEP_ATTRS = {
+    "init-assign": (_attr(init=("self.inner = {v}",)), "keep"),
+    "init-assign-annotated": (_attr("cls", init=("self.inner: {cls} = {v}",)), "annotated"),
+    "init-from-bare-parameter": (_attr(init_sig="self, inner", init=("self.inner = inner",), ctor="{v}"), "untold"),
+    "init-from-annotated-parameter": (
+        _attr("cls", init_sig="self, inner: {cls}", init=("self.inner = inner",), ctor="{v}"), "parameter"),
+    "init-from-protocol-parameter": (
+        _attr("proto", init_sig="self, inner: {cls}", init=("self.inner = inner",), ctor="{v}"), "untold"),
+    "class-annotation-and-bare-parameter": (
+        _attr("cls", body=("inner: {cls}",), init_sig="self, inner", init=("self.inner = inner",), ctor="{v}"),
+        "class", "untold"),
+    "class-annotation-string-and-bare-parameter": (
+        _attr("cls", body=('inner: "{cls}"',), init_sig="self, inner", init=("self.inner = inner",), ctor="{v}"),
+        "class", "untold"),
+    "class-annotation-protocol-and-bare-parameter": (
+        _attr("proto", body=("inner: {cls}",), init_sig="self, inner", init=("self.inner = inner",), ctor="{v}"),
+        "untold"),
+    "class-annotation-optional-set-later": (
+        _attr("cls", body=("inner: Optional[{cls}] = None",), methods=("def fill(self):", "    self.inner = {v}")),
+        "class", "keep"),
+    "class-assign": (_attr(body=("inner = {v}",)), "keep"),
+    "class-assign-annotated": (_attr("cls", body=("inner: {cls} = {v}",)), "class", "keep"),
+    "class-assign-annotated-any": (_attr(body=("inner: Any = {v}",)), "keep"),
+    "class-assign-tuple": (_attr(body=("inner, spare = {v}, None",)), "untold"),
+    "class-for-target": (_attr(body=("for inner in [{v}]:", "    pass")), "untold"),
+    "other-method-assign": (_attr(methods=("def fill(self):", "    self.inner = {v}")), "keep"),
+    "init-assign-tuple": (_attr(init=("self.inner, self.spare = {v}, None",)), "untold"),
+    "init-assign-chained": (_attr(init=("self.inner = self.spare = {v}",)), "keep"),
+    "init-assign-augmented": (_attr(init=("self.inner = Adder()", "self.inner += {v}")), "untold"),
+    "init-for-target": (_attr(init=("for self.inner in [{v}]:", "    pass")), "untold"),
+    "init-with-target": (_attr(init=("with contextlib.nullcontext({v}) as self.inner:", "    pass")), "untold"),
+    "init-nested-function-assign": (_attr(init=("def fill():", "    self.inner = {v}", "fill()")), "keep"),
+    "init-through-another-name": (_attr(init=("me = self", "me.inner = {v}")), "keep"),
+    "init-setattr": (_attr(init=("setattr(self, 'inner', {v})",)), "keep"),
+    "init-dunder-setattr": (_attr(init=("self.__setattr__('inner', {v})",)), "keep"),
+    "init-object-setattr": (_attr(init=("object.__setattr__(self, 'inner', {v})",)), "keep"),
+    "init-lambda-setattr": (_attr(init=("(lambda: setattr(self, 'inner', {v}))()",)), "keep"),
+    "init-instance-dict": (_attr(init=("self.__dict__['inner'] = {v}",)), "keep"),
+    "set-from-outside": (_attr(outside=("def fill(owner):", "    owner.inner = {v}")), "keep"),
+    "property": (_attr(methods=("@property", "def inner(self):", "    return {v}")), "keep"),
+    "property-with-setter": (_attr(methods=("@property", "def inner(self):", "    return {v}", "@inner.setter",
+                                            "def inner(self, given):", "    pass")), "keep"),
+    "property-under-another-decorator": (
+        _attr(methods=("@property", "@logged", "def inner(self):", "    return {v}")), "untold"),
+    "cached-property": (_attr(methods=("@functools.cached_property", "def inner(self):", "    return {v}")), "keep"),
+    "method": (_attr(methods=("def inner(self):", "    return {v}")), "nothing"),
+    "method-under-a-decorator": (
+        _attr(methods=("@contextlib.contextmanager", "def inner(self):", "    yield {v}")), "untold"),
+    "getattr-hook": (_attr(methods=("def __getattr__(self, name):", "    return {v}")), "untold"),
+    "dataclass-field": (_attr("cls", body=("inner: {cls}",), decorator="@dataclass", ctor="{v}"), "class", "untold"),
+    "dataclass-field-any": (_attr(body=("inner: Any",), decorator="@dataclass", ctor="{v}"), "untold"),
+    "namedtuple-field": (_attr("cls", body=("inner: {cls}",), bases="NamedTuple", ctor="{v}"), "class", "untold"),
+}
+#: The bindings of the attribute the class itself holds, which a read
+#: through the class reaches.
+SWEEP_CLASS_LEVEL = ("class-assign", "class-assign-annotated", "class-assign-annotated-any", "class-assign-tuple",
+                     "class-for-target")
+
+#: A second binding of the attribute, which tells ``Plain`` or is untold,
+#: or a store to an attribute of that name of another class, or to an item
+#: of that name of a dict another attribute holds, which binds none of the
+#: class's.
+SWEEP_ATTR_DECOYS = {
+    "none": {},
+    "another-method-tells": {"methods": ("def reset(self):", "    self.inner = Plain()")},
+    "base-class-tells": {"base": ("class Base:", "    def reset(self):", "        self.inner = Plain()")},
+    "class-default-tells": {"body": ("inner = Plain()",)},
+    "class-default-names-a-class": {"body": ("inner = Plain",)},
+    "set-from-outside-tells": {"outside": ("def reset(owner):", "    owner.inner = Plain()")},
+    "another-class-sets-its-own": {"outside": ("class Other:", "    def __init__(self):",
+                                               "        self.inner = make(Plain)")},
+    "another-method-untold": {"methods": ("def reset(self):", "    self.inner = make(Plain)")},
+    "dict-item-of-another-attribute": {"methods": ("def reset(self):", "    self.extra = {}",
+                                                   "    self.extra['inner'] = make(Plain)")},
+}
+
+
+class _Owner(NamedTuple):
+    """How the function reaches the owner of the attribute: where it sits
+    (a method of the owner, of a class that comes from it or that it comes
+    from, of a class that holds it, or a function of the module), the
+    receiver, its header and the statements before the use, what the
+    module binds first, whether the use is in a function nested in it,
+    whether it reads the class's own attribute alone, and whether the lever
+    tells the owner."""
+
+    where: str
+    recv: str
+    header: str = "def f(self, key, name):"
+    pre: tuple[str, ...] = ()
+    module: tuple[str, ...] = ()
+    nested: bool = False
+    class_only: bool = False
+    told: bool = True
+
+
+SWEEP_OWNERS = {
+    "self": _Owner("owner", "self.inner"),
+    "self-in-a-subclass": _Owner("sub", "self.inner"),
+    "self-in-the-base": _Owner("base", "self.inner"),
+    "self-in-a-nested-function": _Owner("owner", "self.inner", nested=True),
+    "cls": _Owner("owner", "cls.inner", header="@classmethod\ndef f(cls, key, name):", class_only=True),
+    "class-name": _Owner("module", "Owner.inner", header="def f(key, name):", class_only=True),
+    "self-class": _Owner("owner", "self.__class__.inner", class_only=True, told=False),
+    "local-made-here": _Owner("module", "owner.inner", header="def f(owner_args, key, name):",
+                             pre=("owner = Owner(*owner_args)",)),
+    "parameter-annotated-owner": _Owner("module", "owner.inner", header="def f(owner: Owner, key, name):"),
+    "parameter-bare": _Owner("module", "owner.inner", header="def f(owner, key, name):", told=False),
+    "module-instance": _Owner("module", "OWNER.inner", header="def f(key, name):", module=("OWNER = Owner({ctor})",)),
+    "call-result": _Owner("module", "Owner(*owner_args).inner", header="def f(owner_args, key, name):"),
+    "attribute-of-self": _Owner("host", "self.owner.inner"),
+}
+
+
+def _attribute_form(way_id: str, attr_id: str, value_id: str, decoy_id: str) -> _Form | None:
+    """The form whose receiver is an attribute of an instance or of a class."""
+    value, way, decoy = SWEEP_VALUES[value_id], SWEEP_OWNERS[way_id], SWEEP_ATTR_DECOYS[decoy_id]
+    bind, kind, *fallback = SWEEP_ATTRS[attr_id]
+    attr = bind(value)
+    if attr is None or value.param or (way.class_only and attr_id not in SWEEP_CLASS_LEVEL):
+        return None
+    bases = [name for name, wanted in (("Above", way.where == "base"), ("Base", "base" in decoy),
+                                       (attr.bases, bool(attr.bases))) if wanted]
+    if attr.bases and len(bases) > 1:
+        return None
+    tried = [line.format(call=f"{way.recv}.g(key, name)") for line in SWEEP_TRY]
+    if way.nested:
+        tried = ["def run():", *_indent(tried, 1), "return run()"]
+    use = [*way.header.split("\n"), *_indent([*way.pre, *tried], 1)]
+    owner = [attr.decorator] if attr.decorator else []
+    owner.append(f"class Owner({', '.join(bases)}):" if bases else "class Owner:")
+    body = [*decoy.get("body", ()), *attr.body]
+    if attr.init or attr.init_sig != "self":
+        body += [f"def __init__({attr.init_sig}):", *_indent(attr.init or ("pass",), 1)]
+    body += [*attr.methods, *decoy.get("methods", ())]
+    if way.where == "owner":
+        body += use
+    owner += _indent(body or ["pass"], 1)
+    lines: list[str] = []
+    if way.where == "base":
+        lines += ["class Above:", *_indent(use, 1), ""]
+    if "base" in decoy:
+        lines += [*decoy["base"], ""]
+    lines += owner
+    if way.where == "sub":
+        lines += ["", "class Heir(Owner):", *_indent(use, 1)]
+    if way.where == "host":
+        lines += ["", "class Host:", "    def __init__(self, *owner_args):", "        self.owner = Owner(*owner_args)",
+                  *_indent(use, 1)]
+    for extra in (attr.outside, decoy.get("outside", ())):
+        if extra:
+            lines += ["", *extra]
+    if way.where == "module":
+        lines += ["", *(line.format(ctor=attr.ctor) for line in way.module), *use]
+    tells = _tells(attr_id, value)
+    if not way.told:
+        answer = "untold"
+    elif kind == "class":
+        answer = "followed" if tells else _bound_answer(fallback[0], value, False)
+    else:
+        answer = _bound_answer(kind, value, tells)
+    if decoy_id.endswith("untold") and not (kind == "class" and tells):
+        answer = _with_untold(answer)
+    return _form((way_id, attr_id, value_id, decoy_id), lines, value, answer)
+
+
+#: ``self`` and ``cls`` bound otherwise than as a method's first parameter,
+#: and as it, a made value in a method of a class that comes from ``C``,
+#: which is no ``super()``, a name a method's class binds, which the method
+#: reads from its module, a module's name a comprehension reads, and one a
+#: walrus in a lambda binds, in the lambda: each with what the lever
+#: answers.
+SWEEP_SELF_FORMS = {
+    "second-parameter-named-cls": (
+        "class User:\n    def f(self, cls, key, name):\n        try:\n            cls.g(key, name)\n"
+        "        except Exception:\n            logger.warning('not copied')\n", "untold"),
+    "static-method-parameter-named-self": (
+        "class User:\n    @staticmethod\n    def f(self, key, name):\n        try:\n            self.g(key, name)\n"
+        "        except Exception:\n            logger.warning('not copied')\n", "untold"),
+    "nested-function-parameter-named-self": (
+        "class User:\n    def run(self, held, key, name):\n        def f(self, key, name):\n            try:\n"
+        "                self.g(key, name)\n            except Exception:\n"
+        "                logger.warning('not copied')\n        return f(held, key, name)\n", "untold"),
+    "self-assigned": (
+        "class User:\n    def f(self, held, key, name):\n        self = held\n        try:\n"
+        "            self.g(key, name)\n        except Exception:\n"
+        "            logger.warning('not copied')\n", "untold"),
+    "cls-assigned-in-a-class-method": (
+        "class User:\n    @classmethod\n    def f(cls, held, key, name):\n        cls = held\n        try:\n"
+        "            cls.g(key, name)\n        except Exception:\n"
+        "            logger.warning('not copied')\n", "untold"),
+    "loop-target-named-self": (
+        "class User:\n    def f(self, held, key, name):\n        for self in [held]:\n            try:\n"
+        "                self.g(key, name)\n            except Exception:\n"
+        "                logger.warning('not copied')\n", "untold"),
+    "lambda-parameter-named-self": (
+        "class User:\n    def f(self, held, key, name):\n        try:\n"
+        "            (lambda self: self.g(key, name))(held)\n        except Exception:\n"
+        "            logger.warning('not copied')\n", "untold"),
+    "module-function-parameter-named-self": (
+        "def f(self, key, name):\n    try:\n        self.g(key, name)\n    except Exception:\n"
+        "        logger.warning('not copied')\n", "untold"),
+    "method-of-self": (
+        "class User(C):\n    def f(self, key, name):\n        try:\n            self.g(key, name)\n"
+        "        except Exception:\n            logger.warning('not copied')\n", "followed"),
+    "method-of-cls": (
+        "class User(C):\n    @classmethod\n    def f(cls, key, name):\n        try:\n"
+        "            cls.g(cls(), key, name)\n        except Exception:\n"
+        "            logger.warning('not copied')\n", "followed"),
+    "method-of-super": (
+        "class User(C):\n    def g(self, key=None, name=None):\n        try:\n            super().g(key, name)\n"
+        "        except Exception:\n            logger.warning('not copied')\n", "followed"),
+    "method-of-a-made-value-in-a-subclass": (
+        "class User(C):\n    def f(self, key, name):\n        try:\n            Plain().g(key, name)\n"
+        "        except Exception:\n            logger.warning('not copied')\n", "neither"),
+    "name-its-class-binds-read-by-a-method": (
+        "held = Plain()\n\nclass User:\n    held = make(C)\n\n    def f(self, key, name):\n        try:\n"
+        "            held.g(key, name)\n        except Exception:\n            logger.warning('not copied')\n",
+        "neither"),
+    "module-name-read-in-a-comprehension": (
+        "held = C()\n\ndef f(key, name):\n    try:\n        [held.g(key, name) for _ in [0]]\n"
+        "    except Exception:\n        logger.warning('not copied')\n", "followed"),
+    "module-name-a-lambda-binds-by-a-walrus": (
+        "held = C()\n\ndef f(key, name):\n    (lambda: (held := make(Plain)))()\n    try:\n"
+        "        held.g(key, name)\n    except Exception:\n        logger.warning('not copied')\n", "followed"),
+}
+
+#: The values a name another module binds by each construct, and an
+#: attribute each way the function reaches its owner, are crossed with.
+SWEEP_TWO_VALUES = ("ctor", "factory-opaque")
+#: The second bindings each receiver's expression is crossed with.
+SWEEP_EXPR_DECOYS = ("none", "same-function-before", "module-assign", "module-import-outside", "module-class",
+                     "module-import-program-module")
+
+
+def _sweep_blocks() -> dict[str, list]:
+    """Each block of the sweep: the forms of each product of parts it
+    crosses, as :data:`SWEEP_BLOCKS` says, None where Python cannot write
+    one."""
+    statements = [name for name, (_bind, in_scope, _kind) in SWEEP_CONSTRUCTS.items() if in_scope]
+    values = [value for value in SWEEP_VALUES if value not in SWEEP_CALLED_VALUES]
+    others = [(construct, value) for construct in statements for value in SWEEP_TWO_VALUES]
+    others += [("assign", value) for value in values if value not in SWEEP_TWO_VALUES]
+    exprs = [expr for expr in SWEEP_EXPRS if expr != "name"]
+    return {
+        "function": [_function_form(construct, value, decoy, "name") for construct in SWEEP_CONSTRUCTS
+                     for value in values for decoy in SWEEP_DECOYS],
+        "called": [_function_form(construct, value, "none", "name") for construct in SWEEP_CONSTRUCTS
+                   for value in SWEEP_CALLED_VALUES],
+        "enclosing": [_enclosing_form(construct, value, read, decoy) for construct in statements
+                      for value in SWEEP_FEW_VALUES for read in SWEEP_ENCLOSING_READS for decoy in SWEEP_SCOPE_DECOYS
+                      if construct == "assign" or decoy not in SWEEP_NESTED_DECOYS],
+        "module": [_module_form(construct, value, read, decoy) for construct in statements for value in values
+                   for read in SWEEP_MODULE_READS if read == "global" or value in SWEEP_FEW_VALUES
+                   for decoy in SWEEP_SCOPE_DECOYS if construct == "assign" or decoy not in SWEEP_NESTED_DECOYS],
+        "setter": [_setter_form(setter, value, initial) for setter in SWEEP_SETTERS for value in values
+                   for initial in SWEEP_INITIALS],
+        "other-module": [_other_module_form(construct, value, access, inside, decoy) for access in SWEEP_ACCESSES
+                         for inside in (False, True) for decoy in ("none", "same-scope-before")
+                         for construct, value in others],
+        "expression": [_function_form(construct, "factory-opaque", decoy, expr) for expr in exprs
+                       for decoy in SWEEP_EXPR_DECOYS for construct in SWEEP_CONSTRUCTS]
+                      + [_function_form("assign", value, decoy, expr) for expr in exprs for decoy in SWEEP_EXPR_DECOYS
+                         for value in values if value != "factory-opaque"],
+        "attribute": [_attribute_form("self", attr, value, decoy) for attr in SWEEP_ATTRS
+                      for decoy in SWEEP_ATTR_DECOYS for value in values],
+        "attribute-owner": [_attribute_form(way, attr, value, decoy) for way in SWEEP_OWNERS if way != "self"
+                            for attr in SWEEP_ATTRS for decoy in SWEEP_ATTR_DECOYS for value in SWEEP_TWO_VALUES],
+        "self": [_form((name,), [source], None, answer) for name, (source, answer) in SWEEP_SELF_FORMS.items()],
+    }
+
+
+#: What each block of the sweep crosses.
+SWEEP_BLOCKS = {
+    "function": "the name, bound in the function: every construct, every value and every second binding",
+    "called": "the name, bound in the function with no second binding: every construct, for each value whose "
+              "answer turns on what a function or a class of the program is",
+    "enclosing": "the name, bound in an enclosing function: every construct a scope that only binds can hold, a few "
+                 "values, each way to read it and each second binding",
+    "module": "the name, bound by its module: every construct a scope that only binds can hold and every value, read "
+              "as a global, and a few values for a function that declares it global, with each second binding",
+    "setter": "the module's name, bound later by a function or a class of the module, or a store to an attribute "
+              "or a dict's item of that name of another value: every way, every value and every first binding",
+    "other-module": "the name, bound by another module: each way to reach it, imported in the module or in the "
+                    "function, with and without a second binding, for every construct and two values, and for "
+                    "every value by an assignment",
+    "expression": "each receiver's expression over the name, with a few second bindings: every construct for a "
+                  "factory's value, and every value by an assignment",
+    "attribute": "an attribute of self: every way to bind it, every value and every second binding",
+    "attribute-owner": "an attribute, by each other way the function reaches its owner: every way to bind it, every "
+                       "second binding and two values",
+    "self": "self and cls, bound as a method's first parameter or otherwise, a made value in a method, a name a "
+            "method's class binds, a module's name a comprehension reads, and one a lambda binds by a walrus",
+}
+
+
+@functools.lru_cache(maxsize=None)
+def _sweep() -> dict[str, tuple[_Form, ...]]:
+    """The forms of each block of the sweep, each form once."""
+    found = {}
+    for block, forms in _sweep_blocks().items():
+        unique: dict[tuple, _Form] = {}
+        for form in forms:
+            if form is None:
+                continue
+            first = unique.setdefault((form.source, tuple(sorted(form.modules.items()))), form)
+            if first.expected != form.expected:
+                raise ValueError(f"one form, two answers: {first.parts} and {form.parts}")
+        found[block] = tuple(unique.values())
+    return found
+
+
+def _sweep_answer(form: _Form) -> str:
+    """What the lever answers of *form*: whether a function of its module
+    catches the copy's error, and whether one names ``g`` on a value the
+    lever cannot tell."""
+    lever = _form_lever(form.source, form.modules)
+    follows = any("catches" in what for (module, _function), what in lever.found.items() if module == SWEEP_FORM)
+    untold = any("g" in names for (module, _function), names in lever.untold.items() if module == SWEEP_FORM)
+    return SWEEP_ANSWERS[(follows, untold)]
+
+
+def test_the_sweep_generates_each_part():
+    used = {part for forms in _sweep().values() for form in forms for part in form.parts}
+    parts = {*SWEEP_VALUES, *SWEEP_CONSTRUCTS, *SWEEP_DECOYS, *SWEEP_SCOPE_DECOYS, *SWEEP_EXPRS, *SWEEP_SETTERS,
+             *SWEEP_INITIALS, *SWEEP_ACCESSES, *SWEEP_ATTRS, *SWEEP_ATTR_DECOYS, *SWEEP_OWNERS, *SWEEP_SELF_FORMS,
+             *SWEEP_ENCLOSING_READS, *SWEEP_MODULE_READS}
+
+    assert sorted(parts - used) == []
+    assert sorted(_sweep()) == sorted(SWEEP_BLOCKS)
+
+
+@pytest.mark.parametrize("block", list(SWEEP_BLOCKS))
+def test_the_lever_answers_each_generated_receiver_as_its_parts_say(block):
+    wrong = [f"{'/'.join(form.parts)}: {answer}, its parts say {form.expected}"
+             for form in _sweep()[block] for answer in [_sweep_answer(form)] if answer != form.expected]
+
+    assert wrong == []
