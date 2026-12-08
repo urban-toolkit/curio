@@ -431,6 +431,7 @@ const AgentRow: React.FC<{
           type="button"
           className={`${cardStyles.cardAvatar} ${cardStyles.cardAvatarButton} ${avatarClass}`}
           data-tooltip={`View ${card.name} details`}
+          data-tooltip-side="right"
           aria-label={`View ${card.name} details`}
           onClick={() => onOpenDetails(card)}
         >

@@ -120,6 +120,7 @@ export const DatasetCard: React.FC<DatasetCardProps> = ({
           type="button"
           className={`${styles.cardAvatar} ${formatAvatarClass(dataset.format)} ${styles.cardAvatarButton}`}
           data-tooltip={detailsLabel}
+          data-tooltip-side="right"
           aria-label={detailsLabel}
           onClick={() => onOpenDetails?.(dataset)}
         >

@@ -67,6 +67,7 @@ export const ScenarioCard: React.FC<ScenarioCardProps> = ({
           type="button"
           className={`${styles.cardAvatar} ${styles.cardAvatarButton} ${local.avatarThumb}`}
           data-tooltip={detailsLabel}
+          data-tooltip-side="right"
           aria-label={detailsLabel}
           onClick={() => onOpenDetails?.(scenario)}
         >

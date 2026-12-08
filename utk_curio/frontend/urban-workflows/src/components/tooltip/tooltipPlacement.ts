@@ -4,8 +4,9 @@
  * Pure: the target's box on screen, the tooltip's size and the window's in,
  * a place out. Above the target, centered on it, TOOLTIP_GAP px away; below
  * it when there is no room above; shifted to stay TOOLTIP_MARGIN px inside the
- * window. The tool rail's buttons and its palette rows, and the agent chat's
- * rail and the rows of its group's list, open it to the right.
+ * window. The tool rail's buttons and its palette rows, the agent chat's rail
+ * and the rows of its group's list, and the square of a catalog drawer's card,
+ * open it to the right.
  * A chart's data tooltip goes where the pointer is, by the same rules, the
  * pointer standing for a target of no size.
  * A drawer's close X opens it below, and above only when there is no room
@@ -74,7 +75,7 @@ export function placeTooltip({
   const above = anchor.top - TOOLTIP_GAP - size.height;
   const below = anchor.top + anchor.height + TOOLTIP_GAP;
   const roomBelow = below + size.height <= viewport.height - TOOLTIP_MARGIN;
-  if (side === "bottom" && (roomBelow || above < TOOLTIP_MARGIN)) return { left, top: below, placement: "bottom" };
+  if (side === "bottom" && roomBelow) return { left, top: below, placement: "bottom" };
   if (above >= TOOLTIP_MARGIN) return { left, top: above, placement: "top" };
   return { left, top: below, placement: "bottom" };
 }

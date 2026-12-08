@@ -136,6 +136,7 @@ export const PackageCard: React.FC<PackageCardProps> = ({
               : `${styles.cardIcon} ${styles.cardAvatarButton}`
           }
           data-tooltip={`View ${pkg.name} details`}
+          data-tooltip-side="right"
           aria-label={`View ${pkg.name} details`}
           disabled={!onOpenDetails}
           onClick={() => onOpenDetails?.(pkg)}
