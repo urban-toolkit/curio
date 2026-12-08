@@ -262,7 +262,9 @@ tokens over LLM performance's 7-day view (`llm_performance.snapshot`), 0 for
 a model with none. A model's chip, hover card and the diagnostics bundle's
 lines say its state in the status row's words (`statusWords.ts`), and the
 row's caption says the first check runs until a round has checked one of its
-models.
+models. A model's hover card shows anywhere on its line, the line's only
+hover, as a status item's shows anywhere on its row: both rows take
+`StatusRow`'s `useRowCard`, which also makes the row focusable.
 
 The Usage tab (`MonitorUsage`, with its window switch, lines, deploy marks and
 tiles in `usageSeries.ts`) reads `GET /api/monitor/usage`: the rows

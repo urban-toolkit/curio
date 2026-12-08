@@ -1,8 +1,8 @@
 import React from "react";
 
 import type { MonitorStatus, MonitorStatusModel } from "../../api/monitorApi";
-import { useTooltipContent } from "../../components/tooltip/useTooltipContent";
-import { formatCount, formatExactCount } from "../../utils/diagnosticsBundle";
+import { formatCount } from "../../utils/diagnosticsBundle";
+import { useRowCard } from "./StatusRow";
 import {
   AI_COLUMNS,
   AI_HEADING,
@@ -37,40 +37,33 @@ export const ModelCard: React.FC<{ model: MonitorStatusModel; now: Date }> = ({ 
   );
 };
 
-/** A count's cell: the count as the monitor's tables show it, in full in its
- *  tooltip. */
-const CountCell: React.FC<{ count: number; tooltip: string }> = ({ count, tooltip }) => (
-  <td className={pageStyles.num} data-tooltip={tooltip}>
-    {formatCount(count)}
-  </td>
+/** A count's cell: the count as the monitor's tables show it. */
+const CountCell: React.FC<{ count: number }> = ({ count }) => (
+  <td className={pageStyles.num}>{formatCount(count)}</td>
 );
 
+/** A model's line: its hover card shows anywhere on it, the line's only
+ *  hover, as on a status row's item. */
 const ModelLine: React.FC<{ model: MonitorStatusModel; now: Date }> = ({ model, now }) => {
-  const card = useTooltipContent(<ModelCard model={model} now={now} />);
+  const card = useRowCard(<ModelCard model={model} now={now} />);
   return (
-    <tr data-testid="monitor-ai-model" data-model-id={model.id}>
+    <tr {...card} data-testid="monitor-ai-model" data-model-id={model.id}>
       <td>
         {model.name}
         {model.default ? <span className={styles.defaultMark}>{CURIO_DEFAULT}</span> : null}
       </td>
       <td className={styles.statusCell}>
-        {/* Focusable, so the hover card shows to the keyboard too. */}
         <span
-          {...card}
-          tabIndex={0}
           className={[tileStyles.chip, tileStyles[`chip_${statusTone(model)}`]].join(" ")}
           data-model-status={model.id}
         >
           {chipText(model, now)}
         </span>
       </td>
-      <CountCell count={model.inputTokens} tooltip={`${formatExactCount(model.inputTokens)} input tokens`} />
-      <CountCell count={model.outputTokens} tooltip={`${formatExactCount(model.outputTokens)} output tokens`} />
-      <CountCell count={model.requests} tooltip={`${formatExactCount(model.requests)} requests`} />
-      <CountCell
-        count={model.failed}
-        tooltip={`${formatExactCount(model.failed)} of ${formatExactCount(model.requests)} requests failed`}
-      />
+      <CountCell count={model.inputTokens} />
+      <CountCell count={model.outputTokens} />
+      <CountCell count={model.requests} />
+      <CountCell count={model.failed} />
     </tr>
   );
 };
@@ -78,9 +71,10 @@ const ModelLine: React.FC<{ model: MonitorStatusModel; now: Date }> = ({ model, 
 /**
  * The monitor's AI row, under the status row: each model of this Curio's
  * endpoint file in a table, as LLM performance's "By model" table, every
- * model its name, Curio's default marked, the chip of its state's words with
- * its details in a hover card, as the status row's items, and its input and
- * output tokens, requests and failed requests over the last 7 days. Not
+ * model its name, Curio's default marked, the chip of its state's words, and
+ * its input and output tokens, requests and failed requests over the last 7
+ * days, with its details in a hover card anywhere on its line, the line's
+ * only hover, as the status row's items show theirs. Not
  * shown without models. In the drawer (*compact*) the caption is shorter and
  * the table scrolls sideways. *now* is the clock its times read against.
  */
