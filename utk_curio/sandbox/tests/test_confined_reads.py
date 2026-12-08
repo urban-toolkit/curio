@@ -1,6 +1,8 @@
 """A raster a page shows is read in a process of its own, as a node run
 reads its inputs: with the rights a node run has, within a memory budget of
-its own, and several at once.
+its own, and several at once. So are a geo table and the JSON of a node's
+list or dict output, which the sandbox keeps as the node's process wrote it
+and parses only in a read's process.
 
 Each test takes a sandbox whose isolation is on (``read_children`` in
 conftest.py), whose zygote notes what each child it forks reads. Nothing this
@@ -15,8 +17,11 @@ read made that cannot be opened is answered as a failed read, a read's
 folder goes as soon as the file a route streams from it is open, the
 backend's read is made only of a file in the folders reads come from, at the
 path its check passed, a sandbox whose isolation is on reads no vector file
-itself, and a layer's coordinate system is built from its authority code
-alone. The last eight need no zygote.
+itself, a layer's coordinate system is built from its authority code alone,
+a JavaScript node's inputs as a read prepared them reach Node only as plain
+JSON, a node's JSON a run reads is staged for its process with none of it
+parsed here, and a sandbox whose isolation is on parses no node's JSON
+itself. The last eleven need no zygote.
 """
 from __future__ import annotations
 
@@ -404,6 +409,81 @@ def test_a_geo_tables_preview_reads_only_its_first_rows(read_children, monkeypat
     assert "128 MB" in json.loads(whole_body)["message"], whole_body[:500]
 
 
+def _parses_of(value, monkeypatch):
+    """The length of each JSON text this process parses into *value* from
+    now on, in a list that grows as it parses one."""
+    real_decode = json.JSONDecoder.decode
+    parsed = []
+
+    def decode(self, text, *args, **kwargs):
+        decoded = real_decode(self, text, *args, **kwargs)
+        if decoded == value:
+            parsed.append(len(text))
+        return decoded
+
+    monkeypatch.setattr(json.JSONDecoder, "decode", decode)
+    return parsed
+
+
+def _kept_from_a_run(folder, text):
+    """The id of the list a run in a process of its own handed back as
+    *text*, the JSON its process wrote in *folder*, once the sandbox kept it
+    (``staging.persist_output``)."""
+    from utk_curio.sandbox.util import staging
+
+    folder.mkdir(parents=True, exist_ok=True)
+    handed = folder / "output.json"
+    handed.write_text(text, encoding="utf-8")
+    return staging.persist_output({"kind": "list", "path": str(handed)})
+
+
+def test_a_nodes_json_output_is_parsed_in_a_readers_process(read_children, monkeypatch):
+    """A list a node's run hands back is kept as the JSON its process
+    wrote, and ``/get`` of it answers the envelope it answers with isolation
+    off, made in one child: this process parses none of it, as it keeps it
+    or as it reads it."""
+    from utk_curio.sandbox.app import api
+
+    value = [{"stop": f"{index:05d}", "riders": index} for index in range(1000)]
+    parsed = _parses_of(value, monkeypatch)
+
+    art_id = _kept_from_a_run(read_children.folder / "run", json.dumps(value))
+    isolated = _get(art_id)
+    parsed_while_isolated = list(parsed)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    in_process = _get(art_id)
+
+    assert isolated[0] == 200, isolated[1][:500]
+    assert in_process[0] == 200, in_process[1][:500]
+    assert parsed_while_isolated == [], "this process parsed the node's JSON to keep it or to read it"
+    assert read_children.reads() == ["artifact.envelope"], "no child read the node's JSON"
+    assert json.loads(isolated[1]) == json.loads(in_process[1])
+
+
+def test_a_nodes_json_parsed_past_its_readers_budget_says_what_stopped_it(read_children, monkeypatch):
+    """A read held to 64 MB whose parse of a node's JSON needs more is
+    stopped there, and ``/get`` answers 500 with the budget it went over,
+    while a small list is served whole at that budget. The large list is 4
+    million empty dicts: 12 MB of JSON, far below what Curio keeps, and
+    hundreds of MB once parsed."""
+    from utk_curio.sandbox.isolation import node_cgroups, runner
+
+    if read_children.memory_limit != node_cgroups.CGROUP:
+        pytest.fail("the zygote's children have no cgroup here; CI gives them one")
+    monkeypatch.setattr(runner, "READ_MEMORY_MB", 64, raising=False)
+
+    small_status, small_body = _get(_kept_from_a_run(read_children.folder / "small", '[{"stop": "alpha"}]'))
+
+    assert small_status == 200, f"a small list was not served at the same budget: {small_body[:500]!r}"
+    assert json.loads(small_body)["data"] == [{"stop": "alpha"}]
+
+    count = 4_000_000
+    status, body = _get(_kept_from_a_run(read_children.folder / "large", "[" + "{}," * (count - 1) + "{}]"))
+
+    assert status == 500, f"served {len(body)} bytes of a list parsed past its budget"
+    assert "64 MB" in json.loads(body)["message"], body[:500]
+
+
 def _js_run(file_path, input_slots, *, data_type="outputs", saved_paths=None):
     """What ``/execJs`` answers for a JavaScript node whose circles get the
     outputs *file_path* lists, or whose one circle gets the output it names
@@ -508,11 +588,11 @@ def _a_json_value():
     return {"a": [1, 2], "name": "rows"}
 
 
-@pytest.mark.parametrize("made", [_a_table, _a_json_value], ids=["a-table", "a-json-value"])
+@pytest.mark.parametrize("made", [_a_table], ids=["a-table"])
 def test_a_javascript_node_whose_input_holds_no_raster_has_it_read_here_once(read_children, monkeypatch, made):
-    """With isolation on, a JavaScript node whose input is a table or a JSON
-    value has it read here, once, as with isolation off: no child is
-    started, and the node is handed what it is handed with isolation off."""
+    """With isolation on, a JavaScript node whose input is a plain table
+    has it read here, once, as with isolation off: no child is started, and
+    the node is handed what it is handed with isolation off."""
     from utk_curio.sandbox.app import api, worker
     from utk_curio.sandbox.util.parsers import save_to_duckdb
 
@@ -533,11 +613,13 @@ def test_a_javascript_node_whose_input_holds_no_raster_has_it_read_here_once(rea
     assert handed[0] == handed[1], "the node was handed other inputs with isolation on"
 
 
-@pytest.mark.parametrize("made", [_a_geo_table], ids=["a-geo-table"])
-def test_a_javascript_node_whose_input_is_a_geo_table_has_it_read_in_one_child(read_children, monkeypatch, made):
-    """With isolation on, a JavaScript node whose input is a geo table has
-    it read once, in one child, none of it here, and is handed what it is
-    handed with isolation off."""
+@pytest.mark.parametrize("made", [_a_geo_table, _a_json_value], ids=["a-geo-table", "a-json-value"])
+def test_a_javascript_node_whose_input_is_a_geo_table_or_a_json_value_has_it_read_in_one_child(
+    read_children, monkeypatch, made,
+):
+    """With isolation on, a JavaScript node whose input is a geo table or a
+    node's JSON value has it read once, in one child, none of it here, and
+    is handed what it is handed with isolation off."""
     from utk_curio.sandbox.app import api, worker
     from utk_curio.sandbox.util.parsers import save_to_duckdb
 
@@ -972,3 +1054,101 @@ def test_a_layers_named_system_is_built_from_its_authority_code_only(monkeypatch
         "a scenario's layer": (3857, [mercator]),
         "an Autark raster's grid": (32616, ["EPSG:32616"]),
     }
+
+
+@pytest.mark.parametrize("text,handed", [
+    ('{"input_0": [1, 2.5e+3, NaN, -Infinity, "a\\"b\\u2028"], "input_1": null}', True),
+    ('{"input_0": 1}; process.exit(7)', False),
+    ('{"input_0": `${process.pid}`}', False),
+    ('{"input_0": 1}\n// a comment', False),
+], ids=["json", "a-statement", "a-template", "a-comment"])
+def test_a_javascript_nodes_inputs_as_a_read_prepared_them_reach_node_only_as_plain_json(
+    monkeypatch, tmp_path, text, handed,
+):
+    """The text a read prepared of a JavaScript node's inputs is handed to
+    Node only when it holds nothing but JSON's parts (strings, numbers, NaN
+    and Infinity among them, literals, punctuation and white space), with
+    each input that holds a value told from one that holds none; text that
+    holds anything else fails the node before Node starts."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import worker
+    from utk_curio.sandbox.util.stored_inputs import InputNotLoaded
+
+    folder = tmp_path / "read"
+    folder.mkdir()
+    (folder / reads.INPUTS_FILE).write_text(text, encoding="utf-8")
+    made = reads.ReadResult(str(folder), {"held": {"input_0": True, "input_1": False}}, [
+        {"name": reads.INPUTS_FILE, "size": len(text.encode("utf-8")), "media_type": "application/json"},
+    ])
+    monkeypatch.setattr(reads, "read", lambda *args, **kwargs: made)
+
+    try:
+        inputs, prepared = worker._js_inputs_in_a_child("1700000000000_5a7ed0b1", "", None, None, None, object())
+    except InputNotLoaded as refused:
+        outcome = str(refused)
+    else:
+        outcome = (sorted(inputs), inputs["input_0"] is not None, inputs["input_1"], prepared)
+
+    if handed:
+        assert outcome == (["input_0", "input_1"], True, None, text), outcome
+    else:
+        assert isinstance(outcome, str) and outcome.startswith("This node's input could not be loaded: "), outcome
+
+
+@pytest.mark.parametrize("kept", ["in-the-store", "a-saved-output"])
+def test_a_nodes_json_input_is_staged_for_its_run_with_none_of_it_parsed_here(workspace, scratch, monkeypatch, kept):
+    """A list a run reads as its one input, a stored output or a dataflow's
+    saved output kept compressed, is staged for the run's own process as the
+    JSON it holds, which that process parses: none of it is parsed here."""
+    import zlib
+
+    from utk_curio.sandbox.util import staging
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    value = [{"stop": f"{index:05d}", "riders": index} for index in range(1000)]
+    saved_paths = None
+    if kept == "in-the-store":
+        art_id = save_to_duckdb(value)
+    else:
+        art_id = "1700000000000_5a7ed0b2"
+        saved = workspace / "saved" / f"{art_id}.json.zlib"
+        saved.parent.mkdir()
+        saved.write_bytes(zlib.compress(json.dumps(value).encode("utf-8")))
+        saved_paths = {art_id: {"path": str(saved), "dataType": "list"}}
+    parsed = _parses_of(value, monkeypatch)
+
+    spec = staging.stage_input(art_id, scratch, saved_paths=saved_paths)
+    parsed_here = list(parsed)
+
+    assert parsed_here == [], "the run's input was parsed here to stage it"
+    assert spec == {"kind": "json", "file": "in.json", "stored": True}, spec
+    assert json.loads((scratch / spec["file"]).read_text(encoding="utf-8")) == value
+
+
+def test_a_server_with_isolation_on_parses_no_nodes_json_itself(workspace, monkeypatch, tmp_path):
+    """With its isolation on, the sandbox's own parse of the JSON of a
+    node's list or dict, stored or a dataflow's saved output, is refused
+    (``geo_open.ReadInAChild``), as its opening of a raster is, while a
+    plain table is still read here. The backend's isolation alone refuses
+    no such parse."""
+    import pandas as pd
+
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util import parsers
+
+    listed = parsers.save_to_duckdb([1, 2])
+    table = parsers.save_to_duckdb(pd.DataFrame({"a": [1, 2]}))
+    saved = tmp_path / "1700000000000_5a7ed0b3.json"
+    saved.write_text("[1, 2]", encoding="utf-8")
+    monkeypatch.setitem(geo_open._servers, "backend", lambda: True)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    read_under_the_backends_isolation = parsers.load_from_duckdb(listed)
+    monkeypatch.setattr(api, "_isolation_state", ("isolation", "on"))
+
+    with pytest.raises(geo_open.ReadInAChild):
+        parsers.load_from_duckdb(listed)
+    with pytest.raises(geo_open.ReadInAChild):
+        parsers.load_saved_output(str(saved), "1700000000000_5a7ed0b3")
+    assert list(parsers.load_from_duckdb(table)["a"]) == [1, 2]
+    assert read_under_the_backends_isolation == [1, 2]
