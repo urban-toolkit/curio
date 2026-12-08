@@ -21,8 +21,9 @@ itself, a layer's coordinate system is built from its authority code alone,
 a JavaScript node's inputs as a read prepared them reach Node only as plain
 JSON, a node's JSON a run reads is staged for its process with none of it
 parsed here, a sandbox whose isolation is on reads no stored list or dict
-itself, and a read takes its file open without following a link. The last
-twelve need no zygote.
+itself, and a read takes its file open without following a link. The twelve
+from test_a_route_that_would_open_a_raster_itself_answers_an_error to
+test_a_read_takes_its_file_without_following_links need no zygote.
 
 The last tests take each route that reads a node's list or dict output: with
 isolation on, none parses any of it in the server's own process, and each
@@ -30,9 +31,9 @@ answers as it does with isolation off; and a JavaScript node's result past
 the most Curio keeps fails in words, none of it parsed here. A result line
 in its wrapper's layout whose list value closes a bracket it never opened
 fails as one that is no JSON, a list of objects written with white space
-after its bracket is saved as a dataset, and a line is read as the
-wrapper's only when its value's brackets close at its end; these need no
-zygote.
+after its bracket is saved as a dataset, a line is read as the wrapper's
+only when its value's brackets close at its end, and not when its error is
+no string; these need no zygote.
 """
 from __future__ import annotations
 
@@ -1821,3 +1822,12 @@ def test_a_result_line_is_read_as_its_wrappers_only_when_its_value_closes_at_its
     from utk_curio.sandbox.app import worker
 
     assert worker._wrapper_result(line) == read
+
+
+def test_a_result_line_whose_error_is_no_string_is_not_read_as_its_wrappers():
+    """A result line in its wrapper's layout whose error is no string is not
+    read as the wrapper's (``worker._wrapper_result`` gives None), so it is
+    read as a line of another layout."""
+    from utk_curio.sandbox.app import worker
+
+    assert worker._wrapper_result('{"success":false,"logs":[],"error":[1]}') is None
