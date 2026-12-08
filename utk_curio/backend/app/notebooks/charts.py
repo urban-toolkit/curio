@@ -98,6 +98,7 @@ def altair_specs(charts: list[dict], *, user, session_token: str | None) -> dict
     if not charts:
         return {}
     from utk_curio.backend.app.api.routes import SANDBOX_GET_TIMEOUT
+    from utk_curio.backend.app.discovery.application.exec_collections import visitor_field
     from utk_curio.backend.app.execution.node_exec import SANDBOX_EXEC_TIMEOUT, exec_user_key
 
     body = {
@@ -110,6 +111,8 @@ def altair_specs(charts: list[dict], *, user, session_token: str | None) -> dict
         # Under isolation, the work directory a Play of the account runs in.
         "user_key": exec_user_key(user),
     }
+    # A hosted guest's run, as their Play is (``exec_collections.visitors_run``).
+    body.update(visitor_field(body["user_key"]))
     try:
         reply = sandbox_client.sandbox_request(
             "post", "/exec", label=_LABEL, timeout=SANDBOX_EXEC_TIMEOUT,

@@ -84,6 +84,7 @@ MODULE = "sandbox/isolation/exec_folders.py"
 BUILDERS = frozenset({
     "scratch_root", "scratch_base", "SCRATCH_SUBDIR",
     "user_work_dir", "make_scratch_dir", "prepare_user_work_dir", "prepare_account_work_dir",
+    "prepare_visitors_work_dir",
     "media_work_root", "derived_root", "run_folder_beside",
     "objects_dir", "cached_file", "media_dir_for", "path_for_child",
 })
@@ -191,7 +192,7 @@ ALLOWED = {
         1, "has a folder for a run's package modules made by the module, and names it for the run",
     ),
     ("sandbox/isolation/runner.py", "execute_isolated"): (
-        4, "has a run's scratch folder made and its work folder readied by the module, and names both for the run",
+        5, "has a run's scratch folder made and its work folder readied by the module, and names both for the run",
     ),
     ("sandbox/isolation/supervisor.py", "make_scratch_dir"): (
         1, "has a run's scratch folder made in exec-scratch by the module, and names it for the run",

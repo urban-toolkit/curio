@@ -247,9 +247,8 @@ def media_visitor(user_key: Optional[str]) -> Optional[str]:
     started with ``--deploy``, the visitor the request or the run serves
     (:func:`served_visitor`). None for any other store; without
     ``--deploy``, where the shared guest is the one local user; and for a
-    run that serves no visitor. A dashboard viewer's step's folder is in the
-    account's media folder instead, whoever it serves
-    (``exec_collections.media_dir_for``'s *viewers_step*)."""
+    run that serves no visitor, as an example's dashboard's step serves none,
+    whose folder is the account's (``exec_collections.media_dir_for``)."""
     from utk_curio.backend import config
 
     if user_key != GUEST_KEY or config.CURIO_NO_AUTH:

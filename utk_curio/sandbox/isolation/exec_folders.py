@@ -1149,6 +1149,38 @@ def settle_account_folder(folder: Folder, uid, mode) -> None:
         os.fchmod(folder.fd, mode)
 
 
+#: The folder of the shared guest account's media folder that every hosted
+#: guest's run works in, and that holds each hosted guest's own folder
+#: (``media_dirs.VISITORS``, ``media_dirs.derived_names``).
+VISITORS = "visitors"
+
+
+def prepare_visitors_work(shared_data_dir, uid, *, docs=None) -> str:
+    """Make the hosted guests' folder ready for a run of their system
+    account *uid* (``accounts.VISITORS``): :data:`VISITORS` in the shared
+    guest account's media folder, ``users/guest/media/``, made as
+    :func:`account_own_folder` makes what is there, the hosted guests'
+    account's alone at ``0700`` (:func:`settle_account_folder`), with a
+    ``docs`` link to *docs* as :func:`prepare_account` lays one, all by
+    descriptor. A link, or anything else that is not a folder, where it
+    belongs is removed and a folder made in its place. Returns its path,
+    where the run works and makes its run's folder."""
+    from utk_curio.sandbox.isolation import accounts
+
+    with account_own_folder(shared_data_dir, accounts.GUEST_KEY, accounts.BASE, create=True) as guest, \
+            guest.child("media", create=True) as media:
+        try:
+            work = media.child(VISITORS, create=True, mode=0o700, owner=uid, group=uid)
+        except LinkRefused:
+            media.remove(VISITORS)
+            work = media.child(VISITORS, create=True, mode=0o700, owner=uid, group=uid)
+        with work:
+            settle_account_folder(work, uid, 0o700)
+            if docs is not None:
+                _link_docs(work, os.fspath(docs))
+            return work.path
+
+
 def new_folder(base_path, prefix, *, owner=None, group=None) -> tuple[Folder, str]:
     """A new folder of a random name starting with *prefix* in the base
     *base_path*, made ``0700`` whatever the creation mask where the platform

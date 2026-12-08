@@ -25,9 +25,12 @@ Every run derives in a folder of its own, ``<media>/kept/<name>/``
 runs write one file, whoever made them. Every hosted guest signs in to one
 shared account, so a run that serves a hosted guest derives in a folder of
 that guest's own, ``<media>/visitors/<visitor>/kept/<name>/``, named as their
-datasets are, which goes when the server starts (:func:`forget_visitors`). A
-dashboard viewer's step derives in the account's, whoever it serves: its kept
-output serves every visitor.
+datasets are, which goes when the server starts (:func:`forget_visitors`): a
+step of their own copy's or own new dataflow's dashboard among them. An
+example's dashboard's step serves none and derives in the account's: its kept
+output serves every visitor. Where each account runs as a system account of
+its own, ``<media>/visitors/`` is the hosted guests' account's, which their
+runs work in (``exec_folders.prepare_visitors_work``).
 
 A run's folder goes once no kept output and no saved output names it
 (:func:`forget_kept`, ``runs/kept.py``), or once nothing has been written in

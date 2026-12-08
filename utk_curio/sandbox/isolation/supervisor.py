@@ -368,6 +368,15 @@ def prepare_account_work_dir(path, uid):
     return exec_folders.prepare_account_work(path, uid, docs=str(docs) if docs.is_dir() else None)
 
 
+def prepare_visitors_work_dir(shared_data_dir, uid):
+    """Make the hosted guests' folder ready for a run of their system account
+    *uid* (``accounts.VISITORS``), where each account runs as one of its own,
+    and return it, the folder the run works in, with the ``docs`` link
+    :func:`prepare_user_work_dir` gives (``exec_folders.prepare_visitors_work``)."""
+    docs = shipped.path("docs")
+    return exec_folders.prepare_visitors_work(shared_data_dir, uid, docs=str(docs) if docs.is_dir() else None)
+
+
 def make_scratch_dir(shared_data_dir, *, exec_uid=None, exec_gid=None):
     """Create a private scratch directory for one execution, and return its
     path for the run's request.

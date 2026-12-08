@@ -1331,6 +1331,10 @@ def exec():
     # user's own: the dataflow owner's, for a run of an editor she invited.
     # Shaped by the isolated path (supervisor.library_keys), which alone uses it.
     library_keys = request.json.get('library_keys') or None
+    # A run of the shared guest account that is a hosted guest's, as the
+    # backend alone decides (exec_collections.visitors_run): the isolated path
+    # runs it as the hosted guests' own system account. Only true counts.
+    visitor = request.json.get('visitor') is True
     # dev/116: {name: value} for the code's curio_secret("<name>") calls,
     # resolved by the backend from the user's connection keys. Injected as a
     # callable in both execution modes; never an env var, never staged, never
@@ -1413,6 +1417,7 @@ def exec():
                 input_slots=input_slots, saved_paths=saved_paths, imports_session=imports_session,
                 **({"library_keys": library_keys} if library_keys else {}),
                 **({"model_weights": model_weights} if model_weights else {}),
+                **({"visitor": True} if visitor else {}),
             )
         return execute_code(
             code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,

@@ -207,6 +207,7 @@ def execute_isolated(
     imports_session=None,
     library_keys=None,
     model_weights=None,
+    visitor=False,
 ):
     """Run one node in an isolated child. Returns the standard response dict.
 
@@ -258,7 +259,10 @@ def execute_isolated(
     (:func:`accounts_apply`), the child switches to *user_key*'s
     (:func:`run_identity`), and works in the ``work`` folder of its
     account's folder; a run that names no account does not run
-    (:data:`NO_ACCOUNT_WORDS`).
+    (:data:`NO_ACCOUNT_WORDS`). A run of the shared guest account that
+    *visitor* says is a hosted guest's switches to the hosted guests' own
+    instead (:func:`visitors_identity`), and works in their folder
+    (``supervisor.prepare_visitors_work_dir``).
     """
     from utk_curio.sandbox.isolation import accounts
     from utk_curio.sandbox.util import output_files, staging
@@ -268,6 +272,9 @@ def execute_isolated(
         identity = run_identity(config, user_key, library_keys)
     except accounts.NotAnAccount:
         return _failure(NO_ACCOUNT_WORDS)
+    visitors = visitors_identity(config) if visitor and user_key == accounts.GUEST_KEY else None
+    if visitors is not None:
+        identity = visitors
     run_uid = identity["uid"] if identity is not None else config.exec_uid
 
     work_dir = launch_dir
@@ -275,7 +282,10 @@ def execute_isolated(
     account_dir = supervisor.user_work_dir(str(_shared_data_dir()), user_key) if user_key else None
     if account_dir and identity is not None:
         try:
-            work_dir = supervisor.prepare_account_work_dir(account_dir, identity["uid"])
+            work_dir = (
+                supervisor.prepare_visitors_work_dir(str(_shared_data_dir()), identity["uid"]) if visitors
+                else supervisor.prepare_account_work_dir(account_dir, identity["uid"])
+            )
         except OSError as exc:
             return _failure(f"This node did not run: its account's folder is not ready for it ({exc}).")
     elif account_dir:
@@ -663,14 +673,33 @@ def read_identity(config, user_key=None, library_keys=None):
     group of each account whose files it reads for it, *library_keys*, left
     out as a node run's are (:func:`run_identity`); or, for a read that
     names no account, or a key that names none, ``accounts.NO_ACCOUNT``,
-    with the execution account's group. None where accounts do not apply."""
+    with the execution account's group. A read made for a hosted guest,
+    which names the hosted guests' account (``accounts.VISITORS_KEY``),
+    switches to theirs (:func:`visitors_identity`). None where accounts do
+    not apply."""
     from utk_curio.sandbox.isolation import accounts
 
     if not accounts_apply(config):
         return None
+    if user_key == accounts.VISITORS_KEY:
+        return visitors_identity(config)
     if user_key:
         try:
             return run_identity(config, user_key, library_keys)
         except accounts.NotAnAccount:
             pass  # read as no account's
     return accounts.no_account(execution_gid=_execution_gid(config))
+
+
+def visitors_identity(config):
+    """What a hosted guest's run, or a read made for one, switches to
+    (``accounts.visitors``): a run of the shared guest account that the
+    backend says is a hosted guest's (``visitor`` of ``/exec``,
+    ``exec_collections.visitors_run``), and a read that names the hosted
+    guests' account (``accounts.VISITORS_KEY``, :func:`read_identity`).
+    None where accounts do not apply (:func:`accounts_apply`)."""
+    from utk_curio.sandbox.isolation import accounts
+
+    if not accounts_apply(config):
+        return None
+    return accounts.visitors(execution_gid=_execution_gid(config))

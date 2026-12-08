@@ -500,6 +500,7 @@ def run_through_node(
     # For an editor the owner invited: the packages and models the dataflow
     # uses, read from the owner's store as the editor's Play reads them.
     acting_key, owners = _acting_store(user_key, project_id, acting_user)
+    from utk_curio.backend.app.discovery.application.exec_collections import visitor_field
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.execution import run_text
     from utk_curio.backend.app.execution.node_exec import library_keys_of
@@ -597,6 +598,10 @@ def run_through_node(
         sandbox_key = acting_key or exec_user_key
         if sandbox_key:
             payload["user_key"] = sandbox_key
+        # A hosted guest's run, in either language, on whatever thread it
+        # runs, is marked theirs, for the sandbox to run as the hosted guests'
+        # own system account.
+        payload.update(visitor_field(sandbox_key))
         if is_py:
             payload.update(library_keys_of(owners))
         if secrets:

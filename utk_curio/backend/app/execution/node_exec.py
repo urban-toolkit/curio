@@ -23,6 +23,7 @@ from utk_curio.backend.app.datasets.domain.code_refs import (
 )
 from utk_curio.backend.app.discovery.application.exec_collections import (
     resolve_exec_collections,
+    visitor_field,
 )
 from utk_curio.backend.app.execution.sandbox_client import sandbox_request
 from utk_curio.backend.app.monitor import counters as _monitor_counters
@@ -59,9 +60,10 @@ class NodeRun:
     # they are not *dataflow_id*'s: a hosted guest's own copy of it, which a
     # dashboard viewer's step on that guest's dashboard runs (runs/viewer.py).
     kept_on: str | None = None
-    # A dashboard viewer's step's own media folder (media_dirs.kept_media_name
-    # of its kept session), in the account's media folder whoever it serves
-    # (runs/viewer.py). Any other run is given a folder of its own by _execute.
+    # A dashboard viewer's step's own media folder (media_dirs.kept_media_name),
+    # in the account's media folder, or in the own folder there of the hosted
+    # guest it serves (runs/viewer.py). Any other run is given a folder of its
+    # own by _execute.
     kept_media: str | None = None
     # A request of the browser's Run All (``reuseKept``): a kept run whose key
     # holds an output its maker's runs kept of its node answers with it and
@@ -942,14 +944,14 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
             kept_on, run.node_id, key, kept_run.session_id, output,
             private_to=private_to, made_by=kept_run.made_by,
             media_folders=kept.folders_named_by(kept_on, names, saved=saved),
-            media_bytes=_run_folder_bytes(user, run, media_dir),
+            media_bytes=_run_folder_bytes(user, media_dir),
         )
     except Exception as e:  # noqa: BLE001 - the run's reply goes out either way
         print(f"[node_exec] could not keep the output of node {run.node_id}: "
               f"{e.__class__.__name__}: {e}", flush=True)
 
 
-def _run_folder_bytes(user, run: NodeRun, media_dir: str | None) -> int | None:
+def _run_folder_bytes(user, media_dir: str | None) -> int | None:
     """The bytes of the files a run derived in its own folder, *media_dir*,
     reached by its names in the media folder it was made in
     (``exec_collections.media_dir_for``, ``media_dirs.kept_bytes``): 0 for
@@ -962,8 +964,7 @@ def _run_folder_bytes(user, run: NodeRun, media_dir: str | None) -> int | None:
     if name is None:
         return 0
     user_key = exec_user_key(user)
-    visitor = run_visitor(user_key, viewers_step=run.kept_media is not None)
-    return media_dirs.kept_bytes(user_key, media_dirs.derived_names(visitor, kept=name))
+    return media_dirs.kept_bytes(user_key, media_dirs.derived_names(run_visitor(user_key), kept=name))
 
 
 @dataclass(frozen=True)
@@ -1302,10 +1303,10 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         user_key = exec_user_key(user)
         # The dataflow's collections, as its datasets above: for its owner and
         # an editor she invited, those it lists, from her store. The run
-        # derives into its own folder, a viewer's step's in the account's.
+        # derives into its own folder, in the account's media folder or in
+        # the own folder there of the hosted guest it serves.
         collections, media_dir = resolve_exec_collections(
             run.code, user_key, user=user, dataflow_id=run.dataflow_id, kept=kept_media,
-            viewers_step=run.kept_media is not None,
         )
         exec_secrets = resolve_secrets(run.code, user)
         package_modules = resolve_package_modules(run.node_type, user_key, run.dataflow_id, owners=owners)
@@ -1330,6 +1331,12 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         })
     else:
         endpoint = '/execJs'
+    # A hosted guest's run, in either language, whoever it serves, is marked
+    # theirs, for the sandbox to run as the hosted guests' own system account.
+    # An example's dashboard's step is the shared guest account's own.
+    body.update(visitor_field(
+        exec_user_key(user), dataflow_id=run.kept_on or run.dataflow_id, viewers_step=run.kept_media is not None,
+    ))
     t1 = time.perf_counter()
     # The gauge wraps only the sandbox round trip, which is where a node
     # actually spends its time. Counting the surrounding parse and JSON work
