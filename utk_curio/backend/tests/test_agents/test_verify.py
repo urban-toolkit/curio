@@ -4,6 +4,7 @@ probe covers ANY dataset API; Socrata is a refinement, not the gate."""
 from __future__ import annotations
 
 import json
+import logging
 from urllib.parse import unquote_plus
 
 import pytest
@@ -342,3 +343,27 @@ class TestAProbePastItsDeadline:
         assert outcome["status"] == verify.UNREACHABLE, outcome
         assert "deadline" in outcome["detail"] and "refused" not in outcome["detail"], outcome
         assert "deadline" in why and "refused" not in why, why
+
+
+class TestARefusedLinkGivesTheHostAndTheReason:
+    """A link whose host resolves to an address the address check refuses
+    reads refused. Its outcome, whose detail the candidates card shows and
+    the grounding note quotes, gives the host and the policy's reason; the
+    server's log has the address."""
+
+    HOST = "probe-refused.example"
+    ADDRESS = "10.213.17.43"
+
+    def test_its_detail_gives_the_host_and_the_reason_and_the_log_has_the_address(self, caplog):
+        caplog.set_level(logging.WARNING, logger="utk_curio.backend.app.common.egress_policy")
+
+        outcome = verify.verify_external_source(
+            f"https://{self.HOST}/data.json", resolver=_resolver({self.HOST: [self.ADDRESS]}),
+        )
+
+        assert self.ADDRESS not in json.dumps(outcome), outcome
+        assert outcome["status"] == "refused", outcome
+        assert f"host '{self.HOST}' resolves to a non-public address" in outcome["detail"], outcome
+        assert any(
+            self.HOST in record.getMessage() and self.ADDRESS in record.getMessage() for record in caplog.records
+        ), [record.getMessage() for record in caplog.records]

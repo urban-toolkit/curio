@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import socket
 import time
@@ -692,6 +693,39 @@ class TestTheMountDown:
         with pytest.raises(RuntimeError, match=f"which cannot be read now: {DOWN}"):
             load()
         assert _objects(user) == []
+
+    def test_a_host_the_check_refuses_gives_the_host_and_the_reason_wherever_its_files_are_read(
+        self, client, auth, app, rig, user_and_token, monkeypatch, caplog,
+    ):
+        """A mounted bucket whose host's name then gives an address the
+        address check refuses, once its mount is looked at again: the
+        collection's ``mountProblem``, a file's 415, Cache files' refusal and
+        the node's collection entry name the host and the check's reason,
+        and the server's log names the address."""
+        from utk_curio.backend.app.discovery.application import bucket_mount_sources as sources_module
+
+        user, _token = user_and_token
+        caplog.set_level(logging.WARNING, logger="utk_curio.backend.app.common.egress_policy")
+        walks = _add(client, auth, SOURCE, "walks")
+        video = _file_ids(walks)[WALKS[0]]
+        monkeypatch.setattr(sources_module.sources(), "_resolver",
+                            lambda host: ["10.213.17.43"] if host == HOST else resolver(host))
+        rig.folders.dead.add(SOURCE)
+        rig.clock.now += sources_module.LOOK_SECONDS + 1
+
+        problem = _status(client, auth, walks["id"])["mountProblem"]
+        media = _media(client, auth, walks["id"], video, "original")
+        cache = client.post(f"/api/discovery/collections/{walks['id']}/cache", headers=auth)
+        entry = _node_collections(app, user, walks)[0]
+        texts = [str(text) for text in (
+            problem, media.get_json()["error"], cache.get_json()["error"], entry["unavailable"],
+        )]
+
+        assert not [text for text in texts if "10.213.17.43" in text], texts
+        assert (media.status_code, cache.status_code) == (415, 400)
+        assert all(HOST in text and "non-public address" in text for text in texts), texts
+        assert any(HOST in record.getMessage() and "10.213.17.43" in record.getMessage()
+                   for record in caplog.records)
 
 
 # ── What does not mount keeps Cache files ───────────────────────────────────
