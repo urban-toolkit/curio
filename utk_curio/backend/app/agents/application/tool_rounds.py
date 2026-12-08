@@ -50,6 +50,30 @@ def _plan_correction_message(errors: list[str], *, native: bool = False) -> dict
     }
 
 
+def _tool_failure(tool_id: str, loop_ctx: dict, exc: Exception) -> str:
+    """What a tool that raised *exc*, a read or a mint, answers the model:
+    the read tools' words for a failure (``tools.execute_read_tool``), so the
+    turn goes on. Called in the ``except`` that took *exc*, it logs the
+    traceback as a failed turn's is logged, so a bug in a mint still shows:
+    the job's key scope takes every key out of the line
+    (``sink_keys.install_log_scrub``), and a refusal of an address says only
+    the host and the policy's reason, its address kept as data
+    (``EgressRefused``)."""
+    log.error("tool %s of attachment %s failed:\n%s", tool_id, loop_ctx.get("attachment_id"), traceback.format_exc())
+    return agent_text.message("tools.tool-failed", exc=exc)
+
+
+def _mint_plan_block(user_key: str, project_id: str, loop_ctx: dict, plan) -> tuple[str, str, dict | None]:
+    """A plan's block minted as its ``dataflow.plan.write`` call is, a mint
+    that raises answering as any tool that failed (:func:`_tool_failure`):
+    its words are the plan's errors, which a correction round hands the
+    model, never the turn's end."""
+    try:
+        return agents_plans._mint_dataflow_plan(user_key, project_id, loop_ctx, plan)
+    except Exception as exc:  # noqa: BLE001 - a plan's failure is its correction, never the turn's end
+        return "error", _tool_failure("dataflow.plan.write", loop_ctx, exc), None
+
+
 def _handle_plan_reply(
     user_key: str,
     project_id: str,
@@ -74,7 +98,7 @@ def _handle_plan_reply(
     fence_guidance = agent_text.message("tool-round.plan-fence")
     plan_part = next((p for p in parts if p.get("type") == "dataflowPlan"), None)
     if plan_part is not None:
-        status, error_text, part = agents_plans._mint_dataflow_plan(user_key, project_id, loop_ctx, plan_part)
+        status, error_text, part = _mint_plan_block(user_key, project_id, loop_ctx, plan_part)
         if part is not None:
             minted.append(part)
             return "mint", [p for p in parts if p is not plan_part], None
@@ -93,9 +117,7 @@ def _handle_plan_reply(
             else:
                 plan, plan_errors = content.parse_dataflow_plan_verbose(raw)
                 if not plan_errors:
-                    status, error_text, part = agents_plans._mint_dataflow_plan(
-                        user_key, project_id, loop_ctx, plan
-                    )
+                    status, error_text, part = _mint_plan_block(user_key, project_id, loop_ctx, plan)
                     if part is not None:
                         minted.append(part)
                         # The plan's card is its home: the raw JSON block is
@@ -440,7 +462,7 @@ def _execute_tool_request(
     else resolves to a synthetic result the model can recover from: loudly
     to the model, invisibly to the user, never a run error. A granted call
     that raises, read or mutate, answers ``error`` with the read tools' words
-    for a failure (``tools.tool-failed``), so no tool's failure ends the
+    for a failure (:func:`_tool_failure`), so no tool's failure ends the
     turn; the server's log keeps its traceback. Appends to
     ``tool_calls`` (the execution record's tool history) and ``minted`` (the
     change and proposal parts for the persisted turn). A granted call that
@@ -504,16 +526,7 @@ def _execute_tool_request(
                     text = ParamRefusal(text)
                     loop_ctx["egressCalls"] -= _egress_cost(tool_id, req.get("params") or {})
         except Exception as exc:  # noqa: BLE001 - a tool's failure is its result, never the turn's end
-            # Whatever raised, a read or a mint, answers the model with the
-            # read tools' words for a failure (``tools.execute_read_tool``),
-            # and the turn goes on. Logged as a failed turn is, so a bug in a
-            # mint still shows: the job's key scope takes every key out of
-            # the line (``sink_keys.install_log_scrub``), and a refusal of an
-            # address says only the host and the policy's reason, its address
-            # kept as data (``EgressRefused``).
-            log.error("tool %s of attachment %s failed:\n%s", tool_id, loop_ctx.get("attachment_id"),
-                      traceback.format_exc())
-            status, text = "error", agent_text.message("tools.tool-failed", exc=exc)
+            status, text = "error", _tool_failure(tool_id, loop_ctx, exc)
     record = {
         "tool": tool_id,
         "status": status,
