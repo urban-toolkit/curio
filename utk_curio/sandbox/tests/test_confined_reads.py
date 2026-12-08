@@ -1561,3 +1561,24 @@ def test_no_route_parses_a_nodes_list_or_dict_output_in_the_servers_process(read
     assert parsed_here == [], f"this process parsed the node's value, as JSON texts of {parsed_here} characters"
     assert read(in_process) == expected
     assert read(isolated) == expected
+
+
+def test_a_javascript_nodes_result_past_the_most_curio_keeps_fails_in_words(workspace, monkeypatch):
+    """A JavaScript node whose result holds more JSON than Curio keeps of a
+    node's output fails in the words a Python node's output of that size
+    fails with, and this process parses none of it; a result within the
+    bound is kept as before. The bound, 256 MiB, is 1 MiB here."""
+    from utk_curio.sandbox.app import worker
+
+    monkeypatch.setattr(worker, "MAX_RESULT_LINE", 1 << 20, raising=False)
+    parsed = _parses_holding(MARKER, monkeypatch)
+
+    large = _javascript_run(JAVASCRIPT_RETURNS_THE_ROWS)
+    parsed_here = list(parsed)
+    small = _javascript_run("return [1, 2, 3];")
+
+    assert (large["output"]["path"], large["stderr"]) == (
+        "", "This node's output holds more than 1 MiB of JSON, more than Curio keeps.",
+    )
+    assert parsed_here == [], f"this process parsed the node's result, as JSON texts of {parsed_here} characters"
+    assert _the_value_it_made(small) == [1, 2, 3]
