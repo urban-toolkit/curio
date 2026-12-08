@@ -356,8 +356,9 @@ def _build_overlay(user_key: str, dir_name: str, deps: dict, on_line) -> dict[st
         shutil.rmtree(overlay)
     overlay.mkdir(parents=True, exist_ok=True)
     try:
-        report = pip_runner.install_python_deps_to_target(
-            deps, str(overlay), on_line=on_line)
+        with pip_runner.for_account(user_key):
+            report = pip_runner.install_python_deps_to_target(
+                deps, str(overlay), on_line=on_line)
     except pip_runner.PipInstallError:
         shutil.rmtree(overlay, ignore_errors=True)  # never leave a half-build
         raise

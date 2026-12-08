@@ -644,6 +644,40 @@ def test_a_read_runs_as_the_account_the_backend_names(two_accounts, monkeypatch,
     assert read_by == [uid]
 
 
+@pytest.mark.parametrize("named, uid", [
+    ({"user_key": "41"}, 2_000_041), ({"user_key": "42", "library_keys": ["41"]}, 2_000_042),
+], ids=["its-own", "an-editor-the-owner-invited"])
+def test_a_javascript_nodes_input_is_read_for_the_account_its_run_names(two_accounts, monkeypatch, named, uid):
+    """``/execJs`` takes the account a JavaScript node's run is for as
+    ``/exec`` takes it, and the node's input is read in a process of that
+    account's system account: a layer whose cells come from a file of the
+    account 41, which her group reads by name, is handed to a run of hers
+    and to one of an editor she invited."""
+    client = _sandbox_of(two_accounts, monkeypatch)
+    sources = two_accounts.drop / "sources-41"
+    sources.mkdir()
+    source = _geotiff(sources / "cells.tif", mode=0o640)
+    os.chown(source, 2_000_041, 2_000_041)
+    os.chown(sources, 2_000_041, 2_000_041)
+    os.chmod(sources, 0o710)
+    layer = two_accounts.base / "layer.vrt"
+    layer.write_text(LAYER.format(source=escape(source)), encoding="utf-8")
+    os.chmod(layer, 0o644)
+    stored = _stored_raster(layer)
+    read_by = _read_by(monkeypatch)
+
+    resp = client.post("/execJs", json={
+        "code": "return typeof input_0;", "file_path": [{"path": stored}], "input_slots": [0],
+        "nodeType": "curio.builtin/js-computation", "dataType": "outputs", "save_dataset": False, **named,
+    })
+    status, reply = resp.status_code, resp.get_json()
+    resp.close()
+
+    assert status == 200, reply
+    assert reply["stderr"] == "", reply["stderr"]
+    assert read_by == [uid], f"the node's input was read by {read_by}, not by the system account {uid}"
+
+
 @pytest.mark.parametrize("named, served", [
     ("41", True), ("42", False), ("42,41", True),
 ], ids=["its-own", "another-accounts", "an-editor-the-owner-invited"])

@@ -1331,6 +1331,12 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         })
     else:
         endpoint = '/execJs'
+        # The account the run is for, and for an editor the owner invited
+        # hers after it, as a Python node's run names them: under fork
+        # isolation Node runs as that account's system account, and the
+        # node's input is read for it.
+        user_key = exec_user_key(user)
+        body.update({"user_key": user_key, **library_keys_of(owners)})
     # A hosted guest's run, in either language, whoever it serves, is marked
     # theirs, for the sandbox to run as the hosted guests' own system account.
     # An example's dashboard's step is the shared guest account's own.

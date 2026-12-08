@@ -337,7 +337,7 @@ def _install_user_node_deps_at_boot(user_key: str, entries) -> None:
     """
     from utk_curio.backend.app.packages.infrastructure import backend_runtime
     from utk_curio.backend.app.packages.service import give_way_to_the_image, merge_python_deps
-    from utk_curio.backend.app.packages.infrastructure.pip_runner import install_python_deps_to_target
+    from utk_curio.backend.app.packages.infrastructure.pip_runner import for_account, install_python_deps_to_target
     from utk_curio.backend.app.packages.service import PipInstallError
 
     merged, conflicts = merge_python_deps(entries)
@@ -367,11 +367,12 @@ def _install_user_node_deps_at_boot(user_key: str, entries) -> None:
         COLOR_BACKEND, 0,
     )
     try:
-        install_python_deps_to_target(
-            merged, str(overlay),
-            on_line=lambda line: log_info(f"[pip] {line}", COLOR_BACKEND, 2),
-            in_front=True,
-        )
+        with for_account(user_key):
+            install_python_deps_to_target(
+                merged, str(overlay),
+                on_line=lambda line: log_info(f"[pip] {line}", COLOR_BACKEND, 2),
+                in_front=True,
+            )
     except PipInstallError as exc:
         log_error(f"[Setup] Node dep install failed for user {user_key}: {exc}")
 

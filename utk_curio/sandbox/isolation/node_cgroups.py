@@ -53,7 +53,8 @@ SERVERS = "curio"
 #: The zygotes' places, one folder per zygote.
 NODES = "nodes"
 #: What the places get from their parents. pids too, which no place limits:
-#: RLIMIT_NPROC stays the child's.
+#: RLIMIT_NPROC stays the child's, and a zygote's folder holds its runs
+#: together (:class:`Places`).
 CONTROLLERS = ("memory", "pids")
 
 #: The node memory limits /version and /monitor name.
@@ -434,16 +435,23 @@ def clear_dead(nodes, *, keep):
 
 class Places:
     """One zygote's places, ``nodes/<its pid>/<k>``: made as runs need them,
-    each taken again once nothing is left in it."""
+    each taken again once nothing is left in it. With *pids_max*, the
+    folder that holds them holds that many processes and threads of all its
+    runs together (``pids.max``): each account's runs count their own
+    against ``RLIMIT_NPROC``, so the zygote's runs together stay bounded
+    whatever the number of accounts."""
 
-    def __init__(self, memory_mb, *, root=ROOT, owner=None):
+    def __init__(self, memory_mb, *, root=ROOT, owner=None, pids_max=None):
         self.memory_bytes = int(memory_mb) * MIB
         self.owner = os.getpid() if owner is None else owner
         nodes = os.path.join(root, NODES)
         clear_dead(nodes, keep=self.owner)
         self.folder = os.path.join(nodes, str(self.owner))
         _make(self.folder)
-        _enable(self.folder, _controllers(self.folder))
+        controllers = _controllers(self.folder)
+        _enable(self.folder, controllers)
+        if pids_max and "pids" in controllers:
+            _write(os.path.join(self.folder, "pids.max"), int(pids_max))
         self._places = []
         self._free = []
 

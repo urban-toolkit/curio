@@ -1013,41 +1013,50 @@ def _joined(threads, seconds):
     return not any(thread.is_alive() for thread in threads)
 
 
-def _node_account():
-    """``(uid, gid)`` of the execution account a JavaScript run's Node runs
-    as, or None where Node runs as the sandbox does.
+def _node_account(user_key=None, library_keys=None):
+    """What a JavaScript run's Node switches to, ``{"uid", "gid", "groups",
+    "nproc"}``, or None where Node runs as the sandbox does: the system
+    account of the account the run is for, *user_key*, with the execution
+    account's group and the group of each account whose files the run reads,
+    *library_keys*, as an isolated Python run of that account switches
+    (``runner.run_identity``), and the limit on that account's processes
+    such a run has (``nproc``, ``CURIO_EXEC_NPROC``).
 
-    Node drops exactly when an isolated Python child does: under
+    Node switches exactly where an isolated Python child does: under
     ``CURIO_ISOLATION=fork``, with ``CURIO_EXEC_USER`` naming an account, and
-    with the sandbox running as root, where the child's drop is a no-op
-    otherwise (``child._drop_privileges``). On Linux, where Node starts
-    through the exec wrapper that drops it (:func:`_node_command`). Read on
-    each run, from the environment, and looked up by name here, so the
-    wrapper is given numbers. Raises KeyError when no account has the name.
+    with a sandbox that can switch accounts. On Linux, where Node starts
+    through the exec wrapper that switches it (:func:`_node_command`). Read
+    on each run, from the environment, so the wrapper is given numbers.
+    Raises KeyError when no account has the name ``CURIO_EXEC_USER`` gives,
+    and ``accounts.NotAnAccount`` when *user_key* names no account.
     """
     if not _IS_LINUX or os.getuid() != 0:
         return None
-    from utk_curio.sandbox.isolation import mode
+    from utk_curio.sandbox.isolation import mode, runner
 
     name = os.environ.get('CURIO_EXEC_USER') or None
     if name is None or mode.mode_from_environment()[0].strip().lower() != mode.FORK:
         return None
     import pwd
 
-    entry = pwd.getpwnam(name)
-    return entry.pw_uid, entry.pw_gid
+    # Looked up here first: the isolation config takes a name no account
+    # has for no execution account at all.
+    pwd.getpwnam(name)
+    config = runner.IsolationConfig.from_environment()
+    identity = runner.run_identity(config, user_key, library_keys)
+    return None if identity is None else {**identity, "nproc": config.limits["nproc"]}
 
 
 @contextlib.contextmanager
 def _node_home(account):
-    """The HOME and TMPDIR of one Node process run as the execution account
-    *account*, ``(uid, gid)``: a folder of that process's own, 0700 and the
-    account's, removed once the run has ended it and every process it
-    started. It holds a link to each of Curio's DuckDB extensions where
-    duckdb-wasm looks (``node_runtime.link_duckdb_extensions``), and a node's
-    own files go there through ``os.tmpdir()``. Made, handed over and filled
-    by descriptor, beside the runs' scratch folders
-    (``exec_folders.new_folder``). None without the drop: Node then keeps
+    """The HOME and TMPDIR of one Node process run as *account*, the system
+    account :func:`_node_account` gives: a folder of that process's own,
+    0700 and the account's, removed once the run has ended it and every
+    process it started. It holds a link to each of Curio's DuckDB extensions
+    where duckdb-wasm looks (``node_runtime.link_duckdb_extensions``), and a
+    node's own files go there through ``os.tmpdir()``. Made, handed over and
+    filled by descriptor, beside the runs' scratch folders
+    (``exec_folders.new_folder``). None without the switch: Node then keeps
     the sandbox's HOME and TMPDIR."""
     if account is None:
         yield None
@@ -1056,11 +1065,11 @@ def _node_home(account):
     from utk_curio.sandbox.util.parsers import _shared_data_dir
 
     folder, home = exec_folders.new_folder(
-        exec_folders.scratch_base(str(_shared_data_dir())), "exec-", owner=account[0],
+        exec_folders.scratch_base(str(_shared_data_dir())), "exec-", owner=account["uid"], group=account["gid"],
     )
     try:
         with folder:
-            link_duckdb_extensions(folder, uid=account[0], gid=account[1])
+            link_duckdb_extensions(folder, uid=account["uid"], gid=account["gid"])
         yield home
     finally:
         supervisor.cleanup_scratch(home)
@@ -1085,12 +1094,13 @@ def _node_command(env, user=None):
     Under ``CURIO_ISOLATION=fork`` a run whose filter cannot be installed
     does not start Node and fails, saying why, as an isolated child that
     cannot confine itself does; otherwise Node then runs without it. With
-    *user*, the execution account's ``(uid, gid)`` (:func:`_node_account`),
-    the wrapper then drops to it with the isolated child's code, and a run
-    it cannot drop fails: Node never starts as the sandbox's account in its
-    place. Node is found on *env*'s PATH, as Popen finds it, so a missing
-    Node raises FileNotFoundError here, as Popen does. Off Linux, Node starts
-    as it is.
+    *user*, the system account :func:`_node_account` gives, the wrapper then
+    switches to its uid, gid and groups with the isolated child's code,
+    under the child's mask and its limit on the account's processes, and a
+    run it cannot switch fails: Node never starts as the sandbox's account
+    in its place. Node is found on *env*'s PATH, as Popen finds it, so a
+    missing Node raises FileNotFoundError here, as Popen does. Off Linux,
+    Node starts as it is.
     """
     import errno
     import shutil
@@ -1104,7 +1114,11 @@ def _node_command(env, user=None):
 
     requested = mode.mode_from_environment()[0].strip().lower()
     return seccomp_filter.exec_command(
-        [node, '--input-type=commonjs'], required=requested == mode.FORK, user=user)
+        [node, '--input-type=commonjs'], required=requested == mode.FORK,
+        user=None if user is None else (user["uid"], user["gid"]),
+        groups=() if user is None else user["groups"],
+        nproc=None if user is None else user.get("nproc"),
+    )
 
 
 def _end_node_run(proc, threads, stop, node_type, mark, since):
@@ -1137,7 +1151,8 @@ def _end_node_run(proc, threads, stop, node_type, mark, since):
               f"node={node_type}", file=sys.__stderr__, flush=True)
 
 
-def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, inputs_json=None):
+def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, inputs_json=None,
+                  user_key=None, library_keys=None):
     """Run JavaScript in one Node.js subprocess, the way a JS node runs.
 
     The code is wrapped by ``util/js_wrapper.mjs`` with each of *inputs*,
@@ -1157,10 +1172,15 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
     Every process Node started is killed when Node exits, or at that timeout
     (:func:`_end_node_run`), so a run always ends and gives its slot back.
 
-    Where an isolated child would drop to the execution account, Node runs
-    as that account (:func:`_node_account`), with a HOME and TMPDIR of its
-    own (:func:`_node_home`). When the account does not exist, Node does not
-    start, and this returns ``(None, [], [why])``.
+    Where an isolated Python run of the account *user_key* would switch to
+    that account's system account, Node runs as it, with the groups of the
+    accounts whose files the run reads, *library_keys*
+    (:func:`_node_account`), with a HOME and TMPDIR of its own
+    (:func:`_node_home`), the account's USER and LOGNAME, its mask and its
+    limit on processes. There a run that names no account does not start
+    Node, as ``/exec`` starts no Python node for it, and neither does one
+    whose execution account does not exist: this returns
+    ``(None, [], [why])``.
     """
     import json
     import pathlib
@@ -1174,10 +1194,13 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
     if t0 is None:
         t0 = time.perf_counter()
 
+    from utk_curio.sandbox.isolation import accounts
+
     # An account that does not exist stops the run here, as it stops the
-    # zygote: Node never runs as the sandbox in the account's place.
+    # zygote: Node never runs as the sandbox in the account's place. Nor
+    # does a run that names no account, where each runs as its own.
     try:
-        account = _node_account()
+        account = _node_account(user_key, library_keys)
     except KeyError:
         refused = (
             f"Curio did not start Node.js: the execution account {os.environ.get('CURIO_EXEC_USER')!r} "
@@ -1185,6 +1208,11 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
         )
         print(f"[execJs] {refused}  node={node_type}", file=_sys.__stderr__, flush=True)
         return None, [], [refused]
+    except accounts.NotAnAccount:
+        from utk_curio.sandbox.isolation import runner
+
+        print(f"[execJs] refused: the run names no account  node={node_type}", file=_sys.__stderr__, flush=True)
+        return None, [], [runner.NO_ACCOUNT_WORDS]
 
     # Resolve bare package specifiers (e.g. '@urban-toolkit/autk-db') to an
     # ABSOLUTE file URL under the sandbox's node_modules so the dynamic ESM
@@ -1311,7 +1339,9 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
         since = time.time() - 2
         env = {**node_env_vars, _RUN_MARK: mark}
         if home is not None:
-            env.update(HOME=home, TMPDIR=home)
+            # HOME and TMPDIR the run's folder, USER and LOGNAME the system
+            # account's name, as an isolated child of the account has them.
+            env.update(accounts.run_environment(account["uid"], home))
         proc = subprocess.Popen(
             _node_command(env, user=account),
             stdin=subprocess.PIPE,
@@ -1486,7 +1516,8 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
 
     user_key, library_keys: the account the run is for and those whose files
     it reads for it, as ``/exec`` takes them: the process that prepares its
-    inputs runs as that account's system account (``reads.read``).
+    inputs runs as that account's system account (``reads.read``), and so
+    does Node (:func:`run_js_script`).
 
     file_path: the node's input, as :func:`execute_code` takes it.
 
@@ -1623,7 +1654,7 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
             return {'stdout': [], 'stderr': refused, 'output': {'path': '', 'dataType': 'str'}}
 
         result_json, user_log_lines, stderr_lines = run_js_script(
-            code, inputs, cwd=cwd, node_type=node_type, t0=t0,
+            code, inputs, cwd=cwd, node_type=node_type, t0=t0, user_key=user_key, library_keys=library_keys,
             **({'inputs_json': prepared[1]} if prepared else {}),
         )
 

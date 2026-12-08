@@ -65,19 +65,23 @@ class InstallOutcome:
     packages: tuple[str, ...] = ()
 
 
-def _import_failures_or_silence(deps, overlay_dir=None) -> dict[str, str]:
+def _import_failures_or_silence(deps, overlay_dir=None, account=None) -> dict[str, str]:
     """The import probe with its own failure demoted to silence.
 
     A probe is a diagnostic. The install it reports on already happened, so
     letting the diagnostic's own crash fail the request would be the tail
     wagging the dog — and would turn an environment without subprocesses into
     an environment without installs.
+
+    The probe of *overlay_dir* is for *account*, the storage key of the
+    account whose overlay it is (``pip_runner.for_account``).
     """
     if not deps:
         return {}
     try:
         if overlay_dir is not None:
-            return packages_pip_runner.import_failures_in(deps, str(overlay_dir))
+            with packages_pip_runner.for_account(account):
+                return packages_pip_runner.import_failures_in(deps, str(overlay_dir))
         return packages_pip_runner.import_failures(deps)
     except Exception:  # noqa: BLE001 — a probe failure must not fail the install
         log.warning("import probe failed for %s", sorted(deps), exc_info=True)
@@ -125,7 +129,7 @@ def _declared_import_failures(
     if destination in ("overlay", "both") and packages_server_code.runs_here():
         overlay = packages_backend_runtime.overlay_dir_for(user_key, dir_name)
         if overlay.is_dir():
-            failures.update(_import_failures_or_silence(deps, overlay_dir=overlay))
+            failures.update(_import_failures_or_silence(deps, overlay_dir=overlay, account=user_key))
         else:
             # An overlay that was never built is a REPORTABLE failure, not a
             # silence. Reaching here means the manifest routes these deps to an
@@ -187,7 +191,7 @@ def _overlay_import_failures(user_key: str, dir_name: str, deps):
     overlay = packages_backend_runtime.overlay_dir_for(user_key, dir_name)
     if not overlay.is_dir():
         return None
-    return _import_failures_or_silence(deps, overlay_dir=overlay)
+    return _import_failures_or_silence(deps, overlay_dir=overlay, account=user_key)
 
 
 #: ``target_locks`` name for a user's node overlay. An install and a delete
@@ -226,19 +230,22 @@ def provision_user_node_deps(
     them, an add racing a removal, in this process or another, could find a
     copy there that the removal then took out, install nothing, and leave
     its package's nodes the image's copy, outside its range.
+
+    pip's runs and the checks are for *user_key* (``pip_runner.for_account``).
     """
     overlay = packages_backend_runtime.user_node_overlay_dir(user_key)
     overlay.mkdir(parents=True, exist_ok=True)
     installed: list[str] = []
-    with target_lock(user_key, NODE_OVERLAY_LOCK):
-        with packages_pip_runner.holding_tree(overlay):
-            before = node_overlay_import_failures(user_key, py_deps)
-            outside = set(packages_pip_runner.outside_their_ranges_in_front(py_deps, str(overlay)))
-            missing = {name: spec for name, spec in py_deps.items() if name in before or name in outside}
-            if missing:
-                report = packages_pip_runner.install_python_deps_to_target(missing, str(overlay), in_front=True)
-                installed = sorted(report.installed)
-    failures.update(node_overlay_import_failures(user_key, py_deps))
+    with packages_pip_runner.for_account(user_key):
+        with target_lock(user_key, NODE_OVERLAY_LOCK):
+            with packages_pip_runner.holding_tree(overlay):
+                before = node_overlay_import_failures(user_key, py_deps)
+                outside = set(packages_pip_runner.outside_their_ranges_in_front(py_deps, str(overlay)))
+                missing = {name: spec for name, spec in py_deps.items() if name in before or name in outside}
+                if missing:
+                    report = packages_pip_runner.install_python_deps_to_target(missing, str(overlay), in_front=True)
+                    installed = sorted(report.installed)
+        failures.update(node_overlay_import_failures(user_key, py_deps))
     return installed
 
 
@@ -257,7 +264,8 @@ def node_overlay_import_failures(user_key: str, deps) -> dict[str, str]:
     if not overlay.is_dir():
         return {name: "not installed" for name in deps}
     try:
-        return packages_pip_runner.import_failures_in(deps, str(overlay), sys.executable)
+        with packages_pip_runner.for_account(user_key):
+            return packages_pip_runner.import_failures_in(deps, str(overlay), sys.executable)
     except Exception:  # noqa: BLE001 - a probe failure must not fail the install
         log.warning("node overlay probe failed for %s", sorted(deps), exc_info=True)
         return {}

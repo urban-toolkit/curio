@@ -5,8 +5,9 @@ boundary for a Python node. A JavaScript node runs in Node.js, which the
 sandbox starts for each run (``worker.run_js_script``) through the exec
 wrapper of ``isolation/seccomp_filter.py``. Under fork isolation, with an
 execution user and a root sandbox, as here and on a deployed stack, the
-wrapper drops Node to that account before its exec, as an isolated Python
-child drops: no new privileges, the filter, then groups, gid and uid. Node
+wrapper drops Node to the system account of the account the run is for
+(``isolation/accounts.py``) before its exec, as an isolated Python child
+drops: ``PR_SET_NO_NEW_PRIVS``, the filter, then groups, gid and uid. Node
 keeps its network: an Autark data node fetches its files from the backend.
 
 So the same denials are asserted from Node's side: who it runs as, the paths
@@ -47,6 +48,17 @@ EXEC_USER = os.environ.get("CURIO_LIVE_EXEC_USER", "curio-exec")
 
 NODE_TYPE = "curio.builtin/js-computation"
 
+#: The storage key of the account these runs are for, a user id as the
+#: backend writes one, and its system account, the uid 2,000,000 plus the id.
+#: The stack's database holds no such account.
+ACCOUNT_KEY = "990003"
+ACCOUNT_UID = 2_990_003
+
+#: A second account's key and system account, whose folder the first
+#: account's runs must not reach.
+OTHER_KEY = "990004"
+OTHER_UID = 2_990_004
+
 #: The zygote's socket, where the sandbox keeps it when nothing names another
 #: place (``runner.IsolationConfig.from_environment``).
 ZYGOTE_SOCKET = LAUNCH_DIR + "/.curio/exec-zygote.sock"
@@ -84,8 +96,9 @@ def _request(path, payload=None, *, timeout=180):
         ) from exc
 
 
-def run_js(code, *, timeout=180):
-    """Execute *code* as a JavaScript node and return the sandbox's response.
+def run_js(code, *, timeout=180, user_key=ACCOUNT_KEY):
+    """Execute *code* as a JavaScript node of the account *user_key* (none
+    when None) and return the sandbox's response.
 
     *code* is a node's code as its author writes it: its ``import`` lines
     first, at the start of their lines, where the worker turns them into
@@ -97,6 +110,7 @@ def run_js(code, *, timeout=180):
         "nodeType": NODE_TYPE,
         "dataType": "",
         "save_dataset": False,
+        **({"user_key": user_key} if user_key is not None else {}),
     }, timeout=timeout)
 
 
@@ -130,38 +144,96 @@ def test_the_sandbox_reports_fork_isolation():
     assert _request("/version").get("isolation") == "fork"
 
 
-def test_node_runs_as_the_unprivileged_exec_user():
+#: Node code that logs its ``/proc/self/status``, by name, and the gid the
+#: system's list of users gives the execution account.
+_LOGS_ITS_IDS = r"""
+    const fs = require('fs');
+    const status = {};
+    for (const line of fs.readFileSync('/proc/self/status', 'utf8').split('\n')) {
+      const at = line.indexOf(':');
+      if (at > 0) status[line.slice(0, at)] = line.slice(at + 1).trim();
+    }
+    const entry = fs.readFileSync('/etc/passwd', 'utf8').split('\n')
+      .map((line) => line.split(':')).find((fields) => fields[0] === __EXEC_USER__);
+    console.log(JSON.stringify({ executionGid: entry ? entry[3] : null, status }));
+    return 1;
+"""
+
+
+def test_node_runs_as_its_accounts_own_uid():
     """The fact every denial below rests on, read from the kernel's own record
-    of the process: all four uids the account's, all four gids its group's, no
-    supplementary group, and no capability in the effective, permitted or
-    ambient set. Node's ``process.getgroups()`` always adds the effective gid,
-    so the groups are read from ``/proc/self/status``."""
-    result = assert_ran(run_js(r"""
+    of the process: each account's Node runs as a system account of its own,
+    the uid 2,000,000 plus its user id, which has no entry in the system's
+    list of users: all four uids that number, all four gids its group, the
+    same number, the execution account's group and no other, and no
+    capability in the effective, permitted or ambient set; never uid 0 or the
+    execution account's, and another for each account. Node's
+    ``process.getgroups()`` always adds the effective gid, so the groups are
+    read from ``/proc/self/status``."""
+    code = _LOGS_ITS_IDS.replace("__EXEC_USER__", json.dumps(EXEC_USER))
+    for key, uid in ((ACCOUNT_KEY, ACCOUNT_UID), (OTHER_KEY, OTHER_UID)):
+        seen = logged(assert_ran(run_js(code, user_key=key), "reading the identity of %s's Node" % key))
+        status = seen["status"]
+        assert status["Uid"].split() == [str(uid)] * 4, (
+            "the Node of %s ran with the uids %s, not %s" % (key, status["Uid"].split(), uid)
+        )
+        assert status["Gid"].split() == [str(uid)] * 4, (
+            "the Node of %s ran with the gids %s, not %s" % (key, status["Gid"].split(), uid)
+        )
+        assert seen["executionGid"] and status["Groups"].split() == [seen["executionGid"]], (
+            "the Node of %s holds the groups %r, not the execution account's %s alone"
+            % (key, status["Groups"], seen["executionGid"])
+        )
+        for name in ("CapEff", "CapPrm", "CapAmb"):
+            assert int(status[name], 16) == 0, "Node holds capabilities: %s %s" % (name, status[name])
+        assert status["NoNewPrivs"] == "1", "the Node of %s runs without NoNewPrivs" % key
+
+
+def test_node_cannot_read_another_accounts_folder():
+    """Another account's folder is closed to an account's Node: a Python node
+    of the other account writes a canary in its own work folder, and this
+    account's Node can neither list that account's folder nor read the
+    canary."""
+    started = _request("/exec", {
+        "code": "    import os\n    open('canary.txt', 'w').write('the canary of an account')\n"
+                "    print(os.getcwd())\n    return 1\n",
+        "file_path": "",
+        "nodeType": "curio.builtin/python-computation",
+        "dataType": "",
+        "user_key": OTHER_KEY,
+        "save_dataset": False,
+    })
+    assert not started.get("stderr"), "the other account's Python node failed: %s" % started.get("stderr")
+    printed = started.get("stdout")
+    printed = printed if isinstance(printed, str) else "\n".join(printed or [])
+    assert printed.strip(), "the other account's Python node printed no folder: %r" % (started,)
+    folder = LAUNCH_DIR + "/.curio/exec-scratch/users/" + OTHER_KEY
+    canary = printed.strip().splitlines()[-1] + "/canary.txt"
+    seen = logged(assert_ran(run_js(r"""
         const fs = require('fs');
-        const os = require('os');
-        const status = {};
-        for (const line of fs.readFileSync('/proc/self/status', 'utf8').split('\n')) {
-          const at = line.indexOf(':');
-          if (at > 0) status[line.slice(0, at)] = line.slice(at + 1).trim();
+        const tried = {};
+        for (const [name, attempt] of [
+          ['listed', () => fs.readdirSync(__FOLDER__)],
+          ['read', () => fs.readFileSync(__CANARY__, 'utf8')],
+        ]) {
+          try { attempt(); tried[name] = 'done'; } catch (error) { tried[name] = String(error.code || error); }
         }
-        const account = os.userInfo();
-        console.log(JSON.stringify({ name: account.username, gid: account.gid, status }));
+        console.log(JSON.stringify(tried));
         return 1;
-    """), "reading Node's identity")
-    seen = logged(result)
-    status = seen["status"]
-    assert seen["name"] == EXEC_USER, "Node ran as %r, not %r" % (seen["name"], EXEC_USER)
-    uids = status["Uid"].split()
-    assert len(uids) == 4 and len(set(uids)) == 1 and uids[0] != "0", (
-        "Node's real, effective, saved and filesystem uids are %s" % uids
-    )
-    assert status["Gid"].split() == [str(seen["gid"])] * 4, (
-        "Node's gids are %s, not the account's %s" % (status["Gid"].split(), seen["gid"])
-    )
-    assert status["Groups"] == "", "Node kept supplementary groups: %r" % status["Groups"]
-    for name in ("CapEff", "CapPrm", "CapAmb"):
-        assert int(status[name], 16) == 0, "Node holds capabilities: %s %s" % (name, status[name])
-    assert status["NoNewPrivs"] == "1", "nothing Node runs is kept from gaining privileges"
+    """.replace("__FOLDER__", json.dumps(folder)).replace("__CANARY__", json.dumps(canary))),
+        "reaching another account's folder"))
+    assert seen == {"listed": "EACCES", "read": "EACCES"}, seen
+
+
+def test_a_node_request_with_no_account_is_refused():
+    """On this stack node code runs only for an account: a JavaScript run
+    whose request names none does not start Node, and says so."""
+    result = run_js(r"""
+        console.log(JSON.stringify({ uid: process.getuid() }));
+        return 1;
+    """, user_key=None)
+    assert not (result.get("output") or {}).get("path"), "a run that names no account ran: %r" % (result,)
+    assert "runs only for an account" in (result.get("stderr") or ""), result
 
 
 # ---------------------------------------------------------------------------
@@ -524,7 +596,7 @@ def test_node_cannot_connect_to_the_zygotes_socket():
         "file_path": "",
         "nodeType": "curio.builtin/python-computation",
         "dataType": "",
-        "user_key": "ci-exec-user-boundary-js",
+        "user_key": ACCOUNT_KEY,
         "save_dataset": False,
     })
     assert not started.get("stderr"), "the trivial Python node failed: %s" % started.get("stderr")
