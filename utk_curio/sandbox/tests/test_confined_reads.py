@@ -1005,18 +1005,26 @@ def test_a_server_with_isolation_on_reads_no_vector_file_itself(monkeypatch, tmp
     """With its isolation on, the sandbox's own reading of a GeoJSON file,
     node code's read of a catalog's among them, and its turning of a frame
     into another coordinate system are refused (``geo_open.ReadInAChild``),
-    as its opening of a raster is; rows kept from a page still take the
-    coordinate system their authority code names."""
+    as its opening of a raster is, and so are its reads of a GeoParquet
+    file, a catalog's Parquet, a dataset's and a collection's index, and its
+    naming of the EPSG code of a layer's coordinate system; rows kept from a
+    page still take the coordinate system their authority code names."""
     import geopandas as gpd
     from shapely.geometry import Point
 
     from utk_curio.sandbox.app import api
     from utk_curio.sandbox.reads import geo_open
-    from utk_curio.sandbox.util import catalog_helpers
+    from utk_curio.sandbox.util import catalog_helpers, feature_edits, parsers
+    from utk_curio.sandbox.util.collections import make_collection_helpers
 
     path = tmp_path / "stops.geojson"
+    geoparquet = tmp_path / "stops.parquet"
     frame = gpd.GeoDataFrame({"stop": ["alpha"]}, geometry=[Point(-87.63, 41.88)], crs="EPSG:4326")
     frame.to_file(path, driver="GeoJSON")
+    frame.to_parquet(geoparquet)
+    load_collection = make_collection_helpers(
+        lambda _id: str(geoparquet), {"stops": {"objects": str(tmp_path), "kind": "image"}}, None,
+    )["curio_load_collection"]
     monkeypatch.setattr(api, "_isolation_state", ("isolation", "on"))
 
     with pytest.raises(geo_open.ReadInAChild):
@@ -1025,6 +1033,14 @@ def test_a_server_with_isolation_on_reads_no_vector_file_itself(monkeypatch, tmp
         catalog_helpers.read_dataset(str(path), "geojson")
     with pytest.raises(geo_open.ReadInAChild):
         geo_open.in_crs(frame, 3857)
+    with pytest.raises(geo_open.ReadInAChild):
+        catalog_helpers._read_parquet(str(geoparquet))
+    with pytest.raises(geo_open.ReadInAChild):
+        parsers.load_dataset_parquet(str(geoparquet))
+    with pytest.raises(geo_open.ReadInAChild):
+        load_collection("stops")
+    with pytest.raises(geo_open.ReadInAChild):
+        feature_edits._geojson_crs("EPSG:3857")
     kept = api.stored_frame({"dataType": "geodataframe", "data": _named_collection("EPSG:3857")})
 
     assert kept.crs is not None and kept.crs.to_epsg() == 3857, kept.crs
