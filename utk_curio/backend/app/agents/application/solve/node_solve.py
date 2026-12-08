@@ -423,6 +423,11 @@ def _run_node_loop(
         )
         return st, tx, ch
 
+    # The account the rounds' runs are made for, which their results are
+    # read for too, and the owners they read for.
+    from utk_curio.backend.app.execution.runner import run_account
+
+    runs_for, runs_owners = run_account(user_key, project_id, acting_user)
     outcome = yield from agents_rounds._verified_content_rounds(
         user_key, project_id,
         spec=spec, node=node, resolution=resolution, config=config,
@@ -448,7 +453,7 @@ def _run_node_loop(
         ),
         # dev/133: an empty result is a failed round here too — the
         # per-node Solve is where the owner presses "solve this node".
-        result_summary_fn=agents_session._artifact_summary_fn(keys),
+        result_summary_fn=agents_session._artifact_summary_fn(keys, account=runs_for, owners=runs_owners),
         exec_user_key=user_key,
         acting_user=acting_user,
         artifact_session=artifact_session,

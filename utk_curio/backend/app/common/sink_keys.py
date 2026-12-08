@@ -360,7 +360,7 @@ class Held:
         return self._keys.text(held) if held and self._keys else held
 
 
-def _named_dataflow() -> str | None:
+def named_dataflow() -> str | None:
     """The dataflow a request names: in its path, its header or its query."""
     from flask import request
 
@@ -385,7 +385,7 @@ def scrubbed_response(response):
     if data is None:
         return response
     account = account_of(getattr(g, "user", None))
-    dataflow = _named_dataflow()
+    dataflow = named_dataflow()
     if dataflow is not None and (account is None or account not in members(dataflow)):
         dataflow = None  # no one outside a dataflow learns which of its keys a text holds
     scrubbed = keys(dataflow=dataflow, accounts=(account,))(data)

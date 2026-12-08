@@ -93,14 +93,15 @@ def altair_specs(charts: list[dict], *, user, session_token: str | None) -> dict
     """The Vega-Lite spec of each of *charts* (``analyzer.chart_cells``) that
     draws one, by its cell's index: made in one run of the sandbox's
     ``/exec`` under *session_token*, the sign-in of *user*, who imports, with
-    a Play's time limit. Empty when there are no charts, or when the run
-    gives none."""
+    a Play's time limit, and read back for *user*'s account. Empty when there
+    are no charts, or when the run gives none."""
     if not charts:
         return {}
     from utk_curio.backend.app.api.routes import SANDBOX_GET_TIMEOUT
     from utk_curio.backend.app.discovery.application.exec_collections import visitor_field
     from utk_curio.backend.app.execution.node_exec import SANDBOX_EXEC_TIMEOUT, exec_user_key
 
+    account = exec_user_key(user)
     body = {
         "code": run_code(charts),
         "file_path": "",
@@ -109,7 +110,7 @@ def altair_specs(charts: list[dict], *, user, session_token: str | None) -> dict
         "session_id": session_token,
         "save_dataset": False,
         # Under isolation, the work directory a Play of the account runs in.
-        "user_key": exec_user_key(user),
+        "user_key": account,
     }
     # A hosted guest's run, as their Play is (``exec_collections.visitors_run``).
     body.update(visitor_field(body["user_key"]))
@@ -128,7 +129,7 @@ def altair_specs(charts: list[dict], *, user, session_token: str | None) -> dict
     try:
         stored = sandbox_client.sandbox_request(
             "get", "/get", label=_LABEL, timeout=SANDBOX_GET_TIMEOUT,
-            params={"fileName": output["path"], "sessionId": session_token},
+            params={"fileName": output["path"], "sessionId": session_token}, account=account,
         ).json()
     except (sandbox_client.SandboxTransportError, ValueError) as e:
         _note(f"the run's output could not be read: {e}")

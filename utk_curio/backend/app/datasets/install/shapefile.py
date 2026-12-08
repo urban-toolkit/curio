@@ -18,18 +18,20 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+from utk_curio.backend.app import reads
 
-def shapefile_to_parquet(shp: Path, dest: Path) -> int:
+
+def shapefile_to_parquet(shp: Path, dest: Path, *, account=reads.FOR_THE_REQUEST) -> int:
     """Convert a shapefile with its siblings to GeoParquet in EPSG:4326 at
-    *dest*, and return how many features it holds. A shapefile that cannot
-    be read raises the read's refusal (``reads.ReadRefused``) in the
+    *dest*, and return how many features it holds, the read made for
+    *account*, by default the request's (``reads.read``). A shapefile that
+    cannot be read raises the read's refusal (``reads.ReadRefused``) in the
     reader's own words."""
-    from utk_curio.backend.app import reads
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside
 
     folder, (copy,) = reads.in_the_inbox([[shp, *files_read_beside(shp)]])
     try:
-        answer = reads.read("import.shapefile", [copy], into=dest)
+        answer = reads.read("import.shapefile", [copy], into=dest, account=account)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     return int(answer["features"])
