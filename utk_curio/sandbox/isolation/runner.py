@@ -269,12 +269,10 @@ def execute_isolated(
     from utk_curio.sandbox.util.parsers import _make_id, _shared_data_dir
 
     try:
-        identity = run_identity(config, user_key, library_keys)
+        identity = run_identity(config, user_key, library_keys, visitor=visitor)
     except accounts.NotAnAccount:
         return _failure(NO_ACCOUNT_WORDS)
-    visitors = visitors_identity(config) if visitor and user_key == accounts.GUEST_KEY else None
-    if visitors is not None:
-        identity = visitors
+    visitors = accounts.hosted_guests_run(visitor, user_key)
     run_uid = identity["uid"] if identity is not None else config.exec_uid
 
     work_dir = launch_dir
@@ -655,17 +653,21 @@ def _execution_gid(config):
     return pwd.getpwuid(config.exec_uid).pw_gid
 
 
-def run_identity(config, user_key, library_keys=None):
-    """What a node run of the account *user_key* switches to
-    (``accounts.identity``): its uid and gid, the execution account's group,
-    and the group of each account whose files it reads by name,
-    *library_keys* (``supervisor.library_keys``). None where accounts do not
+def run_identity(config, user_key, library_keys=None, *, visitor=False):
+    """What a node run of the account *user_key* switches to, in either
+    language (``accounts.identity``): its uid and gid, the execution
+    account's group, and the group of each account whose files it reads by
+    name, *library_keys* (``supervisor.library_keys``); for a hosted guest's
+    run, which *visitor* marks (``accounts.hosted_guests_run``), the hosted
+    guests' own (:func:`visitors_identity`). None where accounts do not
     apply (:func:`accounts_apply`). A key that names no account raises
     ``accounts.NotAnAccount``."""
     from utk_curio.sandbox.isolation import accounts
 
     if not accounts_apply(config):
         return None
+    if accounts.hosted_guests_run(visitor, user_key):
+        return visitors_identity(config)
     return accounts.identity(
         user_key, supervisor.library_keys(library_keys, user_key), execution_gid=_execution_gid(config),
     )
@@ -696,11 +698,12 @@ def read_identity(config, user_key=None, library_keys=None):
 
 def visitors_identity(config):
     """What a hosted guest's run, or a read made for one, switches to
-    (``accounts.visitors``): a run of the shared guest account that the
-    backend says is a hosted guest's (``visitor`` of ``/exec``,
-    ``exec_collections.visitors_run``), and a read that names the hosted
-    guests' account (``accounts.VISITORS_KEY``, :func:`read_identity`).
-    None where accounts do not apply (:func:`accounts_apply`)."""
+    (``accounts.visitors``): a run of the shared guest account, in either
+    language, that the backend says is a hosted guest's (``visitor`` of
+    ``/exec`` and ``/execJs``, ``exec_collections.visitors_run``,
+    :func:`run_identity`), and a read that names the hosted guests' account
+    (``accounts.VISITORS_KEY``, :func:`read_identity`). None where accounts
+    do not apply (:func:`accounts_apply`)."""
     from utk_curio.sandbox.isolation import accounts
 
     if not accounts_apply(config):

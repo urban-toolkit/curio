@@ -1333,8 +1333,9 @@ def exec():
     library_keys = request.json.get('library_keys') or None
     # A run of the shared guest account that is a hosted guest's, as the
     # backend alone decides (exec_collections.visitors_run): the isolated path
-    # runs it as the hosted guests' own system account. Only true counts.
-    visitor = request.json.get('visitor') is True
+    # runs it as the hosted guests' own system account. Only true counts, as
+    # for /execJs (accounts.hosted_guests_run).
+    visitor = _hosted_guests_run(user_key)
     # dev/116: {name: value} for the code's curio_secret("<name>") calls,
     # resolved by the backend from the user's connection keys. Injected as a
     # callable in both execution modes; never an env var, never staged, never
@@ -1458,6 +1459,9 @@ def exec_js():
     # for it (worker.run_js_script, reads.read).
     user_key = request.json.get('user_key') or None
     library_keys = request.json.get('library_keys') or None
+    # And a hosted guest's run, as /exec takes it: Node runs as the hosted
+    # guests' own system account, and its input is read for it.
+    visitor = _hosted_guests_run(user_key)
     launch_dir = os.environ.get('CURIO_LAUNCH_CWD', os.getcwd())
 
     print(f"[sandbox /execJs] received  node={node_type}", file=sys.__stderr__, flush=True)
@@ -1473,10 +1477,20 @@ def exec_js():
             code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,
             session_id=session_id, save_dataset=bool(save_dataset), input_slots=input_slots,
             saved_paths=saved_paths, read_isolation=_read_isolation,
-            user_key=user_key, library_keys=library_keys,
+            user_key=user_key, library_keys=library_keys, visitor=visitor,
         )
 
     return _reply_when_run('/execJs', node_type, run)
+
+
+def _hosted_guests_run(user_key) -> bool:
+    """Whether the run the request in hand asks for is a hosted guest's,
+    by the one rule ``/exec`` and ``/execJs`` follow
+    (``accounts.hosted_guests_run``): its body's ``visitor``, exactly true,
+    on a run of the shared guest account, *user_key*."""
+    from utk_curio.sandbox.isolation import accounts
+
+    return accounts.hosted_guests_run(request.json.get('visitor'), user_key)
 
 
 #: The reads the backend asks this sandbox for (``backend/app/reads.py``).

@@ -149,6 +149,15 @@ def visitors(*, execution_gid) -> dict:
     return {"uid": VISITORS, "gid": VISITORS, "groups": [execution_gid, BASE]}
 
 
+def hosted_guests_run(mark, key) -> bool:
+    """Whether a run is a hosted guest's, which runs as :data:`VISITORS`
+    (:func:`visitors`): the backend marks it so (*mark*, the ``visitor`` of
+    the body ``/exec`` or ``/execJs`` is sent, which counts only when it is
+    exactly ``True``), and it is a run of the shared guest account
+    (:data:`GUEST_KEY`, *key*). Any other run is its own account's."""
+    return mark is True and key == GUEST_KEY
+
+
 def refusal(given, *, execution) -> str | None:
     """Why a run may not switch to *given*, an identity as :func:`identity`
     makes one, in words; None when it may. *execution* is ``(uid, gid)`` of
