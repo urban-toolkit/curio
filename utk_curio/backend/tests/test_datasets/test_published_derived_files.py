@@ -52,6 +52,9 @@ the colour its code names and returns the row it derived, as
   her Apply of the same dataset to another dataflow of hers starts, answers
   409, and the second answers 200 and lists the dataset, which her store
   holds whole, with its index row;
+- an owner's Apply whose dataflow finds no room to list the dataset once its
+  folder is copied answers 409, and her store keeps the copy whole, with its
+  index row, unlisted;
 - an open whose copy of a dataset cut short in the store cannot be removed
   says why that dataset did not come;
 - unpublishing leaves the publisher's newer output in her store as it is.
@@ -1827,6 +1830,60 @@ def test_an_apply_that_fails_keeps_the_folder_another_dataflow_listed_meanwhile(
     assert [dataset_id in _listed_in(alices, flow) for flow in flows] == [False, True]
     assert (_output_in(hers), index_repo.get_by_dir(alices, hers.name) is not None) == ((data_file, table), True), (
         "her store lost the folder, or the row, of the table her other dataflow lists"
+    )
+
+
+def test_an_apply_whose_dataset_cannot_be_listed_keeps_its_whole_copy_in_her_store(
+    file_db_app, db, monkeypatch,
+):
+    """bob, invited to edit a dataflow of alice's, asks her to add a table he
+    uploaded. Her Apply copies the table's folder into her store, which held
+    none, and then the dataflow finds no room to list the table: the Apply
+    answers 409 in words that say why, her dataflow does not list the table,
+    and her store keeps the table's folder whole, with its index row."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import _output_in
+
+    alice_sign_in = "alice-sign-in-for-an-unlisted-copy"
+    alice, bob = _account(db, "alice", alice_sign_in), _account(db, "bob")
+    client = file_db_app.test_client()
+    table = b"tree,height\noak,12\n"
+    uploaded = client.post(
+        "/api/datasets/import", headers={"Authorization": f"Bearer {TOKENS['bob']}"},
+        data={"file": (io.BytesIO(table), "trees.csv")}, content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 201, uploaded.get_data(as_text=True)
+    dataset_id = uploaded.get_json()["id"]
+    flow = create_project(client, alice_sign_in, name="Street trees")
+    access.add_editor(alice, flow, "bob")
+    asked = client.post(f"/api/dataflows/{flow}/datasets/requests", json={"datasetId": dataset_id},
+                        headers=auth_headers(TOKENS["bob"]))
+    assert asked.status_code == 201, asked.get_data(as_text=True)
+    request = asked.get_json()["request"]
+    alices = _key(alice)
+    hers = dataset_dir(alices, f"{dataset_id}@1")
+    data_file = _output_in(dataset_dir(_key(bob), f"{dataset_id}@1"))[0]
+    listings = []
+
+    def no_room_to_list(*_args, **_kwargs):
+        """The dataflow's listing of the table: no room for it."""
+        listings.append(hers.is_dir())
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(InstalledDatasetRepository, "mutate_refs", no_room_to_list)
+
+    applied = _answer(client.post(f"/api/dataflows/{flow}/datasets/requests/{request['proposalId']}/apply",
+                                  headers=auth_headers(alice_sign_in)))
+
+    assert listings == [True], "the Apply never came to list the table it copied"
+    assert (applied.status, "could not be added" in applied.said,
+            applied.said.endswith(os.strerror(errno.ENOSPC))) == (409, True, True), applied
+    assert dataset_id not in _listed_in(alices, flow)
+    assert (_output_in(hers), index_repo.get_by_dir(alices, hers.name) is not None) == ((data_file, table), True), (
+        "her store lost the folder, or the row, of the table her Apply copied whole"
     )
 
 
