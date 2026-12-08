@@ -1,7 +1,7 @@
-"""The picture of a collection's file is read of a file the read takes
-open: it is opened once by the server, without following a link, and
-handed to the read's process, which reads it as a file open to read and
-opens nothing by its name.
+"""The picture of a collection's file and what a collection's files say of
+themselves are read of files the read takes open: each is opened once by the
+server, without following a link, and handed to the read's process, which
+reads it as a file open to read and opens nothing by its name.
 
 The tests that take ``read_children`` (conftest.py) read in the children of
 a zygote of the suite's own, whose isolation is on. Nothing this change adds
@@ -28,6 +28,22 @@ def _a_picture(path, size=(640, 480)):
     from PIL import Image
 
     Image.new("RGB", size, GREEN).save(path, "PNG")
+    os.chmod(path, 0o644)
+    return path
+
+
+def _a_raster(path):
+    """A GeoTIFF of one band, 4 cells by 4, in EPSG:32616, whose no-data
+    value is NaN."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    with rasterio.open(
+        path, "w", driver="GTiff", width=4, height=4, count=1, dtype="float32", nodata=float("nan"),
+        crs="EPSG:32616", transform=from_origin(447000.0, 4641000.0, 1.0, 1.0),
+    ) as target:
+        target.write(np.ones((1, 4, 4), dtype="float32"))
     os.chmod(path, 0o644)
     return path
 
@@ -91,4 +107,58 @@ def test_a_server_with_isolation_on_opens_no_image_video_or_recording_itself(mon
     ):
         with pytest.raises(geo_open.ReadInAChild):
             media.drawn(kind, str(path))
+        with pytest.raises(geo_open.ReadInAChild):
+            media.probe(kind, str(path))
     assert opened == [], f"opened here: {opened}"
+
+
+def test_a_collections_files_are_described_in_one_child(read_children):
+    """The read ``collection.probe`` of several files the read takes open is
+    made in one child, which describes each as the kind it is given at its
+    place: a picture's size; a raster's system, its label, its footprint,
+    and a no-data value that is no finite number as its text; and why a
+    file whose bytes are not its kind was not read."""
+    from utk_curio.sandbox.reads import held_file, read
+
+    folder = read_children.folder / "collection"
+    folder.mkdir()
+    _a_picture(folder / "a.png", size=(64, 48))
+    _a_raster(folder / "b.tif")
+    (folder / "c.jpg").write_bytes(b"plain text, not an image")
+    os.chmod(folder / "c.jpg", 0o644)
+    names = ["a.png", "b.tif", "c.jpg"]
+
+    result = read(
+        "collection.probe", [held_file(str(folder / name), str(folder)) for name in names],
+        {"kinds": ["image", "raster", "image"]}, isolation=read_children.config,
+    )
+    try:
+        details = result.json["details"]
+    finally:
+        result.close()
+
+    assert read_children.reads() == ["collection.probe"], "the files were not described in one child"
+    assert (details[0]["width"], details[0]["height"]) == (64, 48), details[0]
+    assert (details[1]["crs"], details[1]["crs_label"]) == ("EPSG:32616", "EPSG:32616"), details[1]
+    assert details[1]["nodata"] == "nan" and len(details[1]["geometry"]) == 4, details[1]
+    assert "Curio reads" in details[2]["probe_error"], details[2]
+
+
+def test_a_read_takes_at_most_64_files_open(monkeypatch, tmp_path):
+    """A read of more files than it may take open is refused, 400
+    ``too-many-files``, before any of them is opened."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.reads import MAX_HELD_FILES, ReadRefused, held_file
+
+    picture = _a_picture(tmp_path / "a.png", size=(8, 8))
+    opened = []
+    real = reads.open_held
+    monkeypatch.setattr(reads, "open_held", lambda path, beneath: opened.append(path) or real(path, beneath))
+    many = MAX_HELD_FILES + 1
+
+    with pytest.raises(ReadRefused) as refused:
+        reads.read("collection.probe", [held_file(str(picture), str(tmp_path))] * many, {"kinds": ["image"] * many})
+
+    assert MAX_HELD_FILES == 64
+    assert (refused.value.status, refused.value.code) == (400, "too-many-files")
+    assert opened == [], "a file was opened"
