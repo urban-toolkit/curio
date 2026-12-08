@@ -194,10 +194,11 @@ def public_config(backend_url: str, timeout: float = 10.0, attempts: int = 3) ->
         try:
             with urlopen(Request(f"{backend_url}/api/config/public", method="GET"), timeout=timeout) as resp:
                 if resp.getcode() == 200:
-                    config = json.loads(resp.read().decode("utf-8") or "{}")
+                    config = json.loads(resp.read().decode("utf-8"))
                     if isinstance(config, dict):
                         return config
         except (URLError, OSError, ValueError):
+            # a dropped or unreadable answer: ask again, and end as None
             pass
     return None
 

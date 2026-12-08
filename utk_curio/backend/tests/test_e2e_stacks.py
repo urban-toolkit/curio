@@ -216,10 +216,13 @@ def test_the_public_config_is_asked_again_when_a_request_drops(monkeypatch):
     assert slept == [2]
 
 
-@pytest.mark.parametrize("body", [b"[]", b'"ok"', b"3", b"null"], ids=["array", "string", "number", "null"])
+@pytest.mark.parametrize("body", [b"[]", b'"ok"', b"3", b"null", b""],
+                         ids=["array", "string", "number", "null", "empty"])
 def test_a_body_that_is_no_json_object_is_no_answer_and_is_asked_again(monkeypatch, body):
-    """A proxy's 200 with ``[]`` or a string is no config: the stack check
-    would raise on it, instead of saying the stack did not answer."""
+    """A 200 whose body is no JSON object (a proxy's ``[]`` or a string, a
+    number, ``null`` or an empty body) is no config: it is asked again, and
+    ends as None, so the stack check says the stack did not answer, instead of
+    raising on it or naming a wrong cause."""
     asked, slept = [], []
 
     def answers_with_it(request, timeout):
