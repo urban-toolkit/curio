@@ -44,9 +44,14 @@ the colour its code names and returns the row it derived, as
   runs' folders alone find no room;
 - an add of all the layers of a group whose second layer finds no room
   leaves the first layer's folder the store held, its manifest cut short, as
-  it was, keeps the first layer's folder it copied where another dataflow
-  of the account lists that layer by then, or is about to, and keeps each
-  folder a hosted guest's add copied;
+  it was; and an add of the first layer alone that starts while the group's
+  add copies, to another dataflow of the account or by another hosted guest,
+  answers 200 and lists the layer, which the store holds whole, while the
+  group's add lists neither;
+- an owner's Apply that finds no room for what a dataset's rows need, while
+  her Apply of the same dataset to another dataflow of hers starts, answers
+  409, and the second answers 200 and lists the dataset, which her store
+  holds whole, with its index row;
 - an open whose copy of a dataset cut short in the store cannot be removed
   says why that dataset did not come;
 - unpublishing leaves the publisher's newer output in her store as it is.
@@ -1640,22 +1645,35 @@ def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_datafl
     assert _left_of_the_first_layer(held) == _the_first_layer_kept(held)
 
 
-def test_a_hosted_guests_add_of_a_layer_group_that_fails_keeps_the_folders_it_copied(
-    client, db, tmp_path, monkeypatch,
+def test_a_hosted_guests_add_of_a_layer_group_that_fails_leaves_the_layer_another_guest_adds_meanwhile(
+    file_db_app, db, tmp_path, monkeypatch,
 ):
-    """A hosted guest adds a group of two layers the shared catalog holds to
-    an example of the shared guest account, whose store holds neither, and
-    the second layer finds no room. The add answers 500 in its words, and the
-    guest's copy of the example lists neither layer. The first layer's
-    folder, which the add copied into the store every guest reads, stays
-    whole: another guest's copy of a dataflow, which no usage counts, may
-    list the layer by then."""
+    """Two hosted guests are on an example of the shared guest account, whose
+    store, the one every guest reads, holds neither layer of a group the
+    shared catalog holds. The first adds the group to its copy of the
+    example, and the add copies the first layer's folder into the store. As
+    the add is about to copy the second layer's, the second guest adds the
+    first layer alone to its own copy of the example, and that add is let
+    run until it ends or asks for the layer folder's install lock. The second
+    layer then finds no room. Once both ended: the first guest's add answers
+    500 in its words and its copy lists neither layer; the second guest's add
+    answers 200 and its copy lists the first layer; and the store holds that
+    layer's folder whole. The database is a file, as on a server
+    (``file_db_app``), and every wait is bounded."""
     from utk_curio.backend import config
     from utk_curio.backend.app.common.user_storage import GUEST_KEY
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.users.models import User, UserSession
     from utk_curio.backend.tests._support.full_disk import NoRoom
-    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import _output_in
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
+        STEP_SECONDS,
+        _held_at,
+        _output_in,
+        _release_and_join,
+        _signal_at_the_install_lock,
+        _start,
+    )
 
     catalog = tmp_path / "catalog"
     monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
@@ -1663,37 +1681,63 @@ def test_a_hosted_guests_add_of_a_layer_group_that_fails_keeps_the_folders_it_co
     guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
     db.session.add(guest)
     db.session.flush()
-    db.session.add(UserSession(user_id=guest.id, token=GUESTS[0]))
+    for sign_in in GUESTS:
+        db.session.add(UserSession(user_id=guest.id, token=sign_in))
     db.session.commit()
-    # The example is saved as the local guest saves one; the guest comes with
+    client = file_db_app.test_client()
+    # The example is saved as the local guest saves one; the guests come with
     # sign-in on, as on a Curio started with ``--deploy``.
     monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
     example = create_project(client, GUESTS[0], name="Example")
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
 
-    def opened() -> set:
-        """The datasets the guest's canvas opens the example with."""
-        resp = client.get(f"/api/projects/{example}", query_string={"results": "last"}, headers=auth_headers(GUESTS[0]))
+    def opened(sign_in: str) -> set:
+        """The layers the canvas of the guest signed in as *sign_in* opens
+        the example with."""
+        resp = client.get(f"/api/projects/{example}", query_string={"results": "last"}, headers=auth_headers(sign_in))
         assert resp.status_code == 200, resp.get_data(as_text=True)
-        return {ref.get("datasetId") for ref in (resp.get_json()["spec"].get("dataflow") or {}).get("datasets") or []}
+        refs = (resp.get_json()["spec"].get("dataflow") or {}).get("datasets") or []
+        return set(LAYERS) & {ref.get("datasetId") for ref in refs}
 
-    assert opened() & set(LAYERS) == set()
+    def add(sign_in: str, dataset_id: str) -> tuple:
+        """The add of *dataset_id* to the example by the guest signed in as
+        *sign_in*: its status and the words of its error."""
+        answer = _answer(file_db_app.test_client().post(
+            f"/api/dataflows/{example}/datasets/install",
+            data=json.dumps({"datasetId": dataset_id}), headers=auth_headers(sign_in),
+        ))
+        return answer.status, answer.said
+
+    assert [opened(sign_in) for sign_in in GUESTS] == [set(), set()]
     near, far = (dataset_dir(GUEST_KEY, f"{layer}@1") for layer in LAYERS)
     full = NoRoom(monkeypatch)
     full.fill(far)
-
-    added = _answer(client.post(f"/api/dataflows/{example}/datasets/install",
-                                data=json.dumps({"datasetId": LAYER_GROUP}), headers=auth_headers(GUESTS[0])))
-
-    assert full.failed, "the add wrote nothing where the disk had no room"
-    assert (added.status, "The files of " in added.said, added.said.endswith(NO_ROOM)) == (500, True, True), (
-        added.status, added.said,
+    reached, release = _held_at(
+        monkeypatch, carry, "copy_folder", "group",
+        lambda _source, target, *_args, **_kwargs: Path(target) == far,
     )
-    assert opened() & set(LAYERS) == set()
+    settled = threading.Event()
+    _signal_at_the_install_lock(monkeypatch, "alone", settled)
+    threads: list = []
+    try:
+        group = _start(threads, "group", lambda: add(GUESTS[0], LAYER_GROUP))
+        reached_in_time = reached.wait(STEP_SECONDS)
+        assert reached_in_time, "the first guest's add never copied the second layer's folder"
+        alone = _start(threads, "alone", lambda: add(GUESTS[1], LAYERS[0]), ended=settled)
+        settled_in_time = settled.wait(STEP_SECONDS)
+        assert settled_in_time, "the second guest's add neither asked for the install lock nor ended"
+    finally:
+        _release_and_join(threads, release)
+
+    assert full.failed, "the first guest's add wrote nothing where the disk had no room"
+    status, said = group.get("value") or (None, "")
+    assert (alone.get("value"), status, "The files of " in said, said.endswith(NO_ROOM)) == (
+        (200, ""), 500, True, True,
+    ), (alone, group)
     data = (catalog / near.name / "data" / "layer.csv").read_bytes()
-    assert (_output_in(near), far.exists()) == (("data/layer.csv", data), False), (
-        "the add took back a folder of the store every guest reads"
-    )
+    assert ([opened(sign_in) for sign_in in GUESTS], _output_in(near), far.exists()) == (
+        [set(), {LAYERS[0]}], ("data/layer.csv", data), False,
+    ), "a guest's copy lists the first layer, and the store every guest reads does not hold it whole"
 
 
 def test_an_apply_that_fails_keeps_the_folder_another_dataflow_listed_meanwhile(
