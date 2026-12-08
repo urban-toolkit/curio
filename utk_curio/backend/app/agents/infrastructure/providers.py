@@ -160,6 +160,19 @@ reads that wait at most the check's limit, and no request sent again
 (:func:`_ask_for_stream`'s *resend* off). It never counts on the monitor, and
 what failed is read by its kind and status, never its text.
 
+**Where a user's endpoint may be.** Every client of a provider's SDK is made
+by :func:`_sdk`. On a hosted stack (``--deploy``), a client for a
+configuration a user chose, not one of this Curio's own endpoints, sends each
+request through ``llm_egress``'s transport, which resolves its host once,
+sends nothing unless every address it resolves to is public, and connects to
+an address it checked. A refused request answers ``llm_egress.refusal()``
+alone, before any key or text of the failure is read: a turn and a stream
+raise :class:`llm_egress.LlmAddressRefused`, the native-tools trial answers
+unanswered, and a listing raises :class:`ModelListingUnavailable` with those
+words. A refused OpenAI-compatible request is not asked again
+(:func:`_ask_for_stream` raises it at once), and a listing on such a
+configuration is asked once unless its caller names its retries.
+
 The words the trial and the check send, the trial's tool's description among
 them, are sections of the base entry's :data:`CHECKS_PAGE`, read through
 ``agent_text`` when they are sent, as every text a model reads is. The code
@@ -184,6 +197,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.infrastructure import llm_egress
 from utk_curio.backend.app.common import service_checks, sink_keys
 from utk_curio.backend.app.monitor import llm_performance as monitor_llm_performance
 from utk_curio.common.redaction import map_texts
@@ -583,14 +597,50 @@ def _provider_base_url(config: ProviderConfig) -> str:
     return _ANTHROPIC_BASE_URL if (config.api_type or "").strip() == "anthropic" else _GEMINI_BASE_URL
 
 
+def _sdk(kind: str, config: ProviderConfig, **settings):
+    """A client of a provider's SDK for a request on *config*: ``"openai"``
+    (an OpenAI-compatible endpoint), ``"anthropic"`` or ``"gemini"``, made
+    with *settings*. The one place in Curio such a client is made, for a
+    turn, whole or streamed, the native-tools trial, a listing of the models
+    and /monitor's check of a model alike.
+
+    On a configuration whose requests go through the address check
+    (``llm_egress.guarded``: a user's own, on a hosted stack), the client
+    sends through ``llm_egress``'s transport: OpenAI's and Anthropic's
+    through their SDK's ``DefaultHttpxClient`` made with it, Gemini's
+    through an httpx2 client of its own in its ``HttpOptions``, whose other
+    options, the timeout among them, are kept. Any other configuration's
+    client is made with *settings* as they are."""
+    guarded = llm_egress.guarded(config)
+    if kind == "gemini":
+        from google import genai
+
+        if guarded:
+            settings["http_options"] = settings["http_options"].model_copy(
+                update={"httpx_client": llm_egress.http_client(config)}
+            )
+        return genai.Client(**settings)
+    if kind == "anthropic":
+        import anthropic
+
+        if guarded:
+            settings["http_client"] = anthropic.DefaultHttpxClient(
+                transport=llm_egress.transport_for(config), trust_env=False
+            )
+        return anthropic.Anthropic(**settings)
+    import openai
+
+    if guarded:
+        settings["http_client"] = openai.DefaultHttpxClient(transport=llm_egress.transport_for(config), trust_env=False)
+    return openai.OpenAI(**settings)
+
+
 def _anthropic_client(config: ProviderConfig, **settings):
     """A client of Anthropic's SDK on *config*'s key, made with *settings*
     (a limit, retries), for each request on Anthropic: a turn, whole or
     streamed, /monitor's check of a model and a listing of the models, each
     sent to :func:`_provider_base_url`."""
-    import anthropic
-
-    return anthropic.Anthropic(api_key=config.api_key, base_url=_provider_base_url(config), **settings)
+    return _sdk("anthropic", config, api_key=config.api_key, base_url=_provider_base_url(config), **settings)
 
 
 def _anthropic_system(messages: list, not_given):
@@ -919,10 +969,10 @@ def _gemini_client(config: ProviderConfig, seconds: float):
     The request goes to the Gemini API, never Vertex AI, in
     :data:`_GEMINI_API_VERSION`, at :func:`_provider_base_url`: a turn, a
     check and a listing alike."""
-    from google import genai
     from google.genai import types
 
-    return genai.Client(
+    return _sdk(
+        "gemini", config,
         api_key=(config.api_key or "").strip() or "no-key",
         vertexai=False,
         http_options=types.HttpOptions(
@@ -1252,6 +1302,8 @@ def run_chat_turn(
             config, messages, max_output_tokens, usage_out, tools, tool_choice, reply_schema, thinking_tokens
         )
     except Exception as exc:
+        if llm_egress.refused(exc):
+            raise llm_egress.LlmAddressRefused() from None
         # With a key sent, no failure it was raised in goes on with it.
         cause = None if keys else exc
         if _status_code_of(exc) in (400, 422):
@@ -1403,7 +1455,7 @@ def _openai_events(config, messages, max_output_tokens, usage_out, tools, tool_c
               "timeout": openai.Timeout(first_chunk_s, connect=_CONNECT_S)}
     if config.base_url:
         kwargs["base_url"] = config.base_url
-    client = openai.OpenAI(**kwargs)
+    client = _sdk("openai", config, **kwargs)
     create_kwargs = {
         "model": config.model,
         "messages": _openai_messages(messages),
@@ -1505,6 +1557,8 @@ def _ask_for_stream(client, create_kwargs, first_chunk_s: float, *, resend: bool
                 raise
             wait = _asked_wait(exc.response, wait)
         except openai.APIConnectionError as exc:  # APITimeoutError is one
+            if llm_egress.refused(exc):
+                raise  # never sent, and never sent again
             if _read_timed_out(exc):
                 raise _stopped_sending(first_chunk_s, began=False) from exc
             if wait is None:
@@ -1687,6 +1741,8 @@ def stream_chat_turn(
             started = True
             yield event
     except Exception as exc:
+        if llm_egress.refused(exc):
+            raise llm_egress.LlmAddressRefused() from None
         if tools and not started and _status_code_of(exc) in (400, 422):
             raise NativeToolsRefused(keys.text(_redacted(exc, config))) from (None if keys else exc)
         if not keys:
@@ -1904,6 +1960,8 @@ def probe_native_tools(config: ProviderConfig, usage_out: dict | None = None) ->
             ),
         )
     except Exception as exc:  # noqa: BLE001 - every failure is an answer here
+        if llm_egress.refused(exc):
+            return None, llm_egress.refusal(), TRIAL_UNANSWERED
         if _status_code_of(exc) in (400, 422):
             return False, f"the endpoint refused a tool: {_redacted(exc, config)}", TRIAL_REFUSED
         return None, f"could not ask the endpoint: {_redacted(exc, config)}", TRIAL_UNANSWERED
@@ -1951,6 +2009,8 @@ def list_provider_models(config: ProviderConfig, *, timeout: float = 20.0,
     Raises :class:`ModelListingUnavailable` when the endpoint cannot answer. The
     caller decides what to do about that; ``model_catalog`` holds the fallback.
     """
+    if max_retries is None and llm_egress.guarded(config):
+        max_retries = 0  # a listing through the address check is asked once
     retries = {} if max_retries is None else {"max_retries": max_retries}
     api_type = (config.api_type or "").strip()
 
@@ -1988,14 +2048,14 @@ def list_provider_models(config: ProviderConfig, *, timeout: float = 20.0,
             return sorted(n for n in out if n)
 
         # openai_compatible (default), which also covers Ollama, vLLM, Groq, ...
-        from openai import OpenAI
-
         kwargs: dict = {"api_key": config.api_key, "timeout": timeout, **retries}
         if config.base_url:
             kwargs["base_url"] = config.base_url
-        listing = OpenAI(**kwargs).models.list()
+        listing = _sdk("openai", config, **kwargs).models.list()
         return sorted({m.id for m in listing.data if getattr(m, "id", None)})
     except Exception as exc:  # noqa: BLE001 - every SDK failure is one answer here
+        if llm_egress.refused(exc):
+            raise ModelListingUnavailable(llm_egress.refusal()) from exc
         # A rejected key, an unreachable host and an endpoint without a models
         # route all mean "cannot offer a live choice".
         raise ModelListingUnavailable(f"Could not list models: {_redacted(exc, config)}") from exc
