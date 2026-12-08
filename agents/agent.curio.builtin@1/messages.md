@@ -174,7 +174,7 @@ no nodeId given and this agent is not attached to a node
 
 ## tools.node-not-in-spec
 
-node {node_id} not found in the saved spec
+node {node_id} not found in the dataflow
 
 ## tools.node-history-none
 
