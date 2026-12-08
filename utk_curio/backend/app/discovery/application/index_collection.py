@@ -222,9 +222,13 @@ def described(files: list, kinds: list[str], *, sizes: list[int] | None = None) 
     whose size is not the one *sizes* gives it, which is not whole yet; or
     the ``reads.ReadRefused`` or ``reads.ReadFailed`` that says why no read
     could be made of it. A read of several files refused for one of them
-    (:data:`FILE_REFUSALS`), or that ended without a result, is made again a
-    file at a time; any other refusal is every file's. A sandbox that could
-    not be asked raises ``sandbox_client.SandboxTransportError``."""
+    (:data:`FILE_REFUSALS`), or stopped or failed without a result
+    (``read-stopped``, ``read-failed``: ``reads.ended_without_a_result``,
+    with isolation on as with it off), is made again a file at a time; any
+    other refusal is every file's (``test_media_reads.py``'s
+    ``test_a_batch_whose_read_ends_without_a_result_is_read_a_file_at_a_time``).
+    A sandbox that could not be asked raises
+    ``sandbox_client.SandboxTransportError``."""
     from utk_curio.backend.app import reads
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
@@ -239,7 +243,8 @@ def described(files: list, kinds: list[str], *, sizes: list[int] | None = None) 
         if not isinstance(found, list) or len(found) != len(files):
             raise ReadFailed("The read did not describe each of its files.")
     except (ReadRefused, ReadFailed) as failed:
-        if len(files) == 1 or (isinstance(failed, ReadRefused) and failed.status not in FILE_REFUSALS):
+        for_one_file = isinstance(failed, ReadRefused) and failed.status in FILE_REFUSALS
+        if len(files) == 1 or not (for_one_file or reads.ended_without_a_result(failed)):
             return [failed] * len(files)
         return [
             one

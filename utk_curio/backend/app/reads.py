@@ -47,15 +47,39 @@ def read(kind, files, options=None, *, into=None):
     a zip, writes it to the path *into*.
 
     Raises ``reads.ReadRefused`` with the status and words a read answered
-    with, ``reads.ReadFailed`` for one that ended without a result, and
-    ``sandbox_client.SandboxTransportError`` when the sandbox could not be
-    asked."""
+    with; for one that ended without a result, ``reads.ReadFailed`` when
+    this process made it, and ``reads.ReadRefused``, 500 ``read-stopped`` or
+    ``read-failed``, when the sandbox did (:func:`ended_without_a_result`
+    tells either); and ``sandbox_client.SandboxTransportError`` when the
+    sandbox could not be asked."""
     from utk_curio.backend.app.discovery.infrastructure.media_dirs import isolation_on
 
     options = dict(options or {})
     if isolation_on():
         return _read_by_the_sandbox(kind, files, options, into)
     return _read_here(kind, files, options, into)
+
+
+#: The codes the sandbox's ``/read`` answers 500 with for a read that ended
+#: without a result: ``read-stopped`` when its process was stopped, past its
+#: time or its memory budget among others, else ``read-failed``.
+ENDED_WITHOUT_A_RESULT = frozenset({"read-stopped", "read-failed"})
+
+
+def ended_without_a_result(failed) -> bool:
+    """Whether *failed*, what :func:`read` raised, says the read ended
+    without a result, told the same way with isolation on as with it off: a
+    ``reads.ReadFailed`` this process raised, or the sandbox's answer to
+    such a read, raised as ``reads.ReadRefused`` (500,
+    :data:`ENDED_WITHOUT_A_RESULT`). ``test_media_reads.py``'s
+    ``test_a_batch_whose_read_ends_without_a_result_is_read_a_file_at_a_time``
+    and ``test_a_cached_file_whose_read_ends_without_a_result_says_why`` run
+    both ways."""
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
+
+    return isinstance(failed, ReadFailed) or (
+        isinstance(failed, ReadRefused) and failed.status == 500 and failed.code in ENDED_WITHOUT_A_RESULT
+    )
 
 
 def _read_here(kind, files, options, into):

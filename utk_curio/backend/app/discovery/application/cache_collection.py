@@ -574,14 +574,18 @@ def _read_cached_details(user_key: str, dataset: dict[str, Any], describe=None) 
     following a link (:func:`_whole`), is read by the read
     ``collection.probe``, a batch at a time, from the file the read takes
     open (``index_collection.described``); one that is not there, not whole
-    or not opened so is left for a later cache. A file that cannot be read
-    says why in its row's ``probe_error``. *describe* then gets the
-    collection as written and what its block says of its files, as indexing
-    a folder counts it (``index_collection.collection_block``)."""
+    or not opened so is left for a later cache. A file whose read ended
+    without a result, stopped or failed, says why in its row's
+    ``probe_error``, with isolation on as with it off
+    (``reads.ended_without_a_result``, ``test_media_reads.py``'s
+    ``test_a_cached_file_whose_read_ends_without_a_result_says_why``).
+    *describe* then gets the collection as written and what its block says
+    of its files, as indexing a folder counts it
+    (``index_collection.collection_block``)."""
     import logging
 
+    from utk_curio.backend.app import reads
     from utk_curio.backend.app.discovery.application import index_collection
-    from utk_curio.sandbox.reads import ReadFailed
 
     try:
         into = details_index(user_key, dataset)
@@ -596,7 +600,7 @@ def _read_cached_details(user_key: str, dataset: dict[str, Any], describe=None) 
                 [row.kind for row in batch], sizes=[int(row.bytes) for row in batch],
             )
             for row, details in zip(batch, described):
-                if isinstance(details, ReadFailed):
+                if reads.ended_without_a_result(details):
                     details = {"probe_error": f"its details could not be read: {details}"[:200]}
                 if isinstance(details, dict):
                     found[row.file_id] = details
