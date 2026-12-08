@@ -189,11 +189,16 @@ def _hers(user, dataset_id: str) -> Path:
 
 def _left_of(user, dataset_id: str) -> list[str]:
     """What the store of *user* holds of *dataset_id*: each name in it that
-    names the dataset's folder, a folder set aside or cut short among them."""
+    names the dataset's folder, a folder set aside or cut short among them,
+    but the file of the folder's install lock, which each install of the
+    dataset's output leaves beside the folder."""
     import os
 
     store = _hers(user, dataset_id).parent
-    return sorted(name for name in os.listdir(store) if f"{dataset_id}@1" in name) if store.is_dir() else []
+    lock = f".{dataset_id}@1.install.lock"
+    if not store.is_dir():
+        return []
+    return sorted(name for name in os.listdir(store) if f"{dataset_id}@1" in name and name != lock)
 
 
 def _unpublished(client, dataset_id: str):
