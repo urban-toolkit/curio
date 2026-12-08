@@ -19,11 +19,13 @@ runs, never kept.
 from __future__ import annotations
 
 import ast
+import copy
 import datetime
 import functools
 import ipaddress
 import json
 import os
+import pickle
 import socket
 import ssl
 import threading
@@ -460,6 +462,17 @@ class TestAUsersOwnEndpoint:
         assert words and HOST not in words
         assert not [character for character in words if character.isdigit()]
         assert str(llm_egress.LlmAddressRefused()) == words
+
+    def test_the_refusal_is_copied_and_pickled_with_its_words(self):
+        refused = llm_egress.LlmAddressRefused()
+        refused.add_note("a note of the caller's")
+        made = [copy.copy(refused), copy.deepcopy(refused)]
+        made += [pickle.loads(pickle.dumps(refused, protocol)) for protocol in range(pickle.HIGHEST_PROTOCOL + 1)]
+        for again in made:
+            assert type(again) is llm_egress.LlmAddressRefused
+            assert (str(again), again.args) == (llm_egress.refusal(), (llm_egress.refusal(),))
+            assert again.__notes__ == ["a note of the caller's"]
+            assert llm_egress.refused(again)
 
 
 # -- each way a request is asked -----------------------------------------------------

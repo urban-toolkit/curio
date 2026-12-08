@@ -44,10 +44,15 @@ def refusal() -> str:
 
 class LlmAddressRefused(Exception):
     """A request of a user's own LLM configuration the address check
-    refused, before any connection. Its text is always :func:`refusal`."""
+    refused, before any connection. Its text is always :func:`refusal`,
+    a copy's and an unpickled one's too: each is made anew, with the notes
+    and attributes the first one held."""
 
     def __init__(self) -> None:
         super().__init__(refusal())
+
+    def __reduce__(self):
+        return type(self), (), self.__dict__ or None
 
 
 def _settings():
