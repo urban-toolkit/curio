@@ -1185,20 +1185,27 @@ def test_a_nodes_json_input_is_staged_for_its_run_with_none_of_it_parsed_here(wo
 
 def test_a_server_with_isolation_on_parses_no_nodes_json_itself(workspace, monkeypatch, tmp_path):
     """With its isolation on, the sandbox's own parse of the JSON of a
-    node's list or dict, stored or a dataflow's saved output, is refused
-    (``geo_open.ReadInAChild``), as its opening of a raster is, while a
-    plain table is still read here. The backend's isolation alone refuses
-    no such parse."""
+    node's list or dict, stored, kept in its row as rows kept it before the
+    store kept it in a file, or a dataflow's saved output, whatever its
+    file's name, is refused (``geo_open.ReadInAChild``), as its opening of
+    a raster is, while a plain table is still read here. The backend's
+    isolation alone refuses no such parse."""
     import pandas as pd
 
     from utk_curio.sandbox.app import api
     from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util import parsers
+    from utk_curio.sandbox.util.db import get_connection
+    from utk_curio.sandbox.util.staging import _insert_row
 
     listed = parsers.save_to_duckdb([1, 2])
     table = parsers.save_to_duckdb(pd.DataFrame({"a": [1, 2]}))
+    in_its_row = "1700000000000_5a7ed0b4"
+    _insert_row(get_connection(), in_its_row, "list", value_json="[1, 2]")
     saved = tmp_path / "1700000000000_5a7ed0b3.json"
     saved.write_text("[1, 2]", encoding="utf-8")
+    named_otherwise = tmp_path / "rows.data"
+    named_otherwise.write_text("[1, 2]", encoding="utf-8")
     monkeypatch.setitem(geo_open._servers, "backend", lambda: True)
     monkeypatch.setattr(api, "_isolation_state", False)
     read_under_the_backends_isolation = parsers.load_from_duckdb(listed)
@@ -1208,6 +1215,10 @@ def test_a_server_with_isolation_on_parses_no_nodes_json_itself(workspace, monke
         parsers.load_from_duckdb(listed)
     with pytest.raises(geo_open.ReadInAChild):
         parsers.load_saved_output(str(saved), "1700000000000_5a7ed0b3")
+    with pytest.raises(geo_open.ReadInAChild):
+        parsers.load_from_duckdb(in_its_row)
+    with pytest.raises(geo_open.ReadInAChild):
+        parsers.load_saved_output(str(named_otherwise), "1700000000000_5a7ed0b5")
     assert list(parsers.load_from_duckdb(table)["a"]) == [1, 2]
     assert read_under_the_backends_isolation == [1, 2]
 
