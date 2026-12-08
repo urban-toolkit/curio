@@ -140,6 +140,36 @@ def test_a_hosted_guests_notebook_charts_run_as_theirs(client, example, monkeypa
     assert [body.get("visitor") for body in sent] == [True], sent
 
 
+def test_a_hosted_guests_notebook_chart_specs_are_read_back_for_the_hosted_guests_account(
+    client, example, monkeypatch,
+):
+    """The run that makes a hosted guest's chart specs runs as the hosted
+    guests' account, and what it made is read back for that account."""
+    from utk_curio.backend.app.execution import sandbox_client
+    from utk_curio.backend.app.notebooks import charts
+    from utk_curio.backend.app.users.models import User
+
+    guest = User.query.filter_by(username=config.CURIO_SHARED_GUEST_USERNAME).one()
+    spec = {"mark": {"type": "bar"}}
+    named = []
+
+    def ask(method, path, **kwargs):
+        if path == "/get":
+            named.append(kwargs.get("account"))
+            return _Reply({"data": {"specs": [spec]}, "dataType": "dict"})
+        return _Reply({"stdout": [], "stderr": "", "output": {"path": "art-7", "dataType": "dict"}})
+
+    monkeypatch.setattr(sandbox_client, "sandbox_request", ask)
+
+    specs = charts.altair_specs(
+        [{"cell": 0, "code": "chart = alt.Chart()", "last_var": "chart", "names": [], "fields": []}],
+        user=guest, session_token=VISITOR_A,
+    )
+
+    assert named == [HOSTED_GUESTS_KEY]
+    assert specs == {0: spec}
+
+
 def test_a_read_made_for_a_hosted_guest_names_the_hosted_guests_account(client, example, monkeypatch):
     """``/get``, ``/get-preview`` and ``/raster``, and a read on the example's
     canvas, as a hosted guest asks for them."""

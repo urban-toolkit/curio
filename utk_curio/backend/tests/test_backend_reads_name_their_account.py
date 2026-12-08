@@ -29,6 +29,16 @@ A function is found by its name: through an import of it or of its module,
 with ``as`` or not, at the module's top or in a function, or as the module's
 own; a method of a class is found by its name alone. The scan does not
 follow ``getattr``, ``importlib`` or a function handed on as a value.
+
+Which account each read names is decided by one rule, :data:`RULE`
+(``exec_collections.read_account``), which names the hosted guests' own
+account for a read of what a hosted guest's run made, as their runs run as it
+(:func:`off_the_rule`). The account each read passes comes from a call of the
+rule; from a call of a function or a method of its class whose every return
+(the first item of a tuple it returns) does, or hands back a parameter of its
+own, which is followed to what its caller passes; from a name assigned only
+from one of these; from a parameter of a function that hands it on to a read,
+whose callers are checked in turn; or is none.
 """
 from __future__ import annotations
 
@@ -85,6 +95,10 @@ OTHER_PATHS = {
 
 #: What a call without an account (or with a ``**`` that holds none) is.
 MISSING = object()
+
+#: The one rule that decides the account a read is made for: the hosted
+#: guests' own for a hosted guest's, else the account its caller names.
+RULE = "utk_curio.backend.app.discovery.application.exec_collections.read_account"
 
 
 def _module_of(path: Path, top: Path) -> str:
@@ -295,6 +309,136 @@ def scan(modules: list) -> tuple[list, set]:
     return findings, relays
 
 
+def _returns(function: _Function):
+    """What *function* returns, each return's value or the first item of
+    the tuple it is."""
+    for node in _own_nodes(function.node):
+        if isinstance(node, ast.Return) and node.value is not None:
+            value = node.value
+            yield value.elts[0] if isinstance(value, ast.Tuple) and value.elts else value
+
+
+def _assignments(function: _Function, name: str):
+    """``(scope, value)`` of each assignment of *name* in the innermost of
+    *function*'s scopes that binds it, the first item when it is unpacked
+    from a tuple; ``(scope, None)`` when that scope takes it as a parameter.
+    Nothing when no scope binds it."""
+    for scope in function.scopes():
+        if name in scope.params:
+            yield scope, None
+            return
+        found = False
+        for node in _own_nodes(scope.node):
+            targets = node.targets if isinstance(node, ast.Assign) else \
+                [node.target] if isinstance(node, ast.AnnAssign) and node.value is not None else []
+            for target in targets:
+                if isinstance(target, ast.Name) and target.id == name:
+                    found = True
+                    yield scope, node.value
+                elif isinstance(target, ast.Tuple) and target.elts and isinstance(target.elts[0], ast.Name) \
+                        and target.elts[0].id == name:
+                    found = True
+                    value = node.value
+                    yield scope, value.elts[0] if isinstance(value, ast.Tuple) and value.elts else value
+        if found:
+            return
+
+
+def _passed(function: _Function, call: ast.Call, param: str):
+    """What *call*, a call of *function*, passes as its parameter *param*,
+    or None when it passes none; a method's call through ``self`` passes
+    its first parameter itself."""
+    for keyword in call.keywords:
+        if keyword.arg == param:
+            return keyword.value
+    arguments = function.node.args
+    positional = [a.arg for a in arguments.posonlyargs + arguments.args]
+    if isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name) \
+            and call.func.value.id == "self" and positional[:1] == ["self"]:
+        positional = positional[1:]
+    if param in positional and positional.index(param) < len(call.args):
+        return call.args[positional.index(param)]
+    return None
+
+
+def off_the_rule(modules: list) -> list:
+    """Each read of *modules* that :func:`scan` checks whose account
+    :data:`RULE` does not decide, in words (see the module's docstring). A
+    read that names no account is :func:`scan`'s to judge."""
+    _findings, relays = scan(modules)
+    targets = {READS} | {name for name in BY_URL if name.endswith("load_artifact_preview")} | relays
+    defined = {function.qualified: function for module in modules for function in module.functions}
+    by_module = {function.qualified: module for module in modules for function in module.functions}
+
+    def called(module, function, call) -> list:
+        """The functions *call* may call: the one its name resolves to, or
+        for ``self.<name>(...)`` the methods of that name, its module's when
+        it has one."""
+        resolved = module.resolve(call.func, function)
+        if resolved in defined:
+            return [defined[resolved]]
+        func = call.func
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == "self":
+            same = [f for f in module.functions if f.qualified.rsplit(".", 1)[-1] == func.attr and f.around is None]
+            return same or [f for f in defined.values() if f.qualified.rsplit(".", 1)[-1] == func.attr]
+        return []
+
+    def decided(module, function, value, seen) -> bool:
+        if isinstance(value, ast.Constant) and value.value is None:
+            return True
+        if isinstance(value, ast.IfExp):
+            return decided(module, function, value.body, seen) and decided(module, function, value.orelse, seen)
+        if isinstance(value, ast.Name):
+            bound = list(_assignments(function, value.id))
+            return bool(bound) and all(
+                scope.qualified in targets if assigned is None else decided(module, scope, assigned, seen)
+                for scope, assigned in bound
+            )
+        if not isinstance(value, ast.Call):
+            return False
+        if module.resolve(value.func, function) == RULE:
+            return True
+        callees = called(module, function, value)
+        return bool(callees) and all(returns_decided(callee, value, module, function, seen) for callee in callees)
+
+    def returns_decided(callee, call, module, function, seen) -> bool:
+        if callee.qualified in seen:
+            return True
+        seen = seen | {callee.qualified}
+        for value in _returns(callee):
+            if isinstance(value, ast.Name) and value.id in callee.params:
+                passed = _passed(callee, call, value.id)
+                if passed is None or not decided(module, function, passed, seen):
+                    return False
+            elif not decided(by_module[callee.qualified], callee, value, seen):
+                return False
+        return True
+
+    findings = []
+    for module in modules:
+        for function, call in module.calls():
+            if function is None:
+                continue
+            if _is_client(module, function, call):
+                if _path_of(call) not in READ_ROUTES:
+                    continue
+            elif module.resolve(call.func, function) not in targets:
+                continue
+            account = module.account_of(call, function)
+            if account is MISSING:
+                continue
+            # A ``**`` of a dict another function of the module returns
+            # holds an account that function's names decide.
+            scope = next((f for f in module.functions if any(n is account for n in _own_nodes(f.node))), function)
+            if decided(module, scope, account, frozenset()):
+                continue
+            findings.append(
+                f"{function.qualified} reads ({_name_of(call.func)}) for {ast.unparse(account)}, "
+                "which read_account does not decide"
+            )
+    return findings
+
+
 def _the_backend() -> list:
     modules = []
     for path in sorted((PACKAGE / "backend" / "app").rglob("*.py")):
@@ -422,6 +566,104 @@ def test_the_scan_takes_an_account_in_each_form():
                      "def page(key):\n    return reader(account=key)('a')\n",
         "app.other": f"from {CLIENT} import sandbox_request\n"
                      "def ping():\n    return sandbox_request('get', '/version', label='x', timeout=1)\n",
+    }))
+
+    assert findings == []
+
+
+def test_every_read_names_its_account_by_the_rule_for_hosted_guests():
+    """A hosted guest's reads are made for the hosted guests' own account,
+    whose runs made what they read, and every other account's for its own:
+    no read of the backend names an account the rule does not decide."""
+    assert off_the_rule(_the_backend()) == []
+
+
+#: Where the rule and the key of an account's storage are imported from.
+RULES = "utk_curio.backend.app.discovery.application.exec_collections"
+KEYS = "utk_curio.backend.app.execution.node_exec"
+
+
+def test_the_rule_check_finds_an_account_the_rule_does_not_decide_in_each_form():
+    """Positive control: each way a read can be handed an account that does
+    not come from the rule is found."""
+    findings = off_the_rule(_of({
+        "app.direct": f"from {CLIENT} import sandbox_request\nfrom {KEYS} import exec_user_key\n"
+                      "def peek(user):\n"
+                      "    return sandbox_request('get', '/get', label='x', timeout=1, account=exec_user_key(user))\n",
+        "app.assigned": f"from {CLIENT} import sandbox_request\nfrom {KEYS} import exec_user_key\n"
+                        "def peek(user):\n    key = exec_user_key(user)\n"
+                        "    return sandbox_request('get', '/raster', label='x', timeout=1, account=key)\n",
+        "app.unpacked": f"from {CLIENT} import sandbox_request\nfrom {KEYS} import exec_user_key\n"
+                        "def whom(user):\n    return exec_user_key(user), []\n"
+                        "def peek(user):\n    key, owners = whom(user)\n"
+                        "    return sandbox_request('get', '/get', label='x', timeout=1, account=key)\n",
+        "app.method": "from utk_curio.backend.app import reads\n"
+                      "class Importer:\n"
+                      "    def _whose(self):\n        return self.user.key\n"
+                      "    def take(self, path):\n"
+                      "        return reads.read('import.gpkg', [path], account=self._whose())\n",
+        "app.relay": f"from {CLIENT} import sandbox_request\nfrom {KEYS} import exec_user_key\n"
+                     "def reader(*, account):\n"
+                     "    return lambda name: sandbox_request('get', '/get', label='x', timeout=1, account=account)\n"
+                     "def page(user):\n    return reader(account=exec_user_key(user))('a')\n",
+        "app.handed": f"from {CLIENT} import sandbox_request\nfrom {KEYS} import exec_user_key\n"
+                      "def made_for(account):\n    return account\n"
+                      "def peek(user):\n"
+                      "    return sandbox_request('get', '/get', label='x', timeout=1, account=made_for(exec_user_key(user)))\n",
+        "app.splat": f"from {CLIENT} import sandbox_request\n"
+                     "def whom(user):\n"
+                     f"    from {KEYS} import exec_user_key\n"
+                     "    return {'account': exec_user_key(user), 'owners': []}\n"
+                     "def peek(user):\n    return sandbox_request('get', '/get', label='x', timeout=1, **whom(user))\n",
+    }))
+
+    assert sorted(findings) == sorted([
+        "app.splat.peek reads (sandbox_request) for exec_user_key(user), which read_account does not decide",
+        "app.direct.peek reads (sandbox_request) for exec_user_key(user), which read_account does not decide",
+        "app.assigned.peek reads (sandbox_request) for key, which read_account does not decide",
+        "app.unpacked.peek reads (sandbox_request) for key, which read_account does not decide",
+        "app.method.Importer.take reads (read) for self._whose(), which read_account does not decide",
+        "app.relay.page reads (reader) for exec_user_key(user), which read_account does not decide",
+        "app.handed.peek reads (sandbox_request) for made_for(exec_user_key(user)), which read_account does not decide",
+    ])
+
+
+def test_the_rule_check_takes_an_account_the_rule_decides_in_each_form():
+    """Negative control: an account from the rule, in each of those ways,
+    a relay's own parameter, and none, pass."""
+    findings = off_the_rule(_of({
+        "app.direct": f"from {CLIENT} import sandbox_request\nfrom {RULES} import read_account\n"
+                      "def peek(key):\n"
+                      "    return sandbox_request('get', '/get', label='x', timeout=1, account=read_account(key))\n",
+        "app.assigned": f"from {CLIENT} import sandbox_request\nfrom {RULES} import read_account\n"
+                        "def peek(user):\n    key = read_account(user.key)\n"
+                        "    return sandbox_request('get', '/raster', label='x', timeout=1, account=key)\n",
+        "app.unpacked": f"from {CLIENT} import sandbox_request\nfrom {RULES} import read_account\n"
+                        "def whom(user):\n    if user is None:\n        return None, []\n"
+                        "    return read_account(user.key), []\n"
+                        "def peek(user):\n    key, owners = whom(user)\n"
+                        "    return sandbox_request('get', '/get', label='x', timeout=1, account=key)\n",
+        "app.method": "from utk_curio.backend.app import reads\n"
+                      f"from {RULES} import read_account\n"
+                      "class Importer:\n"
+                      "    def _whose(self):\n        return read_account(self.user.key)\n"
+                      "    def take(self, path):\n"
+                      "        return reads.read('import.gpkg', [path], account=self._whose())\n",
+        "app.relay": f"from {CLIENT} import sandbox_request\nfrom {RULES} import read_account\n"
+                     "def reader(*, account):\n"
+                     "    return lambda name: sandbox_request('get', '/get', label='x', timeout=1, account=account)\n"
+                     "def page(user):\n    return reader(account=read_account(user.key))('a')\n",
+        "app.handed": f"from {CLIENT} import sandbox_request\nfrom {RULES} import read_account\n"
+                      "def made_for(account):\n    return account\n"
+                      "def peek(user):\n"
+                      "    return sandbox_request('get', '/get', label='x', timeout=1, account=made_for(read_account(user.key)))\n",
+        "app.splat": f"from {CLIENT} import sandbox_request\n"
+                     "def whom(user):\n"
+                     f"    from {RULES} import read_account\n"
+                     "    return {'account': read_account(user.key), 'owners': []}\n"
+                     "def peek(user):\n    return sandbox_request('get', '/get', label='x', timeout=1, **whom(user))\n",
+        "app.none": f"from {CLIENT} import sandbox_request\n"
+                    "def peek(name):\n    return sandbox_request('get', '/get', label='x', timeout=1, account=None)\n",
     }))
 
     assert findings == []

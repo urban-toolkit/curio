@@ -216,3 +216,120 @@ def test_an_agents_run_through_a_node_reads_its_picked_value_for_the_account_it_
 
     assert report["ok"] is True, report
     assert heard == [expected]
+
+
+#: What a read made for a hosted guest names as its account
+#: (``accounts.VISITORS_KEY``), and the shared guest account's key.
+HOSTED_GUESTS = "visitors"
+GUEST = "guest"
+
+#: A hosted guest's sign-in to the shared guest account.
+VISITOR = "visitor-of-the-picked-example"
+
+
+def test_a_hosted_guests_run_through_a_node_reads_its_picked_value_for_the_hosted_guests_account(
+    tmp_curio, monkeypatch,
+):
+    """A hosted guest's agent or Solve runs a slice through Load: the slice's
+    runs are theirs, run as the hosted guests' account, and the camera they
+    made is read for that account too."""
+    from utk_curio.backend.app.execution import runner, sandbox_client
+
+    heard, ran = [], []
+
+    def get(url, timeout=None, **kwargs):
+        heard.append((kwargs.get("headers") or {}).get(ACCOUNT_HEADER))
+        return _Reply({"data": {"camera": "W042"}, "dataType": "dict", "filename": "art-settings"})
+
+    def run(endpoint, payload):
+        node = payload["code"].split("# node ", 1)[1].split("\n", 1)[0]
+        ran.append((node, payload.get("visitor")))
+        kind = "dict" if node == "settings" else "dataframe"
+        return {"stdout": [], "stderr": "", "output": {"path": f"art-{node}", "dataType": kind}}
+
+    monkeypatch.setattr(sandbox_client._sandbox_session, "get", get)
+
+    report = runner.run_through_node(
+        GUEST, "p-picks", _agents_spec(), "load", exec_fn=run, exec_user_key=GUEST, session_id="validation-1",
+    )
+
+    assert report["ok"] is True, report
+    assert heard == [HOSTED_GUESTS]
+    assert ran == [("settings", True), ("load", True)]
+
+
+def _an_example(client, db, monkeypatch):
+    """``test_picked_dataset_dashboard``'s dataflow as an example the shared
+    guest account owns, saved as the local guest saves one, with sign-in
+    off, and a hosted guest's sign-in to that account (:data:`VISITOR`), on
+    the instance with sign-in that serves it: the account and the example's
+    id."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.users.models import User, UserSession
+
+    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
+    db.session.add(guest)
+    db.session.flush()
+    db.session.add(UserSession(user_id=guest.id, token=VISITOR))
+    db.session.commit()
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    example = dashboard_case._create(client, VISITOR)
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    return guest, example
+
+
+def _ran_for(client, token, project_id, values):
+    """``test_picked_dataset_dashboard._run``, started by the visitor signed
+    in as *token*."""
+    from utk_curio.backend.app.runs import viewer
+    from utk_curio.backend.extensions import db
+
+    started = client.post(
+        f"/api/projects/{project_id}/dashboard/runs", data=json.dumps({"values": values}),
+        headers={**runs_case._auth(token), "X-Forwarded-For": "10.0.0.2"},
+    )
+    assert started.status_code == 202, started.get_data(as_text=True)
+    job = viewer.REGISTRY.get_job(started.get_json()["runId"])
+    job.thread.join(timeout=15)
+    assert not job.thread.is_alive()
+    db.session.rollback()
+
+
+def _the_load(dashboard) -> dict:
+    """The body the one run of Load sent the sandbox."""
+    loads = [body for node_id, body in dashboard.fake.runs if node_id == "load"]
+    assert len(loads) == 1, f"the loader did not run; the steps that ran: {[n for n, _ in dashboard.fake.runs]}"
+    return loads[0]
+
+
+def test_an_examples_own_dashboard_reads_its_picked_value_for_the_shared_guest_account(
+    client, db, dashboard, monkeypatch,
+):
+    """A visitor with no copy of the example changes the camera: the
+    example's own dashboard runs its steps as the shared guest account for
+    every visitor, and the camera they made is read for that account."""
+    _guest, example = _an_example(client, db, monkeypatch)
+
+    dashboard_case._run(client, example, {"settings": {"camera": "W065"}})
+
+    load = _the_load(dashboard)
+    assert dashboard.accounts == [GUEST]
+    assert "visitor" not in load
+
+
+def test_a_hosted_guests_copys_dashboard_reads_its_picked_value_for_the_hosted_guests_account(
+    client, db, dashboard, monkeypatch,
+):
+    """A hosted guest with their own copy of the example changes the camera:
+    their dashboard runs the copy's steps as the hosted guests' account, and
+    the camera those steps made is read for that account too."""
+    from utk_curio.backend.app.projects import visitor_copies
+
+    guest, example = _an_example(client, db, monkeypatch)
+    assert visitor_copies.for_request(guest, example, make=True, sign_in=VISITOR) is not None
+
+    _ran_for(client, VISITOR, example, {"settings": {"camera": "W065"}})
+
+    load = _the_load(dashboard)
+    assert dashboard.accounts == [HOSTED_GUESTS]
+    assert load.get("visitor") is True

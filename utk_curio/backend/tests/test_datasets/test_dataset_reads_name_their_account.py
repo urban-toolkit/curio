@@ -125,6 +125,32 @@ def test_a_read_a_request_makes_names_its_account_then_the_owner_for_an_editor_s
     assert heard == [str(owner.id), f"{editor.id},{owner.id}", str(stranger.id)]
 
 
+def test_a_read_a_hosted_guests_request_makes_names_the_hosted_guests_account(client, db, tmp_path, monkeypatch):
+    """A hosted guest, signed in to the shared guest account on a Curio with
+    sign-in, whose runs run as the hosted guests' account: a dataset's
+    extent read in their request is made for that account too."""
+    import flask
+
+    from utk_curio.backend import config
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.users.models import User
+
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
+    db.session.add(guest)
+    db.session.commit()
+    tif = _geotiff(tmp_path / "datasets" / "heights.tif")
+    heard = heard_by_this_sandbox(monkeypatch)
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+
+    with client.application.test_request_context("/"):
+        flask.g.user = db.session.get(User, guest.id)
+        box = reads.read("dataset.extent", [tif], {"format": "geotiff"})
+
+    assert box is not None
+    assert heard == ["visitors"]
+
+
 def _upload(kind, tmp_path) -> tuple:
     """``(bytes, file name)`` of an upload of *kind*: a GeoPackage, an
     OpenStreetMap extract or a zipped shapefile."""
