@@ -859,13 +859,15 @@ _EARLIER_REFUSAL = "host 'earlier.example' resolves to a non-public address - re
 
 
 class TestARefusalIsFoundWhereverItIsWrapped:
-    """What a request raised is its refusal when a refusal is anywhere in
-    it (``egress._refusal_of``): raised from it, raised while it was
-    handled, or carried among its arguments, as requests and urllib3 wrap
-    an error. A connection error that holds none is no refusal. Nor is what
-    the caller was handling as the request began, given as such, which what
-    the request raises is chained to last of all: the walk passes over it,
-    and finds a refusal of the request's own beside it."""
+    """What a request raised is its refusal when one is in its chain
+    (``egress._refusal_of``, through ``egress._in_chain``): the error, then
+    the exception each was raised from, or else the one it was raised
+    during, or else one it carries among its arguments, as requests and
+    urllib3 wrap an error. A connection error that holds none is no
+    refusal. Nor is what the caller was handling as the request began,
+    given as such, which what the request raises is chained to last of
+    all: the walk passes over a link to it for the next link, and finds a
+    refusal of the request's own beside it."""
 
     @pytest.fixture
     def deadline(self):
@@ -970,12 +972,17 @@ def _while_handling(earlier, handling: str, call):
         except egress.EgressRefused:
             _call()
     elif handling == "finally":
-        with pytest.raises(egress.EgressRefused) as passed:
+        # The refusal that leaves the ``finally``, which must be the one that
+        # passed through it.
+        left: list = []
+        try:
             try:
                 raise earlier
             finally:
                 _call()
-        assert passed.value is earlier
+        except egress.EgressRefused as passed:
+            left.append(passed)
+        assert len(left) == 1 and left[0] is earlier, left
     else:
         try:
             try:
@@ -1007,9 +1014,12 @@ class TestARequestFailsAsItselfWhileItsCallerHandlesARefusal:
         assert raised is not earlier
         assert network.dials == [(_A_PUBLIC_ADDRESS, 80)]
 
-    def test_a_body_whose_read_fails_raises_its_own_error(self, network, start_server):
+    @pytest.mark.parametrize("call", ["fetch", "download"])
+    @pytest.mark.parametrize("handling", ["except", "finally", "except of an error raised from it"])
+    def test_a_body_whose_read_fails_raises_its_own_error(self, network, start_server, handling, call):
         """The web search provider's origin answers a 200 whose body ends
-        before the length it says, so its read fails."""
+        before the length it says, so its read fails, in a fetch's body and
+        in a download's stream alike."""
         from urllib3.exceptions import ProtocolError
 
         server = start_server()
@@ -1018,7 +1028,7 @@ class TestARequestFailsAsItselfWhileItsCallerHandlesARefusal:
         network.route(_A_PRIVATE_ADDRESS, server.port)
         earlier = egress.EgressRefused(_EARLIER_REFUSAL)
         raised = _while_handling(
-            earlier, "except", lambda: egress.fetch(url, trusted_host=egress.trusted_host_of(url)),
+            earlier, handling, lambda: _sent_through(call, url, trusted_host=egress.trusted_host_of(url)),
         )
         assert type(raised) is ProtocolError, repr(raised)
         assert server.requests == [("GET", "/short", f"search.internal:{server.port}")]

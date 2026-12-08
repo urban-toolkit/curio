@@ -1073,9 +1073,10 @@ def fetch(
     have ended, every hop and the body's read together (:class:`Deadline`);
     it is refused then.
 
-    ``trusted_host`` (dev/90 A2): the operator-declared provider key from
-    :func:`trusted_host_of` - every hop is still re-checked, so a redirect
-    off the provider host falls back to the full default-deny policy.
+    ``trusted_host`` (dev/90 A2): the key of the web search provider's
+    origin, from :func:`trusted_host_of`: the one ``--agent-search-url``
+    names, or DuckDuckGo's API when none is set. Every hop is checked, so a
+    redirect off that origin gets the full default-deny policy.
 
     ``max_bytes`` defaults to :data:`MAX_BODY_BYTES`, so every existing caller
     is unchanged. A caller whose result is not going into a prompt may raise
@@ -1111,9 +1112,10 @@ def fetch(
         while True:
             deadline.check()
             _policy_hop(current, resolver=resolver, trusted_host=trusted_host, budget=budget, deadline=deadline)
-            # ``trusted_host`` so the peer check knows which host the operator
-            # exempted; ``max_bytes`` so the transport stops reading at the
-            # bound the CALLER set rather than this module's default;
+            # ``trusted_host`` so the peer check knows the web search
+            # provider's origin, which it exempts; ``max_bytes`` so the
+            # transport stops reading at the bound the CALLER set rather than
+            # this module's default;
             # ``headers`` so a keyed probe sends its credential (dev/116).
             # Only the kwargs a given request_fn declares are passed, so every
             # two-argument test double keeps working unchanged.

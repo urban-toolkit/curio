@@ -119,16 +119,18 @@ def _default_resolver(host: str) -> list[str]:
 
 
 def trusted_host_of(url: str) -> tuple[str, str, int | None] | None:
-    """The ``(scheme, hostname, port)`` key of an OPERATOR-declared URL (dev/90 A2).
+    """The ``(scheme, hostname, port)`` key of the web search provider's
+    origin (dev/90 A2): the one ``--agent-search-url`` names, or
+    DuckDuckGo's API when none is set.
 
-    Only deployment configuration may mint this key (today: the
-    ``CURIO_SEARCH_URL`` provider template) - never model output, and never a
-    catalog manifest. The URL is read as :func:`check_url` reads the URL it
-    compares with this key (:func:`_trusted_key`): its scheme, its host
-    lowercased in the form DNS is asked it, and its port as written. So the
-    same host and port over another scheme is not the operator's URL. None
-    when the URL has no usable host or no single reading; a port that is not
-    a number raises ``ValueError``, as ``urlsplit`` reads it.
+    Only the web search provider's URL mints this key, never model output,
+    and never a catalog manifest. The URL is read as :func:`check_url` reads
+    the URL it compares with this key (:func:`_trusted_key`): its scheme,
+    its host lowercased in the form DNS is asked it, and its port as
+    written. So the same host and port over another scheme is not the
+    provider's origin. None when the URL has no usable host or no single
+    reading; a port that is not a number raises ``ValueError``, as
+    ``urlsplit`` reads it.
     """
     parts = split_unambiguous(url)
     if parts is None or not parts.hostname:
@@ -317,8 +319,9 @@ def check_url(
     the name resolved is the one the client asks DNS.
 
     ``trusted_host`` (dev/90 A2) exempts EXACTLY that (scheme, hostname, port)
-    from the address policy: the operator declared the URL by configuring it,
-    so a loopback/private search provider (local SearXNG) is reachable. The
+    from the address policy: the web search provider's origin, the one
+    ``--agent-search-url`` names, or DuckDuckGo's API when none is set, so a
+    loopback/private search provider (local SearXNG) is reachable. The
     scheme allowlist still applies, and any OTHER scheme, host or port -
     including every redirect hop off the provider - gets the full
     default-deny policy.
@@ -337,7 +340,7 @@ def check_url(
         return False, "the URL's host or port has no single reading"
     host = read[1]
     if trusted_host is not None and _trusted_key(read) == trusted_host:
-        return True, ""  # operator-declared provider URL (dev/90 A2)
+        return True, ""  # the web search provider's origin (dev/90 A2)
     try:
         public_addresses(host, resolver=resolver)
     except EgressRefused as refused:
