@@ -1819,7 +1819,9 @@ class CatalogMutations:
         her folder, when she has one, is set aside in her store, and goes
         once the copy is whole. A copy that is not whole afterwards, whatever
         stopped it, refuses the unpublish in words that say why, and leaves
-        the entry, and her folder, as they were.
+        the entry, and her folder, as they were. Once her folder is whole, as
+        found or as copied, what an earlier unpublish set aside of it and
+        could not put back goes too.
 
         All of it, from the look at her copy on, is done under her folder's
         install lock, which each install of the dataset's output into it
@@ -1845,29 +1847,29 @@ class CatalogMutations:
         own = dataset_dir(user_key, dir_name)
         name = entry.name or dir_name
         with output_install_lock(own):
-            if _whole(own):
-                return
-            aside: Path | None = None
-            placed = False
-            try:
-                if own.exists() or own.is_symlink():
-                    aside = own.with_name(f".{dir_name}.{uuid.uuid4().hex}.aside")
-                    os.replace(own, aside)
-                placed = True
-                install_dataset_from_catalog(user_key, dir_name)
-                if not _whole(own):
-                    raise carry.FilesNotCopied(name)
-            except Exception as exc:
-                words = (str(exc) if isinstance(exc, (carry.FilesNotCopied, InstallerError))
-                         else carry.files_not_copied(name))
-                logger.warning("The publisher's copy of %s could not be made whole", dir_name, exc_info=True)
-                if placed:
-                    shutil.rmtree(own, ignore_errors=True)
-                if aside is not None:
-                    _her_folder_back(aside, own)
-                raise DatasetCatalogError(words, 500) from exc
-            if aside is not None:
-                shutil.rmtree(aside, ignore_errors=True)
+            if not _whole(own):
+                aside: Path | None = None
+                placed = False
+                try:
+                    if own.exists() or own.is_symlink():
+                        aside = own.with_name(f".{dir_name}.{uuid.uuid4().hex}{_ASIDE}")
+                        os.replace(own, aside)
+                    placed = True
+                    install_dataset_from_catalog(user_key, dir_name)
+                    if not _whole(own):
+                        raise carry.FilesNotCopied(name)
+                except Exception as exc:
+                    words = (str(exc) if isinstance(exc, (carry.FilesNotCopied, InstallerError))
+                             else carry.files_not_copied(name))
+                    logger.warning("The publisher's copy of %s could not be made whole", dir_name, exc_info=True)
+                    if placed:
+                        shutil.rmtree(own, ignore_errors=True)
+                    if aside is not None:
+                        _her_folder_back(aside, own)
+                    raise DatasetCatalogError(words, 500) from exc
+            # Her folder is whole: what this unpublish set aside of it goes,
+            # and what an earlier one could not put back (:func:`_her_folder_back`).
+            _drop_beside(own.parent, f".{dir_name}.", _ASIDE)
 
     def delete_dataset(self, dataset_id: str) -> dict[str, Any]:
         """Permanently remove an account-level dataset from the user's catalog.
@@ -1882,6 +1884,7 @@ class CatalogMutations:
         self._refuse_hosted_guest("delete datasets")
         from utk_curio.backend.app.datasets.infrastructure.storage import (
             list_user_datasets,
+            user_datasets_dir,
         )
 
         user_key = self._paths._user_key()
@@ -1971,6 +1974,9 @@ class CatalogMutations:
                     )
 
                     index_repo.safe_forget(user_key, dataset_root.name)
+        # And what an unpublish set aside of its folders and could not put
+        # back (:func:`_her_folder_back`).
+        _drop_beside(user_datasets_dir(user_key), f".{dataset_id}@", _ASIDE)
 
         if deleted_any:
             # A collection's thumbnails, cached bucket files and derived
@@ -2132,6 +2138,11 @@ def _resolve_computed_install_title(
 #: whole (:func:`_set_aside`).
 _SET_ASIDE = ".earlier"
 
+#: The end of the name an unpublish sets the publisher's folder aside under,
+#: beside it, while it copies the entry in its place
+#: (:meth:`CatalogMutations._keep_the_publishers_copy`).
+_ASIDE = ".aside"
+
 
 def _set_aside(dest: Path) -> tuple[Path | None, Path | None]:
     """What a publish replaces in the shared catalog's entry *dest*, kept
@@ -2186,8 +2197,17 @@ def _put_back(dest: Path, earlier: tuple[Path | None, Path | None]) -> None:
 def _drop_set_aside(dest: Path) -> None:
     """Remove what publishes of the shared catalog's entry *dest* set aside
     beside it (:func:`_set_aside`), once one is whole."""
-    for path in dest.parent.iterdir():
-        if not (path.name.startswith(f".{dest.name}.") and path.name.endswith(_SET_ASIDE)):
+    _drop_beside(dest.parent, f".{dest.name}.", _SET_ASIDE)
+
+
+def _drop_beside(folder: Path, start: str, end: str) -> None:
+    """Remove what was set aside in *folder*: each name in it that starts
+    with *start* and ends with *end*, a folder with what it holds, and a
+    file or a link alone."""
+    if not folder.is_dir():
+        return
+    for path in folder.iterdir():
+        if not (path.name.startswith(start) and path.name.endswith(end)):
             continue
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path, ignore_errors=True)
@@ -2227,7 +2247,8 @@ def _her_folder_back(aside: Path, own: Path) -> None:
     """The publisher's folder, set aside as *aside* while an unpublish copied
     the entry into its place *own*, put back
     (:meth:`CatalogMutations._keep_the_publishers_copy`). One that cannot be
-    put back is logged, and stays set aside in her store."""
+    put back is logged, and stays set aside in her store until a later
+    unpublish's copy is whole or her delete of the dataset."""
     import os
 
     try:
