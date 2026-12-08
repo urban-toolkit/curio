@@ -6,7 +6,7 @@ import traceback
 from logging.handlers import RotatingFileHandler
 
 from utk_curio.backend.config import Config as config_class
-from utk_curio.backend.config import _is_dev
+from utk_curio.backend.config import _is_dev, _is_testing
 from utk_curio.backend.extensions import db, migrate
 from utk_curio.common import backend_processes, shared_constants
 
@@ -195,17 +195,21 @@ def create_app(config_class=config_class, *, startup_work=None):
     from utk_curio.backend.app.monitor.processes import internal_bp as monitor_processes_bp
     app.register_blueprint(monitor_processes_bp)
 
-    # Non-prod DB stub endpoints for Playwright E2E tests.
-    # Lets Playwright seed users / projects directly without the signup form.
-    if _is_dev():
+    # The test-only DB stub endpoints for Playwright E2E tests, which let
+    # Playwright seed users / projects directly without the signup form: only
+    # on a test rig (CURIO_TESTING, which --testing sets) that is not
+    # production. Their routes keep a guard of their own that checks both
+    # (testing/routes.py, testing/every_process.py).
+    if _is_dev() and _is_testing():
         from utk_curio.backend.app.testing.every_process import internal_bp as testing_internal_bp
         from utk_curio.backend.app.testing.routes import testing_bp
         app.register_blueprint(testing_bp)
         # The same changes, sent by another backend process of the start,
         # outside /api (testing/every_process.py).
         app.register_blueprint(testing_internal_bp)
+    if _is_dev():
         # Copy fixture node packages into the guest user's package store on first
-        # startup. See utk_curio/backend/app/packages/seed.py for the policy.
+        # startup. See packages/application/seeding.py for the policy.
         if startup_work:
             try:
                 seeded = seed_dev_packages(user_key="guest")
