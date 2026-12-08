@@ -2,17 +2,19 @@
 store under the folder's install lock.
 
 An add of a dataset the Data Catalog holds copies the dataset's folder into
-the account's store where the store holds none
-(``installer.install_dataset_from_catalog``). Taking no lock, a second add of
-the dataset into the same account could copy the folder while the first,
-which had found none, was about to: the first then found the folder there,
-failed, and removed it, the copy the second's dataflow lists.
+the account's store where the store holds none, or one cut short
+(``installer.install_dataset_from_catalog``). Taking no lock, two adds of one
+dataset into one account at once each looked at the folder and copied it
+with no regard for the other, and one removed what the other made: the
+account's store kept no copy of a dataset its dataflow lists.
 
 - two adds of one dataset at once, into two dataflows of one account, each
   answer 200, the account's folder holds the dataset's whole copy, with
-  nothing else of it beside it, and each dataflow lists the dataset.
+  nothing else of it beside it, and each dataflow lists the dataset: where
+  the second starts as the first is about to copy the folder, as the first
+  is about to make it, and while the first copies its files.
 
-The interleaving is forced with events, and every wait is bounded, so a
+The interleavings are forced with events, and every wait is bounded, so a
 missing wait fails at an assertion and never hangs. The database is a file,
 as on a server (``file_db_app``), and the Data Catalog is the test's own,
 named by ``CURIO_CATALOG_ROOT``, which the install reads at each call. The
@@ -44,13 +46,18 @@ from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock
 TOKEN = "adds-install-lock-token"
 #: A dataset the Data Catalog holds, which bob's store does not hold yet.
 DATASET = "data.curio.street-counts"
-#: Where the first add is held, before the call runs: at the copy of the
-#: dataset's folder into bob's store, and at the copy of the folder's tree
-#: that copy makes. Each is a module and a function of it, found as the test
-#: runs.
+#: A file of the dataset's entry in a second folder of it, and what it holds.
+#: With two folders in the entry, an add held at the first file it copies
+#: still has a folder to make, whichever the entry lists first.
+NOTES, NOTES_BYTES = "notes/about.txt", b"Counted on a weekday.\n"
+#: Where the first add is held, before the call runs, by the case's id: at
+#: the copy of the dataset's folder into bob's store, at the copy of the
+#: folder's tree, which makes the folder, and at the first file copied into
+#: the folder. Each is a module and a function of it, found as the test runs.
 HELD_AT = {
-    "at-the-folders-copy": ("utk_curio.backend.app.datasets.install.carry", "copy_folder"),
-    "at-the-trees-copy": ("shutil", "copytree"),
+    "before-the-copy": ("utk_curio.backend.app.datasets.install.carry", "copy_folder"),
+    "as-the-folder-is-made": ("shutil", "copytree"),
+    "partway": ("shutil", "copyfile"),
 }
 
 
@@ -101,6 +108,13 @@ def _left_of_it(user) -> list[str]:
     return sorted(name for name in os.listdir(store) if f"{DATASET}@1" in name and name != lock)
 
 
+def _notes_in(folder: Path) -> bytes | None:
+    """What the file :data:`NOTES` of the dataset folder *folder* holds; None
+    where there is none."""
+    notes = folder / NOTES
+    return notes.read_bytes() if notes.is_file() else None
+
+
 def _lists_it(user, dataflow_id: str) -> bool:
     """Whether the dataflow *dataflow_id* of *user* lists the dataset."""
     from utk_curio.backend.app.projects import storage as projects_storage
@@ -124,18 +138,20 @@ def test_two_adds_of_one_catalog_dataset_at_once_both_keep_its_whole_copy(
     held, file_db_app, bob, catalog, monkeypatch,
 ):
     """bob adds a dataset the Data Catalog holds, of which his store holds no
-    copy, to two dataflows of his at once: the first add is held as it is
-    about to copy the dataset's folder into his store, and the second starts
-    then. Each answers 200, his folder holds the dataset's whole copy, with
-    nothing else of it beside it, and each dataflow lists the dataset."""
+    copy, to two dataflows of his at once: the first add is held where the
+    case says (:data:`HELD_AT`), and the second starts then. Each answers
+    200, his folder holds the dataset's whole copy, with nothing else of it
+    beside it, and each dataflow lists the dataset."""
     module, name = HELD_AT[held]
-    _published(catalog, DATASET, "Curio")
+    entry = _published(catalog, DATASET, "Curio")
+    (entry / NOTES).parent.mkdir()
+    (entry / NOTES).write_bytes(NOTES_BYTES)
     his = _his(bob)
     client = file_db_app.test_client()
     flows = [create_project(client, TOKEN, name=flow) for flow in ("Bob's streets", "Bob's counts")]
     reached, release = _held_at(
         monkeypatch, importlib.import_module(module), name, "first",
-        lambda _source, target, *_args, **_kwargs: Path(target) == his,
+        lambda _source, target, *_args, **_kwargs: his in (Path(target), *Path(target).parents),
     )
     settled = threading.Event()
     _signal_at_the_install_lock(monkeypatch, "second", settled)
@@ -151,5 +167,7 @@ def test_two_adds_of_one_catalog_dataset_at_once_both_keep_its_whole_copy(
         _release_and_join(threads, release)
 
     assert (first.get("value"), second.get("value")) == ((200, ""), (200, "")), (first, second)
-    assert (_output_in(his), _left_of_it(bob)) == (("data/out.csv", ENTRY_BYTES), [f"{DATASET}@1"])
+    assert (_output_in(his), _notes_in(his), _left_of_it(bob)) == (
+        ("data/out.csv", ENTRY_BYTES), NOTES_BYTES, [f"{DATASET}@1"],
+    )
     assert [_lists_it(bob, flow) for flow in flows] == [True, True]
