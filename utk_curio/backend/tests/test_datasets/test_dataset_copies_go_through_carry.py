@@ -64,21 +64,26 @@ lever, and so does a listed one that no longer catches or loops.
 
 The lever reads the code and runs none of it. A method's call is followed
 to the classes its value may be of: ``self`` and ``cls``, a class's name, a
-constructor's call, a call of a function whose annotation or ``return``
-names a class, a parameter's annotation, a name a function or a module binds
-to one of those, and an attribute of ``self`` a class annotates or sets from
-one of those, or of any of those values; a value ``threading`` makes has no
-method of the backend's. A function a constructor's keyword hands a class
-that keeps it as an attribute of ``self`` is called where the class calls
-that attribute; any other function passed on is called where it is passed.
-A method named on a value whose class the lever cannot tell is followed
-nowhere: each such name of a method that passes the copy's error on is
-listed in :data:`UNRESOLVED`, with why that value's is none of them, and a
-new one fails the lever. A call by a name held in a string (``getattr``, or
-a module ``importlib`` loads) is not followed, nor a name a star import
-binds, nor a handler that names an error by another name than those of
-:data:`CATCHES`; and no module refers, as it loads, to a function that
-passes the copy's error on.
+constructor's call, a call of a module's function whose annotation or
+``return`` names a class, a parameter's annotation, a name a function or a
+module binds to one of those, imported from that module or named on it, and
+an attribute of ``self`` a class annotates or sets from one of those, or of
+any of those values; a value ``threading`` makes has no method of the
+backend's. A function a constructor's keyword hands a class that keeps it as
+an attribute of ``self`` is called where the class calls that attribute; any
+other function passed on is called where it is passed. Any other value is
+one whose class the lever cannot tell, but a literal and a name of a module,
+a class or a function of :data:`APP`, or of what is outside it: a value a
+method returns, an attribute of a subscript or of a call's result among
+them. A method named on such a value is followed nowhere: each such name of
+a method that passes the copy's error on is listed in :data:`UNRESOLVED`,
+with why that value's is none of them, and a new one fails the lever. A call
+by a name held in a string (``getattr``, or a module ``importlib`` loads) is
+not followed, nor a name a star import binds, nor a handler that names an
+error by another name than those of :data:`CATCHES`; a decorator, or a
+context manager but ``suppress``, is read as passing the error on, and a
+function a name binds outside a ``try`` is called where it is bound; and no
+module refers, as it loads, to a function that passes the copy's error on.
 
 So the lever follows calls by name, methods and values passed on, through
 the modules of :data:`APP`, up to the routes, sockets' handlers and
@@ -899,14 +904,16 @@ class _Program:
     bind, each class's bases, and the classes of the values it can tell: a
     function's annotated parameter, a name a function or a module binds to a
     constructor's call or to the call of a function that returns a class's
-    value, by its annotation or a ``return`` of a constructor's call, an
-    attribute of ``self`` a class annotates or sets from such a call or from
-    such a name of its method, and an attribute of any of those."""
+    value, by its annotation or a ``return`` of a constructor's call, such a
+    name of a module imported from it or named on it, an attribute of
+    ``self`` a class annotates or sets from such a call or from such a name of
+    its method, and an attribute of any of those."""
 
     def __init__(self, trees: dict[str, ast.Module]):
         # What the program's own modules import as they load, which its
-        # names are followed through.
+        # names are followed through, and each module by its dotted name.
         self.exports = _exports_of(trees)
+        self.modules = {_dotted(module): module for module in trees}
         self.defs = {module: _scopes(tree) for module, tree in trees.items()}
         self.names = {
             module: (_imports(ast.walk(tree), _package(module)),
@@ -1165,9 +1172,29 @@ class _Program:
         classes = self.value_classes(receiver, module, scope)
         if classes:
             return found | self.methods_named(classes, node.attr), False
-        # A module's name, or a literal: its full name above says what it is.
+        # A literal, or a value whose every full name says what it is: any
+        # other is one the lever cannot tell.
         literal = (ast.Constant, ast.JoinedStr, ast.Dict, ast.List, ast.Set, ast.Tuple)
-        return found, not (bool(named) or isinstance(receiver, literal))
+        said = bool(named) and all(self._says_what_it_is(name) for name in named)
+        return found, not (said or isinstance(receiver, literal))
+
+    def _says_what_it_is(self, name: str) -> bool:
+        """Whether the full name *name* says what its value is: a module, a
+        class or a function of the program, or a name from outside
+        :data:`APP`, whose values have no method of the backend's."""
+        return (name in self.modules or name in self.classes or name in self.functions
+                or not name.startswith(f"{PACKAGE}."))
+
+    def _bound_elsewhere(self, node: ast.AST, bound, own) -> set[str]:
+        """The classes of the value another module of the program binds by
+        the name *node*, a name or an attribute, stands for: its own name of
+        a constructor's call or of what :class:`_Program` reads as one."""
+        found = set()
+        for name in self._qualified(node, bound, own):
+            home, _, attr = name.rpartition(".")
+            if home in self.modules:
+                found |= self.module_types[self.modules[home]].get(attr, set())
+        return found
 
     def value_classes(self, node: ast.AST, module: str, scope: tuple[str, ...],
                       seen: frozenset = frozenset()) -> set[str]:
@@ -1187,10 +1214,14 @@ class _Program:
                         kinds |= self.value_classes(value, module, scope[:depth], seen | {(where, node.id)})
                 if kinds:
                     return self._families(kinds)
-            return self._families(self.module_types[module].get(node.id, set()))
+            kinds = self.module_types[module].get(node.id, set())
+            return self._families(kinds or self._bound_elsewhere(node, bound, own))
         if isinstance(node, ast.Call):
             return self._families(self._made_by(node, bound, own))
         if isinstance(node, ast.Attribute):
+            kinds = self._bound_elsewhere(node, bound, own)
+            if kinds:
+                return self._families(kinds)
             owners = self.value_classes(node.value, module, scope, seen)
             kinds = set().union(*(self.attr_types.get(name, {}).get(node.attr, set())
                                   for owner in owners for name in self.ancestors(owner)))
