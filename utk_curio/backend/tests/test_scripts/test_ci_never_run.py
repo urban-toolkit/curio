@@ -27,11 +27,12 @@ def _load():
 ci_never_run = _load()
 
 
-def _case(classname, name, skipped=None):
+def _case(classname, name, skipped=None, kind="pytest.skip"):
+    """A test case of a JUnit file: passed, or skipped (or, with kind pytest.xfail, xfailed) for *skipped*."""
     if skipped is None:
         return f'<testcase classname="{classname}" name="{name}" time="0.1"/>'
     return (f'<testcase classname="{classname}" name="{name}" time="0">'
-            f'<skipped type="pytest.skip" message="{skipped}"/></testcase>')
+            f'<skipped type="{kind}" message="{skipped}"/></testcase>')
 
 
 def _job(root, job, *cases, file="results.xml"):
@@ -109,19 +110,24 @@ def test_a_known_test_is_a_notice(tmp_path, capsys):
 def test_an_e2e_test_that_skips_fails_the_run_whatever_its_reason(tmp_path, capsys):
     """A browser that gives no WebGPU adapter, a store a run left warm, a
     layout that missed: an e2e test fails there, never skips, even when
-    another job ran it."""
-    _job(tmp_path, "e2e-desktop-2", _case("tests.test_frontend.test_webgpu_view", "test_p[chromium]",
-                                          skipped="no WebGPU adapter: the browser offered none"),
+    another job ran it. An xfail is a skip in the JUnit file, and fails too."""
+    _job(tmp_path, "e2e-desktop-2",
+         _case("tests.test_frontend.test_webgpu_view", "test_p[chromium]",
+               skipped="no WebGPU adapter: the browser offered none"),
+         _case("tests.test_frontend.test_layout_e2e", "test_q[chromium]",
+               skipped="a layout that missed", kind="pytest.xfail"),
          file="e2e.xml")
     _record(tmp_path, "e2e-desktop-2", {})
     _job(tmp_path, "test-gpu", _case("tests.test_frontend.test_webgpu_view", "test_p[chromium]"),
-         file="e2e.xml")
+         _case("tests.test_frontend.test_layout_e2e", "test_q[chromium]"), file="e2e.xml")
     _record(tmp_path, "test-gpu", {})
     code, out = _check(tmp_path, capsys, "e2e-desktop-2", "test-gpu")
     assert code == 1, out
     assert ("::error::tests.test_frontend.test_webgpu_view::test_p[chromium] skipped in e2e-desktop-2 "
             "(no WebGPU adapter: the browser offered none)") in out
-    assert "1 e2e skip(s)" in out
+    assert ("::error::tests.test_frontend.test_layout_e2e::test_q[chromium] skipped in e2e-desktop-2 "
+            "(a layout that missed)") in out
+    assert "2 e2e skip(s)" in out
     assert "ran in no job" not in out
 
 

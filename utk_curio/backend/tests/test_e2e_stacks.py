@@ -4,18 +4,27 @@ A test that needs something of its stack says so with a marker, and a run
 deselects it where its stack cannot run it: never a skip. These check the -m
 rule each kind adds, against pytest's own reading of it, the reasons a run
 records for what it leaves out, the session's check of the stack, the setup's
-last check and what the collection refuses, on stand-ins for pytest's items
-and config. test_e2e_runner_split.py checks the same on the real suite.
+last check, what the collection refuses and the old guards that now fail, on
+stand-ins for pytest's items and config. test_e2e_runner_split.py checks, on
+the real suite, the record a run writes and the listing of a filtered run.
 """
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from _pytest.mark.expression import Expression
 
-from utk_curio.backend.tests.test_frontend import stacks
+from utk_curio.backend.tests.test_frontend import fixtures, stacks
+from utk_curio.backend.tests.test_frontend.utils import auth as auth_utils
+from utk_curio.backend.tests.test_frontend.utils import environment as environment_utils
+
+#: The e2e suite's folder: the plugin judges the tests under it and none elsewhere.
+E2E = Path(__file__).resolve().parent / "test_frontend"
 
 #: Every marker the rules name.
 MARKERS = ("accounts", "no_accounts", "no_project", "needs_parallel", "stress", "tour", "gallery")
@@ -33,10 +42,10 @@ def _selects(expression: str, markers: set[str]) -> bool:
     return Expression.compile(expression).evaluate(lambda name, **_: name in markers)
 
 
-def _item(*marks, nodeid="tests/test_frontend/test_x.py::test_y[chromium]"):
-    """A collected item that carries *marks*, each ``(name, *args)``."""
+def _item(*marks, nodeid="tests/test_frontend/test_x.py::test_y[chromium]", path=None):
+    """A collected item, in the file at *path*, that carries *marks*, each ``(name, *args)``."""
     marks = [SimpleNamespace(name=name, args=tuple(args)) for name, *args in marks]
-    return SimpleNamespace(nodeid=nodeid, iter_markers=lambda: iter(marks),
+    return SimpleNamespace(nodeid=nodeid, path=path, iter_markers=lambda: iter(marks),
                            get_closest_marker=lambda name: next((m for m in marks if m.name == name), None))
 
 
@@ -113,6 +122,19 @@ def test_a_test_its_stack_cannot_run_fails_its_setup_should_it_run(monkeypatch):
     stacks.Selection("", {}, {}).pytest_runtest_setup(item)
 
 
+def test_the_plugin_judges_only_the_tests_under_test_frontend():
+    """The e2e conftest loads in the unit suite's session too: a test of
+    another folder, even one marked for a stack it is not on, is no test the
+    plugin may fail."""
+    inside = _item(("accounts",), path=E2E / "test_x_e2e.py")
+    outside = _item(("accounts",), path=Path(__file__))
+    assert stacks.is_e2e(inside)
+    assert not stacks.is_e2e(outside)
+    with pytest.raises(pytest.fail.Exception, match="it is marked accounts"):
+        stacks.Selection("isolated", {}, {}).pytest_runtest_setup(inside)
+    stacks.Selection("isolated", {}, {}).pytest_runtest_setup(outside)
+
+
 def test_the_session_checks_the_stack_is_the_kind_the_run_declares():
     assert stacks.stack_problem(FULL, "") is None
     assert stacks.stack_problem({**FULL, "curio_no_auth": True, "allow_guest_login": False}, "isolated") is None
@@ -131,6 +153,21 @@ def test_a_stack_with_accounts_must_let_guests_sign_in():
     assert "ALLOW_GUEST_LOGIN=1" in stacks.stack_problem(no_guests, "")
     both = stacks.stack_problem({**no_guests, "curio_no_auth": True}, "")
     assert "set CURIO_E2E_STACK=isolated" in both and "ALLOW_GUEST_LOGIN" not in both
+
+
+def test_the_session_fails_a_stack_that_is_not_the_kind_it_declares_and_passes_the_right_one(monkeypatch):
+    """curio_servers checks the stack once its servers answer (fixtures.py): a
+    wrong stack fails with the problem's text, which every test then shows."""
+    url = "http://127.0.0.1:5002"
+    monkeypatch.setenv(stacks.STACK, "isolated")
+    monkeypatch.setattr(stacks, "public_config", lambda backend_url: FULL)
+    problem = stacks.stack_problem(FULL, "isolated", url)
+    assert problem
+    with pytest.raises(pytest.fail.Exception,
+                       match=re.escape(f"The e2e stack at {url} is not the kind this run declares: {problem}.")):
+        fixtures._check_the_stack(url)
+    monkeypatch.setattr(stacks, "public_config", lambda backend_url: {**FULL, "curio_no_auth": True})
+    assert fixtures._check_the_stack(url) is None
 
 
 class _Answer:
@@ -153,7 +190,7 @@ class _Answer:
 
 
 def test_the_public_config_is_asked_again_when_a_request_drops(monkeypatch):
-    asked = []
+    asked, slept = [], []
 
     def answers_the_third_time(request, timeout):
         asked.append(request.full_url)
@@ -165,14 +202,18 @@ def test_the_public_config_is_asked_again_when_a_request_drops(monkeypatch):
         asked.append(request.full_url)
         raise OSError("connection refused")
 
-    monkeypatch.setattr(stacks.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(stacks.time, "sleep", slept.append)
     monkeypatch.setattr(stacks, "urlopen", answers_the_third_time)
     assert stacks.public_config("http://backend") == {"curio_no_auth": False}
     assert asked == ["http://backend/api/config/public"] * 3
+    # Two attempts followed another, each after a wait of 2 s.
+    assert slept == [2, 2]
     asked.clear()
+    slept.clear()
     monkeypatch.setattr(stacks, "urlopen", never_answers)
     assert stacks.public_config("http://backend", attempts=2) is None
     assert len(asked) == 2
+    assert slept == [2]
 
 
 @pytest.mark.parametrize("body", [b"[]", b'"ok"', b"3", b"null"], ids=["array", "string", "number", "null"])
@@ -237,6 +278,21 @@ def test_a_run_records_every_reason_it_left_a_test_out(monkeypatch):
     assert stacks.Selection("", {}, {}).reasons(config, _item()) == ["other"]
 
 
+@pytest.mark.parametrize("runner, webgpu, reasons", [
+    ("utk", False, ["runner desktop"]),
+    ("desktop", True, ["runner utk"]),
+    ("utk", True, ["other"]),
+    ("desktop", False, ["other"]),
+], ids=["utk-without-webgpu", "desktop-with-webgpu", "utk-with-webgpu", "desktop-without-webgpu"])
+def test_a_run_records_the_other_runner_as_why_it_left_a_test_out(monkeypatch, runner, webgpu, reasons):
+    """A run on one runner leaves out the tests of the other, in both
+    directions; a test that belongs on its runner has no runner reason."""
+    monkeypatch.setattr(stacks.runner_split, "item_needs_webgpu", lambda item: webgpu)
+    config = _config(videos=False, examples=True, live_eval=False)
+    selection = stacks.Selection("", {}, {"CURIO_E2E_RUNNER": runner})
+    assert selection.reasons(config, _item()) == reasons
+
+
 def test_the_record_is_written_beside_the_junit_by_one_process(tmp_path):
     config = SimpleNamespace(option=SimpleNamespace(xmlpath=str(tmp_path / "ci-report" / "e2e.run2.xml")))
     stacks.Selection("isolated", {}, {"PYTEST_XDIST_WORKER": "gw1"})._write(config, {"t::a": ["other"]})
@@ -264,3 +320,28 @@ def test_register_adds_the_markers_and_the_rule_and_installs_the_plugin(monkeypa
     assert [line.split(":", 1)[0] for _, line in lines] == list(stacks.MARKERS)
     selection = plugins["curio-e2e-stacks"]
     assert (selection.stack, list(selection.not_applicable)) == ("isolated", ["only_workflows"])
+
+
+@pytest.mark.parametrize("guard, instead", [
+    ("require_user_auth", "mark the test pytest.mark.accounts"),
+    ("require_project_page", "delete the call"),
+    ("require_no_project_mode", "mark the test pytest.mark.no_project"),
+])
+def test_a_guard_that_used_to_skip_fails_and_says_what_to_do_instead(guard, instead):
+    """A module written before the markers still imports and calls its guard:
+    the test fails, naming the marker to use or the call to delete."""
+    with pytest.raises(pytest.fail.Exception, match=re.escape(f"{guard}() no longer skips a test: {instead}")):
+        getattr(environment_utils, guard)()
+
+
+def test_signing_up_fails_on_a_stack_without_accounts_and_goes_on_to_the_form_with_them(monkeypatch):
+    """signup_e2e_user asks auth.py's own auth_enabled_env, where a patch goes."""
+    page = mock.MagicMock()
+    monkeypatch.setattr(auth_utils, "auth_enabled_env", lambda: False)
+    with pytest.raises(pytest.fail.Exception,
+                       match=r"signup_e2e_user signs up through the form.*pytest\.mark\.accounts"):
+        auth_utils.signup_e2e_user(page, "http://frontend", name="Ada", username="ada")
+    assert page.mock_calls == []
+    monkeypatch.setattr(auth_utils, "auth_enabled_env", lambda: True)
+    auth_utils.signup_e2e_user(page, "http://frontend", name="Ada", username="ada")
+    page.goto.assert_called_once_with("http://frontend/auth/signup")

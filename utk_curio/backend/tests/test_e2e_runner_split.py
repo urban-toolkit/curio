@@ -381,7 +381,11 @@ class NoTestIsLostTest(unittest.TestCase):
         for nodeids, record in ((self.everything, accounts), (self.isolated, isolated)):
             ran, left_out = set(self.keys(nodeids)), record["deselected"]
             self.assertFalse(ran & set(left_out), "a test both selected and recorded as deselected")
-            self.assertTrue(all(left_out.values()), "a test recorded without a reason")
+            # Neither collection passes a -k, a runner or a part, so every test
+            # it drops has a reason of its stack's. "other" is how a drop that
+            # the plugin cannot name is recorded (Selection.reasons).
+            unnamed = sorted(test for test, reasons in left_out.items() if reasons == ["other"])
+            self.assertEqual(unnamed, [], "tests left out by something the plugin cannot name")
             suites.append(ran | set(left_out))
         self.assertEqual(suites[0], suites[1], "the two kinds of stack collect different suites")
         nowhere = sorted(test for test in set(accounts["deselected"]) & set(isolated["deselected"])

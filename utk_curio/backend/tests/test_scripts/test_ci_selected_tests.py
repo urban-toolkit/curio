@@ -207,6 +207,27 @@ def test_a_known_test_is_excused_and_an_e2e_test_that_skipped_is_not(tmp_path):
     ]
 
 
+def test_a_known_e2e_test_that_skipped_fails_the_run_too(tmp_path, capsys, monkeypatch):
+    """KNOWN excuses a test that ran nowhere, not one that skipped: a known e2e
+    test with a skipped result fails the run like any other, though it is
+    still not named as a listed test that did not run."""
+    classname = "tests.test_frontend.test_no_project_menu"
+    name = "test_file_menu_has_no_orphan_divider_in_no_project_mode[chromium]"
+    known = f"{classname}::{name}"
+    other = "tests.test_frontend.test_spa_deep_link_e2e::test_deep_link[chromium]"
+    assert known in selected._never_run().KNOWN
+    inputs = tmp_path / "inputs"
+    _job(inputs, "e2e-desktop-1", _case(classname, name, skipped="CURIO_NO_PROJECT"),
+         _case("tests.test_frontend.test_spa_deep_link_e2e", "test_deep_link[chromium]"))
+    listing = _listing(tmp_path / "selected", {"test-gpu": [], "e2e-desktop-1": [known, other]})
+    monkeypatch.setenv("CURIO_TESTS", "")
+    assert selected.main(["check", str(inputs), str(listing), "--remint-filter", "no_project or test_deep_link"]) == 1
+    out = capsys.readouterr().out
+    assert out.count("::error::") == 1, out
+    assert (f"::error::{known} skipped in e2e-desktop-1 (CURIO_NO_PROJECT): an e2e test is deselected "
+            "where its stack cannot run it, never skipped") in out
+
+
 def test_a_selected_test_only_test_isolated_runs_is_named_as_one_a_filtered_run_cannot_run(tmp_path):
     """test-isolated starts on no filtered run, so a selected test that only
     its stack runs (marked no_accounts) ran nowhere: it fails, named so, and
