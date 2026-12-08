@@ -259,16 +259,16 @@ def apply(flow, request: dict[str, Any]) -> dict[str, Any]:
     name = str(request.get(NAME) or request["datasetId"])
     with install_locks({dataset_dir(flow.owner_key, dir_name): name for dir_name in dir_names}):
         copied: list[Path] = []
-        cached: list[Path] = []
         try:
             for dir_name in dir_names:
                 target = _copy(store, flow.owner_key, dir_name)
                 if target is not None:
                     copied.append(target)
             if store and request.get("format") == "collection":
-                cached = _copy_cached_files(store, flow.owner_key, str(request["datasetId"]), name)
+                # The last step: a copy of cached files that stops partway
+                # takes back what it copied itself.
+                _copy_cached_files(store, flow.owner_key, str(request["datasetId"]), name)
         except Exception:
-            _forget_cached_files(flow.owner_key, str(request.get("datasetId")), cached)
             for target in copied:
                 _forget_copy(flow.owner_key, target)
             raise
@@ -423,24 +423,6 @@ def _copy_file(source, name: str, target, part: str, dataset_name: str) -> bool:
     with handle:
         carry.copy_open_file(handle, target, part, dataset_name)
     return True
-
-
-def _forget_cached_files(user_key: str, dataset_id: str, copied: list[Path]) -> None:
-    """Remove the files *copied* (:func:`_copy_cached_files`) from the media
-    cache of *user_key*, by name in the collection's folder, reached by
-    descriptor."""
-    from utk_curio.backend.app.discovery.infrastructure import media_dirs
-    from utk_curio.sandbox.isolation import exec_folders
-
-    if not copied:
-        return
-    try:
-        folder = media_dirs.media_folder(user_key, "objects", dataset_id)
-    except (FileNotFoundError, exec_folders.LinkRefused):  # nothing of it is left
-        return
-    with folder:
-        for path in copied:
-            folder.remove(path.name)
 
 
 def _forget_copy(owner_key: str, target: Path) -> None:
