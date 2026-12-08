@@ -13,7 +13,8 @@
 
 Either way the caller gets a :class:`ReadResult`, or :class:`ReadRefused`
 with the status and words to answer, or :class:`ReadFailed` when the read's
-process ended without a result.
+process ended without a result: :class:`ReadStopped` when it was stopped,
+over its memory budget among others.
 """
 from __future__ import annotations
 
@@ -64,6 +65,12 @@ class ReadRefused(Exception):
 class ReadFailed(Exception):
     """A read whose process ended without a result, or whose result the
     sandbox refused: why, in words a page shows."""
+
+
+class ReadStopped(ReadFailed):
+    """A read whose process was stopped, or ended, before it wrote a result:
+    past its time or its memory budget, among others, in the words
+    :data:`READ_DEATH_WORDS` gives, which name no folder."""
 
 
 def artifact(art_id, *, session_id=None, saved_path=None, rows=None) -> dict:
@@ -455,7 +462,7 @@ def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
         except supervisor.IsolatedExecutionError as exc:
             raise ReadFailed(f"This read could not be made in a process of its own: {exc}") from exc
         if died is not None:
-            raise ReadFailed(died)
+            raise ReadStopped(died)
         result = _result(folder, read_result(folder))
         done = True
         return result

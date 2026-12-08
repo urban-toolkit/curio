@@ -116,9 +116,12 @@ def _relay_sandbox_reply(resp, *, label, file_name, t0, error_prefix=None):
 
 #: The refusals of a read whose words ``/get`` and ``/get-preview`` answer,
 #: by their status and code (``sandbox/app/api.py``): the sandbox could not
-#: run code, or a dict or list output's JSON holds more than the sandbox
-#: reads or cannot be decompressed (``parsers._held_json``).
-RELAYED_REFUSALS = frozenset({(503, 'runner-unavailable'), (400, 'too-large'), (500, 'unreadable')})
+#: run code, a dict or list output's JSON holds more than the sandbox reads
+#: or cannot be decompressed (``parsers._held_json``), or the read's process
+#: was stopped, over its memory budget among others (``reads.ReadStopped``).
+RELAYED_REFUSALS = frozenset({
+    (503, 'runner-unavailable'), (400, 'too-large'), (500, 'unreadable'), (500, 'read-stopped'),
+})
 
 
 def _refusal_in(resp):

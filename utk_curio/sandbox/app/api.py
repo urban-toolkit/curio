@@ -435,7 +435,9 @@ def _envelope_read_in_a_child(art_id, session_id, isolation, max_rows=None):
     geo table or a node's JSON, read in a process of its own (``reads.read``,
     ``artifact.envelope``): the envelope that read wrote, streamed from its
     folder, a geo table's first *max_rows* rows when it is given, read no
-    further. A read that answered with a refusal is answered with it."""
+    further. A read that answered with a refusal is answered with it, and
+    one whose process was stopped, over its memory budget among others,
+    500 ``read-stopped`` in the words that say why (``reads.ReadStopped``)."""
     from utk_curio.sandbox import reads
 
     try:
@@ -452,7 +454,18 @@ def _envelope_read_in_a_child(art_id, session_id, isolation, max_rows=None):
             'message': str(refused),
             'fileName': art_id,
         }), refused.status
+    except reads.ReadStopped as stopped:
+        return _read_stopped(stopped, '/get', art_id)
     return _streamed(result, reads.ENVELOPE_FILE, mimetype=app.json.mimetype)
+
+
+def _read_stopped(stopped, route, art_id):
+    """The answer of *route* to a read of *art_id* whose process was stopped
+    (``reads.ReadStopped``): 500 ``read-stopped`` in its words, which the
+    backend relays. An expected stop, so the log gets a line, not a
+    traceback."""
+    print(f"[sandbox {route}] read stopped  fileName={art_id}: {stopped}", file=sys.__stderr__, flush=True)
+    return jsonify({'error': 'read-stopped', 'message': str(stopped), 'meta': None, 'fileName': art_id}), 500
 
 
 def _streamed(result, name, *, mimetype, headers=None):
@@ -1201,6 +1214,8 @@ def get_raster():
             'message': f'no raster artifact {art_id}',
             'fileName': art_id,
         }), 404
+    except reads.ReadStopped as stopped:
+        return _read_stopped(stopped, '/raster', art_id)
     except Exception as e:
         print(f"[sandbox /raster] failed  fileName={art_id}\n"
               f"{_tb.format_exc()}", file=sys.__stderr__, flush=True)
@@ -1474,7 +1489,8 @@ def read_for_the_backend():
     Answers ``{json}``, the read's answer, or the file the read wrote,
     streamed, with its answer in the ``X-Curio-Read`` header. A read that
     answered with a refusal is answered with its status and ``{error,
-    message, meta}``; one that ended without a result, 500. A file outside
+    message, meta}``; one that ended without a result, 500 ``read-failed``,
+    or ``read-stopped`` when its process was stopped. A file outside
     the folders a read is made from, or named by a link, is refused, 403,
     and nothing is read; a file that passes is read at the path its check
     found, its folder's links followed (``reads.file_the_backend_names``).
@@ -1498,7 +1514,8 @@ def read_for_the_backend():
     except reads.ReadRefused as refused:
         return jsonify({'error': refused.code, 'message': str(refused), 'meta': refused.meta}), refused.status
     except reads.ReadFailed as failed:
-        return jsonify({'error': 'read-failed', 'message': str(failed), 'meta': None}), 500
+        stopped = isinstance(failed, reads.ReadStopped)
+        return jsonify({'error': 'read-stopped' if stopped else 'read-failed', 'message': str(failed), 'meta': None}), 500
     except Exception as e:  # noqa: BLE001 - the backend is told what failed
         import traceback as _tb
 
