@@ -534,12 +534,15 @@ def _not_drawn(found: Located, refused) -> DiscoveryError:
     refused (``reads.ReadRefused``): a file with no such picture, 415 in
     the read's words; a file in a media folder that is not there, or that is
     a link or no regular file, 404, as one that is not found; a read that
-    cannot be made now, 503; anything else, 415, saying why."""
+    cannot be made now, 503; anything else, 415, saying why, a read stopped
+    past its time or its memory budget among them, which asking again would
+    not draw, as with isolation off (``test_media_reads.py``'s
+    ``test_a_thumbnail_whose_read_is_stopped_over_its_budget_is_not_asked_for_again``)."""
     if refused.code == "no-picture":
         return MediaUnavailable(str(refused))
     if found.held is not None and refused.status in (403, 404, 422) and refused.code != "undrawable":
         return ResourceNotFound(f"{found.row.relpath} is not there now")
-    if refused.status >= 500:
+    if refused.status >= 500 and refused.code != "read-stopped":
         return DrawingUnavailable(f"{found.row.relpath} cannot be drawn now: {refused}"[:200])
     return MediaUnavailable(f"{found.row.relpath} could not be drawn: {refused}"[:200])
 
