@@ -44,7 +44,7 @@ PLAY_BYTES = b"a,b\n3,4\n"
 
 @pytest.fixture()
 def alice(file_db_app):
-    """alice and her session token, in the file database."""
+    """alice, signed in, in the file database."""
     from utk_curio.backend.app.users.models import User, UserSession
 
     user = User(username="alice", name="Alice", email="alice@test.com")

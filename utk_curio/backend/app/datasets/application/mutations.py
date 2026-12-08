@@ -1374,9 +1374,10 @@ class CatalogMutations:
         words, and what the add added before it is taken back: the ref of
         each member it added to the dataflow, and each folder its copies made
         where the account's store held none, with its index row
-        (``InstallResult.made``). A folder the store held stays: one found
-        whole as it was, and one that was not whole, which the add's copy
-        replaced, as that whole copy."""
+        (``InstallResult.made``). A member's folder the store held stays: as
+        it was where it held the member's data file, and as the add's whole
+        copy where the add replaced one that did not. Collections listed with
+        a member are not taken back."""
         from utk_curio.backend.app.datasets.install import copy as dataset_copy
 
         member_ids = self._layer_group_member_ids(dataflow_id, group_id)
@@ -1722,9 +1723,10 @@ class CatalogMutations:
         afterwards, whatever stopped it, where her own copy was not whole,
         says so in words that say why, and leaves the entry and what was kept
         for it as they were. An entry that gives no copy, in a folder not
-        named ``<id>@<major>``, with no manifest, with one that does not load
-        or names another folder, or with no data file of its own, is
-        unpublished with none. A delete whose copy could not be restored,
+        named ``<id>@<major>``, with no manifest, with one that names another
+        folder, or with no data file of its own, is unpublished with none; one
+        whose manifest cannot be read is refused first
+        (:meth:`_assert_is_publisher`). A delete whose copy could not be restored,
         which removes that copy next anyway, unpublishes with none
         (*keep_own_copy* false).
         """

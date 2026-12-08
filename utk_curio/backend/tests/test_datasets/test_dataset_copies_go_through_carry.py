@@ -435,7 +435,8 @@ REACHED = {
     ),
     ("datasets/application/mutations.py", "CatalogMutations._install_layer_group"): Reached(
         "loops", ADDS,
-        "an add of a layer group, a member at a time: what the add added taken back when one fails",
+        "an add of a layer group, a member at a time: when one fails, the refs the add added and the folders its "
+        "copies made where the store held none taken back",
         ("add-layer-group",),
     ),
     ("datasets/application/mutations.py", "CatalogMutations._list_collections_named"): Reached(

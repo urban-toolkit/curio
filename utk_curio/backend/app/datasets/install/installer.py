@@ -66,7 +66,8 @@ class InstallResult:
     folder, with *replaced* as each installer sets it. *made*, which only
     :func:`install_dataset_from_catalog` sets, says the install made the
     folder where the store held none: false where that install found the
-    folder whole and left it, or replaced a folder that was not whole."""
+    folder holding its data file and left it as it was, or replaced a
+    folder that did not hold it."""
 
     manifest: DatasetManifest
     dest: Path
