@@ -1142,23 +1142,30 @@ MEDIA = "media"
 
 def _account_media(account: Folder, uid) -> Folder:
     """:data:`MEDIA` in *account*, the folder of the account whose system
-    account is *uid*: made when it is not there, a link or anything else
-    that is not a folder there removed and a folder made in its place, and
-    settled as the account's at ``MEDIA_MODES[0]``
-    (:func:`settle_account_folder`), whoever made it, the server or a run of
-    the account under its own mask, so that its group passes through it by
+    account is *uid*, settled as the account's at ``MEDIA_MODES[0]``
+    (:func:`_settled_folder`), whoever made it, the server or a run of the
+    account under its own mask, so that its group passes through it by
     name. One of another owner raises :class:`LinkRefused`."""
+    return _settled_folder(account, MEDIA, uid, MEDIA_MODES[0])
+
+
+def _settled_folder(parent: Folder, name, uid, mode) -> Folder:
+    """The folder *name* in *parent*: made when it is not there, a link or
+    anything else that is not a folder there removed and a folder made in
+    its place, and settled as the account *uid*'s at *mode*
+    (:func:`settle_account_folder`), whoever made it. One of another owner
+    raises :class:`LinkRefused`, and is left closed."""
     try:
-        media = account.child(MEDIA, create=True, mode=MEDIA_MODES[0], owner=uid, group=uid)
+        folder = parent.child(name, create=True, mode=mode, owner=uid, group=uid)
     except LinkRefused:
-        account.remove(MEDIA)
-        media = account.child(MEDIA, create=True, mode=MEDIA_MODES[0], owner=uid, group=uid)
+        parent.remove(name)
+        folder = parent.child(name, create=True, mode=mode, owner=uid, group=uid)
     try:
-        settle_account_folder(media, uid, MEDIA_MODES[0])
+        settle_account_folder(folder, uid, mode)
     except OSError:
-        media.close()
+        folder.close()
         raise
-    return media
+    return folder
 
 
 def settle_account_folder(folder: Folder, uid, mode) -> None:
@@ -1193,27 +1200,23 @@ def prepare_visitors_work(shared_data_dir, uid, *, docs=None) -> str:
     guest account's media folder, ``users/guest/media/``, which is settled
     first as the account's (:func:`_account_media`), so their account passes
     through it by the account's group, whoever made it; the hosted guests'
-    account's alone at ``0700`` (:func:`settle_account_folder`), with a
-    ``docs`` link to *docs* as :func:`prepare_account` lays one, all by
-    descriptor. A link, anything else that is not a folder, or a folder of
-    another owner, such as one a run of the shared guest account made, where
-    it belongs is removed with what it holds, and a folder made in its
-    place. Returns its path, where the run works and makes its run's
-    folder."""
+    account's alone at ``0700`` (:func:`_settled_folder`), with a ``docs``
+    link to *docs* as :func:`prepare_account` lays one, all by descriptor.
+    A link, anything else that is not a folder, or a folder of another
+    owner, such as one a run of the shared guest account made, where it
+    belongs is removed with what it holds, and a folder made in its place
+    and settled as theirs; one of another owner there still raises
+    :class:`LinkRefused`, so their run stops. Returns its path, where the
+    run works and makes its run's folder."""
     from utk_curio.sandbox.isolation import accounts
 
     with account_own_folder(shared_data_dir, accounts.GUEST_KEY, accounts.BASE, create=True) as guest, \
             _account_media(guest, accounts.BASE) as media:
         try:
-            work = media.child(VISITORS, create=True, mode=0o700, owner=uid, group=uid)
-            try:
-                settle_account_folder(work, uid, 0o700)
-            except OSError:
-                work.close()
-                raise
+            work = _settled_folder(media, VISITORS, uid, 0o700)
         except LinkRefused:
             media.remove(VISITORS)
-            work = media.child(VISITORS, create=True, mode=0o700, owner=uid, group=uid)
+            work = _settled_folder(media, VISITORS, uid, 0o700)
         with work:
             if docs is not None:
                 _link_docs(work, os.fspath(docs))
