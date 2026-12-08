@@ -1373,18 +1373,6 @@ def _is_raster(header) -> bool:
     return header[:4] in _TIFF_SIGNATURES or header.lstrip().startswith(_VRT_START)
 
 
-def saved_output_is_raster(path) -> bool:
-    """Whether the saved output's file at *path* holds a raster, told as
-    :func:`_decode_output_file` tells one, without opening it as one."""
-    path = Path(path)
-    try:
-        with open(path, "rb") as handle:
-            header = handle.read(64)
-    except OSError:
-        return False
-    return not _is_parquet(header, path) and _is_raster(header)
-
-
 def saved_output_kind(path) -> str:
     """The kind of store row the saved output's file at *path* reads as,
     told as :func:`_decode_output_file` tells it, by its first bytes, its
