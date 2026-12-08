@@ -863,9 +863,6 @@ PROPERTIES = frozenset({"property", "cached_property"})
 #: The decorators of a property's other parts, which bind no other value.
 PROPERTY_PARTS = frozenset({"setter", "deleter", "getter"})
 
-#: The decorators that make a function one that makes a context manager.
-MANAGERS = frozenset({"contextmanager", "asynccontextmanager"})
-
 #: The expressions whose value is a literal's.
 LITERALS = (ast.Constant, ast.JoinedStr, ast.Dict, ast.List, ast.Set, ast.Tuple)
 
@@ -969,6 +966,19 @@ def _last(node: ast.AST) -> str:
 def _decorated(node: ast.AST) -> set[str]:
     """The last part of the name of each decorator of *node*."""
     return {_last(item.func if isinstance(item, ast.Call) else item) for item in getattr(node, "decorator_list", [])}
+
+
+def _read_where_it_is(node: ast.AST) -> list[ast.AST]:
+    """What *node*, a function's, a class's or a lambda's definition, reads
+    where it is as it runs: its decorators, its bases and keywords, and its
+    defaults; nothing for any other node."""
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+        return []
+    arguments = getattr(node, "args", None)
+    parts = [*getattr(node, "decorator_list", ()), *getattr(node, "bases", ()),
+             *(keyword.value for keyword in getattr(node, "keywords", ())),
+             *getattr(arguments, "defaults", ()), *getattr(arguments, "kw_defaults", ())]
+    return [part for part in parts if part is not None]
 
 
 class _Binding(NamedTuple):
@@ -1170,6 +1180,8 @@ class _Program:
                         bind(argument.arg, "packed")
 
             def walk(item: ast.AST) -> None:
+                for part in _read_where_it_is(item):
+                    walk(part)
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     inside = (*path, item.name)
                     if isinstance(item, ast.ClassDef):
@@ -1179,12 +1191,11 @@ class _Program:
                     visit(item, inside, "class" if isinstance(item, ast.ClassDef) else "function")
                     return
                 if isinstance(item, ast.Lambda):
-                    return
-                if isinstance(item, COMPREHENSIONS):
-                    for part in item.generators:
-                        walk(part.iter)
-                        for test in part.ifs:
-                            walk(test)
+                    # Its body binds names of its own; a setattr in it
+                    # stores an attribute.
+                    for sub in ast.walk(item.body):
+                        if isinstance(sub, ast.Call):
+                            self._read_setattr(sub, module, path)
                     return
                 if isinstance(item, ast.Assign):
                     for target in item.targets:
@@ -1223,9 +1234,10 @@ class _Program:
                 walk(statement)
 
         visit(tree, (), "module")
-        # A name a function declares global or nonlocal is bound where it lives.
+        # A name a function or a class declares global or nonlocal is bound
+        # where it lives.
         for path, here in scopes.items():
-            if here.kind != "function":
+            if not path:
                 continue
             for name in here.globals:
                 scopes[()].binds.setdefault(name, []).extend(here.binds.pop(name, []))
@@ -1420,7 +1432,8 @@ class _Program:
         binds = list(self.scopes[module][home].binds.get(name, ()))
         if not home:
             binds += [binding for receiver, binding in self.stores.get(name, ())
-                      if (MODULE, _dotted(module)) in self.tell(receiver, binding.module, binding.scope).kinds]
+                      for told in [self.tell(receiver, binding.module, binding.scope)]
+                      if not told.whole or (MODULE, _dotted(module)) in told.kinds]
         if binds:
             return _join(self._bound(binding) for binding in binds)
         inside = f"{_dotted(module)}.{name}"
@@ -1493,7 +1506,7 @@ class _Program:
             if decorators & PROPERTY_PARTS:
                 continue
             own = list(_own_nodes(node))
-            if decorators & MANAGERS or isinstance(node, ast.AsyncFunctionDef) \
+            if isinstance(node, ast.AsyncFunctionDef) \
                     or any(isinstance(sub, (ast.Yield, ast.YieldFrom)) for sub in own):
                 parts.append(_NOTHING)
                 continue
@@ -1645,7 +1658,7 @@ def _graph(trees: dict[str, ast.Module]) -> _Graph:
                     (target, catching, looping) for target in found if target != where)
             elif found:
                 graph.at_import.setdefault(where, set()).update(found)
-            if untold and in_function:
+            if untold:
                 graph.untold.setdefault(where, set()).add(node.attr)
             if isinstance(node, (ast.Try, getattr(ast, "TryStar", ast.Try))):
                 caught = any(_catches(handler) for handler in node.handlers)
