@@ -8,10 +8,10 @@ and handed to the read (``reads.held_file``), or by its path in a server
 whose isolation is off. It is decoded only as the format its first bytes say
 it is, and only by the one reader :data:`KIND_READERS` names for that
 format, opened through ``geo_open``: Pillow reads images (lazily for their
-details: the header, EXIF and GPS, never the pixels), PyAV video and audio
-containers, and rasterio georeferenced rasters. A raster given as an open
-file is read through that file alone, a part at a time: GDAL finds no other
-file beside it, no sidecar among them.
+details: the header, EXIF and GPS, never the pixels), PyAV the video and
+audio formats it opens, and rasterio georeferenced rasters. A raster given
+as an open file is read through that file alone, a part at a time: GDAL
+finds no other file beside it, no sidecar among them.
 
 A file whose details cannot be read says why in its ``probe_error`` rather
 than raising, so one bad file costs its own details and never the others'.
@@ -32,7 +32,7 @@ from utk_curio.sandbox.reads import geo_open
 #: The first bytes of a TIFF, a BigTIFF among them, in either byte order.
 TIFF_SIGNATURES = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
 
-#: How long a read may spend on one container before it is given up on.
+#: How long a read may spend on one video or recording before it is given up on.
 AV_TIMEOUT_SECONDS = 20
 
 #: A thumbnail's longest side, in pixels, and the quality of its JPEG.
@@ -180,8 +180,8 @@ def open_raster(source):
 
 
 def open_container(source, kind: str):
-    """*source*, a path or a file open to read, opened by PyAV as the
-    container its first bytes say it is."""
+    """*source*, a path or a file open to read, opened by PyAV in the one
+    format its first bytes say it is."""
     return geo_open.container(
         str(source) if _is_path(source) else source, reader_for(kind, source), timeout=AV_TIMEOUT_SECONDS,
     )

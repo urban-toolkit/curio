@@ -10,9 +10,9 @@ from __future__ import annotations
 import json
 import re
 
-#: A JSON string, as a pattern: its characters and its escapes. Each repeat
-#: in these patterns is possessive, so a check reads its text once,
-#: holding nothing more than the text.
+#: A JSON string, as a pattern: its characters and its backslash sequences.
+#: Each repeat in these patterns is possessive, so a check reads its text
+#: once, holding nothing more than the text.
 JSON_STRING = r'"(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+"'
 #: A JSON number, as a pattern.
 JSON_NUMBER = r'-?+(?:0|[1-9][0-9]*+)(?:\.[0-9]++)?+(?:[eE][+-]?+[0-9]++)?+'
