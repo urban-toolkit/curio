@@ -23,6 +23,7 @@ and what the frontend renders.
 """
 
 import collections
+import contextlib
 import os
 import threading
 
@@ -431,19 +432,29 @@ def read_limits(config):
     return {**config.limits, "memory_mb": READ_MEMORY_MB}
 
 
+#: The reads a collection's add makes several at once, those that describe
+#: its files: together they take at most every read slot but one, at least
+#: one, however many adds make them, so any other read, a view's among them,
+#: finds a slot free (``IsolationConfig.add_slot``,
+#: ``test_confined_reads.py``'s
+#: ``test_a_views_read_is_served_while_adds_reads_hold_the_slots_they_may_take``).
+ADD_READS = frozenset({"collection.probe"})
+
+
 def execute_read(request, *, config, descriptors=()):
     """Make the read *request* asks for (``protocol.build_read_request``) in
     a child of its own, forked by the zygote and confined as a node run is,
-    once a read slot is free, with *descriptors*, the files the read takes
-    open, sent with its request. Returns None when the child ended as it
-    should, its result in its scratch directory (``reads.read_result``); else
-    what a read whose child died answers (``reads.READ_DEATH_WORDS``),
+    once a read slot is free, a read of :data:`ADD_READS` once one of the
+    slots those share is free first, with *descriptors*, the files the read
+    takes open, sent with its request. Returns None when the child ended as
+    it should, its result in its scratch directory (``reads.read_result``);
+    else what a read whose child died answers (``reads.READ_DEATH_WORDS``),
     counted in the monitor as a node run's death is."""
     from utk_curio.sandbox.reads import READ_DEATH_WORDS
 
     client = supervisor.ZygoteClient(config.socket_path)
     handed = {"descriptors": list(descriptors)} if descriptors else {}
-    with config.read_slot():
+    with config.add_slot(request["read"]["kind"]), config.read_slot():
         exit_code, signal_number, timed_out = client.run(
             request, wall_timeout=config.wall_timeout, **handed,
         )
@@ -489,6 +500,9 @@ class IsolationConfig:
         # on the other in a cycle.
         self._read_semaphore = threading.BoundedSemaphore(max(1, read_parallelism))
         self.read_parallelism = max(1, read_parallelism)
+        # The read slots an add's reads may take (ADD_READS): every one but
+        # one, so another read never waits for them all to end.
+        self._add_semaphore = threading.BoundedSemaphore(max(1, self.read_parallelism - 1))
 
     def slot(self):
         """Context manager bounding how many children run at once."""
@@ -497,6 +511,14 @@ class IsolationConfig:
     def read_slot(self):
         """Context manager bounding how many reads' children run at once."""
         return _Slot(self._read_semaphore)
+
+    def add_slot(self, kind):
+        """Context manager bounding how many reads of :data:`ADD_READS` run
+        at once, every read slot but one (at least one), for a read of the
+        kind *kind*; for a read of any other kind, nothing. A read takes it
+        before its read slot (:func:`execute_read`), so a read waiting for
+        it holds no read slot."""
+        return _Slot(self._add_semaphore) if kind in ADD_READS else contextlib.nullcontext()
 
     @classmethod
     def from_environment(cls, env=None):
