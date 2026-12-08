@@ -242,12 +242,49 @@ describe('DiscoveryCatalogBrowse', () => {
   test("a card's glyph and mark keep their tooltips above: no search field or tab strip sits over the page's list", async () => {
     // The canvas's drawer opens them to the right
     // (discoveryCatalogDrawerTooltips.test.tsx); the page asks for no side.
-    apiFetch.mockResolvedValue(response([source()]));
-    renderPage();
-    await screen.findAllByText('Alpha Portal');
-    const tile = card('source.a.portal@1');
-    expect(getByTooltip(tile, 'Source')).not.toHaveAttribute('data-tooltip-side');
-    expect(getByTooltip(tile, 'Alpha Portal')).not.toHaveAttribute('data-tooltip-side');
+    // Beta's mark is fetched with the token and shown through an object URL,
+    // neither of which jsdom has: both stand in for this test alone.
+    const globals = global as any;
+    const real = { fetch: globals.fetch, create: globals.URL.createObjectURL, revoke: globals.URL.revokeObjectURL };
+    globals.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      blob: () => Promise.resolve(new Blob(['png'], { type: 'image/png' })),
+    });
+    globals.URL.createObjectURL = jest.fn(() => 'blob:mark');
+    globals.URL.revokeObjectURL = jest.fn();
+    try {
+      apiFetch.mockResolvedValue(
+        response([
+          source(),
+          source({
+            sourceId: 'source.b.portal',
+            dirName: 'source.b.portal@1',
+            name: 'Beta Portal',
+            iconUrl: '/api/discovery/sources/source.b.portal@1/icon',
+          }),
+        ])
+      );
+      const { unmount } = renderPage();
+      // Alpha ships no mark, so the source glyph stands in for it; Beta's mark
+      // is its image, once the fetch lands.
+      await waitFor(() => expect(card('source.b.portal@1').querySelector('img')).not.toBeNull());
+      const pictures: [string, string][] = [
+        ['source.a.portal@1', 'Alpha Portal'],
+        ['source.b.portal@1', 'Beta Portal'],
+      ];
+      for (const [dirName, name] of pictures) {
+        expect(getByTooltip(card(dirName), 'Source')).not.toHaveAttribute('data-tooltip-side');
+        expect(getByTooltip(card(dirName), name)).not.toHaveAttribute('data-tooltip-side');
+      }
+      // Beta's is the loaded mark's frame, not the glyph that stood in for it.
+      expect(getByTooltip(card('source.b.portal@1'), 'Beta Portal').querySelector('img')).not.toBeNull();
+      // Gone while the stand-ins are in place, as the mark lets its URL go.
+      unmount();
+    } finally {
+      globals.fetch = real.fetch;
+      globals.URL.createObjectURL = real.create;
+      globals.URL.revokeObjectURL = real.revoke;
+    }
   });
 
   test('an empty roster explains itself rather than showing a blank grid', async () => {
