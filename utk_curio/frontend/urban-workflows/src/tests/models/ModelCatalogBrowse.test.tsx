@@ -285,7 +285,7 @@ describe("the Node Catalog page", () => {
     expect(screen.queryByText("Loading packages…")).toBeNull();
     // No dismiss: it would leave neither packages nor a word on why.
     expect(screen.queryByRole("button", { name: "×" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Dismiss error" })).toBeNull();
 
     let answer: (value: unknown) => void = () => undefined;
     mockApi.catalog.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
