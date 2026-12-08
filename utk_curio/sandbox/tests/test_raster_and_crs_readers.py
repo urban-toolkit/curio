@@ -153,7 +153,7 @@ ALLOWED = {
     ),
     ("sandbox/reads/geo_open.py", "image"): (1, "opens an image with Pillow, as one format alone"),
     ("sandbox/reads/geo_open.py", "container"): (
-        1, "opens a video or a recording with PyAV, as one container format alone",
+        1, "opens a video or a recording with PyAV, as one format alone",
     ),
     ("sandbox/reads/geo_open.py", "raster_box_in_wgs84"): (
         1, "turns an open raster's bounds into longitude and latitude",

@@ -289,7 +289,7 @@ def image(source, formats):
 
 def container(source, fmt, **options):
     """The video or recording *source*, a path or a file open to read,
-    opened by PyAV as the container *fmt* alone."""
+    opened by PyAV as the format *fmt* alone."""
     require("media")
     import av
 
