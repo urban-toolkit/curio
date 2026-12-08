@@ -1129,6 +1129,32 @@ def _account_folder_in(users: Folder, key, uid, *, create) -> Folder:
     return folder
 
 
+#: The folder of an account's folder that holds what the server keeps for
+#: it, at :data:`MEDIA_MODES` (``media_dirs``).
+MEDIA = "media"
+
+
+def _account_media(account: Folder, uid) -> Folder:
+    """:data:`MEDIA` in *account*, the folder of the account whose system
+    account is *uid*: made when it is not there, a link or anything else
+    that is not a folder there removed and a folder made in its place, and
+    settled as the account's at ``MEDIA_MODES[0]``
+    (:func:`settle_account_folder`), whoever made it, the server or a run of
+    the account under its own mask, so that its group passes through it by
+    name. One of another owner raises :class:`LinkRefused`."""
+    try:
+        media = account.child(MEDIA, create=True, mode=MEDIA_MODES[0], owner=uid, group=uid)
+    except LinkRefused:
+        account.remove(MEDIA)
+        media = account.child(MEDIA, create=True, mode=MEDIA_MODES[0], owner=uid, group=uid)
+    try:
+        settle_account_folder(media, uid, MEDIA_MODES[0])
+    except OSError:
+        media.close()
+        raise
+    return media
+
+
 def settle_account_folder(folder: Folder, uid, mode) -> None:
     """Make *folder* the account *uid*'s, its group *uid*'s, at *mode*, by
     descriptor: one of this process's own is handed over, and one of any
@@ -1158,8 +1184,9 @@ VISITORS = "visitors"
 def prepare_visitors_work(shared_data_dir, uid, *, docs=None) -> str:
     """Make the hosted guests' folder ready for a run of their system
     account *uid* (``accounts.VISITORS``): :data:`VISITORS` in the shared
-    guest account's media folder, ``users/guest/media/``, made as
-    :func:`account_own_folder` makes what is there, the hosted guests'
+    guest account's media folder, ``users/guest/media/``, which is settled
+    first as the account's (:func:`_account_media`), so their account passes
+    through it by the account's group, whoever made it; the hosted guests'
     account's alone at ``0700`` (:func:`settle_account_folder`), with a
     ``docs`` link to *docs* as :func:`prepare_account` lays one, all by
     descriptor. A link, or anything else that is not a folder, where it
@@ -1168,7 +1195,7 @@ def prepare_visitors_work(shared_data_dir, uid, *, docs=None) -> str:
     from utk_curio.sandbox.isolation import accounts
 
     with account_own_folder(shared_data_dir, accounts.GUEST_KEY, accounts.BASE, create=True) as guest, \
-            guest.child("media", create=True) as media:
+            _account_media(guest, accounts.BASE) as media:
         try:
             work = media.child(VISITORS, create=True, mode=0o700, owner=uid, group=uid)
         except LinkRefused:
