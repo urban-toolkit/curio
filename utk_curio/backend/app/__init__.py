@@ -285,8 +285,11 @@ def create_app(config_class=config_class, *, startup_work=None):
         app.logger.info('Backend startup')
 
     # The guest cleanup and the kept outputs' sweep: timers of the process that
-    # does the startup work.
+    # does the startup work, which first removes what reads left in the read
+    # inbox when a stop cut one short (reads.py).
     if startup_work:
+        from utk_curio.backend.app import reads
+        reads.empty_the_inbox()
         from utk_curio.backend.app.projects.tasks import start_cleanup_scheduler
         start_cleanup_scheduler(app)
         from utk_curio.backend.app.runs.kept import start_prune_scheduler

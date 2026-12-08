@@ -110,6 +110,16 @@ def inbox_folder() -> Path:
     return Path(tempfile.mkdtemp(dir=inbox))
 
 
+def empty_the_inbox() -> None:
+    """Remove what reads left in the read inbox, as a stop in the middle of
+    one leaves it: part of the startup work (``create_app``), before any
+    read of the start. The next read makes the inbox again
+    (:func:`inbox_folder`)."""
+    from utk_curio.backend.app.common.user_storage import curio_root
+
+    shutil.rmtree(curio_root() / "read-inbox", ignore_errors=True)
+
+
 def in_the_inbox(groups) -> tuple[Path | None, list[Path]]:
     """A new inbox folder (:func:`inbox_folder`) holding a copy of each
     group of files *groups* lists, a group's files in a folder of their own
