@@ -110,7 +110,9 @@ not read, nor a store through ``vars()``, or through a method of a
 class is read as its class whatever decorates it; a decorator, or a context
 manager but ``suppress``, is read as passing the error on, and a function a
 name binds outside a ``try`` is called where it is bound; and no module
-refers, as it loads, to a function that passes the copy's error on.
+refers, as it loads, outside a decorator or a default, to a function that
+passes the copy's error on: a call in a decorator or a default is read as
+its function's own.
 
 So the lever follows calls by name, methods and values passed on, through
 the modules of :data:`APP`, up to the routes, sockets' handlers and
