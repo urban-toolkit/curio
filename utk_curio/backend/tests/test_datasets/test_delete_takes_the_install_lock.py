@@ -10,7 +10,10 @@ manifest whose data file was gone, after the delete answered that the
 dataset was gone.
 
 - a delete that starts while a play installs the dataset's output waits for
-  the play, answers 200, and the store holds nothing of the dataset.
+  the play, answers 200, and the store holds nothing of the dataset;
+- a delete that cannot take the lock, its file finding no room, answers 200,
+  saying the dataset is not gone and naming the folder it left, and the
+  store keeps that folder whole, with its index row.
 
 The interleaving is forced with events, and every wait is bounded, so a
 missing wait fails at an assertion and never hangs. The database is a file,
@@ -18,7 +21,11 @@ as on a server (``file_db_app``).
 """
 from __future__ import annotations
 
+import errno
+import io
+import os
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -29,7 +36,9 @@ from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock
     PLAY_BYTES,
     STEP_SECONDS,
     _held_at,
+    _hers,
     _left_of,
+    _output_in,
     _release_and_join,
     _signal_at_the_install_lock,
     _start,
@@ -95,3 +104,42 @@ def test_a_delete_that_starts_while_a_play_installs_the_output_waits_and_removes
 
     assert (played.get("value"), deleted.get("value")) == (f"{dataset_id}@1", (200, True, "")), (played, deleted)
     assert _left_of(alice, dataset_id) == []
+
+
+def test_a_delete_that_cannot_take_the_install_lock_leaves_her_folder_and_names_it(
+    file_db_app, alice, monkeypatch,
+):
+    """alice's store holds a table she uploaded, and the file of its folder's
+    install lock finds no room as her delete of the table starts. The delete
+    answers 200, saying the table is not gone and naming its folder as one it
+    left, and her store keeps the folder whole, with its index row."""
+    from utk_curio.backend.app.common import file_locks
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    table = b"tree,height\noak,12\n"
+    uploaded = file_db_app.test_client().post(
+        "/api/datasets/import", headers=auth_headers(TOKEN),
+        data={"file": (io.BytesIO(table), "trees.csv")}, content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 201, uploaded.get_data(as_text=True)
+    dataset_id = uploaded.get_json()["id"]
+    folder = _hers(alice, dataset_id)
+    kept = _output_in(folder)
+    lock = folder.parent / f".{folder.name}.install.lock"
+    real = file_locks.interprocess_lock
+
+    def no_room_for_the_lock(lock_path, *args, **kwargs):
+        if Path(lock_path) == lock:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(lock_path))
+        return real(lock_path, *args, **kwargs)
+
+    monkeypatch.setattr(file_locks, "interprocess_lock", no_room_for_the_lock)
+
+    resp = file_db_app.test_client().delete(f"/api/datasets/{dataset_id}", headers=auth_headers(TOKEN))
+    body = resp.get_json(silent=True) or {}
+
+    assert (resp.status_code, body.get("deleted"), body.get("failedDirs")) == (200, False, [folder.name]), body
+    assert (kept[1], _output_in(folder), index_repo.get_by_dir(_user_dir_key(alice), folder.name) is not None) == (
+        table, kept, True,
+    ), "her store lost the folder, or the row, of the table the delete left"
