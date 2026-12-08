@@ -447,8 +447,9 @@ def read_limits(config, kind=None):
 
 #: The reads a collection's add makes several at once, those that describe
 #: its files: together they take at most every read slot but one, at least
-#: one, however many adds make them, so any other read, a view's among them,
-#: finds a slot free (``IsolationConfig.add_slot``,
+#: one, however many adds make them, so with two slots or more they leave one
+#: that they never take, for any other read, a view's among them
+#: (``IsolationConfig.add_slot``,
 #: ``test_confined_reads.py``'s
 #: ``test_a_views_read_is_served_while_adds_reads_hold_the_slots_they_may_take``).
 ADD_READS = frozenset({"collection.probe"})
