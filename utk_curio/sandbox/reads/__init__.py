@@ -316,32 +316,54 @@ def _result(folder, manifest) -> ReadResult:
 # The kind's function, in a child or in this process
 # ---------------------------------------------------------------------------
 
-def run_kind(kind, values, options, folder) -> dict:
+def run_kind(kind, values, options, folder, files=()) -> dict:
     """Run ``KINDS[kind]`` on *values*, writing into *folder*, and return the
     manifest: ``{"ok": true, "json", "files"}`` or ``{"ok": false,
-    "refused"}``. Each raster *values* holds is closed after."""
+    "refused"}``. Each raster *values* holds is closed after. A refusal's
+    words name no folder the read was made in or from: *folder*, and the
+    folder of each of *files*, the paths of its files as it reads them
+    (:func:`without_folders`)."""
     from utk_curio.sandbox.reads.kinds import KINDS
     from utk_curio.sandbox.util.rasters import RasterRefused, close_datasets
 
+    folders = [folder, *(os.path.dirname(path) for path in files)]
     try:
         answer, made = KINDS[kind](values, options, folder)
         return {"ok": True, "json": answer, "files": [_made(folder, name, media_type) for name, media_type in made]}
     except (ReadRefused, RasterRefused) as refused:
         return {"ok": False, "refused": {
-            "status": refused.status, "code": refused.code, "message": str(refused), "meta": refused.meta,
+            "status": refused.status, "code": refused.code, "message": without_folders(str(refused), folders),
+            "meta": refused.meta,
         }}
     except Exception as exc:  # noqa: BLE001 - every failure of a read is its answer
-        return {"ok": False, "refused": refusal_of(exc)}
+        return {"ok": False, "refused": refusal_of(exc, folders)}
     finally:
         close_datasets(values)
 
 
-def refusal_of(exc) -> dict:
+def refusal_of(exc, folders=()) -> dict:
     """What a read that raised *exc* answers: 422 ``unreadable`` with GDAL's
-    words for a raster rasterio could not read, else 500 with the error."""
+    words for a raster rasterio could not read, else 500 with the error;
+    its words naming no folder of *folders* (:func:`without_folders`)."""
+    words = without_folders(str(exc), folders)
     if type(exc).__module__.split(".")[0] == "rasterio":
-        return {"status": 422, "code": "unreadable", "message": f"This raster could not be read: {exc}", "meta": None}
-    return {"status": 500, "code": type(exc).__name__, "message": str(exc), "meta": None}
+        return {"status": 422, "code": "unreadable", "message": f"This raster could not be read: {words}", "meta": None}
+    return {"status": 500, "code": type(exc).__name__, "message": words, "meta": None}
+
+
+def without_folders(words, folders) -> str:
+    """*words* with each of *folders* that is an absolute path other than
+    the root, as given and as its real path, taken out where it starts a
+    path, the longest first: a file the words name is named by its name
+    alone, as it is with isolation on and off."""
+    prefixes = set()
+    for place in folders:
+        for found in ((str(place), os.path.realpath(place)) if place else ()):
+            if os.path.isabs(found) and os.path.dirname(found) != found:
+                prefixes.add(os.path.join(found, ""))
+    for prefix in sorted(prefixes, key=len, reverse=True):
+        words = words.replace(prefix, "")
+    return words
 
 
 def _made(folder, name, media_type) -> dict:
@@ -358,14 +380,16 @@ def run_in_a_child(read_request, folder) -> dict:
     its kind, and return the manifest it writes."""
     from utk_curio.sandbox.util.rasters import close_datasets
 
+    specs = read_request.get("inputs") or []
+    files = [os.path.join(folder, spec["file"]) for spec in specs if spec.get("kind") == STAGED_FILE]
     values = []
     try:
-        for spec in read_request.get("inputs") or []:
+        for spec in specs:
             values.append(_rebuilt(spec, folder))
     except Exception as exc:  # noqa: BLE001 - a value that cannot be read is the read's answer
         close_datasets(values)
-        return {"ok": False, "refused": refusal_of(exc)}
-    return run_kind(read_request["kind"], values, read_request.get("options") or {}, folder)
+        return {"ok": False, "refused": refusal_of(exc, [folder, *map(os.path.dirname, files)])}
+    return run_kind(read_request["kind"], values, read_request.get("options") or {}, folder, files)
 
 
 def _rebuilt(spec, folder):
@@ -403,6 +427,7 @@ def _read_here(kind, inputs, options) -> ReadResult:
     from utk_curio.sandbox.util.rasters import close_datasets
 
     folder = supervisor.make_scratch_dir(str(_shared_data_dir()))
+    files = [item["path"] for item in inputs if "path" in item]
     done = False
     try:
         values, loaded = [], False
@@ -413,12 +438,12 @@ def _read_here(kind, inputs, options) -> ReadResult:
                 except (ReadRefused, KeyError):
                     raise
                 except Exception as exc:  # noqa: BLE001 - a value that cannot be read is the read's answer
-                    raise ReadRefused(**refusal_of(exc)) from exc
+                    raise ReadRefused(**refusal_of(exc, [folder, *map(os.path.dirname, files)])) from exc
             loaded = True
         finally:
             if not loaded:
                 close_datasets(values)
-        result = _result(folder, run_kind(kind, values, options, folder))
+        result = _result(folder, run_kind(kind, values, options, folder, files))
         done = True
         return result
     finally:
