@@ -471,8 +471,8 @@ def test_the_editor_restores_saved_outputs_on_reload(
 
 # Marked accounts for its owner half: `_pinned_and_saved` runs and saves a
 # dataflow, and a stack booted without user auth opens every project read-only
-# as the shared guest. The visitor half needs guest sign-in, which every stack
-# an e2e run is against has (stacks.py checks it once per session).
+# as the shared guest. The visitor half needs guest sign-in, which a stack with
+# accounts has (stacks.py checks it once per session).
 @pytest.mark.accounts
 def test_a_visitor_with_no_account_sees_the_dashboard_read_only(
     app_frontend: "FrontendPage", current_server, browser, page,

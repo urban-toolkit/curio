@@ -16,8 +16,8 @@ if TYPE_CHECKING:
 # The guest-save block only exists when auth is enabled: the frontend guard is
 # ``enableUserAuth && !!user?.is_guest``, so with ``CURIO_NO_AUTH=1``
 # ``enableUserAuth`` is false, no user is a guest, and a save POST is
-# legitimately allowed. The test also signs in as a guest, which every stack
-# an e2e run is against allows (stacks.py checks it once per session).
+# legitimately allowed. The test also signs in as a guest, which a stack with
+# accounts allows (stacks.py checks it once per session).
 pytestmark = pytest.mark.accounts
 
 

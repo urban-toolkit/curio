@@ -89,9 +89,8 @@ def test_guest_workspace_shared_across_sessions(app_frontend, current_server, br
     """Two guest sessions list the dataflows the shared guest owns. Without
     sign-in, one the first session saves is listed in both. With sign-in, the
     first session's create is a dataflow of its own: listed first in its
-    gallery alone, marked Kept for this visit. Every stack an e2e run is
-    against has guest sign-in on: the session's check of the stack fails the
-    run otherwise (stacks.py)."""
+    gallery alone, marked Kept for this visit. A stack with accounts has guest
+    sign-in on, or the session's check of the stack fails the run (stacks.py)."""
     base = app_frontend.base_url
     first_context = browser.new_context()
     second_context = browser.new_context()

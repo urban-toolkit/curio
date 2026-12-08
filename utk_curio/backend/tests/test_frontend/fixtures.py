@@ -243,8 +243,8 @@ def repo_root():
 
 def _check_the_stack(backend_url: str) -> None:
     """Fail, before any test uses it, a stack that is not the kind
-    ``CURIO_E2E_STACK`` declares: accounts on or off, guest sign-in on, the
-    projects page on or off (stacks.py)."""
+    ``CURIO_E2E_STACK`` declares: accounts on or off, the projects page on or
+    off, and with accounts, guest sign-in on (stacks.py)."""
     problem = stacks.stack_problem(stacks.public_config(backend_url), stacks.kind(), backend_url)
     if problem:
         pytest.fail(f"The e2e stack at {backend_url} is not the kind this run declares: {problem}.",

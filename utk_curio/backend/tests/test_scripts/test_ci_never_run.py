@@ -1,8 +1,10 @@
-"""``scripts/ci_never_run.py``: a test every job skipped fails the run.
+"""``scripts/ci_never_run.py``: a test no job ran fails the run, and so does
+an e2e test that skipped.
 
-The ci-report job runs it over every job's JUnit results. These build those
-results by hand. Its ``--compare`` mode lists what differs between two runs'
-results, test by test, and the tests at the end build two runs for it.
+The ci-report job runs it over every job's JUnit results and the records of
+the tests each e2e job deselected (test_frontend/stacks.py). These build those
+by hand. Its ``--compare`` mode lists what differs between two runs' results,
+test by test, and the tests at the end build two runs for it.
 """
 from __future__ import annotations
 
@@ -42,6 +44,14 @@ def _job(root, job, *cases, file="results.xml"):
     )
 
 
+def _record(root, job, deselected, file="e2e.deselected.json"):
+    """An e2e run's record of the tests it deselected, as stacks.py writes it."""
+    folder = root / f"ci-inputs-{job}"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / file).write_text(json.dumps({"stack": "", "runner": None, "part": None,
+                                           "deselected": deselected}), encoding="utf-8")
+
+
 def _check(root, capsys, *jobs):
     code = ci_never_run.main([str(root), *jobs])
     return code, capsys.readouterr().out
@@ -76,22 +86,100 @@ def test_ids_match_across_the_gpu_suffix_and_the_long_class_name(tmp_path, capsy
 
 
 def test_a_known_test_is_a_notice(tmp_path, capsys):
-    known = sorted(ci_never_run.KNOWN)[0]
-    classname, name = known.split("::")
-    _job(tmp_path, "unit", _case(classname, name, skipped="opt-in"))
-    code, out = _check(tmp_path, capsys, "unit")
+    """A known e2e test that every e2e job deselected by its marker, and a
+    known sandbox test that its job skipped, ran nowhere, as KNOWN says."""
+    e2e = ("tests.test_frontend.test_no_project_menu::"
+           "test_file_menu_hides_project_entries_in_no_project_mode[chromium]")
+    sandbox = sorted(test for test in ci_never_run.KNOWN if test.startswith("utk_curio.sandbox."))[0]
+    assert e2e in ci_never_run.KNOWN
+    _job(tmp_path, "test-gpu", _case("tests.test_frontend.test_a", "test_x[chromium]"), file="e2e.xml")
+    _record(tmp_path, "test-gpu", {e2e: ["marker no_project", "runner desktop"]})
+    _job(tmp_path, "test-isolated", _case("tests.test_frontend.test_a", "test_x[chromium]"), file="e2e.xml")
+    _record(tmp_path, "test-isolated", {e2e: ["marker no_project"]})
+    classname, name = sandbox.split("::")
+    _job(tmp_path, "unit-sandbox", _case(classname, name, skipped="not Windows"))
+    code, out = _check(tmp_path, capsys, "test-gpu", "test-isolated", "unit-sandbox")
     assert code == 0, out
-    assert f"::notice::ran in no job: {known}" in out
+    assert f"::notice::ran in no job: {e2e} (deselected: marker no_project, runner desktop)" in out
+    assert f"::notice::ran in no job: {sandbox} (not Windows)" in out
+    assert "::error::" not in out
+    assert "OK: every test ran in some job, except 2 known" in out
 
 
-def test_a_skip_for_a_runtime_reason_is_a_notice(tmp_path, capsys):
-    """A browser that gives no WebGPU adapter is not the test's fault, and it
-    skips for that."""
-    _job(tmp_path, "unit", _case("tests.test_frontend.test_webgpu_view", "test_p[chromium]",
-                                 skipped="no WebGPU adapter: the browser offered none"))
-    code, out = _check(tmp_path, capsys, "unit")
+def test_an_e2e_test_that_skips_fails_the_run_whatever_its_reason(tmp_path, capsys):
+    """A browser that gives no WebGPU adapter, a store a run left warm, a
+    layout that missed: an e2e test fails there, never skips, even when
+    another job ran it."""
+    _job(tmp_path, "e2e-desktop-2", _case("tests.test_frontend.test_webgpu_view", "test_p[chromium]",
+                                          skipped="no WebGPU adapter: the browser offered none"),
+         file="e2e.xml")
+    _record(tmp_path, "e2e-desktop-2", {})
+    _job(tmp_path, "test-gpu", _case("tests.test_frontend.test_webgpu_view", "test_p[chromium]"),
+         file="e2e.xml")
+    _record(tmp_path, "test-gpu", {})
+    code, out = _check(tmp_path, capsys, "e2e-desktop-2", "test-gpu")
+    assert code == 1, out
+    assert ("::error::tests.test_frontend.test_webgpu_view::test_p[chromium] skipped in e2e-desktop-2 "
+            "(no WebGPU adapter: the browser offered none)") in out
+    assert "1 e2e skip(s)" in out
+    assert "ran in no job" not in out
+
+
+def test_a_test_every_e2e_job_deselected_fails_when_one_gave_a_reason_of_its_stack(tmp_path, capsys):
+    """Only a test that every job left out for a reason outside every CI run
+    is outside the check: one job's such reason does not excuse the markers
+    that left it out of the others, and it ran nowhere it could."""
+    test = "tests.test_frontend.test_workflows.TestWorkflowCanvas::test_node_and_edge_count[07-autark.json-chromium]"
+    _job(tmp_path, "test-gpu", _case("tests.test_frontend.test_a", "test_x[chromium]"), file="e2e.xml")
+    _record(tmp_path, "test-gpu", {test: ["marker no_accounts"]})
+    _job(tmp_path, "e2e-desktop-1", _case("tests.test_frontend.test_a", "test_y[chromium]"), file="e2e.xml")
+    _record(tmp_path, "e2e-desktop-1", {test: ["marker no_accounts", "runner utk"]})
+    _job(tmp_path, "test-isolated", _case("tests.test_frontend.test_a", "test_x[chromium]"), file="e2e.xml")
+    _record(tmp_path, "test-isolated", {test: ["only_workflows"]})
+    code, out = _check(tmp_path, capsys, "test-gpu", "e2e-desktop-1", "test-isolated")
+    assert code == 1, out
+    assert f"::error::ran in no job: {test} (deselected: marker no_accounts, runner utk)" in out
+
+
+def test_a_test_every_job_deselected_by_design_is_outside_the_check(tmp_path, capsys):
+    """A walkthrough video (the root conftest's video mark) and a workflow a
+    test does not name run in no CI job, as no job collected them before."""
+    video = "tests.test_frontend.test_walkthrough_videos::test_record_walkthrough[chromium-scene]"
+    unnamed = "tests.test_frontend.test_workflows.TestWorkflowCanvas::test_node_interaction[01-vega.json-chromium]"
+    _job(tmp_path, "test-gpu", _case("tests.test_frontend.test_a", "test_x[chromium]"), file="e2e.xml")
+    _record(tmp_path, "test-gpu", {video: ["video", "runner desktop"], unnamed: ["only_workflows"]})
+    _job(tmp_path, "test-isolated", _case("tests.test_frontend.test_a", "test_x[chromium]"), file="e2e.xml")
+    _record(tmp_path, "test-isolated", {video: ["video", "marker accounts"], unnamed: ["only_workflows"]})
+    code, out = _check(tmp_path, capsys, "test-gpu", "test-isolated")
     assert code == 0, out
-    assert "::notice::ran in no job: tests.test_frontend.test_webgpu_view::test_p[chromium]" in out
+    assert "test_walkthrough_videos" not in out
+    assert "test_node_interaction" not in out
+    assert "OK: every test ran in some job, except 0 known" in out
+
+
+def test_an_e2e_job_without_its_record_fails_the_run(tmp_path, capsys):
+    """Without the record, a test that job deselected would look like one no
+    job runs, or vanish: e2e.xml and e2e.run2.xml each need theirs."""
+    _job(tmp_path, "test-gpu", _case("tests.test_frontend.test_a", "test_x[chromium]"), file="e2e.xml")
+    _job(tmp_path, "test-gpu", _case("tests.test_frontend.test_a", "test_x[chromium]"), file="e2e.run2.xml")
+    _record(tmp_path, "test-gpu", {})
+    _job(tmp_path, "test-gpu", _case("tests.sandbox_cuda", "test_mlp"), file="cuda.xml")
+    _job(tmp_path, "unit", _case("tests.test_b", "test_z"), file="e2e.xml")
+    code, out = _check(tmp_path, capsys, "test-gpu", "unit")
+    assert code == 1, out
+    assert "::error::test-gpu/e2e.run2.xml has no .deselected.json beside it" in out
+    assert "test-gpu/e2e.xml" not in out
+    assert "cuda.xml" not in out
+    assert "unit/" not in out
+
+
+def test_it_names_the_reasons_outside_every_ci_run_as_stacks_does():
+    """The script cannot import stacks.py (it runs where pytest may not be),
+    so it names the same reasons itself."""
+    from utk_curio.backend.tests.test_frontend import stacks
+
+    assert tuple(ci_never_run.NOT_APPLICABLE) == tuple(stacks.NOT_APPLICABLE)
+    assert ci_never_run.RECORD == ".deselected.json"
 
 
 def test_a_skip_for_an_outside_site_fails_the_run(tmp_path, capsys):
@@ -231,3 +319,32 @@ def test_a_comparison_names_a_job_with_no_results_and_a_test_run_twice(tmp_path,
     assert "only before [test-isolated] tests.test_frontend.test_e::test_e[chromium] (passed)" in out
     assert ("after: [e2e] tests.test_frontend.test_e::test_e[chromium] in e2e-desktop-1, e2e-desktop-2"
             in out)
+
+
+def test_a_skip_that_became_a_deselection_by_a_marker_is_listed_apart(tmp_path, capsys):
+    """A test its stack could not run skipped before and is deselected by its
+    marker after, in the same job: no difference. One that the job deselected
+    for another reason is still one."""
+    before, after = tmp_path / "before", tmp_path / "after"
+    accounts = "tests.test_frontend.test_auth_flow::test_signin[chromium]"
+    stress = "tests.test_frontend.test_stress_browser.TestBrowserStressTier::test_concurrent_autark_users[chromium]"
+    elsewhere = "tests.test_frontend.test_e::test_e[chromium]"
+    _job(before, "test-isolated", _case("tests.test_frontend.test_auth_flow", "test_signin[chromium]",
+                                        skipped="needs auth"),
+         _case("tests.test_frontend.test_e", "test_e[chromium]", skipped="needs auth"))
+    _job(before, "test-gpu", _case("tests.test_frontend.test_stress_browser.TestBrowserStressTier",
+                                   "test_concurrent_autark_users[chromium]", skipped="CURIO_STRESS is not 1"),
+         _case("tests.test_frontend.test_g", "test_g[chromium]"))
+    _job(after, "test-isolated", _case("tests.test_frontend.test_f", "test_f[chromium]"), file="e2e.xml")
+    _record(after, "test-isolated", {accounts: ["marker accounts"], elsewhere: ["part"]})
+    _job(after, "test-gpu", _case("tests.test_frontend.test_g", "test_g[chromium]"), file="e2e.xml")
+    _record(after, "test-gpu", {stress: ["marker stress"]})
+    code, out = _compare(capsys, before, after)
+    assert code == 1, out
+    apart = out[out.index("\nNot a difference: 2 test(s)"):]
+    assert f"[test-isolated] {accounts}: skipped (needs auth) -> deselected (marker accounts)" in apart
+    assert f"[e2e] {stress}: skipped (CURIO_STRESS is not 1) -> deselected (marker stress)" in apart
+    only = _section(out, 1)
+    assert "1. In one run only: 2" in only
+    assert f"only before [test-isolated] {elsewhere} (skipped)" in only
+    assert "only after  [test-isolated] tests.test_frontend.test_f::test_f[chromium] (passed)" in only

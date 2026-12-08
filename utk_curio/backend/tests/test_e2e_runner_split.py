@@ -5,9 +5,12 @@ the only runner with hardware WebGPU. And no test is lost: every collected test
 runs on exactly one runner, and within the CPU runners on exactly one shard. The
 last class checks that on the real suite, through pytest's own collection, with
 the options CI runs it with: the parts add up to the suite, what shares a
-session stays on one part, and a part holds only tests that will run.
+session stays on one part, a part holds only tests that will run, and what a
+kind of stack leaves out (stacks.py) is recorded, and run by another or known
+to run nowhere.
 """
 
+import importlib.util
 import json
 import re
 import sys
@@ -19,7 +22,7 @@ from types import SimpleNamespace
 
 from utk_curio.backend.tests import parts
 from utk_curio.backend.tests._support import collection
-from utk_curio.backend.tests.test_frontend import fixtures, runner_split
+from utk_curio.backend.tests.test_frontend import fixtures, runner_split, stacks
 
 REPO = Path(__file__).resolve().parents[3]
 BACKEND = REPO / "utk_curio" / "backend"
@@ -266,11 +269,21 @@ class PartKeyTest(unittest.TestCase):
 WORKFLOW_ID = re.compile(r"\[(?P<workflow>[^\[\]]+\.json)-chromium\]$")
 
 
+def _never_run():
+    """scripts/ci_never_run.py, for the tests it knows run nowhere."""
+    spec = importlib.util.spec_from_file_location("_scripts_ci_never_run", REPO / "scripts" / "ci_never_run.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
 class NoTestIsLostTest(unittest.TestCase):
     """The real e2e suite: every test on exactly one runner and one shard.
 
     Collected as CI runs it (scripts/test.sh passes --with-examples), in as
-    many desktop parts as CI's matrix has.
+    many desktop parts as CI's matrix has, against a stack with accounts and
+    against test-isolated's, without them, with no opt-in suite (stacks.py).
     """
 
     SHARDS = parts.E2E_DESKTOP_PARTS
@@ -281,7 +294,8 @@ class NoTestIsLostTest(unittest.TestCase):
         return ([sys.executable, "-m", "pytest", "tests/test_frontend", "--collect-only", "-q",
                  "-p", "no:cacheprovider", "--with-examples", *args],
                 {"PYTHONPATH": str(REPO),
-                 "CURIO_E2E_RUNNER": "", "CURIO_E2E_PART": "", "CURIO_UNIT_PART": "", **env})
+                 "CURIO_E2E_RUNNER": "", "CURIO_E2E_PART": "", "CURIO_UNIT_PART": "",
+                 stacks.STACK: "", **{variable: "" for variable in stacks.OPT_IN.values()}, **env})
 
     @classmethod
     def collect(cls, *args, **env):
@@ -290,27 +304,61 @@ class NoTestIsLostTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        # The whole suite, utk's share, every desktop part, and the listing of
-        # every job a filtered CI run makes (CURIO_LIST_PARTS, both runners at
-        # once), several at once (_support/collection.py).
-        everything, utk, *shards, listed = collection.collect_each(
-            [cls.command(), cls.command(CURIO_E2E_RUNNER="utk")]
-            + [cls.command(CURIO_E2E_RUNNER="desktop", CURIO_E2E_PART=f"{k}/{cls.SHARDS}")
-               for k in range(1, cls.SHARDS + 1)],
-            BACKEND, listings=[cls.command()])
-        cls.everything, cls.utk, cls.shards, cls.listed = everything, utk, shards, listed
+        # The whole suite, utk's share, the suite on test-isolated's stack,
+        # every desktop part, and the listing of every job a filtered CI run
+        # makes (CURIO_LIST_PARTS, both runners at once), several at once
+        # (_support/collection.py). The whole suite's run and test-isolated's
+        # write beside their JUnit what they deselected, and why.
+        with tempfile.TemporaryDirectory() as folder:
+            junit = {kind: Path(folder) / kind / "e2e.xml" for kind in ("accounts", "isolated")}
+            everything, utk, isolated, *shards, listed = collection.collect_each(
+                [cls.command("--junitxml", str(junit["accounts"])),
+                 cls.command(CURIO_E2E_RUNNER="utk"),
+                 cls.command("--junitxml", str(junit["isolated"]), **{stacks.STACK: "isolated"})]
+                + [cls.command(CURIO_E2E_RUNNER="desktop", CURIO_E2E_PART=f"{k}/{cls.SHARDS}")
+                   for k in range(1, cls.SHARDS + 1)],
+                BACKEND, listings=[cls.command()])
+            cls.records = {kind: json.loads(path.with_name("e2e.deselected.json").read_text(encoding="utf-8"))
+                           for kind, path in junit.items()}
+        cls.everything, cls.utk, cls.isolated, cls.shards, cls.listed = everything, utk, isolated, shards, listed
 
     @staticmethod
     def keys(nodeids):
         return sorted(parts.case_key(*parts.nodeid_address(nodeid)) for nodeid in nodeids)
 
     def test_the_listing_names_what_each_job_runs(self):
-        """What build-image lists for a filtered run is what test-gpu and each desktop part then run."""
-        jobs = ["test-gpu", *(f"e2e-desktop-{k}" for k in range(1, self.SHARDS + 1))]
+        """What build-image lists for a filtered run is what test-gpu and each
+        desktop part then run, and, under test-isolated, the tests that only
+        test-isolated's stack runs."""
+        jobs = ["test-gpu", "test-isolated", *(f"e2e-desktop-{k}" for k in range(1, self.SHARDS + 1))]
         self.assertEqual(sorted(self.listed), sorted(jobs))
         self.assertEqual(sorted(self.listed["test-gpu"]), self.keys(self.utk))
         for k, shard in enumerate(self.shards, 1):
             self.assertEqual(sorted(self.listed[f"e2e-desktop-{k}"]), self.keys(shard), k)
+        self.assertTrue(self.isolated, "nothing selected on test-isolated's stack")
+        self.assertEqual(sorted(self.listed["test-isolated"]),
+                         sorted(set(self.keys(self.isolated)) - set(self.keys(self.everything))))
+
+    def test_what_a_run_leaves_out_is_recorded_and_runs_elsewhere_or_is_known(self):
+        """Beside its JUnit a run writes every e2e test it deselected, each with
+        its reasons (stacks.py), which scripts/ci_never_run.py reads. Both kinds
+        of stack select and record the same whole suite, and the tests neither
+        runs, but those outside every CI run (NOT_APPLICABLE), are the e2e tests
+        ci_never_run.py knows run nowhere."""
+        accounts, isolated = self.records["accounts"], self.records["isolated"]
+        self.assertEqual((accounts["stack"], isolated["stack"]), ("", "isolated"))
+        suites = []
+        for nodeids, record in ((self.everything, accounts), (self.isolated, isolated)):
+            ran, left_out = set(self.keys(nodeids)), record["deselected"]
+            self.assertFalse(ran & set(left_out), "a test both selected and recorded as deselected")
+            self.assertTrue(all(left_out.values()), "a test recorded without a reason")
+            suites.append(ran | set(left_out))
+        self.assertEqual(suites[0], suites[1], "the two kinds of stack collect different suites")
+        nowhere = sorted(test for test in set(accounts["deselected"]) & set(isolated["deselected"])
+                         if not all(set(record["deselected"][test]) & set(stacks.NOT_APPLICABLE)
+                                    for record in (accounts, isolated)))
+        known = sorted(test for test in _never_run().KNOWN if test.startswith("tests.test_frontend."))
+        self.assertEqual(nowhere, known)
 
     def test_a_listing_of_one_runner_names_only_its_job(self):
         """test-gpu lists its own share before it starts a stack (CURIO_E2E_RUNNER=utk)."""

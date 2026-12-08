@@ -29,11 +29,12 @@ stack cannot run is deselected there, never skipped. What still fails loudly:
 
 * once per session, when the servers are up and before the first test, the
   stack's ``/api/config/public`` must say what ``CURIO_E2E_STACK`` declares:
-  accounts on or off, guest sign-in on, the projects page on or off
-  (:func:`stack_problem`); otherwise every test fails, naming what to set;
-* a test that the rule leaves out but a caller's ``-m`` selected anyway, and a
-  ``needs_parallel`` test in a run of one shard, fail at their setup
-  (:func:`why_not_here`);
+  accounts on or off, the projects page on or off, and with accounts, guest
+  sign-in on (:func:`stack_problem`); otherwise every test fails, naming what
+  to set;
+* a test that the rule leaves out but that runs anyway (a plugin that changed
+  ``-m`` after this one), and a ``needs_parallel`` test in a run of one shard,
+  fail at their setup (:func:`why_not_here`);
 * the collection refuses a test marked both ``accounts`` and ``no_accounts``,
   an e2e test with a marker no plugin registered (a misspelled marker would
   run the test on every stack), and a ``picked`` variable that names no test
@@ -53,6 +54,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -156,8 +158,8 @@ def left_out_by(markers: set[str], stack: str, environ=os.environ) -> list[str]:
 def why_not_here(markers: set[str], stack: str, environ=os.environ) -> str | None:
     """Why a test that carries *markers* cannot run in this run, or None.
 
-    The rule deselects such a test; only a ``-m`` that overrides it selects
-    one, and then it fails rather than skips.
+    The rule deselects such a test; one that runs anyway fails rather than
+    skips.
     """
     for marker in markers & set(OPT_IN):
         if not opted_in(marker, environ):
@@ -174,15 +176,22 @@ def why_not_here(markers: set[str], stack: str, environ=os.environ) -> str | Non
     return None
 
 
-def public_config(backend_url: str, timeout: float = 10.0) -> dict | None:
-    """The backend's ``/api/config/public``, or None when it does not answer."""
-    try:
-        with urlopen(Request(f"{backend_url}/api/config/public", method="GET"), timeout=timeout) as resp:
-            if resp.getcode() != 200:
-                return None
-            return json.loads(resp.read().decode("utf-8") or "{}")
-    except (URLError, OSError, ValueError):
-        return None
+def public_config(backend_url: str, timeout: float = 10.0, attempts: int = 3) -> dict | None:
+    """The backend's ``/api/config/public``, or None when it does not answer.
+
+    Asked up to *attempts* times, 2 s apart: one dropped request would fail
+    the whole session.
+    """
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(2)
+        try:
+            with urlopen(Request(f"{backend_url}/api/config/public", method="GET"), timeout=timeout) as resp:
+                if resp.getcode() == 200:
+                    return json.loads(resp.read().decode("utf-8") or "{}")
+        except (URLError, OSError, ValueError):
+            pass
+    return None
 
 
 def stack_problem(config: dict | None, stack: str, backend_url: str = "the backend") -> str | None:
@@ -207,7 +216,8 @@ def stack_problem(config: dict | None, stack: str, backend_url: str = "the backe
     elif stack == "isolated" and accounts:
         problems.append(f"{named}, but this stack has accounts (CURIO_NO_AUTH=0): unset "
                         f"{STACK}, which runs the tests marked accounts")
-    if stack != "no-project" and not guests:
+    # Without accounts every visitor is the shared guest, signed in or not.
+    if stack == "" and accounts and not guests:
         problems.append("this stack has guest sign-in off: start it with ALLOW_GUEST_LOGIN=1, "
                         "which the share-link and visitor tests need")
     return "; ".join(problems) or None

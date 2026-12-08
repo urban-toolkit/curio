@@ -69,8 +69,9 @@ def _spec() -> dict:
 
 
 def _enter_read_only(page, app_frontend, current_server) -> None:
-    """Every stack an e2e run is against has guest sign-in on: the session's
-    check of the stack fails the run otherwise (stacks.py)."""
+    """A stack with accounts has guest sign-in on, or the session's check of
+    the stack fails the run (stacks.py); without accounts every visitor is the
+    shared guest."""
     owner = stub_db_user(
         current_server,
         name="Scenario Owner",

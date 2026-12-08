@@ -44,10 +44,15 @@ hold no selected test send no results). It fails the run when:
 
 1. a job that holds a selected test sent no results;
 2. a listed test ran in no job, or only skipped, unless ci_never_run.py's
-   KNOWN names it or a job skipped it for a runtime reason;
+   KNOWN names it;
 3. a word of ``tests`` selects no test that ran;
-4. a test in the results only skipped (ci_never_run.py's check, on what ran);
+4. a test in the results only skipped, or an e2e test skipped in any job
+   (ci_never_run.py's checks, on what ran);
 5. a ``remint_filter`` selected no test at all.
+
+A listing names under ``test-isolated`` the e2e tests only that job's stack
+runs (marked ``no_accounts``, test_frontend/stacks.py). A filtered run starts
+no test-isolated, so such a selected test is named as one it cannot run.
 
 Without a listing (build-image's collection failed, so every part of the
 selected suites ran) it checks 1 for sandbox and Jest, then 3 to 5 on what
@@ -75,6 +80,9 @@ JEST_FILES = (".ts", ".tsx", ".js", ".jsx")
 
 #: The jobs that run a suite in one job, by the suite, for its words.
 WHOLE_SUITE_JOBS = {"sandbox": "unit-sandbox", "jest": "jest"}
+
+#: The job a listing names the tests only its stack runs under (stacks.py).
+ISOLATED = "test-isolated"
 
 
 class Refused(ValueError):
@@ -207,7 +215,7 @@ def selects(word: str, key: str) -> bool:
 
 
 def _never_run():
-    """scripts/ci_never_run.py, for its reading of the results and its KNOWN and RUNTIME."""
+    """scripts/ci_never_run.py, for its reading of the results, its KNOWN and its e2e skips."""
     path = Path(__file__).resolve().with_name("ci_never_run.py")
     spec = importlib.util.spec_from_file_location("_ci_never_run", path)
     module = importlib.util.module_from_spec(spec)
@@ -230,9 +238,7 @@ def check(inputs: Path, listed: dict | None, words, remint_filter: str = "",
     errors, notes = [], []
 
     def excused(test: str) -> bool:
-        entry = seen.get(test)
-        return test in never_run.KNOWN or bool(
-            entry and any(never_run.RUNTIME.search(reason) for reason in entry["skipped"].values()))
+        return test in never_run.KNOWN
 
     wanted = []
     if remint_filter or suites["e2e"]:
@@ -245,15 +251,22 @@ def check(inputs: Path, listed: dict | None, words, remint_filter: str = "",
         listed = {}
     listed = listed or {}
 
+    # A filtered run starts no test-isolated: its tests are named one by one below.
+    unstarted = {ISOLATED} if not _has_results(inputs, ISOLATED) else set()
     for job in holding(listed, words, root):
-        if not _has_results(inputs, job):
+        if not _has_results(inputs, job) and job not in unstarted:
             errors.append(f"{job} holds a selected test and sent no results")
     for job, tests in sorted(listed.items()):
         for test in tests:
             entry = seen.get(test)
-            if not (entry and entry["ran"]) and not excused(test):
-                how = f"skipped: {next(iter(entry['skipped'].values()), '')}" if entry else "no result"
-                errors.append(f"{test}, selected in {job}, did not run ({how})")
+            if (entry and entry["ran"]) or excused(test):
+                continue
+            if job in unstarted:
+                errors.append(f"{test}, selected, runs only in test-isolated (it is marked no_accounts), "
+                              "which a filtered run does not start: run it in a Full stack build without tests")
+                continue
+            how = f"skipped: {next(iter(entry['skipped'].values()), '')}" if entry else "no result"
+            errors.append(f"{test}, selected in {job}, did not run ({how})")
     for word in words:
         ran = [test for test, entry in seen.items() if entry["ran"] and selects(word, test)]
         if not ran:
@@ -262,6 +275,9 @@ def check(inputs: Path, listed: dict | None, words, remint_filter: str = "",
         if entry["skipped"] and not entry["ran"] and not excused(test) \
                 and not any(test in tests for tests in listed.values()):
             errors.append(f"{test} only skipped ({next(iter(entry['skipped'].values()))})")
+    for test, job, reason in never_run.e2e_skips(seen):
+        errors.append(f"{test} skipped in {job} ({reason}): an e2e test is deselected where its "
+                      "stack cannot run it, never skipped")
     if remint_filter:
         if listed and not any(listed.values()):
             errors.append(f"the remint_filter {remint_filter!r} selects no test")

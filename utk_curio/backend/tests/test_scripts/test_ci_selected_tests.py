@@ -187,18 +187,37 @@ def test_a_remint_filter_that_selects_nothing_fails(tmp_path):
     assert errors == ["the remint_filter 'test_no_such_name' selects no test"]
 
 
-def test_a_known_test_or_a_runtime_skip_is_excused(tmp_path):
+def test_a_known_test_is_excused_and_an_e2e_test_that_skipped_is_not(tmp_path):
+    """A listed test that KNOWN names ran nowhere, as KNOWN says. An e2e test
+    that skipped fails whatever its reason: its stack deselects it, or it
+    fails there."""
     inputs = tmp_path / "inputs"
     known = "tests.test_frontend.test_no_project_menu::test_file_menu_has_no_orphan_divider_in_no_project_mode[chromium]"
+    draw = "tests.test_frontend.test_webgpu_view::test_draw[chromium]"
     _job(inputs, "e2e-desktop-1",
-         _case("tests.test_frontend.test_no_project_menu",
-               "test_file_menu_has_no_orphan_divider_in_no_project_mode[chromium]", skipped="CURIO_NO_PROJECT"),
          _case("tests.test_frontend.test_webgpu_view", "test_draw[chromium]", skipped="no WebGPU adapter"),
          _case("tests.test_frontend.test_webgpu_view", "test_list[chromium]"))
-    listed = {"test-gpu": [], "e2e-desktop-1": [known, "tests.test_frontend.test_webgpu_view::test_draw[chromium]",
-                                                "tests.test_frontend.test_webgpu_view::test_list[chromium]"]}
+    listed = {"test-gpu": [], "e2e-desktop-1": [known, draw, "tests.test_frontend.test_webgpu_view::test_list[chromium]"]}
     errors, _ = selected.check(inputs, listed, [], remint_filter="test_webgpu_view or no_project")
-    assert errors == []
+    assert errors == [
+        f"{draw}, selected in e2e-desktop-1, did not run (skipped: no WebGPU adapter)",
+        f"{draw} skipped in e2e-desktop-1 (no WebGPU adapter): an e2e test is deselected where its "
+        "stack cannot run it, never skipped",
+    ]
+
+
+def test_a_selected_test_only_test_isolated_runs_is_named_as_one_a_filtered_run_cannot_run(tmp_path):
+    """test-isolated starts on no filtered run, so a selected test that only
+    its stack runs (marked no_accounts) ran nowhere: it fails, named so, and
+    the job's missing results are no error of their own."""
+    inputs = tmp_path / "inputs"
+    view = "tests.test_frontend.test_share_link::test_share_link_view[chromium]"
+    fork = "tests.test_frontend.test_share_link::test_share_link_save_fork[chromium]"
+    _job(inputs, "e2e-desktop-2", _case("tests.test_frontend.test_share_link", "test_share_link_view[chromium]"))
+    listed = {"test-gpu": [], "e2e-desktop-2": [view], "test-isolated": [fork]}
+    errors, _ = selected.check(inputs, listed, ["utk_curio/backend/tests/test_frontend/test_share_link.py"])
+    assert errors == [f"{fork}, selected, runs only in test-isolated (it is marked no_accounts), which a "
+                      "filtered run does not start: run it in a Full stack build without tests"]
 
 
 def test_without_a_listing_it_checks_what_ran_and_says_so(tmp_path):
@@ -209,7 +228,11 @@ def test_without_a_listing_it_checks_what_ran_and_says_so(tmp_path):
          _case("tests.test_frontend.test_spa_deep_link_e2e", "test_other[chromium]", skipped="no reason"))
     errors, notes = selected.check(inputs, None, [E2E])
     assert any("no list of the selected tests" in note for note in notes)
-    assert errors == ["tests.test_frontend.test_spa_deep_link_e2e::test_other[chromium] only skipped (no reason)"]
+    assert errors == [
+        "tests.test_frontend.test_spa_deep_link_e2e::test_other[chromium] only skipped (no reason)",
+        "tests.test_frontend.test_spa_deep_link_e2e::test_other[chromium] skipped in e2e-desktop-4 (no reason): "
+        "an e2e test is deselected where its stack cannot run it, never skipped",
+    ]
 
 
 def test_check_reads_the_downloaded_listing_and_fails_the_run(tmp_path, capsys, monkeypatch):

@@ -667,8 +667,8 @@ def test_the_node_still_resizes_and_minimizes(
 def _enter_read_only(page, app_frontend, current_server, *, prefix: str) -> None:
     """Open another user's copy of the dataflow as a visitor with no account:
     the shared guest's read-only canvas, where nodes do not drag, both nodes
-    framed. Every stack an e2e run is against has guest sign-in on: the
-    session's check of the stack fails the run otherwise (stacks.py)."""
+    framed. A stack with accounts has guest sign-in on, or the session's check
+    of the stack fails the run (stacks.py)."""
     owner = stub_db_user(
         current_server,
         name="Card Owner",

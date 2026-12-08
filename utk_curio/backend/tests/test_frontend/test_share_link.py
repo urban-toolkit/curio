@@ -53,8 +53,8 @@ def test_share_link_opens_read_only(
     stack with accounts (``--deploy``, ``CURIO_NO_AUTH=0``) the auto-signed-in
     shared guest has ``blockGuestSaves=true``. The fork works only on a stack
     without accounts (``CURIO_NO_AUTH=1``); see ``test_share_link_save_fork``
-    below. Every stack an e2e run is against has guest sign-in on: the
-    session's check of the stack fails the run otherwise (stacks.py).
+    below. A stack with accounts has guest sign-in on, or the session's check
+    of the stack fails the run (stacks.py).
     """
     base = app_frontend.base_url
     owner_ctx = browser.new_context()
