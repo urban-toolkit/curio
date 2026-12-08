@@ -38,6 +38,8 @@ from utk_curio.backend.tests._support.ui_test_package import (
     UI_TEST_PACKAGE,
 )
 
+import pytest
+
 from .test_package_refresh_e2e import _install_from_the_node_catalog
 from .utils import (
     api_json,
@@ -46,14 +48,14 @@ from .utils import (
     node_locator,
     open_tools_palette,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_dataflow,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: What the UI Node's own interface says before a frame reaches it. Only the
 #: package's hook draws it: the generic package hook draws nothing in a node
@@ -171,8 +173,6 @@ def _opens_whole(page, node_id: str, boundary_logs: list[str], *, when: str) -> 
 def test_a_dataflow_holding_a_packages_own_node_opens_by_its_link_and_on_reload(
     app_frontend: "FrontendPage", current_server: str, page, ui_node_in_catalog,
 ):
-    require_project_page()
-    require_user_auth()
     base = app_frontend.base_url
 
     page.emulate_media(reduced_motion="reduce")

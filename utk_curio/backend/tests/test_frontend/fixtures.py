@@ -16,7 +16,7 @@ try:  # POSIX only; the Windows branch of _terminate_process_tree never uses it.
 except ImportError:  # pragma: no cover - Windows
     SIGKILL = SIGINT
 from playwright.sync_api import Page
-from . import diagnostics
+from . import diagnostics, stacks
 from .utils import (
     FrontendPage,
     KEEP_VEGA_VIEWS_INIT,
@@ -241,14 +241,30 @@ def repo_root():
     return REPO_ROOT
 
 
+def _check_the_stack(backend_url: str) -> None:
+    """Fail, before any test uses it, a stack that is not the kind
+    ``CURIO_E2E_STACK`` declares: accounts on or off, the projects page on or
+    off, and with accounts, guest sign-in on (stacks.py)."""
+    problem = stacks.stack_problem(stacks.public_config(backend_url), stacks.kind(), backend_url)
+    if problem:
+        pytest.fail(f"The e2e stack at {backend_url} is not the kind this run declares: {problem}.",
+                    pytrace=False)
+
+
 @pytest.fixture(scope="session")
 def curio_servers(session_app, request):
     """Start all Curio servers (backend, sandbox, frontend) together via curio start.
     curio start gets --backend-url for the backend it starts, so the app reaches that API.
     Set CURIO_E2E_USE_EXISTING=1 to use already-running servers (e.g. in CI with docker compose).
+
+    Either way, once the servers answer, the stack must be the kind
+    ``CURIO_E2E_STACK`` declares (stacks.py), or every test that needs them
+    fails saying what to set.
     """
     if os.environ.get("CURIO_E2E_USE_EXISTING"):
-        yield e2e_existing_servers()
+        servers = e2e_existing_servers()
+        _check_the_stack(base_url(servers, "backend_port"))
+        yield servers
         return
 
     backend_port = int(session_app.config["BACKEND_PORT"])
@@ -308,8 +324,11 @@ def curio_servers(session_app, request):
     # tests that opt out (e.g. ``test_frontend_server``) branch on
     # ``auth_enabled_env()`` and will follow the no-auth path only when the
     # caller sets ``CURIO_NO_AUTH=1`` in the pytest process env as well.
+    # A run that declares a stack without accounts (CURIO_E2E_STACK, stacks.py)
+    # gets one too.
+    stack = stacks.kind()
     extra_args: list[str] = []
-    if env.get("CURIO_NO_AUTH", "0") not in ("1", "true", "yes", "on"):
+    if env.get("CURIO_NO_AUTH", "0") not in ("1", "true", "yes", "on") and stack == "":
         extra_args.append("--deploy")
         # Says out loud what this stack is. It puts the child on the test DB
         # and mounts /api/testing/*, both of which the suite depends on, and
@@ -317,7 +336,7 @@ def curio_servers(session_app, request):
         # a developer's macOS laptop there is none to be had, and without it
         # the child would refuse to start.
         extra_args.append("--testing")
-    if env.get("CURIO_NO_PROJECT", "0") in ("1", "true", "yes", "on"):
+    if env.get("CURIO_NO_PROJECT", "0") in ("1", "true", "yes", "on") or stack == "no-project":
         extra_args.append("--no-project")
     # Saving a node's output to the Data Catalog is opt-in per node by default
     # (#180). Several tests here are ABOUT that save - test_dataset_palette,
@@ -457,6 +476,7 @@ def curio_servers(session_app, request):
     host = "127.0.0.1"
     wait_for_http_ready(f"http://{host}:{backend_port}", timeout=15.0)
     wait_for_http_ready(f"http://{host}:{sandbox_port}", timeout=15.0)
+    _check_the_stack(f"http://{host}:{backend_port}")
 
     yield {
         "backend_port": backend_port,

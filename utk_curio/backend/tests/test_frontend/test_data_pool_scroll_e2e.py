@@ -23,13 +23,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     connect_nodes,
     dismiss_toasts,
     drag_builtin_to_canvas,
     node_locator,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_workflow_test_screenshot,
     set_node_code,
@@ -39,6 +39,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LOADING_TILE = "#tile-data-loading"
 POOL_TILE = "#tile-data-pool"
@@ -67,9 +69,6 @@ def test_the_data_pool_scrolls_its_rows_without_resizing_the_node(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

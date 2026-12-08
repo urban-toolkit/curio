@@ -87,8 +87,6 @@ from .utils import (
     node_locator,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     save_node_closeup,
     stub_login_and_enter_workflow,
@@ -97,6 +95,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DATAFLOW = Path(REPO_ROOT) / "docs" / "examples" / "dataflows" / "quad-cities-flood-vulnerability.json"
 TEST_NAME = "test_two_flood_scenarios_are_mapped_and_charted"
@@ -415,8 +415,6 @@ def test_two_flood_scenarios_are_mapped_and_charted(
         stacked_rows,
     )
 
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_KEEP_VEGA_VIEWS_INIT)
     spec = json.loads(DATAFLOW.read_text(encoding="utf-8"))

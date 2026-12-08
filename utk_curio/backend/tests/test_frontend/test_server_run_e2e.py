@@ -25,14 +25,14 @@ from .utils import (
     read_node_output_text,
     release_node_execution,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_button,
     stub_login_and_enter_workflow,
     wait_for_held_node_execution,
     wait_for_node_done,
     watch_run_all,
 )
+
+pytestmark = pytest.mark.accounts
 
 PYTHON = "curio.builtin/python-computation"
 SAVED = "kept-output"
@@ -57,8 +57,6 @@ def _spec() -> dict:
 @pytest.fixture
 def held_run(app_frontend, current_server, page, request):
     """The dataflow open, its Run All pressed, and the run held at its first node."""
-    require_project_page()
-    require_user_auth()
     session = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,

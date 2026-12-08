@@ -53,6 +53,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     REPO_ROOT,
     _wait_for_reactflow_ready,
@@ -63,8 +65,6 @@ from .utils import (
     node_locator,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_db_login,
     wait_for_node_done,
     wait_for_node_settled,
@@ -72,6 +72,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 FRONTEND_SRC = os.path.join(REPO_ROOT, "utk_curio", "frontend", "urban-workflows", "src")
 TOKENS_CSS = os.path.join(FRONTEND_SRC, "styles", "curioTokens.css")
@@ -462,8 +464,6 @@ def _open_small_canvas(page, app_frontend: "FrontendPage", current_server: str, 
 def test_the_sign_in_page_the_projects_page_and_a_dashboard_draw_in_curios_fonts(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     failures: list[str] = []
     base = app_frontend.base_url
@@ -521,8 +521,6 @@ def _open_tab(page, node_id: str, key: str) -> None:
 def test_a_canvas_its_nodes_widgets_code_a_dialog_and_the_agent_chat_draw_in_curios_fonts(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     with open(FILTER_ROWS, encoding="utf-8") as handle:
         spec = json.load(handle)
@@ -604,8 +602,6 @@ def test_a_code_editors_find_box_draws_in_the_words_font(
 ):
     """Monaco's own text around the code, as its find box, is words: the code
     editor's root takes the words token over Monaco's system font."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     spec = _small_spec("A find box")
     node_id = spec["dataflow"]["nodes"][0]["id"]
@@ -648,8 +644,6 @@ def test_the_dialogs_whose_fonts_changed_draw_in_curios_fonts(
 ):
     """Installed libraries and a model's details, from a canvas; an agent's
     details and Import skill, from their catalog pages."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     base = app_frontend.base_url
     _open_small_canvas(page, app_frontend, current_server, name="One Font Dialogs", spec=_small_spec("Dialogs"))
@@ -792,8 +786,6 @@ def _editor_line(page, node_id: str, *, timeout: float = 30) -> dict:
 def test_a_code_editor_started_before_its_font_loaded_measures_the_font_once_it_lands(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
 
     # The code font's files are held until the editor has started.

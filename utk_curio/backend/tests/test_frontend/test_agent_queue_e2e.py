@@ -34,8 +34,6 @@ from .utils import (
     api_json,
     node_locator,
     open_tools_palette,
-    require_project_page,
-    require_user_auth,
     script_agent_replies,
     stub_db_login,
     use_scripted_llm,
@@ -43,6 +41,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 OWNER, EDITOR = "queue_agent_owner_e2e", "queue_agent_editor_e2e"
 OWNER_NAME, EDITOR_NAME = "Queue Owner", "Queue Editor"
@@ -249,8 +249,6 @@ class _Room:
 
 @pytest.fixture()
 def room(app_frontend: "FrontendPage", current_server: str, browser):
-    require_project_page()
-    require_user_auth()
     opened = _Room(app_frontend.base_url, current_server, browser)
     try:
         yield opened

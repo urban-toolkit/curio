@@ -32,6 +32,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .test_widget_tags_e2e import _open_tab, _panel
 from .utils import (
     REPO_ROOT,
@@ -41,8 +43,6 @@ from .utils import (
     play_node,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_dataflow,
     stub_login_and_enter_workflow,
@@ -53,6 +53,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DATAFLOW = Path(REPO_ROOT) / "docs" / "examples" / "dataflows" / "chicago-rain-wind-routing.json"
 PACKAGE_DIR = "model.scout.weather-gnn@1"
@@ -116,8 +118,6 @@ def test_moving_weather_routings_origin_moves_the_route_and_survives_a_reopen(
     assert [e["source"] for e in dataflow["edges"] if e["target"] == route] == [routing]
     assert _metres(origin, MOVED_ORIGIN) > 1000, (origin, MOVED_ORIGIN)
 
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,

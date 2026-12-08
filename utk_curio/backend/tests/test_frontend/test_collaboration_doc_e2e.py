@@ -26,8 +26,6 @@ from .utils import (
     frame_nodes,
     node_locator,
     read_node_code,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     set_node_code,
     stub_db_login,
@@ -35,6 +33,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 FRAMES = "collaboration-doc"
 #: A warning toast saying *words*: the merge rules' messages.
@@ -123,8 +123,6 @@ class _Room:
 
 @pytest.fixture()
 def room(app_frontend: "FrontendPage", current_server: str, browser):
-    require_project_page()
-    require_user_auth()
     opened = _Room(app_frontend.base_url, current_server, browser)
     try:
         yield opened

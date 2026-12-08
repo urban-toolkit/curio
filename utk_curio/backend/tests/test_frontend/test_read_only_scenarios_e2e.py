@@ -19,15 +19,10 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-import pytest
-
 from .utils import (
-    allow_guest_login_env,
-    auth_enabled_env,
     dismiss_toasts,
     frame_nodes,
     node_locator,
-    require_project_page,
     stub_db_user,
 )
 
@@ -74,8 +69,9 @@ def _spec() -> dict:
 
 
 def _enter_read_only(page, app_frontend, current_server) -> None:
-    if auth_enabled_env() and not allow_guest_login_env():
-        pytest.skip("A visitor with no account needs guest sign-in (ALLOW_GUEST_LOGIN)")
+    """A stack with accounts has guest sign-in on, or the session's check of
+    the stack fails the run (stacks.py); without accounts every visitor is the
+    shared guest."""
     owner = stub_db_user(
         current_server,
         name="Scenario Owner",
@@ -96,7 +92,6 @@ def _enter_read_only(page, app_frontend, current_server) -> None:
 def test_on_a_read_only_canvas_scenarios_and_shared_groups_neither_collapse_nor_expand(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
     _enter_read_only(page, app_frontend, current_server)
 
     # The expanded scenario's frame and the expanded shared context's frame

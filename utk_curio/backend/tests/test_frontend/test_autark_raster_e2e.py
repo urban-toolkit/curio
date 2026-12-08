@@ -32,19 +32,21 @@ import json
 import math
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     assert_autark_map_drawn,
     play_node,
     read_node_output_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
     wait_for_node_done,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 MAP_TYPE = "curio.builtin/autk-grammar"
 PYTHON_TYPE = "curio.builtin/python-computation"
@@ -157,8 +159,6 @@ def _map_origin(page, node_id: str, *, timeout_ms: int = 15000) -> list | None:
 
 
 def _enter(page, app_frontend, current_server, *, username: str, spec: dict) -> list[str]:
-    require_project_page()
-    require_user_auth()
     errors: list[str] = []
     page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
     stub_login_and_enter_workflow(

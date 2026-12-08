@@ -35,6 +35,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     api_json,
     assert_shows_only_controls,
@@ -43,7 +45,6 @@ from .utils import (
     drag_builtin_to_canvas,
     node_locator,
     require_owner_view,
-    require_user_auth,
     run_all_and_wait,
     save_node_closeup,
     set_node_code,
@@ -55,6 +56,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 EXPORT_TYPE = "curio.builtin/data-export"
 STARTER = "return curio_export(input_0, [!! file_name !!], part=[!! part !!])\n"
@@ -173,7 +176,6 @@ def _download(page, export: str, tmp_path, *, timeout: int = DOWNLOAD_TIMEOUT_MS
 def test_a_table_downloads_as_csv_under_its_file_name_running_the_nodes_before_it_first(
     app_frontend: "FrontendPage", current_server: str, page, tmp_path,
 ):
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "Data Export table")
     source, export = _chain(page, TREES_CODE)
     # Typed and not left: Download takes it all the same.
@@ -201,7 +203,6 @@ def test_a_table_downloads_as_csv_under_its_file_name_running_the_nodes_before_i
 def test_a_geodataframe_downloads_as_geojson_whatever_extension_its_file_name_has(
     app_frontend: "FrontendPage", current_server: str, page, tmp_path,
 ):
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "Data Export geodataframe")
     _source, export = _chain(page, STATIONS_CODE)
     _name_the_file(page, export, "stations.csv")
@@ -225,7 +226,6 @@ def test_a_raster_downloads_as_a_geotiff_named_after_the_node_feeding_it(
     from rasterio.io import MemoryFile
     from rasterio.transform import from_origin
 
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "Data Export raster")
     _source, export = _chain(page, HEIGHTS_CODE)
     # File name left empty: the file is named after what feeds the node.
@@ -243,7 +243,6 @@ def test_a_raster_downloads_as_a_geotiff_named_after_the_node_feeding_it(
 def test_run_all_writes_the_file_and_downloads_nothing_and_download_then_saves_it_without_a_run(
     app_frontend: "FrontendPage", current_server: str, page, tmp_path,
 ):
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "Data Export run all")
     _source, export = _chain(page, TREES_CODE)
     _name_the_file(page, export, "trees")
@@ -285,7 +284,6 @@ def _zip_contents(body: bytes) -> tuple[list[str], dict, dict[str, int]]:
 def test_a_bundle_downloads_as_the_zip_the_data_catalogs_export_gives_and_part_saves_one_layer(
     app_frontend: "FrontendPage", current_server: str, page, tmp_path,
 ):
-    require_user_auth()
     entered = _enter(page, app_frontend.base_url, current_server, "Data Export bundle")
     loader = drag_builtin_to_canvas(page, "#tile-data-loading", at=(170, 200))
     set_node_code(page, loader, CHICAGO_LOADER)

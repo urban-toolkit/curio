@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
 
+import pytest
+
 from .test_dashboard_page_e2e import _CHART_PIXELS_JS, _Visitor, _open_dashboard, _pick, _serve_hosted
 from .utils import (
     REPO_ROOT,
@@ -36,8 +38,6 @@ from .utils import (
     node_locator,
     park_pointer,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     save_dataflow,
@@ -48,6 +48,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 EXAMPLE = Path(REPO_ROOT, "docs", "examples", "32-sage-idot-rail-crossings.json")
 STEM = "32-sage-idot-rail-crossings"
@@ -126,8 +128,6 @@ def _tiles_drew(page) -> None:
 def test_the_example_runs_on_its_cached_files_and_its_dashboard_follows_a_visitors_camera(
     app_frontend: "FrontendPage", current_server, page, browser, monkeypatch, request,
 ):
-    require_project_page()
-    require_user_auth()
     spec = _spec()
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(

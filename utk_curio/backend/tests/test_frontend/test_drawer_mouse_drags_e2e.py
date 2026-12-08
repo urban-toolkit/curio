@@ -34,6 +34,8 @@ from playwright.sync_api import expect
 
 from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
 
+import pytest
+
 from .utils import (
     CANVAS_DROP_TARGET,
     api_json,
@@ -45,8 +47,6 @@ from .utils import (
     open_tools_palette,
     read_node_code,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     set_canvas_zoom,
     stub_login_and_enter_workflow,
@@ -56,6 +56,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 BAR = "header[data-curio-menu-bar]"
 DATA_DRAWER = '[data-curio-dataset-catalog-drawer="true"]'
@@ -126,8 +128,6 @@ _WHAT_IS_AT_JS = """([[x, y], drawer]) => {
 
 
 def _enter(page, app_frontend, current_server, *, project_spec: dict | None = None) -> dict:
-    require_project_page()
-    require_user_auth()
     # Before navigating: the drawers slide in through useSlideDrawerPresentation,
     # which reads prefers-reduced-motion.
     page.emulate_media(reduced_motion="reduce")

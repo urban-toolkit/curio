@@ -77,8 +77,6 @@ from .utils import (
     api_json,
     click_package_summary_action,
     open_tools_palette,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     require_owner_view,
     stub_login_and_enter_workflow,
@@ -86,6 +84,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 NODE_ID = "pkg-config-source-node"
 NODE_CODE = "MARKER_PKG_CONFIG_ROUNDTRIP = 7 * 6\nreturn [MARKER_PKG_CONFIG_ROUNDTRIP]"
@@ -439,8 +439,6 @@ def test_package_metadata_survives_export_and_reimport(
     uninstall_packages,
 ):
     """Edit package metadata -> export -> uninstall -> import -> it is all still there."""
-    require_project_page()
-    require_user_auth()
     session, saves = _enter_dataflow(
         page, app_frontend, current_server, username="pkg_metadata_user"
     )
@@ -712,8 +710,6 @@ def test_node_settings_configuration_reaches_the_saved_package(
     which time the store has long since synced, so it never exercises the
     same-batch handoff at all.
     """
-    require_project_page()
-    require_user_auth()
     session, _saves = _enter_dataflow(
         page, app_frontend, current_server, username="pkg_kindconfig_user"
     )

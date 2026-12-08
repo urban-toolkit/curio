@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     CLOSEUP_MAX_DIFF_RATIO,
     CLOSEUP_PIXEL_THRESHOLD,
@@ -29,8 +31,6 @@ from .utils import (
     hover_until_tooltip_says,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_node_closeup,
     save_workflow_test_screenshot,
@@ -41,6 +41,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: The stem of this module's frames.
 STEM = "duration-cells"
@@ -91,9 +93,6 @@ def test_a_duration_column_reads_in_words_in_a_data_pool_and_a_cell_names_its_co
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

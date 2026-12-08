@@ -43,6 +43,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+import pytest
+
 from .utils import (
     CLOSEUP_MAX_DIFF_RATIO,
     CLOSEUP_PIXEL_THRESHOLD,
@@ -52,8 +54,6 @@ from .utils import (
     node_selector,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
@@ -63,6 +63,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: The least a title shows in its header (``TITLE_FLOOR_PX`` in useHeaderFit.ts).
 TITLE_FLOOR_PX = 64
@@ -216,8 +218,6 @@ def _closeup(page, node_id: str, test_name: str, *, pointed: bool) -> None:
 def test_a_narrow_node_shows_its_name_and_its_tools_when_pointed_at(
     app_frontend: "FrontendPage", current_server: str, page, capsys,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     spec = _spec()
     stub_login_and_enter_workflow(

@@ -19,9 +19,8 @@ layout to read:
    many layers it carries, and the first 2 with their features.
 
 Both examples hold Autark nodes, and the map draws only with WebGPU, so this
-module runs on the GPU runner. Without a WebGPU adapter the map's test skips,
-unless ``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job), where it fails. The
-chart's case, which needs no GPU, is ``test_input_lines_e2e.py``.
+module runs on the GPU runner. Without a WebGPU adapter the map's test fails.
+The chart's case, which needs no GPU, is ``test_input_lines_e2e.py``.
 
 Run::
 
@@ -35,6 +34,8 @@ import re
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+import pytest
 
 from .test_chip_previews_e2e import STEM as PREVIEW_STEM, TAG_HOW
 from .test_input_lines_e2e import EDGE_PX, _inside, _open_list, _ready_for_closeup, _wait_for_counts
@@ -51,8 +52,6 @@ from .utils import (
     open_strip_category,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_node_and_wait,
     save_node_closeup,
@@ -64,6 +63,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 EXAMPLES = Path(REPO_ROOT) / "docs" / "examples"
 SEVERAL_INPUTS = EXAMPLES / "26-several-inputs.json"
@@ -156,8 +157,6 @@ def test_the_join_says_its_tuple_input_holds_2_values(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     nodes = _open(page, app_frontend, current_server, SEVERAL_INPUTS, username="input_lines_join")
     assert nodes[JOIN]["type"] == "curio.builtin/python-computation", nodes[JOIN]["type"]
     assert "return means, peaks" in nodes["several-summary"]["content"]
@@ -189,8 +188,6 @@ def test_each_layer_of_the_map_input_is_a_line_of_its_own(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     nodes = _open(page, app_frontend, current_server, PBF_LOADING, username="input_lines_map")
     require_webgpu(page)
     drawn = [layer["dataRef"] for layer in json.loads(nodes[MAP]["content"])["map"]["layerRefs"]]

@@ -32,11 +32,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     dismiss_toasts,
     node_locator,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_workflow_test_screenshot,
     require_owner_view,
@@ -45,6 +45,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LOADER_ID = "autk-edit-loader"
 AUTK_ID = "autk-edit-map"
@@ -117,9 +119,6 @@ def test_editing_a_middle_line_of_the_autark_grammar_sticks(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

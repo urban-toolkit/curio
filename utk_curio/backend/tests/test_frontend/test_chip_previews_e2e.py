@@ -46,6 +46,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .test_input_lines_e2e import _open_list, _ready_for_closeup, _wait_for_counts
 from .test_widget_tags_e2e import _open_tab
 from .utils import (
@@ -62,8 +64,6 @@ from .utils import (
     open_strip_category,
     read_node_code,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     run_node_and_wait,
     save_node_closeup,
@@ -75,6 +75,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 EXAMPLES = Path(REPO_ROOT) / "docs" / "examples"
 SEVERAL_INPUTS = EXAMPLES / "26-several-inputs.json"
@@ -225,8 +227,6 @@ def test_the_join_previews_its_tuple_input_in_its_header_and_its_code(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     nodes, _ = _open(page, app_frontend, current_server, SEVERAL_INPUTS, username="chip_previews_join")
     assert "return means, peaks" in nodes["several-summary"]["content"]
     assert "[!! input_1 !!]" in nodes[JOIN]["content"]
@@ -265,8 +265,6 @@ def test_the_chart_previews_its_input_and_a_column_after_run_all(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     nodes, _ = _open(page, app_frontend, current_server, INTERACTION_VEGA, username="chip_previews_vega")
     assert nodes[VEGA_CHART]["type"] == "curio.builtin/vis-vega", nodes[VEGA_CHART]["type"]
     assert nodes[VEGA_POOL]["type"] == "curio.builtin/data-pool", nodes[VEGA_POOL]["type"]
@@ -312,8 +310,6 @@ def test_the_unrun_chart_previews_its_stacked_inputs_and_scenario_colors(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     nodes, session = _open(page, app_frontend, current_server, CHICAGO_LOOP, username="chip_previews_loop")
     assert nodes[LOOP_CHART]["type"] == "curio.vega-lite/bars", nodes[LOOP_CHART]["type"]
     store = [p.get("dirName") for p in api_json(f"{current_server}/api/packages", session["token"])["packages"]]
@@ -357,8 +353,6 @@ def test_a_groupby_s_keys_carry_a_key_mark_in_the_next_python_node(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     nodes, _ = _open_spec(page, app_frontend, current_server, _levels_spec(), username="chip_previews_levels")
 
     # The groupby runs; the node it feeds does not.

@@ -74,8 +74,6 @@ from .utils import (
     node_locator,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     save_node_closeup,
     stub_login_and_enter_workflow,
@@ -84,6 +82,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: How many times the chart is hovered, and how many times it is resized.
 HOVERS = 20
@@ -220,8 +220,6 @@ def _measured(node: Node, before: dict, unsettled: list[dict], clear: int, swept
 def test_a_chart_whose_titles_outrun_its_plot_keeps_its_size_under_the_pointer(
     app_frontend: "FrontendPage", current_server: str, page, capsys, node: Node,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(KEEP_VEGA_VIEWS_INIT)
     spec = _dataflow(node)

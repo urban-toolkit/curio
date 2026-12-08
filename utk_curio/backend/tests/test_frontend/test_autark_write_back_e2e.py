@@ -43,6 +43,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     _wait_for_reactflow_ready,
     api_json,
@@ -53,8 +55,6 @@ from .utils import (
     read_node_error_text,
     read_node_output_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
     wait_for_node_done,
     wait_for_node_settled,
@@ -62,6 +62,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 AUTARK_TYPE = "curio.builtin/autk-grammar"
 PYTHON_TYPE = "curio.builtin/python-computation"
@@ -267,8 +269,6 @@ def _edge(source: str, target: str) -> dict:
 def _open(page, app_frontend, current_server: str, name: str, nodes: list, edges: list) -> list[str]:
     """Open a dataflow of *nodes* and *edges* as its owner; return the console's errors as they come."""
     spec = {"dataflow": {"name": name.replace(" ", ""), "task": "", "nodes": nodes, "edges": edges}}
-    require_project_page()
-    require_user_auth()
     errors: list[str] = []
     page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
     stub_login_and_enter_workflow(
@@ -408,8 +408,6 @@ def test_a_server_run_loads_a_data_nodes_sources_after_compute_after_the_others_
         {**_node(loader, AUTARK_TYPE, 120, 160, json.dumps(DATA_AFTER, indent=2)), "saveOutputDataset": True},
         _node(pool, "curio.builtin/data-pool", 820, 160, ""),
     ], "edges": [_edge(loader, pool)]}}
-    require_project_page()
-    require_user_auth()
     session = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,

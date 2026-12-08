@@ -74,8 +74,6 @@ from .utils import (
     read_node_output_text,
     remove_catalog_package,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     run_node_and_wait,
     save_node_closeup,
@@ -88,6 +86,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: One test package, and one library, per test.
 #: The card drop, whose two frames are approved: keep the package as it is.
@@ -180,8 +180,6 @@ def _username(kind: str) -> str:
 
 
 def _enter_canvas(page, app_frontend, current_server, *, kind: str) -> dict:
-    require_project_page()
-    require_user_auth()
     # Before navigating: the drawers slide in through useSlideDrawerPresentation,
     # which reads prefers-reduced-motion.
     page.emulate_media(reduced_motion="reduce")
@@ -475,8 +473,6 @@ def test_a_card_of_a_package_with_two_nodes_opens_a_menu_of_them_and_the_node_pi
 def test_a_hosted_guest_dropping_a_node_card_is_refused_before_any_menu_and_no_node_appears(
     app_frontend: "FrontendPage", current_server: str, page, guest_package,
 ):
-    require_project_page()
-    require_user_auth()
     assert allow_guest_login_env(), "this stack turns guest login off, so it has no hosted guest to refuse"
     assert len(GUEST.nodes) > 1, "the guest's package must have several nodes, whose drop opens a menu"
     page.emulate_media(reduced_motion="reduce")
@@ -614,8 +610,6 @@ def test_loading_a_dataflow_whose_package_needs_another_adds_both_and_its_node_i
 def test_adding_the_package_on_the_catalog_page_installs_its_library_and_its_node_runs_from_the_palette(
     app_frontend: "FrontendPage", current_server: str, page, catalog_package,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_db_login(
         page,
@@ -734,8 +728,6 @@ def test_a_model_card_whose_package_is_not_added_opens_the_add_review_and_its_no
 def test_a_hosted_guest_dropping_a_model_card_is_refused_and_no_node_appears(
     app_frontend: "FrontendPage", current_server: str, page, model_package,
 ):
-    require_project_page()
-    require_user_auth()
     assert allow_guest_login_env(), "this stack turns guest login off, so it has no hosted guest to refuse"
     page.emulate_media(reduced_motion="reduce")
     _enter_as_hosted_guest(page, app_frontend.base_url)

@@ -33,8 +33,6 @@ from .utils import (
     CANVAS_DROP_TARGET,
     drag_builtin_to_canvas,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     set_canvas_zoom,
     settled_viewport,
     stub_login_and_enter_workflow,
@@ -43,6 +41,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 BAR = "header[data-curio-menu-bar]"
 
@@ -140,9 +140,6 @@ def _open(page, opener: str, root: str):
 def test_a_pinned_drawer_leaves_the_canvas_and_the_top_bar_working(
     app_frontend: "FrontendPage", current_server: str, page, opener: str, root: str,
 ):
-    require_project_page()
-    require_user_auth()
-
     # Before navigating: the drawers slide in through useSlideDrawerPresentation,
     # which reads prefers-reduced-motion.
     page.emulate_media(reduced_motion="reduce")

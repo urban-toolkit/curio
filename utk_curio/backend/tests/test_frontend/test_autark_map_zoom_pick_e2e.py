@@ -32,8 +32,7 @@ middle square's middle. At a canvas zoom of 0.6:
 Each check is made whatever the one before it found, and the test fails once,
 naming each check that failed.
 
-It runs an Autark map, which needs WebGPU: without an adapter it skips,
-unless ``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job), where it fails.
+It runs an Autark map, which needs WebGPU: without an adapter it fails.
 
 Run::
 
@@ -49,13 +48,13 @@ import uuid
 from io import BytesIO
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     assert_autark_map_drawn,
     dismiss_toasts,
     frame_nodes,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     stub_login_and_enter_workflow,
@@ -64,6 +63,8 @@ from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 AUTK = "curio.builtin/autk-grammar"
 DATA = "zoom-pick-data"
@@ -356,8 +357,6 @@ def _drag_problem(page, box: dict) -> str | None:
 def test_at_a_canvas_zoom_other_than_one_a_pick_a_wheel_and_a_drag_follow_the_pointer(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     spec = _spec()
     stub_login_and_enter_workflow(
         page,

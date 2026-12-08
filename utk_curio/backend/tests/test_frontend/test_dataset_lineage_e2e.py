@@ -65,8 +65,6 @@ from .utils import (
     drag_to_canvas,
     drag_builtin_to_canvas,
     open_tools_palette,
-    require_project_page,
-    require_user_auth,
     save_dataflow,
     save_workflow_test_screenshot,
     require_owner_view,
@@ -78,7 +76,7 @@ if TYPE_CHECKING:
     from .utils import FrontendPage
 
 # The detail panel says how long ago the dataset was updated.
-pytestmark = pytest.mark.catalog_calendar
+pytestmark = [pytest.mark.catalog_calendar, pytest.mark.accounts]
 
 # The CSV hub dataset, for the same reason test_canvas_authoring_e2e.py picks it:
 # its generated loader only needs pandas. Nothing here runs a node, but keeping
@@ -259,8 +257,6 @@ def test_wiring_a_consumer_grows_dataset_lineage(
     page,
 ):
     """One edge, and the lineage panel, the card badge and the server all move."""
-    require_project_page()
-    require_user_auth()
 
     # Before navigating: the drawer slides via translate3d, so to_be_visible is
     # not a gate on its own, and the provider reads prefers-reduced-motion

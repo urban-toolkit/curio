@@ -26,8 +26,7 @@ map whose points layer is the one that picks (autk-map draws a highlight on
 that layer only). Each takes a close-up of that view before the video plays
 and after a seek, and checks that the view was not drawn again for it.
 
-The Autark test skips without a WebGPU adapter unless
-``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job).
+The Autark test fails without a WebGPU adapter.
 
 Run::
 
@@ -40,14 +39,14 @@ import json
 import time
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .test_keyed_selection_between_charts_e2e import _RED_BARS_JS
 from .utils import (
     dismiss_toasts,
     frame_node,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     save_node_closeup,
@@ -56,6 +55,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 STEM = "player-linked-by-time"
 VIDEOS_ID = "player-videos"
@@ -165,8 +166,6 @@ def _spec(name: str, target: tuple[str, str]) -> dict:
 
 
 def _open(page, app_frontend, current_server, *, username: str, spec: dict, autark: bool) -> None:
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

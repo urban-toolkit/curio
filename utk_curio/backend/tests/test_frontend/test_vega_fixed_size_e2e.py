@@ -85,8 +85,6 @@ from .utils import (
     node_locator,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     stub_login_and_enter_workflow,
     wait_for_node_settled,
@@ -94,6 +92,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: How many times each chart is hovered, and how many times it is resized.
 HOVERS = 20
@@ -905,8 +905,6 @@ def _measured(chart: Chart, before: dict, unsettled: list[dict], drawing: str,
 def test_a_chart_draws_its_plot_at_its_authors_size_through_hovers_and_resizes(
     app_frontend: "FrontendPage", current_server: str, page, capsys, chart: Chart,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_KEEP_VEGA_VIEWS_INIT)
     spec = _dataflow(chart)

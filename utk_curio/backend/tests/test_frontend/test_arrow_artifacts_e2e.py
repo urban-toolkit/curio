@@ -20,13 +20,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     connect_nodes,
     drag_builtin_to_canvas,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_dataflow,
     set_node_code,
@@ -35,6 +35,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LOADING_TILE = "#tile-data-loading"
 POOL_TILE = "#tile-data-pool"
@@ -129,8 +131,6 @@ def _run_and_open_pool(page, code: str):
 
 
 def _enter(page, app_frontend, current_server, username, project):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

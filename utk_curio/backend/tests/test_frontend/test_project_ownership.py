@@ -5,9 +5,10 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     project_card,
-    require_project_page,
     save_dataflow,
     signup_and_enter_new_workflow,
     signup_e2e_user,
@@ -17,10 +18,11 @@ from .utils import (
 if TYPE_CHECKING:
     from .utils import FrontendPage
 
+pytestmark = pytest.mark.accounts
+
 
 def test_project_not_visible_to_other_user(app_frontend: "FrontendPage", page):
     """User A saves a project; User B should not see it on their projects page."""
-    require_project_page()
     base = app_frontend.base_url
 
     signup_and_enter_new_workflow(

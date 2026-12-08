@@ -31,18 +31,20 @@ import json
 import time
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     assert_autark_map_drawn,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
     wait_for_node_done,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 AUTARK_TYPE = "curio.builtin/autk-grammar"
 
@@ -143,8 +145,6 @@ def test_a_map_layer_with_buildings_zero_height_raises_its_buildings_with_no_hei
         ],
         "edges": [_edge(loader, zero), _edge(loader, default)],
     }}
-    require_project_page()
-    require_user_auth()
     errors: list[str] = []
     page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
     stub_login_and_enter_workflow(

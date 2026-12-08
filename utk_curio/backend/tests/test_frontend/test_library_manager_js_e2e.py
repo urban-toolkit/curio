@@ -24,20 +24,18 @@ from playwright.sync_api import expect
 
 from .utils import (
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
 
+pytestmark = pytest.mark.accounts
+
 
 @pytest.fixture()
 def libraries(app_frontend: "FrontendPage", current_server: str, page):
     """Open File > Installed libraries on a fresh dataflow."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

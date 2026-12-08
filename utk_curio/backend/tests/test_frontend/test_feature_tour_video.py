@@ -6,8 +6,9 @@ browser the AUTK/WebGPU nodes need (``browser_type_launch_args`` points at the
 system Chrome), and how to drive the canvas without fighting React Flow. What it
 produces is a video, not an assertion.
 
-It is skipped unless ``CURIO_TOUR=1``, so a normal ``pytest test_frontend/`` run
-never spends ten minutes recording.
+It is marked ``tour``, which a run leaves out unless ``CURIO_TOUR=1``
+(stacks.py), so a normal ``pytest test_frontend/`` run never spends ten minutes
+recording.
 
 Run::
 
@@ -17,7 +18,7 @@ Run::
 Environment:
 
 ===========================  ==================================================
-``CURIO_TOUR=1``             required; otherwise the module skips
+``CURIO_TOUR=1``             required; otherwise the run leaves it out
 ``CURIO_TOUR_SCENES``        comma-separated scene ids to record (default: all)
 ``CURIO_TOUR_OUT``           output directory (default ``.curio/tour/``)
 ``CURIO_TOUR_SPEED``         pacing multiplier, >1 is faster (default 1.0)
@@ -118,10 +119,7 @@ from .utils import (
     wait_for_projects_page,
 )
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get("CURIO_TOUR") != "1",
-    reason="feature-tour recording only runs with CURIO_TOUR=1",
-)
+pytestmark = pytest.mark.tour
 
 # ---------------------------------------------------------------------------
 # Fixtures for the tour: content the scenes lean on

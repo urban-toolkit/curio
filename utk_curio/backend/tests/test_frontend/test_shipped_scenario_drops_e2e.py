@@ -65,8 +65,6 @@ from .utils import (
     node_locator,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     save_dataflow,
     save_dataflow_and_settle_header,
@@ -81,6 +79,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: The shipped dataflows that hold scenarios.
 SHIPPED = (
@@ -175,8 +175,6 @@ _OUTPUT_JS = """(id) => {
 def test_a_shipped_scenario_drops_from_a_project_never_run_and_runs(
     app_frontend: "FrontendPage", current_server: str, page, dataflow: str, scenario: str,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     project = _spec(dataflow)["dataflow"]["name"]
     session = stub_login_and_enter_workflow(

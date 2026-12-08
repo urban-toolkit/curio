@@ -8,7 +8,7 @@ Python node feeds the node directly, its output saved; the dataflow runs, is
 saved, left and reopened, and the node must draw with nobody pressing Play.
 
 The map test runs the Autark node, which needs WebGPU: without an adapter it
-skips, unless ``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job), where it fails.
+fails.
 
 The same case, without a browser: ``universalNodeAutoRender.test.tsx``.
 
@@ -22,6 +22,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     assert_autark_map_drawn,
     assert_vega_canvas_rendered,
@@ -29,8 +31,6 @@ from .utils import (
     node_locator,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     save_dataflow,
@@ -40,6 +40,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 # A 10 x 10 grid of cells, each with its own value, so the map draws many
 # colours (``assert_autark_map_drawn`` wants more than 8).
@@ -98,8 +100,6 @@ def _spec(name: str, producer: tuple[str, str], drawer: tuple[str, str, str]) ->
 
 
 def _open(page, app_frontend, current_server, *, username: str, spec: dict) -> dict:
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page, frontend_url=app_frontend.base_url, backend_url=current_server,

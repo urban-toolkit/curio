@@ -32,6 +32,8 @@ from urllib.request import Request, urlopen
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .test_computed_json_output_e2e import _record_toasts
 from .utils import (
     CANVAS_DROP_TARGET,
@@ -41,8 +43,6 @@ from .utils import (
     play_node,
     read_node_error_text,
     read_node_output_text,
-    require_project_page,
-    require_user_auth,
     save_node_closeup,
     save_workflow_test_screenshot,
     stub_db_login,
@@ -53,6 +53,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 FRAMES = "editor-package-request"
 OWNER = "package_request_owner_e2e"
@@ -160,8 +162,6 @@ def _requests(server: str, project_id: str, token: str) -> list:
 def test_an_editors_own_package_waits_for_the_owner_who_applies_it(
     app_frontend: "FrontendPage", current_server: str, browser,
 ):
-    require_project_page()
-    require_user_auth()
     base = app_frontend.base_url
     viewport = {"width": 1280, "height": 768}
     owner_ctx = browser.new_context(viewport=viewport, reduced_motion="reduce")

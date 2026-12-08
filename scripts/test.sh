@@ -402,10 +402,12 @@ if [[ $USE_EXISTING -eq 0 ]]; then
   # dataflow's own packages, datasets and agents are visible only to the user
   # who installed them. Booted without it, 'curio.py start' sets
   # CURIO_NO_AUTH=1, the browser is the read-only shared guest, every catalog
-  # fetch comes back empty, and 43 tests - the whole agent-catalog suite among
-  # them - skipped instead of running, so a green run proved far less than it
-  # appeared to. The curio_servers fixture already passes --deploy when it boots
-  # its own stack; this is the CURIO_E2E_USE_EXISTING=1 path catching up.
+  # fetch comes back empty, and the session fails every test at the stack
+  # check (test_frontend/stacks.py), where 43 tests - the whole agent-catalog
+  # suite among them - used to skip instead of running, so a green run proved
+  # far less than it appeared to. The curio_servers fixture already passes
+  # --deploy when it boots its own stack; this is the
+  # CURIO_E2E_USE_EXISTING=1 path catching up.
   # --testing is REQUIRED here for the same reason --deploy is. The E2E suite
   # seeds users and projects through /api/testing/* and resets the DB between
   # tests through /api/testing/reset-db, and that blueprint refuses with 404

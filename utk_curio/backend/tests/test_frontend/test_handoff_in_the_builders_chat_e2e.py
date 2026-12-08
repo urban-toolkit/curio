@@ -34,13 +34,13 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     api_json,
     dismiss_toasts,
     open_plan_actions,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     script_agent_replies,
     stub_db_login,
@@ -49,6 +49,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DFB_COORD = "agent.curio.dataflow-builder@1"
 DFB_NAME = "Dataflow Builder"
@@ -135,8 +137,6 @@ def _loader_code(backend: str, token: str, project_id: str, loader: str) -> str:
 def test_the_builders_chat_holds_the_loaders_candidates_and_its_pick_builds_the_loader(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     login = stub_db_login(
         page, frontend_url=app_frontend.base_url, backend_url=current_server,

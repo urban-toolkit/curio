@@ -42,10 +42,7 @@ from .utils import (
 )
 from .workflow_spec import parse_workflow
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get("CURIO_STRESS") != "1",
-    reason="browser stress tier runs only with CURIO_STRESS=1",
-)
+pytestmark = pytest.mark.stress
 
 REPO_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "..", "..")

@@ -33,10 +33,10 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_db_login,
     upload_workflow,
 )
@@ -52,6 +52,8 @@ from .walkthroughs.steps import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: How long the page runs no frame callback after the click: far past the
 #: scene's 150 ms beat after it, and well inside its 15 s wait for the canvas.
@@ -124,9 +126,6 @@ def _hold_script() -> str:
 def test_a_revert_is_read_once_the_versions_connections_are_drawn(
     app_frontend: "FrontendPage", current_server: str, page, tmp_path,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     page.context.add_init_script(_hold_script())
     # A dataflow never saved: example 01 loaded from a file onto a new canvas.

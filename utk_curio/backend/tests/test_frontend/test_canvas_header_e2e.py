@@ -40,11 +40,11 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     hover_until_tooltip_says,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     signup_e2e_user,
     wait_for_drawer_closed,
     wait_for_projects_page,
@@ -52,6 +52,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: (accessible name, drawer root attribute), in the section pages' bar's order.
 CATALOGS = (
@@ -139,9 +141,6 @@ def _fresh_canvas(page, base_url: str) -> None:
 def test_the_canvas_wears_the_shared_bar_with_the_catalogs_in_it(
     app_frontend: "FrontendPage", frontend_server: str, page
 ):
-    require_user_auth()
-    require_project_page()
-
     signup_e2e_user(
         page, frontend_server, name=LONG_NAME,
         username=f"header_{uuid.uuid4().hex[:10]}",
@@ -266,9 +265,6 @@ def _bar_fits(page, width: int) -> list[str]:
 def test_the_section_pages_bar_holds_every_section(
     app_frontend: "FrontendPage", frontend_server: str, page
 ):
-    require_user_auth()
-    require_project_page()
-
     signup_e2e_user(
         page, frontend_server, name=LONG_NAME,
         username=f"sections_{uuid.uuid4().hex[:10]}",
@@ -321,9 +317,6 @@ def test_the_section_pages_bar_holds_every_section(
 def test_each_catalog_button_opens_its_own_drawer(
     app_frontend: "FrontendPage", frontend_server: str, page
 ):
-    require_user_auth()
-    require_project_page()
-
     signup_e2e_user(
         page, frontend_server, name="Catalog Buttons",
         username=f"catbtn_{uuid.uuid4().hex[:10]}",
@@ -362,9 +355,6 @@ def _close_header_drawer(page, drawer, name: str, attr: str) -> None:
 def test_monitor_and_api_settings_open_as_drawers_over_the_canvas(
     app_frontend: "FrontendPage", frontend_server: str, page
 ):
-    require_user_auth()
-    require_project_page()
-
     signup_e2e_user(
         page, frontend_server, name="Canvas Drawers",
         username=f"canvasdrw_{uuid.uuid4().hex[:10]}",

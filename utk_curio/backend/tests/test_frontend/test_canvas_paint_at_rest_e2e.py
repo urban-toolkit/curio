@@ -29,6 +29,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     CLOSEUP_PIXEL_THRESHOLD,
     VIEWPORT_SETTLE_WAIT_MS,
@@ -40,8 +42,6 @@ from .utils import (
     empty_pane_point,
     frame_nodes,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
     viewport_hints,
     viewport_will_change,
@@ -51,6 +51,8 @@ from .walkthroughs import load_example_spec
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: No map or chart that keeps drawing: its nodes are code and Vega charts.
 EXAMPLE = "01-vega-lite-chained-transforms.json"
@@ -98,9 +100,6 @@ def _repaint_changes(page) -> float:
 def test_the_canvas_is_painted_at_the_zoom_it_shows(
     app_frontend: "FrontendPage", current_server: str, page
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

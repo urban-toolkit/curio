@@ -27,18 +27,20 @@ from playwright.sync_api import expect
 
 from utk_curio.backend.tests._support.ui_test_package import UI_TEST_PACKAGE, UI_TEST_PACKAGE_NAME
 
+import pytest
+
 from .utils import (
     api_json,
     close_tools_palette,
     open_tools_palette,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 PKG_DIR = UI_TEST_PACKAGE
 PKG_COORD = UI_TEST_PACKAGE
@@ -98,8 +100,6 @@ def _palette_coords(page) -> list[str]:
 def test_a_new_dataflow_does_not_inherit_the_previous_palette(
     app_frontend: "FrontendPage", current_server: str, page, ui_node_in_catalog
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
 
     session = stub_login_and_enter_workflow(
@@ -195,8 +195,6 @@ def test_remove_is_offered_before_the_first_save(
     the drawer auto-saves (that path always did), which would hand the test a
     project id and quietly stop exercising the unsaved case at all.
     """
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
 
     session = stub_login_and_enter_workflow(
