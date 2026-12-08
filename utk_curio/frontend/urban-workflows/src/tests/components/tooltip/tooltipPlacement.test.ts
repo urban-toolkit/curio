@@ -116,6 +116,16 @@ describe("below the target, for a drawer's close X", () => {
       placement: "top",
     });
   });
+
+  test("below it when there is room on neither side", () => {
+    // Below, it would end at 10 + 780 + 6 + 40 = 836, past 800 - 8; above,
+    // its top would be 10 - 6 - 40 = -36, out of the window.
+    expect(placeTooltip({ target: box(400, 10, 40, 780), size: SIZE, viewport: WINDOW, side: "bottom" })).toEqual({
+      left: 360,
+      top: 796,
+      placement: "bottom",
+    });
+  });
 });
 
 describe("at the pointer, for a chart's data tooltip", () => {

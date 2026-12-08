@@ -3,9 +3,13 @@
  * tooltip, as the pin beside a drawer's X and the chat's own X already did:
  * its `data-tooltip` is the name its `aria-label` gives it, word for word.
  *
- * - The source: every button whose face is only an X (the glyph, or Font
- *   Awesome's xmark) has a name, since the glyph is none, and its tooltip says
- *   that name when the X closes or dismisses. An X that removes or detaches
+ * - The source: every control whose face is only an X has a name, since the
+ *   glyph is none, and its tooltip says that name when the X closes or
+ *   dismisses. A control is a button, a component named for one, or an element
+ *   whose role is button; its X is the glyph, as text or as a string, an icon
+ *   of one (Font Awesome's xmark, or an icon component named for an X), or
+ *   either inside a wrapper such as a span. A name or a face the file holds in
+ *   a const is read through to its value. An X that removes or detaches
  *   something is another control. Read with the TypeScript parser, as
  *   noOtherTooltips.test.ts reads the code.
  * - A library's X: no part of react-bootstrap draws its own X, which takes no
@@ -49,9 +53,13 @@ function tsxFiles(dir: string = SRC): string[] {
   return files;
 }
 
-/** The faces of an X: its glyphs, and Font Awesome's icons of it. */
-const X_GLYPHS = ["×", "✕", "✖", "&times;"];
-const X_ICONS = ["faXmark", "faTimes", "faClose", "faCircleXmark", "faRectangleXmark"];
+/** The glyphs of an X, as a page shows them: `&times;` in JSX text is ×. */
+const X_GLYPHS = ["×", "✕", "✖", "✗", "✘", "⨯", "❌"];
+/** Font Awesome's icons of an X. */
+const X_ICONS = ["faXmark", "faTimes", "faClose", "faCircleXmark", "faRectangleXmark", "faSquareXmark"];
+/** An icon component named for an X: MUI's CloseIcon or ClearIcon, an XIcon, an IconX. */
+const X_ICON_COMPONENTS =
+  /^(?:Close|Clear|Cancel|Cross|Times|X|Xmark|XMark)(?:Rounded|Outlined|Sharp)?Icon$|^Icon(?:Close|Cross|Times|X|Xmark|XMark)$/;
 
 /** *element*'s attribute *name*, if it has it. */
 function attribute(element: ts.JsxOpeningLikeElement, name: string, source: ts.SourceFile): ts.JsxAttribute | undefined {
@@ -60,43 +68,129 @@ function attribute(element: ts.JsxOpeningLikeElement, name: string, source: ts.S
   );
 }
 
-/** What *attr* says as the source writes it: a string's text, or its expression's code. */
-function written(attr: ts.JsxAttribute | undefined, source: ts.SourceFile): string | null {
-  const value = attr?.initializer;
-  const expression = value && ts.isJsxExpression(value) ? value.expression : value;
-  if (!expression) return null;
-  return ts.isStringLiteralLike(expression) ? JSON.stringify(expression.text) : expression.getText(source);
+/** *text*, JSX text, with its character references read as the page reads them: `&times;` is ×, `&#x2715;` is ✕. */
+function referencesRead(text: string): string {
+  return text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (whole: string, hex?: string, decimal?: string, name?: string) => {
+    if (hex) return String.fromCodePoint(parseInt(hex, 16));
+    if (decimal) return String.fromCodePoint(parseInt(decimal, 10));
+    return name === "times" ? "×" : whole;
+  });
+}
+
+/** Whether the binding *binding* declares *name*: as itself, or inside a pattern it takes apart. */
+function binds(binding: ts.BindingName, name: string): boolean {
+  if (ts.isIdentifier(binding)) return binding.text === name;
+  return binding.elements.some((element) => !ts.isOmittedExpression(element) && binds(element.name, name));
 }
 
 /**
- * Whether the X its name *name* names closes or dismisses: the name says so,
- * or is held where the source does not spell it out (DrawerHeader's).
+ * The value of the const *name* names where *at* reads it: the nearest scope
+ * that declares the name. Undefined when that is a parameter (a prop), a `let`,
+ * a const taken apart from an object, or nothing in the file.
  */
-function closes(name: ts.JsxAttribute): boolean {
-  const value = name.initializer;
-  const expression = value && ts.isJsxExpression(value) ? value.expression : value;
-  if (!expression) return false;
-  const lead = ts.isStringLiteralLike(expression)
-    ? expression.text
-    : ts.isTemplateExpression(expression)
-      ? expression.head.text
-      : null;
-  return lead === null || /^(Close|Dismiss)\b/.test(lead);
+function constValue(name: string, at: ts.Node): ts.Expression | undefined {
+  for (let scope: ts.Node | undefined = at.parent; scope; scope = scope.parent) {
+    if (ts.isFunctionLike(scope) && scope.parameters.some((parameter) => binds(parameter.name, name))) return undefined;
+    const statements = ts.isSourceFile(scope) || ts.isBlock(scope) || ts.isModuleBlock(scope) ? scope.statements : [];
+    for (const statement of statements) {
+      if (!ts.isVariableStatement(statement)) continue;
+      const declaration = statement.declarationList.declarations.find((each) => binds(each.name, name));
+      if (!declaration) continue;
+      const isConst = (statement.declarationList.flags & ts.NodeFlags.Const) !== 0;
+      return isConst && ts.isIdentifier(declaration.name) ? declaration.initializer : undefined;
+    }
+  }
+  return undefined;
 }
 
-/** Whether *button* shows nothing but an X: a glyph, or Font Awesome's. */
-function isX(button: ts.JsxElement, source: ts.SourceFile): boolean {
-  const face = button.children.filter(
+/**
+ * What *expression* says, word for word: a string's text; a template's, each
+ * part it holds read the same way; a const of the file, read through to its
+ * value; and anything else as `${its code}`, which only the same code matches.
+ */
+function words(expression: ts.Expression, source: ts.SourceFile, through: ReadonlySet<string> = new Set()): string {
+  if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)) {
+    return words(expression.expression, source, through);
+  }
+  if (ts.isStringLiteralLike(expression)) return expression.text;
+  if (ts.isTemplateExpression(expression)) {
+    return (
+      expression.head.text +
+      expression.templateSpans.map((span) => words(span.expression, source, through) + span.literal.text).join("")
+    );
+  }
+  if (ts.isIdentifier(expression) && !through.has(expression.text)) {
+    const value = constValue(expression.text, expression);
+    if (value) return words(value, source, new Set([...through, expression.text]));
+  }
+  return `\${${expression.getText(source)}}`;
+}
+
+/** What *element*'s attribute *name* says (`words`), or null when it has none. */
+function says(element: ts.JsxOpeningLikeElement, name: string, source: ts.SourceFile): string | null {
+  const attr = attribute(element, name, source);
+  if (!attr) return null;
+  const value = attr.initializer;
+  if (!value) return "${true}";
+  const expression = ts.isJsxExpression(value) ? value.expression : value;
+  return expression ? words(expression, source) : null;
+}
+
+/**
+ * Whether an X named *name* closes or dismisses: its name says so, or its
+ * first words are not in the file (a prop's, as DrawerHeader's), so it is held
+ * to the rule.
+ */
+function closes(name: string): boolean {
+  const lead = name.trimStart();
+  return lead.startsWith("${") || /^(Close|Dismiss)\b/.test(lead);
+}
+
+/** *children* without blank text and empty expressions (a comment): what the page shows. */
+function face(children: ts.NodeArray<ts.JsxChild>): ts.JsxChild[] {
+  return children.filter(
     (child) =>
       !(ts.isJsxText(child) && child.containsOnlyTriviaWhiteSpaces) && !(ts.isJsxExpression(child) && !child.expression),
   );
-  if (face.length !== 1) return false;
-  const [only] = face;
-  if (ts.isJsxText(only)) return X_GLYPHS.includes(only.text.trim());
-  if (!ts.isJsxSelfClosingElement(only) || only.tagName.getText(source) !== "FontAwesomeIcon") return false;
-  const icon = attribute(only, "icon", source)?.initializer;
-  const expression = icon && ts.isJsxExpression(icon) ? icon.expression : undefined;
-  return !!expression && ts.isIdentifier(expression) && X_ICONS.includes(expression.text);
+}
+
+/** Whether *element* is an icon of an X: one handed an X's icon (Font Awesome's), or a component named for an X. */
+function isXIcon(element: ts.JsxOpeningLikeElement, source: ts.SourceFile): boolean {
+  if (X_ICON_COMPONENTS.test(element.tagName.getText(source).split(".").pop() ?? "")) return true;
+  const icon = says(element, "icon", source);
+  const named = icon === null ? null : /^\$\{(?:[\w$]+\.)*([\w$]+)\}$/.exec(icon);
+  return !!named && X_ICONS.includes(named[1]);
+}
+
+/** Whether *child*, all a control's face, is an X: its glyph, as text or a string, an icon of one, or either in a wrapper. */
+function isX(child: ts.JsxChild, source: ts.SourceFile): boolean {
+  if (ts.isJsxText(child)) return X_GLYPHS.includes(referencesRead(child.text).trim());
+  if (ts.isJsxExpression(child)) return !!child.expression && X_GLYPHS.includes(words(child.expression, source).trim());
+  if (ts.isJsxSelfClosingElement(child)) return isXIcon(child, source);
+  if (ts.isJsxElement(child) && isXIcon(child.openingElement, source)) return true;
+  const inner = ts.isJsxElement(child) || ts.isJsxFragment(child) ? face(child.children) : [];
+  return inner.length === 1 && isX(inner[0], source);
+}
+
+/** Whether *element* is a control: a button, a component named for one, or an element whose role is button. */
+function isControl(element: ts.JsxOpeningLikeElement, source: ts.SourceFile): boolean {
+  const tag = element.tagName.getText(source);
+  return tag === "button" || /Button$/.test(tag) || says(element, "role", source) === "button";
+}
+
+/**
+ * Whether *node* is a control that shows nothing but an X: one whose children
+ * are an X, or an icon of an X that is a button itself (role="button"). A
+ * component handed an icon and a title, as HeaderIconButton is, names its own
+ * button; its code is read where it draws it.
+ */
+function isXControl(node: ts.Node, source: ts.SourceFile): node is ts.JsxElement | ts.JsxSelfClosingElement {
+  if (ts.isJsxElement(node)) {
+    if (!isControl(node.openingElement, source)) return false;
+    const parts = face(node.children);
+    return parts.length === 1 && isX(parts[0], source);
+  }
+  return ts.isJsxSelfClosingElement(node) && says(node, "role", source) === "button" && isXIcon(node, source);
 }
 
 interface XFinding {
@@ -105,21 +199,19 @@ interface XFinding {
   at: string;
 }
 
-/** How many X buttons *text*, the file *file*, holds, and what is wrong with each. */
+/** How many X controls *text*, the file *file*, holds, and what is wrong with each. */
 function xButtons(file: string, text: string): { xs: number; found: XFinding[] } {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const found: XFinding[] = [];
   let xs = 0;
   const visit = (node: ts.Node): void => {
-    if (ts.isJsxElement(node) && node.openingElement.tagName.getText(source) === "button" && isX(node, source)) {
+    if (isXControl(node, source)) {
       xs += 1;
-      const opening = node.openingElement;
+      const opening = ts.isJsxElement(node) ? node.openingElement : node;
       const at = `${relative(file)}:${source.getLineAndCharacterOfPosition(opening.getStart(source)).line + 1}`;
-      const name = attribute(opening, "aria-label", source);
-      if (!name) found.push({ problem: "unnamed", at });
-      else if (closes(name) && written(attribute(opening, "data-tooltip", source), source) !== written(name, source)) {
-        found.push({ problem: "untold", at });
-      }
+      const name = says(opening, "aria-label", source);
+      if (name === null) found.push({ problem: "unnamed", at });
+      else if (closes(name) && says(opening, "data-tooltip", source) !== name) found.push({ problem: "untold", at });
     }
     ts.forEachChild(node, visit);
   };
@@ -183,9 +275,14 @@ describe("every X that closes or dismisses says its name on hover", () => {
   test("reads the app's code, and finds its Xs", () => {
     // A guard on the guard: if the walk stopped short, the rule below would pass.
     expect(files.length).toBeGreaterThan(250);
-    // The chat's X said its name on hover before any other X did.
+    // The chat's X said its name on hover before any other X did. A widget's
+    // choice is taken off by a span whose role is button.
     expect(results.filter((result) => result.xs > 0).map((result) => result.file)).toEqual(
-      expect.arrayContaining(["components/ModalShell.tsx", "components/agents/attach/chat/ChatHeader.tsx"]),
+      expect.arrayContaining([
+        "components/ModalShell.tsx",
+        "components/agents/attach/chat/ChatHeader.tsx",
+        "components/editing/widgets/WidgetControl.tsx",
+      ]),
     );
   });
 
@@ -210,6 +307,54 @@ describe("every X that closes or dismisses says its name on hover", () => {
         { problem: "untold", at: "probe.tsx:5" },
         { problem: "untold", at: "probe.tsx:6" },
         { problem: "untold", at: "probe.tsx:10" },
+      ],
+    });
+  });
+
+  test("finds an X in a wrapper, as a string, as an icon, on a span that is a button, and named by a const", () => {
+    const probe = [
+      'const a = <button aria-label="Close"><span aria-hidden="true">×</span></button>;',
+      'const b = <button aria-label="Close" data-tooltip="Close"><span aria-hidden="true">✕</span></button>;',
+      'const c = <button aria-label="Dismiss">{"×"}</button>;',
+      'const d = <button aria-label="Close" data-tooltip="Close">{"\\u2715"}</button>;',
+      'const e = <IconButton aria-label="Close"><CloseIcon /></IconButton>;',
+      'const f = <button aria-label="Close" data-tooltip="Close"><Icon icon={faTimes} /></button>;',
+      'const g = <span role="button" aria-label="Close" onClick={close}>×</span>;',
+      'const h = <span role="button" tabIndex={0} onClick={close}>&times;</span>;',
+      'const i = <FontAwesomeIcon role="button" icon={faXmark} aria-label="Close" onClick={close} />;',
+      'const CLOSE = "Close";',
+      'const j = <button aria-label={CLOSE} data-tooltip="Close">×</button>;',
+      "const k = <button aria-label={CLOSE}>×</button>;",
+      "const l = <button aria-label={`${verb} the panel`}>×</button>;",
+      "const REMOVE = `Remove ${name}`;",
+      "const m = <button aria-label={REMOVE}>×</button>;",
+      'const GLYPH = "×";',
+      'const n = <button aria-label="Dismiss">{GLYPH}</button>;',
+      "const X_ICON = faXmark;",
+      'const o = <button aria-label="Close" data-tooltip="Close"><FontAwesomeIcon icon={X_ICON} /></button>;',
+      'const p = <button aria-label="Close"><FontAwesomeIcon icon={X_ICON} /></button>;',
+      'const q = <HeaderIconButton icon={faXmark} title="Delete node" onActivate={remove} />;',
+      "const r = (label: string) => <button aria-label={label}>×</button>;",
+    ].join("\n");
+    expect(xButtons(path.join(SRC, "probe.tsx"), probe)).toEqual({
+      xs: 17,
+      found: [
+        // A glyph in a span, as a string, and an icon component's X.
+        { problem: "untold", at: "probe.tsx:1" },
+        { problem: "untold", at: "probe.tsx:3" },
+        { problem: "untold", at: "probe.tsx:5" },
+        // On a span whose role is button, and an icon that is a button itself.
+        { problem: "untold", at: "probe.tsx:7" },
+        { problem: "unnamed", at: "probe.tsx:8" },
+        { problem: "untold", at: "probe.tsx:9" },
+        // Named by a const, or by a template that a part not in the file leads.
+        { problem: "untold", at: "probe.tsx:12" },
+        { problem: "untold", at: "probe.tsx:13" },
+        // A glyph and an icon held in a const.
+        { problem: "untold", at: "probe.tsx:17" },
+        { problem: "untold", at: "probe.tsx:20" },
+        // Named by a parameter: not in the file, so held to the rule.
+        { problem: "untold", at: "probe.tsx:22" },
       ],
     });
   });
