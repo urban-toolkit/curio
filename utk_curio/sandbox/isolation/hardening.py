@@ -553,8 +553,11 @@ def apply_and_report(launch_dir, shared_data_dir, *, uid, gid, hosted, model_wei
     folder.
 
     Where each account runs as a system account of its own
-    (:func:`accounts_group`), every audit also asks whether a run of one of
-    Curio's accounts could read, or write, what it looks at.
+    (:func:`accounts_group`), the start first hands each account's folders
+    to its system account, once, before any run, when the way to them is
+    safe (``account_folders.hand_over_at_start``), and every audit also asks
+    whether a run of one of Curio's accounts could read, or write, what it
+    looks at.
     """
     if uid is None:
         # No execution user configured, so the child runs as the sandbox's own
@@ -586,6 +589,8 @@ def apply_and_report(launch_dir, shared_data_dir, *, uid, gid, hosted, model_wei
             "is one it can make or open, and give its mode and owner."
         ]
     group = accounts_group(uid)
+    if group is not None and not unreached:
+        _hand_over_the_accounts_folders(shared_data_dir, uid, group)
     findings = audit(launch_dir, uid=uid, gid=gid, account_group=group)
     # #332: the node-library trees, Node's packages and the model weights
     # --model-weights-dir names must stay readable, so they are asked the
@@ -595,6 +600,32 @@ def apply_and_report(launch_dir, shared_data_dir, *, uid, gid, hosted, model_wei
     findings += audit_model_weights(model_weights_dir, uid=uid, gid=gid, account_group=group)
     findings += unreached
     return findings, bool(findings and hosted) or bool(unreached)
+
+
+#: The system's temporary folders, where node code wrote its temporary files
+#: before each run had a folder of its own: the start's pass removes what the
+#: execution account left at their top (``account_folders.hand_over_at_start``).
+TEMPORARY_FOLDERS = ("/tmp", "/dev/shm")
+
+
+def _hand_over_the_accounts_folders(shared_data_dir, uid, group):
+    """Hand each account's folders to its system account, once, before any
+    run (``account_folders.hand_over_at_start``), as the start whose
+    execution account is *uid*, of the group *group*. Never raises: its
+    lines go to the log, never to the findings, and an account it could not
+    finish has its runs refused until a later start finishes it."""
+    from utk_curio.sandbox.isolation import account_folders
+
+    try:
+        account_folders.hand_over_at_start(
+            shared_data_dir, execution=(uid, group), temporary_folders=TEMPORARY_FOLDERS,
+        )
+    except Exception as error:  # noqa: BLE001 - the start goes on, and those accounts' runs stay refused
+        print(
+            f"[accounts] the accounts' folders were not handed to their system accounts: "
+            f"{type(error).__name__}: {error}; the next start tries again",
+            file=sys.stderr, flush=True,
+        )
 
 
 def accounts_group(uid):
