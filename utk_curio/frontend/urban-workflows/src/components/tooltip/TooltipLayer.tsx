@@ -3,10 +3,10 @@
  *
  * An element asks for one with `data-tooltip="text"`, or with the content it
  * registered through useTooltipContent (`data-tooltip-content`), and may ask
- * for a side with `data-tooltip-side` ("right" for the tool rail's buttons and
- * its palette rows, the agent chat's rail and the rows of its group's list, and
- * the square of a catalog drawer's card, "bottom" for a drawer's close X,
- * "pointer" for a chart's marks). This layer listens on the
+ * for a side with `data-tooltip-side` ("right" for example for the tool rail's
+ * buttons and the square of a catalog drawer's card, "bottom" for example for
+ * a drawer's close X and a card's lowest button, "pointer" for a chart's
+ * marks). This layer listens on the
  * document, so no element needs a handler of its own, and draws one tooltip at
  * a time in a portal on document.body, placed from its target's box on screen
  * (tooltipPlacement.ts; one to the right from the part its scrolling list

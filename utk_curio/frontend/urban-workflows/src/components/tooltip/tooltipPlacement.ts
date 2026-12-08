@@ -4,14 +4,16 @@
  * Pure: the target's box on screen, the tooltip's size and the window's in,
  * a place out. Above the target, centered on it, TOOLTIP_GAP px away; below
  * it when there is no room above; shifted to stay TOOLTIP_MARGIN px inside the
- * window. The tool rail's buttons and its palette rows, the agent chat's rail
- * and the rows of its group's list, and the square of a catalog drawer's card,
- * open it to the right, beside the part of the target a scrolling list shows
- * (visiblePart).
+ * window. Some targets open it to the right, beside the part of the target a
+ * scrolling list shows (visiblePart), and never shifted sideways: for example
+ * the tool rail's buttons, the square of a catalog drawer's card and a remove
+ * button under another.
  * A chart's data tooltip goes where the pointer is, by the same rules, the
  * pointer standing for a target of no size.
- * A drawer's close X opens it below, and above only when there is no room
- * below: under the top bar, one above it lay over the bar's Sign out.
+ * Some open it below, and above only when there is no room below: for example
+ * a drawer's close X, since under the top bar one above it lay over the bar's
+ * Sign out, and a card's lowest button, whose tooltip above lay over the
+ * button above it.
  *
  * The tooltip is drawn on document.body from these on-screen boxes, so the
  * canvas's zoom never scales it.

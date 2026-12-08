@@ -948,17 +948,22 @@ canvas's viewport, so it is the same size at every zoom and no node clips it.
 - `data-tooltip-side` says where it opens: `top`, the default, above the element and
   centered on it, or below when there is no room; `right`, for the tool rail's
   buttons and its palette rows, the agent chat's rail and the rows of its
-  group's list, whose entries show none while that list is open, and the square
-  of a catalog drawer's card, which opens its details; `pointer`, for a chart's
-  marks. A `right` tooltip goes beside the part of its element that the nearest box
-  scrolling up and down shows, so a card's square half scrolled out of a list gets
-  it beside the half in view. `placeTooltip`
+  group's list, whose entries show none while that list is open, the square of a
+  catalog drawer's card, which opens its details, a source's pictures in the
+  Discovery drawer (a card's glyph and mark, a search result's source tag), and a
+  remove button under another (a port type's ✕ in its grid's right column, a
+  catalog setting row's ×); `pointer`, for a chart's marks. A `right` tooltip goes
+  beside the part of its element that the nearest box scrolling up and down shows,
+  so a card's square half scrolled out of a list gets it beside the half in view.
+  `placeTooltip`
   (`tooltipPlacement.ts`) keeps it in the window, 6 px from its target. An open
   tooltip is placed again whenever its size changes (a preview growing as its read
   comes back), so it never covers its target.
 - `bottom` opens it below the element, and above only when there is no room below:
   the side of a drawer's close X, `DrawerHeader`'s and a browse page's details
-  drawer's.
+  drawer's, and of what would lie over a control above it: a Node, Model or Data
+  card's lowest button (Remove, Delete), a scenario set's pencil and a
+  collection's thumbnails.
 - `tooltipStore.ts` holds the timing: the tooltip shows 400 ms after the pointer
   rests, at once when another closed less than 600 ms before, and hides 100 ms after
   the pointer leaves. The pointer may cross over onto the tooltip, and leaving the
