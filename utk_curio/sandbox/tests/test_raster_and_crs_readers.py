@@ -155,9 +155,6 @@ NOT_YET_MOVED = {
     ("backend/app/datasets/install/shapefile.py", "shapefile_to_parquet"): (
         2, 3, "reads an imported shapefile and turns it into longitude and latitude",
     ),
-    ("backend/app/discovery/application/cache_collection.py", "record_details"): (
-        1, 2, "reads a collection's index to write into it what probing its files found",
-    ),
     ("backend/app/discovery/application/combine_tables.py", "_combine_geo"): (
         2, 3, "reads the geo files a source holds and turns them into longitude and latitude",
     ),

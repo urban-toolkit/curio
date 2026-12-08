@@ -664,24 +664,21 @@ def record_details(index_path: str, details: dict[str, dict[str, Any]]) -> None:
     """Write *details* (``{file_id: what probing its file found}``) into a
     collection's index, filling only what the index lacks: a time a file's
     path or a metadata table gave stays. New columns go before ``bytes``, as
-    an index of a folder has them. The file is replaced whole, as GeoParquet
-    when it was one and with its mode, so a reader sees the old index or the
-    new one."""
+    an index of a folder has them. The file is replaced whole, with its mode,
+    so a reader sees the old index or the new one: as GeoParquet when it was
+    one, read and written as a table, its geometry the bytes it held and its
+    ``geo`` key as it was written."""
     if not details:
         return
     import pandas as pd
+    import pyarrow as pa
     import pyarrow.parquet as pq
 
     from utk_curio.backend.app.discovery.application.index_collection import TRAILING_COLUMNS
 
     path = Path(index_path)
-    geo = b"geo" in (pq.read_schema(path).metadata or {})
-    if geo:
-        import geopandas as gpd
-
-        frame = gpd.read_parquet(path)
-    else:
-        frame = pd.read_parquet(path)
+    geo = (pq.read_schema(path).metadata or {}).get(b"geo")
+    frame = pd.read_parquet(path)
     found = pd.DataFrame.from_dict(details, orient="index")
     added = []
     for column in found.columns:
@@ -696,8 +693,9 @@ def record_details(index_path: str, details: dict[str, dict[str, Any]]) -> None:
         frame = frame[[c for c in frame.columns if c not in last] + last]
     part = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
     try:
-        if geo:
-            frame.to_parquet(part)
+        if geo is not None:
+            table = pa.Table.from_pandas(frame, preserve_index=None)
+            pq.write_table(table.replace_schema_metadata({**(table.schema.metadata or {}), b"geo": geo}), part)
         else:
             frame.to_parquet(part, index=False)
         shutil.copymode(path, part)
