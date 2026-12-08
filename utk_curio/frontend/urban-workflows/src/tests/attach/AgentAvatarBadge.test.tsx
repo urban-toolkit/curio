@@ -3,7 +3,7 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AgentAvatarBadge } from "../../components/agents/attach/AgentAvatarBadge";
 import { TooltipLayer } from "../../components/tooltip/TooltipLayer";
-import { setTooltipTimings } from "../../components/tooltip/tooltipStore";
+import { resetTooltipStore, setTooltipTimings } from "../../components/tooltip/tooltipStore";
 import { getByTooltip } from "../_support/tooltips";
 
 function attachment(over: Partial<any> = {}): any {
@@ -43,6 +43,28 @@ describe("AgentAvatarBadge", () => {
     }
   });
 
+  it("says Detach and the agent's name in the Curio tooltip on the ✕", async () => {
+    // Nothing shown from an earlier test: the tooltip that shows is the ✕'s.
+    resetTooltipStore();
+    const restore = setTooltipTimings({ show: 0 });
+    try {
+      render(
+        <>
+          <TooltipLayer />
+          <AgentAvatarBadge attachment={attachment()} active={false} onOpen={jest.fn()} onDetach={jest.fn()} />
+        </>,
+      );
+      const detach = screen.getByRole("button", { name: "Detach Researcher" });
+      // The ✕ sits in the badge, whose tooltip is the agent's name; its own is
+      // the nearer, and says what it does in the words of its name.
+      await userEvent.hover(detach);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(/^Detach Researcher$/);
+      expect(getByTooltip(document.body, "Detach Researcher")).toBe(detach);
+    } finally {
+      restore();
+    }
+  });
+
   it("applies the blue focus-border (active) class only when selected", () => {
     const { rerender } = render(
       <AgentAvatarBadge attachment={attachment()} active={false} onOpen={jest.fn()} onDetach={jest.fn()} />,
@@ -56,7 +78,7 @@ describe("AgentAvatarBadge", () => {
     expect(badge.className).toMatch(/badgeActive/);
   });
 
-  it("composes '<name>: <title>' into the tooltip and both aria-labels (memo dev/25)", () => {
+  it("composes '<name>: <title>' into both tooltips and both aria-labels (memo dev/25)", () => {
     render(
       <AgentAvatarBadge
         attachment={attachment({ title: "Dataset Import Help" })}
@@ -72,6 +94,9 @@ describe("AgentAvatarBadge", () => {
     expect(
       screen.getByRole("button", { name: "Detach Researcher: Dataset Import Help" }),
     ).toBeInTheDocument();
+    expect(getByTooltip(document.body, "Detach Researcher: Dataset Import Help")).toBe(
+      screen.getByRole("button", { name: "Detach Researcher: Dataset Import Help" }),
+    );
   });
 
   it("opens chat on click and detaches on the ✕", () => {

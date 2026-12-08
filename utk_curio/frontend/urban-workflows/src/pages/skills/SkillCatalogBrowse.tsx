@@ -135,6 +135,7 @@ export const SkillCatalogBrowse: React.FC = () => {
               type="button"
               className={browseStyles.browseBannerDismiss}
               aria-label="Dismiss"
+              data-tooltip="Dismiss"
               onClick={skillBrowse.dismissActionError}
             >
               ×

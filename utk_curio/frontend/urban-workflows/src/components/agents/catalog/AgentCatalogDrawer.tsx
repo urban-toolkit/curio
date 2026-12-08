@@ -430,7 +430,10 @@ const AgentRow: React.FC<{
         <button
           type="button"
           className={`${cardStyles.cardAvatar} ${cardStyles.cardAvatarButton} ${avatarClass}`}
-          data-tooltip={`View ${card.name} details`}
+          /* Short, and to its right: clear of the tabs above the list and of
+             the card's button. The name is in its accessible name. */
+          data-tooltip="View details"
+          data-tooltip-side="right"
           aria-label={`View ${card.name} details`}
           onClick={() => onOpenDetails(card)}
         >

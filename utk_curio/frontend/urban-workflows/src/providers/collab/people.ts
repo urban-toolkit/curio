@@ -49,6 +49,8 @@ export interface Person {
     participantId: string | null;
     userId: number | null;
     name: string;
+    /** The letters their chip shows (`lettersOf`): their name's initials, or G
+     *  and its number for a guest tab. */
     initials: string;
     /** Their color, from their account, or a guest tab's number: their
      *  cursor's on the canvas and in the code editors. */
@@ -75,6 +77,14 @@ export function initialsOf(name: string): string {
     const first = Array.from(words[0])[0] ?? "";
     const last = words.length > 1 ? Array.from(words[words.length - 1])[0] ?? "" : "";
     return (first + last).toUpperCase();
+}
+
+/** The letters a person's chip shows, in the dock and on a node they are in:
+ *  a tab of the shared guest account's are G and its number (G2), anyone
+ *  else's the initials of *name*. */
+export function lettersOf(name: string, user: { guest_number?: unknown } | null | undefined): string {
+    const number = guestNumberOf(user);
+    return number === null ? initialsOf(name) : `G${number}`;
 }
 
 type Named = { clientId: number; state: PresenceState; key: string; at: number };
@@ -133,7 +143,7 @@ export function peopleOf(
             participantId,
             userId: typeof user.user_id === "number" ? user.user_id : null,
             name,
-            initials: initialsOf(name),
+            initials: lettersOf(name, user),
             color: personColor(user, String(clientId)),
             role: (participantId ? roles?.get(participantId) : null) ?? user.role ?? null,
             editing: editingOf(state),

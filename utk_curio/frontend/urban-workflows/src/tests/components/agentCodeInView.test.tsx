@@ -6,8 +6,9 @@
  * Widgets tab when it opens on its controls; a tab a person picked before, or
  * while the agent wrote, stays. The notebook view's cells turn the same way.
  * The node's lock chip shows the agent's glyph in its tint, and says on hover
- * who is editing and who asked; a tab of the shared guest account's names it
- * by its number. Each of the agent's messages shows as the page handles it:
+ * who is editing and who asked; a person's holds the initials of their chip in
+ * the dock, and a tab of the shared guest account's names it by its number.
+ * Each of the agent's messages shows as the page handles it:
  * the chip shows while the node shows the agent's code even when a busy page
  * handles the agent's lock, its states and its unlock back to back.
  *
@@ -173,6 +174,7 @@ import { NotebookViewContext } from "../../providers/flow/notebookViewContext";
 import { DataflowDocContext } from "../../providers/collab/docContext";
 import { DataflowDocProvider } from "../../providers/collab/docProvider";
 import { DOC_EVENT, dataflowToDoc, replaceText } from "../../providers/collab/docMapping";
+import { peopleOf } from "../../providers/collab/people";
 import { useYMonacoBinding } from "../../components/editing/useYMonacoBinding";
 import { TooltipLayer } from "../../components/tooltip/TooltipLayer";
 import { setTooltipTimings } from "../../components/tooltip/tooltipStore";
@@ -360,6 +362,20 @@ function pick(nodeId: string, key: string) {
   fireEvent.click(tab);
 }
 const lockChip = (nodeId: string) => nodeBox(nodeId).querySelector<HTMLElement>(".collab-lock-chip");
+/** The letters *user*'s chip in the dock shows: the dock's own reading
+ *  (`peopleOf`) of their state in the room, as it reaches Ben's tab. */
+function dockLetters(user: Record<string, unknown>): string {
+  const theirs = new awarenessProtocol.Awareness(new Y.Doc());
+  const bens = new awarenessProtocol.Awareness(new Y.Doc());
+  try {
+    theirs.setLocalState({ user });
+    awarenessProtocol.applyAwarenessUpdate(bens, awarenessProtocol.encodeAwarenessUpdate(theirs, [theirs.clientID]), "server");
+    return peopleOf(bens, { participantId: "p-ben", userId: 9 }).map((person) => person.initials).join(" ");
+  } finally {
+    theirs.destroy();
+    bens.destroy();
+  }
+}
 /** The widgets whose rows are marked as an agent's change. */
 const markedWidgets = (nodeId: string) =>
   Array.from(nodeBox(nodeId).querySelectorAll<HTMLElement>("[data-widget-row][data-agent-change]"))
@@ -680,7 +696,7 @@ describe("the node's lock chip", () => {
       expect(chip).not.toBeNull();
       expect(chip!.getAttribute("data-tooltip")).toBe("Editing: Node Builder (asked by Ana)");
       // The Node Builder's category glyph, in the node category's tint, in
-      // place of letters a username would give.
+      // place of the letters a person's name would give.
       expect(chip!.querySelector('svg[data-icon="circle-nodes"]')).not.toBeNull();
       expect(chip!.className).toContain("tint_node");
       expect(chip!.textContent).toBe("");
@@ -690,9 +706,10 @@ describe("the node's lock chip", () => {
       await userEvent.hover(chip!);
       expect(await screen.findByRole("tooltip")).toHaveTextContent(/^Editing: Node Builder \(asked by Ana\)$/);
 
-      // A person's lock keeps their chip: their letters, and their name.
+      // A person's lock keeps their chip: the initials of their chip in the
+      // dock, and their name.
       const anas = lockChip("loader");
-      expect(anas?.textContent).toBe("AN");
+      expect(anas?.textContent).toBe("A");
       expect(anas?.getAttribute("data-tooltip")).toBe("Editing: Ana");
     } finally {
       restore();
@@ -762,11 +779,24 @@ describe("the node's lock chip", () => {
     await inTheRoom(<><Node data={PYTHON} /><Node data={LOADER} /></>, { locks: { rows: guestsLock, loader: ANAS_LOCK } });
 
     expect([lockChip("rows")?.getAttribute("data-tooltip"), lockChip("rows")?.textContent]).toEqual([
-      "Editing: Shared Guest 2", "S2",
+      "Editing: Shared Guest 2", "G2",
     ]);
-    // An account's lock keeps its letters and its name.
+    // An account's lock keeps its name, and the initials of its chip in the dock.
     expect([lockChip("loader")?.getAttribute("data-tooltip"), lockChip("loader")?.textContent]).toEqual([
-      "Editing: Ana", "AN",
+      "Editing: Ana", "A",
+    ]);
+  });
+
+  test("a person's holds the initials of their chip in the dock, not their username's first two letters", async () => {
+    // Cara's username starts with CA; her name's first and last words start
+    // with C and M.
+    const cara = { user_id: 11, username: "cara", name: "Cara Mendes", participant_id: "p-cara", role: "editor" };
+    const carasLock = { user_id: 11, username: "cara", name: "Cara Mendes", participant_id: "p-cara", since: 2 };
+    await inTheRoom(<Node data={LOADER} />, { locks: { loader: carasLock } });
+
+    expect(dockLetters(cara)).toBe("CM");
+    expect([lockChip("loader")?.getAttribute("data-tooltip"), lockChip("loader")?.textContent]).toEqual([
+      "Editing: Cara Mendes", "CM",
     ]);
   });
 });

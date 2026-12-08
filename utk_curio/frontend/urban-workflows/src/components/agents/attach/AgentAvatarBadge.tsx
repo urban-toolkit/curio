@@ -102,7 +102,8 @@ export function AgentGlyph({
  * A single attached-agent avatar: a category-tinted robot chip that opens the
  * agent's chat on click and detaches via a hover ✕. Shared by the node badges
  * and the canvas dock so both render identically (per the concept). Its name
- * is the badge's tooltip, the one Curio tooltip, the same size at any zoom.
+ * is the badge's tooltip, the one Curio tooltip, the same size at any zoom; the
+ * ✕'s own tooltip says Detach and that name, as its accessible name does.
  *
  * While the agent is at work in the dataflow's room (`atWork`, what its chip
  * among the people says), the tooltip says what it is doing and the running
@@ -149,6 +150,7 @@ export const AgentAvatarBadge: React.FC<{
         type="button"
         className={styles.detach}
         aria-label={`Detach ${displayName}`}
+        data-tooltip={`Detach ${displayName}`}
         onClick={(e) => {
           e.stopPropagation();
           onDetach();
