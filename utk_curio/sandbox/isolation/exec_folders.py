@@ -1189,20 +1189,26 @@ def prepare_visitors_work(shared_data_dir, uid, *, docs=None) -> str:
     through it by the account's group, whoever made it; the hosted guests'
     account's alone at ``0700`` (:func:`settle_account_folder`), with a
     ``docs`` link to *docs* as :func:`prepare_account` lays one, all by
-    descriptor. A link, or anything else that is not a folder, where it
-    belongs is removed and a folder made in its place. Returns its path,
-    where the run works and makes its run's folder."""
+    descriptor. A link, anything else that is not a folder, or a folder of
+    another owner, such as one a run of the shared guest account made, where
+    it belongs is removed with what it holds, and a folder made in its
+    place. Returns its path, where the run works and makes its run's
+    folder."""
     from utk_curio.sandbox.isolation import accounts
 
     with account_own_folder(shared_data_dir, accounts.GUEST_KEY, accounts.BASE, create=True) as guest, \
             _account_media(guest, accounts.BASE) as media:
         try:
             work = media.child(VISITORS, create=True, mode=0o700, owner=uid, group=uid)
+            try:
+                settle_account_folder(work, uid, 0o700)
+            except OSError:
+                work.close()
+                raise
         except LinkRefused:
             media.remove(VISITORS)
             work = media.child(VISITORS, create=True, mode=0o700, owner=uid, group=uid)
         with work:
-            settle_account_folder(work, uid, 0o700)
             if docs is not None:
                 _link_docs(work, os.fspath(docs))
             return work.path
