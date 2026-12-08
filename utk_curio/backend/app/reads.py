@@ -156,25 +156,24 @@ def in_the_inbox(groups) -> tuple[Path | None, list[Path]]:
 def _copy_unfollowed(path: Path, target: Path) -> None:
     """A copy of the file at *path* written at *target*, which a read's
     process may read (``0644``), from the file *path* opens without
-    following a link: one that is a link when it is opened is refused
-    (``reads.ReadRefused``, 403), as is one that is no regular file."""
+    following a link (``exec_folders.open_regular_file``): one that is a
+    link when it is opened is refused (``reads.ReadRefused``, 403), as is
+    one that is no regular file."""
     import errno
-    import stat
 
+    from utk_curio.sandbox.isolation.exec_folders import NotARegularFile, open_regular_file
     from utk_curio.sandbox.reads import ReadRefused
 
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     try:
-        descriptor = os.open(path, flags)
+        source = open_regular_file(path)
+    except NotARegularFile as exc:
+        raise ReadRefused(403, "not-a-file", f"{path.name} is not a file, so a read does not copy it.") from exc
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise ReadRefused(403, "a-link", f"{path.name} is a link, which a read does not follow.") from exc
         raise
-    with open(descriptor, "rb") as source:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise ReadRefused(403, "not-a-file", f"{path.name} is not a file, so a read does not copy it.")
-        with open(target, "xb") as copy:
-            shutil.copyfileobj(source, copy, CHUNK_BYTES)
+    with source, open(target, "xb") as copy:
+        shutil.copyfileobj(source, copy, CHUNK_BYTES)
     os.chmod(target, 0o644)
 
 
