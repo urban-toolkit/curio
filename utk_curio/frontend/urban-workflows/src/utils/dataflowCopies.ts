@@ -6,6 +6,12 @@
  * own. A request that fails says why in an error toast. A copy that copies
  * everything shows nothing here, and its caller does what it does then.
  *
+ * An open of a dataflow and a create, which copy into the account's store the
+ * datasets the dataflow names or the account adds to all its dataflows, say
+ * so the same way (`sayFilesNotCopied`): the dataflow opens, or is made,
+ * without a dataset whose files could not be copied, and the warning toast
+ * gives the answer's words after the open's or the create's own.
+ *
  * `showToast` is passed in, and the toast's types are imported as types
  * alone, so the tests that mock the toast provider with a factory reach this
  * code as it is.
@@ -21,6 +27,19 @@ export interface CopyAnswer {
 export interface CopyWords {
   made: string;
   failed: string;
+}
+
+/**
+ * The warning toast of *answer* when files it was to copy could not be
+ * copied: *made*, what was done, then the answer's words. Nothing for an
+ * answer that copied everything.
+ */
+export function sayFilesNotCopied(
+  answer: CopyAnswer | null | undefined,
+  showToast: (message: string, variant?: ToastVariant) => unknown,
+  made: string,
+): void {
+  if (answer?.files_not_copied) showToast(`${made}. ${answer.files_not_copied}`, "warning");
 }
 
 /**
@@ -41,6 +60,6 @@ export async function copyDataflow<T extends CopyAnswer>(
     showToast((err as Error | null)?.message || words.failed, "error");
     return null;
   }
-  if (copy?.files_not_copied) showToast(`${words.made}. ${copy.files_not_copied}`, "warning");
+  sayFilesNotCopied(copy, showToast, words.made);
   return copy;
 }

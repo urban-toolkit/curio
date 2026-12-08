@@ -30,7 +30,7 @@ import DataflowCategoriesDialog from "../../components/projects/DataflowCategori
 import { UNREADABLE_FILE_MESSAGE } from "../../utils/dataflowImport";
 import { backendUrl } from "../../utils/backendUrl";
 import { countLabel } from "../../utils/countLabel";
-import { copyDataflow } from "../../utils/dataflowCopies";
+import { copyDataflow, sayFilesNotCopied } from "../../utils/dataflowCopies";
 import { askAgain } from "../../utils/askAgain";
 import { mayPassAgain } from "../../utils/authApi";
 import { reportHandledError } from "../../utils/clientErrorReporter";
@@ -362,7 +362,15 @@ const ProjectsList: React.FC = () => {
       try {
         const trillSpec = await notebookToTrill(json, backendUrl());
         const name = file.name.replace(/\.ipynb$/i, "");
-        await projectsApi.create({ name, spec: trillSpec as unknown as Record<string, unknown>, outputs: [] });
+        const made = await projectsApi.create({
+          name,
+          spec: trillSpec as unknown as Record<string, unknown>,
+          outputs: [],
+        });
+        // The new dataflow lacks each dataset the account adds to all its
+        // dataflows whose files could not be copied, and the toast says why,
+        // as Duplicate's does (``sayFilesNotCopied``).
+        sayFilesNotCopied(made, showToast, `Imported "${made.name || name}"`);
         loadProjects();
       } catch (err) {
         // Was console-only: picking a file and getting no response at all

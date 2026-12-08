@@ -78,8 +78,9 @@ export interface ProjectDetail extends ProjectSummary {
   spec: Record<string, unknown> | null;
   outputs: OutputRef[];
   dataset_install_warnings?: DatasetInstallWarning[];
-  /** Why a copy's outputs did not come, where their files could not be
-   *  copied (Save a copy); absent or null otherwise. */
+  /** Which files could not be copied and why: a copy's outputs (Save a
+   *  copy, Duplicate), or a dataset an open or a create copies into the
+   *  account's store; absent or null otherwise. */
   files_not_copied?: string | null;
 }
 
