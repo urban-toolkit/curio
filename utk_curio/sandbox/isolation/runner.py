@@ -533,7 +533,7 @@ class IsolationConfig:
         reads = read_parallelism(env)
         # RLIMIT_NPROC is per real UID on Linux, not per process, and every
         # isolated child of one account runs as that account's system account
-        # (accounts.py) -- so this number is a budget the concurrent children
+        # (accounts.py), so this number is a budget the concurrent children
         # of an account SHARE, not one each. When every child ran as one
         # execution user, at parallelism 2 nobody noticed; at 8 the 100-user
         # stress run started failing nodes with "can't start new thread"
