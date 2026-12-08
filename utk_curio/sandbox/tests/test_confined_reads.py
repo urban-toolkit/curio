@@ -286,6 +286,69 @@ def test_reads_of_rasters_run_side_by_side(read_children):
     )
 
 
+def test_a_views_read_is_served_while_adds_reads_hold_the_slots_they_may_take(read_children, monkeypatch):
+    """With two read slots, the reads that describe a collection's files
+    (``collection.probe``), which an add makes several at once, take at
+    most one of them however many there are: a raster's ``/raster`` is
+    served while two such reads, each held before its child starts, wait."""
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.isolation import runner, supervisor
+
+    config = read_children.config
+    two_slots = runner.IsolationConfig(
+        socket_path=config.socket_path, limits=config.limits, wall_timeout=config.wall_timeout,
+        exec_uid=config.exec_uid, parallelism=config.parallelism, read_parallelism=2,
+    )
+    monkeypatch.setattr(api, "_isolation_state", (runner.execute_isolated, two_slots))
+    tif = _cells_tif(read_children.folder / "cells.tif")
+    art_id = _stored(tif)
+    entered, release = threading.Semaphore(0), threading.Event()
+    real_run = supervisor.ZygoteClient.run
+
+    def run(self, request, *args, **kwargs):
+        if (request.get("read") or {}).get("kind") == "collection.probe":
+            entered.release()
+            release.wait(60)
+        return real_run(self, request, *args, **kwargs)
+
+    monkeypatch.setattr(supervisor.ZygoteClient, "run", run)
+    answers = {}
+
+    def probe(index):
+        response = api.app.test_client().post("/read", json={
+            "kind": "collection.probe", "files": [{"path": str(tif), "beneath": str(read_children.folder)}],
+            "options": {"kinds": ["raster"]},
+        })
+        try:
+            answers[f"probe {index}"] = response.status_code
+        finally:
+            response.close()
+
+    def view():
+        answers["view"] = _raster(art_id)[0]
+
+    probes = [threading.Thread(target=probe, args=(index,), daemon=True) for index in range(2)]
+    viewing = threading.Thread(target=view, daemon=True)
+    try:
+        for thread in probes:
+            thread.start()
+        assert entered.acquire(timeout=60), "no read of a collection's files reached its child"
+        # The second, where the slots let it start.
+        second_started = entered.acquire(timeout=2)
+        viewing.start()
+        viewing.join(timeout=30)
+        served_while_held = answers.get("view")
+    finally:
+        release.set()
+        for thread in (*probes, viewing):
+            if thread.ident is not None:
+                thread.join(timeout=60)
+
+    assert served_while_held == 200, f"the view was not served while the adds' reads waited: {answers}"
+    assert not second_started, "both reads of a collection's files took one of the two read slots"
+    assert (answers.get("probe 0"), answers.get("probe 1")) == (200, 200), answers
+
+
 def test_a_read_over_its_budget_says_what_stopped_it(read_children, monkeypatch):
     """A read held to 64 MB that needs more is stopped there, and ``/raster``
     answers 500 with the budget it went over, while a small raster is served
