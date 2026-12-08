@@ -1,5 +1,8 @@
 """Where the repo and the stack's state live, the stack's flags and public
-config, the tests that need a mode, and the debug log.
+config, and the debug log.
+
+A test that needs a mode of its stack says so with a marker (stacks.py), never
+by skipping: the guards that used to skip fail now, naming the marker.
 """
 
 import os
@@ -134,37 +137,28 @@ def skip_project_page_env() -> bool:
 
 
 def require_user_auth() -> None:
-    if not auth_enabled_env():
-        pytest.skip(USER_AUTH_REQUIRED)
+    """Gone: a test that needs accounts is marked ``accounts`` (stacks.py)."""
+    _gone("require_user_auth()", "mark the test pytest.mark.accounts")
 
 
 def require_project_page() -> None:
-    """Skip the current test when Curio is running in ``--no-project`` mode.
-
-    Tests that drive the ``/projects`` list page or the per-user save/load
-    File-menu entries should call this so they're skipped (rather than
-    timing out on missing UI) when the backend reports
-    ``curio_no_project=true``.
-    """
-    if skip_project_page_env():
-        pytest.skip("This test requires CURIO_NO_PROJECT=0")
+    """Gone: every kind of stack a run declares shows the projects page, but a
+    ``no-project`` one, which runs only the tests marked ``no_project``."""
+    _gone("require_project_page()", "delete the call: the stack check sees to the projects page")
 
 
 def require_no_project_mode() -> None:
-    """Skip the current test unless Curio is running in ``--no-project`` mode.
+    """Gone: a test of the no-project UI is marked ``no_project`` (stacks.py)."""
+    _gone("require_no_project_mode()", "mark the test pytest.mark.no_project")
 
-    Inverse of :func:`require_project_page`: tests that specifically assert
-    the no-project UI (e.g. that the File menu hides project-backed entries)
-    only make sense when the backend reports ``curio_no_project=true``.
+
+def _gone(call: str, instead: str) -> None:
+    """Fail a test that still calls a guard that used to skip it.
+
+    The names stay so a module written before the markers still imports: one
+    that cannot import would fail every test of its CI job.
     """
-    if not skip_project_page_env():
-        pytest.skip("This test requires CURIO_NO_PROJECT=1")
-
-
-#: Why :func:`require_user_auth` skips. Defined below the guards so their
-#: ``pytest.skip`` lines stay where they are: a skip's JUnit text names the
-#: line it was raised on, and CI compares those texts between runs.
-USER_AUTH_REQUIRED = "This test requires CURIO_NO_AUTH=0"
+    pytest.fail(f"{call} no longer skips a test: {instead} (stacks.py)", pytrace=False)
 
 
 def debug_log(location: str, message: str, data: dict = None, hypothesis_id: str = ""):
