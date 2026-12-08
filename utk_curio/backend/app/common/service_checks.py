@@ -25,8 +25,8 @@ USER_AGENT = "Curio (https://curio.urbantk.org) monitor"
 #: their answers, from when they may go: Nominatim's once its one-per-second
 #: slot comes, and a Discovery item's for each of its sources in turn. A
 #: check of an LLM endpoint or a model gives it to each wait of its SDK
-#: instead, and reads timed out once it has not returned a grace later
-#: (``monitor/checks.py``).
+#: instead, and reads timed out when not done in 20 seconds, this and a
+#: grace together (``monitor/checks.py``).
 CHECK_SECONDS = 15
 
 #: The site answered as the check expects.

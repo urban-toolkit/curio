@@ -727,6 +727,272 @@ def assert_vega_charts_fit(page, where: str, node_ids, *, every: bool = True, ti
     )
 
 
+# An init script, for a page before it loads: keeps every Vega view by the
+# element it draws in, as ``window.__curioVegaViews["vega" + node id]``, from
+# the moment useVega.ts sets the charts' Vega module on the window. The checks
+# below read a chart through its view. A page that already traps the module
+# keeps its own trap.
+KEEP_VEGA_VIEWS_INIT = """(() => {
+    if (Object.getOwnPropertyDescriptor(window, "__curio_vega")) return;
+    let vega;
+    const keep = (module) => {
+        if (!module || !module.View || module.View.prototype.__curioKeepsViews) return;
+        const initialize = module.View.prototype.initialize;
+        module.View.prototype.initialize = function (element, ...rest) {
+            const id = typeof element === "string" ? element.replace(/^#/, "") : element && element.id;
+            if (id) (window.__curioVegaViews = window.__curioVegaViews || {})[id] = this;
+            return initialize.call(this, element, ...rest);
+        };
+        module.View.prototype.__curioKeepsViews = true;
+    };
+    Object.defineProperty(window, "__curio_vega", {
+        configurable: true,
+        get() { return vega; },
+        set(module) { vega = module; keep(module); },
+    });
+})();"""
+
+_NO_KEPT_VIEW = "add KEEP_VEGA_VIEWS_INIT to the page before it loads"
+
+# A chart's plot as its view lays it out now: the view's width and height
+# signals, which size the plot, its root group's box, which Vega draws them as,
+# and the size of the mount it draws in. With *settle*, the view runs twice
+# first: with resize: true each run lays the chart out again, as a hover does.
+_VEGA_PLOT_JS = """async ([id, settle]) => {
+    const view = (window.__curioVegaViews || {})["vega" + id];
+    const mount = document.getElementById("vega" + id);
+    if (!view || !mount) return null;
+    if (settle) {
+        await view.runAsync();
+        await view.runAsync();
+    }
+    const root = view.scenegraph().root;
+    const group = (root && root.items && root.items[0]) || {};
+    return {
+        plot: [view.width(), view.height()],
+        group: [group.width ?? null, group.height ?? null],
+        mount: [mount.clientWidth, mount.clientHeight],
+    };
+}"""
+
+
+def vega_plot(page, node_id: str, *, settle: bool = False) -> dict:
+    """Chart *node_id*'s plot, its group's box and its mount, as its view lays
+    it out now; with *settle*, once the view has run twice more."""
+    plot = page.evaluate(_VEGA_PLOT_JS, [node_id, settle])
+    assert plot, f"chart {node_id} has no kept view: {_NO_KEPT_VIEW}"
+    return plot
+
+
+def _plot_and_group(plot: dict) -> tuple:
+    return tuple(plot["plot"]), tuple(plot["group"])
+
+
+def settled_vega_plot(page, node_id: str, *, reads: int = 5, timeout_s: float = 30) -> dict:
+    """Chart *node_id*'s plot once it holds still: the same plot and group box
+    in *reads* reads in a row, 200 ms apart, read without running the view."""
+    seen: list[dict] = []
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        seen.append(vega_plot(page, node_id))
+        last = seen[-reads:]
+        if len(last) == reads and all(_plot_and_group(p) == _plot_and_group(seen[-1]) for p in last):
+            return seen[-1]
+        page.wait_for_timeout(200)
+    raise AssertionError(
+        f"chart {node_id}'s plot never held still for {reads} reads in {timeout_s:.0f} s: "
+        + "; ".join(f"{p['plot'][0]}x{p['plot'][1]}" for p in seen[-reads:])
+    )
+
+
+# Where the pointer goes over a chart, in window coordinates: *rows* rows of
+# *perRow* points across its canvas, each row the other way from the one
+# before, the way a hand waves the pointer over a chart, then the middles of up
+# to *marks* of its marks of type *marktype*, spread across them, from the
+# view's scene graph as it is now (an item's bounds are in its group's
+# coordinates, and the canvas draws the root group at the view's origin plus
+# its padding, scaled as the canvas is: the canvas zooms with the dataflow).
+# Only points the canvas shows, inside the window and not under another
+# element, so every move lands on the chart.
+_VEGA_POINTER_PATH_JS = """([id, rows, perRow, marktype, marks]) => {
+    const view = (window.__curioVegaViews || {})["vega" + id];
+    const canvas = document.querySelector(`#vega${id} canvas`);
+    if (!view || !canvas || !canvas.offsetWidth || !canvas.offsetHeight) return null;
+    const box = canvas.getBoundingClientRect();
+    const shown = ([x, y]) => x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight
+        && document.elementFromPoint(x, y) === canvas;
+    const sweep = [];
+    for (let r = 0; r < rows; r += 1) {
+        const y = box.top + box.height * (r + 0.5) / rows;
+        for (let c = 0; c < perRow; c += 1) {
+            const k = r % 2 === 0 ? c : perRow - 1 - c;
+            sweep.push([box.left + box.width * (k + 0.5) / perRow, y]);
+        }
+    }
+    const sx = box.width / canvas.offsetWidth, sy = box.height / canvas.offsetHeight;
+    const pad = view.padding(), origin = view.origin();
+    const middles = [];
+    const visit = (mark, dx, dy) => {
+        if (!mark) return;
+        if (mark.marktype === marktype && mark.role === "mark") {
+            for (const item of mark.items || []) {
+                const b = item.bounds;
+                if (!b || !(b.x2 >= b.x1) || !(b.y2 >= b.y1)) continue;
+                middles.push([box.left + (pad.left + origin[0] + dx + (b.x1 + b.x2) / 2) * sx,
+                              box.top + (pad.top + origin[1] + dy + (b.y1 + b.y2) / 2) * sy]);
+            }
+            return;
+        }
+        if (mark.marktype === "group") {
+            for (const group of mark.items || []) {
+                for (const child of group.items || []) visit(child, dx + (group.x || 0), dy + (group.y || 0));
+            }
+        }
+    };
+    visit(view.scenegraph().root, 0, 0);
+    middles.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const step = Math.max(1, Math.floor(middles.length / Math.max(1, marks)));
+    const onMarks = middles.filter((_, k) => k % step === 0).slice(0, marks);
+    return { sweep: sweep.filter(shown), marks: onMarks.filter(shown), drawn: middles.length };
+}"""
+
+# A point in the window beside the chart's canvas, off the chart.
+_BESIDE_VEGA_CHART_JS = """(id) => {
+    const canvas = document.querySelector(`#vega${id} canvas`);
+    if (!canvas) return null;
+    const box = canvas.getBoundingClientRect();
+    const middle = [box.left + box.width / 2, box.top + box.height / 2];
+    for (const [x, y] of [[box.left - 24, middle[1]], [box.right + 24, middle[1]],
+                          [middle[0], box.bottom + 24], [middle[0], box.top - 24]]) {
+        if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) continue;
+        const el = document.elementFromPoint(x, y);
+        if (el && el !== canvas) return [x, y];
+    }
+    return null;
+}"""
+
+
+def move_pointer_over_vega_chart(page, node_id: str, *, rows: int = 5, per_row: int = 10,
+                                 marktype: str = "symbol", marks: int = 10) -> dict:
+    """Move the pointer over chart *node_id* as a person does: across its canvas
+    in a zigzag, *rows* rows of *per_row* points over its marks and the space
+    between them, then onto *marks* of its marks of type *marktype* one after
+    another, then off the chart. Returns how many points it moved through, of
+    each kind, and how many such marks the chart draws. The chart must be on
+    screen."""
+    path = page.evaluate(_VEGA_POINTER_PATH_JS, [node_id, rows, per_row, marktype, marks])
+    assert path, f"chart {node_id} has no kept view or no canvas: {_NO_KEPT_VIEW}"
+    assert path["sweep"], f"no point of chart {node_id}'s canvas is in the window and uncovered"
+    for x, y in path["sweep"]:
+        page.mouse.move(x, y, steps=3)
+    for x, y in path["marks"]:
+        page.mouse.move(x, y, steps=3)
+        page.wait_for_timeout(50)
+    beside = page.evaluate(_BESIDE_VEGA_CHART_JS, node_id)
+    assert beside, f"no point beside chart {node_id}'s canvas is in the window"
+    page.mouse.move(*beside, steps=3)
+    return {"sweep": len(path["sweep"]), "marks": len(path["marks"]), "drawn": path["drawn"]}
+
+
+def assert_vega_plot_holds_under_the_pointer(page, node_id: str, where: str, *, passes: int = 2) -> dict:
+    """Assert chart *node_id* keeps its plot while the pointer moves over it.
+
+    A fitted chart is laid out again on every update, and a hover is one, so a
+    layout that does not hold shrinks the chart under the pointer. Once the
+    chart holds still, after each of *passes* passes of the pointer over it
+    (move_pointer_over_vega_chart) its plot and group box must equal that first
+    read, and that plot must fill at least half its mount each way, so a chart
+    that shrank before the pointer came cannot pass. The chart must be on
+    screen. Returns the reads.
+    """
+    before = settled_vega_plot(page, node_id)
+    (width, height), (mount_w, mount_h) = before["plot"], before["mount"]
+    afters = []
+    for k in range(passes):
+        moved = move_pointer_over_vega_chart(page, node_id)
+        after = vega_plot(page, node_id, settle=True)
+        afters.append({**after, "pass": k + 1, **moved})
+    changed = [a for a in afters if _plot_and_group(a) != _plot_and_group(before)]
+    assert not changed, (
+        f"{where}: chart {node_id}'s plot changed size under the pointer. Before: plot "
+        f"{width}x{height}, group {before['group'][0]}x{before['group'][1]}, mount {mount_w}x{mount_h}. "
+        + "; ".join(f"after pass {a['pass']} ({a['sweep']} points across it, {a['marks']} of its "
+                    f"{a['drawn']} marks): plot {a['plot'][0]}x{a['plot'][1]}, "
+                    f"group {a['group'][0]}x{a['group'][1]}" for a in afters)
+    )
+    assert width >= mount_w / 2 and height >= mount_h / 2, (
+        f"{where}: chart {node_id}'s plot is {width}x{height} in a {mount_w}x{mount_h} mount: less than half of "
+        f"it each way, so it shrank before the pointer came"
+    )
+    return {"before": before, "after": afters}
+
+
+# The lines of a chart's title, subtitle and axis titles as its view draws
+# them: each line's text, how wide Vega measures it whole in its font (with
+# vega.textMetrics, as Vega measures it when it cuts a text; the limit set to 0,
+# or Vega would measure the line already cut), and the limit Vega cuts it at, 0
+# for none. Vega cuts a line as wide as its limit or wider.
+_VEGA_TITLES_JS = """(id) => {
+    const view = (window.__curioVegaViews || {})["vega" + id];
+    const vega = window.__curio_vega;
+    if (!view || !vega || !vega.textMetrics) return null;
+    const roles = {"axis-title": "axis title", "title-text": "title", "title-subtitle": "subtitle"};
+    const lines = [];
+    const visit = (mark) => {
+        if (!mark) return;
+        if (mark.marktype === "text" && roles[mark.role]) {
+            for (const item of mark.items || []) {
+                for (const line of Array.isArray(item.text) ? item.text : [item.text]) {
+                    const text = line == null ? "" : String(line).trim();
+                    if (!text) continue;
+                    lines.push({
+                        what: roles[mark.role],
+                        text,
+                        width: vega.textMetrics.width({...item, limit: 0}, text),
+                        limit: +item.limit || 0,
+                    });
+                }
+            }
+            return;
+        }
+        for (const group of mark.items || []) for (const child of group.items || []) visit(child);
+    };
+    visit(view.scenegraph().root);
+    return lines;
+}"""
+
+
+def assert_vega_titles_whole(page, where: str, node_ids, *, timeout: float = 5000) -> None:
+    """Assert no Vega-Lite chart of *node_ids* cuts its title, subtitle or an
+    axis title short: Vega measures each line narrower than the limit it cuts
+    it at.
+
+    A fitted chart's titles are limited to its plot's length
+    (``vegaSpecSizing.ts``), so a node too small for a title shows it cut with
+    an ellipsis, and an example gives its node the room. A node that drew no
+    chart (no canvas) has no title to cut. Reads the charts' kept views
+    (KEEP_VEGA_VIEWS_INIT). *where* names the dataflow in the message.
+    """
+    deadline = time.monotonic() + timeout / 1000
+    while True:
+        problems = []
+        for node_id in node_ids:
+            lines = page.evaluate(_VEGA_TITLES_JS, node_id)
+            if lines is None:
+                if page.locator(f"#vega{node_id} canvas").count():
+                    problems.append(f"chart {node_id} has no kept view: {_NO_KEPT_VIEW}")
+                continue
+            problems += [
+                f"chart {node_id}'s {line['what']} {line['text']!r} is {line['width']:.0f} px wide, "
+                f"cut at {line['limit']:.0f} px"
+                for line in lines if line["limit"] > 0 and line["width"] >= line["limit"]
+            ]
+        if not problems or time.monotonic() >= deadline:
+            break
+        page.wait_for_timeout(250)
+    assert not problems, f"{where}: a Vega-Lite chart cuts a title short. " + "; ".join(problems)
+
+
 # Each shown node's editor panes (NodeEditor's Tab.Content, the first one in the
 # node; an output can hold its own) and its port markers, on screen.
 _EDITOR_PANES_JS = """() => [...document.querySelectorAll('.react-flow__node')].map((node) => {

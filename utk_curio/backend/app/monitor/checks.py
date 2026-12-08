@@ -36,12 +36,12 @@ Every check sends Curio's user agent and says what it found in the codes of
 ``common/service_checks.py``. An item's requests, with their redirects and
 the reads of their answers, end within ``service_checks.CHECK_SECONDS`` from
 when they may go; the listings of Language models and each model's check
-give each wait of their SDK at most that long instead, and read timed out
-once they have not returned :data:`LISTING_GRACE_SECONDS` later.
-:func:`plan` is the only way to the network's checks, and it refuses under
-``--testing``, so no CI stack and no test reaches an outside site; every
-check takes its transport or its requests as an argument, which a test fills
-with fakes.
+give each wait of their SDK at most that long instead, and one not done in
+20 seconds, that limit and :data:`LISTING_GRACE_SECONDS` together, reads
+timed out. :func:`plan` is the only way to the network's checks, and it
+refuses under ``--testing``, so no CI stack and no test reaches an outside
+site; every check takes its transport or its requests as an argument, which
+a test fills with fakes.
 """
 
 from __future__ import annotations
@@ -79,10 +79,11 @@ DISCOVERY = "discovery"
 #: What a model's id begins with: ``llm:`` and its name (:func:`models`).
 MODEL_ID_PREFIX = "llm:"
 
-#: How long past its own limit an endpoint's listing, or a model's reply, is
-#: waited for: an SDK's timeout bounds each of its waits, not the whole
-#: request, which several pages or an answer that trickles in can make
-#: longer, so a request still running then is let go, as timed out.
+#: What an endpoint's listing, or a model's reply, is given on top of its
+#: limit, counted from when it is asked: one not done in both, 20 seconds at
+#: ``service_checks.CHECK_SECONDS``, is let go, as timed out. An SDK's
+#: timeout bounds each of its waits, not the whole request, which several
+#: pages or an answer that trickles in can make longer.
 LISTING_GRACE_SECONDS = 5
 
 #: Each endpoint's listing thread, by the endpoint's place in the endpoint
@@ -221,9 +222,10 @@ def check_language_models(configs, *, listing: Callable[..., Outcome], seconds: 
     most *seconds*. With one
     endpoint, its outcome; with several, Offline when any is offline, saying
     how many of how many, else the worst of them. An endpoint whose listing
-    has not returned :data:`LISTING_GRACE_SECONDS` past *seconds* reads timed
-    out, and so does one whose listing of an earlier round still runs: it is
-    not asked again until that listing ends (:data:`_listings`)."""
+    is not done in *seconds* and :data:`LISTING_GRACE_SECONDS` together,
+    counted from when the listings are asked, reads timed out, and so does
+    one whose listing of an earlier round still runs: it is not asked again
+    until that listing ends (:data:`_listings`)."""
     outcomes: list[Outcome | None] = [None] * len(configs)
 
     def ask(number: int, config) -> None:
@@ -261,21 +263,34 @@ def check_model(model: Model, *, reply: Callable[..., Outcome], seconds: float) 
     """*model* asked for one short reply through *reply*
     (``model_reply_outcome``), each of its waits at most *seconds*, on a
     thread of its own, as an endpoint's listing is asked (:data:`_listings`,
-    by the model's id): a reply that has not come
-    :data:`LISTING_GRACE_SECONDS` past *seconds* reads timed out, and so does
-    a model whose check of an earlier round still runs, which is not asked
-    again until that check ends. What *reply* raises, such as a page of its
-    words that cannot be read, is raised again here once its thread is
-    joined, so the round leaves the model as it was and logs the kind alone,
-    as it does for an item whose check raises."""
+    by the model's id): a reply not done in *seconds* and
+    :data:`LISTING_GRACE_SECONDS` together, counted from when it is asked,
+    reads timed out, and so does a model whose check of an earlier round
+    still runs, which is not asked again until that check ends. What *reply*
+    raises in that time, such as a page of its words that cannot be read, is
+    raised again here once its thread is joined, so the round leaves the
+    model as it was and logs the kind alone, as it does for an item whose
+    check raises. What it raises once that wait has given up, when the
+    round has read the model timed out, such as a connection that hung and
+    then failed, its thread logs as the round would: the model's id and the
+    kind alone."""
     found: list[Outcome | None] = [None]
     raised: list[Exception] = []
+    # Set once the round goes on without the reply, under handing_over,
+    # which the thread holds while it hands a failure over: so a failure is
+    # either raised again here or logged by the thread, never both.
+    let_go = threading.Event()
+    handing_over = threading.Lock()
 
     def ask() -> None:
         try:
             found[0] = reply(model.config, seconds=seconds)
-        except Exception as exc:  # noqa: BLE001 - raised again once joined, where the round logs its kind alone
-            raised.append(exc)
+        except Exception as exc:  # noqa: BLE001 - its kind alone is logged, by the round or below
+            with handing_over:
+                if not let_go.is_set():
+                    raised.append(exc)
+                    return
+            log.warning("The status check of %s failed with %s", model.id, type(exc).__name__)
 
     with _listings_lock:
         running = _listings.get(model.id)
@@ -287,6 +302,9 @@ def check_model(model: Model, *, reply: Callable[..., Outcome], seconds: float) 
         _listings[model.id] = thread
         thread.start()
     thread.join(seconds + LISTING_GRACE_SECONDS)
+    with handing_over:
+        if not raised:
+            let_go.set()
     if raised:
         raise raised[0]
     return found[0] or service_checks.offline(service_checks.TIMED_OUT)
