@@ -407,7 +407,9 @@ class DiscoveryService:
             # A storage source searches what it declares, from the listing's
             # summary. It never waits here: a source being scanned for the
             # first time is a leg that says so, like a portal that did not
-            # answer; one being rescanned answers from its last scan.
+            # answer; one being rescanned answers from its last scan; one
+            # with no scan to answer from, scanned again after a failure,
+            # reads as that failure, with its words, until the new scan ends.
             blocked = self._storage_needs_token(manifest)
             if blocked is not None:
                 storage_legs.append(blocked)
@@ -426,10 +428,11 @@ class DiscoveryService:
                     if r.resource_id in view.groups
                 )
             else:
+                failure = state.error or state.failed_before
                 storage_legs.append({
                     "sourceId": manifest.id,
-                    "status": "failed" if state.status == "failed" else "scanning",
-                    **({"detail": state.error} if state.error else {}),
+                    "status": "failed" if state.status == "failed" or failure else "scanning",
+                    **({"detail": failure} if failure else {}),
                 })
         rows, legs = self._browse.search_all(portals, query, extra_pages=storage_pages)
         legs = sorted(legs + storage_legs, key=lambda leg: leg["sourceId"])

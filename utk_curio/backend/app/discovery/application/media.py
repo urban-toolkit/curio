@@ -29,6 +29,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from utk_curio.backend.app.common.egress_policy import EgressRefused
 from utk_curio.backend.app.discovery.domain.errors import (
     CapabilityUnsupported,
     DiscoveryError,
@@ -410,8 +411,8 @@ def thumbnail(service, found: Located, *, variant: str = "thumb") -> Path:
 def _render(found: Located, variant: str, target: Path) -> None:
     try:
         image = _draw(found, variant)
-    except DiscoveryError:
-        raise
+    except (DiscoveryError, EgressRefused):
+        raise  # the route answers each with its own status and words
     except Exception as exc:  # noqa: BLE001 - a file that cannot be decoded
         raise MediaUnavailable(f"{found.row.relpath} could not be drawn: {exc}"[:200]) from exc
     image.thumbnail((THUMB_EDGE, THUMB_EDGE))

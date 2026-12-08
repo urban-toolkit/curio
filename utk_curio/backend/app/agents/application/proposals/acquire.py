@@ -541,6 +541,7 @@ def _mint_discovery_acquire(
     Every refusal is honest chat instead of a dead proposal (docs/06
     idempotence), and each names what to do about it.
     """
+    from utk_curio.backend.app.common.egress_policy import EgressRefused
     from utk_curio.backend.app.discovery.domain.errors import (
         CredentialRequired,
         DiscoveryError,
@@ -609,7 +610,9 @@ def _mint_discovery_acquire(
             ),
             None,
         )
-    except DiscoveryError as exc:
+    except (DiscoveryError, EgressRefused) as exc:
+        # A host the egress policy refuses is a source that could not
+        # describe the resource: its words name the host and the reason.
         return "refused", agent_text.message(
             "acquire.describe-failed", name=manifest.name, resource_id=repr(resource_id), exc=exc,
         ), None

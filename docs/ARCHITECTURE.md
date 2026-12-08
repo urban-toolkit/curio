@@ -2470,7 +2470,7 @@ Usage counts every input token as `inputTokens`, cached or not (Anthropic report
 What an endpoint can do beyond text is [`chat_capabilities.py`](../utk_curio/backend/app/agents/infrastructure/chat_capabilities.py)'s answer: native tools and a reply schema. Anthropic's and Gemini's own APIs and OpenAI's own endpoint are known from their APIs; an Anthropic or Gemini configuration is on its provider's own API when `_provider_base_url` sends its requests to the provider's own host, as it does for every user's configuration and for a section that names no other base URL (`chat_capabilities._on_the_providers_host`). Any other OpenAI-compatible server is asked once per model with a charged one-tool trial (`providers.probe_native_tools`), recorded per account in `.curio/users/<u>/chat-capabilities.json`, its tokens on the ledger with the configuration's id. An Anthropic or Gemini section at a base URL of its own, a gateway, is no endpoint the table knows either, and no trial asks it, since the trial speaks OpenAI's API: it is offered native tools and no reply schema until it refuses a run's tools, which is then recorded as a trial's answer is (the fallback, below). The scripted provider answers what a test scripted, fenced by default.
 
 - **The trial** is asked as a turn is: one tool, `ping` (`_TRIAL_TOOL_NAME`), `tool_choice` auto, the message "Call the ping tool.", which with the tool's description is the base entry's `model-checks.md`, the tool's name written where its sections hold `{tool}`, streamed through `_openai_events` with the room a model that thinks gets (`_asked_with_room`, above). Only its sizes are its own: a cap of 32 (`TRIAL_MAX_TOKENS`), 1,024 of room (`TRIAL_THINKING_TOKENS`), and reads that wait at most 60 s (`TRIAL_WAIT_S`), where a turn's reads wait up to 300 s, since it runs before the run's first call. So a trial the cap cut before a word or a call is asked again once with the room, and an endpoint seen thinking is asked with it at once.
-- **What it decides.** A call means native tools. A 400 or a 422 to the request without the room, or a reply that ends without a call, means the fenced protocol; a refusal of the request with the room is the room's, as for any turn. A trial the limit still cut before a call, the room included, is no answer, like an endpoint that cannot be asked (offline, a rejected key, a server that sent nothing for 60 s, a host the address check refuses on a hosted stack, whose words are then the reason): the run is fenced, nothing is recorded, and the next run asks again.
+- **What it decides.** A call means native tools. A 400 or a 422 to the request without the room, or a reply that ends without a call, means the fenced protocol; a refusal of the request with the room is the room's, as for any turn. A trial the limit still cut before a call, the room included, is no answer, like an endpoint that cannot be asked (offline, a rejected key, a server that sent nothing for 60 s): the run is fenced, nothing is recorded, and the next run asks again.
 - **Why those sizes.** On 11-03, gemma4 behind vLLM, which counts its thinking against the cap, spent the trial's 32 tokens thinking (finish `length`, no call) when the trial was one request with no room and not streamed, and the account kept fenced, on a server that takes native tools: the trial said native only when the model happened to finish its thinking and the call inside the 32 tokens, so each account's answer was a coin flip. With room it called the tool after 47 tokens, in 0.6 s. The whole 1,056 tokens take 22 s at that server's 48 a second, so a server that holds the whole reply back until it ends, as a tool parser may hold a call, answers well inside the 60 s, and the trial never comes to `STREAM_SILENCE_S`.
 - **The record keeps why**: `cause` is `called`, `refused` (the trial's request refused, or a run's tools, `record_native_refusal`) or `ignored`. A record from before causes were kept still answers, but for one: the fenced protocol for the reason the trial then gave every reply without a call, "the model answered without calling the tool it was offered", which it also gave a reply the cap cut while the model thought. That endpoint is asked again at the next run (`chat_capabilities._still_holds`), and the new answer replaces the record.
 
@@ -2542,29 +2542,12 @@ sentence. `/api/agents/provider-models` never asks this Curio's endpoints:
 before anything else, with the words and the 403 of API Settings' other LLM
 routes (`capabilities.llm_config_refusal`).
 
-**A user's own endpoint on a hosted stack.** Under `--deploy`
-(`config.CURIO_NO_AUTH` off), every client of a provider's SDK for a
-configuration a user chose (`ProviderConfig.on_deployment` false) is made by
-`providers._sdk` with an HTTP client that sends through
-`egress_policy.PinnedTransport` and takes no proxy from the environment: for
-OpenAI and Anthropic, their SDK's own `DefaultHttpxClient`, which `_sdk` makes
-around `llm_egress.transport_for`, and for Gemini, the `httpx2.Client` of
-`llm_egress.http_client`
-([`llm_egress.py`](../utk_curio/backend/app/agents/infrastructure/llm_egress.py)).
-For each request, and each hop of a redirect, the transport
-resolves the host once (`egress_policy.public_addresses`), sends nothing
-unless every address is public, and sends to an address that lookup
-returned: the URL's host is that address, while the `Host` header and TLS
-(`sni_hostname`) name the host, so the certificate is verified for it. A
-refused request raises `llm_egress.LlmAddressRefused`, whose words, the base
-entry's `turn.address-refused`, name no host or address; the host and the
-check's reason go to the server's log. A turn and a stream raise it, the
-native-tools trial takes it as no answer, and a listing raises
-`ModelListingUnavailable` with its words, which the route answers as any
-failed listing. A refused OpenAI-compatible request is not sent again, and a
-listing on such a configuration is asked once. The endpoints of
-`--llm-endpoint-file` and every start without `--deploy` are not checked: a
-model server on the machine itself or its network goes in that file.
+**A user's own endpoint.** `providers._sdk` makes every client of a
+provider's SDK, for a configuration a user chose and for this Curio's own
+endpoints alike. An OpenAI-compatible configuration a user chose sends each
+request to the server its base URL names, wherever that server is; an
+Anthropic or Gemini one sends to its provider's own API
+(`_provider_base_url`).
 
 The operator's endpoints reach `config.DEFAULT_LLM_ENDPOINTS` only from the
 file `--llm-endpoint-file` names, one section each (`utk_curio/common/llm_endpoint.py`,
@@ -3785,7 +3768,7 @@ Catalog and account scope:
 | `/api/agents/llm/configs/<id>/duplicate` | POST | Copy one, its key included, server-side; `{label?, model?}` |
 | `/api/agents/llm/default` | PUT | Choose the default, `{configId}`: a configuration id, a pick (`curio:["<endpoint>","<model>"]`) the file offers, or `null` for Curio's default |
 | `/api/agents/llm/assignments` | PUT | Choose what agents run on: a partial map of agent id to a configuration id, a pick the file offers, `"deployment"` (Curio's default) or `null` (clears). Nothing is written unless every entry is valid; an internal agent is refused; **403** for a hosted guest |
-| `/api/agents/provider-models` | POST | The models API Settings can offer for the endpoint being configured. POST because the editor asks *before* the user saves, carrying the provider, base URL and key on screen. A stored key is borrowed only with `configId`, and only while the endpoint on screen is still that configuration's own; without it, no key is borrowed, and this Curio's own endpoints are never asked (`endpoint: "deployment"` is a 400). Hybrid, both halves from the API: the live listing (OpenAI-compatible, Anthropic and Gemini, all via `agents/providers.py`), falling back to what that endpoint last reported, recorded per account by `agents/model_catalog.py`. Answers `{models, listable, source, remembered, rememberedAt, warning}`; a failed listing is a 200 with `source: "remembered"` unless nothing was ever recorded, which is a 400. A hosted guest is refused with a 403, as on API Settings' other LLM routes, and on a hosted stack the listing goes out through the address check of `agents/infrastructure/llm_egress.py` |
+| `/api/agents/provider-models` | POST | The models API Settings can offer for the endpoint being configured. POST because the editor asks *before* the user saves, carrying the provider, base URL and key on screen. A stored key is borrowed only with `configId`, and only while the endpoint on screen is still that configuration's own; without it, no key is borrowed, and this Curio's own endpoints are never asked (`endpoint: "deployment"` is a 400). Hybrid, both halves from the API: the live listing (OpenAI-compatible, Anthropic and Gemini, all via `agents/providers.py`), falling back to what that endpoint last reported, recorded per account by `agents/model_catalog.py`. Answers `{models, listable, source, remembered, rememberedAt, warning}`; a failed listing is a 200 with `source: "remembered"` unless nothing was ever recorded, which is a 400. A hosted guest is refused with a 403, as on API Settings' other LLM routes |
 | `/api/agents/settings` | GET, PUT | The catalog settings: each one's schema, default, the account's value and the agents that read it, plus whether this account may change them. `PUT` takes key to value (`null` restores the default) and saves nothing unless every value is valid; **403** for a hosted guest |
 | `/api/agents/skills` | GET | Every skill the account sees, as the Skill Catalog shows it: Curio's, the account's own, the shared catalog's it holds no copy of, then those of the packages it reaches, each with its description, facts and files, what it serves (`behaviors`, `features`, `nodeKinds`), whether every call holds it (`core`), whose it is (`source`), `published`, `publishedByYou`, `publishable`, `removable`, and the agents that use it after the account's changes, plus whether this account may change them |
 | `/api/agents/skills/<name>` | GET, DELETE | `GET`: one skill's text as an agent reads it, its frontmatter left out (a skill Curio ships with its markers filled), and its files; **404** for a skill the account does not see. `DELETE`: delete a skill the account holds and take it off every agent's list; **400** when an agent's instruction or capability names it as its own, **404** for one it does not hold, **403** for a hosted guest |
@@ -4099,7 +4082,6 @@ such a widget.
 | `backend/app/agents/infrastructure/llm_configs.py` | The account's LLM configurations (`llm-configs.json`): validation, the default, and the store reads that carry a key |
 | `backend/app/common/owner_only_file.py` | Owner-only JSON files: 0700 directory, 0600 file, atomic write under an exclusive lock. Used by connection keys, Data source keys and LLM configurations |
 | `backend/app/agents/infrastructure/providers.py` | Provider-neutral dispatch port; the only place an LLM SDK is imported, and `_sdk` the only place its clients are made. Typed turns and their text forms, streaming, the system slots per provider, native tools per provider and their refusal, cache usage, the native-tools trial, and the live model listing |
-| `backend/app/agents/infrastructure/llm_egress.py` | Where a user's own LLM configuration sends on a hosted stack: whether a configuration is checked (`guarded`), the transport and HTTP client `providers._sdk` gives its client, and the words of a refused request |
 | `backend/app/agents/application/tools.py` | The tool registry: each contract's effect, description and params schema, grant resolution, the read executors, and the native tools a run is offered |
 | `backend/app/agents/application/reply_schemas.py` | The Autark document's reply schema, projected from the vendored schema per provider flavor; decoding a reply; which runs send one |
 | `backend/app/agents/infrastructure/chat_capabilities.py` | What an endpoint can do beyond text (native tools, a reply schema): the table, the per-model trial and its record, and the scripted provider |
