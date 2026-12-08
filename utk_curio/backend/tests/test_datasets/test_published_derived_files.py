@@ -33,7 +33,10 @@ the colour its code names and returns the row it derived, as
   dataset's folder, naming no folder of the server;
 - each action that copies a dataset's files, a publish, a publish again, an
   add, an Apply of a folder and of a collection, Save a copy into its own
-  account and into another, a Duplicate, and an unpublish, where the receiving store has
+  account and into another, a Duplicate, an unpublish, the open of a
+  dataflow that lists a dataset of the shared catalog, a new dataflow that
+  gets the datasets in all the account's projects, and an add of all the
+  layers of a group, where the receiving store has
   no room at its lowest write, answers with its status, in words that end
   with the reason and name no path, and keeps nothing of itself, and so do a
   publish, an Apply of a folder and Save a copy into another account whose
@@ -1174,6 +1177,122 @@ def _an_unpublish(client, people, draw, full):
                            left=left + _strays(user_datasets_dir(alices)))
 
 
+#: The street survey as a dataflow lists it, as a shipped example's spec does.
+SURVEY_REF = {
+    "datasetId": SURVEY, "dirName": f"{SURVEY}@1", "origin": "imported", "producerNodeId": None,
+    "consumerNodeIds": [], "installedAt": "2026-08-27T00:00:00Z",
+}
+
+
+def _what_bob_holds_of(bobs: str, dataset_id: str) -> list:
+    """What the store of bob, *bobs*, holds of the dataset *dataset_id*: his
+    copy and its row."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+
+    return [what for what, there in (
+        ("his copy", dataset_dir(bobs, f"{dataset_id}@1").exists()),
+        ("its row", index_repo.get_by_dir(bobs, f"{dataset_id}@1") is not None),
+    ) if there]
+
+
+def _an_open(client, people, draw, full):
+    """bob opens a dataflow of his whose spec lists the street survey, which
+    his store does not hold yet: his store receives the survey's folder, and
+    holds no copy or row of it after. The dataflow opens, and its answer says
+    why the survey did not come."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
+
+    name = "Bob's survey"
+    made = client.post("/api/projects", data=json.dumps({
+        "name": name, "outputs": [],
+        "spec": {"dataflow": {"name": name, "nodes": [], "edges": [], "datasets": [SURVEY_REF]}},
+    }), headers=auth_headers(people.tokens["bob"]))
+    assert made.status_code == 201, made.get_data(as_text=True)
+    listed = ((made.get_json().get("spec") or {}).get("dataflow") or {}).get("datasets") or []
+    assert [ref.get("dirName") for ref in listed] == [f"{SURVEY}@1"], listed
+    bobs = _key(people.bob)
+    full.fill(user_datasets_dir(bobs))
+
+    opened = client.get(f"/api/projects/{made.get_json()['id']}", headers=auth_headers(people.tokens["bob"]))
+
+    project = (opened.get_json(silent=True) or {}).get("project") or {}
+    return SimpleNamespace(status=opened.status_code, said=str(project.get("files_not_copied") or ""),
+                           left=_what_bob_holds_of(bobs, SURVEY) + _strays(user_datasets_dir(bobs)))
+
+
+def _a_create_with_defaults(client, people, draw, full):
+    """bob puts the street survey in all his projects, then makes a dataflow:
+    his store receives the survey's folder, and holds no copy or row of it
+    after, nor does the new dataflow list it. The dataflow is made, and its
+    answer says why the survey did not come."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
+
+    defaults = client.post("/api/datasets/defaults", data=json.dumps({"datasetId": SURVEY}),
+                           headers=auth_headers(people.tokens["bob"]))
+    assert defaults.status_code == 200, defaults.get_data(as_text=True)
+    bobs = _key(people.bob)
+    full.fill(user_datasets_dir(bobs))
+
+    name = "Bob's next"
+    made = client.post("/api/projects", data=json.dumps({
+        "name": name, "outputs": [], "spec": {"dataflow": {"name": name, "nodes": [], "edges": []}},
+    }), headers=auth_headers(people.tokens["bob"]))
+
+    answer = made.get_json(silent=True) or {}
+    listed = ((answer.get("spec") or {}).get("dataflow") or {}).get("datasets") or []
+    left = _what_bob_holds_of(bobs, SURVEY)
+    left += ["its ref in the new dataflow"] if any(ref.get("datasetId") == SURVEY for ref in listed) else []
+    return SimpleNamespace(status=made.status_code, said=str(answer.get("files_not_copied") or ""),
+                           left=left + _strays(user_datasets_dir(bobs)))
+
+
+#: Two layers of one group the shared catalog holds, the newer first, as
+#: Install all layers installs them, and the group's id.
+LAYERS = ("data.curio.layer-near", "data.curio.layer-far")
+LAYER_GROUP = "netcdf.xlayers"
+
+
+def _two_layers(catalog: Path) -> None:
+    """Put each of :data:`LAYERS` in the shared catalog *catalog*, a table
+    each, as the layers of :data:`LAYER_GROUP`."""
+    from utk_curio.backend.app.datasets.domain.manifest import DatasetManifest, write_manifest
+
+    for layer, at in zip(LAYERS, ("2026-08-02T00:00:00Z", "2026-08-01T00:00:00Z")):
+        folder = catalog / f"{layer}@1"
+        (folder / "data").mkdir(parents=True)
+        (folder / "data" / "layer.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+        write_manifest(DatasetManifest(
+            id=layer, name=f"Street layer {layer.rsplit('-', 1)[1]}", version="1.0.0", format="csv",
+            description="", publisher="Curio", license="CC0-1.0", tags=[], data_file="data/layer.csv", major=1,
+            created_at=at, updated_at=at, row_count=1, group_id=LAYER_GROUP, layer_name=layer.rsplit("-", 1)[1],
+        ), folder)
+
+
+def _an_add_of_a_layer_group(client, people, draw, full):
+    """bob adds a group of two layers the shared catalog holds to a dataflow
+    of his, all its layers at once: his store receives the first layer's
+    folder, then has no room for the second's. His store and his dataflow
+    hold neither layer after."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    _two_layers(people.catalog)
+    project_id = create_project(client, people.tokens["bob"], name="Bob's layers")
+    bobs = _key(people.bob)
+    full.fill(dataset_dir(bobs, f"{LAYERS[1]}@1"))
+
+    added = _answer(client.post(f"/api/dataflows/{project_id}/datasets/install",
+                                data=json.dumps({"datasetId": LAYER_GROUP}),
+                                headers=auth_headers(people.tokens["bob"])))
+
+    spec = projects_storage.read_spec(bobs, project_id) or {}
+    listed = {ref.get("datasetId") for ref in (spec.get("dataflow") or {}).get("datasets") or []}
+    left = [f"{what} of {layer}" for layer in LAYERS
+            for what in _what_bob_holds_of(bobs, layer) + (["its ref in his dataflow"] if layer in listed else [])]
+    return SimpleNamespace(status=added.status, said=added.said, left=left + _strays(user_datasets_dir(bobs)))
+
+
 class _StoreWithRoom:
     """No room (``_support/full_disk.NoRoom``) for an action whose first
     folder to fill is the store that receives the dataset's folder: that
@@ -1215,6 +1334,9 @@ ACTIONS = {
     "save-a-copy-another-account-runs-folders": (_with_room_in_the_store(_save_a_copy_into_another_account), 201),
     "duplicate": (_a_duplicate, 201),
     "unpublish": (_an_unpublish, 500),
+    "open-a-dataflow": (_an_open, 200),
+    "create-with-defaults": (_a_create_with_defaults, 201),
+    "add-layer-group": (_an_add_of_a_layer_group, 500),
 }
 
 
@@ -1226,7 +1348,9 @@ def test_each_action_that_copies_a_datasets_files_says_why_where_the_disk_is_ful
     receives them has no room left at its lowest write, answers with its
     status, in words that end with the reason and name no path, and keeps
     nothing of itself: an unpublish keeps the entry and what was kept for
-    it. So does each whose runs' folders alone find no room. The fault was
+    it, and an open or a create of a dataflow answers with the dataflow,
+    the words beside it. So does each whose runs' folders alone find no
+    room. The fault was
     met: an action that wrote nothing where the disk is full proves
     nothing."""
     from utk_curio.backend.tests._support.full_disk import NoRoom
