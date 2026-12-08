@@ -203,6 +203,40 @@ def test_a_thumbnail_the_sandbox_cannot_draw_now_is_not_drawn_here(
     assert opened == [], f"opened here: {opened}"
 
 
+@pytest.mark.parametrize("isolation", ["on", "off"])
+def test_a_thumbnail_whose_read_is_stopped_over_its_budget_is_not_asked_for_again(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, isolation,
+):
+    """A thumbnail whose read is stopped over its memory budget answers 415
+    in the read's words, with isolation on as with it off, and not 503, the
+    answer of a thumbnail that cannot be drawn now: asking again would be
+    stopped again."""
+    from utk_curio.sandbox import reads
+
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
+    )
+    words = "This read used more than its memory budget of 1024 MB, so it was stopped."
+    real = reads.read
+
+    def read(kind, inputs, options=None, **kwargs):
+        if kind == "media.thumbnail":
+            raise reads.ReadStopped(words)
+        return real(kind, inputs, options, **kwargs)
+
+    monkeypatch.setattr(reads, "read", read)
+    if isolation == "on":
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        sandbox_reads.answered_here(monkeypatch)
+    else:
+        monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert res.status_code == 415, res.data[:300]
+    assert words in res.get_data(as_text=True), res.data[:300]
+
+
 # ── what a collection's files say of themselves ────────────────────────────
 
 
