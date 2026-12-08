@@ -1683,15 +1683,18 @@ class CatalogMutations:
 
         The dataset must exist in the committed catalog tree. Project refs keep
         ``imported`` / ``computed`` provenance; only ``publishedToHub`` is cleared.
-        The user's store copy is left as it is when its own manifest and data
-        file are there; else it is installed from the catalog first. Only a
-        copy that fails as it writes refuses the unpublish, in words that say
-        why, which then leaves the catalog's entry and what was kept for it as
-        they were (:meth:`_keep_the_publishers_copy`). An entry that gives no
-        copy, in a folder not named ``<id>@<major>``, with no manifest or with
-        one that names another folder, is unpublished with none. A delete
-        whose copy could not be restored, which removes that copy next anyway,
-        unpublishes with none (*keep_own_copy* false).
+        The user's store copy is left as it is when it is whole, its own
+        manifest naming a data file in her folder that is there; else the
+        entry is copied into her store first (:meth:`_keep_the_publishers_copy`).
+        An unpublish whose copy of the dataset into her store is not whole
+        afterwards, whatever stopped it, where her own copy was not whole,
+        says so in words that say why, and leaves the entry and what was kept
+        for it as they were. An entry that gives no copy, in a folder not
+        named ``<id>@<major>``, with no manifest, with one that does not load
+        or names another folder, or with no data file of its own, is
+        unpublished with none. A delete whose copy could not be restored,
+        which removes that copy next anyway, unpublishes with none
+        (*keep_own_copy* false).
         """
         from utk_curio.backend.app.datasets.infrastructure.storage import DATASET_DIR_RE, catalog_root
 
@@ -1773,37 +1776,54 @@ class CatalogMutations:
 
     def _keep_the_publishers_copy(self, catalog_dir: "Path") -> None:
         """The publisher's own copy of the published dataset in *catalog_dir*,
-        a folder named ``<id>@<major>``, in her store, kept for the unpublish:
-        as it is when its own manifest names a data file in her folder that is
-        there, a later run's output among them; else installed from the
-        catalog's entry. Only a copy that fails as it writes
-        (``carry.FilesNotCopied``) refuses the unpublish, with its words, before
-        anything is removed. An entry that gives no copy has none to keep: one
-        with no manifest (:meth:`_assert_is_publisher` lets such a leftover
-        go), or one whose manifest's id and major name another folder."""
-        from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
+        a folder named ``<id>@<major>``, in her store, kept for the unpublish.
+
+        An entry gives no copy when it holds no manifest, or one that does
+        not load, that names another folder by its id and major, or that
+        names a data file the entry does not hold: it is unpublished with
+        none. Her copy is kept as it is when it is whole: its manifest loads
+        and names a data file in her folder that is there, a later run's
+        output among them. Else the entry is copied into her store first:
+        her folder, when she has one, is set aside in her store, and goes
+        once the copy is whole. A copy that is not whole afterwards, whatever
+        stopped it, refuses the unpublish in words that say why, and leaves
+        the entry, and her folder, as they were."""
+        import os
+        import uuid
+
         from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
         from utk_curio.backend.app.datasets.install import carry
-        from utk_curio.backend.app.datasets.install.installer import install_dataset_from_catalog
+        from utk_curio.backend.app.datasets.install.installer import InstallerError, install_dataset_from_catalog
 
-        if not (catalog_dir / "manifest.json").is_file():
+        entry = _gives_a_copy(catalog_dir)
+        if entry is None:
             return
         dir_name = catalog_dir.name
         user_key = self._paths._user_key()
         own = dataset_dir(user_key, dir_name)
-        try:
-            data = own / load_dataset_manifest(own).data_file
-            whole = data.is_file() and data.resolve().is_relative_to(own.resolve())
-        except (ManifestError, OSError, ValueError):
-            whole = False  # no copy of her own that reads: installed below
-        if whole:
+        if _whole(own):
             return
+        name = entry.name or dir_name
+        aside: Path | None = None
+        placed = False
         try:
-            install_dataset_from_catalog(user_key, dir_name, replace=False)
+            if own.exists() or own.is_symlink():
+                aside = own.with_name(f".{dir_name}.{uuid.uuid4().hex}.aside")
+                os.replace(own, aside)
+            placed = True
+            install_dataset_from_catalog(user_key, dir_name)
+            if not _whole(own):
+                raise carry.FilesNotCopied(name)
         except Exception as exc:
-            if isinstance(exc, carry.FilesNotCopied) or isinstance(exc.__cause__, carry.FilesNotCopied):
-                raise DatasetCatalogError(str(exc), getattr(exc, "status", 500)) from exc
-            logger.warning("The entry %s gives no copy to keep: it is unpublished with none", dir_name, exc_info=True)
+            words = str(exc) if isinstance(exc, (carry.FilesNotCopied, InstallerError)) else carry.files_not_copied(name)
+            logger.warning("The publisher's copy of %s could not be made whole", dir_name, exc_info=True)
+            if placed:
+                shutil.rmtree(own, ignore_errors=True)
+            if aside is not None:
+                _her_folder_back(aside, own)
+            raise DatasetCatalogError(words, 500) from exc
+        if aside is not None:
+            shutil.rmtree(aside, ignore_errors=True)
 
     def delete_dataset(self, dataset_id: str) -> dict[str, Any]:
         """Permanently remove an account-level dataset from the user's catalog.
@@ -2125,3 +2145,44 @@ def _drop_set_aside(dest: Path) -> None:
             shutil.rmtree(path, ignore_errors=True)
         else:
             path.unlink(missing_ok=True)
+
+
+def _gives_a_copy(catalog_dir: Path):
+    """The manifest of the shared catalog's entry *catalog_dir* when it gives
+    its publisher a copy: one that loads, names the entry's own folder by its
+    id and major, and names a data file the entry holds; None otherwise
+    (:meth:`CatalogMutations._keep_the_publishers_copy`)."""
+    from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
+
+    try:
+        manifest = load_dataset_manifest(catalog_dir)
+        data = catalog_dir / manifest.data_file
+        holds = data.is_file() and data.resolve().is_relative_to(catalog_dir.resolve())
+    except (ManifestError, OSError, ValueError):
+        return None
+    return manifest if holds else None
+
+
+def _whole(folder: Path) -> bool:
+    """Whether the dataset folder *folder* is whole: its manifest loads and
+    names a data file in the folder that is there."""
+    from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
+
+    try:
+        data = folder / load_dataset_manifest(folder).data_file
+        return data.is_file() and data.resolve().is_relative_to(folder.resolve())
+    except (ManifestError, OSError, ValueError):
+        return False
+
+
+def _her_folder_back(aside: Path, own: Path) -> None:
+    """The publisher's folder, set aside as *aside* while an unpublish copied
+    the entry into its place *own*, put back
+    (:meth:`CatalogMutations._keep_the_publishers_copy`). One that cannot be
+    put back is logged, and stays set aside in her store."""
+    import os
+
+    try:
+        os.replace(aside, own)
+    except OSError:
+        logger.warning("The publisher's folder %s could not be put back", own.name, exc_info=True)
