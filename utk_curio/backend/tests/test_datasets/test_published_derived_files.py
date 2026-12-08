@@ -35,8 +35,9 @@ the colour its code names and returns the row it derived, as
   add, an Apply of a folder and of a collection, Save a copy into its own
   account and into another, a Duplicate, an unpublish, the open of a
   dataflow that lists a dataset of the shared catalog, a new dataflow that
-  gets the datasets in all the account's projects, and an add of all the
-  layers of a group, where the receiving store has
+  gets the datasets in all the account's projects, an add of all the layers
+  of a group, an Apply of a shared catalog's dataset, and an Add to all
+  projects, where the receiving store has
   no room at its lowest write, answers with its status, in words that end
   with the reason and name no path, and keeps nothing of itself, and so do a
   publish, an Apply of a folder and Save a copy into another account whose
@@ -1275,7 +1276,6 @@ def _an_add_of_a_layer_group(client, people, draw, full):
     folder, then has no room for the second's. His store and his dataflow
     hold neither layer after."""
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
-    from utk_curio.backend.app.projects import storage as projects_storage
 
     _two_layers(people.catalog)
     project_id = create_project(client, people.tokens["bob"], name="Bob's layers")
@@ -1286,11 +1286,66 @@ def _an_add_of_a_layer_group(client, people, draw, full):
                                 data=json.dumps({"datasetId": LAYER_GROUP}),
                                 headers=auth_headers(people.tokens["bob"])))
 
-    spec = projects_storage.read_spec(bobs, project_id) or {}
-    listed = {ref.get("datasetId") for ref in (spec.get("dataflow") or {}).get("datasets") or []}
+    listed = _listed_in(bobs, project_id)
     left = [f"{what} of {layer}" for layer in LAYERS
             for what in _what_bob_holds_of(bobs, layer) + (["its ref in his dataflow"] if layer in listed else [])]
     return SimpleNamespace(status=added.status, said=added.said, left=left + _strays(user_datasets_dir(bobs)))
+
+
+def _listed_in(user_key: str, project_id: str) -> set:
+    """The ids of the datasets the dataflow *project_id* lists."""
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    spec = projects_storage.read_spec(user_key, project_id) or {}
+    return {ref.get("datasetId") for ref in (spec.get("dataflow") or {}).get("datasets") or []}
+
+
+def _an_apply_of_a_shared_dataset(client, people, draw, full):
+    """bob, invited to edit alice's dataflow, asks her to add the street
+    survey, which the shared catalog holds: her store receives the survey's
+    folder at her Apply, and holds no copy or row of it after, nor does her
+    dataflow list it."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.projects import access
+
+    hers = create_project(client, people.tokens["alice"], name="Street overlays")
+    access.add_editor(people.alice, hers, "bob")
+    asked = client.post(f"/api/dataflows/{hers}/datasets/requests", json={"datasetId": SURVEY, "add": True},
+                        headers=auth_headers(people.tokens["bob"]))
+    assert asked.status_code == 201, asked.get_data(as_text=True)
+    alices = _key(people.alice)
+    full.fill(user_datasets_dir(alices))
+
+    applied = _applied(client, people, hers, asked.get_json()["request"])
+
+    left = [what for what, there in (
+        ("her copy", dataset_dir(alices, f"{SURVEY}@1").exists()),
+        ("its row", index_repo.get_by_dir(alices, f"{SURVEY}@1") is not None),
+        ("its ref in her dataflow", SURVEY in _listed_in(alices, hers)),
+    ) if there]
+    return SimpleNamespace(status=applied.status, said=applied.said, left=left + _strays(user_datasets_dir(alices)))
+
+
+def _an_add_to_all_projects(client, people, draw, full):
+    """bob puts the street survey in all his projects, of which he has one:
+    his store receives the survey's folder, and holds no copy or row of it
+    after, nor does his dataflow list it. The answer says why for that
+    dataflow."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
+
+    project_id = create_project(client, people.tokens["bob"], name="Bob's street")
+    bobs = _key(people.bob)
+    full.fill(user_datasets_dir(bobs))
+
+    resp = client.post("/api/datasets/defaults", data=json.dumps({"datasetId": SURVEY}),
+                       headers=auth_headers(people.tokens["bob"]))
+
+    answer = resp.get_json(silent=True) or {}
+    said = " ".join(str(row.get("error") or "") for row in answer.get("projects") or [] if row.get("id") == project_id)
+    left = _what_bob_holds_of(bobs, SURVEY)
+    left += ["its ref in his dataflow"] if SURVEY in _listed_in(bobs, project_id) else []
+    return SimpleNamespace(status=resp.status_code, said=said, left=left + _strays(user_datasets_dir(bobs)))
 
 
 class _StoreWithRoom:
@@ -1337,6 +1392,8 @@ ACTIONS = {
     "open-a-dataflow": (_an_open, 200),
     "create-with-defaults": (_a_create_with_defaults, 201),
     "add-layer-group": (_an_add_of_a_layer_group, 500),
+    "apply-shared": (_an_apply_of_a_shared_dataset, 409),
+    "add-to-all-projects": (_an_add_to_all_projects, 200),
 }
 
 
