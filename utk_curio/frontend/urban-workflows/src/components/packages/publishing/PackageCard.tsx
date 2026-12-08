@@ -135,7 +135,10 @@ export const PackageCard: React.FC<PackageCardProps> = ({
               ? `${styles.cardAvatar} ${styles.avatar_model} ${styles.cardAvatarButton}`
               : `${styles.cardIcon} ${styles.cardAvatarButton}`
           }
-          data-tooltip={`View ${pkg.name} details`}
+          /* Short, and to its right: clear of the tabs above the list and of
+             the card's buttons. The name is in its accessible name. */
+          data-tooltip="View details"
+          data-tooltip-side="right"
           aria-label={`View ${pkg.name} details`}
           disabled={!onOpenDetails}
           onClick={() => onOpenDetails?.(pkg)}
@@ -146,6 +149,7 @@ export const PackageCard: React.FC<PackageCardProps> = ({
               kind="model"
               size="md"
               title="Model package"
+              tooltip={false}
             />
           ) : (
             <CatalogKindIcon
@@ -153,6 +157,7 @@ export const PackageCard: React.FC<PackageCardProps> = ({
               kind="package"
               size="md"
               title="Node package"
+              tooltip={false}
             >
               <span className={styles.cardIconText}>
                 {packageInitial(pkg.name)}

@@ -4,12 +4,14 @@
  * An element asks for one with `data-tooltip="text"`, or with the content it
  * registered through useTooltipContent (`data-tooltip-content`), and may ask
  * for a side with `data-tooltip-side` ("right" for the tool rail's buttons and
- * its palette rows, and the agent chat's rail and the rows of its group's list,
+ * its palette rows, the agent chat's rail and the rows of its group's list, and
+ * the square of a catalog drawer's card, "bottom" for a drawer's close X,
  * "pointer" for a chart's marks). This layer listens on the
  * document, so no element needs a handler of its own, and draws one tooltip at
  * a time in a portal on document.body, placed from its target's box on screen
- * (tooltipPlacement.ts). So no card clips it and the canvas's zoom never
- * scales it. Editors show theirs through the same store (tooltipStore.ts).
+ * (tooltipPlacement.ts; one to the right from the part its scrolling list
+ * shows). So no card clips it and the canvas's zoom never scales it. Editors
+ * show theirs through the same store (tooltipStore.ts).
  *
  * The rules:
  * - the pointer resting on a target shows it, after a wait the store keeps;
@@ -31,7 +33,10 @@
  *   rewrites it as the pointer crosses marks), and goes when it is cleared;
  * - an open tooltip is placed again whenever its size changes: a preview
  *   grows as its read comes back, and grown down from where it was it would
- *   cover its target and take the pointer from it.
+ *   cover its target and take the pointer from it;
+ * - an open tooltip goes when the element that asked for it leaves the page,
+ *   as a dialog's X does when a key closes the dialog: no blur and no press
+ *   need come.
  *
  * The listeners are on the way down (capture), since React Flow's pane and
  * nodes stop presses, wheels and touches from bubbling.
@@ -39,7 +44,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import styles from "./TooltipLayer.module.css";
-import { placeTooltip, tooltipMaxSize, type TooltipSide } from "./tooltipPlacement";
+import { placeTooltip, tooltipMaxSize, visiblePart, type TooltipSide } from "./tooltipPlacement";
 import {
   tooltipHoldMs,
   tooltipStore,
@@ -49,7 +54,7 @@ import {
 } from "./tooltipStore";
 
 const TARGET = "[data-tooltip], [data-tooltip-content]";
-const SIDES: readonly TooltipSide[] = ["top", "right", "pointer"];
+const SIDES: readonly TooltipSide[] = ["top", "bottom", "right", "pointer"];
 
 /** The element that holds *el*'s tooltip: the nearest one that asks for one. */
 function targetOf(el: EventTarget | null): Element | null {
@@ -73,6 +78,27 @@ function sideOf(target: Element): TooltipSide {
   return asked && SIDES.includes(asked) ? asked : "top";
 }
 
+/** The nearest box around *el* that scrolls up and down, or null. */
+function scrollerOf(el: Element): Element | null {
+  for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+    const { overflowY } = getComputedStyle(parent);
+    if (overflowY === "auto" || overflowY === "scroll") return parent;
+  }
+  return null;
+}
+
+/**
+ * The box a tooltip is placed beside: *target*'s on screen, and for one that
+ * opens to the right, only the part its list shows. A card's square half
+ * scrolled under the tabs above the list is hovered where it shows, and the
+ * tooltip beside its whole box would lie over the tabs.
+ */
+function boxOf(target: Element, side: TooltipSide) {
+  const box = target.getBoundingClientRect();
+  const scroller = side === "right" ? scrollerOf(target) : null;
+  return scroller ? visiblePart(box, scroller.getBoundingClientRect()) : box;
+}
+
 /** The tooltip *target* asks for, or null when it says nothing. */
 function requestFor(target: Element, pointer: { x: number; y: number } | null): TooltipRequest | null {
   const content = contentOf(target);
@@ -81,7 +107,7 @@ function requestFor(target: Element, pointer: { x: number; y: number } | null): 
   return {
     key: target,
     target,
-    anchor: () => target.getBoundingClientRect(),
+    anchor: () => boxOf(target, side),
     side,
     pointer: side === "pointer" ? pointer : null,
     content,
@@ -363,6 +389,22 @@ export function TooltipLayer(): React.ReactElement | null {
       if (frame !== null) cancelAnimationFrame(frame);
     };
   }, [open]);
+
+  // It goes with the element that asked for it. A key that closes a dialog
+  // takes the dialog's X off the page with the focus on it, and a page need
+  // send no blur for that (jsdom sends none); nothing else would place the
+  // card again, so it would stay where the X was. The body is watched only
+  // while such a card is open.
+  const asker = shown?.request.target ?? null;
+  useLayoutEffect(() => {
+    if (!asker) return undefined;
+    const gone = () => {
+      if (!asker.isConnected) tooltipStore.refresh(asker, null);
+    };
+    const observer = new MutationObserver(gone);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [asker]);
 
   if (!shown) return null;
   const { content } = shown;
