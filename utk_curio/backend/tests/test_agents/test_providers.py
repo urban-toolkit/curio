@@ -23,13 +23,6 @@ def _cfg(**kw):
     return ProviderConfig(**base)
 
 
-def _no_http_client(**_settings):
-    """A fake SDK module's ``DefaultHttpxClient``: ``providers._sdk`` makes
-    one for a user's own configuration on a hosted stack, as the suite runs,
-    and the fake client sends nothing through it."""
-    return None
-
-
 def _openai_answer(asked: dict, *, content=None, tool_calls=None, finish_reason="stop", usage=None):
     """What an OpenAI-compatible server answers the request *asked*: a
     completion when it is not streamed; when it is, its chunks: the text, each
@@ -113,7 +106,6 @@ class TestAnthropic:
         fake.Anthropic = lambda **kw: types.SimpleNamespace(
             messages=types.SimpleNamespace(create=_create)
         )
-        fake.DefaultHttpxClient = _no_http_client
         monkeypatch.setitem(sys.modules, "anthropic", fake)
 
         msgs = [
@@ -139,7 +131,6 @@ class TestAnthropic:
         fake.Anthropic = lambda **kw: types.SimpleNamespace(
             messages=types.SimpleNamespace(create=_create)
         )
-        fake.DefaultHttpxClient = _no_http_client
         monkeypatch.setitem(sys.modules, "anthropic", fake)
         run_chat_completion(_cfg(api_type="anthropic"), [{"role": "user", "content": "hi"}])
         assert seen["system"] is sentinel
@@ -292,14 +283,14 @@ class TestStreaming:
                 return False
 
         class FakeClient:
-            def __init__(self, api_key, base_url, http_client=None):
+            def __init__(self, api_key, base_url):
                 seen["api_key"], seen["base_url"] = api_key, base_url
                 self.messages = t.SimpleNamespace(stream=self._stream)
             def _stream(self, model, system, messages, max_tokens):
                 seen["model"], seen["system"], seen["messages"] = model, system, messages
                 return FakeStream()
 
-        fake_mod = t.SimpleNamespace(Anthropic=FakeClient, DefaultHttpxClient=_no_http_client, NOT_GIVEN="NOT_GIVEN")
+        fake_mod = t.SimpleNamespace(Anthropic=FakeClient, NOT_GIVEN="NOT_GIVEN")
         monkeypatch.setitem(sys.modules, "anthropic", fake_mod)
         out = list(
             stream_chat_completion(
@@ -377,14 +368,13 @@ class TestMaxOutputTokens:
         seen = {}
 
         class FakeClient:
-            def __init__(self, api_key, base_url, http_client=None):
+            def __init__(self, api_key, base_url):
                 self.messages = t.SimpleNamespace(create=self._create)
             def _create(self, model, system, messages, max_tokens):
                 seen["max_tokens"] = max_tokens
                 return t.SimpleNamespace(content=[t.SimpleNamespace(text="x")])
 
-        monkeypatch.setitem(sys.modules, "anthropic", t.SimpleNamespace(
-            Anthropic=FakeClient, DefaultHttpxClient=_no_http_client, NOT_GIVEN="NG"))
+        monkeypatch.setitem(sys.modules, "anthropic", t.SimpleNamespace(Anthropic=FakeClient, NOT_GIVEN="NG"))
         run_chat_completion(_cfg(api_type="anthropic"), [{"role": "user", "content": "hi"}], max_output_tokens=999)
         assert seen["max_tokens"] == 999
         run_chat_completion(_cfg(api_type="anthropic"), [{"role": "user", "content": "hi"}])
@@ -443,12 +433,11 @@ class TestUsageCapture:
                 return t.SimpleNamespace(usage=t.SimpleNamespace(input_tokens=3, output_tokens=5))
 
         class FakeClient:
-            def __init__(self, api_key, base_url, http_client=None):
+            def __init__(self, api_key, base_url):
                 self.messages = t.SimpleNamespace(stream=lambda **kw: FakeStream())
 
         monkeypatch.setitem(
-            sys.modules, "anthropic",
-            t.SimpleNamespace(Anthropic=FakeClient, DefaultHttpxClient=_no_http_client, NOT_GIVEN="NG"),
+            sys.modules, "anthropic", t.SimpleNamespace(Anthropic=FakeClient, NOT_GIVEN="NG")
         )
         sink = {}
         out = list(
@@ -552,7 +541,6 @@ class TestTheSystemTurnPerProvider:
         fake = types.ModuleType("anthropic")
         fake.NOT_GIVEN = object()
         fake.Anthropic = lambda **kw: types.SimpleNamespace(messages=types.SimpleNamespace(create=_create))
-        fake.DefaultHttpxClient = _no_http_client
         monkeypatch.setitem(sys.modules, "anthropic", fake)
         sink = {}
         turn = run_chat_turn(_cfg(api_type="anthropic"), _slotted(), usage_out=sink)
@@ -588,7 +576,6 @@ class TestTheSystemTurnPerProvider:
 
         fake = types.SimpleNamespace(
             Anthropic=lambda **kw: types.SimpleNamespace(messages=types.SimpleNamespace(stream=_stream)),
-            DefaultHttpxClient=_no_http_client,
             NOT_GIVEN="NG",
         )
         monkeypatch.setitem(sys.modules, "anthropic", fake)
@@ -832,7 +819,7 @@ class TestNativeToolsOnAnthropic:
                 return types.SimpleNamespace(content=content_blocks, usage=None)
 
         class FakeClient:
-            def __init__(self, api_key, base_url, http_client=None):
+            def __init__(self, api_key, base_url):
                 self.messages = types.SimpleNamespace(create=self._create, stream=self._stream)
 
             def _create(self, **kwargs):
@@ -843,8 +830,7 @@ class TestNativeToolsOnAnthropic:
                 seen.update(kwargs)
                 return FakeStream()
 
-        monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(
-            Anthropic=FakeClient, DefaultHttpxClient=_no_http_client, NOT_GIVEN="NG"))
+        monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=FakeClient, NOT_GIVEN="NG"))
         return seen
 
     def test_tools_calls_and_results_in_anthropic_shape(self, monkeypatch):
@@ -1123,7 +1109,7 @@ class TestTheRealSDKs:
 
         real = anthropic.Anthropic
         monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: real(
-            **{**kw, "max_retries": 0, "http_client": httpx.Client(transport=httpx.MockTransport(handler))}))
+            **kw, max_retries=0, http_client=httpx.Client(transport=httpx.MockTransport(handler))))
         return seen
 
     def test_openai_a_call_and_a_native_round(self, monkeypatch):
@@ -1809,7 +1795,7 @@ class TestTheRealSDKs:
 
         def client(**kwargs):
             made.append(kwargs)
-            return real(**{**kwargs, "http_client": httpx.Client(transport=httpx.MockTransport(handler))})
+            return real(**kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
 
         monkeypatch.setattr(anthropic, "Anthropic", client)
         cfg = _cfg(api_type="anthropic", model="claude-x")
@@ -1918,8 +1904,7 @@ class TestTheRealSDKs:
 
         def client(**kwargs):
             made.append(kwargs)
-            return real(**{**kwargs, "max_retries": 0,
-                           "http_client": httpx.Client(transport=httpx.MockTransport(handler))})
+            return real(**{**kwargs, "max_retries": 0}, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
 
         monkeypatch.setattr(anthropic, "Anthropic", client)
         go = [{"role": "user", "content": "go"}]
@@ -1935,18 +1920,12 @@ class TestTheRealSDKs:
             ("POST", "https", host, f"{prefix}/v1/messages"),
             ("GET", "https", host, f"{prefix}/v1/models"),
         ]
-        # A user's own configuration on a hosted stack, as the suite runs, is
-        # given its SDK's HTTP client, through the address check, and its
-        # listing is asked once; a section of the endpoint file is not.
-        guarded = not on_deployment
-        assert [{key: value for key, value in kwargs.items() if key != "http_client"} for kwargs in made] == [
+        assert made == [
             {"api_key": "k", "base_url": made_at},
             {"api_key": "k", "base_url": made_at},
             {"api_key": "k", "base_url": made_at, "timeout": 15, "max_retries": 0},
-            {"api_key": "k", "base_url": made_at, "timeout": 20.0, **({"max_retries": 0} if guarded else {})},
+            {"api_key": "k", "base_url": made_at, "timeout": 20.0},
         ]
-        assert [isinstance(kwargs.get("http_client"), anthropic.DefaultHttpxClient) for kwargs in made] == (
-            [guarded] * 4)
 
     @pytest.mark.parametrize("on_deployment, base_url, host, prefix", _GEMINI_PLACES, ids=_PLACE_IDS)
     def test_gemini_requests_go_to_a_sections_base_url_and_nowhere_else(
@@ -2026,7 +2005,7 @@ class TestReplySchemas:
         seen = {}
 
         class FakeClient:
-            def __init__(self, api_key, base_url, http_client=None):
+            def __init__(self, api_key, base_url):
                 self.messages = types.SimpleNamespace(create=self._create)
 
             def _create(self, **kwargs):
@@ -2034,8 +2013,7 @@ class TestReplySchemas:
                 return types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text="{}")],
                                              usage=None, stop_reason="end_turn")
 
-        monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(
-            Anthropic=FakeClient, DefaultHttpxClient=_no_http_client, NOT_GIVEN="NG"))
+        monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=FakeClient, NOT_GIVEN="NG"))
         schema = self._schema(reply_schemas.FLAVOR_CLOSED)
         run_chat_turn(_cfg(api_type="anthropic"), [{"role": "user", "content": "go"}], reply_schema=schema)
         assert seen["output_config"] == {"format": {"type": "json_schema", "schema": schema["schema"]}}

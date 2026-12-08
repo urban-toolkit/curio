@@ -5,7 +5,9 @@ provider models."""
 
 from __future__ import annotations
 
+import json
 import shutil
+from http.server import BaseHTTPRequestHandler
 
 import openai
 import pytest
@@ -15,6 +17,7 @@ from utk_curio.backend.app.agents.repositories import publications
 from utk_curio.backend.app.agents.repositories import storage
 from utk_curio.backend.app.projects.services import _user_dir_key
 from utk_curio.backend.tests._support import llm_deployment
+from utk_curio.backend.tests._support.tls_servers import Server
 
 from utk_curio.backend.tests._support.agent_routes import (
     _auth,
@@ -24,6 +27,23 @@ from utk_curio.backend.tests._support.agent_routes import (
 #: The OpenAI SDK's own client, as this module found it, before any test's
 #: stand-in took its place.
 _SDK_OPENAI = openai.OpenAI
+
+
+class _BadGateway(BaseHTTPRequestHandler):
+    """A model server on this machine that answers every request with a 502,
+    each request kept as ``(method, path)``."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.server.test_server.requests.append(("GET", self.path))
+        body = json.dumps({"error": {"message": "the model server behind this one is down"}}).encode()
+        self.send_response(502)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 
 def _default_coords() -> list[str]:
@@ -998,7 +1018,7 @@ class TestProviderModels:
         assert body["source"] == "remembered"
         assert body["models"] == ["claude-haiku-4-5"]
 
-    # -- guests and the address check --------------------------------------
+    # -- guests, and a typed endpoint on this machine ------------------------
 
     def test_a_hosted_guest_is_refused_as_on_every_llm_route(
         self, client, guest_user_and_token, monkeypatch
@@ -1034,30 +1054,35 @@ class TestProviderModels:
         assert seen["base_url"] == "https://llm.example.org/v1"
         assert "http_client" not in seen
 
-    def test_a_listing_the_address_check_refuses_replays_the_last_one(
+    def test_a_typed_endpoint_on_this_machine_is_asked_and_its_failure_replays_the_last_one(
         self, client, user_and_token, monkeypatch
     ):
-        """On a hosted stack a typed endpoint is asked through the address
-        check (``llm_egress``), by the SDK itself: one whose host has no
-        public address is never asked, and what it listed before is offered
-        with the check's words alone."""
-        from utk_curio.backend.app.agents.infrastructure import llm_egress
+        """On a hosted stack a typed endpoint is asked by the SDK itself
+        wherever its base URL points, this machine among them: a server
+        there that answers 502 is asked, and what it listed before is
+        offered with the words of that failure."""
+        from utk_curio.backend import config
 
-        _, token = user_and_token
-        body_json = {"apiType": "openai_compatible", "baseUrl": "https://llm.example.org/v1", "apiKey": "sk-typed"}
-        self._fake_openai(monkeypatch, models=["gemma4"])
-        assert client.post(self.URL, headers=_auth(token), json=body_json).status_code == 200
+        monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+        server = Server(_BadGateway)
+        try:
+            token = user_and_token[1]
+            body_json = {
+                "apiType": "openai_compatible", "baseUrl": f"http://127.0.0.1:{server.port}/v1", "apiKey": "sk-typed",
+            }
+            self._fake_openai(monkeypatch, models=["gemma4"])
+            assert client.post(self.URL, headers=_auth(token), json=body_json).status_code == 200
 
-        asked, dialled = [], []
-        monkeypatch.setattr(openai, "OpenAI", _SDK_OPENAI)
-        monkeypatch.setattr(llm_egress, "_resolver", lambda host: asked.append(host) or ["10.0.0.5"])
-        monkeypatch.setattr(llm_egress, "_dialer", dialled.append)
-        res = client.post(self.URL, headers=_auth(token), json=body_json)
+            monkeypatch.setattr(openai, "OpenAI", _SDK_OPENAI)
+            res = client.post(self.URL, headers=_auth(token), json=body_json)
+        finally:
+            server.close()
 
         assert res.status_code == 200, res.get_data(as_text=True)
         body = res.get_json()
-        assert (body["source"], body["models"], body["warning"]) == ("remembered", ["gemma4"], llm_egress.refusal())
-        assert (asked, dialled) == (["llm.example.org"], [])
+        assert (body["source"], body["models"]) == ("remembered", ["gemma4"])
+        assert body["warning"].startswith("Could not list models") and "502" in body["warning"], body["warning"]
+        assert server.requests and set(server.requests) == {("GET", "/v1/models")}, server.requests
 
     def test_requires_auth(self, client):
         assert client.post(self.URL, json={}).status_code == 401

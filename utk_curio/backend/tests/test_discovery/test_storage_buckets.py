@@ -8,6 +8,7 @@ small corpus built here, so each shape is exact and deliberate.
 from __future__ import annotations
 
 import json
+import threading
 import time
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlsplit
@@ -199,6 +200,42 @@ class TestABucket:
         res = client.get("/api/discovery/sources/source.example.bucket@1/thumbnails/0/tiles", headers=auth)
         assert res.status_code == 200, res.get_data(as_text=True)
         assert res.mimetype == "image/jpeg"
+
+    def test_a_thumbnail_the_address_check_refuses_answers_502_with_the_host_and_the_reason(
+        self, client, auth, app, bucket_corpus, monkeypatch, caplog,
+    ):
+        """A sample's thumbnail fetched from a bucket whose host the check
+        refuses answers 502 with the refusal's whole words, the host and the
+        policy's reason, as each route of the Discovery Catalog answers a
+        refusal, and never the address, which the server's log has. The
+        listing comes from the recorded corpus; the thumbnail's fetch goes
+        through the network transport, whose stand-in lookup resolves the
+        bucket's host to a private address."""
+        import logging
+
+        from utk_curio.backend.app.common import egress_policy
+        from utk_curio.backend.app.discovery.infrastructure import transport
+
+        listing(client, auth, "source.example.bucket@1")
+        host, address = urlsplit(BUCKET).hostname, "10.213.17.43"
+
+        def _resolve(name):
+            if name == host:
+                return [address]
+            raise OSError(f"no stand-in answer for {name}")
+
+        monkeypatch.delenv(transport.ENV_FIXTURES, raising=False)
+        monkeypatch.setattr(egress_policy, "_default_resolver", _resolve)
+        caplog.set_level(logging.WARNING, logger=egress_policy.log.name)
+        res = client.get("/api/discovery/sources/source.example.bucket@1/thumbnails/0/tiles", headers=auth)
+
+        assert res.status_code == 502, res.get_data(as_text=True)
+        words = res.get_json()["error"]
+        assert words.startswith("refused by the egress policy: "), words
+        assert f"'{host}'" in words and "non-public address" in words, words
+        assert address not in words, words
+        messages = [record.getMessage() for record in caplog.records]
+        assert any(host in message and address in message for message in messages), messages
 
     def test_its_tables_combine_like_a_folders(self, client, auth, app, bucket_corpus):
         import pandas as pd
@@ -514,3 +551,97 @@ class TestARefusedListingGivesTheHostAndThePolicysReason:
         assert host in leg["detail"] and "non-public address" in leg["detail"], leg
         messages = [record.getMessage() for record in caplog.records]
         assert any(host in message and address in message for message in messages), messages
+
+
+#: A bucket of the search's tests, whose host the address check refuses.
+_SEARCHED_ID = "source.test.search-bucket"
+_SEARCHED = f"{_SEARCHED_ID}@1"
+_SEARCHED_HOST, _SEARCHED_ADDRESS = "search-bucket.example", "10.213.17.43"
+
+
+class _HeldLookup:
+    """The address check's lookup, stood in for: the bucket's host resolves
+    to a private address, and any other name to none. While :attr:`held` is
+    on, each lookup waits until :attr:`released` is set, ten seconds at
+    most, so the scan that asked stays running."""
+
+    def __init__(self) -> None:
+        self.held = False
+        self.released = threading.Event()
+
+    def __call__(self, name):
+        if name != _SEARCHED_HOST:
+            raise OSError(f"no stand-in answer for {name}")
+        if self.held:
+            self.released.wait(10)
+        return [_SEARCHED_ADDRESS]
+
+
+class TestASearchAcrossSourcesGivesAFailedScansWords:
+    """The search across sources never waits for a bucket's scan. A bucket
+    whose last scan failed, scanned again, reads as failed while that scan
+    runs, with the last one's words: the host and the policy's reason, never
+    the address. A bucket scanned for the first time reads as scanning, with
+    no words."""
+
+    @staticmethod
+    def _refused_bucket(discovery_dir, monkeypatch) -> _HeldLookup:
+        from utk_curio.backend.app.common import egress_policy
+        from utk_curio.backend.app.discovery.infrastructure import transport
+
+        lookup = _HeldLookup()
+        monkeypatch.delenv(transport.ENV_FIXTURES, raising=False)
+        monkeypatch.setattr(egress_policy, "_default_resolver", lookup)
+        write_source(discovery_dir, _SEARCHED, {
+            "id": _SEARCHED_ID, "name": "Searched Bucket", "version": "1.0.0",
+            "compatibility": {"major": 1},
+            "provider": {"type": "s3", "baseUrl": f"https://{_SEARCHED_HOST}", "options": {"prefix": "data/"}},
+            "auth": {"mode": "public"},
+            "resources": [
+                {"id": "numbers", "name": "Numbers", "kind": "table", "format": "csv", "path": "{part}/1.csv"},
+            ],
+        })
+        return lookup
+
+    @staticmethod
+    def _searched_leg(client, auth) -> dict:
+        """The bucket's leg of a search across sources."""
+        body = client.get("/api/discovery/search?q=numbers", headers=auth).get_json()
+        legs = [leg for leg in body["sources"] if leg["sourceId"] in (_SEARCHED_ID, _SEARCHED)]
+        assert len(legs) == 1, body["sources"]
+        return legs[0]
+
+    @staticmethod
+    def _scans_end() -> None:
+        from utk_curio.backend.app.discovery.application import scan
+
+        for state in list(scan.listings._states.values()):
+            assert state.done.wait(10), "a scan of the bucket did not end"
+
+    def test_a_first_scan_reads_as_scanning_with_no_words(self, client, auth, app, discovery_dir, monkeypatch):
+        lookup = self._refused_bucket(discovery_dir, monkeypatch)
+        lookup.held = True
+        try:
+            leg = self._searched_leg(client, auth)
+        finally:
+            lookup.released.set()
+            self._scans_end()
+
+        assert {key: value for key, value in leg.items() if key != "sourceId"} == {"status": "scanning"}, leg
+
+    def test_a_failed_scan_scanned_again_reads_as_failed_with_its_words(
+        self, client, auth, app, discovery_dir, monkeypatch,
+    ):
+        lookup = self._refused_bucket(discovery_dir, monkeypatch)
+        failed = listing(client, auth, _SEARCHED)["sources"][0]
+        assert failed["status"] == "failed", failed
+        lookup.held = True
+        try:
+            leg = self._searched_leg(client, auth)
+        finally:
+            lookup.released.set()
+            self._scans_end()
+
+        assert (leg["status"], leg.get("detail")) == ("failed", failed["detail"]), leg
+        assert _SEARCHED_HOST in leg["detail"] and "non-public address" in leg["detail"], leg
+        assert _SEARCHED_ADDRESS not in leg["detail"], leg
