@@ -13,26 +13,25 @@ import time
 from utk_curio.backend.app.agents.domain import agent_text, builtin
 
 
-#: The output ceiling every agent run is dispatched with.
-#:
-#: This was ``policy.DEPLOYMENT_MAX_OUTPUT_TOKENS``, the deployment floor of a
-#: three-scope resolver (account, per-dataflow, per-attachment) with
-#: tighten-only writes and an optimistic revision. All three editors are gone,
-#: so no user value can exist to resolve against and the resolver had exactly
-#: one input left: this number. Passed to every provider as ``max_tokens``.
-DEPLOYMENT_MAX_OUTPUT_TOKENS = 4096
+#: How long a turn may go on, counted from its start, its delegates' runs
+#: included. Named after the Solve session's deadline
+#: (``solve.budgets.DEFAULT_SOLVE_SESSION_DEADLINE_S``), and as long. A turn
+#: asks its model again until it answers with no tool call, so this clock is
+#: the end of a turn that never does: at its next step the turn ends as at
+#: Stop, keeping what landed (``turn_loop``, "What ends a turn").
+TURN_DEADLINE_S = 15 * 60
 
-#: The room a model that thinks before it answers gets for its thinking, on
-#: top of :data:`DEPLOYMENT_MAX_OUTPUT_TOKENS`, once its endpoint is seen
-#: thinking (``providers``, its "A model that thinks"). Its server may count
-#: the thinking against the cap, as vLLM counts gemma4's. On 11-03, gemma4's
-#: whole one-call turns wrote 510 to 3,518 tokens for replies of 227 to 550
-#: characters, nearly all of it thinking, and 9 of 48 scenarios runs spent the
-#: whole 4,096 thinking, before a word of their reply. The room is twice the
-#: cap those turns spent whole: a turn may think that long and still have
-#: the cap for its reply. Its cost is time: 8,192 tokens at that server's 48
-#: a second is under three minutes.
-DEPLOYMENT_THINKING_TOKENS = 8192
+#: Rounds in a row that change nothing, after which a turn ends: rounds whose
+#: every call was refused, written as text, or made again with the result it
+#: had before (``turn_loop``, "What ends a turn"). Four is the tries a plan
+#: had when a turn had three tool rounds and a last one to answer in.
+UNCHANGED_ROUNDS = 4
+
+
+def _turn_clock() -> float:
+    """The clock a turn's deadline is read on: ``time.monotonic``, which a
+    test moves on through this name."""
+    return time.monotonic()
 
 
 def _run_policy(
@@ -44,27 +43,22 @@ def _run_policy(
 ) -> dict:
     """Dispatch inputs for one run.
 
-    This was admission, then a policy resolver, and is now neither. It resolved
-    account/template/attachment run ceilings and a budget the ledger gated on
-    (all removed: Curio does not meter agent runs), then a three-scope
-    ``maxOutputTokens``, whose editor had no interface left to reach it. What
-    remains is the deployment-wide output cap, the room a model that thinks
-    gets on top of it, and the two keys the ledger records so a run can be
-    attributed to a template and an attachment.
+    This was admission, then a policy resolver, then a deployment-wide output
+    cap with room for thinking on top of it. A run's requests now carry no
+    output limit of their own: each model's server stops a reply at its own
+    limit (``providers``, "A turn the server cut"). What remains is the two
+    keys the ledger records, so a run can be attributed to a template and an
+    attachment, and the pins of what ends a turn.
     """
     attachment_id = (attachment_record or {}).get("attachmentId")
-    max_output = DEPLOYMENT_MAX_OUTPUT_TOKENS
-    thinking = DEPLOYMENT_THINKING_TOKENS
     return {
         "admit": {
             "template_key": f"{project_id}/{coord}",
             "attachment_key": attachment_id if isinstance(attachment_id, str) else None,
         },
-        "max_output_tokens": max_output,
-        "thinking_tokens": thinking,
         # Pinned on the execution record: what the run was actually dispatched
-        # with, so a later change of the constant does not rewrite history.
-        "policy_pins": {"maxOutputTokens": max_output, "thinkingTokens": thinking},
+        # with, so a later change of a constant does not rewrite history.
+        "policy_pins": {"turnDeadlineS": TURN_DEADLINE_S, "unchangedRounds": UNCHANGED_ROUNDS},
     }
 
 
@@ -76,10 +70,10 @@ def _execution_record(
     status: str,
     tool_calls: list | None = None,
     delegations: list | None = None,
-    refused_rounds: int = 0,
     retry_of: str | None = None,
     skills_loaded: list | None = None,
-    free_web_reads: int = 0,
+    rounds: int = 0,
+    ended_by: str | None = None,
 ) -> dict:
     """Assemble the per-run execution record persisted on the agent turn.
 
@@ -91,7 +85,9 @@ def _execution_record(
     ``parentExecutionId`` back-link. ``skillsLoaded`` names the skills
     ``skill.read`` loaded, which the conversation's later runs are handed
     again; the skills the run listed and was handed are its pins'
-    (``pins.skills``)."""
+    (``pins.skills``). ``rounds`` counts the replies the turn's model gave
+    and ``endedBy`` says what ended the turn (``turn_loop``, "What ends a
+    turn"), which together explain a turn that went on."""
     record = {
         "executionId": execution_id,
         "pins": pins,
@@ -103,15 +99,10 @@ def _execution_record(
         record["toolCalls"] = list(tool_calls)
     if delegations:
         record["delegations"] = list(delegations)
-    if refused_rounds:
-        # dev/105 D2 (additive): parameter refusals that did NOT spend a round
-        # — auditable beside toolCalls[].status so a run that leaned on the
-        # free corrections is legible after the fact.
-        record["refusedRounds"] = refused_rounds
-    if free_web_reads:
-        # The web reads that worked and spent no round
-        # (``tool_rounds.FREE_WEB_READS``), beside the free refusals.
-        record["freeWebReads"] = free_web_reads
+    if rounds:
+        record["rounds"] = rounds
+    if ended_by:
+        record["endedBy"] = ended_by
     if retry_of:
         # dev/115 (DEC-021): a retry after an interruption is a NEW execution
         # linked to the one that expired — nothing was replayed.

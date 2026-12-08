@@ -1,4 +1,4 @@
-"""Tool and plan reply handling inside a turn: round caps, refusals, correction messages, and read-tool execution.
+"""Tool and plan reply handling inside a turn: refusals, correction messages, read-tool execution, and a run's conversation.
 
 Application layer of the agents package (memo dev/142, B2; re-derived on enh/agent-catalog): cut from
 ``services.py`` by responsibility; every function keeps its name and body. Sibling modules are reached
@@ -53,7 +53,6 @@ def _handle_plan_reply(
     reply: str,
     parts: list,
     minted: list,
-    rounds_used: int,
 ) -> tuple[str, list]:
     """In-loop plan handling (dev/52 mint, dev/54 correction rounds).
 
@@ -62,9 +61,9 @@ def _handle_plan_reply(
     generic fail-open untouched); ``("mint", parts, override?)`` — the
     plan landed (its change card appended to *minted*; the override strips a
     scanned fence block from the persisted text, dev/56); ``("correct", errors,
-    None)`` — feed the errors back and re-round (shares the MAX_TOOL_ROUNDS
-    budget); ``("cap", parts+card, None)`` — budget exhausted: fail loudly,
-    never silently."""
+    None)`` — feed the errors back and re-round, a round that changes
+    nothing: a turn that ends on such rounds ends with
+    :func:`_plan_cap_card`, failing loudly, never silently."""
     if "dataflow.plan.write" not in loop_ctx.get("granted", []):
         return "none", parts, None
     fence_guidance = agent_text.message("tool-round.plan-fence")
@@ -100,16 +99,13 @@ def _handle_plan_reply(
                     errors = [error_text, fence_guidance]
                 else:
                     errors = plan_errors + [fence_guidance]
-    if rounds_used < MAX_TOOL_ROUNDS:
-        return "correct", errors, None
-    card = _plan_cap_card(errors)
-    return "cap", [p for p in parts if p.get("type") != "dataflowPlan"] + [card], None
+    return "correct", errors, None
 
 
 def _plan_cap_card(errors: list[str]) -> dict:
-    """The visible outcome of a plan whose last try, after every correction
-    round, was still invalid (dev/54), whether a block, a request or a native
-    call made it."""
+    """The visible outcome of a plan still invalid when its turn ended on
+    rounds that changed nothing (dev/54; ``turn_loop``, "What ends a turn"),
+    whether a block, a request or a native call made it."""
     return {
         "type": "card",
         "kind": "error",
@@ -122,8 +118,8 @@ def _is_plan_request(loop_ctx: dict, req: dict) -> bool:
     """Whether *req* is the run's plan made as a request: a native call of
     dataflow.plan.write, or the toolRequest form a fenced reply may use
     (dev/55). It gets a plan block's tries (dev/54): an invalid one is a
-    correction round while rounds remain, and the try after the last
-    correction lands or ends in :func:`_plan_cap_card`."""
+    correction round, and a turn that ends on such rounds ends in
+    :func:`_plan_cap_card`."""
     return (
         req.get("type") == "toolRequest"
         and req.get("tool") == "dataflow.plan.write"
@@ -159,12 +155,11 @@ def _tool_cap_card(errors: list[str], *, title: str = "Request not made") -> dic
     """The visible outcome of a request attempt that never became a request
     the runtime could run.
 
-    Distinct from :func:`_round_cap_cutoff_card`, which reports a *valid*
-    request dangling at the round cap. This one reports a tool request the
-    runtime could never parse, whatever its tool (a change, an install or a
-    read), or a delegation it could never make (*title* says which), and it is
-    the ONLY thing the user sees of that block: see ``_handle_tool_reply`` for
-    why the raw JSON is dropped.
+    It reports a tool request the runtime could never parse, whatever its
+    tool (a change, an install or a read), or a delegation it could never
+    make (*title* says which), when its turn ended on rounds that changed
+    nothing, and it is the ONLY thing the user sees of that block: see
+    ``_handle_tool_reply`` for why the raw JSON is dropped.
     """
     return {
         "type": "card",
@@ -184,7 +179,6 @@ def _handle_tool_reply(
     loop_ctx: dict,
     reply: str,
     parts: list,
-    rounds_used: int,
 ) -> tuple[str, list, str | None, dict | None]:
     """In-loop toolRequest recovery (#245) — the dev/56 fence-agnostic scan and
     the dev/54 correction rounds that plans already have, for tool requests,
@@ -195,14 +189,15 @@ def _handle_tool_reply(
     byte-unchanged. ``extract_content`` itself is not touched: recovery lives
     here, exactly as ``extract_plan_attempt`` does for plans.
 
-    Returns ``(kind, payload, visible_override, request)``:
+    Returns ``(kind, payload, visible_override, extra)``:
     ``("none", parts, None, None)`` — not a request attempt, generic fail-open
     applies; ``("request", parts, stripped, req)`` — recovered, and the caller
-    runs it through the ordinary request path (grant check, mint, and round
-    accounting all unchanged); ``("correct", errors, None, None)`` — feed the
-    errors back and re-round (shares the MAX_TOOL_ROUNDS budget, since a
-    correction costs a real provider call); ``("cap", parts+card, stripped,
-    None)`` — budget exhausted: fail loudly, never silently.
+    runs it through the ordinary request path (grant check and mint
+    unchanged); ``("correct", errors, stripped, card)`` — feed the errors back
+    and re-round, a round that changes nothing. Should the turn end on such
+    rounds, it fails loudly, never silently: it shows the reply's text without
+    the block (*stripped*) and *card* (:func:`_tool_cap_card`) says why the
+    request was not made.
     """
     granted = loop_ctx.get("granted") or []
     # The capabilities the run may delegate: a delegation names one, as a tool
@@ -276,105 +271,33 @@ def _handle_tool_reply(
             errors = request_errors + [fence_guidance]
         visible_override = stripped
 
-    if rounds_used < MAX_TOOL_ROUNDS:
-        return "correct", errors, None, None
-    # The cap. Unlike a plan tail (dev/54 releases it — a plan is a spec the
-    # user can read), a mutate request's params are an entire source file:
-    # releasing it IS the bug this fixes (#245 — 60KB of Python rendered as
-    # chat prose under an Apply button that never existed). The model's own
-    # prose still shows; only the machine block drops, and the card names
-    # precisely why, which is more actionable than the JSON ever was.
+    # Should the turn end on it: unlike a plan tail (dev/54 releases it — a
+    # plan is a spec the user can read), a mutate request's params are an
+    # entire source file: releasing it IS the bug this fixes (#245 — 60KB of
+    # Python rendered as chat prose under an Apply button that never
+    # existed). The model's own prose still shows; only the machine block
+    # drops, and the card names precisely why, which is more actionable than
+    # the JSON ever was.
     if visible_override is None:
         visible_override, _ = content.split_tail(reply)
     card = _tool_cap_card(errors, title="Delegation not made" if delegation else "Request not made")
-    return "cap", list(parts) + [card], visible_override, None
+    return "correct", errors, visible_override, card
 
 
-# How many tool executions one run may make that spend a round (memo dev/41).
-# A runtime constant until someone needs to tune it.
-# dev/73: 3, the Node Builder's documented modify flow (read the node →
-# delegate generation → write the node) is a three-round sequence; 2 forced
-# models that follow their instructions to answer in prose instead of writing.
-# A plan's last try, in the call after the last round, is judged too, as a
-# plan block in the reply after the last round is (``_is_plan_request``).
-#
-# The calls of the model one turn's loop makes: one before each round, one
-# before each execution that spends none (``skill_runs.FREE_READS`` skill
-# reads, MAX_REFUSED_ROUNDS parameter refusals and FREE_WEB_READS web reads
-# that worked, a turn), the last round's call, that call once more when its
-# reply left no answer (a call written as text, or no text at all:
-# ``turn_loop.AttachmentTurn._asks_again``, once a turn), and the same call
-# again on the fenced protocol when the endpoint refuses the native tools
-# (``NativeToolsRefused``, once). So at most MAX_TOOL_ROUNDS +
-# skill_runs.FREE_READS + MAX_REFUSED_ROUNDS + FREE_WEB_READS + 3 calls, 16
-# today. The conversation's title, a delegate's own run and a request the
-# provider layer sends again (``providers._asked_with_room``,
-# ``_ask_for_stream``) are not among them.
-MAX_TOOL_ROUNDS = 3
-
-
-# dev/105 D2: a PARAMETER refusal — the mint rejected the request's params
-# before touching any store, provider, or delegate — is a millisecond
-# round-trip that produced exactly the correction the model needs. It does
-# not spend a MAX_TOOL_ROUNDS round (that budget is provider cost; a refusal
-# costs none) — up to this many per run, after which refusals count as rounds
-# again so a model that never corrects still hits the dev/73 cap and its
-# cutoff card. The live failure this fixes: search + two refusals = cap, and
-# the reuse ladder's last rung (AUTHOR) was unreachable no matter what the
-# model decided next.
-MAX_REFUSED_ROUNDS = 2
-
-
-# A web read that worked (``_web_read_worked``) does not spend a
-# MAX_TOOL_ROUNDS round either, up to this many a turn, as a skill read does
-# not (``skill_runs.FREE_READS``). The owner's call, 11-25: "tasks that search
-# and read pages should get more than 3 tool rounds". In the SearXNG proving
-# run 45671908088 (DeepSeek, the Researcher), research-notes case 3 called
-# web.search, web.fetch and web.fetch, each of which worked, and then had no
-# round left to write its notes; 12 of research-notes' 18 runs and 15 of
-# fact-checking's 18 reached the cap on their third web read, so three reads
-# is where the cap stopped them, not what they needed. Four is the egress
-# budget's own number (``egress.MAX_CALLS_PER_RUN``, the web calls a run may
-# make, which its instructions state): every web read a turn may make is free
-# while it works, and the turn's rounds are left for what the reads were for,
-# such as one note per finding. A web read that failed (a search its provider
-# answered with an empty answer, a page that is not JSON or not with 200, a
-# page read that answered other than 200, the egress policy's refusal, a
-# timeout, a provider it could not reach) spends a round as before, so a dead
-# provider cannot keep a turn going, and
-# one refused for its params is a parameter refusal (MAX_REFUSED_ROUNDS),
-# which gives back its web call (``_execute_tool_request``).
-FREE_WEB_READS = 4
-
-#: The web reads (FREE_WEB_READS).
+#: The web reads: one refused for its params made no request, so it gives
+#: back the web call it was charged (``_execute_tool_request``).
 _WEB_READS = ("web.search", "web.fetch")
 
 
-def _web_read_worked(tool_id: str, status: str, text: object) -> bool:
-    """Whether *tool_id*'s call was a web read that worked: a search its
-    provider answered with 200 and JSON, its rows or none (any other answer
-    is an ``error``, ``tools._execute_web_search``), or a page that answered
-    200 (its result is ``ok`` whatever the page answered, and holds the
-    answer's ``status``, ``tools._execute_web_fetch``). A result the
-    tool-result cap cut reads as not worked."""
-    if tool_id not in _WEB_READS or status != "ok":
-        return False
-    if tool_id == "web.search":
-        return True
-    try:
-        return _json.loads(str(text)).get("status") == 200
-    except (ValueError, AttributeError):
-        return False
-
-
 class ParamRefusal(str):
-    """The typed marker for a parameter refusal's text (dev/105 D2).
+    """The typed marker for a parameter refusal's text (dev/105 D2): the
+    mint, or a read, refused the request's params before touching any store,
+    provider or delegate, and the model can fix them.
 
-    A ``str`` subclass so every existing consumer — the tool-result message,
-    the execution record, tests asserting on the text — sees a plain string;
-    only the loop's round accounting asks ``isinstance``. A refusal caused by
-    a broken store/catalog/spec is deliberately NOT one of these: that cost
-    real work and must keep counting as a round so a dead store cannot loop.
+    A ``str`` subclass so every existing consumer (the tool-result message,
+    the execution record, tests asserting on the text) sees a plain string.
+    A turn counts it with every other refusal, as a round that changed
+    nothing (``turn_loop``, "What ends a turn").
     """
 
 
@@ -384,9 +307,18 @@ def _refuse_params(text: str) -> tuple[str, str, None]:
     return "refused", ParamRefusal(text), None
 
 
-# The mutate tools _mint_proposal dispatches (dev/73): a request for one of
-# these dangling at the round cap is a cut-off change or install, surfaced
-# as an error card, never silently dropped under the reply's confident prose.
+class NotRun(str):
+    """The text of a call the runtime did not run: the run's web calls were
+    spent (``tool-round.egress-spent``). Its status stays ``error``, as the
+    model reads it, and a turn counts it with the refusals, as a round that
+    changed nothing (``turn_loop``, "What ends a turn")."""
+
+
+# The mutate tools _mint_proposal dispatches (dev/73). A streamed round holds
+# back a request block that names one and fails to parse, never showing it
+# (#245: the params of a write are a whole source file), and a request for
+# one the turn never ran gets a card, never a silent drop under the reply's
+# confident prose.
 MUTATE_PROPOSAL_TOOLS = frozenset({
     "node.content.write",
     "node.settings.write",
@@ -397,19 +329,6 @@ MUTATE_PROPOSAL_TOOLS = frozenset({
     "package.draft.apply",  # dev/89
     "dataflow.plan.write",
 })
-
-
-def _round_cap_cutoff_card(tool: str) -> dict:
-    """The visible outcome of a mutate toolRequest dropped at the round cap."""
-    return {
-        "type": "card",
-        "kind": "error",
-        "title": "Request cut off",
-        "lines": [
-            f"the run hit its tool-round limit before the {tool} request "
-            "could be made: ask the agent to continue",
-        ],
-    }
 
 
 #: The tools that spend the per-run web budget. ``discovery.sources`` is absent
@@ -447,7 +366,9 @@ def _execute_tool_request(
     elif tool_id in _EGRESS_TOOLS and loop_ctx.get("egressCalls", 0) >= egress.MAX_CALLS_PER_RUN:
         # dev/67-4 (DEC-053): the per-run egress budget — verification, never
         # crawling. The refusal is data the model must surface honestly.
-        status, text = "error", agent_text.message("tool-round.egress-spent", calls=egress.MAX_CALLS_PER_RUN)
+        status, text = "error", NotRun(
+            agent_text.message("tool-round.egress-spent", calls=egress.MAX_CALLS_PER_RUN)
+        )
     else:
         if tool_id in _EGRESS_TOOLS:
             # Charged by the number of requests the call will ACTUALLY make,
@@ -508,20 +429,49 @@ def _execute_tool_request(
     return status, text
 
 
-def _tool_result_message(tool_id: str, status: str, text: str, *, final: bool) -> dict:
+#: The frame of a tool's result and of a delegate's, as the model reads them.
+_TOOL_RESULT = "[tool result]"
+_DELEGATE_RESULT = "[delegate result]"
+
+
+def _tool_result_message(tool_id: str, status: str, text: str) -> dict:
     """The tool result fed back as provider context (untrusted data, framed)."""
-    suffix = "\n" + agent_text.message("tool-round.final-round") if final else ""
-    return {"role": "user", "content": f"[tool result] {tool_id}: {status}\n{text}{suffix}"}
+    return {"role": "user", "content": f"{_TOOL_RESULT} {tool_id}: {status}\n{text}"}
 
 
-def _delegate_result_message(
-    coord: str | None, capability: str, status: str, text: str, *, final: bool
-) -> dict:
+def _delegate_result_message(coord: str | None, capability: str, status: str, text: str) -> dict:
     """The delegate's result fed back as provider context (untrusted data,
     framed — memo dev/48 §3.4)."""
     who = f"{coord} ({capability})" if coord else capability
-    suffix = "\n" + agent_text.message("tool-round.final-round") if final else ""
-    return {"role": "user", "content": f"[delegate result] {who}: {status}\n{text}{suffix}"}
+    return {"role": "user", "content": f"{_DELEGATE_RESULT} {who}: {status}\n{text}"}
+
+
+#: How long the line that names a call may be (:func:`_call_named`).
+_CALL_NAMED_MAX_CHARS = 200
+
+
+def _request_key(req: dict) -> str:
+    """*req*, a tool request or a delegation, as one string: its tool, or the
+    capability it delegates, then its params or inputs as sorted JSON. Two
+    calls with the same key asked for the same thing."""
+    if req.get("type") == "delegateRequest":
+        name, params = req.get("capability"), req.get("inputs")
+    else:
+        name, params = req.get("tool"), req.get("params")
+    try:
+        args = _json.dumps(params if params is not None else {}, ensure_ascii=False,
+                           sort_keys=True, separators=(",", ":"))
+    except (TypeError, ValueError):
+        args = str(params)
+    return f"{name} {args}"
+
+
+def _call_named(req: dict) -> str:
+    """The line that names *req* once its result is left out
+    (``tool-round.result-left-out``): its key (:func:`_request_key`), cut to
+    :data:`_CALL_NAMED_MAX_CHARS`."""
+    line = _request_key(req)
+    return line if len(line) <= _CALL_NAMED_MAX_CHARS else line[: _CALL_NAMED_MAX_CHARS - 1] + "…"
 
 
 #: The statuses of a result that is not an error: a read, an install
@@ -620,11 +570,10 @@ def _native_request(call: ToolCall) -> tuple[dict | None, list[str]]:
     )
 
 
-def _native_result_text(status: str, text: str, *, final: bool) -> str:
-    body = text if status in _NATIVE_OK_STATUSES and text else (
+def _native_result_text(status: str, text: str) -> str:
+    return text if status in _NATIVE_OK_STATUSES and text else (
         f"{status}: {text}" if text else status
     )
-    return body + ("\n" + agent_text.message("tool-round.final-round") if final else "")
 
 
 def _fenced_request_reply(text: str, req: dict) -> str:
@@ -662,6 +611,11 @@ class _RunConversation:
     (``NativeToolsRefused``) the conversation carries on, fenced, from where it
     was. The refusal is recorded (``chat_capabilities.record_native_refusal``)
     once a fenced call has succeeded, which shows it was about the tools.
+
+    It keeps where each round's result of a call lies in both forms, so that
+    when the model's server refuses the conversation as too long for its
+    context window, the results of the rounds before the last are left out
+    (:meth:`shrink`).
     """
 
     def __init__(self, messages: list, loop_ctx: dict):
@@ -674,27 +628,25 @@ class _RunConversation:
             else list(messages)
         )
         self._refused: str | None = None
+        #: The rounds added to the conversation so far.
+        self.rounds = 0
+        #: Each result of a call: its round, the line that names the call
+        #: (:func:`_call_named`), its place in the fenced form and in the
+        #: native one, and whether it was left out.
+        self._results: list[dict] = []
 
     @property
     def messages(self) -> list:
         return self._native if self.native_tools else self._fenced
 
-    def offer(self, rounds_used: int, plan_try: bool = False, *, asked_again: bool = False) -> dict:
+    def offer(self) -> dict:
         """The next call's tool keywords. None on the fenced protocol, so its
-        call is exactly what it was before native tools; on the last round the
-        model may not call one, unless the round before corrected a plan
-        (*plan_try*): that round asked for the plan again, and a native plan
-        is a call, as a fenced reply may still hold a plan block then. The
-        last round's call asked once more, its reply having written a call as
-        text anyway (*asked_again*, ``turn_loop``), offers none at all: no
-        tools and no ``tool_choice``."""
-        if not self.native_tools or asked_again:
+        call is exactly what it was before native tools; on native tools every
+        call offers them, and the model calls one or answers
+        (``tool_choice`` auto)."""
+        if not self.native_tools:
             return {}
-        last = rounds_used >= MAX_TOOL_ROUNDS and not plan_try
-        return {
-            "tools": self.native_tools,
-            "tool_choice": "none" if last else "auto",
-        }
+        return {"tools": self.native_tools, "tool_choice": "auto"}
 
     def native_calls(self, turn: ChatTurn) -> tuple:
         """*turn*'s native calls, when this run offered any."""
@@ -715,48 +667,83 @@ class _RunConversation:
     def _lists(self) -> list:
         return [m for m in (self._native, self._fenced) if m is not None]
 
-    def add_text_round(self, reply: str, feedback: dict, native_feedback: dict | None = None) -> None:
+    def add_text_round(
+        self, reply: str, feedback: dict, native_feedback: dict | None = None, *, req: dict | None = None,
+    ) -> None:
         """A reply answered with a user message: a correction, or the result
-        of a request it wrote as a fenced block. *native_feedback* is what the
-        native conversation receives instead, when its wording differs."""
+        of the request *req* it wrote as a fenced block, which :meth:`shrink`
+        may leave out. *native_feedback* is what the native conversation
+        receives instead, when its wording differs."""
+        self.rounds += 1
         for messages in self._lists():
             messages.append({"role": "assistant", "content": reply})
             messages.append(
                 native_feedback if native_feedback is not None and messages is self._native
                 else feedback
             )
+        if req is not None:
+            self._keep(req, len(self._native) - 1 if self._native is not None else None)
 
     def add_call_round(
-        self, turn: ChatTurn, req: dict, status: str, text: str, *,
-        final: bool, fenced_feedback: dict,
+        self, turn: ChatTurn, req: dict, status: str, text: str, *, fenced_feedback: dict,
     ) -> None:
-        """A reply whose first native call ran as *req*."""
+        """A reply whose first native call ran as *req*, whose result
+        :meth:`shrink` may leave out."""
+        self.rounds += 1
         self._fenced.append({"role": "assistant", "content": _fenced_request_reply(turn.text, req)})
         self._fenced.append(fenced_feedback)
-        self._answer_calls(
-            turn, _native_result_text(status, text, final=final),
+        native = self._answer_calls(
+            turn, _native_result_text(status, text),
             is_error=status not in _NATIVE_OK_STATUSES,
         )
+        self._keep(req, native)
 
-    def add_unreadable_call_round(self, turn: ChatTurn, errors: list[str], *, final: bool) -> None:
+    def add_unreadable_call_round(self, turn: ChatTurn, errors: list[str]) -> None:
         """A reply whose first native call could not be read: the errors go
         back as its result, and the fenced form is a correction."""
+        self.rounds += 1
         first = turn.tool_calls[0]
         self._fenced.append({"role": "assistant", "content": _unreadable_call_reply(turn.text, first)})
         self._fenced.append(_tool_correction_message(errors))
         listed = "\n".join(f"- {e}" for e in errors[:10])
         self._answer_calls(
-            turn,
-            agent_text.message(
-                "tool-round.invalid-call", listed=listed,
-                final_note="\n" + agent_text.message("tool-round.final-round") if final else "",
-            ),
-            is_error=True,
+            turn, agent_text.message("tool-round.invalid-call", listed=listed), is_error=True,
         )
 
-    def _answer_calls(self, turn: ChatTurn, first_result: str, *, is_error: bool) -> None:
+    def _keep(self, req: dict, native: int | None) -> None:
+        """Where the result of *req*, the round just added, lies: last in the
+        fenced form, and at *native* in the native one."""
+        self._results.append({"round": self.rounds, "call": _call_named(req),
+                              "fenced": len(self._fenced) - 1, "native": native, "leftOut": False})
+
+    def shrink(self) -> bool:
+        """Leave out the result of every call made before the last round, the
+        model's server having refused the conversation as too long for its
+        context window: each becomes one line that names the call and says it
+        can be made again (``tool-round.result-left-out``), in both forms. The
+        model's own replies and the last round's results stay whole, and
+        nothing is left out before such a refusal. False when no result was
+        left to leave out.
+
+        Each result left out is a new message in its place, so a list sent
+        before keeps what it sent."""
+        left_out = False
+        for result in self._results:
+            if result["leftOut"] or result["round"] >= self.rounds:
+                continue
+            line = agent_text.message("tool-round.result-left-out", call=result["call"])
+            self._fenced[result["fenced"]] = _left_out(self._fenced[result["fenced"]], line)
+            if self._native is not None and result["native"] is not None:
+                self._native[result["native"]] = _left_out(self._native[result["native"]], line)
+            result["leftOut"] = left_out = True
+        return left_out
+
+    def _answer_calls(self, turn: ChatTurn, first_result: str, *, is_error: bool) -> int | None:
+        """The native form's reply with *turn*'s calls and their results, the
+        first's *first_result*; returns where that result lies, None on the
+        fenced protocol."""
         if self._native is None:
-            return
+            return None
         self._native.append({
             "role": "assistant",
             "content": turn.text,
@@ -770,6 +757,18 @@ class _RunConversation:
         first, *rest = turn.tool_calls
         self._native.append({"role": "tool", "tool_call_id": first.id, "name": first.name,
                              "content": first_result, "is_error": is_error})
+        at = len(self._native) - 1
         for call in rest:
             self._native.append({"role": "tool", "tool_call_id": call.id, "name": call.name,
                                  "content": agent_text.message("tool-round.not-run"), "is_error": True})
+        return at
+
+
+def _left_out(message: dict, line: str) -> dict:
+    """*message*, a call's result, as *line* (:meth:`_RunConversation.shrink`):
+    a native tool message keeps its call's id, and a fenced one its frame."""
+    if message.get("role") == "tool":
+        return {**message, "content": line}
+    text = str(message.get("content") or "")
+    frame = next((frame for frame in (_TOOL_RESULT, _DELEGATE_RESULT) if text.startswith(frame)), None)
+    return {**message, "content": f"{frame} {line}" if frame else line}

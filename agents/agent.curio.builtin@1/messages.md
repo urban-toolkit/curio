@@ -55,9 +55,9 @@ the egress budget is exhausted ({calls} web calls per run): report what you veri
 
 tool {tool} is not available
 
-## tool-round.final-round
+## tool-round.result-left-out
 
-No further tool calls are available this turn: answer with what you have.
+{call}: its result was left out to fit the model's context window; make the call again if you still need it
 
 ## tool-round.not-run
 
@@ -70,7 +70,7 @@ there is no tool named {name}
 ## tool-round.invalid-call
 
 invalid call, not run. Fix exactly these problems and call it again:
-{listed}{final_note}
+{listed}
 
 ## tool-round.call-as-text
 
@@ -1609,11 +1609,19 @@ delegate {coord} could not start: {exc}
 
 ## delegate.cut-at-output-limit
 
-delegate {coord} was cut off: it reached its output limit of {limit} tokens before it finished its reply, so none of it was used
+delegate {coord} was cut off: its model's server stopped its reply at its limit of {limit} tokens, before it finished, so none of it was used
+
+## delegate.cut-by-server
+
+delegate {coord} was cut off: its model's server stopped its reply at its own limit, before it finished, so none of it was used
 
 ## delegate.cut-while-thinking
 
-delegate {coord} was cut off: it spent its whole output limit of {limit} tokens thinking, before it wrote its reply, so nothing was used
+delegate {coord} was cut off: its model's server stopped it at its limit of {limit} tokens while it was still thinking, before it wrote its reply, so nothing was used
+
+## delegate.cut-while-thinking-by-server
+
+delegate {coord} was cut off: its model's server stopped it at its own limit while it was still thinking, before it wrote its reply, so nothing was used
 
 ## turn.example-unknown-key
 
@@ -1629,15 +1637,31 @@ the worked example {key} is not available in this project; call examples.read wi
 
 ## turn.cut-at-output-limit
 
-*Cut off: the model reached its output limit of {limit} tokens before it finished this reply.*
+*Cut off: the model's server stopped this reply at its limit of {limit} tokens, before the model finished it.*
+
+## turn.cut-by-server
+
+*Cut off: the model's server stopped this reply at its own limit, before the model finished it.*
 
 ## turn.cut-while-thinking
 
-*Cut off: the model spent its whole output limit of {limit} tokens thinking, before it wrote this reply.*
+*Cut off: the model's server stopped the model at its limit of {limit} tokens while it was still thinking, before it wrote this reply.*
 
-## turn.tool-rounds-used
+## turn.cut-while-thinking-by-server
 
-*The agent used its tool rounds before it could answer. Ask again to continue.*
+*Cut off: the model's server stopped the model at its own limit while it was still thinking, before it wrote this reply.*
+
+## turn.ended-at-deadline
+
+*Ended: this turn reached its limit of {minutes} minutes. What the agent did until then stays; ask again to go on.*
+
+## turn.ended-unchanged
+
+*Ended: the agent's last {rounds} rounds changed nothing. What it did until then stays; ask again, or ask another way, to go on.*
+
+## turn.ended-context-full
+
+*Ended: the conversation grew past what the model can read at once, even with its older tool results left out. What the agent did until then stays; ask again, or start a new chat, to go on.*
 
 ## turn.reply-cut-short
 
