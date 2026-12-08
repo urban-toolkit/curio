@@ -69,8 +69,6 @@ from .utils import (
     park_pointer,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     save_node_closeup,
@@ -83,6 +81,8 @@ from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DATAFLOW = Path(REPO_ROOT) / "docs" / "examples" / "dataflows" / "chicago-rain-wind-routing.json"
 PACKAGE_DIRS = ("curio.vega-lite@1", "model.scout.weather-gnn@1")
@@ -315,8 +315,6 @@ def _assert_chart_rows(page, node_id: str) -> None:
 def test_two_routing_scenarios_are_mapped_and_charted(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_KEEP_VEGA_VIEWS_INIT)
     shipped = json.loads(DATAFLOW.read_text(encoding="utf-8"))

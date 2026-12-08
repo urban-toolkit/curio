@@ -8,6 +8,8 @@ import os
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     REPO_ROOT,
     _post_json,
@@ -16,8 +18,6 @@ from .utils import (
     dismiss_toasts,
     drag_builtin_to_canvas,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     signup_and_enter_new_workflow,
     stub_db_login,
     wait_for_changes_kept,
@@ -27,10 +27,11 @@ from .utils import (
 if TYPE_CHECKING:
     from .utils import FrontendPage
 
+pytestmark = pytest.mark.accounts
+
 
 def test_dirty_guard_on_navigation(app_frontend: "FrontendPage", page):
     """After saving and editing, navigating away should trigger confirmation."""
-    require_project_page()
     base = app_frontend.base_url
 
     signup_and_enter_new_workflow(
@@ -80,8 +81,6 @@ def test_a_freshly_loaded_dataflow_is_not_dirty(
     genuine edits along with the replay. No tab saves a dataflow it is bound
     to, so the edit is kept as it is made, and nothing ever sends the dataflow.
     """
-    require_project_page()
-    require_user_auth()
 
     session = stub_db_login(
         page,

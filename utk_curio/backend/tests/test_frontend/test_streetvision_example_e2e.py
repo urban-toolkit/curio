@@ -44,8 +44,6 @@ from .utils import (
     node_locator,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     run_node_and_wait,
     stub_login_and_enter_workflow,
@@ -86,8 +84,6 @@ def _segmentation_ids(spec: dict) -> list[str]:
 
 
 def _open(page, app_frontend, current_server, spec: dict):
-    require_project_page()
-    require_user_auth()
     session = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,
@@ -142,6 +138,7 @@ def test_the_example_declares_the_package_its_nodes_need():
     assert {node["type"] for node in spec["dataflow"]["nodes"]} >= {SEGMENTATION}
 
 
+@pytest.mark.accounts
 def test_opening_the_example_installs_its_package(street_vision_canvas, current_server):
     page = street_vision_canvas
     token = page.curio_session["token"]
@@ -169,6 +166,7 @@ def test_opening_the_example_installs_its_package(street_vision_canvas, current_
     assert page.get_by_text("Loading node…").count() == 0
 
 
+@pytest.mark.accounts
 def test_every_edge_renders(street_vision_canvas):
     """The missing-connections half, on the example as shipped."""
     expected = len(_example_spec()["dataflow"]["edges"])
@@ -176,6 +174,7 @@ def test_every_edge_renders(street_vision_canvas):
     assert rendered >= expected, f"only {rendered} of {expected} edges rendered (#233)"
 
 
+@pytest.mark.accounts
 def test_a_missing_package_says_so_and_keeps_its_edges(missing_package_canvas):
     page = missing_package_canvas
     node_ids = _segmentation_ids(_example_spec())
@@ -203,6 +202,7 @@ def test_a_missing_package_says_so_and_keeps_its_edges(missing_package_canvas):
     )
 
 
+@pytest.mark.accounts
 def test_route_one_segments_the_sample_with_the_shipped_model(street_vision_canvas):
     page = street_vision_canvas
     node_locator(page, ROUTE_ONE).locator("[data-curio-node-output]").wait_for(
@@ -248,6 +248,7 @@ _TOAST_RECORDER_JS = r"""() => {
 }"""
 
 
+@pytest.mark.accounts
 def test_run_all_draws_every_chart_without_an_empty_render(street_vision_canvas):
     """Run All over the whole example: every chart draws, and none says 0 rows.
 

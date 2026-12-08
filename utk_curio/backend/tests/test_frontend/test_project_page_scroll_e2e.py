@@ -25,17 +25,19 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     _post_json,
     api_json,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     stub_db_login,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 SCROLLER = '[data-curio-projects-scroll="true"]'
 
@@ -54,9 +56,6 @@ def test_the_projects_page_scrolls_when_the_grid_overflows(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     session = stub_db_login(
         page,
         frontend_url=app_frontend.base_url,

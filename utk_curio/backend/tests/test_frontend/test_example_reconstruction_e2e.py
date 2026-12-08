@@ -52,15 +52,13 @@ from .utils import (
     leave_agent_badge,
     open_tools_palette,
     read_node_code,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     script_agent_replies,
     stub_db_user,
     use_scripted_llm,
 )
 
-pytestmark = pytest.mark.examples
+pytestmark = [pytest.mark.examples, pytest.mark.accounts]
 
 SCREENSHOT_STEM = "example-reconstruction"
 USERNAME = "reconstruction_e2e_user"
@@ -244,8 +242,6 @@ class TestPaletteShowsWhatWasProvisioned:
     def test_an_installed_dataset_becomes_a_draggable_palette_row(
         self, reconstruction_session
     ):
-        require_project_page()
-        require_user_auth()
         session = reconstruction_session
         page = session["page"]
         project_id = _new_project(session, "Reconstruction palette")
@@ -272,8 +268,6 @@ class TestPaletteShowsWhatWasProvisioned:
         ``test.ui-node@1``, planted in the catalog for the test, because it
         declares no python dependencies: any other package runs pip inside the
         request (see test_node_catalog.py)."""
-        require_project_page()
-        require_user_auth()
         session = reconstruction_session
         page = session["page"]
         project_id = _new_project(session, "Reconstruction package palette")
@@ -305,8 +299,6 @@ class TestThePlansCard:
     def test_the_plan_lands_with_its_card_and_the_canvas_shows_it(
         self, reconstruction_session
     ):
-        require_project_page()
-        require_user_auth()
         session = reconstruction_session
         page = session["page"]
         project_id = _new_project(session, "Reconstruction review")
@@ -451,8 +443,6 @@ class TestSolveProgressAndReconnection:
     def test_solve_reports_progress_survives_a_reload_and_writes_content(
         self, reconstruction_session
     ):
-        require_project_page()
-        require_user_auth()
         session = reconstruction_session
         page = session["page"]
         project_id = _new_project(session, "Reconstruction solve")

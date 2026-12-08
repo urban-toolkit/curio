@@ -23,16 +23,18 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .test_package_refresh_e2e import _install_from_the_node_catalog
 from .utils import (
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: Holds the page's GET of its dataflow (``/api/projects/<id>?results=last``)
 #: until 3 s after the first click on a card's "Add to project" (at most a
@@ -75,8 +77,6 @@ _HOLD_THE_LOAD_PAST_AN_ADD = r"""(() => {
 def test_the_package_added_while_its_dataflow_opens_is_the_one_confirmed(
     app_frontend: "FrontendPage", current_server: str, page, ui_node_in_catalog,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_HOLD_THE_LOAD_PAST_AN_ADD)
     stub_login_and_enter_workflow(

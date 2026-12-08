@@ -34,8 +34,6 @@ import pytest
 from playwright.sync_api import expect
 
 from .utils import (
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     signup_e2e_user,
     wait_for_projects_page,
@@ -50,7 +48,7 @@ if TYPE_CHECKING:
 #: ``scripts/test.sh`` turns it on by default. Opt-in because seeding eleven
 #: dataflows costs real boot time, a marker rather than an env var because that
 #: is how ``--videos`` and ``--live-eval`` already work.
-pytestmark = pytest.mark.examples
+pytestmark = [pytest.mark.examples, pytest.mark.accounts]
 
 #: A handful of the curated examples, by the ``dataflow.name`` the seeder uses
 #: as the project title. Named rather than counted so adding a twelfth example
@@ -64,9 +62,6 @@ EXPECTED_EXAMPLES = [
 def test_a_new_account_lands_on_a_gallery_of_examples(
     app_frontend: "FrontendPage", frontend_server: str, page
 ):
-    require_user_auth()
-    require_project_page()
-
     # A fresh username per run: the account is what the test is about, and
     # reusing one would pass on the second run for the wrong reason.
     username = f"examples_{uuid.uuid4().hex[:10]}"
@@ -103,8 +98,6 @@ def test_each_account_gets_its_own_copy(
     an IntegrityError swallowed by a broad ``except`` into a silent zero-seed.
     Reading the ids from two browsers is what makes the collision visible.
     """
-    require_user_auth()
-    require_project_page()
 
     def ids_for_a_new_account(target_page) -> set[str]:
         username = f"examples_{uuid.uuid4().hex[:10]}"
@@ -160,8 +153,6 @@ def test_a_seeded_example_offers_no_way_to_delete_it(
     show is that ``is_example`` survives the trip from the seeder through
     ``GET /api/projects`` to the card.
     """
-    require_user_auth()
-    require_project_page()
 
     username = f"exdel_{uuid.uuid4().hex[:10]}"
     signup_e2e_user(page, frontend_server, name="Example Delete User", username=username)

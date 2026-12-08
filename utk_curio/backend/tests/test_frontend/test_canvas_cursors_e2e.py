@@ -25,8 +25,6 @@ from .utils import (
     CLOSEUP_PIXEL_THRESHOLD,
     _wait_for_reactflow_ready,
     node_locator,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     settled_viewport,
     stub_db_login,
@@ -34,6 +32,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 FRAMES = "canvas-cursors"
 OWNER, WATCHER = "cursor_owner_e2e", "cursor_watcher_e2e"
@@ -137,8 +137,6 @@ class _Room:
 
 @pytest.fixture()
 def room(app_frontend: "FrontendPage", current_server: str, browser):
-    require_project_page()
-    require_user_auth()
     opened = _Room(app_frontend.base_url, current_server, browser)
     try:
         yield opened

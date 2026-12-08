@@ -35,8 +35,6 @@ from .utils import (
     read_node_output_text,
     release_node_execution,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_button,
     stub_login_and_enter_workflow,
     wait_for_held_node_execution,
@@ -46,6 +44,8 @@ from .utils import (
     watch_run_all,
 )
 from .walkthroughs import load_example_spec
+
+pytestmark = pytest.mark.accounts
 
 # Autark node, plus a data-loading node that is neither upstream nor downstream
 # of it - so "another independent node" means what the report means.
@@ -80,8 +80,6 @@ return gdf
 def _open_without_webgpu(page, app_frontend, current_server, spec: dict, *, username: str) -> dict:
     """*spec* open on a canvas whose browser has no WebGPU, for a signed-in
     owner: a Run All runs on the server. Returns the ``stub-login`` session."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
 
     session = stub_login_and_enter_workflow(

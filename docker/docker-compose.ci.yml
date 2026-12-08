@@ -4,11 +4,12 @@
 # CI-specific adjustments to the image and its default CMD:
 #
 # 1. --deploy. The default CMD carries no auth flag, which resolves to
-#    CURIO_NO_AUTH=1 (see utk_curio/cli/environment.py). The e2e suite then skips every
-#    test that needs a real logged-in owner via require_user_auth() -- around
-#    26 of them, including the whole package roundtrip, data catalog and node
-#    catalog suites. This matches what the pytest-owned harness already does
-#    for itself (fixtures.py appends --deploy for exactly this reason); only the
+#    CURIO_NO_AUTH=1 (see utk_curio/cli/environment.py). The e2e suite's run
+#    against such a stack, which declares a stack with accounts, then fails
+#    every test at its first check of the stack (test_frontend/stacks.py), and
+#    the tests marked accounts, which need a real logged-in owner, could not
+#    run at all. This matches what the pytest-owned harness already does for
+#    itself (fixtures.py appends --deploy for exactly this reason); only the
 #    --use-existing CI path was missing it.
 #
 # 2. umask 000. The e2e suite runs Playwright on the HOST (as the runner user

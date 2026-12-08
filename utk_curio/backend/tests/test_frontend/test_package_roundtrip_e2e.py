@@ -58,8 +58,6 @@ from .utils import (
     drag_to_canvas,
     drag_builtin_to_canvas,
     open_tools_palette,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_dataflow,
     save_workflow_test_screenshot,
@@ -71,6 +69,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DATASET_ID = "data.utk.acs-neighborhood-profile"
 DATASET_ROWS = 3  # rows in the committed CSV fixture
@@ -321,9 +321,6 @@ def test_save_export_import_and_run_package_nodes(
     tmp_path,
     uninstall_packages,
 ):
-    require_project_page()
-    require_user_auth()
-
     # Before navigating: the drawers slide via translate3d, so to_be_visible is
     # not a gate on its own, and the provider reads prefers-reduced-motion
     # through useSyncExternalStore.
@@ -558,8 +555,6 @@ def test_two_kinds_saved_into_one_package_keep_their_own_code(
     No dataset and no runs - the defect is in what gets written, so the cheapest
     proof is the archive the package exports.
     """
-    require_project_page()
-    require_user_auth()
 
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(

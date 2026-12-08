@@ -25,14 +25,14 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     accept_confirm_dialog,
     api_json,
     node_locator,
     project_card,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_dataflow,
     stub_login_and_enter_workflow,
     upload_workflow,
@@ -42,6 +42,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 
 OPEN_NAME = "Rainfall by district"
@@ -153,8 +155,6 @@ def test_a_loaded_dataflow_is_saved_as_its_own_and_the_open_one_keeps_its_nodes(
     app_frontend: "FrontendPage", current_server: str, page, tmp_path,
 ):
     """The reporter's four steps, then both dataflows opened from the projects page."""
-    require_project_page()
-    require_user_auth()
     session = _enter_open_dataflow(
         page, app_frontend, current_server, username="load_then_save_751",
     )
@@ -207,8 +207,6 @@ def test_loading_over_a_saved_dataflow_asks_nothing_and_over_unsaved_work_asks_f
     change as it is made, so the load leaves it with no question and the
     change in it. A file loaded is a dataflow not saved yet: loading another
     over it asks first, like File > New."""
-    require_project_page()
-    require_user_auth()
     session = _enter_open_dataflow(
         page, app_frontend, current_server, username="load_over_unsaved_751",
     )

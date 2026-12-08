@@ -43,8 +43,7 @@ tip says why, and the map keeps drawing the buildings.
 
 Interaction frames take both nodes of a gesture before and after it, and every
 Autark map gets a close-up. They run Autark maps, which need WebGPU: without an
-adapter they skip, unless ``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job),
-where they fail.
+adapter they fail.
 
 Last, building 20449794 of the Chicago Loop layers, of seven parts, each with
 its own ``osm_id``: its form is for all its parts, and one part chosen in its
@@ -69,6 +68,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
+
+import pytest
 
 from .test_scenario_drop_e2e import _saved_spec
 from .test_widget_tags_e2e import _open_tab
@@ -99,8 +100,6 @@ from .utils import (
     read_node_code,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     save_dataflow,
@@ -124,6 +123,8 @@ from .walkthroughs.steps import PROVENANCE_DRAWER, PROVENANCE_PANEL, await_drawe
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 EDIT_TYPE = "curio.builtin/edit-features"
 MAP_TYPE = "curio.builtin/autk-grammar"
@@ -286,8 +287,6 @@ def _spec(last_code: str = COUNT_CODE, last_title: str = "Count", *, linked: boo
 def _enter(page, app_frontend, current_server, spec: dict, username: str, *, name: str = "Map Editor") -> dict:
     """Sign in, open *spec* as one's own dataflow, and wait for its nodes, in a
     page with room to frame a Map Editor node beside its map."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.set_viewport_size(INTERACTION_VIEWPORT)
     session = stub_login_and_enter_workflow(

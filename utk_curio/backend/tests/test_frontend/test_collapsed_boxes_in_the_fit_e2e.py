@@ -24,17 +24,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     settled_viewport,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 CONTEXT, OWN, OUTCOME = "fit-context", "fit-own", "fit-outcome"
 SET = "set-fit-heights"
@@ -111,8 +113,6 @@ def _where(page) -> dict:
 def test_a_fit_of_the_whole_canvas_frames_a_collapsed_shared_box_and_the_sets_title(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

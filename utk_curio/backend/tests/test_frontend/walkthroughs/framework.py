@@ -237,8 +237,8 @@ class Walkthrough:
     #: journey that builds an example keeps the example's name.
     dataflow_name: str | None = None
     #: Needs the stack seeded with the example dataflows. The scene then carries
-    #: the ``examples`` marker, so an ordinary run skips it honestly instead of
-    #: asserting against an empty gallery and blaming the seed.
+    #: the ``examples`` marker, so a run without ``--with-examples`` leaves it
+    #: out instead of asserting against an empty gallery and blaming the seed.
     needs_examples: bool = False
     #: Shows how long ago catalog items were made ("2d ago"). The scene then
     #: carries the ``catalog_calendar`` marker and runs on the fixed catalog

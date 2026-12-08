@@ -29,6 +29,8 @@ import time
 from io import BytesIO
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     assert_autark_map_drawn,
     changed_pixels,
@@ -38,8 +40,6 @@ from .utils import (
     play_node_and_wait_for_its_run,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait_for_the_maps_it_feeds,
     stub_login_and_enter_workflow,
     webgpu_adapter,
@@ -48,6 +48,8 @@ from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS, true_up
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LOADER = "camera-loader"
 FRAMED = "camera-framed"
@@ -140,8 +142,6 @@ def _spec() -> dict:
 
 def _open_with_both_maps_drawn(page, app_frontend, current_server, *, username: str) -> None:
     """Open the dataflow, draw both maps and frame them."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,
@@ -318,8 +318,6 @@ def test_a_map_whose_camera_pitch_is_90_fails_with_the_grammars_sentence_and_dra
     """``"pitch": 90`` puts the eye on the ground: autk-grammar refuses it
     before it makes the map, and the node fails with its sentence, where the
     map was drawn edge-on, showing nothing, under a green Done."""
-    require_project_page()
-    require_user_auth()
     spec = _spec()
     spec["dataflow"]["name"] = spec["dataflow"]["provenance_id"] = "Map camera edge-on"
     spec["dataflow"]["nodes"] = [

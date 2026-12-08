@@ -34,6 +34,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     CANVAS_TITLE_HEADING,
     DATAFLOW_OPEN_TIMEOUT_MS,
@@ -43,8 +45,6 @@ from .utils import (
     api_json,
     canvas_nodes,
     open_tools_palette,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     require_owner_view,
     stub_db_login,
@@ -53,6 +53,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 # A built-in with no requiresAgents: the plain install path.
 AGENT_COORD = "agent.curio.researcher@1"
@@ -205,8 +207,6 @@ def _installed_coords(current_server: str, token: str, project_id: str) -> set[s
 def test_drawer_lists_catalog_agents(
     app_frontend: "FrontendPage", current_server: str, page
 ):
-    require_project_page()
-    require_user_auth()
     _enter_dataflow(
         page, app_frontend, current_server,
         username="agentcat_list", project="Agent Catalog List",
@@ -280,8 +280,6 @@ def test_the_capture_wait_under_the_drawer_waits_for_a_dataflow_that_opens_slowl
     the load. Here the page holds its load until HELD_LOAD_MS after the test
     calls the capture's wait, so the wait meets the same slow load every run.
     """
-    require_project_page()
-    require_user_auth()
     page.add_init_script(_HELD_LOAD_JS)
     _enter_dataflow(
         page, app_frontend, current_server,
@@ -325,8 +323,6 @@ def test_the_capture_wait_under_the_drawer_waits_for_a_dataflow_that_opens_slowl
 def test_drawer_search_filters_by_agent_id(
     app_frontend: "FrontendPage", current_server: str, page
 ):
-    require_project_page()
-    require_user_auth()
     _enter_dataflow(
         page, app_frontend, current_server,
         username="agentcat_search", project="Agent Catalog Search",
@@ -350,8 +346,6 @@ def test_drawer_search_filters_by_agent_id(
 def test_add_agent_propagates_to_palette(
     app_frontend: "FrontendPage", current_server: str, page
 ):
-    require_project_page()
-    require_user_auth()
     result = _stub_dataflow(
         page, app_frontend, current_server,
         username="agentcat_add", project="Agent Catalog Add",
@@ -477,8 +471,6 @@ def test_requires_agents_closure_is_disclosed_and_installed(
     the whole closure before writing anything. Both halves have to agree, and
     that agreement spans the wire.
     """
-    require_project_page()
-    require_user_auth()
     result = _stub_dataflow(
         page, app_frontend, current_server,
         username="agentcat_closure", project="Agent Catalog Closure",
@@ -548,8 +540,6 @@ def test_catalog_settings_round_trip(
     ``AgentCatalogSettingsModal.test.tsx`` and ``test_catalog_settings.py``;
     the wire between the page and the per-account file is what needs a browser.
     """
-    require_project_page()
-    require_user_auth()
     result = _enter_dataflow(
         page, app_frontend, current_server,
         username="agentcat_settings", project="Agent Catalog Settings",

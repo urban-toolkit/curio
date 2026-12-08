@@ -22,6 +22,8 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     _wait_for_reactflow_ready,
     canvas_nodes,
@@ -30,8 +32,6 @@ from .utils import (
     drag_builtin_to_canvas,
     node_locator,
     read_node_code,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_workflow_test_screenshot,
     set_node_code,
@@ -41,6 +41,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 ANALYSIS_TILE = "#tile-python-computation"
 ANALYSIS_TYPE = "curio.builtin/python-computation"
@@ -77,9 +79,6 @@ def test_delete_and_backspace_both_remove_the_selected_node(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,
@@ -122,8 +121,6 @@ def test_delete_inside_a_code_editor_edits_text_and_keeps_the_node(
     page,
 ):
     """Widening the binding must not make code editing destructive."""
-    require_project_page()
-    require_user_auth()
 
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
@@ -218,8 +215,6 @@ def test_deleting_a_wired_node_removes_its_edge_and_clears_the_downstream_input(
     The node downstream stays, and loses the input the deleted node fed it,
     exactly as when that edge is deleted by hand.
     """
-    require_project_page()
-    require_user_auth()
 
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
@@ -270,8 +265,6 @@ def test_a_selection_of_wired_nodes_is_deleted_with_its_edges(
     A is wired to B and B to C. Selecting A and B removes both, with both
     edges, and C stays.
     """
-    require_project_page()
-    require_user_auth()
 
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
@@ -330,8 +323,6 @@ def test_the_header_delete_removes_a_wired_node(
     page,
 ):
     """The node header's Delete node button follows the same rule as the key."""
-    require_project_page()
-    require_user_auth()
 
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(

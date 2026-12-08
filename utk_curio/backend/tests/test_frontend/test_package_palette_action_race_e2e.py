@@ -51,13 +51,13 @@ from .utils import (
     click_package_summary_action,
     open_tools_palette,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: A package built through the factory route rather than installed from the
 #: committed catalog, and that distinction is the whole point: the catalog IS
@@ -132,8 +132,6 @@ def test_export_click_survives_the_publish_pill_mounting_late(
     uninstall_packages,
 ):
     """Export exports, even when the row grows underneath the click."""
-    require_project_page()
-    require_user_auth()
 
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(

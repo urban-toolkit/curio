@@ -41,6 +41,8 @@ import time
 import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     api_json,
     assert_in_view,
@@ -52,8 +54,6 @@ from .utils import (
     open_scenario_details,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     save_dataflow,
     stub_login_and_enter_workflow,
@@ -62,6 +62,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LOAD = "si-load"
 BASE = "si-base"
@@ -220,8 +222,6 @@ def _assert_drawn(page, labels: list[str], colors: list[str], where: str, node_i
 def test_a_chart_reading_inputs_names_and_colors_its_rows_by_their_boxes(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_KEEP_VEGA_VIEWS_INIT)
     spec = _spec()
@@ -372,8 +372,6 @@ _RED_BANDS_JS = """(id) => {
 def test_a_selection_from_a_linked_chart_lights_its_row_on_a_chart_reading_inputs_alone(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     failures: list[str] = []
     page.on("pageerror", lambda error: failures.append(str(error)))

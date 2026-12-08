@@ -35,8 +35,12 @@ stack cannot run is deselected there, never skipped. What still fails loudly:
   ``needs_parallel`` test in a run of one shard, fail at their setup
   (:func:`why_not_here`);
 * the collection refuses a test marked both ``accounts`` and ``no_accounts``,
-  and an e2e test with a marker no plugin registered (a misspelled marker
-  would run the test on every stack).
+  an e2e test with a marker no plugin registered (a misspelled marker would
+  run the test on every stack), and a ``picked`` variable that names no test
+  the run collected (a misspelled pick would run nothing).
+
+``picked(variable, name)`` marks one of an opt-in suite's recordings, which
+runs when *variable* is unset or lists *name*; the others are deselected.
 
 A run that writes JUnit (``--junitxml``) writes beside it, as
 ``<stem>.deselected.json``, every e2e test it deselected and why, so
@@ -280,6 +284,7 @@ class Selection:
 
     def _refuse(self, config, e2e) -> None:
         known = registered_markers(config)
+        picks: dict[str, set[str]] = {}
         for item in e2e:
             names = marker_names(item)
             if {"accounts", "no_accounts"} <= names:
@@ -290,6 +295,18 @@ class Selection:
                 raise pytest.UsageError(
                     f"{item.nodeid} carries {', '.join(unknown)}, which no plugin registers: "
                     "a misspelled marker would run the test on every stack (stacks.py)")
+            mark = item.get_closest_marker("picked")
+            if mark is not None:
+                variable, name = mark.args
+                picks.setdefault(variable, set()).add(name)
+        # A misspelled pick would deselect its test without a word.
+        for variable, offered in sorted(picks.items()):
+            wanted = {n.strip() for n in (self._environ.get(variable) or "").split(",") if n.strip()}
+            unknown = sorted(wanted - offered)
+            if unknown:
+                raise pytest.UsageError(
+                    f"{variable} names {', '.join(unknown)}, which no test this run collected is "
+                    f"picked as; it collected {', '.join(sorted(offered))} (stacks.py)")
 
     def reasons(self, config, item) -> list[str]:
         """Every reason this run leaves *item* out, each found on its own."""

@@ -19,26 +19,19 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-import pytest
 from playwright.sync_api import expect
 
 from .utils import (
-    allow_guest_login_env,
     api_json,
     auth_enabled_env,
     close_after_routes,
     project_card,
-    require_project_page,
     wait_for_projects_page,
 )
 
 
 def _auth_enabled() -> bool:
     return auth_enabled_env()
-
-
-def _allow_guest_login() -> bool:
-    return allow_guest_login_env()
 
 
 def _enter_guest_workspace(page, base_url: str) -> None:
@@ -96,11 +89,9 @@ def test_guest_workspace_shared_across_sessions(app_frontend, current_server, br
     """Two guest sessions list the dataflows the shared guest owns. Without
     sign-in, one the first session saves is listed in both. With sign-in, the
     first session's create is a dataflow of its own: listed first in its
-    gallery alone, marked Kept for this visit."""
-    require_project_page()
-    if _auth_enabled() and not _allow_guest_login():
-        pytest.skip("Guest login is disabled for this session")
-
+    gallery alone, marked Kept for this visit. Every stack an e2e run is
+    against has guest sign-in on: the session's check of the stack fails the
+    run otherwise (stacks.py)."""
     base = app_frontend.base_url
     first_context = browser.new_context()
     second_context = browser.new_context()

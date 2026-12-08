@@ -40,16 +40,11 @@ from .utils import (
     REPO_ROOT,
     api_json,
     open_tools_palette,
-    require_project_page,
-    require_user_auth,
     require_owner_view,
     stub_db_login,
 )
 
-pytestmark = pytest.mark.skipif(
-    not os.environ.get("CURIO_UI_GALLERY"),
-    reason="Screenshot gallery is opt-in; set CURIO_UI_GALLERY=1.",
-)
+pytestmark = [pytest.mark.gallery, pytest.mark.accounts]
 
 USERNAME = "uigallery"
 USER_NAME = "UI Gallery User"
@@ -144,8 +139,6 @@ def owner(page, app_frontend, current_server):
     off-screen, so a capture taken on visibility alone can catch the panel
     mid-flight.
     """
-    require_user_auth()
-    require_project_page()
     page.emulate_media(reduced_motion="reduce")
     page.set_viewport_size({"width": 1440, "height": 900})
     result = stub_db_login(

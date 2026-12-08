@@ -11,8 +11,6 @@ from playwright.sync_api import expect
 
 from .utils import (
     SESSION_COOKIE_NAME,
-    auth_enabled_env,
-    require_project_page,
     signup_e2e_user,
     stub_db_login,
     wait_for_projects_page,
@@ -21,12 +19,11 @@ from .utils import (
 if TYPE_CHECKING:
     from .utils import FrontendPage
 
+pytestmark = pytest.mark.accounts
+
 
 def test_signup_signin_flow(app_frontend: FrontendPage, page):
     """Full auth round-trip: signup, reach projects, sign out, sign back in."""
-    if not auth_enabled_env():
-        pytest.skip("Signup/signin flow is disabled when CURIO_NO_AUTH=1")
-
     base = app_frontend.base_url
 
     signup_e2e_user(
@@ -76,9 +73,6 @@ FAILED_CHECKS_TIMEOUT_MS = 30000
 
 @pytest.fixture()
 def signed_in(app_frontend: "FrontendPage", current_server: str, page, request):
-    if not auth_enabled_env():
-        pytest.skip("There is no session to keep when CURIO_NO_AUTH=1")
-    require_project_page()
     login = stub_db_login(
         page,
         frontend_url=app_frontend.base_url,

@@ -28,6 +28,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .test_multi_input_e2e import _edge_handles, _wait_for_circles, _wait_for_output
 from .utils import (
     api_json,
@@ -37,8 +39,6 @@ from .utils import (
     drag_builtin_to_canvas,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_dataflow,
     save_workflow_test_screenshot,
@@ -48,6 +48,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 ANALYSIS_TILE = "#tile-python-computation"
 ANALYSIS_TYPE = "curio.builtin/python-computation"
@@ -87,9 +89,6 @@ def test_palette_dragged_producers_feed_one_node_through_its_circles(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,

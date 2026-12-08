@@ -20,8 +20,8 @@ would cover the one under it.
 
 The dataflow has three nodes with a Node Builder on each, so the rail shows
 the Node Builder as one entry with a list; with no list there is nothing to
-test, and the tests fail. So they do on a stack without accounts or projects:
-they never skip.
+test, and the tests fail. They are marked ``accounts``: a stack without
+accounts leaves them out (stacks.py).
 
 Run::
 
@@ -43,6 +43,8 @@ from .utils import (
     require_owner_view,
     stub_db_login,
 )
+
+pytestmark = pytest.mark.accounts
 
 VIEWPORT = {"width": 1280, "height": 720}
 

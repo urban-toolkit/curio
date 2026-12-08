@@ -7,14 +7,18 @@ import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from .utils import (
-    allow_guest_login_env,
-    auth_enabled_env,
-    require_project_page,
     wait_for_projects_page,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+# The guest-save block only exists when auth is enabled: the frontend guard is
+# ``enableUserAuth && !!user?.is_guest``, so with ``CURIO_NO_AUTH=1``
+# ``enableUserAuth`` is false, no user is a guest, and a save POST is
+# legitimately allowed. The test also signs in as a guest, which every stack
+# an e2e run is against allows (stacks.py checks it once per session).
+pytestmark = pytest.mark.accounts
 
 
 def test_guest_save_is_blocked(app_frontend: FrontendPage, page):
@@ -38,17 +42,6 @@ def test_guest_save_is_blocked(app_frontend: FrontendPage, page):
     8ed8cd6 it just timed out waiting for a POST that would never happen.
     Now we wait briefly, then assert that no save request was issued.
     """
-    require_project_page()
-    # The guest-save block only exists when auth is enabled — the frontend
-    # guard is ``enableUserAuth && !!user?.is_guest``, so with
-    # ``CURIO_NO_AUTH=1`` (scripts/test.sh's default) ``enableUserAuth`` is
-    # false, no user is a guest, and a save POST is legitimately allowed.
-    # Skip rather than fail in that mode.
-    if not auth_enabled_env():
-        pytest.skip("Guest-save policy only applies with CURIO_NO_AUTH=0")
-    if not allow_guest_login_env():
-        pytest.skip("Explicit guest login is disabled for this session")
-
     base = app_frontend.base_url
 
     page.goto(f"{base}/auth/signin")

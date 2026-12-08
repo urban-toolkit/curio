@@ -17,12 +17,14 @@ import zipfile
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     EXPORT_DOWNLOAD_TIMEOUT_MS,
-    require_project_page,
-    require_user_auth,
     stub_db_login,
 )
+
+pytestmark = pytest.mark.accounts
 
 #: Shipped in packages/, referenced by no example, so no seeder installs it.
 PACKAGE_NAME = "Urban Heat Vulnerability Index"
@@ -42,8 +44,6 @@ AGENT_PROMPTS = {
 
 
 def _login(page, app_frontend, current_server):
-    require_project_page()
-    require_user_auth()
     return stub_db_login(
         page,
         frontend_url=app_frontend.base_url,

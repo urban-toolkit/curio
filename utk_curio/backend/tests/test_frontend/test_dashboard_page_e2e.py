@@ -56,7 +56,6 @@ from .utils import (
     VIEWPORT_SETTLE_WAIT_MS,
     _wait_for_no_node_running,
     activate_header_icon,
-    allow_guest_login_env,
     api_json,
     assert_vega_canvas_rendered,
     close_after_routes,
@@ -67,8 +66,6 @@ from .utils import (
     play_node,
     read_node_code,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     save_workflow_test_screenshot,
     serve_built_frontend,
@@ -232,11 +229,10 @@ def _node_in_spec(project: dict, node_id: str) -> dict:
 # The owner
 # ---------------------------------------------------------------------------
 
+@pytest.mark.accounts
 def test_the_owner_opens_a_dashboard_that_draws_without_a_run(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     session = _pinned_and_saved(page, app_frontend, current_server, prefix="dash_owner")
     project_id = session["project"]["id"]
 
@@ -300,6 +296,7 @@ def _serve_hosted(app_frontend: "FrontendPage", current_server: str, monkeypatch
     return serve_built_frontend("/api", host=urlsplit(app_frontend.base_url).hostname)
 
 
+@pytest.mark.accounts
 def test_a_dashboard_served_as_the_hosted_stacks_serve_it_carries_its_data(
     app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
 ):
@@ -308,8 +305,6 @@ def test_a_dashboard_served_as_the_hosted_stacks_serve_it_carries_its_data(
     Opened by a visitor with no session, in a browser of its own: nothing at
     all is asked of the server.
     """
-    require_project_page()
-    require_user_auth()
     session = _pinned_and_saved(page, app_frontend, current_server, prefix="dash_hosted")
     project_id = session["project"]["id"]
     # Off the canvas: it can still save on its way out.
@@ -353,6 +348,7 @@ def test_a_dashboard_served_as_the_hosted_stacks_serve_it_carries_its_data(
 EDIT_CHECK_PATH = "/dashboard/can-edit"
 
 
+@pytest.mark.accounts
 def test_the_owner_of_a_dashboard_served_with_its_data_edits_its_layout(
     app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
 ):
@@ -365,8 +361,6 @@ def test_the_owner_of_a_dashboard_served_with_its_data_edits_its_layout(
     account gets the read-only page, its data from the page, having asked that
     one question and nothing else.
     """
-    require_project_page()
-    require_user_auth()
     session = _pinned_and_saved(page, app_frontend, current_server, prefix="dash_hosted_owner")
     project_id = session["project"]["id"]
     before = _project(current_server, session["token"], project_id)
@@ -446,12 +440,11 @@ def test_the_owner_of_a_dashboard_served_with_its_data_edits_its_layout(
         close_after_routes(viewer_ctx)
 
 
+@pytest.mark.accounts
 def test_the_editor_restores_saved_outputs_on_reload(
     app_frontend: "FrontendPage", current_server, page,
 ):
     """The canvas gets the same restore: a reloaded chain shows its data."""
-    require_project_page()
-    require_user_auth()
     session = _pinned_and_saved(page, app_frontend, current_server, prefix="dash_editor")
     project_id = session["project"]["id"]
 
@@ -476,6 +469,11 @@ def test_the_editor_restores_saved_outputs_on_reload(
 # Someone else
 # ---------------------------------------------------------------------------
 
+# Marked accounts for its owner half: `_pinned_and_saved` runs and saves a
+# dataflow, and a stack booted without user auth opens every project read-only
+# as the shared guest. The visitor half needs guest sign-in, which every stack
+# an e2e run is against has (stacks.py checks it once per session).
+@pytest.mark.accounts
 def test_a_visitor_with_no_account_sees_the_dashboard_read_only(
     app_frontend: "FrontendPage", current_server, browser, page,
 ):
@@ -485,13 +483,6 @@ def test_a_visitor_with_no_account_sees_the_dashboard_read_only(
     owner's artifact rows are not theirs to read: every byte they see came
     from the saved outputs' own files, read in place on the dataflow's route.
     """
-    require_project_page()
-    # The owner half of this needs a real account: `_pinned_and_saved` runs and
-    # saves a dataflow, and a stack booted without user auth opens every project
-    # read-only as the shared guest.
-    require_user_auth()
-    if not allow_guest_login_env():
-        pytest.skip("A visitor with no account needs guest sign-in (ALLOW_GUEST_LOGIN)")
     session = _pinned_and_saved(page, app_frontend, current_server, prefix="dash_share")
     project_id = session["project"]["id"]
 
@@ -548,6 +539,7 @@ _CARD_PHOTOS_DREW_JS = """([nodeId, count]) => {
 }"""
 
 
+@pytest.mark.accounts
 def test_a_visitor_with_no_account_sees_the_photos_a_pinned_simple_view_shows(
     app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
 ):
@@ -556,8 +548,6 @@ def test_a_visitor_with_no_account_sees_the_photos_a_pinned_simple_view_shows(
     the hosted stacks serve it, read through the links the dashboard gives
     for the files its tile's rows name; the media route, which needs a
     sign-in, is never asked."""
-    require_project_page()
-    require_user_auth()
     session = _enter(page, app_frontend, current_server, prefix="dash_photos", spec=_photos_spec())
     node_locator(page, PHOTOS).wait_for(state="visible", timeout=45000)
     play_node(page, PHOTOS)
@@ -591,12 +581,11 @@ def test_a_visitor_with_no_account_sees_the_photos_a_pinned_simple_view_shows(
         visitor.close()
 
 
+@pytest.mark.accounts
 def test_another_user_reloading_the_dataflow_sees_its_data(
     app_frontend: "FrontendPage", current_server, browser, page,
 ):
     """The editor restore works across sessions too, not only for the owner."""
-    require_project_page()
-    require_user_auth()
     session = _pinned_and_saved(page, app_frontend, current_server, prefix="dash_cross")
     project_id = session["project"]["id"]
 
@@ -955,6 +944,7 @@ def _catalog_ids(current_server: str, token: str, project_id: str) -> list[str]:
     return sorted(str(item.get("id")) for item in items)
 
 
+@pytest.mark.accounts
 def test_a_visitor_changes_a_pinned_control_and_the_next_one_gets_the_kept_output(
     app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
 ):
@@ -969,8 +959,6 @@ def test_a_visitor_changes_a_pinned_control_and_the_next_one_gets_the_kept_outpu
     second step, on the first step's kept output. The owner's dataflow, its
     recorded outputs and the Data Catalog stay as they were.
     """
-    require_project_page()
-    require_user_auth()
     session = _pinned_and_saved(
         page, app_frontend, current_server, prefix="dash_ctrl", spec=_controls_spec(),
     )
@@ -1059,6 +1047,7 @@ def _chart_drew_from_nothing(page) -> None:
     _chart_drew(page)
 
 
+@pytest.mark.accounts
 def test_a_tile_with_no_saved_output_runs_the_nodes_before_it_when_the_page_opens(
     app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
 ):
@@ -1072,8 +1061,6 @@ def test_a_tile_with_no_saved_output_runs_the_nodes_before_it_when_the_page_open
     outputs, kept for 7 days, with nothing run again (owner, 10-25). The
     dataflow stays as it was.
     """
-    require_project_page()
-    require_user_auth()
     session = _enter(page, app_frontend, current_server, prefix="dash_unrun")
     project_id = session["project"]["id"]
     node_locator(page, CHART).wait_for(state="visible", timeout=45000)
@@ -1228,6 +1215,7 @@ def test_closing_a_visitor_waits_for_a_route_call_still_reading_its_answer(curre
 FAILING_PRODUCER_CODE = "raise ValueError('The table this step reads is gone.')\n"
 
 
+@pytest.mark.accounts
 def test_tiles_below_a_step_that_fails_name_it_with_no_node_to_open(
     app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
 ):
@@ -1240,8 +1228,6 @@ def test_tiles_below_a_step_that_fails_name_it_with_no_node_to_open(
     not "Open it to see the error", as a visitor opens no node, and not
     "Computing...", as the run is over.
     """
-    require_project_page()
-    require_user_auth()
     spec = _spec()
     spec["dataflow"]["nodes"][0]["content"] = FAILING_PRODUCER_CODE
     session = _enter(page, app_frontend, current_server, prefix="dash_failing", spec=spec)
@@ -1311,6 +1297,7 @@ def _own_opacity_spec() -> dict:
     return spec
 
 
+@pytest.mark.accounts
 def test_a_pick_on_a_pinned_code_nodes_tile_runs_it_and_the_chart_below_draws_again(
     app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
 ):
@@ -1324,8 +1311,6 @@ def test_a_pick_on_a_pinned_code_nodes_tile_runs_it_and_the_chart_below_draws_ag
     it draws whichever of its redraws came last. The owner's dataflow stays as
     it was.
     """
-    require_project_page()
-    require_user_auth()
     session = _pinned_and_saved(
         page, app_frontend, current_server, prefix="dash_own_rows", spec=_own_rows_spec(),
     )
@@ -1374,6 +1359,7 @@ def test_a_pick_on_a_pinned_code_nodes_tile_runs_it_and_the_chart_below_draws_ag
     assert after["spec"] == before["spec"], "a visitor's pick changed the owner's dataflow"
 
 
+@pytest.mark.accounts
 def test_a_pinned_charts_own_slider_draws_it_again_with_no_run(
     app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
 ):
@@ -1384,8 +1370,6 @@ def test_a_pinned_charts_own_slider_draws_it_again_with_no_run(
     the change asks for has nothing to run. The owner's dataflow stays as it
     was.
     """
-    require_project_page()
-    require_user_auth()
     session = _pinned_and_saved(
         page, app_frontend, current_server, prefix="dash_own_slider", spec=_own_opacity_spec(),
     )
@@ -1508,6 +1492,7 @@ def _assert_chart_fits_its_labels(page, when: str) -> None:
     )
 
 
+@pytest.mark.accounts
 def test_a_tile_chart_drawn_from_saved_rows_is_laid_out_for_the_labels_it_draws(
     app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
 ):
@@ -1529,8 +1514,6 @@ def test_a_tile_chart_drawn_from_saved_rows_is_laid_out_for_the_labels_it_draws(
     fresh from them every time. A window resize fits it again from its tile
     (vega-lite's own refit), so it is laid out again after one too.
     """
-    require_project_page()
-    require_user_auth()
     spec = _own_rows_spec()
     spec["dataflow"]["nodes"][0]["metadata"]["widgets"][0]["default"] = "five"
     session = _pinned_and_saved(page, app_frontend, current_server, prefix="dash_fit", spec=spec)
@@ -1654,6 +1637,7 @@ def _sent_results(visitor: "_Visitor") -> set[str]:
     return names
 
 
+@pytest.mark.accounts
 def test_a_step_only_a_browser_runs_is_run_by_each_visitors_page_for_it_alone(
     app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
 ):
@@ -1667,8 +1651,6 @@ def test_a_step_only_a_browser_runs_is_run_by_each_visitors_page_for_it_alone(
     was made from it, are that page's alone. The owner's dataflow, its
     recorded outputs and the Data Catalog stay as they were.
     """
-    require_project_page()
-    require_user_auth()
     from .utils import run_all_and_wait
 
     session = _enter(page, app_frontend, current_server, prefix="dash_gpu", spec=_gpu_spec())
@@ -1749,11 +1731,10 @@ def test_a_step_only_a_browser_runs_is_run_by_each_visitors_page_for_it_alone(
 # The page itself
 # ---------------------------------------------------------------------------
 
+@pytest.mark.accounts
 def test_a_dashboard_with_nothing_pinned_says_so(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     session = _enter(page, app_frontend, current_server, prefix="dash_empty")
     project_id = session["project"]["id"]
 
@@ -1766,11 +1747,10 @@ def test_a_dashboard_with_nothing_pinned_says_so(
     assert link.get_attribute("href").endswith(f"/dataflow/{project_id}")
 
 
+@pytest.mark.accounts
 def test_share_opens_the_dashboard_in_a_new_tab_and_copies_links(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     session = _pinned_and_saved(page, app_frontend, current_server, prefix="dash_menu")
     project_id = session["project"]["id"]
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
@@ -1801,11 +1781,10 @@ def test_share_opens_the_dashboard_in_a_new_tab_and_copies_links(
     assert copied == f"{app_frontend.base_url}/dataflow/{project_id}", copied
 
 
+@pytest.mark.accounts
 def test_share_on_an_unsaved_dataflow_says_to_save_first(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,
@@ -1830,11 +1809,10 @@ def test_share_on_an_unsaved_dataflow_says_to_save_first(
     assert "/dataflow/new" in page.url, "the page navigated away from an unsaved dataflow"
 
 
+@pytest.mark.accounts
 def test_editing_the_layout_moves_tiles_and_nothing_else(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     session = _pinned_and_saved(page, app_frontend, current_server, prefix="dash_layout")
     project_id = session["project"]["id"]
     before = _project(current_server, session["token"], project_id)
@@ -1958,14 +1936,13 @@ def _tiles_settle(page, node_id: str, *, at=None, away_from=None) -> dict:
     return page.evaluate(_TILE_POSITIONS_JS)
 
 
+@pytest.mark.accounts
 def test_scenarios_get_a_column_each_under_a_header_in_their_color(
     app_frontend: "FrontendPage", current_server, page,
 ):
     """The dashboard by scenario (#662): the shared tiles first, a column per
     scenario under its header, then what reads their outcomes. Arrange by
     scenario puts a dragged tile back, and Save layout records the columns."""
-    require_project_page()
-    require_user_auth()
     session = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,
@@ -2052,6 +2029,7 @@ def test_scenarios_get_a_column_each_under_a_header_in_their_color(
         ), f"the dashboard moved {node_id} on the canvas"
 
 
+@pytest.mark.accounts
 def test_the_dashboard_is_a_layer_only_while_it_is_panned(
     app_frontend: "FrontendPage", current_server, page,
 ):
@@ -2062,8 +2040,6 @@ def test_the_dashboard_is_a_layer_only_while_it_is_panned(
     as a scaled bitmap. The page takes the hint while a drag pans it, the way
     the canvas does (``useViewportMotionHint``).
     """
-    require_project_page()
-    require_user_auth()
     session = _pinned_and_saved(page, app_frontend, current_server, prefix="dash_layer")
 
     _open_dashboard(page, app_frontend.base_url, session["project"]["id"])
@@ -2122,8 +2098,6 @@ _WEBGPU_ANSWERS_LATE_JS = """(() => {
 
 def _autark_tile_pinned_and_saved(page, app_frontend: "FrontendPage", current_server) -> str:
     """Example 07 run once on the canvas, its map pinned and saved; its project id."""
-    require_project_page()
-    require_user_auth()
     from .walkthroughs import load_example_spec
     from .utils import run_all_and_wait
 
@@ -2168,6 +2142,7 @@ def _the_tile_draws_without_a_run(page, base: str, project_id: str) -> None:
     )
 
 
+@pytest.mark.accounts
 def test_an_autark_map_tile_draws_from_saved_layers_without_rerunning(
     app_frontend: "FrontendPage", current_server, page,
 ):
@@ -2181,6 +2156,7 @@ def test_an_autark_map_tile_draws_from_saved_layers_without_rerunning(
     _the_tile_draws_without_a_run(page, app_frontend.base_url, project_id)
 
 
+@pytest.mark.accounts
 def test_an_autark_map_tile_draws_when_webgpu_answers_after_its_rows(
     app_frontend: "FrontendPage", current_server, page,
 ):

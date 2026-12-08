@@ -34,6 +34,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .test_widget_tags_e2e import _add_widget, _open_tab, _panel, _wait_for_code_containing
 from .utils import (
     REPO_ROOT,
@@ -44,8 +46,6 @@ from .utils import (
     read_node_code,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     sandbox_auth_header,
     sandbox_base_url,
@@ -58,6 +58,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 EXAMPLE = Path(REPO_ROOT) / "docs" / "examples" / "24-scout-shadow-model-chicago-loop.json"
 PACKAGE = Path(REPO_ROOT) / "packages" / "model.scout.deep-umbra@1"
@@ -168,8 +170,6 @@ def test_the_season_and_an_added_widget_reach_deep_umbra_and_survive_a_reopen(
     assert "\nreturn raster_statistics(" in statistics_node["content"], statistics_node["content"]
     statistics = statistics_node["id"]
 
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,

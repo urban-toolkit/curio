@@ -13,9 +13,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .utils import (
-    allow_guest_login_env,
-    auth_enabled_env,
-    require_project_page,
     stub_db_login,
 )
 
@@ -52,16 +49,13 @@ def test_share_link_opens_read_only(
 ):
     """Visiting another user's /dataflow/<id> URL renders a read-only canvas.
 
-    The "Save dataflow" fork path is intentionally not exercised here: the e2e
-    harness boots the backend with ``--deploy`` (``CURIO_NO_AUTH=0``), which
-    means ``blockGuestSaves=true`` for the auto-signed-in shared guest. The
-    fork only works in deploy mode (``CURIO_NO_AUTH=1``); see
-    ``test_share_link_save_fork`` below.
+    The "Save dataflow" fork path is intentionally not exercised here: on a
+    stack with accounts (``--deploy``, ``CURIO_NO_AUTH=0``) the auto-signed-in
+    shared guest has ``blockGuestSaves=true``. The fork works only on a stack
+    without accounts (``CURIO_NO_AUTH=1``); see ``test_share_link_save_fork``
+    below. Every stack an e2e run is against has guest sign-in on: the
+    session's check of the stack fails the run otherwise (stacks.py).
     """
-    require_project_page()
-    if auth_enabled_env() and not allow_guest_login_env():
-        pytest.skip("Share-link auto-guest requires ALLOW_GUEST_LOGIN")
-
     base = app_frontend.base_url
     owner_ctx = browser.new_context()
     visitor_ctx = browser.new_context()
@@ -103,6 +97,7 @@ def test_share_link_opens_read_only(
         visitor_ctx.close()
 
 
+@pytest.mark.no_accounts
 def test_share_link_save_fork(
     app_frontend: "FrontendPage",
     current_server: str,
@@ -111,15 +106,10 @@ def test_share_link_save_fork(
     """Clicking 'Save dataflow' on a shared link creates a copy in the
     visitor's workspace.
 
-    Only runs in deploy mode (``CURIO_NO_AUTH=1``) where the shared guest is
-    allowed to save. In auth-enabled mode the click toasts an error instead,
-    which is the intended behavior — covered by leaving the assertion to the
-    deploy-mode run.
+    Marked ``no_accounts``: only on a stack without accounts
+    (``CURIO_NO_AUTH=1``) is the shared guest allowed to save. With accounts
+    the click toasts an error instead, which is the intended behavior.
     """
-    require_project_page()
-    if auth_enabled_env():
-        pytest.skip("Save-fork from a share link requires CURIO_NO_AUTH=1")
-
     base = app_frontend.base_url
     owner_ctx = browser.new_context()
     visitor_ctx = browser.new_context()

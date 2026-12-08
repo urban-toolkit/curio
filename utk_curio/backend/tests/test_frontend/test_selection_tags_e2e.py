@@ -44,6 +44,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     api_json,
     assert_in_view,
@@ -61,8 +63,6 @@ from .utils import (
     read_node_code,
     read_node_output_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     save_dataflow,
     set_node_code,
@@ -74,6 +74,8 @@ from .walkthroughs import load_example_spec
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LOADER_ID = "tag-loader"
 SCATTER_ID = "tag-scatter"
@@ -360,9 +362,6 @@ def test_a_brush_reaches_a_python_node_through_a_selection_tag(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,
@@ -580,8 +579,6 @@ def test_a_clicked_point_shows_again_when_its_chart_is_drawn_again(
     When the chart runs again, and when the dataflow is reopened, the chart is
     drawn anew and shows that point selected again, so the chart and the tag
     agree (#884)."""
-    require_project_page()
-    require_user_auth()
 
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
@@ -728,9 +725,6 @@ def test_a_point_selection_over_fields_reaches_a_selection_tag(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,
@@ -860,8 +854,6 @@ def test_a_point_selection_over_fields_marks_the_rows_holding_its_values(
     """A click on unit 103's bar marks exactly its three readings, wherever the
     pool holds them, and the tag holds 103; a Shift-click on unit 105's bar adds
     its three (#847)."""
-    require_project_page()
-    require_user_auth()
 
     with open(UNITS_DATAFLOW, encoding="utf-8") as fh:
         spec = json.load(fh)

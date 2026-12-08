@@ -58,6 +58,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .test_computed_json_output_e2e import _record_toasts
 from .test_data_loading_drop_e2e import _drop_file
 from .utils import (
@@ -75,8 +77,6 @@ from .utils import (
     end_routes,
     open_tools_palette,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     settled_viewport,
     stub_db_login,
     stub_db_user,
@@ -85,6 +85,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 OWNER = "opening_owner_e2e"
 EDITOR = "opening_editor_e2e"
@@ -241,8 +243,6 @@ def _within(page, seconds: float, read, done):
 def test_a_file_dropped_while_the_link_opens_lands_once_the_dataflow_is_in(
     app_frontend: "FrontendPage", current_server: str, browser,
 ):
-    require_project_page()
-    require_user_auth()
     base = app_frontend.base_url
     owner = stub_db_user(
         current_server, username=OWNER, name="Alice", project_name=NAME, project_spec=_spec(),
@@ -329,8 +329,6 @@ def test_a_file_dropped_while_the_link_opens_lands_once_the_dataflow_is_in(
 def test_a_node_dropped_while_an_empty_dataflow_opens_stays_where_it_was_dropped(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     base = app_frontend.base_url
     page.emulate_media(reduced_motion="reduce")
     login = stub_db_login(
@@ -443,8 +441,6 @@ def _where_it_landed(node: dict, under: dict, others: list) -> str:
 def test_nodes_dropped_while_a_dataflow_opens_land_under_the_pointer_in_its_view_clear_of_its_node(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     base = app_frontend.base_url
     page.emulate_media(reduced_motion="reduce")
     login = stub_db_login(
@@ -539,8 +535,6 @@ _SLOW_LOAD_JS = r"""(() => {
 def test_a_drop_helper_waits_for_a_dataflow_that_opens_slowly(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_SLOW_LOAD_JS)
     stub_login_and_enter_workflow(
@@ -572,8 +566,6 @@ def test_a_drop_helper_waits_for_a_dataflow_that_opens_slowly(
 def test_a_drop_helper_returns_the_dropped_node_not_one_the_load_brings(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_SLOW_LOAD_JS)
     stub_login_and_enter_workflow(

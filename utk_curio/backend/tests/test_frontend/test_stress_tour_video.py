@@ -23,7 +23,7 @@ Six chapters, six recordings, one pytest session::
       pytest tests/test_frontend/test_stress_tour_video.py -s
 
 ===============================  ==============================================
-``CURIO_STRESS=1``               required; the module skips otherwise
+``CURIO_STRESS=1``               required; otherwise the run leaves it out
 ``CURIO_STRESS_CHAPTERS``        comma-separated chapter ids (default: all)
 ``CURIO_STRESS_OUT``             output directory (default ``.curio/stress/``)
 ``CURIO_STRESS_SPEED``           pacing multiplier, >1 is faster (default 1.6)
@@ -118,10 +118,7 @@ from .utils import (
     wait_for_projects_page,
 )
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get("CURIO_STRESS") != "1",
-    reason="stress-tour recording only runs with CURIO_STRESS=1",
-)
+pytestmark = pytest.mark.stress
 
 
 # ---------------------------------------------------------------------------
@@ -2707,17 +2704,6 @@ CHAPTERS: list[tuple[str, object]] = [
 CHAPTER_IDS = [name for name, _ in CHAPTERS]
 
 
-def _selected() -> set[str]:
-    wanted = os.environ.get("CURIO_STRESS_CHAPTERS")
-    if not wanted:
-        return set(CHAPTER_IDS)
-    names = {n.strip() for n in wanted.split(",") if n.strip()}
-    unknown = names - set(CHAPTER_IDS)
-    if unknown:
-        raise ValueError(f"unknown chapter(s) {sorted(unknown)}; valid: {CHAPTER_IDS}")
-    return names
-
-
 def _warm_up(browser, frontend: str) -> None:
     """Pay webpack-dev-server's first-compile cost off camera.
 
@@ -2755,8 +2741,9 @@ class TestCurioStressTour:
     """Six recorded chapters. Listed in fixtures._SHARED_SESSION_CLASSES."""
 
     def _record(self, chapter, scene, browser, frontend, backend):
-        if chapter not in _selected():
-            pytest.skip(f"chapter {chapter} not selected")
+        # A chapter CURIO_STRESS_CHAPTERS does not name is deselected by its
+        # picked mark (stacks.py), so it never gets here.
+        assert chapter in CHAPTER_IDS, f"{chapter} is no chapter: {CHAPTER_IDS}"
 
         raw_dir = os.path.join(out_dir(), "raw")
         os.makedirs(raw_dir, exist_ok=True)
@@ -2817,25 +2804,31 @@ class TestCurioStressTour:
 
         assert written, f"chapter {chapter} recorded no video"
 
+    @pytest.mark.picked("CURIO_STRESS_CHAPTERS", "access")
     def test_chapter_access(self, warmed, browser, frontend_server, current_server):
         self._record("access", chapter_access, browser, frontend_server,
                      current_server)
 
+    @pytest.mark.picked("CURIO_STRESS_CHAPTERS", "canvas")
     def test_chapter_canvas(self, warmed, browser, frontend_server, current_server):
         self._record("canvas", chapter_canvas, browser, frontend_server,
                      current_server)
 
+    @pytest.mark.picked("CURIO_STRESS_CHAPTERS", "nodes")
     def test_chapter_nodes(self, warmed, browser, frontend_server, current_server):
         self._record("nodes", chapter_nodes, browser, frontend_server,
                      current_server)
 
+    @pytest.mark.picked("CURIO_STRESS_CHAPTERS", "data")
     def test_chapter_data(self, warmed, browser, frontend_server, current_server):
         self._record("data", chapter_data, browser, frontend_server, current_server)
 
+    @pytest.mark.picked("CURIO_STRESS_CHAPTERS", "agents")
     def test_chapter_agents(self, warmed, browser, frontend_server, current_server):
         self._record("agents", chapter_agents, browser, frontend_server,
                      current_server)
 
+    @pytest.mark.picked("CURIO_STRESS_CHAPTERS", "views")
     def test_chapter_views(self, warmed, browser, frontend_server, current_server):
         self._record("views", chapter_views, browser, frontend_server,
                      current_server)

@@ -34,14 +34,14 @@ from playwright.sync_api import expect
 
 from .utils import (
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 CHICAGO = "source.cityofchicago.data-portal@1"
 GEOSAMPA = "source.saopaulo.geosampa@1"
@@ -149,8 +149,6 @@ def test_the_fourth_tab_reaches_the_catalog(
     app_frontend: "FrontendPage", current_server: str, page
 ):
     """The tab exists beside the other three and navigates."""
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username="discoverytab", project="Discovery Tab")
 
     page.goto(f"{app_frontend.base_url}/catalog/data")
@@ -167,8 +165,6 @@ def test_the_roster_lists_the_shipped_portals(
     app_frontend: "FrontendPage", current_server: str, page
 ):
     """Served from disk: this page renders with no portal reachable at all."""
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username="discoveryroster", project="Discovery Roster")
     _goto_discovery(page, app_frontend)
 
@@ -188,8 +184,6 @@ def test_a_source_shows_its_details_where_the_drawer_cannot(
     source's endpoint, formats and download cap appeared. The modal is how that
     width reads them, and it does not leave the page.
     """
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username="discoverydetails", project="Discovery Details")
     page.set_viewport_size({"width": 1000, "height": 800})
     _goto_discovery(page, app_frontend)
@@ -223,8 +217,6 @@ def test_searching_swaps_the_cards_for_federated_results(
     Only a browser settles this: the page holds one search box that changes
     what the grid *is*, driven by a debounced abortable hook.
     """
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username="discoverysearch", project="Discovery Search")
     _goto_discovery(page, app_frontend, f"/catalog/discovery?q={GEOSAMPA_QUERY}")
 
@@ -245,8 +237,6 @@ def test_a_portal_that_did_not_answer_does_not_empty_the_page(
     that leg fails for real inside the backend. The page must still show what
     arrived, and say which portal did not answer.
     """
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username="discoverypartial", project="Discovery Partial")
     _goto_discovery(page, app_frontend, f"/catalog/discovery?q={GEOSAMPA_QUERY}")
 
@@ -257,8 +247,6 @@ def test_a_portal_that_did_not_answer_does_not_empty_the_page(
 def test_a_single_portal_page_scopes_the_search(
     app_frontend: "FrontendPage", current_server: str, page
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username="discoveryone", project="Discovery One")
     _goto_discovery(page, app_frontend, f"/catalog/discovery/{GEOSAMPA}?q={GEOSAMPA_QUERY}")
 
@@ -277,8 +265,6 @@ def test_downloading_lands_a_real_dataset_in_the_data_catalog(
     own importer, and then the OTHER catalog's details showing the result. Every
     layer runs; only the socket is replaced.
     """
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username="discoveryget", project="Discovery Get")
     _goto_discovery(page, app_frontend, f"/catalog/discovery/{CHICAGO}?q={CHICAGO_QUERY}")
 
@@ -341,8 +327,6 @@ def test_openstreetmap_asks_for_an_area_and_lands_autarks_layer(
     """A service row: Download asks for the area first, then autk-db's own
     loader runs in Node on the backend (against the recorded Overpass answers)
     and the layer lands as a dataset named after its area."""
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username="discoveryosm", project="Discovery OSM")
     _goto_discovery(page, app_frontend, f"/catalog/discovery/{OSM}")
 
@@ -388,8 +372,6 @@ def test_openstreetmap_points_of_interest_land_as_their_geometries(
     """Points of interest for a box: autk-db's own loader runs in Node, its
     Overpass requests answered by the mock answers, and the points, lines and
     polygons land as one group named after the area."""
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username="discoverypoi", project="Discovery POI")
     _goto_discovery(page, app_frontend, f"/catalog/discovery/{OSM}")
 
@@ -424,8 +406,6 @@ def test_a_second_download_offers_the_dataset_instead_of_a_copy(
     app_frontend: "FrontendPage", current_server: str, page
 ):
     """Idempotency, as a user sees it: the row stops offering Download."""
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username="discoveryagain", project="Discovery Again")
     _goto_discovery(page, app_frontend, f"/catalog/discovery/{CHICAGO}?q={CHICAGO_QUERY}")
 
@@ -448,8 +428,6 @@ def test_the_canvas_opens_the_discovery_catalog_and_downloads_from_it(
     """From the canvas's top bar, as the other catalogs are, and without
     leaving the dataflow: a source opened in the drawer is searched and
     downloaded from there, and the dataset lands in the Data Catalog."""
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username="discoverycanvas", project="Discovery Canvas")
     canvas_url = page.url
 
@@ -506,8 +484,6 @@ _FOCUS = """() => {
 def _open_narrow_from_the_canvas_drawer(page, app_frontend, current_server, *, username, project):
     """The steps of issue #921: on the canvas, the Discovery Catalog drawer,
     City of Chicago Data Portal, and a dataset's Narrow… dialog."""
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username=username, project=project)
 
     page.get_by_role("button", name="Discovery Catalog", exact=True).click()
@@ -610,8 +586,6 @@ def test_a_storage_source_lists_what_its_manifest_declares(
 ):
     """A folder is scanned on first use and lists one row per declared
     resource, never one per file."""
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username="discoverystore", project="Discovery Store")
     _goto_discovery(page, app_frontend, f"/catalog/discovery/{EXAMPLE_STORAGE}")
 
@@ -634,8 +608,6 @@ def test_adding_a_collection_narrowed_by_year(
 ):
     """Add opens the dialog, a year is left out, and the collection that lands
     says what it holds and where its files are."""
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username="discoverycoll", project="Discovery Collection")
     _goto_discovery(page, app_frontend, f"/catalog/discovery/{EXAMPLE_STORAGE}")
 
@@ -667,8 +639,6 @@ def test_adding_a_collection_narrowed_by_year(
 def test_the_files_list_adds_only_the_picked_files(
     app_frontend: "FrontendPage", current_server: str, page
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username="discoveryfiles", project="Discovery Files")
     _goto_discovery(page, app_frontend, f"/catalog/discovery/{EXAMPLE_STORAGE}")
 
@@ -695,8 +665,6 @@ def test_a_geoparquet_link_downloads_only_the_area_asked_for(
 ):
     """#608: a link to a GeoParquet file takes an Area, and the dataset that
     lands holds only the rows inside it, named after the file and the area."""
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, username="discoveryarea", project="Discovery Area")
     _goto_discovery(page, app_frontend, f"/catalog/discovery/{DIRECT}")
 

@@ -30,6 +30,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     REPO_ROOT,
     api_json,
@@ -37,8 +39,6 @@ from .utils import (
     frame_nodes,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_dataflow,
     stub_login_and_enter_workflow,
     wait_for_drawer_closed,
@@ -47,6 +47,8 @@ from .walkthroughs.steps import PROVENANCE_DRAWER
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 PARK_SHADE = Path(REPO_ROOT) / "docs" / "examples" / "dataflows" / "lower-manhattan-park-shade.json"
 
@@ -70,8 +72,6 @@ def _circles(page, node_id: str) -> list[tuple[str, bool]]:
 def test_the_shared_nodes_of_a_set_carry_a_circle_per_scenario(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     spec = json.loads(PARK_SHADE.read_text(encoding="utf-8"))
     stub_login_and_enter_workflow(
@@ -167,8 +167,6 @@ def _define(page, node_id: str, name: str) -> None:
 def test_two_scenarios_defined_step_by_step_share_one_set(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,
@@ -237,8 +235,6 @@ _LEFT_OF_DEFINE_JS = """(nodeId) => {
 def test_a_drawer_opened_over_define_scenario_closes_alone(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,
