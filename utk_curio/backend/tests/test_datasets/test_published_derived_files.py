@@ -44,7 +44,8 @@ the colour its code names and returns the row it derived, as
   runs' folders alone find no room;
 - an add of all the layers of a group whose second layer finds no room
   leaves the first layer's folder the store held, its manifest cut short, as
-  it was;
+  it was, and keeps the first layer's folder it copied where another
+  dataflow of the account lists that layer by then;
 - an open whose copy of a dataset cut short in the store cannot be removed
   says why that dataset did not come;
 - unpublishing leaves the publisher's newer output in her store as it is.
@@ -59,6 +60,7 @@ import hashlib
 import io
 import json
 import os
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -1257,14 +1259,18 @@ def _a_create_with_defaults(client, people, draw, full):
 #: Install all layers installs them, and the group's id.
 LAYERS = ("data.curio.layer-near", "data.curio.layer-far")
 LAYER_GROUP = "netcdf.xlayers"
+#: How the id of a dataset the shared catalog holds starts, by what it is:
+#: one of Curio's own, whose copy in an account's store has no index row, and
+#: an upload or a node's output an account published, whose copy has one.
+LAYER_KINDS = ("data.curio", "imported", "computed")
 
 
-def _two_layers(catalog: Path) -> None:
-    """Put each of :data:`LAYERS` in the shared catalog *catalog*, a table
-    each, as the layers of :data:`LAYER_GROUP`."""
+def _two_layers(catalog: Path, layers: tuple = LAYERS) -> None:
+    """Put each of *layers*, :data:`LAYERS` by default, in the shared catalog
+    *catalog*, a table each, as the layers of :data:`LAYER_GROUP`."""
     from utk_curio.backend.app.datasets.domain.manifest import DatasetManifest, write_manifest
 
-    for layer, at in zip(LAYERS, ("2026-08-02T00:00:00Z", "2026-08-01T00:00:00Z")):
+    for layer, at in zip(layers, ("2026-08-02T00:00:00Z", "2026-08-01T00:00:00Z")):
         folder = catalog / f"{layer}@1"
         (folder / "data").mkdir(parents=True)
         (folder / "data" / "layer.csv").write_text("a,b\n1,2\n", encoding="utf-8")
@@ -1470,6 +1476,81 @@ def test_an_add_of_a_layer_group_whose_second_layer_finds_no_room_leaves_the_fol
         ("its manifest", (near / "manifest.json").is_file() and (near / "manifest.json").read_bytes() == CUT_SHORT),
     ) if not there] == []
     assert _listed_in(bobs, project_id) & set(LAYERS) == set()
+
+
+@pytest.mark.parametrize("kind", LAYER_KINDS)
+def test_an_add_of_a_layer_group_that_finds_no_room_keeps_the_folder_another_dataflow_lists_by_then(
+    kind, file_db_app, db, tmp_path, monkeypatch,
+):
+    """bob adds a group of two layers the shared catalog holds to a dataflow
+    of his, and the add copies the first layer's folder into his store, which
+    held none. As the add is about to copy the second layer's, he adds the
+    first layer alone to another dataflow of his, which lists it. The second
+    layer then finds no room: the group's add answers 500 in its words and
+    its dataflow lists neither layer, his other dataflow lists the first
+    layer still, and his store holds that layer's folder whole, with its
+    index row where a dataset of its kind has one (:data:`LAYER_KINDS`). The
+    database is a file, as on a server (``file_db_app``), and every wait is
+    bounded."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.tests._support.full_disk import NoRoom
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
+        STEP_SECONDS,
+        _held_at,
+        _output_in,
+        _release_and_join,
+        _start,
+    )
+
+    layers = (f"{kind}.layer-near", f"{kind}.layer-far")
+    catalog = tmp_path / "catalog"
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
+    _two_layers(catalog, layers)
+    bobs = _key(_account(db, "bob"))
+    client = file_db_app.test_client()
+    group_flow = create_project(client, TOKENS["bob"], name="Bob's layers")
+    other_flow = create_project(client, TOKENS["bob"], name="Bob's street")
+    near, far = (dataset_dir(bobs, f"{layer}@1") for layer in layers)
+    full = NoRoom(monkeypatch)
+    full.fill(far)
+    reached, release = _held_at(
+        monkeypatch, carry, "copy_folder", "group",
+        lambda _source, target, *_args, **_kwargs: Path(target) == far,
+    )
+
+    def add(dataflow_id: str, dataset_id: str) -> tuple:
+        answer = _answer(file_db_app.test_client().post(
+            f"/api/dataflows/{dataflow_id}/datasets/install",
+            data=json.dumps({"datasetId": dataset_id}), headers=auth_headers(TOKENS["bob"]),
+        ))
+        return answer.status, answer.said
+
+    ended = threading.Event()
+    threads: list = []
+    try:
+        group = _start(threads, "group", lambda: add(group_flow, LAYER_GROUP))
+        reached_in_time = reached.wait(STEP_SECONDS)
+        assert reached_in_time, "the group's add never copied the second layer's folder"
+        alone = _start(threads, "alone", lambda: add(other_flow, layers[0]), ended=ended)
+        ended_in_time = ended.wait(STEP_SECONDS)
+        assert ended_in_time, "the add of the first layer alone never ended"
+    finally:
+        _release_and_join(threads, release)
+
+    assert full.failed, "the group's add wrote nothing where the disk had no room"
+    status, said = group.get("value") or (None, "")
+    assert (alone.get("value"), status, "The files of " in said, said.endswith(NO_ROOM)) == (
+        (200, ""), 500, True, True,
+    ), (alone, group)
+    assert (_listed_in(bobs, group_flow) & set(layers), _listed_in(bobs, other_flow) & set(layers)) == (
+        set(), {layers[0]},
+    )
+    data = (catalog / near.name / "data" / "layer.csv").read_bytes()
+    assert (_output_in(near), index_repo.get_by_dir(bobs, near.name) is not None) == (
+        ("data/layer.csv", data), index_repo.origin_for_dir(near.name) is not None,
+    ), "his store lost the folder, or the row, of the layer his other dataflow lists"
 
 
 def test_an_open_whose_cut_short_copy_cannot_be_removed_says_why(client, people, monkeypatch):
