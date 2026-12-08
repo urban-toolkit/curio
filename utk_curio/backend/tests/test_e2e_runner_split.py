@@ -295,6 +295,9 @@ class NoTestIsLostTest(unittest.TestCase):
     #: The test only test-isolated's stack runs (marked no_accounts).
     ISOLATED_ONLY = "test_share_link_save_fork"
 
+    #: A -k that selects both of those tests, as the start of each name.
+    BOTH = "test_share_link"
+
     @staticmethod
     def command(*args, **env):
         """The collection of the CI job whose environment adds *env*, as (argv, env).
@@ -319,22 +322,23 @@ class NoTestIsLostTest(unittest.TestCase):
         # The whole suite, utk's share, the suite on test-isolated's stack,
         # every desktop part, and the listing of every job a filtered CI run
         # makes (CURIO_LIST_PARTS, both runners at once), without a -k and with
-        # one (a re-mint's filter), several at once (_support/collection.py).
+        # two (a re-mint's filter, and one that also selects the test only
+        # test-isolated runs), several at once (_support/collection.py).
         # The whole suite's run and test-isolated's write beside their JUnit
         # what they deselected, and why.
         with tempfile.TemporaryDirectory() as folder:
             junit = {kind: Path(folder) / kind / "e2e.xml" for kind in ("accounts", "isolated")}
-            everything, utk, isolated, *shards, listed, filtered = collection.collect_each(
+            everything, utk, isolated, *shards, listed, filtered, with_fork = collection.collect_each(
                 [cls.command("--junitxml", str(junit["accounts"])),
                  cls.command(CURIO_E2E_RUNNER="utk"),
                  cls.command("--junitxml", str(junit["isolated"]), **{stacks.STACK: "isolated"})]
                 + [cls.command(CURIO_E2E_RUNNER="desktop", CURIO_E2E_PART=f"{k}/{cls.SHARDS}")
                    for k in range(1, cls.SHARDS + 1)],
-                BACKEND, listings=[cls.command(), cls.command("-k", cls.FILTER)])
+                BACKEND, listings=[cls.command(), cls.command("-k", cls.FILTER), cls.command("-k", cls.BOTH)])
             cls.records = {kind: json.loads(path.with_name("e2e.deselected.json").read_text(encoding="utf-8"))
                            for kind, path in junit.items()}
         cls.everything, cls.utk, cls.isolated, cls.shards = everything, utk, isolated, shards
-        cls.listed, cls.filtered = listed, filtered
+        cls.listed, cls.filtered, cls.with_fork = listed, filtered, with_fork
 
     @staticmethod
     def keys(nodeids):
@@ -354,12 +358,13 @@ class NoTestIsLostTest(unittest.TestCase):
                          sorted(set(self.keys(self.isolated)) - set(self.keys(self.everything))))
 
     def test_a_listing_with_a_keyword_names_no_test_under_test_isolated(self):
-        """A filtered re-mint's -k starts no test-isolated, and pytest applies it
-        after the plugin made its list of the tests only that stack runs
-        (stacks.py), so the listing a -k makes names none there, whether or not
-        the filter would select one: a test the filter never chose would fail
-        the report. The other jobs' lists follow the filter, and the listing
-        without a -k names the test only test-isolated runs."""
+        """A filtered re-mint starts no test-isolated, and the plugin draws its
+        list of the tests only that stack runs from the tests as collected,
+        before pytest applies its -k (stacks.py), so the listing a -k makes
+        names none there, whether or not the filter would select one (the next
+        test): a test the filter never chose would fail the report. The other
+        jobs' lists follow the filter, and the listing without a -k names the
+        test only test-isolated runs."""
         self.assertTrue(any(self.ISOLATED_ONLY in key for key in self.listed["test-isolated"]),
                         "the listing without a -k does not name the test only test-isolated runs")
         named = [nodeid for nodeid in self.everything if self.FILTER in nodeid]
@@ -368,6 +373,28 @@ class NoTestIsLostTest(unittest.TestCase):
         self.assertEqual(self.filtered["test-isolated"], [])
         chosen = sorted(key for job, keys in self.filtered.items() if job != "test-isolated" for key in keys)
         self.assertEqual(chosen, self.keys(named), "the other jobs' lists do not follow the -k")
+
+    def test_a_keyword_that_selects_the_test_only_test_isolated_runs_lists_it_in_no_job(self):
+        """A -k that selects the test only test-isolated runs, and another, lists
+        the other in a job and the first in none.
+
+        A re-mint starts no test-isolated, so nothing is expected of a selected
+        test only that stack runs: the check passes such a filter, and one that
+        selects only that test selects no test (scripts/ci_selected_tests.py).
+        Listing the test would fail every broad filter, such as "not vega", on a
+        test no re-mint can run.
+        """
+        self.assertIn(self.BOTH, self.ISOLATED_ONLY)
+        self.assertIn(self.BOTH, self.FILTER)
+        fork = [key for key in self.listed["test-isolated"] if self.ISOLATED_ONLY in key]
+        self.assertEqual(len(fork), 1, f"the listing without a -k does not name {self.ISOLATED_ONLY} once")
+        named = [nodeid for nodeid in self.everything if self.FILTER in nodeid]
+        self.assertEqual(len(named), 1, f"{self.FILTER} is not the name of exactly one e2e test")
+        self.assertEqual(sorted(self.with_fork), sorted(self.listed), "the listing with a -k lists other jobs")
+        self.assertEqual(self.with_fork["test-isolated"], [])
+        chosen = [key for keys in self.with_fork.values() for key in keys]
+        self.assertNotIn(fork[0], chosen, "the listing names a test no re-mint can run")
+        self.assertIn(self.keys(named)[0], chosen, "the listing does not name the other test the -k selects")
 
     def test_what_a_run_leaves_out_is_recorded_and_runs_elsewhere_or_is_known(self):
         """Beside its JUnit a run writes every e2e test it deselected, each with

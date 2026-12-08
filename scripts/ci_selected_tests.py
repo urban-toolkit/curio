@@ -52,9 +52,11 @@ hold no selected test send no results). It fails the run when:
 
 A listing names under ``test-isolated`` the e2e tests only that job's stack
 runs (marked ``no_accounts``, test_frontend/stacks.py), but none when it was
-made with a ``-k``: a re-mint's listing names none there (pytest applies the
-``-k`` after that list is made, and a re-mint starts no test-isolated), so a
-``remint_filter`` that selects only such a test selects no test. A filtered
+made with a ``-k``, as a re-mint's is: the plugin draws that list from the
+tests as collected, before pytest applies its ``-k``, so it cannot follow one,
+and a re-mint starts no test-isolated. So a ``remint_filter`` that selects such
+a test among others passes, since nothing is expected of that test in a
+re-mint, and one that selects only such a test selects no test. A filtered
 run starts no test-isolated, so a ``tests`` word that selects such a test
 names it as one the run cannot run.
 
