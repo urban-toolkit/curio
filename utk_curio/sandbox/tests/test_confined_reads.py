@@ -1377,12 +1377,13 @@ def _the_value_it_made(answer):
 def _what_it_kept(answer):
     """What a JavaScript run that returned :func:`_rows` kept: its output's
     kind, its rows and its last row, and the table it saved as its dataset,
-    by its rows, columns and last stop."""
+    by its rows, columns and last stop; for a run that kept no output,
+    ``"failed"`` and the words it failed with in their place."""
     from utk_curio.sandbox.util.parsers import load_from_duckdb
 
     output = answer.get("output") or {}
     if not output.get("path"):
-        return "failed", answer.get("stderr")
+        return "failed", answer.get("stderr"), None, None
     value = load_from_duckdb(output["path"], session_id=MINE)
     frame = load_from_duckdb(output["dataset"], session_id=MINE) if output.get("dataset") else None
     table = None if frame is None else (len(frame), list(frame.columns), frame["stop"].iloc[-1])
@@ -1390,11 +1391,12 @@ def _what_it_kept(answer):
 
 
 def _envelope(answer):
-    """``/get``'s *answer*, ``(status, body)``, as its kind, rows and last
-    row when it served the list; else its status and words."""
+    """``/get``'s *answer*, ``(status, body)``, as its status, kind, rows and
+    last row when it served the list; else its status and words in their
+    place."""
     status, body = answer
     if status != 200:
-        return status, body[:500]
+        return status, body[:500], None, None
     envelope = json.loads(body)
     return status, envelope.get("dataType"), len(envelope.get("data") or []), (envelope.get("data") or [None])[-1]
 
