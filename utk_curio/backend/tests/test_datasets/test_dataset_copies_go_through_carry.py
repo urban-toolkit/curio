@@ -2122,6 +2122,26 @@ def test_a_method_named_on_a_value_the_lever_cannot_tell_fails_it_until_it_is_li
     assert _untold_problems(lever, {("datasets/application/form.py", "f"): Unresolved(("g",), "a form")}) == []
 
 
+def test_a_call_of_a_method_other_than_register_with_a_class_makes_it_come_from_none():
+    """A class's call of a method of its own other than ``register``, with a
+    class of the program as its one argument, is no registration: a method
+    named on a value the first class annotates is followed to that class
+    alone, which has no such method, so ``f`` neither meets the copy nor
+    names a method on a value the lever cannot tell."""
+    lever = _form_lever(
+        "from utk_curio.backend.app.datasets.application.holder import C\n\n"
+        "class Shelf:\n    @classmethod\n    def hold(cls, kind):\n        return kind\n\n"
+        "Shelf.hold(C)\n\n"
+        "def f(store: Shelf, key, name):\n    try:\n        store.g(key, name)\n    except Exception:\n"
+        "        logger.warning('not copied')\n",
+        {FORM_HOLDER: HOLDER_SOURCE},
+    )
+
+    found = {function: what for (module, function), what in lever.found.items()
+             if module == "datasets/application/form.py"}
+    assert (found, lever.untold) == ({}, {})
+
+
 #: Receivers of a kind the lever does not resolve, each in a function ``f``
 #: that names on it the method ``g`` of :data:`FORM_HOLDER`'s class, which
 #: makes the copy: a name another module binds to what a function makes,
