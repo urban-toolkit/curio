@@ -110,13 +110,15 @@ def _png(colour) -> bytes:
     return buffer.getvalue()
 
 
-def _account(db, username: str):
+def _account(db, username: str, sign_in: str | None = None):
+    """An account named *username*, signed in as *sign_in*, by default as
+    :data:`TOKENS` names it."""
     from utk_curio.backend.app.users.models import User, UserSession
 
     user = User(username=username, name=username.title(), email=f"{username}@test.com")
     db.session.add(user)
     db.session.flush()
-    db.session.add(UserSession(user_id=user.id, token=TOKENS[username]))
+    db.session.add(UserSession(user_id=user.id, token=sign_in or TOKENS[username]))
     db.session.commit()
     return user
 
@@ -1686,6 +1688,96 @@ def test_a_hosted_guests_add_of_a_layer_group_that_fails_keeps_the_folders_it_co
     data = (catalog / near.name / "data" / "layer.csv").read_bytes()
     assert (_output_in(near), far.exists()) == (("data/layer.csv", data), False), (
         "the add took back a folder of the store every guest reads"
+    )
+
+
+def test_an_apply_that_fails_keeps_the_folder_another_dataflow_listed_meanwhile(
+    file_db_app, db, monkeypatch,
+):
+    """bob, invited to edit two of alice's dataflows, asks her to add a table
+    he uploaded to each. Her Apply of the first copies the table's folder
+    into her store, which held none, and is held as it copies what the
+    table's rows need. Her Apply of the second starts then, and is let run
+    until it ends or asks for the folder's install lock. What the rows need
+    then finds no room: the first Apply answers 409 in words that say why and
+    its dataflow does not list the table; the second answers 200, its
+    dataflow lists the table, and her store holds the table's folder whole,
+    with its index row. The database is a file, as on a server
+    (``file_db_app``), and every wait is bounded."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
+        HOLD_SECONDS,
+        STEP_SECONDS,
+        _output_in,
+        _release_and_join,
+        _signal_at_the_install_lock,
+        _start,
+    )
+
+    alice_sign_in = "alice-sign-in-for-published-files"
+    alice, bob = _account(db, "alice", alice_sign_in), _account(db, "bob")
+    client = file_db_app.test_client()
+    table = b"tree,height\noak,12\n"
+    uploaded = client.post(
+        "/api/datasets/import", headers={"Authorization": f"Bearer {TOKENS['bob']}"},
+        data={"file": (io.BytesIO(table), "trees.csv")}, content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 201, uploaded.get_data(as_text=True)
+    dataset_id = uploaded.get_json()["id"]
+    flows, requests = [], []
+    for name in ("Street trees", "Park trees"):
+        flows.append(create_project(client, alice_sign_in, name=name))
+        access.add_editor(alice, flows[-1], "bob")
+        asked = client.post(f"/api/dataflows/{flows[-1]}/datasets/requests", json={"datasetId": dataset_id},
+                            headers=auth_headers(TOKENS["bob"]))
+        assert asked.status_code == 201, asked.get_data(as_text=True)
+        requests.append(asked.get_json()["request"])
+    alices = _key(alice)
+    hers = dataset_dir(alices, f"{dataset_id}@1")
+    data_file = _output_in(dataset_dir(_key(bob), f"{dataset_id}@1"))[0]
+    reached, release = threading.Event(), threading.Event()
+    real = carry.into_account
+
+    def no_room_once_held(*args, **kwargs):
+        """The first Apply's copy of what the rows need: held, then no room."""
+        if threading.current_thread().name == "first" and not reached.is_set():
+            reached.set()
+            release.wait(timeout=HOLD_SECONDS)
+            raise carry.FilesNotCopied("trees", OSError(errno.ENOSPC, os.strerror(errno.ENOSPC)))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(carry, "into_account", no_room_once_held)
+
+    def apply(at: int) -> tuple:
+        answer = _answer(file_db_app.test_client().post(
+            f"/api/dataflows/{flows[at]}/datasets/requests/{requests[at]['proposalId']}/apply",
+            headers=auth_headers(alice_sign_in),
+        ))
+        return answer.status, answer.said
+
+    settled = threading.Event()
+    _signal_at_the_install_lock(monkeypatch, "second", settled)
+    threads: list = []
+    try:
+        first = _start(threads, "first", lambda: apply(0))
+        reached_in_time = reached.wait(STEP_SECONDS)
+        assert reached_in_time, "the first Apply never copied what the table's rows need"
+        second = _start(threads, "second", lambda: apply(1), ended=settled)
+        settled_in_time = settled.wait(STEP_SECONDS)
+        assert settled_in_time, "the second Apply neither asked for the install lock nor ended"
+    finally:
+        _release_and_join(threads, release)
+
+    status, said = first.get("value") or (None, "")
+    assert (status, "The files of " in said, said.endswith(NO_ROOM), second.get("value")) == (
+        409, True, True, (200, ""),
+    ), (first, second)
+    assert [dataset_id in _listed_in(alices, flow) for flow in flows] == [False, True]
+    assert (_output_in(hers), index_repo.get_by_dir(alices, hers.name) is not None) == ((data_file, table), True), (
+        "her store lost the folder, or the row, of the table her other dataflow lists"
     )
 
 
