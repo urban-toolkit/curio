@@ -1299,6 +1299,29 @@ JAVASCRIPT_ROWS = (
 JAVASCRIPT_RETURNS_THE_ROWS = f"return {JAVASCRIPT_ROWS};"
 
 
+def _javascript_writing_its_result(line):
+    """The code of a JavaScript node that writes its own result line, *line*
+    the JavaScript code that makes it of ``rows`` (:data:`JAVASCRIPT_ROWS`),
+    and ends before Curio's wrapper writes one."""
+    return (
+        f"const rows = {JAVASCRIPT_ROWS};\n"
+        f"process.stdout.write('__CURIO_JSON_RESULT__' + {line} + '\\n', () => process.exit(0));\n"
+        "await new Promise(() => {});"
+    )
+
+
+#: The code of a JavaScript node that writes its result line for
+#: :func:`_rows` in another layout than its wrapper's, its value first.
+JAVASCRIPT_OF_ANOTHER_LAYOUT = _javascript_writing_its_result("JSON.stringify({value: rows, success: true, logs: []})")
+
+#: The code of a JavaScript node that writes its result line for
+#: :func:`_rows` as its wrapper writes one, but with white space before
+#: its value.
+JAVASCRIPT_WITH_WHITE_SPACE_BEFORE_THE_VALUE = _javascript_writing_its_result(
+    "'{\"success\":true,\"logs\":[],\"value\": ' + JSON.stringify(rows) + '}'"
+)
+
+
 def _python_run(code, file_path, data_type, saved_paths=None):
     """The value a Python node whose one circle gets *file_path* returns,
     run by ``/exec`` under :data:`MINE`, as the store holds it; the words it
@@ -1499,10 +1522,23 @@ def _a_legacy_inline_row_as_an_input_case(children, monkeypatch):
     return (lambda: _python_run("    return len(input_0)\n", art_id, "list")), (lambda value: value), ROWS
 
 
+#: What a JavaScript node that returned :func:`_rows` keeps, as
+#: :func:`_what_it_kept` reads it.
+THE_ROWS_KEPT = ("list", ROWS, LAST_ROW, (ROWS, ["stop", "riders"], MARKER))
+
+
 def _a_javascript_result_case(children, monkeypatch):
+    return (lambda: _javascript_run(JAVASCRIPT_RETURNS_THE_ROWS, save_dataset=True)), _what_it_kept, THE_ROWS_KEPT
+
+
+def _a_javascript_result_of_another_layout_case(children, monkeypatch):
+    return (lambda: _javascript_run(JAVASCRIPT_OF_ANOTHER_LAYOUT, save_dataset=True)), _what_it_kept, THE_ROWS_KEPT
+
+
+def _a_javascript_result_with_white_space_case(children, monkeypatch):
     return (
-        (lambda: _javascript_run(JAVASCRIPT_RETURNS_THE_ROWS, save_dataset=True)), _what_it_kept,
-        ("list", ROWS, LAST_ROW, (ROWS, ["stop", "riders"], MARKER)),
+        (lambda: _javascript_run(JAVASCRIPT_WITH_WHITE_SPACE_BEFORE_THE_VALUE, save_dataset=True)), _what_it_kept,
+        THE_ROWS_KEPT,
     )
 
 
@@ -1586,6 +1622,8 @@ ROUTES = {
     "a-legacy-inline-row": _a_legacy_inline_row_case,
     "a-legacy-inline-row-as-an-input": _a_legacy_inline_row_as_an_input_case,
     "a-javascript-result": _a_javascript_result_case,
+    "a-javascript-result-of-another-layout": _a_javascript_result_of_another_layout_case,
+    "a-javascript-result-with-white-space-before-its-value": _a_javascript_result_with_white_space_case,
     "the-backends-preview": _the_backends_preview_case,
     "the-backends-preview-of-one-dict": _the_backends_preview_of_one_dict_case,
     "the-backends-row-count": _the_backends_row_count_case,
@@ -1604,7 +1642,9 @@ def test_no_route_parses_a_nodes_list_or_dict_output_in_the_servers_process(read
     names two outputs, past 1 MiB of JSON; the outputs such a wrapper names
     (``/artifacts/wraps``); a saved ``.json`` whose record names a scalar,
     a saved file not named ``.json``, and a store row that keeps its list
-    inline; a JavaScript node's result, kept with the table it saves; and
+    inline; a JavaScript node's result, kept with the table it saves, in
+    the line its wrapper writes, in that line with white space before the
+    value, and in a line of another layout the node writes itself; and
     the backend's preview, row count, Export and install of a dataset saved
     from a node's JSON, with the preview of one that is a dict, whose one
     row holds more JSON than a page of a preview holds."""
