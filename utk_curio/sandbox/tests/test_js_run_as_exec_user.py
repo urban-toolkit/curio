@@ -106,6 +106,26 @@ fs.writeFileSync(__AT__, JSON.stringify(status));
 return 1;
 """
 
+#: Node code that writes, as JSON, to the file ``__AT__`` names: its USER and
+#: LOGNAME, the modes of a folder and of a file it makes in its TMPDIR, and
+#: the limit on its processes, soft and hard, from ``/proc/self/limits``.
+_WRITES_HOW_IT_LIVES = r"""
+const fs = await import('node:fs');
+const os = await import('node:os');
+const path = await import('node:path');
+const folder = path.join(os.tmpdir(), 'made-by-the-node');
+fs.mkdirSync(folder);
+const file = path.join(folder, 'made.txt');
+fs.writeFileSync(file, 'made');
+const limit = fs.readFileSync('/proc/self/limits', 'utf8').split('\n').find((line) => line.startsWith('Max processes'));
+fs.writeFileSync(__AT__, JSON.stringify({
+  USER: process.env.USER ?? null, LOGNAME: process.env.LOGNAME ?? null,
+  folder: fs.statSync(folder).mode & 0o777, file: fs.statSync(file).mode & 0o777,
+  processes: limit ? limit.trim().split(/\s+/).slice(2, 4) : null,
+}));
+return 1;
+"""
+
 
 @pytest.fixture
 def as_the_account(tmp_path_factory, monkeypatch):
@@ -251,6 +271,26 @@ def test_a_javascript_run_that_names_no_account_is_refused_before_node_starts(as
     from utk_curio.sandbox.isolation import runner
 
     assert reply["stderr"] == runner.NO_ACCOUNT_WORDS, reply
+
+
+def test_node_lives_as_an_isolated_child_of_its_account_does(as_the_account, monkeypatch):
+    """Node is given the USER and LOGNAME of the system account it runs as,
+    makes its folders and files under the mask an isolated child of that
+    account makes them under, 0700 and 0600, and may start as many
+    processes as that account's runs share, ``CURIO_EXEC_NPROC``, the limit
+    an isolated child of it runs under."""
+    from utk_curio.sandbox.app import worker
+
+    monkeypatch.setattr(worker, "run_js_script", as_the_account.real_run)
+    monkeypatch.setenv("CURIO_EXEC_NPROC", "1234")
+    seen = as_the_account.drop / "lives.json"
+    reply = _posted(_WRITES_HOW_IT_LIVES.replace("__AT__", json.dumps(str(seen))), "SAYS_HOW_IT_LIVES",
+                    user_key=ACCOUNT_KEY)
+    assert seen.exists(), f"Node did not run: {reply}"
+    assert json.loads(seen.read_text()) == {
+        "USER": f"curio-{ACCOUNT_UID}", "LOGNAME": f"curio-{ACCOUNT_UID}", "folder": 0o700, "file": 0o600,
+        "processes": ["1234", "1234"],
+    }
 
 
 def test_home_and_tmpdir_are_a_folder_of_the_runs_own_that_ends_with_it(as_the_account):
