@@ -1829,7 +1829,9 @@ class CatalogMutations:
         install lock, which each install of the dataset's output into it
         takes (``installer.output_install_lock``): another unpublish of the
         entry, or a play that installs the dataset's output, waits for it,
-        and it waits for them."""
+        and it waits for them. A lock that cannot be taken, its file finding
+        no room for one, refuses the unpublish in words that say why, before
+        anything of hers is looked at."""
         import os
         import uuid
 
@@ -1848,7 +1850,12 @@ class CatalogMutations:
         user_key = self._paths._user_key()
         own = dataset_dir(user_key, dir_name)
         name = entry.name or dir_name
-        with output_install_lock(own):
+        with contextlib.ExitStack() as held:
+            try:
+                held.enter_context(output_install_lock(own))
+            except OSError as error:
+                logger.warning("The install lock of %s could not be taken", dir_name, exc_info=True)
+                raise DatasetCatalogError(carry.files_not_copied(name, error), 500) from error
             if not _whole(own):
                 aside: Path | None = None
                 placed = False
