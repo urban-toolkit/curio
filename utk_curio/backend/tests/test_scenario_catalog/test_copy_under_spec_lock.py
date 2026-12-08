@@ -459,14 +459,14 @@ def test_a_drop_whose_second_copy_cannot_take_its_place_takes_back_the_first(
 
     assert len(placed) == 2, f"the drop placed {placed}, not two copies"
     assert resp.status_code == 409, resp.get_data(as_text=True)
+    assert sorted(entry.name for entry in store.iterdir() if entry.is_dir()) == folders, (
+        f"the drop kept the copy it placed first, {placed[0]}"
+    )
+    assert rows() == before, f"the drop kept the row of the copy it placed first, {placed[0]}"
     error = resp.get_json()["error"]
     assert error == (
         f"The saved output of {sources[placed[1]]} in Shadows could not be copied: "
         f"{os.strerror(errno.ENOSPC)}. Try again in a moment."
     ), error
-    assert sorted(entry.name for entry in store.iterdir() if entry.is_dir()) == folders, (
-        f"the drop kept the copy it placed first, {placed[0]}"
-    )
-    assert rows() == before, f"the drop kept the row of the copy it placed first, {placed[0]}"
     recorded = (storage.read_manifest(user_key, target) or {}).get("outputs") or []
     assert [entry for entry in recorded if entry.get("node_id") in {"loader-1", "a-copy"}] == [], recorded
