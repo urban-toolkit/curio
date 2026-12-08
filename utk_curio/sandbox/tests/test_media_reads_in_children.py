@@ -162,3 +162,55 @@ def test_a_read_takes_at_most_64_files_open(monkeypatch, tmp_path):
     assert MAX_HELD_FILES == 64
     assert (refused.value.status, refused.value.code) == (400, "too-many-files")
     assert opened == [], "a file was opened"
+
+
+def _still_open(held):
+    """Which of *held*, ``(descriptor, device, inode)`` as each file was
+    taken open, still holds that file in this process."""
+    still = []
+    for fd, device, inode in held:
+        try:
+            status = os.fstat(fd)
+        except OSError:
+            continue
+        if (status.st_dev, status.st_ino) == (device, inode):
+            still.append(fd)
+    return still
+
+
+def test_the_files_a_read_takes_open_are_closed_when_it_ends_or_one_is_refused(monkeypatch, tmp_path):
+    """Each file a read takes open is closed once the read ends; and when
+    one of its files cannot be taken open, a link here, the read is refused,
+    422, and each file taken open before it is closed then."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.reads import ReadRefused, held_file
+
+    folder = tmp_path / "collection"
+    folder.mkdir()
+    for name in ("a.png", "b.png"):
+        _a_picture(folder / name, size=(8, 8))
+    (folder / "c.png").symlink_to(folder / "a.png")
+    held = []
+    real = reads.open_held
+
+    def taken_open(path, beneath):
+        fd = real(path, beneath)
+        status = os.fstat(fd)
+        held.append((fd, status.st_dev, status.st_ino))
+        return fd
+
+    monkeypatch.setattr(reads, "open_held", taken_open)
+
+    def files(*names):
+        return [held_file(str(folder / name), str(folder)) for name in names]
+
+    result = reads.read("collection.probe", files("a.png", "b.png"), {"kinds": ["image", "image"]})
+    result.close()
+    after_the_read, read_held = _still_open(held), list(held)
+    held.clear()
+    with pytest.raises(ReadRefused) as refused:
+        reads.read("collection.probe", files("a.png", "b.png", "c.png"), {"kinds": ["image"] * 3})
+
+    assert (len(read_held), after_the_read) == (2, []), "a file the read took open is still open once it ended"
+    assert (refused.value.status, refused.value.code) == (422, "unreadable"), str(refused.value)
+    assert (len(held), _still_open(held)) == (2, []), "a file taken open before the one refused is still open"
