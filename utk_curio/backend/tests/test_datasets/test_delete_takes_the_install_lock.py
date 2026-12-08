@@ -24,7 +24,6 @@ from __future__ import annotations
 import errno
 import io
 import os
-import threading
 from pathlib import Path
 
 import pytest
@@ -35,12 +34,12 @@ from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_hea
 from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
     PLAY_BYTES,
     STEP_SECONDS,
+    _AskOrEnd,
     _held_at,
     _hers,
     _left_of,
     _output_in,
     _release_and_join,
-    _signal_at_the_install_lock,
     _start,
 )
 
@@ -82,8 +81,7 @@ def test_a_delete_that_starts_while_a_play_installs_the_output_waits_and_removes
     dataset_id = installer.computed_dataset_id("count", "streets")
     user_key = _user_dir_key(alice)
     reached, release = _held_at(monkeypatch, installer, "replace_manifest", "play")
-    settled = threading.Event()
-    _signal_at_the_install_lock(monkeypatch, "delete", settled)
+    delete_step = _AskOrEnd(monkeypatch, "delete", release)
 
     def play():
         with file_db_app.app_context():
@@ -94,15 +92,15 @@ def test_a_delete_that_starts_while_a_play_installs_the_output_waits_and_removes
     threads: list = []
     try:
         played = _start(threads, "play", play)
-        reached_in_time = reached.wait(STEP_SECONDS)
-        assert reached_in_time, "the play never reached its manifest"
-        deleted = _start(threads, "delete", lambda: _delete(file_db_app, dataset_id), ended=settled)
-        settled_in_time = settled.wait(STEP_SECONDS)
-        assert settled_in_time, "the delete neither asked for the install lock nor ended"
+        reached.wait(STEP_SECONDS)
+        deleted = _start(threads, "delete", delete_step.run(lambda: _delete(file_db_app, dataset_id)))
+        delete_step.came.wait(STEP_SECONDS)
     finally:
         _release_and_join(threads, release)
 
-    assert (played.get("value"), deleted.get("value")) == (f"{dataset_id}@1", (200, True, "")), (played, deleted)
+    assert (reached.is_set(), delete_step.while_held, played.get("value"), deleted.get("value")) == (
+        True, True, f"{dataset_id}@1", (200, True, ""),
+    ), (played, deleted)
     assert _left_of(alice, dataset_id) == []
 
 

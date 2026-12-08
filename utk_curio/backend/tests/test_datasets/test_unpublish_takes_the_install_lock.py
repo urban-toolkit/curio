@@ -158,18 +158,41 @@ def _held_at(monkeypatch, module, name: str, thread_name: str, when=None):
     return reached, release
 
 
-def _signal_at_the_install_lock(monkeypatch, thread_name: str, asked: threading.Event) -> None:
-    """Set *asked* when *thread_name* asks for a folder's install lock."""
-    real = installer.output_install_lock
+class _AskOrEnd:
+    """The first ask of the thread *thread_name* for a folder's install
+    lock, or its end, which :meth:`run` records, whichever comes first:
+    ``came`` is set as it comes there, and ``while_held`` says whether
+    *release* was not set yet then, so whether the action held until
+    *release* still held its locks (None until it came)."""
 
-    @contextlib.contextmanager
-    def observed(dest):
-        if threading.current_thread().name == thread_name:
-            asked.set()
-        with real(dest):
-            yield
+    def __init__(self, monkeypatch, thread_name: str, release: threading.Event):
+        self.release = release
+        self.came = threading.Event()
+        self.while_held: bool | None = None
+        real = installer.output_install_lock
 
-    monkeypatch.setattr(installer, "output_install_lock", observed)
+        @contextlib.contextmanager
+        def observed(dest):
+            if threading.current_thread().name == thread_name:
+                self._record()
+            with real(dest):
+                yield
+
+        monkeypatch.setattr(installer, "output_install_lock", observed)
+
+    def _record(self) -> None:
+        if not self.came.is_set():
+            self.while_held = not self.release.is_set()
+            self.came.set()
+
+    def run(self, work):
+        """*work*, with its end recorded."""
+        def ran():
+            try:
+                return work()
+            finally:
+                self._record()
+        return ran
 
 
 def _release_and_join(threads: list, release: threading.Event) -> None:
@@ -194,20 +217,19 @@ def test_two_unpublishes_of_one_entry_at_once_leave_her_the_entrys_whole_copy(
         monkeypatch, shutil, "copyfile", "first",
         lambda _source, target, *_args, **_kwargs: Path(target).name == "out.csv",
     )
-    settled = threading.Event()
-    _signal_at_the_install_lock(monkeypatch, "second", settled)
+    second_step = _AskOrEnd(monkeypatch, "second", release)
     threads: list = []
     try:
         first = _start(threads, "first", lambda: _unpublish(file_db_app, dataset_id))
-        reached_in_time = reached.wait(STEP_SECONDS)
-        assert reached_in_time, "the first unpublish never copied the entry's data file"
-        second = _start(threads, "second", lambda: _unpublish(file_db_app, dataset_id), ended=settled)
-        settled_in_time = settled.wait(STEP_SECONDS)
-        assert settled_in_time, "the second unpublish neither asked for the install lock nor ended"
+        reached.wait(STEP_SECONDS)
+        second = _start(threads, "second", second_step.run(lambda: _unpublish(file_db_app, dataset_id)))
+        second_step.came.wait(STEP_SECONDS)
     finally:
         _release_and_join(threads, release)
 
-    assert (first.get("value"), second.get("value")) == ((200, ""), (200, "")), (first, second)
+    assert (reached.is_set(), second_step.while_held, first.get("value"), second.get("value")) == (
+        True, True, (200, ""), (200, ""),
+    ), (first, second)
     assert (_output_in(_hers(alice, dataset_id)), _left_of(alice, dataset_id)) == (
         ("data/out.csv", ENTRY_BYTES), [f"{dataset_id}@1"],
     )
@@ -227,8 +249,7 @@ def test_an_unpublish_that_starts_while_a_play_installs_the_output_waits_and_kee
     _published(catalog, dataset_id, str(alice))
     user_key = _user_dir_key(alice)
     reached, release = _held_at(monkeypatch, installer, "replace_manifest", "play")
-    settled = threading.Event()
-    _signal_at_the_install_lock(monkeypatch, "unpublish", settled)
+    unpublish_step = _AskOrEnd(monkeypatch, "unpublish", release)
 
     def play():
         with file_db_app.app_context():
@@ -239,15 +260,15 @@ def test_an_unpublish_that_starts_while_a_play_installs_the_output_waits_and_kee
     threads: list = []
     try:
         played = _start(threads, "play", play)
-        reached_in_time = reached.wait(STEP_SECONDS)
-        assert reached_in_time, "the play never reached its manifest"
-        unpublished = _start(threads, "unpublish", lambda: _unpublish(file_db_app, dataset_id), ended=settled)
-        settled_in_time = settled.wait(STEP_SECONDS)
-        assert settled_in_time, "the unpublish neither asked for the install lock nor ended"
+        reached.wait(STEP_SECONDS)
+        unpublished = _start(threads, "unpublish", unpublish_step.run(lambda: _unpublish(file_db_app, dataset_id)))
+        unpublish_step.came.wait(STEP_SECONDS)
     finally:
         _release_and_join(threads, release)
 
-    assert (played.get("value"), unpublished.get("value")) == (f"{dataset_id}@1", (200, "")), (played, unpublished)
+    assert (reached.is_set(), unpublish_step.while_held, played.get("value"), unpublished.get("value")) == (
+        True, True, f"{dataset_id}@1", (200, ""),
+    ), (played, unpublished)
     assert (_output_in(_hers(alice, dataset_id)), _left_of(alice, dataset_id)) == (
         ("data/play.csv", PLAY_BYTES), [f"{dataset_id}@1"],
     )
