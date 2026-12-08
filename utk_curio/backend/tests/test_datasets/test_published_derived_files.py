@@ -59,7 +59,8 @@ the colour its code names and returns the row it derived, as
   holds whole, with its index row;
 - an owner's Apply whose dataflow finds no room to list the dataset once its
   folder is copied answers 409, and her store keeps the copy whole, with its
-  index row, unlisted;
+  index row, unlisted; her Apply again answers 200 and lists it, from that
+  copy and that row;
 - an open whose copy of a dataset cut short in the store cannot be removed
   says why that dataset did not come;
 - unpublishing leaves the publisher's newer output in her store as it is.
@@ -1973,7 +1974,9 @@ def test_an_apply_whose_dataset_cannot_be_listed_keeps_its_whole_copy_in_her_sto
     uploaded. Her Apply copies the table's folder into her store, which held
     none, and then the dataflow finds no room to list the table: the Apply
     answers 409 in words that say why, her dataflow does not list the table,
-    and her store keeps the table's folder whole, with its index row."""
+    and her store keeps the table's folder whole, with its index row. Her
+    Apply again, once the dataflow has room, answers 200 and lists the
+    table, from the same folder and index row."""
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
     from utk_curio.backend.app.datasets.repositories import index as index_repo
     from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
@@ -2000,6 +2003,7 @@ def test_an_apply_whose_dataset_cannot_be_listed_keeps_its_whole_copy_in_her_sto
     hers = dataset_dir(alices, f"{dataset_id}@1")
     data_file = _output_in(dataset_dir(_key(bob), f"{dataset_id}@1"))[0]
     listings = []
+    lists = InstalledDatasetRepository.mutate_refs
 
     def no_room_to_list(*_args, **_kwargs):
         """The dataflow's listing of the table: no room for it."""
@@ -2017,6 +2021,18 @@ def test_an_apply_whose_dataset_cannot_be_listed_keeps_its_whole_copy_in_her_sto
     assert dataset_id not in _listed_in(alices, flow)
     assert (_output_in(hers), index_repo.get_by_dir(alices, hers.name) is not None) == ((data_file, table), True), (
         "her store lost the folder, or the row, of the table her Apply copied whole"
+    )
+    row = index_repo.get_by_dir(alices, hers.name)
+    kept = (folder_links.inodes(hers), row.id, row.dataset_id)
+    monkeypatch.setattr(InstalledDatasetRepository, "mutate_refs", lists)
+
+    again = _answer(client.post(f"/api/dataflows/{flow}/datasets/requests/{request['proposalId']}/apply",
+                                headers=auth_headers(alice_sign_in)))
+
+    assert (again.status, dataset_id in _listed_in(alices, flow)) == (200, True), again
+    row = index_repo.get_by_dir(alices, hers.name)
+    assert (folder_links.inodes(hers), row.id, row.dataset_id) == kept, (
+        "her Apply again copied the table anew, or wrote its index row anew"
     )
 
 
