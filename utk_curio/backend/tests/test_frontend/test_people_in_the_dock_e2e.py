@@ -15,7 +15,7 @@ banner. Every stack serves this: there is no switch for it.
 Every guest signs in to the one shared guest account, and so does every tab of
 a Curio with no sign-in, so the room numbers that account's tabs: two of them on
 one dataflow each see the other's chip, named and colored by its number. That
-test runs on every stack, with sign-in or without.
+test runs on a stack with sign-in and on one without.
 """
 
 from __future__ import annotations
@@ -151,7 +151,7 @@ def room(app_frontend: "FrontendPage", current_server: str, browser):
 
 @pytest.fixture()
 def any_room(app_frontend: "FrontendPage", current_server: str, browser):
-    """A room on any stack, with sign-in or without."""
+    """A room on a stack with sign-in or without."""
     opened = _Room(app_frontend.base_url, current_server, browser)
     try:
         yield opened

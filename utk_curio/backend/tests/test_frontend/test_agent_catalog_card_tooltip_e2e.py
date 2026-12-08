@@ -28,6 +28,7 @@ from __future__ import annotations
 import re
 import time
 
+import pytest
 from playwright.sync_api import expect
 
 from .test_tools_rail_fits import CLICK_POINT_JS, _box_text
@@ -35,10 +36,11 @@ from .utils import (
     api_json,
     hover_until_tooltip_says,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_db_login,
 )
+
+# The test signs in and installs agents into its own dataflow.
+pytestmark = pytest.mark.accounts
 
 #: Short enough that the In project list scrolls.
 VIEWPORT = {"width": 1280, "height": 600}
@@ -129,8 +131,6 @@ def test_resting_on_the_top_cards_square_leaves_browse_all_clickable(
     """With the first card's square scrolled to the top of the In project list
     and the pointer resting on it until its tooltip shows, a click on the lower
     half of Browse all opens that tab."""
-    require_project_page()
-    require_user_auth()
     context = browser.new_context(viewport=VIEWPORT)
     page = context.new_page()
     # The drawer slides in at once.
