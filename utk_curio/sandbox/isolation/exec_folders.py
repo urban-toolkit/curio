@@ -1085,17 +1085,23 @@ def prepare_account_work(path, uid, *, docs=None) -> str:
     """Make the folder of an account, *path* (``exec-scratch/users/<key>``),
     ready for a run of its system account *uid*: the account's, at
     :data:`ACCOUNT_FOLDER_MODE` (:func:`_account_folder_in`), holding its
-    :data:`WORK` folder, its own alone at ``0700``, with a ``docs`` link to
-    *docs* as :func:`prepare_account` lays one, all by descriptor. A link,
-    or anything else that is not a folder, where ``work`` belongs is removed
-    and a folder made in its place. Returns the path of ``work``, where the
-    run works."""
+    :data:`MEDIA` folder, settled as the account's before the run, whoever
+    made it (:func:`_account_media`), so the runs of the editors it invited
+    pass through it to what the server keeps there, and its :data:`WORK`
+    folder, its own alone at ``0700``, with a ``docs`` link to *docs* as
+    :func:`prepare_account` lays one, all by descriptor. A link, or anything
+    else that is not a folder, where ``media`` or ``work`` belongs is removed
+    and a folder made in its place; a ``media`` or ``work`` folder of
+    another owner stops the run (:class:`LinkRefused`). Returns the path of
+    ``work``, where the run works."""
     path = os.fspath(path)
     users_path, key = os.path.split(os.path.abspath(path))
     if os.path.basename(users_path) != USERS:
         raise ValueError(f"not an account's folder: {path}")
     with users_folder(os.path.dirname(users_path)) as users, \
             _account_folder_in(users, key, uid, create=True) as account:
+        with _account_media(account, uid):
+            pass
         try:
             work = account.child(WORK, create=True, mode=0o700, owner=uid, group=uid)
         except LinkRefused:
