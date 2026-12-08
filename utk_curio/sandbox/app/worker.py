@@ -1733,13 +1733,20 @@ def _keep_js_value(kind, text, node_type, session_id):
     return art_id
 
 
+#: How the JSON of a list whose first element is an object starts: its
+#: bracket, any white space, then a brace.
+_LIST_OF_OBJECTS = re.compile(r'\[[ \t\n\r]*\{')
+
+
 def _may_be_a_table(kind, text):
     """Whether the list or dict a JavaScript node returned, *text* its JSON
     (:func:`_js_result`), may be a table
     (``parsers.js_value_to_saveable_frame``), told without parsing it: a
-    list whose first element is an object, or a dict that names a
-    FeatureCollection."""
-    return text.startswith('[{') if kind == 'list' else '"FeatureCollection"' in text
+    list whose first element is an object, white space after its bracket
+    or none (``test_confined_reads.py``'s
+    ``test_a_javascript_list_of_objects_written_with_white_space_after_its_bracket_is_saved_as_a_dataset``),
+    or a dict that names a FeatureCollection."""
+    return _LIST_OF_OBJECTS.match(text) is not None if kind == 'list' else '"FeatureCollection"' in text
 
 
 def _js_dataset(art_id, node_type, session_id, read_isolation):
