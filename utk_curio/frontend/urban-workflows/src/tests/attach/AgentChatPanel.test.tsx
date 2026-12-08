@@ -1505,7 +1505,7 @@ describe("AgentChatPanel changes, reviews + tool activity (memo dev/41)", () => 
 
 /** The reason the egress policy gives for a non-public address (#447). */
 const REFUSAL =
-  "refused by the egress policy: host '127.0.0.1' resolves to a non-public address (127.0.0.1) - refused";
+  "refused by the egress policy: host '127.0.0.1' resolves to a non-public address - refused";
 
 /** An agent reply as the server saves it, with the run's execution record
  * (pins, duration, usage) plus *execution*'s fields. */

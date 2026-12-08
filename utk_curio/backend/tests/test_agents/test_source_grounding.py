@@ -7,6 +7,8 @@ network, no store."""
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from utk_curio.backend.app.agents.application import source_grounding as sg
@@ -599,6 +601,42 @@ class TestVerdicts:
         verdict = sg.check_grounding(code, "python", ctx)
         assert verdict.ok and verdict.source["kind"] == "mixed"
         assert len(verdict.source["refs"]) == 2
+
+
+class TestARefusedUrlsNoteGivesTheHostAndTheReason:
+    """A URL in code whose host resolves to an address the address check
+    refuses is refused, and the note a model reads, the violation and the
+    refusal text that holds it, gives the host and the policy's reason; the
+    server's log has the address. The probe is the runtime's
+    (``verify.verify_external_source``), with only its name lookup stood
+    in for."""
+
+    def test_the_note_gives_the_host_and_the_reason_and_the_log_has_the_address(self, monkeypatch, caplog):
+        from utk_curio.backend.app.agents.application import verify
+        from utk_curio.backend.app.common import egress_policy
+
+        host, address = "grounding-refused.example", "10.213.17.43"
+
+        def _lookup(name):
+            if name == host:
+                return [address]
+            raise OSError(f"unknown host {name}")
+
+        caplog.set_level(logging.WARNING, logger="utk_curio.backend.app.common.egress_policy")
+        monkeypatch.setattr(egress_policy, "_default_resolver", _lookup)
+        ctx = _ctx(is_data_loading=True, probe=lambda url: verify.verify_external_source(url))
+
+        verdict = sg.check_grounding(
+            f'import requests\nr = requests.get("https://{host}/data.json")\nreturn r.json()', "python", ctx,
+        )
+        text = sg.refusal_text(verdict, ctx)
+
+        assert address not in text and not any(address in violation for violation in verdict.violations), text
+        assert verdict.ok is False
+        assert f"refused by the egress policy (host '{host}' resolves to a non-public address" in text, text
+        assert any(host in record.getMessage() and address in record.getMessage() for record in caplog.records), (
+            [record.getMessage() for record in caplog.records]
+        )
 
 
 class TestRefusalText:

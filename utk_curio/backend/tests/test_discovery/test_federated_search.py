@@ -226,3 +226,43 @@ class TestBounds:
 
 def _row(rid: str) -> DiscoveryResource:
     return DiscoveryResource(source_id="source.a.b", resource_id=rid, name=rid)
+
+
+class TestARefusedLegGivesTheHostAndThePolicysReason:
+    """A portal whose host resolves to an address the address check refuses
+    is a ``refused`` leg, whose detail gives the host and the policy's
+    reason. The server's log has the address."""
+
+    def test_a_portal_whose_host_the_check_refuses_is_a_refused_leg_with_the_host_and_the_reason(
+        self, tmp_path, monkeypatch, caplog,
+    ):
+        """The leg goes through the network transport, whose request the
+        real check refuses: the stand-in lookup resolves the portal's host
+        to a private address."""
+        import logging
+
+        from utk_curio.backend.app.common import egress_policy
+        from utk_curio.backend.app.discovery.infrastructure.transport import HttpDiscoveryTransport
+        from utk_curio.backend.tests.test_discovery.conftest import a_manifest, write_source
+
+        host, address = "leg-portal.example", "10.213.17.43"
+
+        def _resolve(name):
+            if name == host:
+                return [address]
+            raise OSError(f"no stand-in answer for {name}")
+
+        portal = load_source_manifest(write_source(tmp_path, "source.test.leg@1", a_manifest(
+            id="source.test.leg", name="Leg Portal",
+            provider={"type": "ckan", "baseUrl": f"https://{host}", "options": {}})))
+        monkeypatch.setattr(egress_policy, "_default_resolver", _resolve)
+        caplog.set_level(logging.WARNING, logger="utk_curio.backend.app.common.egress_policy")
+        _rows, legs = browse(transport_for=lambda _m: HttpDiscoveryTransport()).search_all(
+            [portal], SearchQuery(text="trees")
+        )
+        leg = legs[0]
+        assert leg["status"] == "refused", leg
+        assert address not in leg["detail"], leg
+        assert host in leg["detail"] and "non-public address" in leg["detail"], leg
+        messages = [record.getMessage() for record in caplog.records]
+        assert any(host in message and address in message for message in messages), messages

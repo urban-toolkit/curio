@@ -34,6 +34,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import logging
 import re
 import shutil
 import stat
@@ -546,6 +547,38 @@ def test_the_download_goes_through_the_egress_policy(pip_tree, monkeypatch):
 
     assert github.urls == []
     assert "non-public address" in str(raised.value)
+    assert not (m.fetched_root(COMMIT) / SIDEWALK).exists()
+
+
+def test_a_refused_download_gives_the_host_and_the_reason_and_the_log_has_the_address(pip_tree, monkeypatch, caplog):
+    """A download whose host resolves to an address the address check
+    refuses fails with a message that gives the host and the policy's
+    reason, and so does what ``failures()`` keeps for a node's run to fail
+    with; the server's log has the address."""
+    m = pip_tree.module
+    address = "10.213.17.43"
+
+    def _lookup(host):
+        if host == "raw.githubusercontent.com":
+            return [address]
+        raise OSError(f"unknown host {host}")
+
+    caplog.set_level(logging.WARNING, logger="utk_curio.backend.app.common.egress_policy")
+    github = FakeGitHub(contents={SIDEWALK: PAYLOAD}).serve(monkeypatch)
+    monkeypatch.setattr(m, "resolver", _lookup)
+
+    with m.failures() as kept, pytest.raises(m.LeftOutFileUnavailable) as raised:
+        m.fetch(SIDEWALK, pip_tree.shipped)
+
+    message = str(raised.value)
+    assert address not in message and address not in "".join(kept.values()), (message, kept)
+    assert kept == {SIDEWALK: message}
+    assert "host 'raw.githubusercontent.com' resolves to a non-public address" in message, message
+    assert any(
+        "raw.githubusercontent.com" in record.getMessage() and address in record.getMessage()
+        for record in caplog.records
+    ), [record.getMessage() for record in caplog.records]
+    assert github.urls == []
     assert not (m.fetched_root(COMMIT) / SIDEWALK).exists()
 
 
