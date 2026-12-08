@@ -62,9 +62,16 @@ class InstallerError(Exception):
 
 @dataclass(frozen=True)
 class InstallResult:
+    """What an install put in the store: the dataset's manifest and its
+    folder, with *replaced* as each installer sets it. *made*, which only
+    :func:`install_dataset_from_catalog` sets, says the install made the
+    folder where the store held none: false where that install found the
+    folder whole and left it, or replaced a folder that was not whole."""
+
     manifest: DatasetManifest
     dest: Path
     replaced: bool
+    made: bool = False
 
 
 def _index(user_key: str, result: InstallResult) -> InstallResult:
@@ -191,7 +198,7 @@ def install_dataset_from_catalog(
 
     return _index(
         user_key,
-        InstallResult(manifest=load_dataset_manifest(dest), dest=dest, replaced=replaced),
+        InstallResult(manifest=load_dataset_manifest(dest), dest=dest, replaced=replaced, made=not replaced),
     )
 
 

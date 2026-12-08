@@ -999,7 +999,10 @@ class CatalogMutations:
         *,
         source_item: dict[str, Any] | None = None,
         node_title: str | None = None,
+        placed: list[Path] | None = None,
     ) -> dict[str, Any]:
+        # *placed*, when given, receives the folder a catalog dataset's copy
+        # made where the account's store held none (``InstallResult.made``).
         # "Install all layers": an OSM group id installs every member layer.
         if is_layer_group_id(dataset_id):
             return self._install_layer_group(dataflow_id, dataset_id)
@@ -1022,6 +1025,8 @@ class CatalogMutations:
             user_key = self._paths._user_key()
             try:
                 result = install_dataset_from_catalog(user_key, dir_name)
+                if placed is not None and result.made:
+                    placed.append(result.dest)
                 data_path = resolve_installed_data_path(user_key, result.manifest)
             except InstallerError as exc:
                 raise DatasetCatalogError(str(exc), exc.status) from exc
@@ -1366,9 +1371,12 @@ class CatalogMutations:
     def _install_layer_group(self, dataflow_id: str, group_id: str) -> dict[str, Any]:
         """Add each member of the layer group *group_id* to the dataflow, as
         an add of each. A member that cannot be added refuses the add in its
-        words, and what the add added before it is taken back: each member's
-        ref in the dataflow, and each copy it made in the account's store."""
-        from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, list_user_datasets
+        words, and what the add added before it is taken back: the ref of
+        each member it added to the dataflow, and each folder its copies made
+        where the account's store held none, with its index row
+        (``InstallResult.made``). A folder the store held stays: one found
+        whole as it was, and one that was not whole, which the add's copy
+        replaced, as that whole copy."""
         from utk_curio.backend.app.datasets.install import copy as dataset_copy
 
         member_ids = self._layer_group_member_ids(dataflow_id, group_id)
@@ -1376,20 +1384,19 @@ class CatalogMutations:
             raise DatasetCatalogError("Dataset not found", 404)
         user_key = self._paths._user_key()
         listed = {ref.get("datasetId") for ref in self.installed.list_refs(dataflow_id)}
-        held = {folder.name for folder in list_user_datasets(user_key) if _whole(folder)}
         added: list[dict[str, Any]] = []
+        placed: list[Path] = []
         try:
             for member_id in member_ids:
-                added.append(self.install_dataset(dataflow_id, member_id))
+                added.append(self.install_dataset(dataflow_id, member_id, placed=placed))
         except Exception:
             ids = {item.get("id") for item in added} - listed
-            copies = {item.get("dirName") for item in added} - held - {None}
             try:
                 if ids:
                     self.installed.mutate_refs(
                         dataflow_id, lambda refs: [r for r in refs if r.get("datasetId") not in ids],
                     )
-                dataset_copy.forget_placed(user_key, [dataset_dir(user_key, name) for name in sorted(copies)])
+                dataset_copy.forget_placed(user_key, placed)
             except Exception:  # noqa: BLE001 - the member's own error is the answer
                 logger.warning("Could not take back the layers of %s added to %s", group_id, dataflow_id,
                                exc_info=True)
