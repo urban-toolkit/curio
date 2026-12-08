@@ -1600,9 +1600,12 @@ def _wrapper_result(text):
     key outside a string is their end: the first one. Each part is what the
     wrapper writes before any of it is parsed: the logs a list of strings
     (:data:`_LOGS`), an error a string (:data:`_ERROR`), and the value a
-    list or dict, kept as its text, or one string, number or word
-    (:func:`_value_part`), white space around the error and the value
-    left out."""
+    list or dict whose brackets outside its strings close in turn, the first
+    at its end, kept as its text, or one string, number or word
+    (:func:`_value_part`), white space around the error and the value left
+    out (``test_confined_reads.py``'s
+    ``test_a_result_line_is_read_as_its_wrappers_only_when_its_value_closes_at_its_end``
+    and ``test_a_result_line_whose_error_is_no_string_is_not_read_as_its_wrappers``)."""
     import json
 
     for success, (start, key) in _RESULT_STARTS.items():
@@ -1633,12 +1636,17 @@ def _wrapper_result(text):
 def _value_part(text):
     """``(kept, value)`` of a result line's value, *text* its JSON, white
     space around it left out: a list or dict kept as ``(kind, its text)``,
-    unparsed, its value None; else one string, number or word
-    (:data:`_SCALAR`) parsed as its value, with nothing kept. Raises
-    ``ValueError`` for any other text."""
+    unparsed, its value None, when its bytes show its brackets close in turn,
+    the first at its end (``json_bytes.one_list_or_dict``); else one string,
+    number or word (:data:`_SCALAR`) parsed as its value, with nothing kept.
+    Raises ``ValueError`` for any other text."""
     import json
 
+    from utk_curio.common.json_bytes import one_list_or_dict
+
     if text[:1] in ('[', '{'):
+        if not one_list_or_dict(text.encode('utf-8')):
+            raise ValueError("a list or dict whose brackets do not close in turn at its end")
         return ('list' if text[0] == '[' else 'dict', text), None
     if _SCALAR.fullmatch(text) is None:
         raise ValueError("a value that is no list, dict, string, number or word")

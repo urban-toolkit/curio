@@ -4,6 +4,10 @@ that the backend and the sandbox both import.
 - :func:`json_items`: how many rows the text holds as a dataset counts them,
   which the backend's row count of a JSON dataset reads
   (``file_meta.count_file``).
+- :func:`one_list_or_dict`: whether the text is one list or dict whose
+  brackets close at its end, which the sandbox asks of the value of a
+  JavaScript node's result line before it keeps it as its text
+  (``worker._value_part``).
 """
 from __future__ import annotations
 
@@ -68,6 +72,17 @@ def json_items(text: bytes) -> int | None:
     if body[:1] == b"{":
         return 1
     return 0 if _NO_ITEMS.fullmatch(body) else commas + 1
+
+
+def one_list_or_dict(text: bytes) -> bool:
+    """Whether the JSON *text* is one list or dict, told from its bytes as
+    :func:`json_items` tells them, none of it parsed: white space aside, it
+    starts with a bracket or a brace, leaves no string open, holds outside
+    its strings only bytes JSON holds there, and its brackets and braces
+    outside its strings close in turn, the first at its end. A text whose
+    brackets close so but that is no JSON within them, such as ``[1 2]``,
+    passes too."""
+    return text.lstrip(_WHITE_SPACE)[:1] in (b"[", b"{") and json_items(text) is not None
 
 
 def _outside_strings(text: bytes) -> bytes | None:
