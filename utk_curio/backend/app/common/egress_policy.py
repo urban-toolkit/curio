@@ -20,10 +20,10 @@ Default-deny:
 :class:`PinnedTransport` applies the same check inside an httpx2 client: each
 request's host is resolved once, and the connection goes to an address that
 lookup returned and the check passed. The agents' egress session applies it
-to each connection it opens, but a SOCKS proxy's, for any URL but the
-operator's own (``agents/infrastructure/egress.py``): the connection's own
-lookup goes through :func:`public_addresses`, and only an address it passed
-is dialled.
+to each connection it opens, but a SOCKS proxy's, for any URL but one on
+the web search provider's origin (``agents/infrastructure/egress.py``): the
+connection's own lookup goes through :func:`public_addresses`, and only an
+address it passed is dialled.
 
 The resolver is injectable so tests never touch the network.
 """
@@ -325,8 +325,8 @@ def public_addresses(host: str, *, resolver=None) -> list[str]:
     The one check of a host's addresses: :func:`check_url` runs it, and so
     does each connection that dials only an address it returned, so no other
     lookup of the name can send that connection elsewhere: a connection the
-    agents' egress session opens, but a SOCKS proxy's, for any URL but the
-    operator's own, on that connection's own lookup
+    agents' egress session opens, but a SOCKS proxy's, for any URL but one
+    on the web search provider's origin, on that connection's own lookup
     (``agents/infrastructure/egress.py``), :class:`PinnedTransport`'s, and
     the bucket mount proxy's (``discovery/infrastructure/mount_proxy.py``).
     """
@@ -541,9 +541,9 @@ def confirm_peer(resp, url: str, trusted_host=None) -> None:
     """Re-check the address we actually connected to, after connecting.
 
     The second check of a connection the agents' egress session makes:
-    each connection it opens, but a SOCKS proxy's, for any URL but the
-    operator's own, looks the host up again and dials only an address
-    :func:`public_addresses` passed on that lookup
+    each connection it opens, but a SOCKS proxy's, for any URL but one on
+    the web search provider's origin, looks the host up again and dials
+    only an address :func:`public_addresses` passed on that lookup
     (``agents/infrastructure/egress.py``'s ``_connect``), and this check
     reads the address the answer came from, before any of its body is read.
     Through an HTTP proxy the environment names, the proxy looks the host
@@ -554,9 +554,11 @@ def confirm_peer(resp, url: str, trusted_host=None) -> None:
     A response whose peer cannot be read (:func:`_peer_address`) is refused
     too: the check passes only an address it read and found public.
 
-    The operator's URL is exempt only as :func:`check_url` reads *url*
-    (:func:`_read`, :func:`_trusted_key`): a URL with no single reading is
-    exempt from nothing.
+    The web search provider's origin, *trusted_host*, is exempt: the one
+    ``--agent-search-url`` names, or DuckDuckGo's API when none is set. It
+    is exempt only as :func:`check_url` reads *url* (:func:`_read`,
+    :func:`_trusted_key`): a URL with no single reading is exempt from
+    nothing.
     """
     read = _read(url)
     host = read[1] if read is not None else ""

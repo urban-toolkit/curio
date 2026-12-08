@@ -408,8 +408,10 @@ def _transports():
     }
 
 
-#: A public address, and two private ones, as the stand-in lookups give them.
+#: Two public addresses, and two private ones, as the stand-in lookups give
+#: them.
 _A_PUBLIC_ADDRESS = "93.184.216.34"
+_ANOTHER_PUBLIC_ADDRESS = "93.184.216.35"
 _A_PRIVATE_ADDRESS = "10.0.0.9"
 _ANOTHER_PRIVATE_ADDRESS = "192.168.0.9"
 
@@ -421,11 +423,14 @@ class _Network:
 
     Each lookup of a name :meth:`answer` set gives the next of its answers,
     the last for every lookup after it; an address gives itself; any other
-    name goes to the socket guard (``tests/netguard.py``). A dial of an
-    address :meth:`route` names lands on a server on 127.0.0.1; any other
-    dial of the test's thread is refused. :attr:`lookups` keeps each name
-    looked up, :attr:`dials` each ``(address, port)`` the test's thread
-    dialled, and :attr:`made` counts the sockets it made."""
+    name goes to the socket guard (``tests/netguard.py``). An IPv6 address
+    written with a scope (``fe80::1%7``) is answered with that scope id, as
+    a lookup answers it. A dial of an address :meth:`route` names lands on
+    a server on 127.0.0.1; any other dial of the test's thread is refused.
+    :attr:`lookups` keeps each name looked up, :attr:`dials` each address
+    the test's thread dialled, whole (``(address, port)``, and an IPv6
+    address's flow info and scope id after them), and :attr:`made` counts
+    the sockets it made."""
 
     def __init__(self, monkeypatch) -> None:
         import socket
@@ -441,12 +446,11 @@ class _Network:
         guarded_dial, make = socket.socket.connect, socket.socket.__init__
 
         def _dial(sock, address, *args, **kwargs):
-            where = tuple(address[:2])
-            landing = self._routes.get(where)
+            landing = self._routes.get(tuple(address[:2]))
             if threading.get_ident() == self._thread:
-                self.dials.append(where)
+                self.dials.append(tuple(address))
                 if landing is None:
-                    raise ConnectionRefusedError(f"no dial of {where} is routed in this test")
+                    raise ConnectionRefusedError(f"no dial of {tuple(address)} is routed in this test")
             return guarded_dial(sock, landing or address, *args, **kwargs)
 
         def _made(sock, *args, **kwargs):
@@ -470,8 +474,6 @@ class _Network:
         self._routes[(address, port)] = ("127.0.0.1", port if to is None else to)
 
     def _lookup(self, host, port, *args, **kwargs):
-        import socket
-
         try:
             ipaddress.ip_address(host)
             given = [host]
@@ -486,11 +488,18 @@ class _Network:
                 given = given()
             if isinstance(given, BaseException):
                 raise given
-        return [
-            (socket.AF_INET6, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, port or 0, 0, 0))
-            if ":" in address else (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, port or 0))
-            for address in given
-        ]
+        return [self._answer_of(address, port or 0) for address in given]
+
+    @staticmethod
+    def _answer_of(address: str, port: int) -> tuple:
+        """*address* at *port*, as a lookup answers it: an IPv6 address
+        written with a scope (``%`` and a number) with that scope id."""
+        import socket
+
+        if ":" not in address:
+            return (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, port))
+        address, _, scope = address.partition("%")
+        return (socket.AF_INET6, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, port, 0, int(scope or 0)))
 
 
 @pytest.fixture
@@ -557,21 +566,24 @@ class TestThePeerCheckOverARealConnection:
 
 class _Recorded(BaseHTTPRequestHandler):
     """A small JSON 200, or for ``/moved`` a 302 to ``rebind.example`` on the
-    server's own port; each request is kept as ``(method, path, Host)``
-    (``tls_servers.Server``'s ``requests``)."""
+    server's own port, or for ``/short`` a 200 that says its body is 64
+    bytes, sends 2 and closes its connection; each request is kept as
+    ``(method, path, Host)`` (``tls_servers.Server``'s ``requests``)."""
 
     protocol_version = "HTTP/1.1"
 
     def do_GET(self):  # noqa: N802 - the handler's name for a GET
         self.server.test_server.requests.append(("GET", self.path, self.headers.get("Host")))
-        moved = self.path == "/moved"
+        moved, short = self.path == "/moved", self.path == "/short"
         self.send_response(302 if moved else 200)
         if moved:
             self.send_header("Location", f"http://rebind.example:{self.server.server_address[1]}/next")
         self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", "2")
+        self.send_header("Content-Length", "64" if short else "2")
         self.end_headers()
         self.wfile.write(b"{}")
+        if short:
+            self.close_connection = True
 
     def log_message(self, *args):
         pass
@@ -614,15 +626,17 @@ def _sent_through(call: str, url: str, **kwargs):
 
 
 class TestAConnectionDialsOnlyWhatTheCheckPassed:
-    """Each connection an egress session opens, but one to the operator's own
-    URL, looks its host up and dials only an address the address check
-    passed (``public_addresses``): through the real session
+    """Each connection an egress session opens, but one to the web search
+    provider's origin, looks its host up and dials only an address the
+    address check passed (``public_addresses``): through the real session
     (``egress._session_type``), its lookups and dials stood in for
     (:class:`_Network`). A host whose name the check saw public, and whose
     connection's lookup then gives an address the check refuses, or none,
     is refused before anything is dialled, in the check's words, as an
     ``EgressRefused``, never a connection error, and no socket is made, so
-    none is left open."""
+    none is left open. Each address a connection dials is dialled as its
+    lookup gave it, in the lookup's order, the next when one cannot be
+    reached."""
 
     @pytest.mark.parametrize("call", ["fetch", "download", "metadata"])
     def test_a_name_that_turns_private_at_the_connection_is_never_dialled(self, network, start_server, call):
@@ -642,9 +656,10 @@ class TestAConnectionDialsOnlyWhatTheCheckPassed:
 
     @pytest.mark.parametrize("call", ["fetch", "download"])
     def test_a_redirects_next_hop_is_checked_at_its_connection(self, network, start_server, call):
-        """The operator's own URL, dialled unchecked, moves the request to
-        another host, whose check's lookup gives a public address and whose
-        connection's a private one: the exemption is that URL's alone."""
+        """The web search provider's origin, dialled unchecked, moves the
+        request to another host, whose check's lookup gives a public address
+        and whose connection's a private one: the exemption is that
+        origin's alone."""
         server = start_server()
         url = f"http://search.internal:{server.port}/moved"
         network.answer("search.internal", [_A_PRIVATE_ADDRESS])
@@ -710,7 +725,22 @@ class TestAConnectionDialsOnlyWhatTheCheckPassed:
         assert network.dials == [(_A_PUBLIC_ADDRESS, server.port)]
         assert (server.names, server.requests) == ([name], [])
 
-    def test_the_operators_own_url_is_dialled_unchecked(self, network, start_server):
+    def test_the_next_checked_address_is_dialled_when_one_cannot_be_reached(self, network, start_server):
+        """Every address of the lookup is checked, then dialled in its
+        order: the first is not reached, and the second answers."""
+        server = start_server()
+        network.answer("two.example", [_A_PUBLIC_ADDRESS, _ANOTHER_PUBLIC_ADDRESS])
+        network.route(_ANOTHER_PUBLIC_ADDRESS, server.port)
+        answer = egress._session_request("GET", f"http://two.example:{server.port}/data", timeout=5)
+        try:
+            assert (answer.status_code, answer.content) == (200, b"{}")
+        finally:
+            answer.close()
+        assert network.lookups == ["two.example"]
+        assert network.dials == [(_A_PUBLIC_ADDRESS, server.port), (_ANOTHER_PUBLIC_ADDRESS, server.port)]
+        assert server.requests == [("GET", "/data", f"two.example:{server.port}")]
+
+    def test_the_web_search_providers_origin_is_dialled_unchecked(self, network, start_server):
         server = start_server()
         url = f"http://search.internal:{server.port}/search?q=x"
         network.answer("search.internal", [_A_PRIVATE_ADDRESS])
@@ -721,11 +751,25 @@ class TestAConnectionDialsOnlyWhatTheCheckPassed:
         assert network.dials == [(_A_PRIVATE_ADDRESS, server.port)]
         assert server.requests == [("GET", "/search?q=x", f"search.internal:{server.port}")]
 
+    def test_the_providers_link_local_address_is_dialled_with_its_scope(self, network):
+        """The web search provider's origin, whose lookup is dialled
+        unchecked, can give a link-local IPv6 address, which only the
+        interface its scope id names reaches: it is dialled with that scope
+        id, which the address's text alone loses."""
+        import requests
+
+        url = "http://search.internal:8888/search?q=x"
+        network.answer("search.internal", ["fe80::1%7"])
+        with pytest.raises(requests.exceptions.ConnectionError):
+            egress.fetch(url, trusted_host=egress.trusted_host_of(url))
+        assert network.lookups == ["search.internal"]
+        assert network.dials == [("fe80::1", 8888, 0, 7)]
+
     @pytest.mark.parametrize("other", ["port", "scheme", "none"])
     def test_any_other_url_is_checked_at_its_connection(self, network, start_server, other):
-        """``send`` reads the operator's URL as the check does: the same host
-        on another port or over another scheme, or no operator's URL at
-        all, is checked."""
+        """``send`` reads the web search provider's origin as the check
+        does: the same host on another port or over another scheme, or no
+        such origin at all, is checked."""
         server = start_server()
         url = f"http://search.internal:{server.port}/search?q=x"
         trusted = {
@@ -745,8 +789,8 @@ class TestAConnectionDialsOnlyWhatTheCheckPassed:
         assert (network.dials, server.requests) == ([], [])
 
     def test_a_connection_with_no_deadline_is_checked_too(self, network):
-        """Outside ``send``, with no deadline and no operator's URL, the real
-        session itself refuses, with an ``EgressRefused``."""
+        """Outside ``send``, with no deadline and no provider's origin, the
+        real session itself refuses, with an ``EgressRefused``."""
         url = "http://rebind.example/data"
         network.answer("rebind.example", [_A_PRIVATE_ADDRESS])
         assert egress._DEADLINE.get() is None
@@ -799,11 +843,19 @@ class TestAConnectionDialsOnlyWhatTheCheckPassed:
         assert (network.lookups, network.dials, network.made - made) == (["proxy.example"], [], 0)
 
 
+#: The refusal of an earlier request, which a caller handles as it sends the
+#: next one.
+_EARLIER_REFUSAL = "host 'earlier.example' resolves to a non-public address (10.0.0.1) - refused"
+
+
 class TestARefusalIsFoundWhereverItIsWrapped:
     """What a request raised is its refusal when a refusal is anywhere in
     it (``egress._refusal_of``): raised from it, raised while it was
     handled, or carried among its arguments, as requests and urllib3 wrap
-    an error. A connection error that holds none is no refusal."""
+    an error. A connection error that holds none is no refusal. Nor is what
+    the caller was handling as the request began, given as such, which what
+    the request raises is chained to last of all: the walk passes over it,
+    and finds a refusal of the request's own beside it."""
 
     @pytest.fixture
     def deadline(self):
@@ -834,6 +886,132 @@ class TestARefusalIsFoundWhereverItIsWrapped:
         import requests
 
         assert egress._refusal_of(requests.exceptions.ConnectionError("the connection failed"), deadline) is None
+
+    @pytest.mark.parametrize("handled", ["a refusal", "an over-long line"])
+    def test_what_the_caller_was_handling_is_no_refusal_of_the_request(self, deadline, handled):
+        """A connection error raised while the caller handles an exception
+        is chained to that exception: given as what the caller was handling,
+        neither a refusal in it nor a line longer than 64 KiB is the
+        request's refusal."""
+        import http.client
+
+        import requests
+
+        earlier = (
+            egress.EgressRefused(_EARLIER_REFUSAL) if handled == "a refusal"
+            else requests.exceptions.ConnectionError(http.client.LineTooLong("chunk size"))
+        )
+        try:
+            raise earlier
+        except (egress.EgressRefused, requests.exceptions.ConnectionError):
+            try:
+                raise requests.exceptions.ConnectionError("the connection failed")
+            except requests.exceptions.ConnectionError as caught:
+                raised = caught
+        assert raised.__context__ is earlier
+        assert egress._refusal_of(raised, deadline, earlier) is None
+
+    @pytest.mark.parametrize("wrapped", ["raised from", "raised during", "carried"])
+    def test_the_requests_own_refusal_is_found_beside_what_the_caller_was_handling(self, deadline, wrapped):
+        """A connection error raised while the caller handles an earlier
+        refusal, from the request's own refusal, while it was handled, or
+        carrying it: that own refusal is the refusal. The error that carries
+        it is chained to the earlier refusal, which the walk passes over to
+        the refusal it carries."""
+        import requests
+
+        earlier = egress.EgressRefused(_EARLIER_REFUSAL)
+        refusal = egress.EgressRefused("host 'rebind.example' resolves to a non-public address (10.0.0.9) - refused")
+        try:
+            raise earlier
+        except egress.EgressRefused:
+            try:
+                if wrapped == "carried":
+                    raise requests.exceptions.ConnectionError(refusal)
+                try:
+                    raise refusal
+                except egress.EgressRefused as reason:
+                    if wrapped == "raised from":
+                        raise requests.exceptions.ConnectionError("the connection failed") from reason
+                    raise requests.exceptions.ConnectionError("the connection failed")
+            except requests.exceptions.ConnectionError as caught:
+                raised = caught
+        if wrapped == "carried":
+            assert raised.__context__ is earlier
+        assert egress._refusal_of(raised, deadline, earlier) is refusal
+
+
+def _while_handling(earlier, handling: str, call):
+    """What *call* raises, None when it raises nothing, called while
+    *earlier*, a refusal, is being handled: in an ``except`` of it, in a
+    ``finally`` it passes through, which it leaves as it came, or in an
+    ``except`` of an error raised from it."""
+    raised: list = [None]
+
+    def _call() -> None:
+        try:
+            call()
+        except Exception as exc:  # noqa: BLE001 - the test reads whatever the call raises
+            raised[0] = exc
+
+    if handling == "except":
+        try:
+            raise earlier
+        except egress.EgressRefused:
+            _call()
+    elif handling == "finally":
+        with pytest.raises(egress.EgressRefused) as passed:
+            try:
+                raise earlier
+            finally:
+                _call()
+        assert passed.value is earlier
+    else:
+        try:
+            try:
+                raise earlier
+            except egress.EgressRefused as reason:
+                raise RuntimeError("a provider's own failure") from reason
+        except RuntimeError:
+            _call()
+    return raised[0]
+
+
+class TestARequestFailsAsItselfWhileItsCallerHandlesARefusal:
+    """A request sent, or a body read, while its caller handles a refusal of
+    an earlier request, fails as it fails anywhere: with its network error,
+    the one main raises, never with that refusal. What it raises is chained
+    to what the caller is handling, last of all, and the walk of what it
+    raised (``egress._refusal_of``) passes over that. Through the real
+    session (:class:`_Network`)."""
+
+    @pytest.mark.parametrize("handling", ["except", "finally", "except of an error raised from it"])
+    def test_a_connection_that_fails_raises_its_own_error(self, network, handling):
+        """The host's lookup gives a public address, whose dial is refused."""
+        import requests
+
+        network.answer("down.example", [_A_PUBLIC_ADDRESS])
+        earlier = egress.EgressRefused(_EARLIER_REFUSAL)
+        raised = _while_handling(earlier, handling, lambda: egress.fetch("http://down.example/data"))
+        assert type(raised) is requests.exceptions.ConnectionError, repr(raised)
+        assert raised is not earlier
+        assert network.dials == [(_A_PUBLIC_ADDRESS, 80)]
+
+    def test_a_body_whose_read_fails_raises_its_own_error(self, network, start_server):
+        """The web search provider's origin answers a 200 whose body ends
+        before the length it says, so its read fails."""
+        from urllib3.exceptions import ProtocolError
+
+        server = start_server()
+        url = f"http://search.internal:{server.port}/short"
+        network.answer("search.internal", [_A_PRIVATE_ADDRESS])
+        network.route(_A_PRIVATE_ADDRESS, server.port)
+        earlier = egress.EgressRefused(_EARLIER_REFUSAL)
+        raised = _while_handling(
+            earlier, "except", lambda: egress.fetch(url, trusted_host=egress.trusted_host_of(url)),
+        )
+        assert type(raised) is ProtocolError, repr(raised)
+        assert server.requests == [("GET", "/short", f"search.internal:{server.port}")]
 
 
 class _HeldRedirect(BaseHTTPRequestHandler):
