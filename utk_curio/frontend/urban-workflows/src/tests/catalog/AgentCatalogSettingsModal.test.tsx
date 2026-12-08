@@ -119,8 +119,10 @@ describe("AgentCatalogSettingsModal", () => {
     api.updateCatalogSettings.mockResolvedValue(response({}, saved));
     render(<AgentCatalogSettingsModal onClose={jest.fn()} />);
     fireEvent.change(await screen.findByLabelText("Name 1"), { target: { value: "Hazard" } });
-    // A row's × says on hover which row it removes.
+    // A row's × says on hover which row it removes, to its right: above, it lay
+    // over the × of the row before.
     expect(getByTooltip(document.body, "Remove None")).toBe(screen.getByRole("button", { name: "Remove None" }));
+    expect(getByTooltip(document.body, "Remove None")).toHaveAttribute("data-tooltip-side", "right");
     fireEvent.click(screen.getByRole("button", { name: "Remove None" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>

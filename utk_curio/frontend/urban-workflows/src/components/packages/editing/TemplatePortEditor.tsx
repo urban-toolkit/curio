@@ -119,6 +119,15 @@ export function TemplatePortEditor({
                     className={styles.smallBtn}
                     aria-label={removeTypeLabel(ti)}
                     data-tooltip={removeTypeLabel(ti)}
+                    // The grid's right column (an odd index) opens it to the
+                    // right, where nothing sits: above, it lay over the port's
+                    // ✕ or the ✕ of the type above. The left column has no
+                    // side free in every row (the right column beside it, the
+                    // next row's ✕ under it), so it keeps the default, above,
+                    // where from the third type on it lies over part of the ✕
+                    // above. The port's own ✕ keeps it above too: there lie
+                    // only the padding between ports and the section's label.
+                    data-tooltip-side={ti % 2 === 1 ? "right" : undefined}
                     // A port with no types accepts nothing, so the last one
                     // stays put. Removing the PORT is the way to say "none".
                     disabled={types.length <= 1}

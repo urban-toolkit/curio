@@ -173,6 +173,9 @@ const SettingEditor: React.FC<{
                     className={styles.remove}
                     aria-label={removeLabel(row, index)}
                     data-tooltip={removeLabel(row, index)}
+                    // To its right, past the row's end, where nothing sits:
+                    // above, it lay over the × of the row before.
+                    data-tooltip-side="right"
                     onClick={() => {
                       setSaved(false);
                       setRows((prev) => prev.filter((_, i) => i !== index));
