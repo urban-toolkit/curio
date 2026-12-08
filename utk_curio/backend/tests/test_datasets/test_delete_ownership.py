@@ -414,7 +414,7 @@ def test_a_delete_after_an_unpublish_that_could_not_put_her_folder_back_leaves_n
     her delete of the dataset answers 200, and her store holds nothing of
     it, the folder set aside among what it held."""
     dataset_id = "computed.deleted-after-aside"
-    alice, pub_dir, _from_catalog = _her_folder_left_aside(db, client, catalog_root, monkeypatch, dataset_id)
+    alice, pub_dir = _her_folder_left_aside(db, client, catalog_root, monkeypatch, dataset_id)[:2]
 
     resp = client.delete(f"/api/datasets/{dataset_id}", headers=auth_headers("alice-tok"))
 
