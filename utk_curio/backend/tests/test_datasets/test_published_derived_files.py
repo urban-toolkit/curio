@@ -47,7 +47,9 @@ the colour its code names and returns the row it derived, as
   it was; and an add of the first layer alone that starts while the group's
   add copies, to another dataflow of the account or by another hosted guest,
   answers 200 and lists the layer, which the store holds whole, while the
-  group's add lists neither;
+  group's add lists neither; a second add of the group that starts then, to
+  another dataflow, answers 200 and lists both layers, which the store holds
+  whole, looking the first up again where it found its folder gone;
 - an owner's Apply that finds no room for what a dataset's rows need, while
   her Apply of the same dataset to another dataflow of hers starts, answers
   409, and the second answers 200 and lists the dataset, which her store
@@ -1646,6 +1648,69 @@ def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_datafl
         (200, ""), 500, True, True,
     ), (alone, group)
     assert _left_of_the_first_layer(held) == _the_first_layer_kept(held)
+
+
+@pytest.mark.parametrize("kind", LAYER_KINDS)
+def test_a_second_add_of_a_layer_group_that_starts_while_one_fails_waits_and_copies_its_layers_whole(
+    kind, file_db_app, db, tmp_path, monkeypatch,
+):
+    """bob adds a group of two layers the shared catalog holds to a dataflow
+    of his, and the add copies the first layer's folder into his store, which
+    held none. As the add is about to copy the second layer's, he adds the
+    same group to another dataflow of his, and that add is let run until it
+    ends or asks for a layer folder's install lock. The second layer then
+    finds no room, and room comes back once the first add took back the
+    folder it made. A second add that finds the first layer in his store as
+    it looks the group up, as it finds a node's output (``computed``), finds
+    that folder gone under the locks and looks the layer up again once it
+    lets go of them. Once both ended: the first add answers 500 in its words
+    and its dataflow lists neither layer; the second answers 200 and his
+    other dataflow lists both; and his store holds both layers' folders
+    whole, the first with its index row where a dataset of its kind has one.
+    Every wait is bounded."""
+    from utk_curio.backend.app.datasets.install import copy as dataset_copy
+    from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
+        STEP_SECONDS,
+        _output_in,
+        _release_and_join,
+        _signal_at_the_install_lock,
+        _start,
+    )
+
+    held = _a_layer_group_add_to_hold(file_db_app, db, tmp_path, monkeypatch, kind)
+    real_forget = dataset_copy.forget_placed
+
+    def forget_then_room(*args, **kwargs):
+        try:
+            return real_forget(*args, **kwargs)
+        finally:
+            if threading.current_thread().name == "group":
+                held.full.empty()
+
+    monkeypatch.setattr(dataset_copy, "forget_placed", forget_then_room)
+    settled = threading.Event()
+    _signal_at_the_install_lock(monkeypatch, "second", settled)
+    threads: list = []
+    try:
+        group = _start(threads, "group", lambda: held.add(held.flows[0], LAYER_GROUP))
+        reached_in_time = held.reached.wait(STEP_SECONDS)
+        assert reached_in_time, "the first add never copied the second layer's folder"
+        second = _start(threads, "second", lambda: held.add(held.flows[1], LAYER_GROUP), ended=settled)
+        settled_in_time = settled.wait(STEP_SECONDS)
+        assert settled_in_time, "the second add neither asked for an install lock nor ended"
+    finally:
+        _release_and_join(threads, held.release)
+
+    assert held.full.failed, "the first add wrote nothing where the disk had no room"
+    status, said = group.get("value") or (None, "")
+    assert (second.get("value"), status, "The files of " in said, said.endswith(NO_ROOM)) == (
+        (200, ""), 500, True, True,
+    ), (second, group)
+    kept = _the_first_layer_kept(held)
+    far = (held.catalog / held.far.name / "data" / "layer.csv").read_bytes()
+    assert (*_left_of_the_first_layer(held), _output_in(held.far)) == (
+        set(), set(held.layers), *kept[2:], ("data/layer.csv", far),
+    )
 
 
 def test_a_hosted_guests_add_of_a_layer_group_that_fails_leaves_the_layer_another_guest_adds_meanwhile(
