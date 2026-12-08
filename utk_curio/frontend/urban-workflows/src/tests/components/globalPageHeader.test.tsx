@@ -207,6 +207,12 @@ describe('the account', () => {
     renderAt('/projects/x');
     expect(screen.getByLabelText('user avatar').textContent).toBe('AL');
   });
+
+  test("leaves a bracketed part of a name out of its letters, as a teammate's dock does", () => {
+    mockUser = { user: { name: 'Workflow Tester (alice)', username: 'alice' }, signout: jest.fn(), enableUserAuth: false };
+    renderAt('/projects/x');
+    expect(screen.getByLabelText('user avatar').textContent).toBe('WT');
+  });
 });
 
 describe('a standalone dashboard', () => {

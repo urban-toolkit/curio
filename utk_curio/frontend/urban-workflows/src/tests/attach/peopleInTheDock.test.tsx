@@ -413,6 +413,24 @@ describe("who is who, read from awareness", () => {
     ]);
   });
 
+  test("a part of a name in brackets is left out, and each word gives its first letter or digit", () => {
+    expect([
+      "Workflow Tester (alice)",
+      "Ana López (UIC)",
+      "Ana López [UIC]",
+      "'Quoted' Name",
+      "Team 7",
+      // A word with no letter or digit, such as an emoji, gives none.
+      "Ana López 😀",
+      "Ana María López",
+      "José",
+      "Élodie",
+    ].map(initialsOf)).toEqual(["WT", "AL", "AL", "QN", "T7", "AL", "AL", "J", "É"]);
+    // A name all in brackets reads without them; one with no letter or digit
+    // reads "?".
+    expect(["(alice)", "😀", "", "   "].map(initialsOf)).toEqual(["A", "?", "?", "?"]);
+  });
+
   test("a chip's letters are G and its number for a guest tab, whatever the guest account is named, and the name's initials for anyone else", () => {
     expect([
       lettersOf("Shared Guest 2", { guest_number: 2 }),
