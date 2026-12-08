@@ -10,9 +10,10 @@ here, so its own callers are unchanged and see the same objects.
 Default-deny:
 
 - ``https``/``http`` only (no other schemes, ever);
-- private, loopback, link-local, reserved, and multicast addresses are
-  refused AFTER DNS resolution (a hostname that resolves to 169.254.169.254
-  is refused even though the URL looks public - the classic SSRF shapes);
+- private, loopback, link-local, IPv6 site-local, reserved, and multicast
+  addresses are refused AFTER DNS resolution (a hostname that resolves to
+  169.254.169.254 is refused even though the URL looks public - the classic
+  SSRF shapes);
 - redirects are followed manually by the caller, each hop re-checked here,
   capped at :data:`MAX_REDIRECTS`.
 
@@ -346,6 +347,10 @@ def _address_is_public(address: str, host: str) -> tuple[bool, str]:
     multicast or unspecified, so it passed every check while being directly
     reachable internal space on CGNAT and cloud-NAT deployments. ``is_global``
     is the property actually wanted, and CPython keeps it current.
+
+    ``is_global`` passes multicast addresses and IPv6 site-local ones
+    (``fec0::/10``), so the check refuses those itself (:func:`_public`), in
+    the address and in an IPv4 address it carries.
     """
     try:
         ip = ipaddress.ip_address(address)
@@ -358,17 +363,26 @@ def _address_is_public(address: str, host: str) -> tuple[bool, str]:
     if mapped is not None:
         ip = mapped
     inside = _ipv4_inside(ip)
-    if not ip.is_global or (inside is not None and not inside.is_global):
+    if not _public(ip) or (inside is not None and not _public(inside)):
         return False, (
             f"host {host!r} resolves to a non-public address ({address}) - refused"
         )
     return True, ""
 
 
+def _public(ip) -> bool:
+    """Whether the address *ip* is public: global (``is_global``), and
+    neither multicast nor IPv6 site-local."""
+    return ip.is_global and not ip.is_multicast and not (ip.version == 6 and ip.is_site_local)
+
+
 #: The IPv6 ranges whose addresses carry an IPv4 address in their last 32
 #: bits: NAT64's well-known prefix and its local-use block (RFC 6052, RFC
-#: 8215), and the IPv4-compatible addresses (RFC 4291).
-_IPV4_INSIDE = tuple(ipaddress.IPv6Network(network) for network in ("64:ff9b::/96", "64:ff9b:1::/48", "::/96"))
+#: 8215), the IPv4-compatible addresses (RFC 4291) and the IPv4-translated
+#: ones (RFC 2765).
+_IPV4_INSIDE = tuple(
+    ipaddress.IPv6Network(network) for network in ("64:ff9b::/96", "64:ff9b:1::/48", "::/96", "::ffff:0:0:0/96")
+)
 
 
 def _ipv4_inside(ip) -> ipaddress.IPv4Address | None:
