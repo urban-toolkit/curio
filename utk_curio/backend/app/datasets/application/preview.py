@@ -7,7 +7,7 @@ import json
 import logging
 import math
 import re
-from functools import lru_cache, partial
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -266,6 +266,33 @@ def _parquet_null_counts(path: Path) -> dict[str, int] | None:
     return {name: count for name, count in counts.items() if name not in unknown}
 
 
+def _geo_page(
+    path: Path, row_limit: int, offset: int, collection: dict[str, Any] | None,
+) -> tuple[list[dict[str, Any]], int, dict[str, Any]]:
+    """``(rows, total, parsed)`` of a page of the GeoParquet file at *path*,
+    as ``tabular_preview.preview_parquet_file`` gives them, *parsed* with
+    its ``schema``, made by the read ``geo.preview``
+    (``backend/app/reads.py``): by the sandbox, in a process of its own,
+    when isolation is on."""
+    import shutil
+    import tempfile
+
+    from utk_curio.backend.app import reads
+
+    folder = Path(tempfile.mkdtemp(prefix="curio-preview-"))
+    try:
+        target = folder / "preview.json"
+        reads.read(
+            "geo.preview", [path], {"rowLimit": row_limit, "offset": offset, "collection": collection},
+            into=target,
+        )
+        with open(target, encoding="utf-8") as handle:
+            page = json.load(handle)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return page["rows"], page["totalRows"], {"schema": page["schema"]}
+
+
 class DatasetPreviewService:
     def preview(
         self,
@@ -371,11 +398,8 @@ class DatasetPreviewService:
         if fmt == "collection":
             # A collection's data file is its Parquet index, whose rows show
             # as node code gets them.
-            from utk_curio.sandbox.util.collections import collection_rows
-
             return self._preview_parquet(
-                path, row_limit, offset, item,
-                rows_of=partial(collection_rows, dataset_id=item.get("id"), entry=collection or {}),
+                path, row_limit, offset, item, collection={"id": item.get("id"), "entry": collection or {}},
             )
         if fmt == "geotiff":
             return {
@@ -765,18 +789,27 @@ class DatasetPreviewService:
         }
 
     def _preview_parquet(
-        self, path: Path, row_limit: int, offset: int, item: dict[str, Any], *, rows_of=None,
+        self, path: Path, row_limit: int, offset: int, item: dict[str, Any], *,
+        collection: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """*rows_of*, when given, is what the page shows of its rows."""
+        """*collection*, for a collection's index, is its ``id`` and its
+        ``entry``, where its files are: the page shows its rows as node code
+        gets them. A GeoParquet file's page is read by the read
+        ``geo.preview`` (``backend/app/reads.py``), any other file's here,
+        by the same function (``tabular_preview.preview_parquet_file``)."""
+        from utk_curio.sandbox.util.parsers import parquet_is_geo
         from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
 
         try:
-            rows, total_rows, parsed = preview_parquet_file(
-                path,
-                row_limit=row_limit,
-                offset=offset,
-                rows_of=rows_of,
-            )
+            if parquet_is_geo(path):
+                rows, total_rows, parsed = _geo_page(path, row_limit, offset, collection)
+            else:
+                rows, total_rows, parsed = preview_parquet_file(
+                    path,
+                    row_limit=row_limit,
+                    offset=offset,
+                    collection=collection,
+                )
         except Exception as exc:  # noqa: BLE001
             return {
                 "schema": item.get("schema") or {"fields": []},

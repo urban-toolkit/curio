@@ -1,5 +1,6 @@
-"""The reads the backend makes of a dataset's files: a dataset's extent and
-the zip of a dataset of several parts.
+"""The reads the backend makes of a dataset's files: a dataset's extent, the
+zip of a dataset of several parts, and a page of a GeoParquet file's rows
+and its GeoJSON.
 
 With isolation on (``media_dirs.isolation_on``) the sandbox makes each, in a
 process of its own (its ``POST /read``); with it off, this process makes it.

@@ -208,7 +208,9 @@ def load_parquet_frame(path: Path) -> tuple[Any, int]:
         # break previews of EVERY parquet, even non-geo ones).
         import geopandas as gpd
 
-        frame = gpd.read_parquet(path)
+        from utk_curio.sandbox.reads import geo_open
+
+        frame = geo_open.geoframe(path)
     except Exception:
         # Not a GeoParquet file (no geo metadata), or geopandas is unavailable;
         # read as a plain DataFrame.
@@ -310,22 +312,24 @@ def preview_parquet_file(
     *,
     row_limit: int,
     offset: int = 0,
-    rows_of=None,
+    collection: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], int, dict[str, Any]]:
-    """Read a parquet page and serialize with ``parseOutput``. *rows_of*, when
-    given, makes the page's rows what it returns for them: a collection's
-    index, as node code gets it (``collections.collection_rows``). Any other
-    page shows the index levels its file stores (:func:`_stored_levels`):
-    the first page of an index with no name of 50 numbers, then ``'a'``,
-    holds only numbers, which a page judged by itself takes for row
-    numbers."""
+    """Read a parquet page and serialize with ``parseOutput``. *collection*,
+    for a collection's index, is its ``id`` and its ``entry``, where its
+    files are: the page's rows are then the index's as node code gets it
+    (``collections.collection_rows``). Any other page shows the index levels
+    its file stores (:func:`_stored_levels`): the first page of an index
+    with no name of 50 numbers, then ``'a'``, holds only numbers, which a
+    page judged by itself takes for row numbers."""
     frame, total_rows = load_parquet_frame(path)
     if offset >= total_rows:
         page = frame.iloc[0:0]
     else:
         page = frame.iloc[offset : offset + row_limit]
-    if rows_of is not None:
-        parsed = parseOutput(rows_of(page.copy()))
+    if collection is not None:
+        from utk_curio.sandbox.util.collections import collection_rows
+
+        parsed = parseOutput(collection_rows(page.copy(), collection.get("id"), collection.get("entry") or {}))
     else:
         parsed = parseOutput(page, _stored_levels(path))
     return rows_from_parse_output(parsed), total_rows, parsed

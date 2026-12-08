@@ -143,9 +143,6 @@ ALLOWED = {
 #: the third imported and combined files and coordinate systems, the fourth
 #: thumbnails and collection details.
 NOT_YET_MOVED = {
-    ("backend/app/datasets/application/export.py", "_serialize_parquet_for_export"): (
-        1, 2, "reads a GeoParquet dataset to export it as GeoJSON",
-    ),
     ("backend/app/datasets/install/gpkg.py", "_to_wgs84"): (
         2, 3, "turns an imported GeoPackage layer into longitude and latitude",
     ),
@@ -206,9 +203,6 @@ NOT_YET_MOVED = {
     ),
     ("sandbox/util/stored_inputs.py", "_in_declared_crs"): (
         1, 3, "sets a frame's coordinate system to the authority code its FeatureCollection names",
-    ),
-    ("sandbox/util/tabular_preview.py", "load_parquet_frame"): (
-        1, 2, "reads a GeoParquet file for a table's preview",
     ),
 }
 

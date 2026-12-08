@@ -11,7 +11,6 @@ Module-level pure functions extracted from :mod:`listing`:
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -306,54 +305,21 @@ def _serialize_parquet_for_export(path: Path) -> tuple[bytes, str, str]:
     sees in the preview, so a GeoDataFrame round-trips to GeoJSON and a plain
     DataFrame to CSV.
 
+    A GeoParquet file's GeoJSON is written by the read ``geo.geojson``
+    (``backend/app/reads.py``): by the sandbox, in a process of its own,
+    when isolation is on. One geopandas does not read as geospatial data,
+    such as one with no *active* geometry column, is ordinary tabular data.
+
     Returns ``(payload_bytes, extension, mimetype)``.
     """
     import pandas as pd
 
-    # GeoParquet carries geo metadata; ``gpd.read_parquet`` succeeds only for
-    # geospatial data and decodes the geometry column to real shapely geometries.
-    geo_frame = None
-    try:
-        import geopandas as gpd
+    from utk_curio.sandbox.util.parsers import parquet_is_geo, restore_parquet_sidecar
 
-        geo_frame = gpd.read_parquet(path)
-    except Exception:  # noqa: BLE001 — not geospatial / no geo metadata
-        geo_frame = None
-
-    from utk_curio.sandbox.util.parsers import restore_parquet_sidecar
-
-    from utk_curio.sandbox.util.codec import active_geometry_name
-
-    # A GeoParquet file can still have no *active* geometry column. There is no
-    # GeoJSON to write in that case (``to_json`` would raise), so treat it as
-    # ordinary tabular data and fall through to the CSV path below.
-    if geo_frame is not None and active_geometry_name(geo_frame) is None:
-        geo_frame = None
-
-    if geo_frame is not None:
-        # Decode JSON-encoded object columns (the <file>.decode.json sidecar) so
-        # list/dict properties export as real values, not double-encoded strings.
-        geo_frame = restore_parquet_sidecar(
-            geo_frame, path, geometry_col=active_geometry_name(geo_frame)
-        )
-        # ``to_json`` serializes feature properties via ``json.dumps``, which
-        # can't natively encode pandas/numpy temporal values (e.g. Timestamp).
-        # Forward ``default=str`` so those fall back to their string form rather
-        # than raising "Object of type Timestamp is not JSON serializable".
-        text = geo_frame.to_json(default=str)
-        # ``to_json`` writes a bare Infinity, -Infinity or NaN for a float
-        # that is not finite, which a strict GeoJSON reader refuses. The file
-        # gets null in its place, as the preview does (``finite_geojson``).
-        # A file without such a token stays as ``to_json`` wrote it.
-        if "Infinity" in text or "NaN" in text:
-            from utk_curio.sandbox.util.parsers import finite_geojson
-
-            text = json.dumps(finite_geojson(text), allow_nan=False)
-        return (
-            text.encode("utf-8"),
-            ".geojson",
-            "application/geo+json",
-        )
+    if parquet_is_geo(path):
+        geojson = _geojson_of(path)
+        if geojson is not None:
+            return geojson, ".geojson", "application/geo+json"
 
     from utk_curio.sandbox.util.exports import write_csv
 
@@ -362,6 +328,24 @@ def _serialize_parquet_for_export(path: Path) -> tuple[bytes, str, str]:
     frame = pd.read_parquet(path)
     frame = restore_parquet_sidecar(frame, path)
     return write_csv(frame).encode("utf-8"), ".csv", "text/csv"
+
+
+def _geojson_of(path: Path) -> bytes | None:
+    """The GeoJSON the read ``geo.geojson`` writes of the GeoParquet file at
+    *path*, or None when it answers that geopandas reads no geospatial data
+    there."""
+    import shutil
+    import tempfile
+
+    from utk_curio.backend.app import reads
+
+    folder = Path(tempfile.mkdtemp(prefix="curio-export-"))
+    try:
+        target = folder / "export.geojson"
+        answer = reads.read("geo.geojson", [path], into=target)
+        return target.read_bytes() if isinstance(answer, dict) and answer.get("geo") else None
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _download_extension(path: Path, fmt: str | None) -> str:

@@ -202,14 +202,14 @@ def load_dataset_parquet(path):
 
 def geoparquet_frame(path):
     """The GeoDataFrame the Parquet file at *path* holds when it is
-    GeoParquet (:func:`_parquet_is_geo`) and geopandas reads it, else None,
+    GeoParquet (:func:`parquet_is_geo`) and geopandas reads it, else None,
     for a plain table's read: the one test of every reader of a dataset's
     or a collection's Parquet (``catalog_helpers``, ``collections``). A
     server whose isolation is on reads it only in a process of its own
     (``geo_open.ReadInAChild``)."""
     from utk_curio.sandbox.reads import geo_open
 
-    if not _parquet_is_geo(path):
+    if not parquet_is_geo(path):
         return None
     try:
         return geo_open.geoframe(path)
@@ -217,9 +217,10 @@ def geoparquet_frame(path):
         return None
 
 
-def _parquet_is_geo(path) -> bool:
+def parquet_is_geo(path) -> bool:
     """Whether the Parquet file at *path* is GeoParquet, by its key alone
-    (``tabular_preview.is_geoparquet``); a file pyarrow cannot read is not."""
+    (``tabular_preview.is_geoparquet``); a file pyarrow cannot read is not.
+    The backend asks it of a file whose preview or Export a read makes."""
     import pyarrow.parquet as pq
 
     from utk_curio.sandbox.util.tabular_preview import is_geoparquet
@@ -1308,7 +1309,7 @@ def saved_output_kind(path) -> str:
     """The kind of store row the saved output's file at *path* reads as,
     told as :func:`_decode_output_file` tells it, by its first bytes, its
     name and a Parquet file's key, without reading its value: ``raster``,
-    ``geodataframe`` for GeoParquet (:func:`_parquet_is_geo`),
+    ``geodataframe`` for GeoParquet (:func:`parquet_is_geo`),
     ``dataframe`` for any other Parquet, ``list`` for a list or dict
     output's JSON, plain or compressed, by its name (``.json``,
     ``.json.zlib``), else ``""``."""
@@ -1319,7 +1320,7 @@ def saved_output_kind(path) -> str:
     except OSError:
         return ""
     if _is_parquet(header, path):
-        return "geodataframe" if _parquet_is_geo(path) else "dataframe"
+        return "geodataframe" if parquet_is_geo(path) else "dataframe"
     if _is_raster(header):
         return "raster"
     if path.name.endswith((".json", ".json.zlib")):

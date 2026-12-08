@@ -29,6 +29,10 @@ ENVELOPE_FILE = "envelope.json"
 INPUTS_FILE = "inputs.json"
 #: The file ``bundle.zip`` writes.
 ZIP_FILE = "bundle.zip"
+#: The file ``geo.preview`` writes: a page of a GeoParquet file's rows as JSON.
+PREVIEW_FILE = "preview.json"
+#: The file ``geo.geojson`` writes: a GeoParquet file as GeoJSON.
+GEOJSON_FILE = "export.geojson"
 
 #: How many bytes of a result file are read at a time when it is streamed.
 CHUNK_BYTES = 1 << 20

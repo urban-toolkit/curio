@@ -1455,7 +1455,7 @@ def exec_js():
 
 
 #: The reads the backend asks this sandbox for (``backend/app/reads.py``).
-BACKEND_READS = frozenset({"dataset.extent", "bundle.zip"})
+BACKEND_READS = frozenset({"dataset.extent", "bundle.zip", "geo.preview", "geo.geojson"})
 #: The header ``/read`` sends a read's answer in, as JSON, when it answers
 #: with the file the read wrote.
 READ_ANSWER_HEADER = "X-Curio-Read"

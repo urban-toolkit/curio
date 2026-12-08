@@ -150,6 +150,67 @@ def bundle_zip(values, options, folder):
     return None, [(ZIP_FILE, "application/zip")]
 
 
+def geo_preview(values, options, folder):
+    """A page of the GeoParquet file *values* holds, as the Data Catalog's
+    preview shows it (``tabular_preview.preview_parquet_file``): ``rowLimit``
+    rows from ``offset``, a collection's index (``collection``: its ``id``
+    and ``entry``) with its rows as node code gets them. Written as JSON,
+    ``{rows, totalRows, schema}``, as the sandbox's routes write JSON
+    (``envelopes.envelope_json``)."""
+    from pathlib import Path
+
+    from utk_curio.sandbox.reads import PREVIEW_FILE
+    from utk_curio.sandbox.util import envelopes
+    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+
+    rows, total, parsed = preview_parquet_file(
+        Path(values[0]), row_limit=options.get("rowLimit", 50), offset=options.get("offset", 0),
+        collection=options.get("collection"),
+    )
+    page = {"rows": rows, "totalRows": total, "schema": parsed.get("schema") or {}}
+    with open(os.path.join(folder, PREVIEW_FILE), "w", encoding="utf-8") as handle:
+        handle.write(envelopes.envelope_json(page))
+    return None, [(PREVIEW_FILE, "application/json")]
+
+
+def geo_geojson(values, options, folder):
+    """The Data Catalog's Export of the GeoParquet file *values* holds: its
+    GeoJSON, its object columns decoded first (``restore_parquet_sidecar``),
+    answered ``{"geo": true}``. A file geopandas does not read, or that has
+    no active geometry column, is answered ``{"geo": false}`` with no file:
+    Export writes it as CSV."""
+    from utk_curio.sandbox.reads import GEOJSON_FILE, geo_open
+    from utk_curio.sandbox.util.codec import active_geometry_name
+    from utk_curio.sandbox.util.parsers import finite_geojson, restore_parquet_sidecar
+
+    try:
+        frame = geo_open.geoframe(values[0])
+    except Exception:  # noqa: BLE001 - not geospatial, no geo metadata: Export writes CSV
+        return {"geo": False}, []
+    # A GeoParquet file can still have no *active* geometry column. There is
+    # no GeoJSON to write in that case (``to_json`` would raise).
+    active = active_geometry_name(frame)
+    if active is None:
+        return {"geo": False}, []
+    # Decode JSON-encoded object columns (the <file>.decode.json sidecar) so
+    # list/dict properties export as real values, not double-encoded strings.
+    frame = restore_parquet_sidecar(frame, values[0], geometry_col=active)
+    # ``to_json`` serializes feature properties via ``json.dumps``, which
+    # can't natively encode pandas/numpy temporal values (e.g. Timestamp).
+    # Forward ``default=str`` so those fall back to their string form rather
+    # than raising "Object of type Timestamp is not JSON serializable".
+    text = frame.to_json(default=str)
+    # ``to_json`` writes a bare Infinity, -Infinity or NaN for a float that
+    # is not finite, which a strict GeoJSON reader refuses. The file gets
+    # null in its place, as the preview does (``finite_geojson``). A file
+    # that spells none of them stays as ``to_json`` wrote it.
+    if "Infinity" in text or "NaN" in text:
+        text = json.dumps(finite_geojson(text), allow_nan=False)
+    with open(os.path.join(folder, GEOJSON_FILE), "w", encoding="utf-8") as handle:
+        handle.write(text)
+    return {"geo": True}, [(GEOJSON_FILE, "application/geo+json")]
+
+
 def _json_limit(options) -> int:
     """The most JSON a zip's read decompresses of a part: the request's
     ``maxJsonBytes``, else the one every read of a compressed list or dict
@@ -209,4 +270,6 @@ KINDS = {
     "js.inputs": js_inputs,
     "dataset.extent": dataset_extent,
     "bundle.zip": bundle_zip,
+    "geo.preview": geo_preview,
+    "geo.geojson": geo_geojson,
 }
