@@ -550,7 +550,7 @@ class IsolationConfig:
         # that account's budget: each Node slot adds the allowance a child has.
         # So does each read slot, whose child runs as an account too. The
         # zygote's runs of every account together are held to the same number
-        # by their cgroups where the container has them (node_cgroups.Places).
+        # by their cgroups, where the server can make them (node_cgroups.Places).
         limits["nproc"] = _int(
             "CURIO_EXEC_NPROC",
             supervisor.DEFAULT_LIMITS["nproc"] * (parallelism + js_parallelism(env) + reads),

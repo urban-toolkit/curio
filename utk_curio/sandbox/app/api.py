@@ -1447,10 +1447,10 @@ def exec_js():
     # run's dataflow.
     saved_paths = shape_saved_paths(request.json.get('saved_paths'))
     # As /exec takes them too: the account the run is for, by its storage
-    # key, and the other accounts whose files it reads, the dataflow
-    # owner's for a run of an editor she invited. Where each account runs
-    # as a system account of its own, Node runs as this one's, and its
-    # input is read for it (worker.run_js_script, reads.read).
+    # key, and those whose files it reads for it, the dataflow owner's for
+    # a run of an editor she invited. Where each account runs as a system
+    # account of its own, Node runs as this one's, and its input is read
+    # for it (worker.run_js_script, reads.read).
     user_key = request.json.get('user_key') or None
     library_keys = request.json.get('library_keys') or None
     launch_dir = os.environ.get('CURIO_LAUNCH_CWD', os.getcwd())

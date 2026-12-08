@@ -314,11 +314,11 @@ def for_account(user_key: Optional[str]):
         yield
         return
     block = _Block(user_key)
-    token = _FOR_ACCOUNT.set(block)
+    entered = _FOR_ACCOUNT.set(block)
     try:
         yield
     finally:
-        _FOR_ACCOUNT.reset(token)
+        _FOR_ACCOUNT.reset(entered)
         if block.home is not None:
             _remove_pip_folder(block.home)
 

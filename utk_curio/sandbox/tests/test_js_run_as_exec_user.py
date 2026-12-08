@@ -6,7 +6,7 @@ Python child does: under ``CURIO_ISOLATION=fork``, with ``CURIO_EXEC_USER``
 naming an account and a sandbox that can switch accounts. ``/execJs`` names
 the account a run is for, and the wrapper drops Node to that account's
 system account (``isolation/accounts.py``) in the child's order before its
-exec (no new privileges, the filter, then groups, gid and uid), and execs
+exec (``PR_SET_NO_NEW_PRIVS``, the filter, then groups, gid and uid), and execs
 Node only once all three ids are that account's and its groups are the
 execution account's and those of the accounts whose files the run reads;
 where that fails, or the run names no account, Node never starts. Its HOME

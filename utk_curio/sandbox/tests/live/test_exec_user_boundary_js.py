@@ -7,8 +7,8 @@ wrapper of ``isolation/seccomp_filter.py``. Under fork isolation, with an
 execution user and a root sandbox, as here and on a deployed stack, the
 wrapper drops Node to the system account of the account the run is for
 (``isolation/accounts.py``) before its exec, as an isolated Python child
-drops: no new privileges, the filter, then groups, gid and uid. Node keeps
-its network: an Autark data node fetches its files from the backend.
+drops: ``PR_SET_NO_NEW_PRIVS``, the filter, then groups, gid and uid. Node
+keeps its network: an Autark data node fetches its files from the backend.
 
 So the same denials are asserted from Node's side: who it runs as, the paths
 it cannot list or open, and the calls its filter denies, the isolated child's
@@ -186,7 +186,7 @@ def test_node_runs_as_its_accounts_own_uid():
         )
         for name in ("CapEff", "CapPrm", "CapAmb"):
             assert int(status[name], 16) == 0, "Node holds capabilities: %s %s" % (name, status[name])
-        assert status["NoNewPrivs"] == "1", "nothing Node runs is kept from gaining privileges"
+        assert status["NoNewPrivs"] == "1", "the Node of %s runs without NoNewPrivs" % key
 
 
 def test_node_cannot_read_another_accounts_folder():
