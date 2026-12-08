@@ -40,6 +40,34 @@ def _discover_exec_user():
     return DEFAULT_EXEC_USER
 
 
+def _name_entries_in_the_accounts_range():
+    """Where each account's node code runs as a system account of its own
+    (``sandbox/isolation/accounts.py``): name, in the launcher's log, each
+    system account and group whose uid or gid is one of that range, read
+    through ``pwd`` and ``grp``. The start goes on."""
+    try:
+        import grp
+        import pwd
+    except ImportError:
+        return  # a platform with no such entries
+    from utk_curio.sandbox.isolation import accounts
+
+    span = f"{accounts.BASE} to {accounts.LAST}"
+    for entry in pwd.getpwall():
+        for kind, number in (("uid", entry.pw_uid), ("gid", entry.pw_gid)):
+            if accounts.in_range(number):
+                log_warning(
+                    f"The system account {entry.pw_name} has {kind} {number}, in the range of ids Curio runs "
+                    f"its accounts' node code with ({span})."
+                )
+    for group in grp.getgrall():
+        if accounts.in_range(group.gr_gid):
+            log_warning(
+                f"The system group {group.gr_name} has gid {group.gr_gid}, in the range of ids Curio runs "
+                f"its accounts' node code with ({span})."
+            )
+
+
 def _why_not_isolated(exec_user, blockers):
     """Why this host cannot isolate node execution."""
     if blockers:
@@ -218,6 +246,8 @@ def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_
     # Always exported, including empty: a discovered account has to reach the
     # sandbox, and an explicit empty value has to survive as "none, deliberately".
     os.environ["CURIO_EXEC_USER"] = exec_user or ""
+    if isolation_resolved == isolation_mode.FORK and exec_user and hasattr(os, "geteuid") and os.geteuid() == 0:
+        _name_entries_in_the_accounts_range()
     # ``is not None``, unlike the flags around it: 0 is a value an operator can
     # type, and it has to hit the clamp rather than fall through to the default.
     if exec_memory_mb is not None:
