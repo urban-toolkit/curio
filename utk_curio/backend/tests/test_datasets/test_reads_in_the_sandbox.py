@@ -578,3 +578,21 @@ def test_with_isolation_off_a_combine_reads_its_files_where_they_are(tmp_path, m
     assert made.rows == 4
     assert not (curio_root() / "read-inbox").exists()
     assert sandbox_calls == []
+
+
+def test_what_a_read_left_in_the_inbox_is_gone_once_the_backend_starts(tmp_path, monkeypatch):
+    """What a read left in the read inbox, as a stop in the middle of one
+    leaves it, is gone once the process that does the startup work has
+    started."""
+    from utk_curio.backend.app import create_app
+    from utk_curio.backend.app.common.user_storage import curio_root
+    from utk_curio.backend.tests._unit_fixtures import TestConfig
+
+    monkeypatch.setenv("CURIO_STATE_DIR", str(tmp_path / "state"))
+    left = curio_root() / "read-inbox" / "tmpleft" / "000000"
+    left.mkdir(parents=True)
+    (left / "stops.geojson").write_text('{"type": "FeatureCollection", "features": []}', encoding="utf-8")
+
+    create_app(TestConfig, startup_work=True)
+
+    assert not (curio_root() / "read-inbox" / "tmpleft").exists()
