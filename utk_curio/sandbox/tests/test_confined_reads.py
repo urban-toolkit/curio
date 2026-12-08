@@ -492,6 +492,38 @@ def test_a_nodes_json_parsed_past_its_readers_budget_says_what_stopped_it(read_c
     assert "64 MB" in json.loads(body)["message"], body[:500]
 
 
+def test_the_backend_relays_a_read_stopped_over_its_budget_in_its_words(read_children, monkeypatch):
+    """A node's JSON whose read, held to 64 MB, is stopped over its budget
+    reaches the page in the words that name that budget: the backend's
+    ``/get`` relays the sandbox's 500 as ``Error loading artifact: <the
+    words>``, not as a status alone. The list is :data:`EMPTY_DICTS` empty
+    dicts."""
+    import requests
+
+    from utk_curio.backend.app.api import routes
+    from utk_curio.sandbox.isolation import node_cgroups, runner
+
+    if read_children.memory_limit != node_cgroups.CGROUP:
+        pytest.fail("the zygote's children have no cgroup here; CI gives them one")
+    monkeypatch.setattr(runner, "READ_MEMORY_MB", 64, raising=False)
+    art_id = _kept_from_a_run(read_children.folder / "large", "[" + "{}," * (EMPTY_DICTS - 1) + "{}]")
+    status, body = _get(art_id)
+    answered = requests.models.Response()
+    answered.status_code = status
+    answered.headers["Content-Type"] = "application/json"
+    answered._content = body.encode("utf-8")
+    answered._content_consumed = True
+
+    relayed = routes._relay_sandbox_reply(
+        answered, label="/get", file_name=art_id, t0=0.0, error_prefix="Error loading artifact",
+    )
+
+    assert isinstance(relayed, tuple), f"the backend relayed the sandbox's {status} as it came"
+    text, relayed_status = relayed
+    assert relayed_status == 500, relayed
+    assert text.startswith("Error loading artifact: ") and "memory budget of 64 MB" in text, text
+
+
 def _js_run(file_path, input_slots, *, data_type="outputs", saved_paths=None):
     """What ``/execJs`` answers for a JavaScript node whose circles get the
     outputs *file_path* lists, or whose one circle gets the output it names
