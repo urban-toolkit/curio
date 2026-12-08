@@ -658,18 +658,19 @@ def run_identity(config, user_key, library_keys=None):
     )
 
 
-def read_identity(config, user_key=None):
-    """What a read's child switches to: the account *user_key*'s, as a node
-    run of it would (:func:`run_identity`), or, for a read that names no
-    account, ``accounts.NO_ACCOUNT``, with the execution account's group.
-    None where accounts do not apply."""
+def read_identity(config, user_key=None, library_keys=None):
+    """What a read's child switches to: the account *user_key*'s, with the
+    group of each account whose files it reads for it, *library_keys*, left
+    out as a node run's are (:func:`run_identity`); or, for a read that
+    names no account, or a key that names none, ``accounts.NO_ACCOUNT``,
+    with the execution account's group. None where accounts do not apply."""
     from utk_curio.sandbox.isolation import accounts
 
     if not accounts_apply(config):
         return None
     if user_key:
         try:
-            return run_identity(config, user_key)
+            return run_identity(config, user_key, library_keys)
         except accounts.NotAnAccount:
             pass  # read as no account's
     return accounts.no_account(execution_gid=_execution_gid(config))

@@ -59,7 +59,9 @@ def read_timed_out(exc: Exception) -> bool:
     )
 
 
-def sandbox_request(method: str, path: str, *, label: str, timeout: int, **kwargs) -> requests.Response:
+def sandbox_request(
+    method: str, path: str, *, label: str, timeout: int, account: str | None = None, owners=(), **kwargs,
+) -> requests.Response:
     """Call the sandbox over the pooled session with consistent error handling.
 
     Raises :class:`SandboxTransportError` for a timeout (:func:`read_timed_out`),
@@ -80,7 +82,16 @@ def sandbox_request(method: str, path: str, *, label: str, timeout: int, **kwarg
     ``kept_sessions.SESSION_HEADER`` header, never in the URL: the URL is
     what the sandbox's request line, a log line and a transport's error
     name. A read under no session sends none.
+
+    A read made for an account, *account*, its storage key, and for the
+    accounts whose files it reads for it, *owners*, as a node run of the same
+    request names them (``node_exec.library_keys_of``), names them in the
+    ``accounts.ACCOUNT_HEADER`` header: the sandbox makes the read as that
+    account's system account. A read that names none is made as no
+    account's.
     """
+    from utk_curio.sandbox.isolation import accounts
+
     url = api_address + ":" + str(api_port) + path
     fn = getattr(_sandbox_session, method)
     params = kwargs.get('params')
@@ -90,6 +101,8 @@ def sandbox_request(method: str, path: str, *, label: str, timeout: int, **kwarg
         kwargs['params'] = params
         if session is not None:
             kwargs['headers'] = {**(kwargs.get('headers') or {}), SESSION_HEADER: str(session)}
+    if account:
+        kwargs['headers'] = {**(kwargs.get('headers') or {}), accounts.ACCOUNT_HEADER: accounts.header_of(account, owners)}
     kwargs['headers'] = sandbox_headers(kwargs.get('headers'))
     try:
         response = fn(url, timeout=timeout, **kwargs)
