@@ -12,7 +12,9 @@ data file was gone.
 - two unpublishes of one entry at once each answer 200, and her folder holds
   the entry's whole copy, with nothing else of it beside it;
 - an unpublish that starts while a play installs the dataset's output waits
-  for the play, answers 200, and her folder holds the play's output.
+  for the play, answers 200, and her folder holds the play's output;
+- an unpublish that cannot take the lock, its file finding no room, answers
+  500 in words that say why, and the entry and her store are as they were.
 
 The interleavings are forced with events, and every wait is bounded, so a
 missing wait fails at an assertion and never hangs. The database is a file,
@@ -22,6 +24,7 @@ named by ``CURIO_CATALOG_ROOT``, which the install reads at each call.
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import shutil
 import threading
@@ -44,7 +47,7 @@ PLAY_BYTES = b"a,b\n3,4\n"
 
 @pytest.fixture()
 def alice(file_db_app):
-    """alice and her session token, in the file database."""
+    """alice, signed in, in the file database."""
     from utk_curio.backend.app.users.models import User, UserSession
 
     user = User(username="alice", name="Alice", email="alice@test.com")
@@ -244,3 +247,30 @@ def test_an_unpublish_that_starts_while_a_play_installs_the_output_waits_and_kee
     assert (_output_in(_hers(alice, dataset_id)), _left_of(alice, dataset_id)) == (
         ("data/play.csv", PLAY_BYTES), [f"{dataset_id}@1"],
     )
+
+
+def test_an_unpublish_that_cannot_take_the_install_lock_says_why_and_keeps_the_entry(
+    file_db_app, alice, catalog, monkeypatch,
+):
+    """alice unpublishes a dataset she published, of which her store holds no
+    copy, where the file of her folder's install lock finds no room. The
+    unpublish answers 500 in words that say why, the entry is as it was, and
+    her store holds nothing of the dataset."""
+    from utk_curio.backend.app.common import file_locks
+
+    dataset_id = "computed.unpublished-with-no-lock"
+    entry = _published(catalog, dataset_id, str(alice))
+    lock = _hers(alice, dataset_id).parent / f".{dataset_id}@1.install.lock"
+    real = file_locks.interprocess_lock
+
+    def no_room_for_the_lock(lock_path, *args, **kwargs):
+        if Path(lock_path) == lock:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(lock_path))
+        return real(lock_path, *args, **kwargs)
+
+    monkeypatch.setattr(file_locks, "interprocess_lock", no_room_for_the_lock)
+
+    unpublished = _unpublish(file_db_app, dataset_id)
+
+    assert unpublished == (500, f"The files of Street counts could not be copied: {os.strerror(errno.ENOSPC)}.")
+    assert (_output_in(entry), _left_of(alice, dataset_id)) == (("data/out.csv", ENTRY_BYTES), [])
