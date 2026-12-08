@@ -205,12 +205,14 @@ export function useAgentCanvasMutations(): void {
       return;
     }
     if (mutation.kind === "plan-removals") {
-      // A node an agent added, undone: it leaves with its connections.
-      // Nothing to insert, no fit.
+      // A node an agent added, undone: it leaves with its connections. A
+      // scenario it copied leaves with its nodes. Nothing to insert, no fit.
       const key = `removals:${mutation.planId}`;
       if (processedRef.current.has(key)) return;
       processedRef.current.add(key);
       removeReviewed(new Set(getNodes().map((n) => n.id)), mutation.removedNodeIds, mutation.removedEdgeIds);
+      const gone = new Set(mutation.removedScenarioIds ?? []);
+      if (scenarios.some((s) => gone.has(s.id))) setScenarios(scenarios.filter((s) => !gone.has(s.id)));
       return;
     }
     if (mutation.kind === "graph-created") {

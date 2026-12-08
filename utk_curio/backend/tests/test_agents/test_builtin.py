@@ -893,6 +893,7 @@ class TestDataflowBuilderComposite:
             "node.history.read",  # what changed in a node: its runs and edits
             "node.create",
             "node.settings.write",
+            "scenario.duplicate",  # a scenario on the canvas copied, its nodes with it
             "examples.read",  # any worked example, beside the ones a run is given
             "scenarios.search",  # a scenario of another project, for the user to drag in
             "package.draft.apply",

@@ -478,6 +478,26 @@ REGISTRY: dict[str, ToolContract] = {
             "widgets": _values_map(say("widgets")),
         }),
     ),
+    # Consumer: the Dataflow Builder. The In project card's Duplicate
+    # scenario, on the server: a scenario's nodes copied below them, with
+    # their code, widgets and settings, as a new scenario of its set
+    # (``scenario_catalog.domain.duplicate_scenario``); the change lands at
+    # once (``proposals/duplicates.py``).
+    "scenario.duplicate": ToolContract(
+        id="scenario.duplicate",
+        contract_version="1",
+        effect="mutate",
+        label="Duplicate a scenario",
+        parameter_schema=lambda say: _object(
+            {
+                "scenario": _text(say("scenario")),
+                "name": _text(say("name")),
+                # An original node's id to its copy's widget values by name.
+                "values": _values_map(say("values"), depth=2),
+            },
+            "scenario",
+        ),
+    ),
     # dev/50, consumer: the Dataset Finder. Grounds the "From your Data
     # Catalog" lane in the real catalog (the datasets domain owns the data;
     # this module owns none of its own).

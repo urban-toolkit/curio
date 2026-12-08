@@ -202,6 +202,16 @@ Add ONE new node to the canvas. Params: {"nodeType": "<packageId>/<templateId>",
 - title: The node's name, shown in its header; without one, it is its template's label. A note's title is its heading.
 - goal: The node's purpose, in one line.
 
+## scenario.duplicate
+
+Duplicate ONE scenario of the dataflow, as Duplicate scenario on its card does: its nodes are copied below them with their code, widgets and settings, each connection between them is copied, and each one into them from the shared context is wired into the copy too. The copy is a new scenario of the same set with the same shared context, named "Scenario N" in the next free color unless you name it, and it feeds no node yet. Params: {"scenario": "<id or name>", "name": "<new name>", "values": {"<original node id>": {"<widget name>": <value>}}}: name and values are optional. The copy lands at once, for everyone in the dataflow, and the user can undo it from the chat. The result gives the new scenario's id, and the id of each copy and of each copied connection by its original's id, for a plan that changes the copy: each copy holds its original's code, which there is no need to read.
+
+### Parameters
+
+- scenario: The scenario to copy: its id, or its name as dataflow.read lists it.
+- name: The copy's name, one no scenario of its set has; "Scenario N" when absent.
+- values: The copies' new widget values, {"<original node id>": {"<widget name>": <value>}}: a widget the node has, and a value its type and options take, as JSON.
+
 ## package.draft.apply
 
 Propose ONE built node package as a reviewed draft. Params: the typed build request, {"mode": "create"|"extend", "baseDigest": "<64-hex, extend only>", "manifest": {...}, "files": {"<path>": {"text"|"base64": "..."}}, The draft's identity is manifest.id + compatibility.major; the package id MUST be reverse-DNS (two or more dot-separated segments, e.g. curio.notes, never a single segment like curio-notes). An optional "target": "<packageId>@<major>" may restate it but must agree. Other params: "behaviorEntries": ["sources/<entry>.tsx", ...], "dependencies": {"python"|"js"|"packages": {name: constraint}}, "previewTemplates": [...], "nodes": [{"templateId": "...", "title": "...", "content": "...", "appearance": {"backgroundColor": "<palette name or #RRGGBB>"}}], "justification": "<the closest existing templates and why each is inadequate>"}. A draft that adds a template (every template of a create, a new one in an extend) needs the justification, which the user judges during review, and gives each new template a label no existing template has: one that already does the job is reused, not drafted again. The build service compiles/validates/previews the draft; the user reviews the diff, dependencies, and preview before anything installs. Never claim the package exists before the user applies it.

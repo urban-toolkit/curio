@@ -383,6 +383,14 @@ someone removed {gone} while the plan landed, so the plan stopped there: {left} 
 
 someone removed {gone} before the plan could join it, so nothing changed: read the dataflow again and plan from what it holds now
 
+## change.scenario-duplicated
+
+the scenario {original} is copied as {name} ({scenario_id}), for everyone in the dataflow; the user can undo it from this chat. Its nodes, each copy's id by its original's: {nodes}. Its connections, each copy's id by its original's: {edges}. Plan the changes in the copy with these ids
+
+## change.scenario-gone
+
+the scenario {name}, or a node of it, went after you read the dataflow, so nothing changed: read the dataflow again and copy what it holds now
+
 ## mint.widgets-not-placeable
 
 params.widgets: a {label} node cannot hold widgets; a widget is placed in a node's code or spec
@@ -874,6 +882,42 @@ scenarios has {count} entries (max {scenarios_max})
 ## scenario.values-need-copies
 
 {where}.values needs copies: the refs the copies take
+
+## scenario-duplicate.unknown-params
+
+scenario.duplicate takes no {unknown}: it takes {keys}
+
+## scenario-duplicate.scenario-missing
+
+scenario must name the scenario to copy, by its id or its name; the dataflow's scenarios: {scenarios}
+
+## scenario-duplicate.unknown
+
+{scenario} names no scenario of the dataflow; its scenarios: {scenarios}
+
+## scenario-duplicate.name-ambiguous
+
+{scenario} is the name of several scenarios ({scenarios}): name the one to copy by its id
+
+## scenario-duplicate.no-nodes
+
+the scenario {name} holds no node on the canvas, so there is nothing to copy
+
+## scenario-duplicate.name-invalid
+
+name must be 1 to {name_max} characters, or left out for "Scenario N"
+
+## scenario-duplicate.name-taken
+
+the dataflow already has a scenario named {held}, so the copy cannot be named {name}: give it a name of its own, or leave name out
+
+## scenario-duplicate.values-not-map
+
+values must map a node of the scenario, by its id, to its widget values: {"<node id>": {"<widget name>": <value>}}
+
+## scenario-duplicate.values-not-a-member
+
+{where}: {node_id} is not a node of the scenario {name}, whose nodes are {members}
 
 ## widget.value-not-json
 

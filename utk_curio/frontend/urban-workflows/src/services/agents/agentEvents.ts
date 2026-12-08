@@ -100,7 +100,9 @@ type AgentCanvasMutationBody =
       }>;
       removedNodeIds?: string[];
       removedEdgeIds?: string[];
-      /** #662: the scenarios the plan saved, joined to the canvas's. */
+      /** #662: the scenarios the plan saved, joined to the canvas's: a new
+       *  one added, one already there (the plan put nodes in its box, or a
+       *  copy of it) taking the place of the canvas's. */
       scenarios?: AgentAppliedScenario[];
       /** The dataflow's goal: the one the plan gave a dataflow that had
        *  none, which a canvas takes while its own goal is still empty or
@@ -111,12 +113,14 @@ type AgentCanvasMutationBody =
       goalSet?: string;
     }
   | {
-      /** Nodes and connections that leave: a node an agent added, undone.
-       * Idempotent per plan id. */
+      /** Nodes and connections that leave: a node an agent added, undone,
+       * or a scenario it copied, with its nodes. Idempotent per plan id. */
       kind: "plan-removals";
       planId: string;
       removedNodeIds: string[];
       removedEdgeIds: string[];
+      /** The scenarios that leave with them: a copy of one, undone. */
+      removedScenarioIds?: string[];
     }
   | {
       /** dev/89: an applied package draft — the promoted package's dirName

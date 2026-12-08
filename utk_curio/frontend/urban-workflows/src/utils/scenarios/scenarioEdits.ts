@@ -150,9 +150,11 @@ export function deleteScenario(scenarios: readonly Scenario[], id: string): Scen
 /**
  * *scenarios* followed by *added*, the ones saved elsewhere (an applied agent
  * plan saves its scenarios on the server first). One already in the list, by
- * id, is not added twice.
+ * id, is not added twice: the saved one takes its place, as a plan that put
+ * nodes in its box saved it.
  */
 export function joinScenarios(scenarios: readonly Scenario[], added: readonly Scenario[]): Scenario[] {
+  const saved = new Map(added.map((s) => [s.id, s]));
   const ids = new Set(scenarios.map((s) => s.id));
-  return [...scenarios, ...added.filter((s) => !ids.has(s.id))];
+  return [...scenarios.map((s) => saved.get(s.id) ?? s), ...added.filter((s) => !ids.has(s.id))];
 }

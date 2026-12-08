@@ -396,6 +396,7 @@ MUTATE_PROPOSAL_TOOLS = frozenset({
     "package.install",  # dev/84
     "package.draft.apply",  # dev/89
     "dataflow.plan.write",
+    "scenario.duplicate",
 })
 
 
