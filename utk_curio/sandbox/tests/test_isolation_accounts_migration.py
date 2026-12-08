@@ -136,8 +136,13 @@ def _start(old):
     )
 
 
-def _owner_and_mode(path) -> tuple:
-    status = os.lstat(path)
+def _owner_and_mode(path) -> tuple | None:
+    """``(uid, gid, mode)`` of *path* itself; None when nothing has that
+    name."""
+    try:
+        status = os.lstat(path)
+    except FileNotFoundError:
+        return None
     return status.st_uid, status.st_gid, stat.S_IMODE(status.st_mode)
 
 
@@ -229,9 +234,11 @@ def test_boot_gives_each_account_its_own_copy_of_a_shared_file(old_folders):
 
     _start(old_folders)
 
+    for key, uid in (("41", ACCOUNT_41), ("42", ACCOUNT_42)):
+        assert _owner_and_mode(old_folders.path(key, "work", "shared.txt")) == (uid, uid, 0o600), key
     mine = os.lstat(old_folders.path("41", "work", "shared.txt"))
     theirs = os.lstat(old_folders.path("42", "work", "shared.txt"))
-    assert (mine.st_uid, mine.st_nlink, theirs.st_uid, theirs.st_nlink) == (ACCOUNT_41, 1, ACCOUNT_42, 1)
+    assert (mine.st_nlink, theirs.st_nlink) == (1, 1)
     assert mine.st_ino != theirs.st_ino
     for key in ("41", "42"):
         assert old_folders.path(key, "work", "shared.txt").read_text() == CANARY
