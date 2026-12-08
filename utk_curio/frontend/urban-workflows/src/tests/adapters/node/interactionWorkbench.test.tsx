@@ -217,12 +217,14 @@ test("nothing picked yet, the Edit form says how to pick a feature, with the art
   // The sentence under the form's title, whole.
   const lead = () => within(screen.getByTestId("interaction-active-layer")).getByText(/to select it\. Shift-click adds one\.$/).textContent;
   fireEvent.click(await screen.findByTestId("interaction-layer-table_osm_roads"));
+  expect(screen.getByTestId("interaction-action-edit")).toHaveTextContent("Change a line's shape or its values.");
   fireEvent.click(screen.getByTestId("interaction-action-edit"));
   expect(lead()).toBe("Click a line on the map to select it. Shift-click adds one.");
   // The buildings are areas.
   fireEvent.click(screen.getByTestId("interaction-back"));
   fireEvent.click(screen.getByText("← All layers"));
   fireEvent.click(screen.getByTestId("interaction-layer-table_osm_buildings"));
+  expect(screen.getByTestId("interaction-action-edit")).toHaveTextContent("Change an area's shape or its values.");
   fireEvent.click(screen.getByTestId("interaction-action-edit"));
   expect(lead()).toBe("Click an area on the map to select it. Shift-click adds one.");
 });

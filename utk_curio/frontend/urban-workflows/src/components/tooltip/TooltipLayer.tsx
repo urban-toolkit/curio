@@ -403,6 +403,9 @@ export function TooltipLayer(): React.ReactElement | null {
     };
     const observer = new MutationObserver(gone);
     observer.observe(document.body, { childList: true, subtree: true });
+    // placeCard hides a card whose element is off the page in the commit that
+    // places it, so there is nothing for this call to find then: it is the
+    // observer's check, made once as the watch starts.
     gone();
     return () => observer.disconnect();
   }, [asker]);

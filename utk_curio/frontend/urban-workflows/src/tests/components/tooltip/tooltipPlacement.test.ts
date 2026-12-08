@@ -126,6 +126,21 @@ describe("below the target, for a drawer's close X", () => {
       placement: "bottom",
     });
   });
+
+  test("below it up to 8 px from the window's bottom edge, above it past that", () => {
+    // Below, it would end at 726 + 20 + 6 + 40 = 792, which is 800 - 8: it fits.
+    expect(placeTooltip({ target: box(400, 726, 40, 20), size: SIZE, viewport: WINDOW, side: "bottom" })).toEqual({
+      left: 360,
+      top: 752,
+      placement: "bottom",
+    });
+    // 4 px lower it would end at 796, past 800 - 8: above, 6 px over the target.
+    expect(placeTooltip({ target: box(400, 730, 40, 20), size: SIZE, viewport: WINDOW, side: "bottom" })).toEqual({
+      left: 360,
+      top: 684,
+      placement: "top",
+    });
+  });
 });
 
 describe("at the pointer, for a chart's data tooltip", () => {

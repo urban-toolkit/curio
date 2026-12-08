@@ -49,6 +49,8 @@ export interface Person {
     participantId: string | null;
     userId: number | null;
     name: string;
+    /** The letters their chip shows (`lettersOf`): their name's initials, or G
+     *  and its number for a guest tab. */
     initials: string;
     /** Their color, from their account, or a guest tab's number: their
      *  cursor's on the canvas and in the code editors. */

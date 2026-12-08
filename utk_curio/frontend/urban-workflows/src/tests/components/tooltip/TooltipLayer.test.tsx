@@ -459,6 +459,30 @@ describe("the one Curio tooltip", () => {
       await advance(0);
       expect(shown()).toHaveLength(0);
     });
+
+    test("a card the pointer opened goes when its element leaves the page", async () => {
+      function Panel() {
+        const [there, setThere] = React.useState(true);
+        return (
+          <>
+            {there ? <button data-tooltip="Run this node">r</button> : null}
+            <button onClick={() => setThere(false)}>off</button>
+          </>
+        );
+      }
+      setup(<Panel />);
+      const button = screen.getByText("r");
+      moveTo(button);
+      await advance(400 + FRAME);
+      expect(said()).toBe("Run this node");
+      // React takes the button off the page on a click elsewhere, which sends
+      // no pointer event, and the layer is not rendered again (it would hide
+      // the card as it places it): only the removal itself can take the card.
+      fireEvent.click(screen.getByText("off"));
+      expect(button.isConnected).toBe(false);
+      await advance(0);
+      expect(shown()).toHaveLength(0);
+    });
   });
 
   describe("the keyboard and touch", () => {
