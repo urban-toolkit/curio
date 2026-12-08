@@ -85,7 +85,7 @@ BUILDERS = frozenset({
     "scratch_root", "scratch_base", "SCRATCH_SUBDIR",
     "user_work_dir", "make_scratch_dir", "prepare_user_work_dir",
     "media_work_root", "derived_root", "run_folder_beside",
-    "objects_dir", "cached_file", "media_dir_for", "path_for_child",
+    "objects_dir", "cached_file", "media_dir_for", "path_for_child", "media_file_beneath",
 })
 
 #: The functions that walk a folder by path, by name, with the module that
@@ -166,11 +166,17 @@ ALLOWED = {
     ("backend/app/discovery/application/exec_collections.py", "resolve_exec_collections"): (
         1, "names a run's media folder in its request",
     ),
+    ("backend/app/discovery/application/media.py", "_held_in_media"): (
+        1, "names a file of an account's media folder as the read that draws it takes it open",
+    ),
     ("backend/app/discovery/infrastructure/media_dirs.py", "_accounts"): (
         1, "names the folder of the accounts' work folders in exec-scratch, which the module lists",
     ),
     ("backend/app/discovery/infrastructure/media_dirs.py", "derived_root"): (
         1, "names a run's own folder in an account's media folder",
+    ),
+    ("backend/app/discovery/infrastructure/media_dirs.py", "media_file_beneath"): (
+        1, "names a file of an account's media folder, and the folder below which a read takes it open",
     ),
     ("backend/app/discovery/infrastructure/media_dirs.py", "media_work_root"): (
         1, "names an account's media folder, in its work folder",

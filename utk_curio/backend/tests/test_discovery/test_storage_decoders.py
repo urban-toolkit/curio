@@ -8,6 +8,7 @@ are a format its kind may be, and only with the one reader for that format.
 
 from __future__ import annotations
 
+import io
 import threading
 import time
 from pathlib import Path
@@ -144,10 +145,15 @@ class TestProbingAPartialFile:
 class TestThumbnailBounds:
     def test_an_image_past_the_pixel_limit_has_no_thumbnail(self, monkeypatch):
         from utk_curio.backend.app.discovery.application import media
+        from utk_curio.sandbox.reads import media as drawing
 
-        monkeypatch.setattr(media, "MAX_THUMB_SOURCE_PIXELS", 100)
+        monkeypatch.setattr(drawing, "MAX_THUMB_SOURCE_PIXELS", 100)
+        row = media.IndexRow("a" * 16, "IMG_0001.jpg", "jpg", "image", 1, "0")
+        found = media.Located(
+            dataset_id="d", row=row, local=EXAMPLE_FILES / "survey" / "2024" / "IMG_0001.jpg", provider=None,
+        )
         with pytest.raises(media.MediaUnavailable, match="too large to preview"):
-            media._image(EXAMPLE_FILES / "survey" / "2024" / "IMG_0001.jpg")
+            media._draw(found, "thumb")
 
     def test_two_requests_can_draw_the_same_thumbnail_at_once(self, monkeypatch, tmp_path):
         from PIL import Image
@@ -156,10 +162,12 @@ class TestThumbnailBounds:
 
         racers = 6
         barrier = threading.Barrier(racers)
+        picture = io.BytesIO()
+        Image.new("RGB", (8, 8), (10, 20, 30)).save(picture, "JPEG")
 
         def draw(_found, _variant):
             barrier.wait(timeout=10)
-            return Image.new("RGB", (8, 8), (10, 20, 30))
+            return picture.getvalue()
 
         monkeypatch.setattr(media, "_draw", draw)
         row = media.IndexRow("a" * 16, "x.jpg", "jpg", "image", 1, "0")

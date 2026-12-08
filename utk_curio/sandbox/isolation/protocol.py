@@ -556,9 +556,10 @@ def build_read_request(*, kind, inputs, options, scratch_dir, work_dir=None, lim
     *limits* names, *wall_timeout* as its deadline, *work_dir* the folder it
     runs in. ``child.main`` finds ``read`` and makes the read in place of a
     node's run: the read's *kind*, its *inputs* as staged in *scratch_dir*
-    (the input specs above, and ``{"kind": "staged-file", "file": ...}``
-    for a file staged with the files read beside it), and its *options*,
-    plain JSON."""
+    (the input specs above, ``{"kind": "staged-file", "file": ...}`` for a
+    file staged with the files read beside it, and ``{"kind": "held-file",
+    "held": ...}`` for a file the read takes open, its place among the
+    descriptors the request is sent with), and its *options*, plain JSON."""
     return {
         "read": {"kind": kind, "inputs": list(inputs), "options": dict(options or {})},
         "scratch_dir": str(scratch_dir),

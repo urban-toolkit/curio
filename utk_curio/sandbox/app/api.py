@@ -1458,6 +1458,10 @@ BACKEND_READS = frozenset({
     "dataset.extent", "bundle.zip", "geo.preview", "geo.geojson",
     "import.gpkg", "import.osm_pbf", "import.shapefile", "discovery.combine", "discovery.area",
 })
+#: The reads the backend asks this sandbox for of files it takes open, each
+#: named by its path and the folder it is opened below (:func:`_named_file`):
+#: the picture of a collection's file.
+HELD_READS = frozenset({"media.thumbnail"})
 #: The header ``/read`` sends a read's answer in, as JSON, when it answers
 #: with the file the read wrote.
 READ_ANSWER_HEADER = "X-Curio-Read"
@@ -1478,12 +1482,16 @@ def read_for_the_backend():
     the folders a read is made from, or named by a link, is refused, 403,
     and nothing is read; a file that passes is read at the path its check
     found, its folder's links followed (``reads.file_the_backend_names``).
+
+    A read of :data:`HELD_READS` names each file by its path and ``beneath``,
+    the folder it is opened below: the file is opened once, without following
+    a link, and handed to the read (:func:`_named_file`).
     """
     from utk_curio.sandbox import reads
 
     body = request.get_json(silent=True)
     kind = body.get('kind') if isinstance(body, dict) else None
-    if kind not in BACKEND_READS:
+    if kind not in BACKEND_READS | HELD_READS:
         return jsonify({'error': 'unknown-read', 'message': f'there is no read of the kind {kind!r}', 'meta': None}), 400
     files, options = body.get('files'), body.get('options') or {}
     if (not isinstance(files, list) or not isinstance(options, dict) or not all(
@@ -1493,7 +1501,7 @@ def read_for_the_backend():
             'meta': None,
         }), 400
     try:
-        named = [reads.file_the_backend_names(entry['path']) for entry in files]
+        named = [_named_file(kind, entry) for entry in files]
         result = _read(kind, named, options, _read_isolation())
     except reads.ReadRefused as refused:
         return jsonify({'error': refused.code, 'message': str(refused), 'meta': refused.meta}), refused.status
@@ -1511,6 +1519,25 @@ def read_for_the_backend():
     return _streamed(
         result, name, mimetype=result.media_type(name), headers={READ_ANSWER_HEADER: json.dumps(result.json)},
     )
+
+
+def _named_file(kind, entry):
+    """The input of the read *kind* that the backend names by *entry*: for a
+    read of :data:`HELD_READS`, the file at its ``path``, taken open below
+    the folder its ``beneath`` names (``reads.held_file``); for any other,
+    the file at its ``path`` once its check passes
+    (``reads.file_the_backend_names``). An entry that names the other way is
+    refused, 400."""
+    from utk_curio.sandbox import reads
+
+    beneath = entry.get('beneath')
+    if kind in HELD_READS:
+        if not isinstance(beneath, str) or not beneath:
+            raise reads.ReadRefused(400, 'bad-read', 'this read names the folder each of its files is opened below')
+        return reads.held_file(entry['path'], beneath)
+    if beneath is not None:
+        raise reads.ReadRefused(400, 'bad-read', 'this read names its files by their paths alone')
+    return reads.file_the_backend_names(entry['path'])
 
 
 def _no_read_made_here(view):

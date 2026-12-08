@@ -256,6 +256,26 @@ def open_media_file(user_key: str, *names: str):
         raise FileNotFoundError(errno.ENOENT, f"no file {'/'.join(names)} in a media folder") from refused
 
 
+def media_file_beneath(user_key: str, *names: str) -> tuple[Path, Path]:
+    """The file *names*, its folders then its name, below *user_key*'s
+    media folder, as a read takes it open (``reads.held``): ``(path,
+    beneath)``, its path and the folder it is opened below, from which each
+    folder on the way is reached without following a link. That folder is
+    one the execution account cannot change: ``exec-scratch``, which holds
+    every account's work folder, with isolation on, else the folder of the
+    accounts' stores. Each name must be a plain name
+    (``validate_component``)."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    key = user_key_segment(user_key)
+    names = ("media", *(validate_component(name, field="media file") for name in names))
+    if isolation_on():
+        beneath = Path(exec_folders.scratch_base(_shared_data()))
+        return beneath.joinpath(exec_folders.USERS, key, *names), beneath
+    beneath = users_base()
+    return beneath.joinpath(key, *names), beneath
+
+
 #: In the shared guest account's media folder: a folder of each hosted
 #: guest's own, holding the folders of the runs that serve them
 #: (:func:`derived_root`).

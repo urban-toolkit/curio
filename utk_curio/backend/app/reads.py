@@ -12,6 +12,10 @@ Either way the same function makes it (``sandbox/reads/kinds.py``).
 A file a read is made of that lies in no folder the sandbox reads from
 (``sandbox/reads.read_folders``), an upload among them, is written first in
 the read inbox, ``<state>/read-inbox`` (:func:`inbox_folder`).
+
+The picture of a collection's file is read of a file the read takes open
+(:func:`held`): it is opened once, below a folder named with it, without
+following a link, and the read's process reads it as a file open to read.
 """
 from __future__ import annotations
 
@@ -19,6 +23,7 @@ import json
 import os
 import shutil
 from pathlib import Path
+from typing import NamedTuple
 
 #: The header the sandbox's ``/read`` sends a read's answer in when it
 #: answers with the file the read wrote (``sandbox/app/api.py``).
@@ -33,7 +38,8 @@ CHUNK_BYTES = 1 << 20
 
 
 def read(kind, files, options=None, *, into=None):
-    """The answer of the read *kind* of *files*, paths, with *options*: by
+    """The answer of the read *kind* of *files*, paths or files the read
+    takes open (:func:`held`), with *options*: by
     the sandbox when isolation is on, else here. A read that writes a file,
     a zip, writes it to the path *into*.
 
@@ -54,7 +60,7 @@ def _read_here(kind, files, options, into):
     process (``sandbox/reads``)."""
     from utk_curio.sandbox import reads
 
-    result = reads.read(kind, [reads.file(path) for path in files], options)
+    result = reads.read(kind, [_input_of(entry) for entry in files], options)
     try:
         if into is not None and result.files:
             with result.open(result.files[0]) as source, open(into, "wb") as target:
@@ -71,7 +77,7 @@ def _read_by_the_sandbox(kind, files, options, into):
 
     response = sandbox_client.sandbox_request(
         "post", "/read", label=f"read {kind}", timeout=TIMEOUT_SECONDS, stream=True,
-        json={"kind": kind, "files": [{"path": str(path)} for path in files], "options": options},
+        json={"kind": kind, "files": [_sent(entry) for entry in files], "options": options},
     )
     try:
         if response.status_code != 200:
@@ -92,6 +98,43 @@ def _read_by_the_sandbox(kind, files, options, into):
         return json.loads(response.headers[ANSWER_HEADER] or "null")
     finally:
         response.close()
+
+
+class HeldFile(NamedTuple):
+    """One of a read's files that the read takes open (:func:`held`)."""
+
+    path: Path
+    beneath: Path
+
+
+def held(path, beneath) -> HeldFile:
+    """One of a read's files: the file at *path*, which the read takes open
+    below the folder *beneath*, reaching it without following a link, and
+    reads as a file open to read (``reads.held_file``). *beneath* is a
+    folder the execution account cannot change, nor any folder on its way
+    from the top folder: ``exec-scratch`` for a file in an account's media
+    folder (``media_dirs.media_file_beneath``), the folder of a source's
+    file, or a read inbox folder (:func:`inbox_folder`)."""
+    return HeldFile(Path(path), Path(beneath))
+
+
+def _input_of(entry):
+    """The sandbox's input (``sandbox/reads``) for *entry*, one of a read's
+    files: a path, or a file the read takes open (:func:`held`)."""
+    from utk_curio.sandbox import reads
+
+    if isinstance(entry, HeldFile):
+        return reads.held_file(entry.path, entry.beneath)
+    return reads.file(entry)
+
+
+def _sent(entry) -> dict:
+    """*entry*, one of a read's files, as the sandbox's ``/read`` names it:
+    its ``path``, and for a file the read takes open the folder it is opened
+    below, ``beneath``."""
+    if isinstance(entry, HeldFile):
+        return {"path": str(entry.path), "beneath": str(entry.beneath)}
+    return {"path": str(entry)}
 
 
 def inbox_folder() -> Path:

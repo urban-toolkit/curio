@@ -383,10 +383,20 @@ class Zygote:
     def _handle_request(self, selector, connection):
         selector.unregister(connection)
         try:
-            line = _read_line(connection)
+            line, descriptors = _read_request(connection)
         except OSError:
             connection.close()
             return
+        try:
+            self._start_request(selector, connection, line, descriptors)
+        finally:
+            # The zygote's copies: the child holds its own from the fork,
+            # and a request that failed before it needs none.
+            _close_descriptors(descriptors)
+
+    def _start_request(self, selector, connection, line, descriptors=()):
+        """Fork the child the request *line* asks for, with *descriptors*,
+        the files it was sent with (:func:`_read_request`), and watch it."""
         if not line:
             connection.close()
             return
@@ -400,7 +410,7 @@ class Zygote:
 
         place = self._take_place((request.get("limits") or {}).get("memory_mb"))
         try:
-            pid = self._fork_child(request, selector, connection, place)
+            pid = self._fork_child(request, selector, connection, place, descriptors)
         except OSError as exc:
             if place is not None:
                 self._places.give_back(place)
@@ -506,7 +516,7 @@ class Zygote:
                 )
             return None
 
-    def _fork_child(self, request, selector, connection, place=None):
+    def _fork_child(self, request, selector, connection, place=None, descriptors=()):
         from utk_curio.sandbox.isolation import child
 
         # Read before the fork: the child, once its life is tied to this
@@ -569,6 +579,7 @@ class Zygote:
             require_seccomp=self.require_seccomp,
             zygote_pid=zygote_pid,
             place=place.path if place is not None else None,
+            descriptors=list(descriptors),
         )
         os._exit(70)  # unreachable; child.main always exits
         return None
@@ -665,6 +676,40 @@ class Zygote:
             del self._emptying[pid]
             self._places.give_back(place)
             _answer(state["connection"], state["payload"])
+
+
+#: The most descriptors one request is sent with: a read's files
+#: (``reads.MAX_HELD_FILES``).
+MAX_DESCRIPTORS = 64
+
+
+def _read_request(connection):
+    """Read one request line and the descriptors sent with it:
+    ``(line, descriptors)``. They come with the line's first byte
+    (``supervisor._send_request``), which is taken with ``socket.recv_fds``:
+    a plain read of it would drop them. A request sent with more than
+    :data:`MAX_DESCRIPTORS` raises ``OSError``, and every descriptor taken
+    is closed when the read of its line fails."""
+    first, descriptors, flags, _address = socket.recv_fds(
+        connection, 1, MAX_DESCRIPTORS, getattr(socket, "MSG_CMSG_CLOEXEC", 0),
+    )
+    try:
+        if flags & getattr(socket, "MSG_CTRUNC", 0):
+            raise OSError(errno.EMSGSIZE, f"a request is sent with at most {MAX_DESCRIPTORS} descriptors")
+        if first in (b"", b"\n"):
+            return b"", descriptors
+        return first + _read_line(connection), descriptors
+    except BaseException:
+        _close_descriptors(descriptors)
+        raise
+
+
+def _close_descriptors(descriptors):
+    """Close each of *descriptors*, the zygote's copies of a request's
+    files."""
+    for fd in descriptors:
+        with contextlib.suppress(OSError):
+            os.close(fd)
 
 
 def _read_line(connection):

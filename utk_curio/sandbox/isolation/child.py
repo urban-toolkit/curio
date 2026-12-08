@@ -963,13 +963,16 @@ def point_numba_at_scratch(scratch_dir):
 
 
 def main(request, namespace_factory, *, uid=None, gid=None, require_seccomp=False,
-         zygote_pid=None, place=None):
+         zygote_pid=None, place=None, descriptors=()):
     """Full child lifecycle: confine, run, write, exit. Never returns.
 
     Uses ``os._exit`` so no ``atexit`` handler inherited from the parent runs in
     the child. In particular the sandbox registers one that kills the whole
     process group (``sandbox/server.py::_kill_descendants``), which a normal
     exit here would fire against its siblings.
+
+    *descriptors* are the files the request was sent with, at the numbers
+    this process holds them at (:func:`_take_descriptors`).
     """
     # A child that dies on a signal writes no manifest, so the parent can only
     # report "killed by signal 11". faulthandler turns that into a Python
@@ -983,6 +986,7 @@ def main(request, namespace_factory, *, uid=None, gid=None, require_seccomp=Fals
 
     scratch_dir = request["scratch_dir"]
     try:
+        request = _take_descriptors(request, descriptors)
         confine(
             limits=request.get("limits") or {},
             uid=uid,
@@ -1017,6 +1021,27 @@ def main(request, namespace_factory, *, uid=None, gid=None, require_seccomp=Fals
     except BaseException:
         os._exit(4)
     os._exit(0)
+
+
+def _take_descriptors(request, descriptors):
+    """*request* with each file its read takes open (``reads.HELD_FILE``)
+    named by the number this process holds its descriptor at: the request
+    names each by its place among *descriptors*, the files it was sent with,
+    which the fork left at the numbers the zygote took them at
+    (``zygote._read_request``). They are not moved to numbers of their own: a
+    library the zygote imported may hold any number, and a descriptor moved
+    onto one would close it under that library."""
+    read = request.get("read")
+    if not descriptors or not isinstance(read, dict):
+        return request
+    from utk_curio.sandbox.reads import HELD_FILE
+
+    inputs = [
+        {**spec, "fd": descriptors[spec["held"]]} if isinstance(spec, dict) and spec.get("kind") == HELD_FILE
+        else spec
+        for spec in read.get("inputs") or []
+    ]
+    return {**request, "read": {**read, "inputs": inputs}}
 
 
 def run_read(read, scratch_dir):

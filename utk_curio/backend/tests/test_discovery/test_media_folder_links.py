@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from utk_curio.backend.tests._support import folder_links
+from utk_curio.backend.tests._support import folder_links, sandbox_reads
 from utk_curio.backend.tests._support.folder_links import Reached, elsewhere, refused_or_done, snapshot
 
 from .test_acquire import acquire, wait_for
@@ -40,7 +40,11 @@ def _fresh_listings():
 
 @pytest.fixture()
 def confined(app, monkeypatch):
+    """Node code confined as the execution account, and each read the
+    backend sends the sandbox made by the sandbox's route in this process
+    (``sandbox_reads.answered_here``)."""
     with folder_links.confined(monkeypatch) as uid:
+        sandbox_reads.answered_here(monkeypatch)
         yield uid
 
 
@@ -308,29 +312,31 @@ def test_a_thumbnail_is_drawn_from_the_checked_file(
     confined, client, user_and_token, shipped_root, tmp_path, monkeypatch,
 ):
     """A thumbnail is drawn from the file that was found and checked: where
-    a link takes the file's name after it was found, the thumbnail is still
-    the file's own, never a drawing of what the link leads to."""
-    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    a link takes the file's name after the read that draws it took the file
+    open, the thumbnail is still the file's own, never a drawing of what the
+    link leads to."""
+    from utk_curio.sandbox import reads
 
     user, token = user_and_token
-    dataset, row = _a_derived_row(client, user, token)
+    _dataset, row = _a_derived_row(client, user, token)
     _png(row["path"], GREEN)
     other = tmp_path / "elsewhere.png"
     _png(other, RED)
     swapped = []
-    cache_dir = media_dirs.media_cache_dir
+    open_held = reads.open_held
 
-    def swap_then_cache_dir(user_key, dataset_id):
-        if dataset_id == dataset["id"] and not swapped:
+    def open_then_swap(path, beneath):
+        fd = open_held(path, beneath)
+        if not swapped:
             _a_link_in_place_of(row["path"], other)
             swapped.append(row["path"])
-        return cache_dir(user_key, dataset_id)
+        return fd
 
-    monkeypatch.setattr(media_dirs, "media_cache_dir", swap_then_cache_dir)
+    monkeypatch.setattr(reads, "open_held", open_then_swap)
 
     res = client.get(row["thumbnail"], headers=_auth(token))
 
-    assert swapped, "no thumbnail's folder was asked for"
+    assert swapped, "the file was never opened"
     assert (res.status_code, res.mimetype) == (200, "image/jpeg"), res.get_data(as_text=True)[:300]
     assert _tone(res.data) == "green", "the thumbnail is a drawing of what the link leads to"
 

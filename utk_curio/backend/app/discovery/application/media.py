@@ -16,16 +16,23 @@ opened once: the open file whose first bytes were read is the one served or
 drawn. A file in a media folder, a collection's cached file or one a run
 derived, is found and opened there by descriptor, following no link
 (``media_dirs.media_folder``).
+
+A picture is drawn by the read ``media.thumbnail`` (``reads.read``), in a
+process of its own while isolation is on, else in this one, from the file
+the read takes open (:func:`_held_source`). This process decodes no image,
+video or recording itself.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
+import shutil
 import tempfile
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -36,22 +43,10 @@ from utk_curio.backend.app.discovery.domain.errors import (
     ResourceNotFound,
 )
 from utk_curio.backend.app.discovery.infrastructure import media_dirs
-from utk_curio.backend.app.discovery.application.probe import (  # noqa: F401 - sniff is media's API too
-    open_container,
-    open_image,
-    open_raster,
-    sniff,
-)
-
-THUMB_EDGE = 384
-JPEG_QUALITY = 82
+from utk_curio.sandbox.reads.media import sniff  # noqa: F401 - sniff is media's API too
 
 #: A remote image is fetched whole to draw its thumbnail, up to this size.
 MAX_REMOTE_THUMB_SOURCE_BYTES = 64 * 1024 * 1024
-
-#: An image larger than this, after JPEG's own downscaling, has no thumbnail:
-#: decoding it would cost more memory than a preview is worth.
-MAX_THUMB_SOURCE_PIXELS = 64_000_000
 
 #: The formats served as ``original``: ones a browser shows or plays.
 BROWSER_TYPES = {
@@ -65,6 +60,13 @@ class MediaUnavailable(DiscoveryError):
     """The file exists in the index but cannot be served as asked."""
 
     status = 415
+
+
+class DrawingUnavailable(DiscoveryError):
+    """A picture that cannot be drawn now: the read that draws it could not
+    be asked for, or could not be made."""
+
+    status = 503
 
 
 @dataclass(frozen=True)
@@ -129,8 +131,6 @@ class Located:
     #: derived: the store whose media folder holds it, and the folders and
     #: the name below that folder, by which it is opened (:func:`_open_held`).
     held: tuple[str, tuple[str, ...]] | None = None
-    #: The file :func:`thumbnail` opened to draw from, while it draws.
-    opened: Any = None
 
 
 def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None) -> Located:
@@ -370,82 +370,112 @@ def _open_held(found: Located):
 
 def thumbnail(service, found: Located, *, variant: str = "thumb") -> Path:
     """A cached JPEG for the file, drawn on first request, keyed by the
-    file's size and time: for a file in a media folder, those of the file
-    opened to draw it, which is opened first and is the one drawn. A file a
-    run derived is keyed by where it is in its store's media folder too,
-    and cached in a folder named after its run's, in the media cache of the
-    store whose media folder holds that run's (:func:`_locate_derived`): one
-    id names a file in each run's folder, and two runs' thumbnails of it
-    never take each other's place. They go with the run's folder
-    (``media_dirs.forget_kept``)."""
+    file's size and time: for a file in a media folder, those of its entry
+    there, read by descriptor without following a link before the read that
+    draws it opens it (:func:`_draw`). A file a run derived is keyed by where
+    it is in its store's media folder too, and cached in a folder named
+    after its run's, in the media cache of the store whose media folder
+    holds that run's (:func:`_locate_derived`): one id names a file in each
+    run's folder, and two runs' thumbnails of it never take each other's
+    place. They go with the run's folder (``media_dirs.forget_kept``)."""
     from utk_curio.sandbox.util.collections import DERIVED_ID_RE
 
     _drawn_kind(found, variant)
-    opened = _open_held(found) if found.held is not None else None
-    try:
-        if opened is None:
-            stamp = f"{found.row.bytes}:{found.row.mtime}"
-        else:
-            status = os.fstat(opened.fileno())
-            where = ":" + "/".join(found.held[1]) if DERIVED_ID_RE.match(found.row.file_id) else ""
-            stamp = f"{status.st_size}:{status.st_mtime_ns}{where}"
-        stamp = hashlib.sha1(stamp.encode()).hexdigest()[:10]
-        cache = media_dirs.media_cache_dir(found.store or service.user_key, found.dataset_id)
-        if found.kept:
-            cache = cache / found.kept
-            cache.mkdir(exist_ok=True)
-        target = cache / f"{found.row.file_id}-{variant}-{stamp}.jpg"
-        if target.is_file():
-            return target
-        _render(found if opened is None else replace(found, opened=opened), variant, target)
-        for stale in cache.glob(f"{found.row.file_id}-{variant}-*.jpg"):
-            if stale != target:
-                stale.unlink(missing_ok=True)
+    if found.held is None:
+        stamp = f"{found.row.bytes}:{found.row.mtime}"
+    else:
+        store, names = found.held
+        status = media_dirs.media_file_status(store, *names)
+        if status is None:
+            raise ResourceNotFound(f"{found.row.relpath} is not there now")
+        where = ":" + "/".join(names) if DERIVED_ID_RE.match(found.row.file_id) else ""
+        stamp = f"{status.st_size}:{status.st_mtime_ns}{where}"
+    stamp = hashlib.sha1(stamp.encode()).hexdigest()[:10]
+    cache = media_dirs.media_cache_dir(found.store or service.user_key, found.dataset_id)
+    if found.kept:
+        cache = cache / found.kept
+        cache.mkdir(exist_ok=True)
+    target = cache / f"{found.row.file_id}-{variant}-{stamp}.jpg"
+    if target.is_file():
         return target
-    finally:
-        if opened is not None:
-            opened.close()
+    _render(found, variant, target)
+    for stale in cache.glob(f"{found.row.file_id}-{variant}-*.jpg"):
+        if stale != target:
+            stale.unlink(missing_ok=True)
+    return target
 
 
 def _render(found: Located, variant: str, target: Path) -> None:
+    """Write at *target* the picture of *found*'s file (:func:`_draw`)."""
     try:
-        image = _draw(found, variant)
+        picture = _draw(found, variant)
     except DiscoveryError:
         raise
-    except Exception as exc:  # noqa: BLE001 - a file that cannot be decoded
+    except Exception as exc:  # noqa: BLE001 - a file that cannot be drawn
         raise MediaUnavailable(f"{found.row.relpath} could not be drawn: {exc}"[:200]) from exc
-    image.thumbnail((THUMB_EDGE, THUMB_EDGE))
     # A name of its own: two requests can draw the same thumbnail at once.
     fd, part = tempfile.mkstemp(dir=target.parent, prefix=target.name + ".", suffix=".part")
     try:
         with os.fdopen(fd, "wb") as handle:
-            image.convert("RGB").save(handle, "JPEG", quality=JPEG_QUALITY)
+            handle.write(picture)
         os.replace(part, target)
     except BaseException:
         Path(part).unlink(missing_ok=True)
         raise
 
 
-def _source_path(found: Located) -> tuple[Path, bool]:
-    """A local copy of a source's file to draw from: the file, or a
-    temporary fetch of it. An image or a raster of a bucket whose mount is
-    down is fetched, as one of a bucket that does not mount is."""
+@contextlib.contextmanager
+def _held_source(found: Located):
+    """*found*'s file as the read that draws it takes it open
+    (``reads.held``): a file in a media folder (:func:`_held_in_media`), a
+    source's file in place, below its own folder, or a bucket's image or
+    raster that is not on this machine, fetched first into a read inbox
+    folder of its own (:func:`_fetched`), which goes once the read is made.
+    An image or a raster of a bucket whose mount is down is fetched, as one
+    of a bucket that does not mount is; any other file of a bucket that is
+    not on this machine is not drawn."""
+    from utk_curio.backend.app import reads
+
+    if found.held is not None:
+        yield _held_in_media(found)
+        return
     if found.local is not None:
-        return found.local, False
-    if found.row.kind not in ("image", "frame", "raster") or found.row.bytes > MAX_REMOTE_THUMB_SOURCE_BYTES:
+        yield reads.held(found.local, found.local.parent)
+        return
+    if (found.provider is None or found.row.kind not in ("image", "frame", "raster")
+            or found.row.bytes > MAX_REMOTE_THUMB_SOURCE_BYTES):
         raise MediaUnavailable(
             found.problem or f"{found.row.relpath} is in a bucket; cache the collection's files to preview it"
         )
+    folder = reads.inbox_folder()
+    try:
+        yield reads.held(_fetched(found, folder), folder)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _held_in_media(found: Located):
+    """The file in a media folder *found* names (:attr:`Located.held`), as
+    the read that draws it takes it open (``media_dirs.media_file_beneath``):
+    reached by descriptor, following no link."""
+    from utk_curio.backend.app import reads
+
+    store, names = found.held
+    return reads.held(*media_dirs.media_file_beneath(store, *names))
+
+
+def _fetched(found: Located, folder: Path) -> Path:
+    """*found*'s file of a bucket, fetched whole into the folder *folder*,
+    up to :data:`MAX_REMOTE_THUMB_SOURCE_BYTES`."""
     try:
         body = found.provider.open(
             found.row.relpath, max_bytes=MAX_REMOTE_THUMB_SOURCE_BYTES, ceiling=MAX_REMOTE_THUMB_SOURCE_BYTES,
         ).read()
     except DownloadTooLarge:
         raise MediaUnavailable(f"{found.row.relpath} is too large to preview before it is cached") from None
-    handle = tempfile.NamedTemporaryFile(suffix="." + found.row.ext, delete=False)
-    with handle:
+    with tempfile.NamedTemporaryFile(dir=folder, suffix="." + found.row.ext, delete=False) as handle:
         handle.write(body)
-    return Path(handle.name), True
+    return Path(handle.name)
 
 
 def _drawn_kind(found: Located, variant: str) -> str:
@@ -462,132 +492,56 @@ def _drawn_kind(found: Located, variant: str) -> str:
     return kind
 
 
-def _draw(found: Located, variant: str):
-    """The picture of *found*'s file: drawn from the file :func:`thumbnail`
-    opened, from a file in a media folder opened here by descriptor
-    (:func:`_open_held`), or from a source's file by its path."""
+#: The first bytes of every JPEG: a picture a read drew is kept only when it
+#: starts with them.
+JPEG_START = b"\xff\xd8\xff"
+
+
+def _draw(found: Located, variant: str) -> bytes:
+    """The picture of *found*'s file, a JPEG, which the read
+    ``media.thumbnail`` draws (``reads.read``) from the file it takes open
+    (:func:`_held_source`): an image itself, a raster's bands, a video's
+    frame or a recording's spectrogram, in a process of its own while
+    isolation is on, else in this one. A refusal says why in the words a
+    page shows (:func:`_not_drawn`); a picture that is not a JPEG is not
+    kept."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
+
     kind = _drawn_kind(found, variant)
-    if found.opened is not None:
-        return _drawn(kind, found.opened)
-    if found.held is not None:
-        with _open_held(found) as handle:
-            return _drawn(kind, handle)
-    path, temporary = _source_path(found)
-    try:
-        return _drawn(kind, path)
-    finally:
-        if temporary:
-            path.unlink(missing_ok=True)
+    with _held_source(found) as source:
+        folder = reads.inbox_folder()
+        try:
+            drawn = folder / "thumbnail.jpg"
+            reads.read("media.thumbnail", [source], {"kind": kind}, into=drawn)
+            picture = drawn.read_bytes()
+        except ReadRefused as refused:
+            raise _not_drawn(found, refused) from None
+        except ReadFailed as failed:
+            raise MediaUnavailable(f"{found.row.relpath} could not be drawn: {failed}"[:200]) from None
+        except SandboxTransportError:
+            raise DrawingUnavailable(f"{found.row.relpath} cannot be drawn now: the sandbox did not answer") from None
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+    if not picture.startswith(JPEG_START):
+        raise MediaUnavailable(f"{found.row.relpath} could not be drawn: the picture drawn is not a JPEG")
+    return picture
 
 
-def _drawn(kind: str, source):
-    """The picture of a *kind* file, *source* a path or a file open to read."""
-    if kind in ("image", "frame"):
-        return _image(source, kind)
-    if kind == "raster":
-        return _raster(source)
-    if kind == "video":
-        return _poster(source)
-    if kind == "audio":
-        return _spectrogram(source)
-    raise CapabilityUnsupported(f"no preview for a {kind}")
-
-
-def _image(source: Path, kind: str = "image"):
-    from PIL import ImageOps
-
-    with open_image(source, kind) as image:
-        image.draft("RGB", (THUMB_EDGE, THUMB_EDGE))
-        if image.width * image.height > MAX_THUMB_SOURCE_PIXELS:
-            raise MediaUnavailable("the image is too large to preview")
-        return ImageOps.exif_transpose(image).convert("RGB")
-
-
-def _raster(source: Path):
-    import numpy as np
-    from PIL import Image
-    from rasterio.enums import Resampling
-
-    with open_raster(source) as src:
-        scale = max(src.width, src.height) / THUMB_EDGE
-        width = max(1, int(src.width / max(scale, 1)))
-        height = max(1, int(src.height / max(scale, 1)))
-        bands = list(range(1, min(src.count, 3) + 1))
-        data = src.read(bands, out_shape=(len(bands), height, width), resampling=Resampling.average)
-        nodata = src.nodata
-    data = data.astype("float64")
-    if nodata is not None:
-        data = np.where(data == nodata, np.nan, data)
-    out = np.zeros_like(data)
-    for index in range(data.shape[0]):
-        band = data[index]
-        finite = band[np.isfinite(band)]
-        low, high = (np.percentile(finite, [2, 98]) if finite.size else (0.0, 1.0))
-        high = high if high > low else low + 1
-        out[index] = np.clip((band - low) / (high - low), 0, 1)
-    pixels = (np.nan_to_num(out) * 255).astype("uint8")
-    if pixels.shape[0] == 1:
-        return Image.fromarray(pixels[0], mode="L")
-    if pixels.shape[0] == 2:
-        pixels = np.concatenate([pixels, pixels[:1]])
-    return Image.fromarray(np.transpose(pixels, (1, 2, 0)), mode="RGB")
-
-
-def _poster(source: Path):
-    with open_container(source, "video") as container:
-        stream = container.streams.video[0]
-        duration = None
-        if stream.duration is not None and stream.time_base is not None:
-            duration = float(stream.duration * stream.time_base)
-        elif container.duration:
-            duration = container.duration / 1_000_000
-        if duration:
-            container.seek(int(duration * 0.1 / stream.time_base), stream=stream, any_frame=False)
-        for frame in container.decode(stream):
-            return frame.to_image()
-    raise MediaUnavailable("the video has no frame to show")
-
-
-def _spectrogram(source: Path, *, seconds: float = 60.0):
-    """A log-magnitude spectrogram of the first minute, drawn in viridis-like tones."""
-    import av
-    import numpy as np
-    from PIL import Image
-
-    samples = []
-    rate = None
-    with open_container(source, "audio") as container:
-        stream = container.streams.audio[0]
-        resampler = av.AudioResampler(format="flt", layout="mono", rate=16000)
-        rate = 16000
-        total = 0
-        for frame in container.decode(stream):
-            for out in resampler.resample(frame):
-                chunk = out.to_ndarray().reshape(-1)
-                samples.append(chunk)
-                total += chunk.size
-            if total >= seconds * rate:
-                break
-    if not samples:
-        raise MediaUnavailable("the recording holds no samples")
-    signal = np.concatenate(samples)[: int(seconds * rate)]
-    window, hop = 512, 256
-    if signal.size < window:
-        signal = np.pad(signal, (0, window - signal.size))
-    frames = 1 + (signal.size - window) // hop
-    stack = np.lib.stride_tricks.as_strided(
-        signal, shape=(frames, window), strides=(signal.strides[0] * hop, signal.strides[0])
-    )
-    magnitude = np.abs(np.fft.rfft(stack * np.hanning(window), axis=1)).T
-    db = 20 * np.log10(magnitude + 1e-6)
-    db = np.clip((db - db.max() + 80) / 80, 0, 1)[::-1]
-    stops = np.array([[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]], float)
-    positions = db * (len(stops) - 1)
-    low = np.floor(positions).astype(int).clip(0, len(stops) - 2)
-    frac = (positions - low)[..., None]
-    rgb = stops[low] * (1 - frac) + stops[low + 1] * frac
-    image = Image.fromarray(rgb.astype("uint8"), mode="RGB")
-    return image.resize((THUMB_EDGE, THUMB_EDGE // 3))
+def _not_drawn(found: Located, refused) -> DiscoveryError:
+    """What a thumbnail answers when the read that draws *found*'s file was
+    refused (``reads.ReadRefused``): a file with no such picture, 415 in
+    the read's words; a file in a media folder that is not there, or that is
+    a link or no regular file, 404, as one that is not found; a read that
+    cannot be made now, 503; anything else, 415, saying why."""
+    if refused.code == "no-picture":
+        return MediaUnavailable(str(refused))
+    if found.held is not None and refused.status in (403, 404, 422) and refused.code != "undrawable":
+        return ResourceNotFound(f"{found.row.relpath} is not there now")
+    if refused.status >= 500:
+        return DrawingUnavailable(f"{found.row.relpath} cannot be drawn now: {refused}"[:200])
+    return MediaUnavailable(f"{found.row.relpath} could not be drawn: {refused}"[:200])
 
 
 # ── sample thumbnails, before anything is added ────────────────────────────

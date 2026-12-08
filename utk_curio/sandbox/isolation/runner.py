@@ -431,18 +431,22 @@ def read_limits(config):
     return {**config.limits, "memory_mb": READ_MEMORY_MB}
 
 
-def execute_read(request, *, config):
+def execute_read(request, *, config, descriptors=()):
     """Make the read *request* asks for (``protocol.build_read_request``) in
     a child of its own, forked by the zygote and confined as a node run is,
-    once a read slot is free. Returns None when the child ended as it should,
-    its result in its scratch directory (``reads.read_result``); else what a
-    read whose child died answers (``reads.READ_DEATH_WORDS``), counted in
-    the monitor as a node run's death is."""
+    once a read slot is free, with *descriptors*, the files the read takes
+    open, sent with its request. Returns None when the child ended as it
+    should, its result in its scratch directory (``reads.read_result``); else
+    what a read whose child died answers (``reads.READ_DEATH_WORDS``),
+    counted in the monitor as a node run's death is."""
     from utk_curio.sandbox.reads import READ_DEATH_WORDS
 
     client = supervisor.ZygoteClient(config.socket_path)
+    handed = {"descriptors": list(descriptors)} if descriptors else {}
     with config.read_slot():
-        exit_code, signal_number, timed_out = client.run(request, wall_timeout=config.wall_timeout)
+        exit_code, signal_number, timed_out = client.run(
+            request, wall_timeout=config.wall_timeout, **handed,
+        )
     if not (timed_out or exit_code not in (0, None) or signal_number is not None):
         return None
     memory = getattr(client, "memory", None)

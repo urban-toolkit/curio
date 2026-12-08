@@ -103,6 +103,7 @@ CORE = (
     "sandbox/isolation/child.py",
     "sandbox/reads/geo_open.py",
     "sandbox/reads/kinds.py",
+    "sandbox/reads/media.py",
     "sandbox/util/parsers.py",
     "sandbox/util/staging.py",
     "sandbox/util/stored_inputs.py",
@@ -150,6 +151,10 @@ ALLOWED = {
     ),
     ("sandbox/reads/geo_open.py", "autark_workspace_to_wgs84"): (
         1, "builds the transform from the Autark workspace's coordinate system to longitude and latitude",
+    ),
+    ("sandbox/reads/geo_open.py", "image"): (1, "opens an image with Pillow, as one format alone"),
+    ("sandbox/reads/geo_open.py", "container"): (
+        1, "opens a video or a recording with PyAV, as one container format alone",
     ),
 }
 

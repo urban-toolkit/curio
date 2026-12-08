@@ -1,5 +1,6 @@
-"""Where the sandbox and the backend open a raster or a dataset's file, or
-build a coordinate system from what a file says: these functions alone.
+"""Where the sandbox and the backend open a raster or a dataset's file, an
+image, a video or a recording, or build a coordinate system from what a file
+says: these functions alone.
 
 Node code's helpers, a node run's inputs and each kind of read
 (``reads/kinds.py``) open through them. In a server whose isolation is on,
@@ -28,9 +29,9 @@ import threading
 
 #: The kinds of read a server whose isolation is on makes in a child only:
 #: rasters, bundles, whose parts can be rasters, geo tables, vector files,
-#: coordinate systems built from what a file names, and the JSON of a node's
-#: list or dict output.
-IN_A_CHILD = frozenset({"raster", "bundle", "geoframe", "vector", "crs", "json"})
+#: coordinate systems built from what a file names, the JSON of a node's
+#: list or dict output, and images, videos and recordings.
+IN_A_CHILD = frozenset({"raster", "bundle", "geoframe", "vector", "crs", "json", "media"})
 
 #: The kinds of :data:`IN_A_CHILD` that only the sandbox's isolation makes
 #: in a child only: the JSON of a node's output, which the backend asks the
@@ -268,3 +269,22 @@ def autark_workspace_to_wgs84():
     from pyproj import Transformer
 
     return Transformer.from_crs(AUTARK_WORKSPACE_CRS, "EPSG:4326", always_xy=True).transform
+
+
+def image(source, formats):
+    """The image *source*, a path or a file open to read, opened by Pillow
+    as one of *formats* alone. An open file stays open when the image is
+    closed."""
+    require("media")
+    from PIL import Image
+
+    return Image.open(source, formats=formats)
+
+
+def container(source, fmt, **options):
+    """The video or recording *source*, a path or a file open to read,
+    opened by PyAV as the container *fmt* alone."""
+    require("media")
+    import av
+
+    return av.open(source, format=fmt, **options)

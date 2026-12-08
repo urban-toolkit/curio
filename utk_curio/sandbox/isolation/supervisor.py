@@ -133,8 +133,10 @@ class ZygoteClient:
             ) from exc
         return connection
 
-    def run(self, request, *, wall_timeout):
+    def run(self, request, *, wall_timeout, descriptors=()):
         """Dispatch *request* and wait for the zygote to report the child.
+        *descriptors*, the files a read takes open, go with the request
+        (:func:`_send_request`).
 
         Returns ``(exit_code, signal_number, timed_out)``.
 
@@ -156,7 +158,7 @@ class ZygoteClient:
         """
         connection = self._connect()
         try:
-            connection.sendall(protocol.encode_request(request) + b"\n")
+            _send_request(connection, protocol.encode_request(request) + b"\n", descriptors)
 
             handshake = _read_json_line(connection, timeout=self.connect_timeout)
             if handshake is None:
@@ -195,6 +197,18 @@ class ZygoteClient:
                 connection.close()
             except OSError:
                 pass
+
+
+def _send_request(connection, data, descriptors=()):
+    """Send the request line *data* on *connection*, with *descriptors*,
+    open files the request names, on its first part (``socket.send_fds``),
+    where the zygote takes them (``zygote._read_request``); the rest of the
+    line follows as it is."""
+    if not descriptors:
+        connection.sendall(data)
+        return
+    sent = socket.send_fds(connection, [data], list(descriptors))
+    connection.sendall(data[sent:])
 
 
 def _stop_a_dead_zygotes_run(pid):

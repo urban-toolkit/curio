@@ -1,7 +1,7 @@
 """Reads of stored rasters and datasets, each made in a process of its own.
 
 :func:`read` makes one read of a kind ``kinds.KINDS`` names, on its inputs
-(:func:`artifact`, :func:`node_input`, :func:`file`):
+(:func:`artifact`, :func:`node_input`, :func:`file`, :func:`held_file`):
 
 - With isolation on (*isolation*, the node runs' ``runner.IsolationConfig``),
   the inputs are staged into a scratch directory as a node run's are, and a
@@ -174,9 +174,10 @@ def read(kind: str, inputs, options=None, *, isolation=None):
     if kind not in KINDS:
         raise ReadRefused(400, "unknown-read", f"there is no read of the kind {kind!r}")
     options = dict(options or {})
-    if isolation is None:
-        return _read_here(kind, list(inputs), options)
-    return _read_in_a_child(kind, list(inputs), options, isolation)
+    with _handed(list(inputs)) as handed:
+        if isolation is None:
+            return _read_here(kind, handed, options)
+        return _read_in_a_child(kind, handed, options, isolation)
 
 
 class ReadResult:
@@ -348,6 +349,8 @@ def _rebuilt(spec, folder):
 
     if spec.get("kind") == STAGED_FILE:
         return os.path.join(folder, spec["file"])
+    if spec.get("kind") == HELD_FILE:
+        return os.fdopen(spec["fd"], "rb")
     if spec.get("rows") is not None:
         import pyarrow.parquet as pq
 
@@ -411,6 +414,8 @@ def _loaded(item, folder):
         if not os.path.exists(item["path"]):
             raise ReadRefused(404, "not-found", f"{os.path.basename(item['path'])} is not there.")
         return item["path"]
+    if "fd" in item:
+        return _held_value(item["fd"])
     if "artifact" in item:
         saved = {item["artifact"]: {"path": item["saved"]}} if item.get("saved") else None
         value = load_artifact(item["artifact"], session_id=item.get("session"), saved_paths=saved)
@@ -451,7 +456,7 @@ def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
             limits=limits, wall_timeout=config.wall_timeout,
         )
         try:
-            died = runner.execute_read(request, config=config)
+            died = runner.execute_read(request, config=config, descriptors=_descriptors(inputs))
         except supervisor.IsolatedExecutionError as exc:
             raise ReadFailed(f"This read could not be made in a process of its own: {exc}") from exc
         if died is not None:
@@ -492,6 +497,8 @@ def _staged(inputs, folder):
             if item.get("rows") is not None and spec.get("kind") == "geodataframe":
                 spec = {**spec, "rows": int(item["rows"])}
             specs.append(spec)
+        elif "fd" in item:
+            specs.append(_held_spec(inputs, index))
         else:
             specs.append(runner._build_input_spec(
                 item["node_input"], item["dataType"], folder, item.get("session"), item.get("saved_paths"),
@@ -536,3 +543,120 @@ READ_DEATH_WORDS = {
     "exit": "Reading this output ended with status {exit_code} without a result.",
     "unknown": "Reading this output ended without a result.",
 }
+
+
+# ---------------------------------------------------------------------------
+# Files a read takes open
+# ---------------------------------------------------------------------------
+
+#: The most files one read takes open (:func:`held_file`): a batch of a
+#: collection's files (``collection.probe``), sent with the read's request
+#: (``zygote.MAX_DESCRIPTORS``).
+MAX_HELD_FILES = 64
+
+#: The input spec of a file a read takes open: its place among the
+#: descriptors sent with the read's request, which its child turns into the
+#: number it holds that descriptor at (``child._take_descriptors``), and its
+#: name.
+HELD_FILE = "held-file"
+
+
+def held_file(path, beneath) -> dict:
+    """An input: the file at *path*, which the read takes open, opened once
+    below the folder *beneath* without following a link (:func:`open_held`)
+    and handed to the read's process, which reads it as a file open to read.
+    *beneath* is a folder the execution account cannot change, nor any
+    folder on its way from the top folder: ``exec-scratch`` for a file in an
+    account's media folder, never the account's own folder."""
+    return {"held": str(path), "beneath": str(beneath)}
+
+
+def open_held(path, beneath) -> int:
+    """A descriptor of the file *path*, to read, opened below the folder
+    *beneath* by descriptor (``isolation/exec_folders``): *beneath*'s way
+    from the top folder must be closed to the execution account, where node
+    code runs as one (``exec_folders.open_base``), each folder below it is
+    reached by its plain name without following a link, and the file must be
+    a regular file, of that account or with a single name
+    (``Folder.open_fd``). Raises :class:`ReadRefused`: 403 for a path that is
+    not below *beneath*, 404 for a file that is not there, 422
+    ``unreadable`` for anything else."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    names = _names_below(str(path), str(beneath))
+    try:
+        with exec_folders.open_base(str(beneath), account=exec_folders.confined_uid()) as base:
+            with base.reach(names[:-1]) as folder:
+                return folder.open_fd(names[-1])
+    except FileNotFoundError:
+        raise ReadRefused(404, "not-found", f"{names[-1]} is not there.") from None
+    except (exec_folders.LinkRefused, exec_folders.NotARegularFile):
+        raise ReadRefused(
+            422, "unreadable",
+            f"{names[-1]} was not read: it is a link, is reached through one, is not a regular file, "
+            "or lies in a folder the execution account may change.",
+        ) from None
+    except OSError as exc:
+        raise ReadRefused(422, "unreadable", f"{names[-1]} could not be opened: {exc.strerror or exc}") from None
+
+
+def _names_below(path, beneath) -> list:
+    """The names, one below the other, that lead from the folder *beneath*,
+    an absolute path, to *path*, each a plain name
+    (``exec_folders.plain_name``). Raises :class:`ReadRefused`, 403, for a
+    path that is not below *beneath*."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    top = beneath.rstrip(os.sep) + os.sep
+    names = path[len(top):].split(os.sep) if os.path.isabs(beneath) and path.startswith(top) else [""]
+    try:
+        return [exec_folders.plain_name(name) for name in names]
+    except exec_folders.LinkRefused:
+        raise ReadRefused(
+            403, "outside-its-folder", f"{os.path.basename(path) or path} is not below the folder it is read from.",
+        ) from None
+
+
+@contextlib.contextmanager
+def _handed(inputs):
+    """*inputs*, each file a read takes open (:func:`held_file`) opened once
+    here (:func:`open_held`), for either way of making the read, as ``{"fd",
+    "name"}``. Its descriptor is closed when the read ends, and each one
+    opened before a file that cannot be is closed then. More than
+    :data:`MAX_HELD_FILES` of them is refused, 400."""
+    if sum(1 for item in inputs if "held" in item) > MAX_HELD_FILES:
+        raise ReadRefused(400, "too-many-files", f"A read takes at most {MAX_HELD_FILES} files open.")
+    opened = []
+    try:
+        handed = []
+        for item in inputs:
+            if "held" in item:
+                opened.append(open_held(item["held"], item["beneath"]))
+                handed.append({"fd": opened[-1], "name": os.path.basename(item["held"])})
+            else:
+                handed.append(item)
+        yield handed
+    finally:
+        for fd in opened:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+
+def _held_value(fd):
+    """The file the descriptor *fd* holds, as a file open to read in this
+    process, which leaves the descriptor to :func:`_handed` to close."""
+    return os.fdopen(fd, "rb", closefd=False)
+
+
+def _descriptors(inputs) -> list:
+    """The descriptor of each file *inputs* holds open, in their order: what
+    the read's request is sent with (``runner.execute_read``)."""
+    return [item["fd"] for item in inputs if "fd" in item]
+
+
+def _held_spec(inputs, index) -> dict:
+    """The spec of the file *inputs* holds open at *index*: its place among
+    the descriptors sent with the read (:func:`_descriptors`), and its
+    name."""
+    place = sum(1 for item in inputs[:index] if "fd" in item)
+    return {"kind": HELD_FILE, "held": place, "name": inputs[index]["name"]}

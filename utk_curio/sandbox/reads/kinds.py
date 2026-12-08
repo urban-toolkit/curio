@@ -341,3 +341,28 @@ KINDS = {
     "discovery.combine": discovery_combine,
     "discovery.area": discovery_area,
 }
+
+
+def media_thumbnail(values, options, folder):
+    """The picture of a collection's file, *values*' one file, of the kind
+    *options* names (``kind``: an image, a frame, a raster, a video or a
+    recording): the image itself, a raster's bands, a video's frame or a
+    recording's spectrogram (``media.drawn``), at most ``media.THUMB_EDGE``
+    pixels on a side, written as a JPEG. A file with no such picture is
+    refused, 415 ``no-picture``, and one that cannot be drawn, whose bytes
+    are not a format its kind may be among them, 415 ``undrawable``, each in
+    words a page shows."""
+    from utk_curio.sandbox.reads import ReadRefused, media
+
+    try:
+        media.write_thumbnail(str(options.get("kind") or ""), values[0], os.path.join(folder, media.THUMBNAIL_FILE))
+    except media.Unavailable as exc:
+        raise ReadRefused(415, "no-picture", str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 - a file that cannot be decoded is the read's answer
+        raise ReadRefused(415, "undrawable", (str(exc).strip() or type(exc).__name__)[:200]) from exc
+    return {}, [(media.THUMBNAIL_FILE, "image/jpeg")]
+
+
+KINDS.update({
+    "media.thumbnail": media_thumbnail,
+})
