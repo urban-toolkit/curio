@@ -64,6 +64,9 @@
       "id": "dataflow.read"
     },
     {
+      "id": "node.read"
+    },
+    {
       "id": "dataflow.plan.write"
     },
     {

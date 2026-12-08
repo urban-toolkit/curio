@@ -84,6 +84,9 @@
   "tools": [
     {
       "id": "dataflow.read"
+    },
+    {
+      "id": "node.read"
     }
   ],
   "runtime": {
