@@ -5,8 +5,12 @@ A run speaks the fenced ``curio.v1`` protocol unless its LLM configuration can
 do better. No OpenAI-compatible route says whether a server supports tools, and
 support varies per model, so the answer comes from one of:
 
-- **the table**: Anthropic, Gemini and OpenAI's own endpoint take both, as
-  their APIs define them;
+- **the table**: Anthropic's and Gemini's own APIs and OpenAI's own endpoint
+  take both, as their APIs define them. An Anthropic or Gemini configuration
+  is on its provider's own API when ``providers._provider_base_url`` sends
+  its requests to the provider's own host (:func:`_on_the_providers_host`),
+  as it does for every user's configuration and for a section of
+  ``--llm-endpoint-file`` that names no other base URL;
 - **a trial**: any other OpenAI-compatible server is asked once per model, with
   a charged request offering one tool (``providers.probe_native_tools``),
   asked as a turn is, with the room a model that thinks gets. A reply that
@@ -14,6 +18,11 @@ support varies per model, so the answer comes from one of:
   it, means the fenced protocol. The answer is recorded per account with its
   cause (``model_catalog.remember_chat_capabilities``) and the trial's tokens
   go to the ledger with the configuration's id;
+- **a gateway**: an Anthropic or Gemini section at a base URL of its own is
+  an endpoint the table does not know, which no trial asks, since the trial
+  speaks OpenAI's API. It is offered native tools and, as every endpoint the
+  table does not know, no reply schema, until it refuses a run's tools
+  (:func:`record_native_refusal`), which is recorded as a trial's answer is;
 - **the script**: the scripted provider answers what a test scripted, fenced by
   default (``testing_provider.scripted_chat_capabilities``).
 
@@ -48,9 +57,12 @@ SOURCE_TRIAL = "trial"
 SOURCE_REMEMBERED = "remembered"
 SOURCE_SCRIPTED = "scripted"
 SOURCE_UNKNOWN = "unknown"
+SOURCE_GATEWAY = "gateway"
 
 #: The hosts whose OpenAI-compatible API is OpenAI's own.
 _OPENAI_HOSTS = ("api.openai.com",)
+#: The APIs the table knows only at their provider's own host.
+_PROVIDER_APIS = ("anthropic", "gemini")
 
 
 @dataclass(frozen=True)
@@ -86,7 +98,20 @@ def _host(base_url: str) -> str:
         return ""
 
 
+def _on_the_providers_host(config: ProviderConfig) -> bool:
+    """Whether an Anthropic or Gemini request on *config* goes to its
+    provider's own host, where ``providers._provider_base_url`` sends it: a
+    user's configuration's always does, and a section's unless it names a
+    base URL elsewhere, such as a gateway's."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    own = providers._ANTHROPIC_BASE_URL if config.api_type == "anthropic" else providers._GEMINI_BASE_URL
+    return _host(providers._provider_base_url(config)) == _host(own)
+
+
 def _from_table(config: ProviderConfig) -> ChatCapabilities | None:
+    if config.api_type in _PROVIDER_APIS and not _on_the_providers_host(config):
+        return None
     if config.api_type == "anthropic":
         return ChatCapabilities(True, True, SOURCE_TABLE, "Anthropic's API takes tools and a reply schema")
     if config.api_type == "gemini":
@@ -114,8 +139,9 @@ def _still_holds(remembered: dict) -> bool:
 
 def chat_capabilities(config: ProviderConfig, user_key: str, *, refresh: bool = False) -> ChatCapabilities:
     """What *config* can do beyond text (see the module docstring for where the
-    answer comes from). ``refresh`` asks an OpenAI-compatible server again
-    instead of using what it said before."""
+    answer comes from). ``refresh`` sets aside what was recorded: an
+    OpenAI-compatible server is asked again, and a gateway is offered tools
+    again."""
     from utk_curio.backend.app.agents.repositories import (
         ledger,
         model_catalog,
@@ -143,6 +169,13 @@ def chat_capabilities(config: ProviderConfig, user_key: str, *, refresh: bool = 
                 SOURCE_REMEMBERED, str(remembered.get("reason") or ""),
                 remembered.get("seenAt") if isinstance(remembered.get("seenAt"), str) else None,
             )
+    if config.api_type in _PROVIDER_APIS:
+        # A gateway: the trial speaks OpenAI's API, so it asks none.
+        provider = "Anthropic" if config.api_type == "anthropic" else "Gemini"
+        return ChatCapabilities(
+            True, False, SOURCE_GATEWAY,
+            f"{provider}'s API takes tools, offered at this section's own base URL until it refuses a run's",
+        )
     usage: dict = {}
     tools, reason, cause = providers.probe_native_tools(config, usage_out=usage)
     ledger.record_housekeeping_usage(
@@ -162,9 +195,11 @@ def chat_capabilities(config: ProviderConfig, user_key: str, *, refresh: bool = 
 
 def record_native_refusal(config: ProviderConfig, user_key: str, reason: str) -> None:
     """Remember that *config*'s endpoint refused a run's native tools, which
-    the run's fenced retry then got past. For an endpoint the table knows, the
-    table still answers: a refusal there means a tool the run offered was
-    malformed, which is logged instead."""
+    the run's fenced retry then got past, so its next run starts fenced: an
+    endpoint the table does not know, a gateway's Anthropic or Gemini section
+    among them. For an endpoint the table knows, the table still answers: a
+    refusal there means a tool the run offered was malformed, which is logged
+    instead."""
     import logging
 
     from utk_curio.backend.app.agents.infrastructure import providers

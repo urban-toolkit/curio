@@ -125,10 +125,14 @@ endpoint for the language models. With the sources Curio ships and one LLM
 endpoint, that is 13 requests an hour. The Discovery sources, Overpass,
 Nominatim and Hugging Face are asked through the address policy above, web
 search as the agents ask it, and the language models at the endpoints of
-`--llm-endpoint-file`. No check counts against a user's rate limit. GeoSampa's
-capabilities document is up to about 0.4 MB; the other answers are smaller. A
-start sends none of these until `/api/monitor` is first asked, as the monitor
-page does when opened.
+`--llm-endpoint-file`. The AI row then asks each model of that file for one
+short reply an hour, with at most 32 output tokens: 24 replies and under
+2,000 tokens a day for each model, and one more reply at each start, whose
+first round runs at its first `/api/monitor`, which `deploy.yml` asks after
+every deploy. No check counts against a user's rate
+limit. GeoSampa's capabilities document is up to about 0.4 MB; the other
+answers are smaller. A start sends none of these until `/api/monitor` is
+first asked, as the monitor page does when opened.
 
 Rate limiting is per user, per source, and **in-process**; requests to buckets
 and repositories are not counted, and an OpenStreetMap download counts once. Under several
@@ -168,7 +172,7 @@ models=claude-haiku-4-5
 |---|---|
 | `api_key` | The endpoint's key. Required; a keyless server such as Ollama takes any placeholder. |
 | `models` | The models it offers, comma-separated. Required. |
-| `base_url` | Its URL. Leave it out for the provider's own endpoint. |
+| `base_url` | Its URL. Leave it out for the provider's own endpoint. For `anthropic` and `gemini`, the API's root, without `/v1` or `/v1beta`, which each SDK adds after any path the URL holds; the section's agent turns, /monitor's checks and the listing of its models all go there. |
 | `provider` | `openai_compatible` (the default), `anthropic` or `gemini`. |
 
 Lines starting with `#` or `;` are comments. Each section is a read-only
@@ -790,6 +794,11 @@ It has two tabs. **Status**, `/monitor`, shows:
   can ask). An item's hover card gives the reason (no answer, timed out, the
   HTTP status, how many endpoints are offline), when it was last checked,
   and what Curio uses it for.
+- **AI** - each model of `--llm-endpoint-file`, in the file's order, the
+  first one marked **Curio default**: whether it answers, in the status
+  row's words and with its hover card, and its input tokens, output tokens,
+  requests and failed requests over the last 7 days. Not shown without
+  `--llm-endpoint-file`.
 - **Deployment** - version, the requested and active isolation mode, the
   memory limit isolated nodes run under (**Node memory**: a cgroup limit, or
   the address-space cap and why), whether the host's hard link protection is
@@ -818,11 +827,13 @@ It has two tabs. **Status**, `/monitor`, shows:
 - **Recent errors** - the last failures from node executions, the sandbox, the
   backend, and the browser.
 
-The home process checks the status row's items once an hour, each check at
-most 15 seconds long:
+The home process checks the status row's items and the AI row's models once
+an hour:
 
 - **Language models**: each endpoint of `--llm-endpoint-file` lists its
-  models with its key, which spends no tokens.
+  models with its key, which spends no tokens, at the section's `base_url`
+  (an `anthropic` or `gemini` section's included), else at the provider's own
+  API.
 - **Web search**: one search, as the agents' web search asks it.
 - **OpenStreetMap Overpass**: its status page.
 - **OpenStreetMap Nominatim**: its status endpoint, in the place search's
@@ -832,6 +843,20 @@ most 15 seconds long:
 - **Each Discovery source**: its cheapest real request, such as a search for
   one result or a listing of one key, read by the source's own code. A host
   of several sources reads Online only when every one does.
+- **Each model of the AI row**: one reply to "Reply with OK.", with at most
+  32 output tokens, asked as an agent's turn asks it and sent once. Each read
+  of the reply waits at most 15 seconds, and a check not done in 20 seconds
+  reads Offline, timed out. A reply the cap cut reads Online; a reply that
+  stops before the model finished, or that the provider withholds, reads
+  Query issue; an error a gateway sends inside its answer reads Offline,
+  with the HTTP status the error names when it names one. These replies
+  count in none of the page's figures.
+
+An endpoint's listing and a model's reply wait at most 15 seconds at each
+step, and one not done in 20 seconds reads Offline, timed out. Each request
+of the other checks ends within 15 seconds from when it may go: a host of
+several Discovery sources asks them one after another, and Nominatim's waits
+for its slot first.
 
 A start sends nothing until `/api/monitor` is first asked, then checks every
 hour from then on. The monitor page asks it when opened, and so do the
@@ -890,8 +915,9 @@ names, `.curio/monitor` by default, readable by the backend's own account
 alone. Each backend process writes what it counted there at most a minute
 later, and when it stops. The home process counts the sessions seen after
 every 5 minutes, from the time each sign-in was last seen, and writes each
-start with its version. The status row's states and times are kept there too,
-in `status.json`, so "last online" outlives a restart and a deploy; one that
+start with its version. The status row's and the AI row's states and times
+are kept there too, in `status.json`, so "last online" outlives a restart and
+a deploy; one that
 does not parse is set aside as `status.json.unreadable-<time>`, named in
 Recent errors, and a new one begun. A
 deployment whose deploys delete `.curio` names a
@@ -922,7 +948,10 @@ The status row names Curio's own services, and the Discovery sources Curio
 ships with their hosts, each with its state, its reason in fixed words and its
 times. It never shows the LLM endpoint's address, name or key, the search URL,
 or an error's text. Discovery sources an operator adds under
-`.curio/discovery/` are not in it.
+`.curio/discovery/` are not in it. The AI row names this Curio's own models
+as LLM performance names them, each with its state, its reason in fixed
+words, its times and its 7 days' figures, and shows no more of an endpoint
+or an error than the status row.
 
 **The error log is the exception.** `GET /api/monitor/errors` returns raw,
 unredacted failures. Those
@@ -967,8 +996,10 @@ flooding it cannot push real errors out of the log.
 | A `docker compose` command stops on `env file .../.secrets/searxng.env not found` | The [web search](#web-search) overlay is in `COMPOSE_FILE` and the checkout has no key for it: make it (step 1). |
 | Nodes fail and you cannot see why | Open `/monitor`. The error log there holds the last failures with their tracebacks, and survives longer than `.curio/messages.log`, which is truncated on every launch. |
 | `/monitor` says the sandbox is unreachable | The sandbox process is down or not answering within 3s. The rest of the page stays current; check `docker compose logs curio`. |
-| `/monitor`'s status row says a service is **Offline** | It did not answer the last hourly check within 15 seconds, or answered with the HTTP status its hover card gives. Check that the server reaches the service; the row changes at the next check. For Language models, the card says how many endpoints of `--llm-endpoint-file` are offline, and an endpoint whose listing from an earlier check has not returned yet reads as timed out until it does. |
+| `/monitor`'s status row says a service is **Offline** | It did not answer the last hourly check in time (15 seconds a request; for Language models, 15 seconds at each step of an endpoint's listing, or 20 in all), or answered with the HTTP status its hover card gives. Check that the server reaches the service; the row changes at the next check. For Language models, the card says how many endpoints of `--llm-endpoint-file` are offline, and an endpoint whose listing from an earlier check has not returned yet reads as timed out until it does. |
 | `/monitor`'s status row says a service has a **Query issue** | The service answers, but in a shape Curio cannot read, or with no results; for Language models, the endpoint lists no models. For a Discovery source, re-record the contract answers (`scripts/record_discovery_fixtures.py --only contracts`) and read the diff: its provider needs the change. |
+| `/monitor`'s AI row says a model is **Offline** | The model did not reply at the last hourly check: no answer, timed out (a read of the reply waited 15 seconds, or the check was not done in 20), or the HTTP status its hover card gives, which behind a gateway is the status the gateway's error for the model's server named. Language models can read Online meanwhile, as a gateway lists the models its settings name whether or not their servers answer. Check the server that serves the model; the row changes at the next check. |
+| `/monitor`'s AI row says a model has a **Query issue** | The model replied, but its reply stopped before the model finished, or the provider withheld it. Agent runs on that model can fail the same way. |
 
 ## Security checklist
 

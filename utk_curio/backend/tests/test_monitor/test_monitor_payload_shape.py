@@ -44,7 +44,9 @@ class TestTopLevelShape:
         from utk_curio.backend.app.monitor import checks, status
 
         row = client.get("/api/monitor").get_json()["status"]
-        assert set(row) == {"lastRound", "items"}
+        assert set(row) == {"lastRound", "items", "models"}
+        # No endpoint file: the AI row lists no model.
+        assert row["models"] == []
         assert row["lastRound"] is None or isinstance(row["lastRound"], str)
         assert row["items"], "the row lists no item"
         states = {*service_checks.STATES, status.WAITING, status.NOT_SET_UP}
@@ -65,6 +67,31 @@ class TestTopLevelShape:
         assert [item["id"] for item in own] == list(checks.CORE)[:len(own)]
         assert all(item["name"] is None for item in own)
         assert row["items"][:len(own)] == own
+
+    def test_the_ai_rows_models_are_names_codes_times_and_counts(self, client, monkeypatch):
+        from utk_curio.backend.app.common import service_checks
+        from utk_curio.backend.app.monitor import status
+        from utk_curio.backend.tests._support import llm_deployment
+
+        llm_deployment.offer(monkeypatch, llm_deployment.endpoint(
+            base_url="https://gateway.invalid/v1", models=("deepseek-chat", "qwen3-coder")))
+        models = client.get("/api/monitor").get_json()["status"]["models"]
+        # The endpoint file's models in its order, the first Curio's default.
+        assert [(model["id"], model["name"], model["default"]) for model in models] == [
+            ("llm:deepseek-chat", "deepseek-chat", True), ("llm:qwen3-coder", "qwen3-coder", False)]
+        states = {*service_checks.STATES, status.WAITING}
+        for model in models:
+            assert set(model) == {"id", "name", "default", "state", "reason", "httpStatus", "lastOnline",
+                                  "lastChecked", "since", "requests", "failed", "inputTokens", "outputTokens"}, model
+            assert isinstance(model["id"], str) and isinstance(model["name"], str), model
+            assert type(model["default"]) is bool, model
+            assert model["state"] in states, model
+            assert model["reason"] is None or model["reason"] in service_checks.REASONS, model
+            assert model["httpStatus"] is None or type(model["httpStatus"]) is int, model
+            for key in ("lastOnline", "lastChecked", "since"):
+                assert model[key] is None or isinstance(model[key], str), (key, model)
+            for key in ("requests", "failed", "inputTokens", "outputTokens"):
+                assert type(model[key]) is int and model[key] >= 0, (key, model)
 
     def test_no_chip_for_the_retired_shared_installs_flag(self, client):
         # #450: --allow-shared-installs is gone (users/capabilities.py), and
@@ -475,14 +502,15 @@ class TestTheLlmRoute:
 
     STAMP = "%Y-%m-%dT%H:%M:%SZ"
     ROW = {"at", "model", "requests", "failed", "ms"}
-    STATS = {"requests", "failed", "averageMs", "p95Ms", "firstTokenMs", "tokensPerSecond"}
+    STATS = {"requests", "failed", "averageMs", "p95Ms", "firstTokenMs", "tokensPerSecond", "inputTokens",
+             "outputTokens"}
     NOW = datetime(2026, 11, 6, 15, 20, 7, tzinfo=timezone.utc)
 
     def test_the_documented_keys_are_present_and_typed(self, client, monkeypatch):
         from utk_curio.backend.app.monitor import llm_performance
 
         monkeypatch.setattr(llm_performance, "_now", lambda: self.NOW)
-        llm_performance.record("gemma4", ms=1200, first_token_ms=300, output_tokens=60)
+        llm_performance.record("gemma4", ms=1200, first_token_ms=300, input_tokens=500, output_tokens=60)
         llm_performance.record("qwen3", ms=800, failed=True)
         # Written, as the process's writer does each minute: the route reads the file.
         assert llm_performance.HISTORY.flush() is True
@@ -515,12 +543,18 @@ class TestTheLlmRoute:
             for stats in (*view["models"], view["all"]):
                 assert set(stats) - {"model"} == self.STATS, stats
             assert view["models"][0] == {"model": "gemma4", "requests": 1, "failed": 0, "averageMs": 1200,
-                                         "p95Ms": 2425, "firstTokenMs": 300, "tokensPerSecond": 50.0}, name
-            # What no request gave is null, never 0.
+                                         "p95Ms": 2425, "firstTokenMs": 300, "tokensPerSecond": 50.0,
+                                         "inputTokens": 500, "outputTokens": 60}, name
+            # What no request gave is null, never 0; tokens no provider
+            # reported are 0, as a sum of none.
             assert view["models"][1] == {"model": "qwen3", "requests": 1, "failed": 1, "averageMs": 800,
-                                         "p95Ms": 975, "firstTokenMs": None, "tokensPerSecond": None}, name
+                                         "p95Ms": 975, "firstTokenMs": None, "tokensPerSecond": None,
+                                         "inputTokens": 0, "outputTokens": 0}, name
             assert view["all"] == {"requests": 2, "failed": 1, "averageMs": 1000, "p95Ms": 2350,
-                                   "firstTokenMs": 300, "tokensPerSecond": 50.0}, name
+                                   "firstTokenMs": 300, "tokensPerSecond": 50.0,
+                                   "inputTokens": 500, "outputTokens": 60}, name
+            for stats in (*view["models"], view["all"]):
+                assert type(stats["inputTokens"]) is int and type(stats["outputTokens"]) is int, stats
         assert (body["views"]["24h"]["from"], body["views"]["24h"]["to"]) == (
             "2026-11-05T15:25:00Z", "2026-11-06T15:20:00Z")
         assert (body["views"]["7d"]["from"], body["views"]["7d"]["to"]) == (
@@ -533,5 +567,6 @@ class TestTheLlmRoute:
         for name, view in body["views"].items():
             assert (view["rows"], view["models"]) == ([], []), name
             assert view["all"] == {"requests": 0, "failed": 0, "averageMs": None, "p95Ms": None,
-                                   "firstTokenMs": None, "tokensPerSecond": None}, name
+                                   "firstTokenMs": None, "tokensPerSecond": None, "inputTokens": 0,
+                                   "outputTokens": 0}, name
         assert body["maxDays"] == 90

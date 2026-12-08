@@ -9,11 +9,12 @@ Read ``errors.py``'s module docstring before changing what the errors route
 returns. It is deliberately exempt from the anonymity rule the other five GETs
 are tested against. The LLM route's model names, this Curio's own, the
 versions of Curio the usage and open-files routes mark their deploys with, and
-on ``/api/monitor`` the host and port of the search provider the agents ask
-and the status row's Discovery items, each named by the host of the sources
-Curio ships on it, its source's name and its sources' names, are the only free
-text those five carry (``llm_performance.py``, ``usage.py``,
-``agents/application/tools.py``'s ``search_provider``, ``status.py``).
+on ``/api/monitor`` the host and port of the search provider the agents ask,
+the status row's Discovery items, each named by the host of the sources Curio
+ships on it, its source's name and its sources' names, and the AI row's
+models, named as the LLM route names them, are the only free text those five
+carry (``llm_performance.py``, ``usage.py``, ``agents/application/tools.py``'s
+``search_provider``, ``status.py``).
 
 ``/api/monitor`` also begins the status checks the first time it is asked
 after a start, of any kind (``status.mark_visit``).
@@ -227,8 +228,9 @@ def _deployment(sandbox) -> dict:
 @monitor_bp.route("", methods=["GET"])
 @monitor_bp.route("/", methods=["GET"])
 def monitor_route():
-    """The outside services' status row, deployment config, execution health,
-    accounts and content. Aggregates. In a start of several backend
+    """The outside services' status row with the AI row of this Curio's own
+    models, deployment config, execution health, accounts and content.
+    Aggregates. In a start of several backend
     processes, the node runs and the backend's memory are every process's
     that answered."""
     # At the first request of a start, the status row's first round runs now

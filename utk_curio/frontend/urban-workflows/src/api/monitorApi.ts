@@ -141,35 +141,64 @@ export interface MonitorBackendProcesses {
 }
 
 /**
- * One item of the status row (`monitor/status.py`): one of Curio's own
- * services (group `curio`, named by the page from its id) or a Discovery
- * item (group `discovery`, one host, named by its source or its host). Codes
- * and ISO UTC times only; `pages/monitor/statusWords.ts` says them in words.
+ * What the last check of an item of the status row or a model of the AI row
+ * found (`monitor/status.py`): codes and ISO UTC times only, which
+ * `pages/monitor/statusWords.ts` says in words.
  */
-export interface MonitorStatusItem {
+export interface MonitorStatusFields {
   id: string;
-  group: "curio" | "discovery";
-  /** A Discovery item's name; null for Curio's own services. */
-  name: string | null;
-  /** The shipped Discovery sources the item stands for. */
-  sources: string[];
   state: "online" | "offline" | "query_issue" | "waiting" | "not_set_up";
   /** Why it is not online, for offline and query_issue. */
   reason: "no_answer" | "timed_out" | "http_status" | "endpoints" | "unreadable" | "no_results" | null;
   httpStatus: number | null;
-  /** For `endpoints`: how many endpoints are offline, of how many. */
-  failed: number | null;
-  of: number | null;
   lastOnline: string | null;
   lastChecked: string | null;
   /** When it was first checked. */
   since: string | null;
 }
 
+/**
+ * One item of the status row: one of Curio's own services (group `curio`,
+ * named by the page from its id) or a Discovery item (group `discovery`, one
+ * host, named by its source or its host).
+ */
+export interface MonitorStatusItem extends MonitorStatusFields {
+  group: "curio" | "discovery";
+  /** A Discovery item's name; null for Curio's own services. */
+  name: string | null;
+  /** The shipped Discovery sources the item stands for. */
+  sources: string[];
+  /** For `endpoints`: how many endpoints are offline, of how many. */
+  failed: number | null;
+  of: number | null;
+}
+
+/**
+ * One model of the AI row, under the status row: a model of this Curio's
+ * endpoint file, in the file's order, checked by one short reply each round.
+ * Its counts are its use over the last 7 days, as LLM performance counts it;
+ * the checks count in none of them.
+ */
+export interface MonitorStatusModel extends MonitorStatusFields {
+  /** The model's id as LLM performance names it ("other" for a name that
+   *  reads as an address or a key). */
+  name: string;
+  /** Curio's default: the model guests and new accounts answer with. */
+  default: boolean;
+  requests: number;
+  /** The requests that failed. */
+  failed: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
 export interface MonitorStatus {
   /** When the last round of checks ended; null before the first. */
   lastRound: string | null;
   items: MonitorStatusItem[];
+  /** The AI row: absent from a backend older than the row, empty without an
+   *  endpoint file. */
+  models?: MonitorStatusModel[];
 }
 
 export interface MonitorPayload {

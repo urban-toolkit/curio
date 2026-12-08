@@ -114,6 +114,26 @@
   }
 }
 
+/* In a header too narrow for its title beside its tools (useHeaderFit), the
+   hidden tools step out of the row, which leaves their room to the title, and
+   take no click. They hide at once, so they never fade out over the title.
+   Shown, they are back in the row (styles.tsx). */
+.curio-node-card:not(:hover):not(:focus-within):not(.is-selected) .curio-node-tools.curio-node-tools-aside {
+  position: absolute;
+  right: 4px;
+  pointer-events: none;
+  transition: none;
+}
+
+/* In such a header, the executed mark and the run status give way to the
+   tools while they show, as a row's date gives way to its actions: the header
+   shows them again once the tools hide. The status sets its display inline. */
+.curio-node-card:hover .curio-node-gives-way,
+.curio-node-card:focus-within .curio-node-gives-way,
+.curio-node-card.is-selected .curio-node-gives-way {
+  display: none !important;
+}
+
 /* The tabs among those tools: icons in a row, the active one darker, no pill
    or bar. */
 .curio-node-tabs .nav.flex-column {

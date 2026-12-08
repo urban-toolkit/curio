@@ -1,10 +1,12 @@
 """What a chat endpoint can do beyond text, and where the answer comes from.
 
-``chat_capabilities`` answers from the table (Anthropic, Gemini, OpenAI's own
-endpoint), from the script (the scripted provider, fenced unless a test says
-otherwise), or from a
+``chat_capabilities`` answers from the table (Anthropic's and Gemini's own
+APIs, OpenAI's own endpoint), from the script (the scripted provider, fenced
+unless a test says otherwise), or from a
 charged trial that asks any other OpenAI-compatible server once per model and
-remembers the answer per account. Nothing refuses a run for want of a
+remembers the answer per account. An Anthropic or Gemini section at a base URL
+of its own, a gateway's, is offered native tools, untried, until a run's are
+refused there. Nothing refuses a run for want of a
 capability: ``providerRequirements`` is a preference.
 """
 
@@ -83,6 +85,22 @@ class _Refused(Exception):
     status_code = 400
 
 
+#: Anthropic and Gemini configurations whose requests go to the provider's own
+#: host (``providers._provider_base_url``), as ``(api_type, on_deployment,
+#: base_url)``: a user's, whatever URL it holds, and a section of
+#: ``--llm-endpoint-file`` that names no base URL or the provider's own.
+_ON_THE_PROVIDERS_HOST = {
+    "a-users-anthropic": ("anthropic", False, ""),
+    "a-users-anthropic-holding-a-url": ("anthropic", False, "https://gw.invalid/anthropic"),
+    "an-anthropic-section-naming-none": ("anthropic", True, ""),
+    "an-anthropic-section-naming-anthropics-own": ("anthropic", True, "https://api.anthropic.com"),
+    "a-users-gemini": ("gemini", False, ""),
+    "a-users-gemini-holding-a-url": ("gemini", False, "https://gw.invalid/gemini"),
+    "a-gemini-section-naming-none": ("gemini", True, ""),
+    "a-gemini-section-naming-geminis-own": ("gemini", True, "https://generativelanguage.googleapis.com"),
+}
+
+
 class TestTheTable:
     @pytest.mark.parametrize("config", [
         _cfg(api_type="anthropic", base_url=""),
@@ -94,6 +112,62 @@ class TestTheTable:
         found = cc.chat_capabilities(config, USER)
         assert (found.tools, found.structured_output, found.source) == (True, True, "table")
         assert found.protocol == "native"
+        assert trial.requests == []
+
+    @pytest.mark.parametrize("api_type, on_deployment, base_url", list(_ON_THE_PROVIDERS_HOST.values()),
+                             ids=list(_ON_THE_PROVIDERS_HOST))
+    def test_anthropic_and_gemini_on_their_providers_host_read_the_table_whatever_is_recorded(
+            self, tmp_curio, monkeypatch, api_type, on_deployment, base_url):
+        """A user's Anthropic or Gemini configuration, whatever URL it holds,
+        and a section that names no base URL or the provider's own, reach the
+        provider's own API, which the table knows: a refusal there is logged,
+        never recorded, and a record kept under the same endpoint changes
+        nothing."""
+        trial = _Trial(monkeypatch)
+        config = _cfg(api_type=api_type, base_url=base_url, on_deployment=on_deployment)
+        cc.record_native_refusal(config, USER, "no tools")
+        assert model_catalog.remembered_chat_capabilities(USER, api_type, base_url, config.model) is None
+        model_catalog.remember_chat_capabilities(
+            USER, api_type, base_url, config.model,
+            {"tools": False, "reason": "kept for this test", "cause": providers.TRIAL_REFUSED},
+        )
+        found = cc.chat_capabilities(config, USER)
+        assert (found.tools, found.structured_output, found.source) == (True, True, "table")
+        assert trial.requests == []
+
+
+class TestAGateway:
+    """An Anthropic or Gemini section of ``--llm-endpoint-file`` at a base URL
+    of its own, a gateway's, is an endpoint the table does not know."""
+
+    @pytest.mark.parametrize("api_type", ["anthropic", "gemini"])
+    def test_a_section_at_a_base_url_of_its_own_does_not_read_the_table(self, tmp_curio, monkeypatch, api_type):
+        """No trial asks it, since the trial speaks OpenAI's API: it is
+        offered native tools and, as every endpoint the table does not know,
+        no reply schema. Nothing is sent, charged or recorded."""
+        trial = _Trial(monkeypatch)
+        config = _cfg(api_type=api_type, base_url=f"https://gw.invalid/{api_type}", on_deployment=True)
+        found = cc.chat_capabilities(config, USER)
+        assert (found.tools, found.structured_output, found.source) == (True, False, "gateway")
+        assert found.protocol == "native"
+        assert trial.requests == []
+        entries = ledger._read_entries(USER, ledger._today())
+        assert [e for e in entries if e.get("note") == "capability-probe"] == []
+        assert model_catalog.remembered_chat_capabilities(USER, api_type, config.base_url, config.model) is None
+
+    @pytest.mark.parametrize("api_type", ["anthropic", "gemini"])
+    def test_a_refusal_there_is_recorded_and_answers_from_then_on(self, tmp_curio, monkeypatch, api_type):
+        """A run's tools refused there are recorded per account, as for any
+        endpoint the table does not know, and answer from then on: the fenced
+        protocol, with no reply schema."""
+        trial = _Trial(monkeypatch)
+        config = _cfg(api_type=api_type, base_url=f"https://gw.invalid/{api_type}", on_deployment=True)
+        cc.record_native_refusal(config, USER, "tools are not supported")
+        remembered = model_catalog.remembered_chat_capabilities(USER, api_type, config.base_url, config.model)
+        assert (remembered["tools"], remembered["cause"]) == (False, providers.TRIAL_REFUSED)
+        found = cc.chat_capabilities(config, USER)
+        assert (found.protocol, found.structured_output, found.source) == ("fenced", False, "remembered")
+        assert "tools are not supported" in found.reason
         assert trial.requests == []
 
 

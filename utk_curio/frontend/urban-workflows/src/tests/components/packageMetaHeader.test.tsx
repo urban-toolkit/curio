@@ -73,7 +73,7 @@ describe("the category pill", () => {
   );
 });
 
-describe("a compact header (useHeaderPillsFit)", () => {
+describe("a compact header (useHeaderFit)", () => {
   test("leaves the category pill out and shows PACKAGE as its icon, the same button", () => {
     const { container } = renderHeader("acme.widgets", true);
     expect(container.querySelector("span[data-tooltip]")).toBeNull();

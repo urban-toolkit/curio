@@ -4,7 +4,7 @@
   "version": 1,
   "source": {
     "path": "docs/examples/05-vega-lite-multi-view-drilldown.json",
-    "sha256": "726cd05776d6d3d8d3b69380d9dc52bdffa1d332a497edbe992c69d389929929",
+    "sha256": "f1c90cdf8e90ea82efccd444cee06cd9cee50d73cd7f093275ffbb7a6ed60a33",
     "walkthrough": "docs/examples/05-vega-lite-multi-view-drilldown.md"
   },
   "prompt": "I want a drill-down over the Chicago 2010 building energy usage table in the Data Catalog, along five independent axes. Each axis should load the data for itself, prepare it, and end in its own Vega-Lite view: energy split by building type; community-level ranking with a scatter; the monthly kilowatt-hour trend by community; a monthly bar chart with a brushable filter; and energy use by building age against the number of stories. Some axes need more than one preparation step before the charts, and one of them ends in several faceted views rather than a single chart.",
