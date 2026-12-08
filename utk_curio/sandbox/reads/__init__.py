@@ -354,7 +354,7 @@ def refusal_of(exc, folders=()) -> dict:
 
 def without_folders(words, folders) -> str:
     """*words* with each of *folders* that is an absolute path other than
-    the root, as given and as its real path, taken out where it starts a
+    ``/``, as given and as its real path, taken out where it starts a
     path, the longest first: a file the words name is named by its name
     alone, as it is with isolation on and off."""
     prefixes = set()

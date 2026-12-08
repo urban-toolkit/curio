@@ -933,10 +933,11 @@ def persist_output(descriptor, *, node_id=None, session_id=None, exec_uid=None, 
     went. With an execution account (*exec_uid*), each moved file is then
     taken from the child (:func:`_take_from_child`). A file the child names
     that is not there, or is not a regular file, fails the persist before
-    any file is opened or moved. A list or dict arrives as JSON text, which
-    is parsed: one that holds more JSON than the limit every read of one in
-    this process reads (``parsers.MAX_JSON_BYTES``) is refused in words that
-    name it (``reads.ReadRefused``) before it is parsed, and no row names it.
+    any file is opened or moved. A list or dict arrives as the JSON the
+    child wrote, which is kept compressed as it came, none of it parsed
+    here: one that holds more JSON than the limit every read of one in this
+    process reads (``parsers.MAX_JSON_BYTES``) is refused in words that name
+    it (``reads.ReadRefused``), and no row names it.
     """
     init_db()
     con = get_connection()

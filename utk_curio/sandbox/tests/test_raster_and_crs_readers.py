@@ -155,9 +155,10 @@ ALLOWED = {
 
 #: Each function that refers to a reader until a later pull request moves it
 #: into ``geo_open``: ``(references, which pull request of the series moves
-#: it, what it does)``. The first moved rasters, the second geo tables, the
-#: third imported and combined files and coordinate systems; the fourth moves
-#: what is left, thumbnails and collection details.
+#: it, what it does)``. The first moved rasters (#1746); this one's stage 1
+#: moves geo tables, imported and combined files and coordinate systems, and
+#: its stage 2, the series' fourth (4), moves what is left: thumbnails and
+#: collection details.
 NOT_YET_MOVED = {
     ("backend/app/discovery/application/index_collection.py", "_crs_label"): (
         1, 4, "names the coordinate system a collection raster's header gave, as a person reads it",

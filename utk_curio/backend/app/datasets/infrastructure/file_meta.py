@@ -103,8 +103,8 @@ def json_items(text: bytes) -> int | None:
 def _outside_strings(text: bytes) -> bytes | None:
     """The bytes of the JSON *text* that lie outside its strings, each
     string standing as the quote that closes it; None when a string is left
-    open. An escaped backslash, then an escaped quote, is set aside first,
-    so each quote left opens or closes a string."""
+    open. Each pair of backslashes, then each backslash before a quote, is
+    set aside first, so each quote left opens or closes a string."""
     import numpy as np
 
     plain = text.replace(b"\\\\", b"").replace(b'\\"', b"")

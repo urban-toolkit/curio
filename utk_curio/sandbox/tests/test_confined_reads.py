@@ -20,8 +20,13 @@ path its check passed, a sandbox whose isolation is on reads no vector file
 itself, a layer's coordinate system is built from its authority code alone,
 a JavaScript node's inputs as a read prepared them reach Node only as plain
 JSON, a node's JSON a run reads is staged for its process with none of it
-parsed here, and a sandbox whose isolation is on parses no node's JSON
-itself. The last eleven need no zygote.
+parsed here, and a sandbox whose isolation is on reads no stored list or
+dict itself. The last eleven need no zygote.
+
+The last tests take each route that reads a node's list or dict output: with
+isolation on, none parses any of it in the server's own process, and each
+answers as it does with isolation off; and a JavaScript node's result past
+the most Curio keeps fails in words, none of it parsed here.
 """
 from __future__ import annotations
 
@@ -1183,7 +1188,7 @@ def test_a_nodes_json_input_is_staged_for_its_run_with_none_of_it_parsed_here(wo
     assert json.loads((scratch / spec["file"]).read_text(encoding="utf-8")) == value
 
 
-def test_a_server_with_isolation_on_parses_no_nodes_json_itself(workspace, monkeypatch, tmp_path):
+def test_a_server_with_isolation_on_reads_no_stored_list_or_dict_itself(workspace, monkeypatch, tmp_path):
     """With its isolation on, the sandbox's own parse of the JSON of a
     node's list or dict, stored, kept in its row as rows kept it before the
     store kept it in a file, or a dataflow's saved output, whatever its
@@ -1235,7 +1240,7 @@ MARKER = "marker-7f3c9a5e1b2d4c8f"
 #: the most of a wrapper's JSON the sandbox parses itself (1 MiB).
 ROWS = 40_000
 
-#: The session the routes' runs run under.
+#: The ``session_id`` the routes' runs run under.
 MINE = "mine"
 
 #: The last of the routes' rows, the one that names :data:`MARKER`.
