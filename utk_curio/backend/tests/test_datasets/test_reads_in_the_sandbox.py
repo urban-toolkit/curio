@@ -556,3 +556,25 @@ def test_a_file_that_is_a_link_when_the_inbox_opens_it_is_refused_there(tmp_path
 
     assert (caught.value.status, caught.value.code) == (403, "a-link")
     assert list((tmp_path / "state").rglob("stops.geojson")) == []
+
+
+def test_with_isolation_off_a_combine_reads_its_files_where_they_are(tmp_path, monkeypatch, sandbox_calls):
+    """With isolation off, a combine reads a source's files where they are:
+    it copies none into the read inbox, which it does not make."""
+    from utk_curio.backend.app.common.user_storage import curio_root
+    from utk_curio.backend.app.discovery.application import combine_tables
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    spec, files = _geo_files(tmp_path / "source")
+    work = tmp_path / "work"
+    work.mkdir()
+
+    made = combine_tables.combine(
+        spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+    )
+
+    assert made.rows == 4
+    assert not (curio_root() / "read-inbox").exists()
+    assert sandbox_calls == []
