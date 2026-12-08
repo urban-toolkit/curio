@@ -239,6 +239,8 @@ class AnInputTest(SavedOutputTestCase):
         # The scalar part is linked too, its JSON parsed only by the process
         # that runs the node (child.rebuild_input), which hands the node its
         # value.
+        scalar = spec["items"][1]
+        self.assertEqual((scalar["kind"], scalar["as"], scalar["part"]), ("saved-scalar", "str", True))
         self.assertTrue(os.path.samefile(scratch / spec["items"][1]["file"], parts / "01_str.json"))
         self.assertEqual(rebuild_input(spec["items"][1], str(scratch)), "label")
 
