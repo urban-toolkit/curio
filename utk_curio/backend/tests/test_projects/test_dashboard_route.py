@@ -132,7 +132,7 @@ def test_a_dashboard_too_large_to_embed_is_refused(
 
     monkeypatch.setattr(dashboard_payload, "DEFAULT_PAYLOAD_LIMIT_BYTES", 512)
 
-    def fat_reader(_saved_path_of):
+    def fat_reader(_saved_path_of, *, account):
         def read(filename):
             return {"dataType": "dataframe", "data": {"a": list(range(500))}, "schema": {}}
 
@@ -165,7 +165,7 @@ def test_only_what_a_tile_reads_is_embedded(client, user_and_token, tmp_curio, m
     _, token = user_and_token
     pid = _create(client, token)
 
-    def reader(_saved_path_of):
+    def reader(_saved_path_of, *, account):
         return lambda filename: {"dataType": "dataframe", "data": {"a": [1]}, "schema": {}}
 
     monkeypatch.setattr(services, "_dashboard_envelope_reader", reader)
@@ -197,7 +197,7 @@ FRAME_COLUMNS = ["Day", "From", "To", "Time counted", "Added"]
 def _embedded(client, token, monkeypatch, envelope):
     """What the page receives of *envelope*, saved for the pinned chart."""
     pid = _create(client, token)
-    monkeypatch.setattr(services, "_dashboard_envelope_reader", lambda _saved_path_of: lambda filename: envelope)
+    monkeypatch.setattr(services, "_dashboard_envelope_reader", lambda _saved_path_of, *, account: lambda filename: envelope)
     monkeypatch.setattr(
         services,
         "load_shared_project",
@@ -479,7 +479,7 @@ def test_a_dashboard_too_large_to_embed_is_refused_by_its_dataflows_name(
     monkeypatch.setattr(
         services,
         "_dashboard_envelope_reader",
-        lambda _saved_path_of: lambda filename: {"dataType": "dataframe", "data": {"a": list(range(500))}, "schema": {}},
+        lambda _saved_path_of, *, account: lambda filename: {"dataType": "dataframe", "data": {"a": list(range(500))}, "schema": {}},
     )
     monkeypatch.setattr(
         services,
@@ -507,7 +507,7 @@ def test_a_dashboard_whose_saved_output_cannot_be_read_says_try_again(
     _, token = user_and_token
     pid = _create(client, token)
 
-    def unreadable(_saved_path_of):
+    def unreadable(_saved_path_of, *, account):
         def read(filename):
             raise KeyError(filename)
 

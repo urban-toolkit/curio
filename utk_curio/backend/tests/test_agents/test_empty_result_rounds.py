@@ -476,6 +476,7 @@ class TestADatasetsOwnEmptyColumnsAreNotItsLoadersDoing:
         })
         batch = object.__new__(SolveBatch)
         batch.schema_cache, batch.solve_ground, batch.user_key, batch.acting_user = {}, {"keys": KEY}, KEY, None
+        batch.project_id = "p-loader"
         with app.test_request_context():
             output = batch.schema_of_artifact("art-loader")
         events, outcome, inputs = _a_loader_round(

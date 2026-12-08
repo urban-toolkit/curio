@@ -156,7 +156,7 @@ def embedded(monkeypatch):
 
     read: list = []
 
-    def reader(_saved_path_of):
+    def reader(_saved_path_of, *, account):
         def one(filename):
             read.append(filename)
             return {"dataType": "dataframe", "data": {"period": ["Date"]}, "schema": {}}
@@ -474,7 +474,7 @@ def test_a_hosted_guests_dashboard_links_name_the_visitor_who_asks(client, dashb
     shipped = draw(media_dirs.derived_root(GUEST_KEY, kept=run), (30, 30, 200))
     draw(media_dirs.derived_root(GUEST_KEY, visitor_copies.visitor_of(VISITOR_A), kept=run), (200, 30, 30))
     rows = {"dataType": "dataframe", "data": {key: [shipped[key]] for key in ("dataset_id", "file_id", "kind", "image_url")}}
-    monkeypatch.setattr(services, "_dashboard_envelope_reader", lambda _saved_path_of: lambda filename: rows)
+    monkeypatch.setattr(services, "_dashboard_envelope_reader", lambda _saved_path_of, *, account: lambda filename: rows)
     asked = json.dumps({"fileName": saved, "files": [{"datasetId": survey, "fileId": shipped["file_id"], "kept": run}]})
 
     def linked(token) -> tuple:
