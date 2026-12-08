@@ -4,7 +4,8 @@ of a layer group, for a GeoParquet file's preview and GeoJSON, for the
 GeoParquet of an imported GeoPackage, OpenStreetMap extract or shapefile, for
 the table a Discovery source's geo files combine into, and for an area's box
 in a remote GeoParquet file's coordinates, and answers what it answers with
-isolation off.
+isolation off. It moves an Autark workspace's positions into longitude and
+latitude itself, asking nothing, as with isolation off.
 
 The sandbox here is this process's: a recording client stands in for the
 backend's HTTP client and answers each call with the sandbox's own route, run
@@ -436,6 +437,30 @@ def test_an_area_is_placed_on_a_remote_file_by_the_sandbox(tmp_path, monkeypatch
     assert made[1].startswith("c.parquet names a coordinate system Curio cannot read ("), made[1]
     assert through_the_sandbox == made
     assert _reads(sandbox_calls) == [("post", "/read", "discovery.area")] * 2
+
+
+def test_an_autark_workspaces_positions_are_moved_to_longitude_and_latitude_here(monkeypatch, sandbox_calls):
+    """A line in the Autark workspace's World Mercator reads as the same
+    longitudes and latitudes with isolation on as with it off, moved by the
+    backend itself, which asks the sandbox nothing for it."""
+    import copy
+
+    from utk_curio.backend.app.discovery.application.service_acquire import to_wgs84
+
+    collection = {"type": "FeatureCollection", "features": [{
+        "type": "Feature", "properties": {"stop": "alpha"},
+        "geometry": {"type": "LineString", "coordinates": [[-9754000.0, 5113000.0], [-9755000.0, 5114000.0]]},
+    }]}
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = to_wgs84(copy.deepcopy(collection))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    moved_here = to_wgs84(copy.deepcopy(collection))
+
+    positions = [value for point in made["features"][0]["geometry"]["coordinates"] for value in point]
+    assert positions == pytest.approx([-87.6216728, 41.8700048, -87.630656, 41.8767188], abs=1e-7)
+    assert moved_here == made
+    assert sandbox_calls == []
 
 
 def test_a_layer_groups_zip_is_written_by_the_sandbox(client, user_and_token, tmp_path, monkeypatch, sandbox_calls):

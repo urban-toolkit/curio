@@ -915,7 +915,9 @@ def test_a_layers_named_system_is_built_from_its_authority_code_only(monkeypatch
     sets a layer's coordinate system from what its value names builds it
     through ``geo_open.authority_crs``: rows kept from a page, an input's
     stored layer, a layer record, a scenario's layer and an Autark raster's
-    grid."""
+    grid. The first four read in a sandbox whose isolation is on, as with
+    it off; the grid is written to a file, which such a sandbox opens only
+    in a read's own process, so it is written here with isolation off."""
     import copy
 
     from utk_curio.sandbox.app import api
@@ -932,6 +934,7 @@ def test_a_layers_named_system_is_built_from_its_authority_code_only(monkeypatch
         return real(name)
 
     monkeypatch.setattr(geo_open, "authority_crs", authority_crs, raising=False)
+    monkeypatch.setattr(api, "_isolation_state", ("isolation", "on"))
     mercator, proj_string = "EPSG:3857", "+proj=merc +datum=WGS84 +units=m +no_defs"
 
     kept = {
@@ -954,6 +957,8 @@ def test_a_layers_named_system_is_built_from_its_authority_code_only(monkeypatch
     named = {}
     for place, read in places.items():
         built.clear()
+        if place == "an Autark raster's grid":
+            monkeypatch.setattr(api, "_isolation_state", False)
         value = read()
         try:
             named[place] = (value.crs.to_epsg() if value.crs is not None else None, list(built))
