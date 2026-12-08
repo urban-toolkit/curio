@@ -238,30 +238,41 @@ def _group_title(folders: list[Any], group_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 def apply(flow, request: dict[str, Any]) -> dict[str, Any]:
-    """The owner's Apply of a request for a dataset: its folders are copied
-    from the asker's store into hers, unless hers holds them already, a
-    collection's cached files with them, and the dataset is added to the
-    dataflow as her Add to project adds it, as her change. What this Apply
-    copied goes when the dataset cannot be added."""
+    """The owner's Apply of a request for a dataset, in two parts.
+
+    First, holding the install lock of each folder it copies into her store,
+    all of them taken in their order by path before the first copy
+    (``mutations.install_locks``), it copies its folders from the asker's
+    store into hers, unless hers holds them already, and a collection's
+    cached files with them. A copy that cannot finish takes back what this
+    Apply copied, which no other action could use while the locks were
+    held, then lets go. Then, the locks let go, the dataset is added to the
+    dataflow as her Add to project adds it, as her change. Where it cannot
+    be added, what this Apply copied stays in her store, whole and unlisted:
+    once the locks are let go, another action may have found it there."""
     from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+    from utk_curio.backend.app.datasets.application.mutations import install_locks
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
 
     store = str(request.get("store") or "")
-    copied: list[Path] = []
-    cached: list[Path] = []
-    try:
-        for dir_name in request.get("dirNames") or []:
-            target = _copy(store, flow.owner_key, str(dir_name))
-            if target is not None:
-                copied.append(target)
-        if store and request.get("format") == "collection":
-            cached = _copy_cached_files(store, flow.owner_key, str(request["datasetId"]),
-                                        str(request.get(NAME) or request["datasetId"]))
-        item = DatasetCatalogService(flow.user).install_dataset(flow.project_id, str(request["datasetId"]))
-    except Exception:
-        _forget_cached_files(flow.owner_key, str(request.get("datasetId")), cached)
-        for target in copied:
-            _forget_copy(flow.owner_key, target)
-        raise
+    dir_names = [str(dir_name) for dir_name in request.get("dirNames") or []]
+    name = str(request.get(NAME) or request["datasetId"])
+    with install_locks({dataset_dir(flow.owner_key, dir_name): name for dir_name in dir_names}):
+        copied: list[Path] = []
+        cached: list[Path] = []
+        try:
+            for dir_name in dir_names:
+                target = _copy(store, flow.owner_key, dir_name)
+                if target is not None:
+                    copied.append(target)
+            if store and request.get("format") == "collection":
+                cached = _copy_cached_files(store, flow.owner_key, str(request["datasetId"]), name)
+        except Exception:
+            _forget_cached_files(flow.owner_key, str(request.get("datasetId")), cached)
+            for target in copied:
+                _forget_copy(flow.owner_key, target)
+            raise
+    item = DatasetCatalogService(flow.user).install_dataset(flow.project_id, str(request["datasetId"]))
     return {"installedDataset": {"id": item.get("id") or request["datasetId"],
                                  "name": request.get("datasetName") or item.get("title")}}
 
