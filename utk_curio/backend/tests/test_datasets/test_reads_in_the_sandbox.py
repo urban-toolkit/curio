@@ -1,8 +1,10 @@
 """With isolation on, the backend asks the sandbox's ``/read`` for a dataset's
 extent, for the zip of a bundle, of a node's live output of several parts or
-of a layer group, for a GeoParquet file's preview and GeoJSON, and for the
-GeoParquet of an imported GeoPackage, OpenStreetMap extract or shapefile, and
-answers what it answers with isolation off.
+of a layer group, for a GeoParquet file's preview and GeoJSON, for the
+GeoParquet of an imported GeoPackage, OpenStreetMap extract or shapefile, for
+the table a Discovery source's geo files combine into, and for an area's box
+in a remote GeoParquet file's coordinates, and answers what it answers with
+isolation off.
 
 The sandbox here is this process's: a recording client stands in for the
 backend's HTTP client and answers each call with the sandbox's own route, run
@@ -298,6 +300,142 @@ def test_a_shapefile_archive_is_converted_by_the_sandbox(tmp_path, monkeypatch, 
     assert made[0] > 0
     assert through_the_sandbox == made
     assert _reads(sandbox_calls) == [("post", "/read", "import.shapefile")]
+
+
+def _geo_files(folder):
+    """Two GeoJSON files of a source, in Web Mercator, each named by a
+    route, a day, a time and a number its template captures, each with a
+    property named as one of those captures (``day``), as the Discovery
+    Catalog finds them: ``(resource, files)``."""
+    from datetime import date, datetime
+    from types import SimpleNamespace
+
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from utk_curio.backend.app.discovery.domain.manifest import ResourceSpec
+    from utk_curio.backend.app.discovery.domain.templates import compile_template
+
+    spec = ResourceSpec(
+        id="stops", name="Stops", kind="table", format="geojson",
+        template=compile_template("{route}/{day:date}/{hour:%H%M}-{n:int}.geojson"),
+    )
+    files = []
+    for index, (route, day, hour, n) in enumerate((("red", date(2024, 1, 1), "0830", 7), ("blue", date(2024, 1, 2), "1715", 12))):
+        relpath = f"{route}/{day.isoformat()}/{hour}-{n}.geojson"
+        path = folder / relpath
+        path.parent.mkdir(parents=True)
+        gpd.GeoDataFrame(
+            {"stop": [f"alpha-{index}", f"beta-{index}"], "day": ["monday", "tuesday"]},
+            geometry=[Point(-9754000.0 - index, 5143000.0), Point(-9755000.0, 5144000.0 + index)], crs="EPSG:3857",
+        ).to_file(path, driver="GeoJSON")
+        values = {"route": route, "day": day, "hour": datetime.strptime(hour, "%H%M"), "n": n}
+        files.append(SimpleNamespace(relpath=relpath, values=values, size=path.stat().st_size, path=path))
+    return spec, files
+
+
+def test_geo_files_are_combined_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """A source's GeoJSON files are combined through ``/read`` into the
+    GeoParquet table the backend writes with isolation off: in longitude and
+    latitude, each row with its file's captures, typed as the template types
+    them, and its file's path, a capture whose name a property takes kept
+    under its own column."""
+    from utk_curio.backend.app.discovery.application import combine_tables
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    spec, files = _geo_files(tmp_path / "source")
+
+    def combined(name):
+        work = tmp_path / name
+        work.mkdir()
+        made = combine_tables.combine(
+            spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+        )
+        return made.rows, made.columns, made.path.read_bytes()
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = combined("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = combined("fork")
+
+    assert made[:2] == (4, ("stop", "day", "geometry", "route", "day_from_path", "hour", "n", "source_file"))
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.combine")]
+
+
+def test_geo_files_in_two_coordinate_systems_are_refused_by_the_sandbox_in_its_words(tmp_path, monkeypatch, sandbox_calls):
+    """Files of a source in two coordinate systems are refused through
+    ``/read`` with the words the backend refuses them with, isolation off."""
+    import geopandas as gpd
+
+    from utk_curio.backend.app.discovery.application import combine_tables
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    spec, files = _geo_files(tmp_path / "source")
+    gpd.read_file(files[1].path).to_crs(4326).to_file(files[1].path, driver="GeoJSON")
+
+    def refused(name):
+        work = tmp_path / name
+        work.mkdir()
+        with pytest.raises(combine_tables.CombineError) as caught:
+            combine_tables.combine(
+                spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+            )
+        return str(caught.value)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    words = refused("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = refused("fork")
+
+    assert words.startswith("Stops: blue/2024-01-02/1715-12.geojson is in EPSG:4326, the others in EPSG:3857;"), words
+    assert through_the_sandbox == words
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.combine")]
+
+
+def _remote(name, crs):
+    """A remote GeoParquet file whose geometry column names the coordinate
+    system *crs*, as its footer gives it, with one row group in any area."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        url=f"https://data.example/{name}.parquet",
+        geo=lambda: {"primary_column": "geometry", "columns": {"geometry": {"encoding": "WKB", "crs": crs}}},
+        requests=[], row_groups_meeting=lambda box: [0], planned_bytes=lambda groups: 0,
+    )
+
+
+def test_an_area_is_placed_on_a_remote_file_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """An area in longitude and latitude is moved into the coordinates of
+    remote GeoParquet files in Web Mercator through ``/read``, once for the
+    files that share their coordinate system, the box the backend makes with
+    isolation off; a file whose coordinate system does not read is refused
+    in the same words."""
+    from pyproj import CRS
+
+    from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+    from utk_curio.backend.app.discovery.infrastructure import parquet_area
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    mercator = CRS.from_epsg(3857).to_json_dict()
+    area = (-87.64, 41.87, -87.62, 41.89)
+
+    def placed():
+        parts = parquet_area.plan([_remote("a", mercator), _remote("b", mercator)], area, bound=1 << 20, what="stops")
+        with pytest.raises(UnsupportedFormatError) as caught:
+            parquet_area.area_in(_remote("c", "not a coordinate system"), area)
+        return [part.box for part in parts], str(caught.value)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = placed()
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = placed()
+
+    assert made[0][0] == pytest.approx((-9756040.17, 5141525.92, -9753813.78, 5144516.19), abs=0.01)
+    assert made[0][1] == made[0][0]
+    assert made[1].startswith("c.parquet names a coordinate system Curio cannot read ("), made[1]
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.area")] * 2
 
 
 def test_a_layer_groups_zip_is_written_by_the_sandbox(client, user_and_token, tmp_path, monkeypatch, sandbox_calls):
