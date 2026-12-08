@@ -1283,12 +1283,20 @@ PYTHON_READS_THE_WRAPPER = "    return f\"{input_0[0]}|{input_0[1]}|{len(input_0
 JAVASCRIPT_READS_THE_WRAPPER = "return input_0[0] + '|' + input_0[1] + '|' + input_0[2].rows.length;"
 THE_WRAPPER_READ = f"7|seven|{ROWS}"
 
-#: The code of a JavaScript node that returns :func:`_rows`.
-JAVASCRIPT_RETURNS_THE_ROWS = (
-    f"return Array.from({{length: {ROWS - 1}}}, (_, index) => "
+#: :data:`MARKER` as JavaScript code builds it as it runs, from its two
+#: halves, so the code, and the request that carries it, never spell it:
+#: a JSON text that holds it is the node's value.
+MARKER_IN_JAVASCRIPT = "[" + ", ".join(f"'{half}'" for half in MARKER.split("-", 1)) + "].join('-')"
+
+#: :func:`_rows` as JavaScript code makes them.
+JAVASCRIPT_ROWS = (
+    f"Array.from({{length: {ROWS - 1}}}, (_, index) => "
     "({stop: String(index).padStart(7, '0'), riders: index}))"
-    f".concat([{{stop: '{MARKER}', riders: -1}}]);"
+    f".concat([{{stop: {MARKER_IN_JAVASCRIPT}, riders: -1}}])"
 )
+
+#: The code of a JavaScript node that returns :func:`_rows`.
+JAVASCRIPT_RETURNS_THE_ROWS = f"return {JAVASCRIPT_ROWS};"
 
 
 def _python_run(code, file_path, data_type, saved_paths=None):
@@ -1315,9 +1323,11 @@ def _python_run(code, file_path, data_type, saved_paths=None):
 
 def _javascript_run(code, file_path="", data_type="", *, save_dataset=False):
     """What ``/execJs`` answers for a JavaScript node whose one circle gets
-    *file_path*, run under :data:`MINE`."""
+    *file_path*, run under :data:`MINE`. Its *code* never spells
+    :data:`MARKER` (:data:`MARKER_IN_JAVASCRIPT`)."""
     from utk_curio.sandbox.app import app
 
+    assert MARKER not in code, "the node's code spells the marker, so the request that carries it holds it"
     response = app.test_client().post("/execJs", json={
         "code": code, "file_path": file_path, "nodeType": "curio.builtin/js-computation",
         "dataType": data_type, "session_id": MINE, "save_dataset": save_dataset,
