@@ -533,3 +533,26 @@ def test_a_layer_groups_zip_is_written_by_the_sandbox(client, user_and_token, tm
     assert through_the_sandbox.mimetype == "application/zip"
     assert through_the_sandbox.data == made.data
     assert _reads(sandbox_calls) == [("post", "/read", "bundle.zip")]
+
+
+def test_a_file_that_is_a_link_when_the_inbox_opens_it_is_refused_there(tmp_path, monkeypatch):
+    """A file the read inbox copies that is a link when the copy opens it is
+    refused there (403), not followed, though a look at it before the open
+    did not see a link."""
+    from utk_curio.backend.app import reads
+    from utk_curio.sandbox.reads import ReadRefused
+
+    monkeypatch.setenv("CURIO_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    elsewhere = tmp_path / "elsewhere.geojson"
+    elsewhere.write_text('{"type": "FeatureCollection", "features": []}', encoding="utf-8")
+    link = tmp_path / "source" / "stops.geojson"
+    link.parent.mkdir()
+    link.symlink_to(elsewhere)
+    monkeypatch.setattr(Path, "is_symlink", lambda self: False)
+
+    with pytest.raises(ReadRefused) as caught:
+        reads.in_the_inbox([[link]])
+
+    assert (caught.value.status, caught.value.code) == (403, "a-link")
+    assert list((tmp_path / "state").rglob("stops.geojson")) == []
