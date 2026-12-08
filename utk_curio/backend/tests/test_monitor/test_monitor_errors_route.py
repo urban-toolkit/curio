@@ -129,9 +129,10 @@ class TestBackendExceptionHook:
     def test_a_refusal_at_the_urls_check_is_answered_with_its_words_and_no_address(
         self, app, client, monkeypatch,
     ):
-        """An egress refusal no route answers itself reaches the catch-all.
-        Here the URL's own check refuses: its lookup gives a private
-        address."""
+        """No live route lets an egress refusal reach the catch-all today, so
+        this route of the test's own makes one: the URL's own check refuses,
+        its lookup giving a private address, and the route leaves the
+        refusal to the catch-all."""
         from utk_curio.backend.app.agents.infrastructure import egress
         from utk_curio.backend.app.common import egress_policy
 
