@@ -753,7 +753,7 @@ No e2e test skips. A test that needs something of its stack carries a marker, an
 | `needs_parallel` | the sibling backends of `--parallel` | test-gpu |
 | `stress`, `tour`, `gallery` | `CURIO_STRESS=1`, `CURIO_TOUR=1`, `CURIO_UI_GALLERY=1` | none of the e2e jobs; test-gpu-stress runs the browser tier (`test_stress_browser.py`) |
 
-A test with none of them runs on every stack but a `--no-project` one. `CURIO_E2E_STACK` names the kind of stack a run is against: unset for a stack with accounts and the projects page (test-gpu's, e2e-desktop's and a local run's), `isolated` for one without accounts (test-isolated's), and `no-project` for one started with `--no-project`. Each kind adds a fixed rule to pytest's `-m`, after any `-m` of the caller's:
+A test with none of them runs on every stack but a `--no-project` one. `CURIO_E2E_STACK` names the kind of stack a run is against: unset for a stack with accounts and the projects page (test-gpu's, e2e-desktop's, test-gpu-stress's and a local run's), `isolated` for one without accounts (test-isolated's), and `no-project` for one started with `--no-project`. Each kind adds a fixed rule to pytest's `-m`, after any `-m` of the caller's:
 
 | `CURIO_E2E_STACK` | The rule it adds |
 |---|---|
