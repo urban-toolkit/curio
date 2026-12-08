@@ -11,8 +11,11 @@ is checked the same way. The endpoints of ``--llm-endpoint-file``
 which is where a model server on the machine itself or its own network goes.
 
 ``providers._sdk``, the one place a client of a provider's SDK is made, asks
-:func:`guarded` and gives a guarded client its HTTP client from here. A
-refused request is never sent, and whoever asked reads :func:`refusal` alone,
+:func:`guarded` and gives a guarded client an HTTP client that sends through
+:func:`transport_for`: for OpenAI and Anthropic, their SDK's own
+``DefaultHttpxClient``, which ``_sdk`` makes around that transport, and for
+Gemini, the httpx2 client of :func:`http_client`. A refused request is never
+sent, and whoever asked reads :func:`refusal` alone,
 whatever the host was: :class:`LlmAddressRefused` carries no other text, and
 the host and the check's reason go to the server's log.
 """

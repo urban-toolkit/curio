@@ -2543,11 +2543,13 @@ routes (`capabilities.llm_config_refusal`).
 **A user's own endpoint on a hosted stack.** Under `--deploy`
 (`config.CURIO_NO_AUTH` off), every client of a provider's SDK for a
 configuration a user chose (`ProviderConfig.on_deployment` false) is made by
-`providers._sdk` with an HTTP client from
-[`llm_egress.py`](../utk_curio/backend/app/agents/infrastructure/llm_egress.py):
-OpenAI's and Anthropic's `DefaultHttpxClient`, Gemini's own `httpx2.Client`,
-each sending through `egress_policy.PinnedTransport` and taking no proxy from
-the environment. For each request, and each hop of a redirect, the transport
+`providers._sdk` with an HTTP client that sends through
+`egress_policy.PinnedTransport` and takes no proxy from the environment: for
+OpenAI and Anthropic, their SDK's own `DefaultHttpxClient`, which `_sdk` makes
+around `llm_egress.transport_for`, and for Gemini, the `httpx2.Client` of
+`llm_egress.http_client`
+([`llm_egress.py`](../utk_curio/backend/app/agents/infrastructure/llm_egress.py)).
+For each request, and each hop of a redirect, the transport
 resolves the host once (`egress_policy.public_addresses`), sends nothing
 unless every address is public, and sends to an address that lookup
 returned: the URL's host is that address, while the `Host` header and TLS
