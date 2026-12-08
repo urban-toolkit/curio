@@ -253,7 +253,7 @@ def test_without_a_listing_it_checks_what_ran_and_says_so(tmp_path):
     assert errors == [
         "tests.test_frontend.test_spa_deep_link_e2e::test_other[chromium] only skipped (no reason)",
         "tests.test_frontend.test_spa_deep_link_e2e::test_other[chromium] skipped in e2e-desktop-4 (no reason): "
-        "an e2e test is deselected where its stack cannot run it, never skipped",
+        + "an e2e test is deselected where its stack cannot run it, never skipped",
     ]
 
 
