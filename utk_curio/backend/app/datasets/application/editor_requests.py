@@ -444,7 +444,8 @@ def _forget_cached_files(user_key: str, dataset_id: str, copied: list[Path]) -> 
 
 
 def _forget_copy(owner_key: str, target: Path) -> None:
-    """Take back a copy an Apply made and could not add."""
+    """Take back a copy an Apply made and could not finish, with its index
+    row, while the Apply still holds the folder's install lock (:func:`apply`)."""
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
     shutil.rmtree(target, ignore_errors=True)

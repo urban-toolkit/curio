@@ -179,7 +179,9 @@ def forget_placed(user_key: str, placed) -> None:
     """Take the folders *placed*, the copies an action put in the store of
     the account *user_key* before a later part of it failed, out of that
     store and its index: a copy of several saved outputs, a drop of a
-    scenario or an add of a layer group that fails keeps none of them."""
+    scenario, or an add of a layer group whose copy of a layer fails, which
+    holds the install locks of its layers' folders until then, keeps none of
+    them."""
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
     for folder in placed:
