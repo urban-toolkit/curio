@@ -917,6 +917,46 @@ class TestTheModelChecks:
         assert f"The status check of {model.id} failed with RuntimeError" in caplog.text
         assert "zqx" not in caplog.text
 
+    def test_a_reply_that_raises_after_its_wait_gave_up_is_logged_by_its_kind_alone(self, monkeypatch, caplog):
+        """A reply that raises once its wait has given up, as a connection
+        that hung and then fails does, raises after the round has read its
+        model timed out: its thread logs it as the round logs a check that
+        raises, the model's id and the kind, and nothing else. One that
+        raises within its wait is raised again for the round to log, and its
+        thread logs nothing."""
+        caplog.set_level(logging.WARNING)
+        failure = RuntimeError("https://zqx.invalid/v1 with key zqx-secret")
+
+        def raising(_config, *, seconds):
+            raise failure
+
+        with pytest.raises(RuntimeError) as raised:
+            checks.check_model(_model("qwen3-coder"), reply=raising, seconds=1)
+        assert raised.value is failure
+        assert [record for record in caplog.records if record.name == checks.log.name] == []
+
+        monkeypatch.setattr(checks, "LISTING_GRACE_SECONDS", 0)
+        released = threading.Event()
+
+        def late(_config, *, seconds):
+            released.wait(30)
+            raise RuntimeError("https://zqx.invalid/v1 with key zqx-secret")
+
+        model = _model()
+        try:
+            outcome = checks.check_model(model, reply=late, seconds=0.2)
+            thread = checks._listings[model.id]
+            assert thread.is_alive()
+        finally:
+            released.set()
+        assert outcome == service_checks.offline(service_checks.TIMED_OUT)
+        thread.join(10)
+        assert not thread.is_alive()
+        logged = [record for record in caplog.records if record.name == checks.log.name]
+        assert [(record.levelno, record.getMessage(), record.exc_info) for record in logged] == [
+            (logging.WARNING, f"The status check of {model.id} failed with RuntimeError", None)]
+        assert "zqx" not in caplog.text
+
     @pytest.mark.parametrize("old, new, kind", [
         ("## reply-check", "## reply-checks", "AgentTextError"),
         ("Reply with OK.", "Reply with {{no.such.field}}.", "PromptTemplateError"),
