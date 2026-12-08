@@ -20,8 +20,9 @@ path its check passed, a sandbox whose isolation is on reads no vector file
 itself, a layer's coordinate system is built from its authority code alone,
 a JavaScript node's inputs as a read prepared them reach Node only as plain
 JSON, a node's JSON a run reads is staged for its process with none of it
-parsed here, and a sandbox whose isolation is on parses no node's JSON
-itself. The last eleven need no zygote.
+parsed here, a sandbox whose isolation is on parses no node's JSON itself,
+and a read takes its file open without following a link. The last twelve
+need no zygote.
 """
 from __future__ import annotations
 
@@ -1152,3 +1153,45 @@ def test_a_server_with_isolation_on_parses_no_nodes_json_itself(workspace, monke
         parsers.load_saved_output(str(saved), "1700000000000_5a7ed0b3")
     assert list(parsers.load_from_duckdb(table)["a"]) == [1, 2]
     assert read_under_the_backends_isolation == [1, 2]
+
+
+def test_a_read_takes_its_file_without_following_links(tmp_path, monkeypatch):
+    """A thumbnail the backend asks ``/read`` for, of a file of an account's
+    media folder that is a link, answers 422 ``unreadable``: the read takes
+    its file open below the folder it names without following a link, and
+    draws nothing, neither the picture the link leads to nor any other."""
+    from PIL import Image
+
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.app.api import HELD_READS
+    from utk_curio.sandbox.reads import kinds
+
+    assert "media.thumbnail" in HELD_READS
+    monkeypatch.setattr(api, "_isolation_state", False)
+    drawn = []
+
+    def draw(values, options, folder):
+        drawn.append(values)
+        return {}, []
+
+    monkeypatch.setitem(kinds.KINDS, "media.thumbnail", draw)
+    beneath = tmp_path / "exec-scratch"
+    media = beneath / "users" / "7" / "media"
+    media.mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    Image.new("RGB", (8, 8), (200, 30, 30)).save(elsewhere / "picture.jpg", "JPEG")
+    os.symlink(elsewhere / "picture.jpg", media / "picture.jpg")
+
+    response = api.app.test_client().post("/read", json={
+        "kind": "media.thumbnail", "files": [{"path": str(media / "picture.jpg"), "beneath": str(beneath)}],
+        "options": {"kind": "image"},
+    })
+    try:
+        status, body = response.status_code, response.get_json()
+    finally:
+        response.close()
+
+    assert status == 422, body
+    assert body["error"] == "unreadable", body
+    assert drawn == [], "a picture was drawn"
