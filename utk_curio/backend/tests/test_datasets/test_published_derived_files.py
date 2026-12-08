@@ -42,6 +42,9 @@ the colour its code names and returns the row it derived, as
   with the reason and name no path, and keeps nothing of itself, and so do a
   publish, an Apply of a folder and Save a copy into another account whose
   runs' folders alone find no room;
+- an add of all the layers of a group whose second layer finds no room
+  leaves the first layer's folder the store held, its manifest cut short, as
+  it was;
 - unpublishing leaves the publisher's newer output in her store as it is.
 
 Names main lacks are imported inside the tests, so the module imports there
@@ -1423,6 +1426,48 @@ def test_each_action_that_copies_a_datasets_files_says_why_where_the_disk_is_ful
     )
     assert [word for word in done.said.split() if os.sep in word] == [], f"the {action} named a path: {done.said}"
     assert done.left == [], f"the {action} kept {done.left}"
+
+
+#: A manifest a write cut short leaves: not JSON.
+CUT_SHORT = b'{"id": "data.curio.layer-near", "name": "Street la'
+
+
+def test_an_add_of_a_layer_group_whose_second_layer_finds_no_room_leaves_the_folder_his_store_held(
+    client, people, monkeypatch,
+):
+    """bob's store holds the first layer's folder, with the shared catalog's
+    data file and a manifest a write cut short. He adds the group, and the
+    second layer finds no room: the add answers 500 in its words, his folder
+    of the first layer keeps its data file and the same manifest, and his
+    dataflow lists neither layer."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.tests._support.full_disk import NoRoom
+
+    _two_layers(people.catalog)
+    project_id = create_project(client, people.tokens["bob"], name="Bob's layers")
+    bobs = _key(people.bob)
+    near = dataset_dir(bobs, f"{LAYERS[0]}@1")
+    (near / "data").mkdir(parents=True)
+    data = (people.catalog / f"{LAYERS[0]}@1" / "data" / "layer.csv").read_bytes()
+    (near / "data" / "layer.csv").write_bytes(data)
+    (near / "manifest.json").write_bytes(CUT_SHORT)
+    full = NoRoom(monkeypatch)
+    full.fill(dataset_dir(bobs, f"{LAYERS[1]}@1"))
+
+    added = _answer(client.post(f"/api/dataflows/{project_id}/datasets/install",
+                                data=json.dumps({"datasetId": LAYER_GROUP}),
+                                headers=auth_headers(people.tokens["bob"])))
+
+    assert full.failed, "the add wrote nothing where the disk had no room"
+    assert (added.status, "The files of " in added.said, added.said.endswith(NO_ROOM)) == (500, True, True), (
+        added.status, added.said,
+    )
+    assert [what for what, there in (
+        ("its data file", (near / "data" / "layer.csv").is_file()
+         and (near / "data" / "layer.csv").read_bytes() == data),
+        ("its manifest", (near / "manifest.json").is_file() and (near / "manifest.json").read_bytes() == CUT_SHORT),
+    ) if not there] == []
+    assert _listed_in(bobs, project_id) & set(LAYERS) == set()
 
 
 def test_unpublishing_leaves_the_publishers_newer_output_as_it_is(client, people, draw):
