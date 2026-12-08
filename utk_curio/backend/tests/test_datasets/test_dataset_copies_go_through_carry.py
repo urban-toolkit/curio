@@ -63,27 +63,52 @@ that prove what the account is told, or why none does: a new one fails the
 lever, and so does a listed one that no longer catches or loops.
 
 The lever reads the code and runs none of it. A method's call is followed
-to the classes its value may be of: ``self`` and ``cls``, a class's name, a
-constructor's call, a call of a module's function whose annotation or
-``return`` names a class, a parameter's annotation, a name a function or a
-module binds to one of those, imported from that module or named on it, and
-an attribute of ``self`` a class annotates or sets from one of those, or of
-any of those values; a value ``threading`` makes has no method of the
-backend's. A function a constructor's keyword hands a class that keeps it as
-an attribute of ``self`` is called where the class calls that attribute; any
-other function passed on is called where it is passed. Any other value is
-one whose class the lever cannot tell, but a literal and a name of a module,
-a class or a function of :data:`APP`, or of what is outside it: a value a
-method returns, an attribute of a subscript or of a call's result among
-them. A method named on such a value is followed nowhere: each such name of
-a method that passes the copy's error on is listed in :data:`UNRESOLVED`,
-with why that value's is none of them, and a new one fails the lever. A call
-by a name held in a string (``getattr``, or a module ``importlib`` loads) is
-not followed, nor a name a star import binds, nor a handler that names an
-error by another name than those of :data:`CATCHES`; a decorator, or a
-context manager but ``suppress``, is read as passing the error on, and a
-function a name binds outside a ``try`` is called where it is bound; and no
-module refers, as it loads, to a function that passes the copy's error on.
+to the classes its value may be of, which the lever reads from each
+statement that binds the value, where Python binds it: a name a function
+reads is bound in the function if any of its statements binds it, else in
+a function around it that does, else in its module; a name a function or a
+class declares ``global`` or ``nonlocal`` is bound where it lives; and a
+module's name is also bound by each store to it through the module or
+through a value the lever cannot tell. It tells a value only where each of
+those statements gives one of these: a method's first parameter, ``self``
+or ``cls``, but a static method's; a module or a class of :data:`APP`, or
+a function of it under no decorator but :data:`PLAIN_DECORATORS`; a call of
+such a class, where neither it nor a class it comes from defines
+``__new__``; a call of such a function that is no method, by what its
+annotation names, or else by what each of its ``return`` statements gives,
+and nothing of the program for a coroutine's or a generator's maker; a
+parameter's or an assignment's annotation that names only classes of the
+program, none of them a ``Protocol``, or ``None``; a name a module binds to
+one of these, imported from that module or named on it; an attribute of a
+value of a class of the program, where no class of its family has
+``__getattr__``, by what a class-level annotation of it there names, which
+holds alone, or else by each statement there that binds it and each store
+to it through a value that may be of that family or that the lever cannot
+tell, a property by what it returns; a literal, ``*args`` and ``**kwargs``,
+which have no method of the program; and a name exactly as an import binds
+it from outside :data:`APP`, on which a method is followed nowhere, but is
+untold where a class of the program that comes from one of that package's
+classes has it. A function a constructor's keyword hands a class that keeps
+it as an attribute of ``self`` is called where the class calls that
+attribute; any other function passed on is called where it is passed. Any
+other value is one whose class the lever cannot tell: what a method or a
+name from outside :data:`APP` returns, a subscript, an attribute of a name
+from outside :data:`APP` or of another value it cannot tell, a parameter
+with no such annotation, an unpacking's, a loop's, a ``with``'s, an
+``except``'s, a ``match``'s or a comprehension's target, and a value one of
+whose statements gives none of these, among them. A method named on such a
+value is followed to what the statements the lever tells give, and each
+such name of a method that passes the copy's error on, in a function or as
+a module or a class loads, is listed in :data:`UNRESOLVED`, with why that
+value's is none of them: a new one fails the lever. A call by a name held
+in a string (``getattr``, or a module ``importlib`` loads) is not followed,
+nor a name a star import binds, nor a handler that names an error by
+another name than those of :data:`CATCHES`, and a store ``setattr`` or a
+``__dict__`` makes to an attribute no literal string names is not read; a
+class is read as its class whatever decorates it; a decorator, or a context
+manager but ``suppress``, is read as passing the error on, and a function a
+name binds outside a ``try`` is called where it is bound; and no module
+refers, as it loads, to a function that passes the copy's error on.
 
 So the lever follows calls by name, methods and values passed on, through
 the modules of :data:`APP`, up to the routes, sockets' handlers and
@@ -538,16 +563,17 @@ REACHED = {
 
 
 class Unresolved(NamedTuple):
-    """The methods that pass the copy's error on that a function names on a
-    value whose class the lever cannot tell, and why that value's is none
-    of theirs."""
+    """The methods that pass the copy's error on that a function, or a
+    module or a class as it loads, names on a value whose class the lever
+    cannot tell, and why that value's is none of theirs."""
 
     names: tuple[str, ...]
     why: str
 
 
 #: Each function that names a method that passes the copy's error on, on a
-#: value whose class the lever cannot tell.
+#: value whose class the lever cannot tell, and each module (``<module>``)
+#: or class that names one as it loads.
 UNRESOLVED = {
     ("agents/application/proposals/cards.py", "_draft_card_payload"): Unresolved(
         ("preview",), "result.preview, a field of a package build's result read as a value, which calls nothing",
@@ -993,7 +1019,7 @@ class _Binding(NamedTuple):
 
 class _Scope:
     """A module, a class or a function: its nodes, what it binds by each
-    name, and the names a function declares ``global`` or ``nonlocal``."""
+    name, and the names it declares ``global`` or ``nonlocal``."""
 
     def __init__(self, kind: str):
         self.kind = kind
@@ -1136,7 +1162,10 @@ class _Program:
 
     def _read_scopes(self, module: str, tree: ast.Module) -> None:
         """Each scope of *tree*, the module *module*, with what each of its
-        statements binds, where Python binds it."""
+        statements binds, where Python binds it: a definition's decorators,
+        bases and defaults are read where it is defined, and a name a
+        function or a class declares ``global`` or ``nonlocal`` is bound
+        where it lives."""
         scopes = self.scopes[module] = {}
         package = _package(module)
 
@@ -1427,8 +1456,10 @@ class _Program:
 
     def _name(self, name: str, module: str, home: tuple[str, ...]) -> _Told:
         """What the name *name* that *home* of *module* binds may be: what
-        each of its statements binds it to, and for a module's own name,
-        each store to it through the module, or its module of that name."""
+        each of its statements binds it to, and for a module's name, what
+        each store to it through the module or through a value the lever
+        cannot tell binds it to; else, for a module's name, its module of
+        that name."""
         binds = list(self.scopes[module][home].binds.get(name, ()))
         if not home:
             binds += [binding for receiver, binding in self.stores.get(name, ())
@@ -1450,8 +1481,9 @@ class _Program:
 
     def _says_what_it_is(self, name: str) -> _Told | None:
         """What the full name *name* an import binds says its value is: a
-        module of the program, or a name from outside :data:`APP`, told as
-        the import binds it; None for any other, which its module binds."""
+        module of the program, or a name from outside :data:`APP`, as the
+        import binds it. None for any other name of :data:`APP`, a class or
+        a function among them, which its module's binding of it tells."""
         if name in self.modules:
             return _one(MODULE, name)
         if not name.startswith(f"{PACKAGE}."):
@@ -1498,8 +1530,9 @@ class _Program:
     def _returns(self, module: str, path: tuple[str, ...]) -> _Told:
         """What a call of the function *path* of *module* gives: what its
         annotation names, or else what each of its ``return`` statements
-        gives; ``None`` for a coroutine's, a generator's or a context
-        manager's maker, and untold under any other decorator."""
+        gives; nothing of the program for a coroutine's or a generator's
+        maker, and untold under a decorator but those of
+        :data:`PLAIN_DECORATORS` and :data:`PROPERTIES`."""
         parts = []
         for node in self.scopes[module][path].nodes:
             decorators = _decorated(node)
@@ -1616,9 +1649,9 @@ class _Graph(NamedTuple):
     """The references between the functions of a program: each function's,
     with whether a handler around it catches the copy's error and whether a
     loop runs it once per item; the references made as a module is imported
-    or a class is made, outside any function; the methods each function
-    names on a value whose class the lever cannot tell; the entries; and the
-    methods, by their names."""
+    or a class is made, outside any function; the methods each function, or
+    a module or a class as it loads, names on a value whose class the lever
+    cannot tell; the entries; and the methods, by their names."""
 
     edges: dict[tuple[str, str], set[tuple[tuple[str, str], bool, bool]]]
     at_import: dict[tuple[str, str], set[tuple[str, str]]]
@@ -1696,9 +1729,10 @@ class _Lever(NamedTuple):
     """What the lever finds from its starts: each function reached, by what
     it does with the copy's error (``catches``, ``loops``, both, ``passes it
     on``, or ``reached`` for one that never meets it); the functions that
-    pass it on; the methods that pass it on that a function names on a
-    value whose class the lever cannot tell, by the function; and the starts
-    whose error each function that catches it or loops meets there."""
+    pass it on; the methods that pass it on that a function, or a module or
+    a class as it loads, names on a value whose class the lever cannot tell,
+    by where it names them; and the starts whose error each function that
+    catches it or loops meets there."""
 
     found: dict[tuple[str, str], str]
     passing: set[tuple[str, str]]
@@ -1785,8 +1819,8 @@ def _reached_problems(lever: _Lever, table) -> list[str]:
 
 def _untold_problems(lever: _Lever, table) -> list[str]:
     """What differs between *table* and the methods that pass the copy's
-    error on that each function names on a value whose class *lever* cannot
-    tell."""
+    error on that each function, or a module or a class as it loads, names
+    on a value whose class *lever* cannot tell."""
     problems = []
     for (module, function), names in sorted(lever.untold.items()):
         entry = table.get((module, function))
