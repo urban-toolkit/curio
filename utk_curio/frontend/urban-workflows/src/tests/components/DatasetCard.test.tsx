@@ -108,7 +108,7 @@ describe("DatasetCard square", () => {
   test("says View details in a tooltip to its right, clear of the drawer's tabs above the list", () => {
     renderCard(card(), { onOpenDetails: jest.fn() });
     const square = screen.getByRole("button", { name: "View Trips (CSV) details" });
-    expect(square).toHaveAttribute("data-tooltip", "View Trips (CSV) details");
+    expect(square).toHaveAttribute("data-tooltip", "View details");
     expect(square).toHaveAttribute("data-tooltip-side", "right");
   });
 });

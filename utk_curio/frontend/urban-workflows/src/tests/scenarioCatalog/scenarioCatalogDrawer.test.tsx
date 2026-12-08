@@ -261,7 +261,7 @@ describe("the canvas Scenario Catalog drawer", () => {
     renderDrawer();
     await within(root()).findByText("Cool roofs");
     const square = screen.getByRole("button", { name: "View Cool roofs (Heat study) details" });
-    expect(square).toHaveAttribute("data-tooltip", "View Cool roofs (Heat study) details");
+    expect(square).toHaveAttribute("data-tooltip", "View details");
     expect(square).toHaveAttribute("data-tooltip-side", "right");
   });
 
