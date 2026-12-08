@@ -160,7 +160,10 @@ def folders_in_file(data_path) -> set[str]:
 def write_record(data_path) -> set[str]:
     """Record beside the data file *data_path* the runs' folders its rows
     name (:func:`folders_in_file`), or remove its record when they name
-    none; the folders."""
+    none; the folders. Where each account runs as a system account of its
+    own, the folders are then opened to the editors the account whose store
+    holds the file invited (``media_grants.open_to_invited_editors``)."""
+    from utk_curio.backend.app.datasets.install import media_grants
     from utk_curio.backend.app.datasets.install.installer import write_whole
 
     folders = folders_in_file(data_path)
@@ -170,6 +173,7 @@ def write_record(data_path) -> set[str]:
         return folders
     text = json.dumps({"folders": sorted(folders)})
     write_whole(record, lambda partial: partial.write_text(text, encoding="utf-8"))
+    media_grants.open_to_invited_editors(data_path, folders)
     return folders
 
 

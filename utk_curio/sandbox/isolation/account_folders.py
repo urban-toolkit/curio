@@ -530,7 +530,11 @@ def open_run_folders(shared_data_dir, key, uid, names, *, most=RUN_FOLDER_ENTRIE
     if not wanted:
         return 0
     opened = 0
-    with exec_folders.account_own_folder(shared_data_dir, key, uid) as account:
+    try:
+        account = exec_folders.account_own_folder(shared_data_dir, key, uid)
+    except FileNotFoundError:
+        return 0  # the account has no folder: no run of it kept one
+    with account:
         try:
             media = account.child(MEDIA)
         except (FileNotFoundError, exec_folders.LinkRefused):
