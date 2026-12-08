@@ -1593,11 +1593,22 @@ def _the_backends_export_case(children, monkeypatch):
         made = saved_bundle_zip("Rows", str(path.parent / "bundle.json"))
         try:
             with zipfile.ZipFile(made["path"]) as archive:
-                return [archive.read(name) for name in archive.namelist() if name.endswith(".json")]
+                return archive.namelist(), archive.read("bundle.json")
         finally:
             shutil.rmtree(made["cleanup"], ignore_errors=True)
 
-    return zipped, (lambda parts: [_rows_held(part) for part in parts]), [(ROWS, LAST_ROW)]
+    return zipped, _parts_zipped, (["bundle.json"], [("Rows", "list", ROWS, LAST_ROW)])
+
+
+def _parts_zipped(zipped):
+    """What an Export's zip holds, ``(names, bundle)``, its members' names
+    and its ``bundle.json``, which keeps a part that is JSON as its value:
+    the names, and each part's label, kind, rows and last row."""
+    names, bundle = zipped
+    return names, [
+        (part["label"], part["kind"], len(part["value"]), part["value"][-1])
+        for part in json.loads(bundle)["parts"]
+    ]
 
 
 def _the_backends_install_case(children, monkeypatch):
