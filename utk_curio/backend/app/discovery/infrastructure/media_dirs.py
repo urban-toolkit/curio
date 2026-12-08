@@ -9,11 +9,14 @@ Two places, for two readers:
 - ``media_work_root``: files a node must read or write as well as the
   backend, a bucket collection's cached objects and the files a node derives
   from a collection's files (frames, videos, audio windows, overlays). Under
-  fork isolation a node runs as the execution user and ``.curio/users`` is
-  closed to it, so these sit in the user's execution scratch,
-  ``.curio/exec-scratch/users/<key>/media/``, the one place an isolated node
-  may write. With isolation off they sit in the user's store. The server
-  reaches what is in it by descriptor, following no link
+  fork isolation a node runs as the execution user, or, where each account
+  runs as a system account of its own, as its account's
+  (``isolation/accounts.py``), and ``.curio/users`` is closed to it, so
+  these sit in the account's folder of the execution scratch,
+  ``.curio/exec-scratch/users/<key>/media/``, beside the ``work`` folder its
+  runs work in: its own, which the runs of an editor it invited read by name
+  through its group. With isolation off they sit in the user's store. The
+  server reaches what is in it by descriptor, following no link
   (:func:`media_folder`).
 
 Every run derives in a folder of its own, ``<media>/kept/<name>/``
@@ -46,7 +49,8 @@ from utk_curio.backend.app.common.user_storage import user_key_segment, users_ba
 
 
 def isolation_on() -> bool:
-    """Whether node code runs forked as the execution user."""
+    """Whether node code runs forked, as the execution user or as its
+    account's own (:func:`account_uid_of`)."""
     return (os.environ.get("CURIO_ISOLATION") or "").strip().lower() == "fork"
 
 
@@ -264,9 +268,11 @@ def media_file_status(user_key: str, *names: str) -> os.stat_result | None:
 def open_media_file(user_key: str, *names: str):
     """The file *names*, its folders then its name, below *user_key*'s
     media folder, open to read as a binary file: reached by descriptor,
-    following no link, and only a regular file of the execution user's or
-    one with a single name (``exec_folders.Folder.open_fd``). Anything else
-    raises FileNotFoundError, as a file that is not there does."""
+    following no link, and only a regular file of the account the folder is
+    checked against (the execution user, or the account's own where it has
+    one) or one with a single name (``exec_folders.Folder.open_fd``).
+    Anything else raises FileNotFoundError, as a file that is not there
+    does."""
     from utk_curio.sandbox.isolation import exec_folders
 
     *folders, name = names
@@ -306,7 +312,8 @@ def derived_root(user_key: str, visitor: str | None = None, *, kept: str) -> Pat
     ``<media>/visitors/<visitor>/kept/<kept>/``, for a run that serves a
     hosted guest, named as ``visitor_copies.visitor_of`` names them, never by
     the sign-in (:func:`derived_names`). A node makes the folder as it writes
-    there, so under isolation it is the execution user's."""
+    there, so under isolation it is the execution user's, or the account's
+    own where it has one."""
     names = derived_names(visitor, kept=kept)
     return media_work_root(user_key).joinpath(*names)
 

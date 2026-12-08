@@ -161,3 +161,23 @@ def run_environment(uid, folder) -> dict:
     folder = os.fspath(folder)
     name = user_name(uid)
     return {"HOME": folder, "TMPDIR": folder, "USER": name, "LOGNAME": name}
+
+
+#: The header the backend names the account a read of the sandbox is made
+#: for in: its key, then the key of each account whose files it reads for
+#: it, as a node run of the same request names them, separated by commas.
+ACCOUNT_HEADER = "X-Curio-Account"
+
+
+def header_of(key, owners=()) -> str:
+    """The value of :data:`ACCOUNT_HEADER` for a read of the account *key*
+    that reads the files of the accounts *owners* too."""
+    return ",".join([str(key), *(str(owner) for owner in owners)])
+
+
+def read_for(value) -> tuple:
+    """``(key, owners)``, what the value *value* of :data:`ACCOUNT_HEADER`
+    names: the account a read is made for and the accounts whose files it
+    reads for it; ``(None, [])`` for a read that names none."""
+    keys = [key.strip() for key in str(value or "").split(",") if key.strip()]
+    return (keys[0], keys[1:]) if keys else (None, [])

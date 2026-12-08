@@ -956,10 +956,10 @@ class TestAHostedInstanceRunsNodeCodeOnlyInItsIsolatedRunner:
         raster_id = _stored_with_rasters(dem, SESSION, dem)
         read_with = []
 
-        def read(kind, inputs, options, isolation=None):
+        def read(kind, inputs, options, isolation=None, **made_for):
             # No zygote of these tests is up to read in: the read in a
             # process of its own stands in, and fails as a raster that
-            # cannot be read does.
+            # cannot be read does. *made_for* is the account it is made for.
             read_with.append(isolation)
             raise reads.ReadFailed("the raster dem.tif could not be read")
 

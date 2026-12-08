@@ -1,10 +1,12 @@
 """The folders node code writes, reached by descriptor, following no link.
 
-Node code writes in folders of its own: an account's work folder
-(``exec-scratch/users/<key>/``) with its media folder, a run's scratch
-folder, and the folder pip installs into. The server makes, hands over,
-writes, links, copies, moves, removes, reads and serves what is in them only
-through this module:
+Node code writes in folders of its own: an account's folder
+(``exec-scratch/users/<key>/``) with its ``work`` and media folders, a run's
+scratch folder, and the folder pip installs into. Where each account runs as
+a system account of its own (``accounts.py``), each is that account's, at
+the modes this module gives them (:data:`ACCOUNT_FOLDER_MODE`,
+:data:`MEDIA_MODES`). The server makes, hands over, writes, links, copies,
+moves, removes, reads and serves what is in them only through this module:
 
 - a walk starts at a folder of the server's own, its base (:func:`open_base`),
   and goes one plain name at a time, each folder opened by descriptor from the
@@ -20,10 +22,11 @@ through this module:
 
 Where node code runs confined as an execution account (:func:`confined_uid`),
 each folder on the way to a base, and the base, must be closed to that
-account: neither its own, nor writable by a group it is in, nor by every
-account unless it is a sticky folder whose entry on the way is not that
-account's; and the system must give a file a second name only for an account
-that owns it, or may read and write it (:func:`protected_hardlinks`).
+account and to every account of the range: neither its own, nor writable by
+a group it is in, nor by every account unless it is a sticky folder whose
+entry on the way is not that account's; and the system must give a file a
+second name only for an account that owns it, or may read and write it
+(:func:`protected_hardlinks`).
 Anywhere else the same functions run with no check of owners.
 Windows has no descriptor-relative calls and never confines node code: there
 the same functions work by path.

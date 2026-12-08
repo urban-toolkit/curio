@@ -12,6 +12,7 @@ import stat
 import sys
 import threading
 import time
+from xml.sax.saxutils import escape
 
 import pytest
 
@@ -30,6 +31,25 @@ WAIT = 15
 
 #: What a canary file holds.
 CANARY = "the canary of an account"
+
+#: The header the backend names the account a read is made for in, then the
+#: owners it reads for (``accounts.ACCOUNT_HEADER``).
+ACCOUNT_HEADER = "X-Curio-Account"
+
+#: A layer whose cells come from another GeoTIFF, as a mosaic's layer is made.
+LAYER = """<VRTDataset rasterXSize="4" rasterYSize="3">
+  <SRS>EPSG:32618</SRS>
+  <GeoTransform>580000.0, 10.0, 0.0, 4520000.0, 0.0, -10.0</GeoTransform>
+  <VRTRasterBand dataType="Byte" band="1">
+    <SimpleSource>
+      <SourceFilename relativeToVRT="0">{source}</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SrcRect xOff="0" yOff="0" xSize="4" ySize="3"/>
+      <DstRect xOff="0" yOff="0" xSize="4" ySize="3"/>
+    </SimpleSource>
+  </VRTRasterBand>
+</VRTDataset>
+"""
 
 
 def test_each_account_has_a_uid_of_its_own_in_a_fixed_range():
@@ -109,6 +129,18 @@ def test_a_run_names_its_account_and_its_own_folders_in_its_environment():
         "HOME": "/scratch/exec-1", "TMPDIR": "/scratch/exec-1",
         "USER": "curio-2000041", "LOGNAME": "curio-2000041",
     }
+
+
+def test_a_reads_header_names_its_account_then_the_owners_it_reads_for():
+    from utk_curio.sandbox.isolation import accounts
+
+    assert accounts.ACCOUNT_HEADER == ACCOUNT_HEADER
+    assert accounts.header_of("42", ["41"]) == "42,41"
+    assert accounts.header_of("41") == "41"
+    assert accounts.read_for("42,41") == ("42", ["41"])
+    assert accounts.read_for("41") == ("41", [])
+    assert accounts.read_for("") == (None, [])
+    assert accounts.read_for(None) == (None, [])
 
 
 # ---------------------------------------------------------------------------
@@ -529,3 +561,110 @@ def test_the_zygote_refuses_a_uid_outside_the_range(two_accounts):
 
         assert not canary.exists(), f"a request naming {name} ran"
         assert refused and "refused" in refused, (name, refused)
+
+
+# ---------------------------------------------------------------------------
+# Reads, each made in a process of its own
+# ---------------------------------------------------------------------------
+
+
+def _sandbox_of(accounts, monkeypatch):
+    """A client of this sandbox's routes, their isolation the zygote of
+    *accounts*."""
+    from utk_curio.sandbox.app import api, app
+    from utk_curio.sandbox.isolation import runner
+
+    monkeypatch.setattr(api, "_isolation_state", (runner.execute_isolated, accounts.config))
+    return app.test_client()
+
+
+def _read_by(monkeypatch) -> list:
+    """The system account each read's process ran as, in order: the owner
+    of the manifest it left in its folder (``reads.read_result``)."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.isolation.child import RESULT_FILENAME
+
+    owners = []
+    real = reads.read_result
+
+    def noted(folder):
+        owners.append(os.lstat(os.path.join(folder, RESULT_FILENAME)).st_uid)
+        return real(folder)
+
+    monkeypatch.setattr(reads, "read_result", noted)
+    return owners
+
+
+def _geotiff(path, mode=0o644) -> str:
+    """A GeoTIFF of one band, 4 cells by 3, at *path*, at *mode*."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    with rasterio.open(
+        str(path), "w", driver="GTiff", width=4, height=3, count=1, dtype="uint8",
+        crs="EPSG:32618", transform=from_origin(580000.0, 4520000.0, 10.0, 10.0),
+    ) as target:
+        target.write(np.full((1, 3, 4), 7, dtype="uint8"))
+    os.chmod(path, mode)
+    return str(path)
+
+
+def _stored_raster(path) -> str:
+    """The raster at *path* stored as a Python node's output: its id."""
+    import rasterio
+
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    with rasterio.open(str(path)) as dataset:
+        return save_to_duckdb(dataset)
+
+
+@pytest.mark.parametrize("named, uid", [("41", 2_000_041), (None, 18_777_215)], ids=["an-account", "no-account"])
+@pytest.mark.parametrize("route", ["/read", "/get", "/raster"])
+def test_a_read_runs_as_the_account_the_backend_names(two_accounts, monkeypatch, route, named, uid):
+    """``/read``, ``/get`` and ``/raster`` make their read in a process of
+    the system account of the account the backend names, and a read that
+    names none in one of no account's."""
+    client = _sandbox_of(two_accounts, monkeypatch)
+    tif = _geotiff(os.path.join(two_accounts.shared, "cells.tif"))
+    headers = {ACCOUNT_HEADER: named} if named else {}
+    read_by = _read_by(monkeypatch)
+
+    if route == "/read":
+        resp = client.post("/read", json={
+            "kind": "dataset.extent", "files": [{"path": tif}], "options": {"format": "geotiff"},
+        }, headers=headers)
+    else:
+        resp = client.get(route, query_string={"fileName": _stored_raster(tif)}, headers=headers)
+    status, body = resp.status_code, resp.get_data()
+    resp.close()
+
+    assert status == 200, body[:500]
+    assert read_by == [uid]
+
+
+@pytest.mark.parametrize("named, served", [
+    ("41", True), ("42", False), ("42,41", True),
+], ids=["its-own", "another-accounts", "an-editor-the-owner-invited"])
+def test_a_layer_is_read_with_the_rights_of_the_account_it_is_read_for(two_accounts, monkeypatch, named, served):
+    """A layer whose cells come from a file of the account 41, which her
+    group reads by name, is served to a read made for her and to one made
+    for an editor she invited, and is answered as a raster that could not be
+    read to a read made for another account."""
+    client = _sandbox_of(two_accounts, monkeypatch)
+    sources = two_accounts.drop / "sources-41"
+    sources.mkdir()
+    source = _geotiff(sources / "cells.tif", mode=0o640)
+    os.chown(source, 2_000_041, 2_000_041)
+    os.chown(sources, 2_000_041, 2_000_041)
+    os.chmod(sources, 0o710)
+    layer = two_accounts.base / "layer.vrt"
+    layer.write_text(LAYER.format(source=escape(source)), encoding="utf-8")
+    os.chmod(layer, 0o644)
+
+    resp = client.get("/raster", query_string={"fileName": _stored_raster(layer)}, headers={ACCOUNT_HEADER: named})
+    status, body = resp.status_code, resp.get_data()
+    resp.close()
+
+    assert status == (200 if served else 422), body[:500]
