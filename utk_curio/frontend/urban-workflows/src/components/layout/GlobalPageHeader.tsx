@@ -113,8 +113,9 @@ function AccountBlock() {
   const { user, signout, enableUserAuth } = useUserContext();
   const navigate = useNavigate();
 
-  // The letters a teammate's dock and a node's lock chip show of this person,
-  // so one person reads the same everywhere ("?" for no name).
+  // The letters a teammate's dock and a node's lock chip show of a person by
+  // name (initialsOf). A tab of the shared guest account shows G and its
+  // number there, which this bar does not know; "?" for no name.
   const initials = useMemo(
     () => initialsOf(user?.name || user?.username || ""),
     [user?.name, user?.username],

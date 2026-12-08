@@ -22,8 +22,8 @@ export interface DiscoverySourceCardProps {
    *  is what a left-click does too. Same division as the peer pages. */
   onContextMenu?: (e: React.MouseEvent) => void;
   /** Where the type icon's and the mark's tooltips open. The Discovery drawer
-   *  asks for their right, clear of the search field over its list; the page,
-   *  with nothing over its list, leaves them above, the default. */
+   *  asks for their right, clear of the search field over its list; the page
+   *  leaves them above, the default. */
   tooltipSide?: TooltipSide;
 }
 

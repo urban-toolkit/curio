@@ -239,7 +239,7 @@ describe('DiscoveryCatalogBrowse', () => {
     expect(tile.getByText('Token needed')).toBeInTheDocument();
   });
 
-  test("a card's glyph and mark keep their tooltips above: no search field or tab strip sits over the page's list", async () => {
+  test("the page's cards ask for no side, so their glyph and mark keep their tooltips above", async () => {
     // The canvas's drawer opens them to the right
     // (discoveryCatalogDrawerTooltips.test.tsx); the page asks for no side.
     // Beta's mark is fetched with the token and shown through an object URL,
