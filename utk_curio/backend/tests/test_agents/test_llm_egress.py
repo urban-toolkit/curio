@@ -816,6 +816,12 @@ _NOT_CODE = {"tests", "frontend", "node_modules", "_shipped", "__pycache__"}
 _PROVIDERS = "backend/app/agents/infrastructure/providers.py"
 _SDK_MODULES = ("openai", "anthropic", "google.genai")
 _SDK_CLIENTS = {"OpenAI", "AsyncOpenAI", "Anthropic", "AsyncAnthropic", "DefaultHttpxClient", "DefaultAsyncHttpxClient"}
+_HTTP_MODULES = ("httpx", "httpx2")
+#: What providers.py may name of an SDK's or httpx's modules outside
+#: ``_sdk``, besides a type it checks against: Gemini's request types,
+#: OpenAI's timeout and Anthropic's mark of an argument not given, none of
+#: which makes a client or sends a request.
+_MAKES_NO_CLIENT = ("google.genai.types", "openai.Timeout", "anthropic.NOT_GIVEN")
 
 
 def _modules():
@@ -861,12 +867,197 @@ def _sets(node: ast.AST, name: str) -> bool:
             and len(node.args) > 1 and isinstance(node.args[1], ast.Constant) and node.args[1].value == name)
 
 
+def _within(name: str | None, modules) -> bool:
+    """Whether the dotted *name* is one of *modules*, or in one."""
+    return bool(name) and any(name == module or name.startswith(module + ".") for module in modules)
+
+
+def _bindings(scope) -> dict:
+    """The names the imports of *scope*, a module or a function, bind in it,
+    each to the dotted name it stands for (``from google import genai``
+    binds ``genai`` to ``google.genai``). A function's own imports are its
+    alone."""
+    bound: dict = {}
+    pending = list(ast.iter_child_nodes(scope))
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.split(".")[0]
+                bound[alias.asname or top] = alias.name if alias.asname else top
+        elif isinstance(node, ast.ImportFrom):
+            source = "." * node.level + (node.module or "")
+            for alias in node.names:
+                bound[alias.asname or alias.name] = f"{source}.{alias.name}" if node.module else source + alias.name
+        pending.extend(ast.iter_child_nodes(node))
+    return bound
+
+
+def _dynamic_import(call: ast.Call, callee: str | None) -> str | None:
+    """The module a call of ``importlib.import_module`` or ``__import__``
+    imports: its name as the call writes it, or ``"?"`` when the call does
+    not write it out. None for any other call. *callee* is the dotted name
+    the call's function stands for, when an import binds it."""
+    func = call.func
+    named = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
+    imports = named in ("import_module", "__import__") or callee in ("importlib.import_module", "builtins.__import__")
+    if not imports:
+        return None
+    module = call.args[0] if call.args else next((word.value for word in call.keywords if word.arg == "name"), None)
+    return module.value if isinstance(module, ast.Constant) and isinstance(module.value, str) else "?"
+
+
+class _Uses(ast.NodeVisitor):
+    """What one module's *tree* does with a provider's SDK or httpx, each
+    with the innermost function that does it (None outside any):
+
+    - :attr:`imports`, ``(function, module)``: each SDK it imports, by a
+      statement, or by its name written out to ``importlib.import_module``
+      or ``__import__``;
+    - :attr:`named`, ``(function, name, checked)``: each name of an SDK's
+      or httpx's modules it calls or holds, read through the imports in
+      scope, their aliases among them (``genai.Client`` is
+      ``google.genai.Client``), and whether it is only a type checked
+      against (an ``except``, an ``isinstance`` or an annotation);
+    - :attr:`dynamic`, ``(function, module)``: each import through
+      ``importlib.import_module`` or ``__import__`` of an SDK, or of a
+      module whose name the call does not write out (``"?"``).
+    """
+
+    def __init__(self, tree) -> None:
+        self.imports: set = set()
+        self.named: set = set()
+        self.dynamic: set = set()
+        self._scopes = [_bindings(tree)]
+        self._functions: list = [None]
+        self._checking = False
+        self.visit(tree)
+
+    def visit_FunctionDef(self, node) -> None:
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        self._scopes.append(_bindings(node))
+        self._functions.append(node.name)
+        self.visit(node.args)
+        if node.returns is not None:
+            self._checked_against(node.returns)
+        for statement in node.body:
+            self.visit(statement)
+        self._scopes.pop()
+        self._functions.pop()
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_arg(self, node) -> None:
+        if node.annotation is not None:
+            self._checked_against(node.annotation)
+
+    def visit_AnnAssign(self, node) -> None:
+        self._checked_against(node.annotation)
+        self.visit(node.target)
+        if node.value is not None:
+            self.visit(node.value)
+
+    def visit_ExceptHandler(self, node) -> None:
+        if node.type is not None:
+            self._checked_against(node.type)
+        for statement in node.body:
+            self.visit(statement)
+
+    def visit_Import(self, node) -> None:
+        for alias in node.names:
+            self._imported(alias.name)
+
+    def visit_ImportFrom(self, node) -> None:
+        if node.module and not node.level:
+            for alias in node.names:
+                self._imported(f"{node.module}.{alias.name}")
+
+    def visit_Call(self, node) -> None:
+        module = _dynamic_import(node, self._reached(node.func))
+        if module is not None:
+            self._imported(module)
+            if module == "?" or _within(module, _SDK_MODULES):
+                self.dynamic.add((self._functions[-1], module))
+        if isinstance(node.func, ast.Name) and node.func.id in ("isinstance", "issubclass") and len(node.args) == 2:
+            self.visit(node.args[0])
+            self._checked_against(node.args[1])
+            return
+        self.generic_visit(node)
+
+    def visit_Attribute(self, node) -> None:
+        reached = self._reached(node)
+        if reached is None:
+            self.generic_visit(node)
+        else:
+            self._named(reached)
+
+    def visit_Name(self, node) -> None:
+        reached = self._reached(node) if isinstance(node.ctx, ast.Load) else None
+        if reached is not None:
+            self._named(reached)
+
+    def _checked_against(self, node) -> None:
+        checking, self._checking = self._checking, True
+        self.visit(node)
+        self._checking = checking
+
+    def _imported(self, module: str) -> None:
+        if _within(module, _SDK_MODULES):
+            self.imports.add((self._functions[-1], module))
+
+    def _named(self, name: str) -> None:
+        if _within(name, _SDK_MODULES + _HTTP_MODULES):
+            self.named.add((self._functions[-1], name, self._checking))
+
+    def _reached(self, node) -> str | None:
+        """The dotted name *node*, a name or a chain of attributes on one,
+        stands for through the imports in scope; None when no import binds
+        its first name."""
+        attributes = []
+        while isinstance(node, ast.Attribute):
+            attributes.append(node.attr)
+            node = node.value
+        if not isinstance(node, ast.Name):
+            return None
+        for bound in reversed(self._scopes):
+            if node.id in bound:
+                return ".".join([bound[node.id], *reversed(attributes)])
+        return None
+
+
+def _ways_around(module: str, uses: _Uses) -> set:
+    """Each way *module* goes around the one door, as ``(function, what)``.
+    Outside providers.py: an SDK imported, or anything of an SDK's modules
+    named. In providers.py, outside ``_sdk``: anything of an SDK's or
+    httpx's modules called or held, but a type checked against and
+    :data:`_MAKES_NO_CLIENT`, and an import through
+    ``importlib.import_module`` or ``__import__`` of an SDK or of a module
+    whose name the call does not write out."""
+    if module != _PROVIDERS:
+        return {(function, f"import {name}") for function, name in uses.imports} | {
+            (function, name) for function, name, _ in uses.named if _within(name, _SDK_MODULES)}
+    return {(function, name) for function, name, checked in uses.named
+            if function != "_sdk" and not checked and not _within(name, _MAKES_NO_CLIENT)} | {
+            (function, f"import {name}") for function, name in uses.dynamic if function != "_sdk"}
+
+
 @functools.cache
 def _doors() -> dict:
     """Where Curio's own code does what only one place may, by kind, as
-    ``(module, function)`` pairs."""
-    found: dict = {"imports": set(), "clients": set(), "async": set(), "marked": set(), "endpoints": set()}
+    ``(module, function)`` pairs; ``around``, each way around the one door
+    (:func:`_ways_around`), as ``(module, function, what)``; and ``door``,
+    each name of an SDK's or httpx's modules ``_sdk`` calls or holds."""
+    found: dict = {"imports": set(), "clients": set(), "async": set(), "marked": set(), "endpoints": set(),
+                   "around": set(), "door": set()}
     for module, tree in _modules():
+        uses = _Uses(tree)
+        found["imports"] |= {(module, function) for function, _ in uses.imports}
+        found["around"] |= {(module, *way) for way in _ways_around(module, uses)}
+        if module == _PROVIDERS:
+            found["door"] |= {name for function, name, _ in uses.named if function == "_sdk"}
         for node, function in _with_their_function(tree):
             where = (module, function)
             if isinstance(node, ast.Import) and any(_of_an_sdk(alias.name) for alias in node.names):
@@ -890,6 +1081,77 @@ def _doors() -> dict:
     return found
 
 
+#: A module of Curio's own code other than providers.py.
+_ELSEWHERE = "backend/app/elsewhere.py"
+#: Small modules that each go around the door one way: where each lies
+#: under utk_curio/, its source and what the scan finds.
+_AROUND_THE_DOOR = [
+    pytest.param(_PROVIDERS, "import openai\ndef ask():\n    return openai.AzureOpenAI()\n",
+                 "openai.AzureOpenAI", id="azure-openai"),
+    pytest.param(_PROVIDERS, "import anthropic\ndef ask():\n    return anthropic.AnthropicBedrock()\n",
+                 "anthropic.AnthropicBedrock", id="anthropic-bedrock"),
+    pytest.param(_PROVIDERS, "from google.genai import client\ndef ask():\n    return client.Client()\n",
+                 "google.genai.client.Client", id="genai-client-by-its-module"),
+    pytest.param(_PROVIDERS, "from openai import OpenAI as Made\ndef ask():\n    return Made()\n",
+                 "openai.OpenAI", id="a-client-by-another-name"),
+    pytest.param(_PROVIDERS, "import anthropic\ndef ask():\n    make = anthropic.Anthropic\n    return make()\n",
+                 "anthropic.Anthropic", id="a-client-held-then-called"),
+    pytest.param(_PROVIDERS, "import openai\ndef ask():\n    return openai.chat.completions.create(model='m')\n",
+                 "openai.chat.completions.create", id="the-sdks-own-module-client"),
+    pytest.param(_PROVIDERS, "def ask():\n    return genai.Client()\nfrom google import genai\n",
+                 "google.genai.Client", id="an-import-below-its-use"),
+    pytest.param(_PROVIDERS, "import anthropic\nCLIENT = anthropic.Anthropic()\n",
+                 "anthropic.Anthropic", id="outside-any-function"),
+    pytest.param(_PROVIDERS, "import importlib\ndef ask():\n    return importlib.import_module('openai')\n",
+                 "import openai", id="import-module"),
+    pytest.param(_PROVIDERS, "def ask():\n    return __import__('anthropic')\n",
+                 "import anthropic", id="dunder-import"),
+    pytest.param(_PROVIDERS, "from importlib import import_module\ndef ask(name):\n    return import_module(name)\n",
+                 "import ?", id="an-import-of-a-name-not-written-out"),
+    pytest.param(_PROVIDERS, "import httpx2\ndef ask():\n    return httpx2.Client()\n",
+                 "httpx2.Client", id="an-httpx2-client"),
+    pytest.param(_PROVIDERS, "import httpx\ndef ask(url):\n    return httpx.post(url)\n",
+                 "httpx.post", id="an-httpx-request"),
+    pytest.param(_PROVIDERS, "from httpx2 import Request\ndef ask(url):\n    return Request('GET', url)\n",
+                 "httpx2.Request", id="an-httpx2-request"),
+    pytest.param(_ELSEWHERE, "import anthropic\n", "import anthropic", id="an-import-elsewhere"),
+    pytest.param(_ELSEWHERE, "from google.genai import types\n", "import google.genai.types",
+                 id="an-import-from-an-sdk-elsewhere"),
+    pytest.param(_ELSEWHERE, "import importlib\nSDK = importlib.import_module('openai')\n", "import openai",
+                 id="an-import-by-its-name-elsewhere"),
+    pytest.param(_ELSEWHERE, "import google\ndef ask():\n    return google.genai.Client()\n",
+                 "google.genai.Client", id="an-sdk-through-its-namespace-elsewhere"),
+]
+#: A provider port that keeps to the door: its clients made in ``_sdk``,
+#: and outside it only what makes no client, an SDK's errors checked
+#: against and an annotation.
+_THROUGH_THE_DOOR = '''
+import anthropic
+import openai
+
+
+def _sdk(kind, config, **settings):
+    from google import genai
+
+    if kind == "gemini":
+        return genai.Client(**settings)
+    if kind == "anthropic":
+        settings["http_client"] = anthropic.DefaultHttpxClient(trust_env=False)
+        return anthropic.Anthropic(**settings)
+    return openai.OpenAI(http_client=openai.DefaultHttpxClient(trust_env=False), **settings)
+
+
+def ask(client, messages) -> anthropic.types.Message:
+    from google.genai import errors, types
+
+    options = types.HttpOptions(timeout=openai.Timeout(5.0))
+    try:
+        return client.messages.create(system=anthropic.NOT_GIVEN, messages=messages, options=options)
+    except (openai.APIStatusError, errors.APIError) as exc:
+        return isinstance(exc, (openai.APIConnectionError, anthropic.APIError))
+'''
+
+
 class TestTheOneDoor:
     """Every request of a provider's SDK goes out through a client
     ``providers._sdk`` makes, which asks ``llm_egress`` whether to check
@@ -902,6 +1164,18 @@ class TestTheOneDoor:
 
     def test_only_sdk_makes_a_client(self):
         assert _doors()["clients"] == {(_PROVIDERS, "_sdk")}
+
+    def test_nothing_in_curios_code_goes_around_the_door(self):
+        assert _doors()["around"] == set()
+        # The scan reads the door's own clients through the imports in it.
+        assert {"openai.OpenAI", "anthropic.Anthropic", "google.genai.Client"} <= _doors()["door"]
+
+    @pytest.mark.parametrize("module, source, way", _AROUND_THE_DOOR)
+    def test_the_scan_finds_each_way_around_the_door(self, module, source, way):
+        assert {what for _, what in _ways_around(module, _Uses(ast.parse(source)))} == {way}
+
+    def test_the_scan_finds_nothing_in_a_port_that_keeps_to_the_door(self):
+        assert _ways_around(_PROVIDERS, _Uses(ast.parse(_THROUGH_THE_DOOR))) == set()
 
     def test_no_async_client_of_an_sdk_is_used(self):
         # An SDK's async client (google-genai's ``client.aio``) sends through
