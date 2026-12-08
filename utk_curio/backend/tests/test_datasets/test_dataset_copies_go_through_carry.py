@@ -2146,6 +2146,17 @@ def test_a_method_named_on_a_receiver_the_lever_tells_is_not_untold(receiver):
     assert lever.untold == {}
 
 
+def test_a_method_named_on_a_value_the_lever_cannot_tell_as_a_module_or_a_class_loads_is_untold():
+    lever = _form_lever(
+        "from flask import g\n\ng.catalog.g('key', 'name')\n\n"
+        "class Shelf:\n    kept = g.catalog.g('key', 'name')\n",
+        {FORM_HOLDER: HOLDER_SOURCE},
+    )
+
+    assert lever.untold == {("datasets/application/form.py", "<module>"): {"g"},
+                            ("datasets/application/form.py", "Shelf"): {"g"}}
+
+
 def test_the_reached_check_fails_for_an_entry_that_lists_another_doing_or_other_starts():
     lever = _form_lever(CALLER_FORMS["log-and-go-on"][0])
     where = ("datasets/application/form.py", "f")
@@ -2185,20 +2196,22 @@ def test_the_check_at_import_fails_for_a_module_that_names_what_passes_the_copys
 # a module whose function names g on the receiver, inside a try that catches
 # the copy's error and goes on. Its parts: what the receiver's name is bound
 # to (SWEEP_VALUES); how the name is bound (SWEEP_CONSTRUCTS), and where: in
-# the function, an enclosing function, the module, a function of the module
-# later (SWEEP_SETTERS), another module (SWEEP_ACCESSES), or as an attribute of
-# a class or of its instance (SWEEP_ATTRS, reached as SWEEP_OWNERS say); the
-# receiver's expression over it (SWEEP_EXPRS); and a second binding of the
-# name or of the attribute (SWEEP_DECOYS, SWEEP_SCOPE_DECOYS, SWEEP_INITIALS,
-# SWEEP_ATTR_DECOYS). The lever answers whether a function of the form catches
-# the copy's error, as it does once the lever follows the receiver to a method
-# g that makes the copy, and whether it names g on a value the lever cannot
-# tell: followed, untold, both or neither. Each form's expected answer comes
-# from its parts alone: the value's answer, as the construct keeps it, makes it
-# followed by an annotation that names the value's class, or makes it untold;
-# untold for any receiver's expression but the name; and with an untold part
-# beside it where a second binding the lever reads is untold, or binds the
-# name to ``Plain()`` and the receiver is an attribute or a call of the name.
+# the function, an enclosing function, the module, a function or a class of
+# the module later (SWEEP_SETTERS), another module (SWEEP_ACCESSES), or as an
+# attribute of a class or of its instance (SWEEP_ATTRS, reached as
+# SWEEP_OWNERS say); the receiver's expression over it (SWEEP_EXPRS); and a
+# second binding of the name or of the attribute (SWEEP_DECOYS,
+# SWEEP_SCOPE_DECOYS, SWEEP_INITIALS, SWEEP_ATTR_DECOYS). The lever answers
+# whether a function of the form catches the copy's error, as it does once
+# the lever follows the receiver to a method g that makes the copy, and
+# whether it names g on a value the lever cannot tell: followed, untold, both
+# or neither. Each form's expected answer comes from its parts alone: the
+# value's answer, as the construct keeps it, makes it followed by an
+# annotation that names the value's class, makes it neither for a tuple or a
+# dict, or makes it untold; untold for any receiver's expression but the
+# name; and with an untold part beside it where a second binding the lever
+# reads is untold, or binds the name to ``Plain()`` and the receiver is an
+# attribute or a call of the name.
 
 #: The package of the sweep's modules, and the module :func:`_form_graph`
 #: puts each form in.
@@ -2339,6 +2352,30 @@ def pick(flag):
     if flag:
         return make(C)
     return Plain()
+
+
+def again(flag):
+    if flag:
+        return C()
+    return again(True)
+
+
+def maybe_c(flag):
+    if flag:
+        return C()
+    return
+''',
+    "fresh": '''\
+from utk_curio.backend.app.datasets.application.core import C
+
+
+class Fresh(C):
+    def __new__(cls):
+        return super().__new__(cls)
+''',
+    "decorators": '''\
+def logged(function):
+    return function
 ''',
     "elsewhere": '''\
 from utk_curio.backend.app.datasets.application.core import C, Plain, make
@@ -2412,6 +2449,11 @@ async def aw(value):
 
 async def agen(value):
     yield value
+
+
+def gen(value):
+    yield value
+    return value
 ''',
     "functions": '''\
 from utk_curio.backend.app.datasets.install.installer import install_dataset_from_catalog
@@ -2450,11 +2492,13 @@ SWEEP_NAMES = {
     "abstracts": "Abstract Concrete make_abstract",
     "registered": "Registered Virtual make_virtual",
     "generic": "Gen",
-    "factories": "make_c new_c pick",
+    "factories": "make_c new_c pick again maybe_c",
+    "fresh": "Fresh",
+    "decorators": "logged",
     "elsewhere": "HOLDER MADE PLAIN MIXED EITHER SWAPPED HOLDERS REGISTRY",
     "holders": "Box Box2 Giver give",
     "managers": "Entering Adder entering",
-    "coroutines": "aw agen",
+    "coroutines": "aw agen gen",
 }
 #: The module another module binds a form's name in (``THING``, ``held``),
 #: and one that imports that name from it.
@@ -2472,6 +2516,7 @@ SWEEP_IMPORTS = {
     "Optional": "from typing import Optional",
     "Union": "from typing import Union",
     "Any": "from typing import Any",
+    "Annotated": "from typing import Annotated",
     "NamedTuple": "from typing import NamedTuple",
     "dataclass": "from dataclasses import dataclass",
     "functools": "import functools",
@@ -2538,7 +2583,20 @@ SWEEP_VALUES = {
     "dict-item": _Value('REGISTRY["a"]', "untold", "C", proto=True),
     "thread-made": _Value("threading.Lock()", "untold"),
     "thread-current": _Value("threading.current_thread()", "untold", modules=("worker",)),
+    "factory-recursive": _Value("again(False)", "followed", "C", proto=True),
+    "factory-bare-return": _Value("maybe_c(True)", "followed", "C", proto=True),
+    "coroutine-made": _Value("aw(C())", "neither"),
+    "generator-made": _Value("gen(C())", "neither"),
+    "ctor-with-new": _Value("Fresh()", "untold", "Fresh", proto=True),
+    "program-decorated-function": _Value("entering", "untold"),
 }
+#: The values whose answer turns on what a function of the program is: a
+#: call of a factory that calls itself, of one with a bare ``return``, of a
+#: coroutine's and of a generator's maker, and of a class with ``__new__``;
+#: and a function under a decorator. Each is crossed with every construct,
+#: with no second binding.
+SWEEP_CALLED_VALUES = ("factory-recursive", "factory-bare-return", "coroutine-made", "generator-made", "ctor-with-new",
+                       "program-decorated-function")
 #: The values a scope that only binds, and an attribute, are crossed with.
 SWEEP_FEW_VALUES = ("ctor", "factory-opaque", "factory-mixed-returns", "class-itself", "program-function", "literal",
                     "elsewhere-ctor", "outside-exact", "outside-attr-g", "generic-ctor", "abc-registered")
@@ -2615,7 +2673,8 @@ def _statements(*lines: str, decls: tuple[str, ...] = (), base: str = "{n}"):
 #: hold it; and what it makes of the value's answer: ``keep`` it, ``derived``
 #: (kept, the receiver an expression over the name), ``annotated``
 #: (followed where the annotation names the value's class, else kept),
-#: ``parameter`` (followed where the annotation names it, else untold), or
+#: ``parameter`` (followed where the annotation names it, else untold),
+#: ``nothing`` (a tuple or a dict, which has no ``g``: neither), or
 #: ``untold``.
 SWEEP_CONSTRUCTS = {
     "direct": (lambda _value, embedded: _Bound(base=embedded), False, "keep"),
@@ -2625,14 +2684,17 @@ SWEEP_CONSTRUCTS = {
     "assign-annotated-optional": (_annotated("held: Optional[{cls}] = {v}"), True, "annotated"),
     "assign-annotated-or-none": (_annotated("held: {cls} | None = {v}"), True, "annotated"),
     "assign-annotated-union-string-part": (_annotated('held: Union[Plain, "{cls}"] = {v}'), True, "annotated"),
+    "assign-annotated-annotated": (_annotated('held: Annotated[{cls}, "x"] = {v}'), True, "annotated"),
     "assign-annotated-abstract": (_annotated("held: {cls} = {v}", "abstract"), True, "annotated"),
     "assign-annotated-protocol": (_annotated("held: {cls} = {v}", "proto"), True, "keep"),
     "assign-annotated-any": (_statements("held: Any = {v}"), True, "keep"),
-    "assign-augmented": (_statements("held = make(Adder)", "held += {v}"), True, "untold"),
+    "assign-augmented": (_statements("held = Adder()", "held += {v}"), True, "untold"),
     "assign-chained": (_statements("held = spare = {v}"), True, "keep"),
     "assign-tuple": (_statements("held, spare = {v}, None"), True, "untold"),
     "assign-starred": (_statements("held, *spare = {v}, None"), True, "untold"),
     "walrus": (_statements("(held := {v})"), True, "keep"),
+    "walrus-in-a-comprehension": (_statements("[(held := {v}) for _ in [0]]"), True, "keep"),
+    "walrus-in-a-default": (_statements("def maker(given=(held := {v})):", "    return given"), True, "keep"),
     "for": (_opened("for held in [{v}]:"), True, "untold"),
     "for-tuple": (_opened("for held, spare in [({v}, None)]:"), True, "untold"),
     "async-for": (_opened("async for held in agen({v}):", is_async=True), False, "untold"),
@@ -2650,6 +2712,7 @@ SWEEP_CONSTRUCTS = {
     "match-capture": (_opened("match {v}:", "    case held:"), True, "untold"),
     "match-class-as": (_opened("match {v}:", "    case object() as held:"), True, "untold"),
     "match-sequence": (_opened("match [{v}]:", "    case [held]:"), True, "untold"),
+    "match-mapping-rest": (_opened('match {{"a": {v}}}:', "    case {{**held}}:"), True, "untold"),
     "parameter-bare": (_parameter(needs="none"), False, "untold"),
     "parameter-annotated-class": (_parameter("{cls}"), False, "parameter"),
     "parameter-annotated-string": (_parameter('"{cls}"'), False, "parameter"),
@@ -2658,12 +2721,15 @@ SWEEP_CONSTRUCTS = {
     "parameter-annotated-protocol": (_parameter("{cls}", needs="proto"), False, "untold"),
     "parameter-annotated-abstract": (_parameter("{cls}", needs="abstract"), False, "parameter"),
     "parameter-annotated-union-string-part": (_parameter('Union[Plain, "{cls}"]'), False, "parameter"),
+    "parameter-annotated-annotated": (_parameter('Annotated[{cls}, "x"]'), False, "parameter"),
     "parameter-annotated-any": (_parameter("Any", needs="none"), False, "untold"),
     "parameter-default-none": (_parameter(needs="none", sig="key, name, {p}=None"), False, "untold"),
     "parameter-default-is-the-value": (
         lambda _value, embedded: _Bound(sig=f"key, name, held={embedded}", site="module"), False, "untold"),
     "parameter-varargs": (_parameter(needs="none", sig="key, name, *held", base="{n}[0]"), False, "untold"),
     "parameter-kwargs": (_parameter(needs="none", sig="key, name, **held", base='{n}["x"]'), False, "untold"),
+    "parameter-varargs-itself": (_parameter(needs="none", sig="key, name, *held"), False, "nothing"),
+    "parameter-kwargs-itself": (_parameter(needs="none", sig="key, name, **held"), False, "nothing"),
     "parameter-keyword-only": (_parameter(needs="none", sig="key, name, *, {p}"), False, "untold"),
     "parameter-positional-only": (_parameter(needs="none", sig="{p}, /, key, name"), False, "untold"),
     "import-from": (_imported(f"from {SWEEP_PACKAGE}.other import THING as held"), True, "keep"),
@@ -2672,6 +2738,7 @@ SWEEP_CONSTRUCTS = {
     "import-module-as": (_imported(f"import {SWEEP_PACKAGE}.other as held", "{n}.THING"), True, "derived"),
     "import-dotted": (
         _imported(f"import {SWEEP_PACKAGE}.other", f"{SWEEP_PACKAGE}.other.THING", "utk_curio"), True, "untold"),
+    "import-from-a-module-not-read": (_statements(f"from {SWEEP_PACKAGE}.unread import THING as held"), True, "untold"),
     "nested-def": (_statements("def held():", "    return {v}", base="{n}()"), True, "derived"),
     "nested-class": (_statements("class held:", "    thing = {v}", base="{n}.thing"), True, "derived"),
     "global-declared": (_statements("held = {v}", decls=("global held",)), False, "keep"),
@@ -2715,14 +2782,20 @@ SWEEP_DECOYS = {
     "import-in-another-function": _Decoy(after=("def another():", "    from flask import g as {n}", "    return {n}")),
 }
 #: The second binding of the name in a scope that only binds it, before it,
-#: in its other branch or after it, which tells ``Plain`` or is untold.
+#: in its other branch or after it, which tells ``Plain`` or is untold; or
+#: one a function or a class it holds makes, declaring the name ``global``
+#: in a module and ``nonlocal`` in a function (``{decl}``), which is untold.
 SWEEP_SCOPE_DECOYS = {
     "none": ((), ()),
     "same-scope-before": (("{n} = Plain()",), ()),
     "same-scope-other-branch": (("if not {flag}:", "    {n} = Plain()", "else:"), ()),
     "same-scope-after": ((), ("if not {flag}:", "    {n} = Plain()")),
     "same-scope-untold": (("{n} = make(Plain)",), ()),
+    "nested-function-untold": ((), ("def fill():", "    {decl} {n}", "    {n} = make(Plain)")),
+    "nested-class-untold": ((), ("class Fill:", "    {decl} {n}", "    {n} = make(Plain)")),
 }
+#: The second bindings crossed with the assignment alone.
+SWEEP_NESTED_DECOYS = ("nested-function-untold", "nested-class-untold")
 
 
 class _Expr(NamedTuple):
@@ -2823,6 +2896,8 @@ def _bound_answer(construct_kind: str, value: _Value, tells: bool) -> str:
         return "followed"
     if construct_kind == "parameter":
         return "untold"
+    if construct_kind == "nothing":
+        return "neither"
     return "untold" if construct_kind == "untold" else value.answer
 
 
@@ -2849,6 +2924,9 @@ def _function_form(construct: str, value_id: str, decoy_id: str, expr_id: str) -
             or (construct == "direct" and decoy != _Decoy()):
         return None
     if bound.call is not None and (expr.pre or (expr.is_async and bound.call.startswith("(lambda"))):
+        return None
+    if kind == "nothing" and expr_id != "name":
+        # The tuple or the dict holds no value to wrap.
         return None
     n = bound.name
     base = bound.base.format(n=n)
@@ -2891,7 +2969,7 @@ def _function_form(construct: str, value_id: str, decoy_id: str, expr_id: str) -
     return _form((construct, value_id, decoy_id, expr_id), lines, value, answer, _other(bound))
 
 
-def _scoped(bound: _Bound, decoy: str, level: int, flag: str) -> list[str]:
+def _scoped(bound: _Bound, decoy: str, level: int, flag: str, decl: str = "global") -> list[str]:
     """A construct's statements in a scope that only binds the name, each
     block it opens holding ``pass``, with the scope's second binding."""
     before, after = SWEEP_SCOPE_DECOYS[decoy]
@@ -2904,7 +2982,7 @@ def _scoped(bound: _Bound, decoy: str, level: int, flag: str) -> list[str]:
     if bound.opens:
         inner += _indent(["pass"], depth)
     lines += _indent(inner, 1 if before and before[-1] == "else:" else 0)
-    lines += [line.format(n=bound.name, flag=flag) for line in after]
+    lines += [line.format(n=bound.name, flag=flag, decl=decl) for line in after]
     return _indent(lines, level)
 
 
@@ -2942,7 +3020,7 @@ def _enclosing_form(construct: str, value_id: str, read: str, decoy: str) -> _Fo
     bound = _statement_bound(construct, value)
     if bound is None or (read == "nonlocal-declared" and bound.name != "held"):
         return None
-    lines = ["def outer(flag=True):", *_scoped(bound, decoy, 1, "flag"), "    def f(key, name):",
+    lines = ["def outer(flag=True):", *_scoped(bound, decoy, 1, "flag", "nonlocal"), "    def f(key, name):",
              *_use(bound.base.format(n=bound.name), SWEEP_ENCLOSING_READS[read], 2, bound.name), "    return f"]
     return _form((construct, value_id, read, decoy), lines, value, _scope_answer(construct, value, decoy),
                  _other(bound))
@@ -2960,29 +3038,42 @@ def _module_form(construct: str, value_id: str, read: str, decoy: str) -> _Form 
                  _other(bound))
 
 
-#: How a function of the module binds the module's name after it loads, and
-#: what the module binds it to first.
+#: How a function or a class of the module binds the module's name after it
+#: loads, or stores to an attribute of that name of another value, and
+#: whether the lever reads it as a binding of the module's name: a store
+#: through a value it cannot tell may be one through the module. And what
+#: the module binds the name to first, with what the lever answers of that
+#: alone.
 SWEEP_SETTERS = {
-    "global-statement": ("def fill():", "    global held", "    held = {v}"),
-    "module-attribute": ("def fill():", f"    from {SWEEP_PACKAGE} import form as this", "    this.held = {v}"),
-    "globals-dict": ("def fill():", "    globals()['held'] = {v}"),
+    "global-statement": (("def fill():", "    global held", "    held = {v}"), True),
+    "class-body-global": (("class Fill:", "    global held", "    held = {v}"), True),
+    "module-attribute": (("def fill():", f"    from {SWEEP_PACKAGE} import form as this", "    this.held = {v}"), True),
+    "attribute-of-a-value-it-cannot-tell": (("def fill(other):", "    other.held = {v}"), True),
+    "attribute-of-another-told-value": (("def fill():", "    Plain().held = {v}"), False),
+    "globals-dict": (("def fill():", "    globals()['held'] = {v}"), True),
 }
-SWEEP_INITIALS = {"none": (), "to-none": ("held = None",), "to-plain": ("held = Plain()",),
-                  "annotated-plain-or-none": ("held: Plain | None = None",)}
+SWEEP_INITIALS = {"none": ((), "untold"), "to-none": (("held = None",), "neither"),
+                  "to-plain": (("held = Plain()",), "neither"),
+                  "annotated-plain-or-none": (("held: Plain | None = None",), "neither")}
 
 
 def _setter_form(setter: str, value_id: str, initial: str) -> _Form | None:
-    """The form whose module's name a function of the module binds later."""
+    """The form whose module's name a function or a class of the module
+    binds later, or that stores to an attribute of that name of another
+    value."""
     value = SWEEP_VALUES[value_id]
     if value.param:
         return None
-    lines = [*SWEEP_INITIALS[initial], "", *(line.format(v=value.expr) for line in SWEEP_SETTERS[setter]), "",
-             "def f(key, name):", *_use("held", (), 1, "held")]
-    return _form((setter, value_id, initial), lines, value, value.answer)
+    statements, binds = SWEEP_SETTERS[setter]
+    first, alone = SWEEP_INITIALS[initial]
+    lines = [*first, "", *(line.format(v=value.expr) for line in statements), "", "def f(key, name):",
+             *_use("held", (), 1, "held")]
+    return _form((setter, value_id, initial), lines, value, value.answer if binds else alone)
 
 
 #: How the form reaches a name another module binds: the import, and the
-#: receiver; and whether the lever tells it.
+#: receiver; and whether the lever tells it. A package's module is named
+#: on the package, whose ``__init__`` binds no name of it.
 SWEEP_ACCESSES = {
     "from-import": (f"from {SWEEP_PACKAGE}.other import held", "held", True),
     "from-import-as": (f"from {SWEEP_PACKAGE}.other import held as theirs", "theirs", True),
@@ -2992,7 +3083,10 @@ SWEEP_ACCESSES = {
     "module-as": (f"import {SWEEP_PACKAGE}.other as theirs", "theirs.held", True),
     "module-dotted": (f"import {SWEEP_PACKAGE}.other", f"{SWEEP_PACKAGE}.other.held", False),
     "through-a-third-module": (f"from {SWEEP_PACKAGE}.third import held", "held", True),
+    "package-attribute": ("from utk_curio.backend.app.datasets import application", "application.other.held", True),
 }
+#: The package of the sweep's modules, as the access through it holds it.
+SWEEP_PACKAGE_INIT = "datasets/application/__init__.py"
 
 
 def _other_module_form(construct: str, value_id: str, access: str, inside: bool, decoy: str) -> _Form | None:
@@ -3009,6 +3103,8 @@ def _other_module_form(construct: str, value_id: str, access: str, inside: bool,
     others = {SWEEP_OTHER: "\n".join(["FLAG = True", *_scoped(bound, decoy, 0, "FLAG")]) + "\n"}
     if access == "through-a-third-module":
         others[SWEEP_THIRD] = f"from {SWEEP_PACKAGE}.other import held\n"
+    if access == "package-attribute":
+        others[SWEEP_PACKAGE_INIT] = "\n"
     answer = _scope_answer(construct, value, decoy) if told else "untold"
     return _form((construct, value_id, access, "in-the-function" if inside else "in-the-module", decoy), lines,
                  value, answer, others)
@@ -3067,21 +3163,32 @@ SWEEP_ATTRS = {
         "class", "keep"),
     "class-assign": (_attr(body=("inner = {v}",)), "keep"),
     "class-assign-annotated": (_attr("cls", body=("inner: {cls} = {v}",)), "class", "keep"),
+    "class-assign-annotated-any": (_attr(body=("inner: Any = {v}",)), "keep"),
     "class-assign-tuple": (_attr(body=("inner, spare = {v}, None",)), "untold"),
     "class-for-target": (_attr(body=("for inner in [{v}]:", "    pass")), "untold"),
     "other-method-assign": (_attr(methods=("def fill(self):", "    self.inner = {v}")), "keep"),
     "init-assign-tuple": (_attr(init=("self.inner, self.spare = {v}, None",)), "untold"),
     "init-assign-chained": (_attr(init=("self.inner = self.spare = {v}",)), "keep"),
-    "init-assign-augmented": (_attr(init=("self.inner = make(Adder)", "self.inner += {v}")), "untold"),
+    "init-assign-augmented": (_attr(init=("self.inner = Adder()", "self.inner += {v}")), "untold"),
     "init-for-target": (_attr(init=("for self.inner in [{v}]:", "    pass")), "untold"),
     "init-with-target": (_attr(init=("with contextlib.nullcontext({v}) as self.inner:", "    pass")), "untold"),
     "init-nested-function-assign": (_attr(init=("def fill():", "    self.inner = {v}", "fill()")), "keep"),
     "init-through-another-name": (_attr(init=("me = self", "me.inner = {v}")), "keep"),
     "init-setattr": (_attr(init=("setattr(self, 'inner', {v})",)), "keep"),
+    "init-dunder-setattr": (_attr(init=("self.__setattr__('inner', {v})",)), "keep"),
+    "init-object-setattr": (_attr(init=("object.__setattr__(self, 'inner', {v})",)), "keep"),
+    "init-lambda-setattr": (_attr(init=("(lambda: setattr(self, 'inner', {v}))()",)), "keep"),
     "init-instance-dict": (_attr(init=("self.__dict__['inner'] = {v}",)), "keep"),
     "set-from-outside": (_attr(outside=("def fill(owner):", "    owner.inner = {v}")), "keep"),
     "property": (_attr(methods=("@property", "def inner(self):", "    return {v}")), "keep"),
+    "property-with-setter": (_attr(methods=("@property", "def inner(self):", "    return {v}", "@inner.setter",
+                                            "def inner(self, given):", "    pass")), "keep"),
+    "property-under-another-decorator": (
+        _attr(methods=("@property", "@logged", "def inner(self):", "    return {v}")), "untold"),
     "cached-property": (_attr(methods=("@functools.cached_property", "def inner(self):", "    return {v}")), "keep"),
+    "method": (_attr(methods=("def inner(self):", "    return {v}")), "nothing"),
+    "method-under-a-decorator": (
+        _attr(methods=("@contextlib.contextmanager", "def inner(self):", "    yield {v}")), "untold"),
     "getattr-hook": (_attr(methods=("def __getattr__(self, name):", "    return {v}")), "untold"),
     "dataclass-field": (_attr("cls", body=("inner: {cls}",), decorator="@dataclass", ctor="{v}"), "class", "untold"),
     "dataclass-field-any": (_attr(body=("inner: Any",), decorator="@dataclass", ctor="{v}"), "untold"),
@@ -3089,15 +3196,21 @@ SWEEP_ATTRS = {
 }
 #: The bindings of the attribute the class itself holds, which a read
 #: through the class reaches.
-SWEEP_CLASS_LEVEL = ("class-assign", "class-assign-annotated", "class-assign-tuple", "class-for-target")
+SWEEP_CLASS_LEVEL = ("class-assign", "class-assign-annotated", "class-assign-annotated-any", "class-assign-tuple",
+                     "class-for-target")
 
-#: A second binding of the attribute, which tells ``Plain`` or is untold.
+#: A second binding of the attribute, which tells ``Plain`` or is untold,
+#: or a store to an attribute of that name of another class, which binds
+#: none of the class's.
 SWEEP_ATTR_DECOYS = {
     "none": {},
     "another-method-tells": {"methods": ("def reset(self):", "    self.inner = Plain()")},
     "base-class-tells": {"base": ("class Base:", "    def reset(self):", "        self.inner = Plain()")},
     "class-default-tells": {"body": ("inner = Plain()",)},
+    "class-default-names-a-class": {"body": ("inner = Plain",)},
     "set-from-outside-tells": {"outside": ("def reset(owner):", "    owner.inner = Plain()")},
+    "another-class-sets-its-own": {"outside": ("class Other:", "    def __init__(self):",
+                                               "        self.inner = make(Plain)")},
     "another-method-untold": {"methods": ("def reset(self):", "    self.inner = make(Plain)")},
 }
 
@@ -3192,7 +3305,9 @@ def _attribute_form(way_id: str, attr_id: str, value_id: str, decoy_id: str) -> 
 
 
 #: ``self`` and ``cls`` bound otherwise than as a method's first parameter,
-#: and as it, each with what the lever answers.
+#: and as it, a made value in a method of a class that comes from ``C``,
+#: which is no ``super()``, and a name a method's class binds, which the
+#: method reads from its module: each with what the lever answers.
 SWEEP_SELF_FORMS = {
     "second-parameter-named-cls": (
         "class User:\n    def f(self, cls, key, name):\n        try:\n            cls.g(key, name)\n"
@@ -3233,6 +3348,13 @@ SWEEP_SELF_FORMS = {
     "method-of-super": (
         "class User(C):\n    def g(self, key=None, name=None):\n        try:\n            super().g(key, name)\n"
         "        except Exception:\n            logger.warning('not copied')\n", "followed"),
+    "method-of-a-made-value-in-a-subclass": (
+        "class User(C):\n    def f(self, key, name):\n        try:\n            Plain().g(key, name)\n"
+        "        except Exception:\n            logger.warning('not copied')\n", "neither"),
+    "name-its-class-binds-read-by-a-method": (
+        "held = Plain()\n\nclass User:\n    held = make(C)\n\n    def f(self, key, name):\n        try:\n"
+        "            held.g(key, name)\n        except Exception:\n            logger.warning('not copied')\n",
+        "neither"),
 }
 
 #: The values a name another module binds by each construct, and an
@@ -3248,18 +3370,22 @@ def _sweep_blocks() -> dict[str, list]:
     crosses, as :data:`SWEEP_BLOCKS` says, None where Python cannot write
     one."""
     statements = [name for name, (_bind, in_scope, _kind) in SWEEP_CONSTRUCTS.items() if in_scope]
+    values = [value for value in SWEEP_VALUES if value not in SWEEP_CALLED_VALUES]
     others = [(construct, value) for construct in statements for value in SWEEP_TWO_VALUES]
-    others += [("assign", value) for value in SWEEP_VALUES if value not in SWEEP_TWO_VALUES]
+    others += [("assign", value) for value in values if value not in SWEEP_TWO_VALUES]
     exprs = [expr for expr in SWEEP_EXPRS if expr != "name"]
     return {
         "function": [_function_form(construct, value, decoy, "name") for construct in SWEEP_CONSTRUCTS
-                     for value in SWEEP_VALUES for decoy in SWEEP_DECOYS],
+                     for value in values for decoy in SWEEP_DECOYS],
+        "called": [_function_form(construct, value, "none", "name") for construct in SWEEP_CONSTRUCTS
+                   for value in SWEEP_CALLED_VALUES],
         "enclosing": [_enclosing_form(construct, value, read, decoy) for construct in statements
-                      for value in SWEEP_FEW_VALUES for read in SWEEP_ENCLOSING_READS for decoy in SWEEP_SCOPE_DECOYS],
-        "module": [_module_form(construct, value, read, decoy) for construct in statements for value in SWEEP_VALUES
+                      for value in SWEEP_FEW_VALUES for read in SWEEP_ENCLOSING_READS for decoy in SWEEP_SCOPE_DECOYS
+                      if construct == "assign" or decoy not in SWEEP_NESTED_DECOYS],
+        "module": [_module_form(construct, value, read, decoy) for construct in statements for value in values
                    for read in SWEEP_MODULE_READS if read == "global" or value in SWEEP_FEW_VALUES
-                   for decoy in SWEEP_SCOPE_DECOYS],
-        "setter": [_setter_form(setter, value, initial) for setter in SWEEP_SETTERS for value in SWEEP_VALUES
+                   for decoy in SWEEP_SCOPE_DECOYS if construct == "assign" or decoy not in SWEEP_NESTED_DECOYS],
+        "setter": [_setter_form(setter, value, initial) for setter in SWEEP_SETTERS for value in values
                    for initial in SWEEP_INITIALS],
         "other-module": [_other_module_form(construct, value, access, inside, decoy) for access in SWEEP_ACCESSES
                          for inside in (False, True) for decoy in ("none", "same-scope-before")
@@ -3267,9 +3393,9 @@ def _sweep_blocks() -> dict[str, list]:
         "expression": [_function_form(construct, "factory-opaque", decoy, expr) for expr in exprs
                        for decoy in SWEEP_EXPR_DECOYS for construct in SWEEP_CONSTRUCTS]
                       + [_function_form("assign", value, decoy, expr) for expr in exprs for decoy in SWEEP_EXPR_DECOYS
-                         for value in SWEEP_VALUES if value != "factory-opaque"],
+                         for value in values if value != "factory-opaque"],
         "attribute": [_attribute_form("self", attr, value, decoy) for attr in SWEEP_ATTRS
-                      for decoy in SWEEP_ATTR_DECOYS for value in SWEEP_VALUES],
+                      for decoy in SWEEP_ATTR_DECOYS for value in values],
         "attribute-owner": [_attribute_form(way, attr, value, decoy) for way in SWEEP_OWNERS if way != "self"
                             for attr in SWEEP_ATTRS for decoy in SWEEP_ATTR_DECOYS for value in SWEEP_TWO_VALUES],
         "self": [_form((name,), [source], None, answer) for name, (source, answer) in SWEEP_SELF_FORMS.items()],
@@ -3279,12 +3405,14 @@ def _sweep_blocks() -> dict[str, list]:
 #: What each block of the sweep crosses.
 SWEEP_BLOCKS = {
     "function": "the name, bound in the function: every construct, every value and every second binding",
+    "called": "the name, bound in the function with no second binding: every construct, for each value whose "
+              "answer turns on what a function or a class of the program is",
     "enclosing": "the name, bound in an enclosing function: every construct a scope that only binds can hold, a few "
                  "values, each way to read it and each second binding",
     "module": "the name, bound by its module: every construct a scope that only binds can hold and every value, read "
               "as a global, and a few values for a function that declares it global, with each second binding",
-    "setter": "the module's name, bound later by a function of the module: every way, every value and every first "
-              "binding",
+    "setter": "the module's name, bound later by a function or a class of the module, or a store to an attribute "
+              "of that name of another value: every way, every value and every first binding",
     "other-module": "the name, bound by another module: each way to reach it, imported in the module or in the "
                     "function, with and without a second binding, for every construct and two values, and for "
                     "every value by an assignment",
@@ -3293,7 +3421,8 @@ SWEEP_BLOCKS = {
     "attribute": "an attribute of self: every way to bind it, every value and every second binding",
     "attribute-owner": "an attribute, by each other way the function reaches its owner: every way to bind it, every "
                        "second binding and two values",
-    "self": "self and cls, bound as a method's first parameter or otherwise",
+    "self": "self and cls, bound as a method's first parameter or otherwise, a made value in a method, and a name a "
+            "method's class binds",
 }
 
 
