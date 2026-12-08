@@ -580,9 +580,10 @@ class _HeldLookup:
 class TestASearchAcrossSourcesGivesAFailedScansWords:
     """The search across sources never waits for a bucket's scan. A bucket
     whose last scan failed, scanned again, reads as failed while that scan
-    runs, with the last one's words: the host and the policy's reason, never
-    the address. A bucket scanned for the first time reads as scanning, with
-    no words."""
+    runs, with the last one's words, the host and the policy's reason, never
+    the address, and as rescanning, so the page asks again; once the new
+    scan ends well, a search reads its rows. A bucket scanned for the first
+    time reads as scanning, with no words."""
 
     @staticmethod
     def _refused_bucket(discovery_dir, monkeypatch) -> _HeldLookup:
@@ -642,6 +643,38 @@ class TestASearchAcrossSourcesGivesAFailedScansWords:
             lookup.released.set()
             self._scans_end()
 
-        assert (leg["status"], leg.get("detail")) == ("failed", failed["detail"]), leg
+        assert {key: value for key, value in leg.items() if key != "sourceId"} == {
+            "status": "failed", "detail": failed["detail"], "rescanning": True}, leg
         assert _SEARCHED_HOST in leg["detail"] and "non-public address" in leg["detail"], leg
         assert _SEARCHED_ADDRESS not in leg["detail"], leg
+
+    def test_a_failed_scan_whose_new_scan_ends_well_reads_ok_with_its_rows(
+        self, client, auth, app, discovery_dir, monkeypatch, tmp_path,
+    ):
+        """The recorded corpus comes back on after the first scan failed: the
+        search that follows starts the new scan on it, and once that scan
+        ends, a search reads the bucket's rows."""
+        from utk_curio.backend.app.discovery.infrastructure import transport
+
+        self._refused_bucket(discovery_dir, monkeypatch)
+        failed = listing(client, auth, _SEARCHED)["sources"][0]
+        assert failed["status"] == "failed", failed
+        root = tmp_path / "corpus"
+        (root / "bucket").mkdir(parents=True)
+        (root / "bucket" / "page.xml").write_text(_xml([("data/a/1.csv", 8), ("data/b/1.csv", 8)]), encoding="utf-8")
+        page = f"https://{_SEARCHED_HOST}/?list-type=2&max-keys=1000&prefix=data%2F"
+        (root / "index.json").write_text(
+            json.dumps({page: {"file": "bucket/page.xml", "status": 200, "headers": {}}}), encoding="utf-8")
+        monkeypatch.setenv(transport.ENV_FIXTURES, str(root))
+        monkeypatch.setenv("CURIO_TESTING", "1")
+
+        # This search starts the new scan, on the corpus, and does not wait.
+        self._searched_leg(client, auth)
+        self._scans_end()
+        body = client.get("/api/discovery/search?q=numbers", headers=auth).get_json()
+
+        legs = [leg for leg in body["sources"] if leg["sourceId"] in (_SEARCHED_ID, _SEARCHED)]
+        assert [{key: value for key, value in leg.items() if key != "sourceId"} for leg in legs] == [
+            {"status": "ok", "count": 1}], body["sources"]
+        rows = [row for row in body["resources"] if row["sourceId"] in (_SEARCHED_ID, _SEARCHED)]
+        assert [(row["resourceId"], row["fileCount"]) for row in rows] == [("numbers", 2)], rows
