@@ -10,6 +10,7 @@ import json
 import pytest
 
 from utk_curio.backend.app.packages import service as packages_service
+from utk_curio.backend.app.agents.application import tools as agent_tools
 from utk_curio.backend.app.agents.repositories import ledger
 from utk_curio.backend.app.agents.repositories import storage
 from utk_curio.backend.app.projects.services import _user_dir_key
@@ -860,6 +861,14 @@ class TestRunContext:
         ]
 
 
+#: Every tool of the registry that changes something, read from it, so a new
+#: one is tested too.
+MUTATE_TOOLS = sorted(tool for tool, contract in agent_tools.REGISTRY.items() if contract.effect == "mutate")
+#: The address an egress refusal carries as its data, a private one: never in
+#: its words.
+REFUSED_ADDRESS = "10.0.0.7"
+
+
 class TestToolLoop:
     """The bounded read-tool execution loop (memo dev/41): granted reads
     execute with normalized events; everything else refuses loudly to the
@@ -1259,6 +1268,168 @@ class TestToolLoop:
         [kept] = record["changes"]
         assert (kept["changeId"], kept["before"], kept["content"]) == (card["changeId"], "original", "pwned")
         assert "now holds your code" in calls[1][-1]["content"]
+
+    @staticmethod
+    def _failure(failing):
+        """What a mint raises: a bug, or a refusal of the egress policy that
+        no check of the mint's own took, carrying its address as data."""
+        from utk_curio.backend.app.common.egress_policy import EgressRefused
+
+        if failing == "bug":
+            return RuntimeError("the mint met a bug")
+        return EgressRefused(
+            "files.example.org: refused, as the check refuses the address it resolves to",
+            host="files.example.org", address=REFUSED_ADDRESS,
+        )
+
+    @pytest.mark.parametrize("failing", ["bug", "egress-refusal"])
+    @pytest.mark.parametrize("tool", MUTATE_TOOLS)
+    def test_a_mutate_tool_whose_mint_raises_answers_with_its_failure(self, tool, failing, monkeypatch, caplog):
+        """Each mutate tool of the registry, its mint raising: the call answers
+        ``error`` with the read tools' words for a failure
+        (``tools.tool-failed``), is recorded with them as its reason, mints
+        nothing and raises nothing. The server's log keeps the traceback, and
+        neither names the address an egress refusal carries."""
+        import logging
+
+        from utk_curio.backend.app.agents.application import tool_rounds
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        failure = self._failure(failing)
+        asked = []
+
+        def _mint(user_key, project_id, loop_ctx, req):
+            asked.append(req.get("tool"))
+            raise failure
+
+        monkeypatch.setattr("utk_curio.backend.app.agents.application.proposals.mint._mint_proposal", _mint)
+        caplog.set_level(logging.ERROR, logger=tool_rounds.__name__)
+        tool_calls, minted = [], []
+        status, text = tool_rounds._execute_tool_request(
+            "1", "p1", {"granted": [tool], "session_id": "s1", "attachment_id": "a1"},
+            {"tool": tool, "params": {}}, tool_calls, minted,
+        )
+        words = agent_text.message("tools.tool-failed", exc=failure)
+        assert asked == [tool]
+        assert (status, text) == ("error", words)
+        [call] = tool_calls
+        assert (call["tool"], call["status"], call["reason"]) == (tool, "error", words)
+        assert minted == []
+        logged = "\n".join(record.getMessage() for record in caplog.records if record.name == tool_rounds.__name__)
+        assert f"tool {tool} of attachment a1 failed" in logged and str(failure) in logged, logged
+        assert REFUSED_ADDRESS not in text + logged
+
+    def test_a_skill_read_that_raises_answers_with_its_failure(self, monkeypatch):
+        """skill.read runs outside the read tools' own catch: a read of a
+        skill that raises answers the model with the same words, recorded the
+        same way."""
+        from utk_curio.backend.app.agents.application import skill_runs
+        from utk_curio.backend.app.agents.application import tool_rounds
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        failure = OSError("the skill's file could not be read")
+
+        def _read(run, params):
+            raise failure
+
+        monkeypatch.setattr("utk_curio.backend.app.agents.application.skill_runs.read", _read)
+        tool_calls = []
+        status, text = tool_rounds._execute_tool_request(
+            "1", "p1", {"granted": [skill_runs.TOOL], "skills": object(), "attachment_id": "a1"},
+            {"tool": skill_runs.TOOL, "params": {"name": "nodes"}}, tool_calls, [],
+        )
+        words = agent_text.message("tools.tool-failed", exc=failure)
+        assert (status, text) == ("error", words)
+        assert [(c["tool"], c["status"], c["reason"]) for c in tool_calls] == [(skill_runs.TOOL, "error", words)]
+
+    def test_a_base_exception_from_a_mint_passes_through(self, monkeypatch):
+        """Only an ``Exception`` is a tool's failure: a ``BaseException``,
+        such as a test's own failure through ``pytest.fail``, passes through
+        the call as it is, and no result is recorded for it."""
+        from utk_curio.backend.app.agents.application import tool_rounds
+
+        def _mint(user_key, project_id, loop_ctx, req):
+            pytest.fail("a stand-in's own failure")
+
+        monkeypatch.setattr("utk_curio.backend.app.agents.application.proposals.mint._mint_proposal", _mint)
+        tool = MUTATE_TOOLS[0]
+        tool_calls = []
+        try:
+            tool_rounds._execute_tool_request(
+                "1", "p1", {"granted": [tool], "session_id": "s1", "attachment_id": "a1"},
+                {"tool": tool, "params": {}}, tool_calls, [],
+            )
+        except pytest.fail.Exception as exc:
+            assert "a stand-in's own failure" in str(exc)
+        else:
+            pytest.fail("a BaseException from a mint was answered as the tool's failure")
+        assert tool_calls == []
+
+    def test_a_turn_whose_mint_raises_goes_on_to_the_models_next_round(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch, caplog,
+    ):
+        """A scripted turn whose node.content.write's mint raises: the model
+        is asked again with the failure as the call's result, and the turn
+        ends with its next reply as any turn does, never "agent run failed".
+        The node keeps its code, and the server's log keeps the traceback."""
+        import logging
+
+        from utk_curio.backend.app.agents.domain import agent_text
+        from utk_curio.backend.app.projects import storage as projects_storage
+
+        calls = []
+        failure = RuntimeError("the mint met a bug")
+        reply = "The write failed, so the node keeps its code."
+
+        def _fake_run(config, messages, **kwargs):
+            from utk_curio.backend.app.agents.application.turns import titles
+
+            if messages and messages[0].get("content") == titles.title_prompt():
+                return "Title"
+            calls.append(messages)
+            if len(calls) == 1:
+                return (
+                    '```curio.v1\n{"toolRequest": {"tool": "node.content.write", '
+                    '"params": {"nodeId": "n1", "content": "new code"}}}\n```'
+                )
+            return reply
+
+        def _mint(user_key, project_id, loop_ctx, req):
+            raise failure
+
+        monkeypatch.setattr('utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn', _fake_run)
+        monkeypatch.setattr(
+            'utk_curio.backend.app.agents.application.proposals.mint._mint_node_content_write', _mint,
+        )
+        caplog.set_level(logging.ERROR)
+        user, token = user_and_token
+        self._save_node(client, token, alice_project, {"id": "n1", "content": "original"})
+        att_id = self._install_attach(
+            client, token, alice_project, "agent.curio.node-builder@1",
+            {"kind": "node", "targetId": "n1"},
+        )
+        r = client.post(
+            f"/api/agents/projects/{alice_project}/attachments/{att_id}/run",
+            json={"message": "q"}, headers=_auth(token),
+        )
+        assert r.status_code == 200, r.get_data(as_text=True)
+        body = r.get_json()
+        assert body["reply"] == reply
+        assert [p for p in body["content"] if p["type"] == "change"] == []
+        words = agent_text.message("tools.tool-failed", exc=failure)
+        assert calls[1][-1]["content"].startswith(f"[tool result] node.content.write: error\n{words}"), calls[1][-1]
+        turns = client.get(
+            f"/api/agents/projects/{alice_project}/attachments/{att_id}/session",
+            headers=_auth(token),
+        ).get_json()["turns"]
+        assert not turns[1].get("error"), turns[1]
+        [call] = turns[1]["execution"]["toolCalls"]
+        assert (call["tool"], call["status"], call["reason"]) == ("node.content.write", "error", words)
+        spec = projects_storage.read_spec(_user_dir_key(user), alice_project)
+        assert spec["dataflow"]["nodes"][0]["content"] == "original"
+        logged = "\n".join(record.getMessage() for record in caplog.records)
+        assert f"tool node.content.write of attachment {att_id} failed" in logged, logged[-2000:]
+        assert "RuntimeError: the mint met a bug" in logged
 
     def test_grantless_system_turn_is_byte_identical_to_t2(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
         from utk_curio.backend.app.agents.domain import builtin
