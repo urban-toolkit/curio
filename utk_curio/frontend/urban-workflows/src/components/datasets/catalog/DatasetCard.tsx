@@ -132,6 +132,7 @@ export const DatasetCard: React.FC<DatasetCardProps> = ({
             size="md"
             title={detailsLabel}
             decorative
+            tooltip={false}
           />
         </button>
         {onOpenDetails ? (

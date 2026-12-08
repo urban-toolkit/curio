@@ -6,7 +6,8 @@
  * it when there is no room above; shifted to stay TOOLTIP_MARGIN px inside the
  * window. The tool rail's buttons and its palette rows, the agent chat's rail
  * and the rows of its group's list, and the square of a catalog drawer's card,
- * open it to the right.
+ * open it to the right, beside the part of the target a scrolling list shows
+ * (visiblePart).
  * A chart's data tooltip goes where the pointer is, by the same rules, the
  * pointer standing for a target of no size.
  * A drawer's close X opens it below, and above only when there is no room
@@ -78,6 +79,18 @@ export function placeTooltip({
   if (side === "bottom" && roomBelow) return { left, top: below, placement: "bottom" };
   if (above >= TOOLTIP_MARGIN) return { left, top: above, placement: "top" };
   return { left, top: below, placement: "bottom" };
+}
+
+/**
+ * The part of *target* that *clip*, the scrolling box it is in, shows up and
+ * down, or *target* itself when none of it shows. A tooltip beside a square
+ * half scrolled out of a list goes beside the half in view, where the pointer
+ * is, not beside the half under the tabs above the list.
+ */
+export function visiblePart(target: TooltipBox, clip: TooltipBox): TooltipBox {
+  const top = Math.max(target.top, clip.top);
+  const bottom = Math.min(target.top + target.height, clip.top + clip.height);
+  return bottom > top ? { left: target.left, top, width: target.width, height: bottom - top } : target;
 }
 
 /**

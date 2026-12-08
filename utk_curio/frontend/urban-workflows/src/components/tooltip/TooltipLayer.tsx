@@ -9,8 +9,9 @@
  * "pointer" for a chart's marks). This layer listens on the
  * document, so no element needs a handler of its own, and draws one tooltip at
  * a time in a portal on document.body, placed from its target's box on screen
- * (tooltipPlacement.ts). So no card clips it and the canvas's zoom never
- * scales it. Editors show theirs through the same store (tooltipStore.ts).
+ * (tooltipPlacement.ts; one to the right from the part its scrolling list
+ * shows). So no card clips it and the canvas's zoom never scales it. Editors
+ * show theirs through the same store (tooltipStore.ts).
  *
  * The rules:
  * - the pointer resting on a target shows it, after a wait the store keeps;
@@ -43,7 +44,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import styles from "./TooltipLayer.module.css";
-import { placeTooltip, tooltipMaxSize, type TooltipSide } from "./tooltipPlacement";
+import { placeTooltip, tooltipMaxSize, visiblePart, type TooltipSide } from "./tooltipPlacement";
 import {
   tooltipHoldMs,
   tooltipStore,
@@ -77,6 +78,27 @@ function sideOf(target: Element): TooltipSide {
   return asked && SIDES.includes(asked) ? asked : "top";
 }
 
+/** The nearest box around *el* that scrolls up and down, or null. */
+function scrollerOf(el: Element): Element | null {
+  for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+    const { overflowY } = getComputedStyle(parent);
+    if (overflowY === "auto" || overflowY === "scroll") return parent;
+  }
+  return null;
+}
+
+/**
+ * The box a tooltip is placed beside: *target*'s on screen, and for one that
+ * opens to the right, only the part its list shows. A card's square half
+ * scrolled under the tabs above the list is hovered where it shows, and the
+ * tooltip beside its whole box would lie over the tabs.
+ */
+function boxOf(target: Element, side: TooltipSide) {
+  const box = target.getBoundingClientRect();
+  const scroller = side === "right" ? scrollerOf(target) : null;
+  return scroller ? visiblePart(box, scroller.getBoundingClientRect()) : box;
+}
+
 /** The tooltip *target* asks for, or null when it says nothing. */
 function requestFor(target: Element, pointer: { x: number; y: number } | null): TooltipRequest | null {
   const content = contentOf(target);
@@ -85,7 +107,7 @@ function requestFor(target: Element, pointer: { x: number; y: number } | null): 
   return {
     key: target,
     target,
-    anchor: () => target.getBoundingClientRect(),
+    anchor: () => boxOf(target, side),
     side,
     pointer: side === "pointer" ? pointer : null,
     content,

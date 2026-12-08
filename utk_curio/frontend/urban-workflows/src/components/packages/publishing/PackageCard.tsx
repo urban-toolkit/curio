@@ -149,6 +149,7 @@ export const PackageCard: React.FC<PackageCardProps> = ({
               kind="model"
               size="md"
               title="Model package"
+              tooltip={false}
             />
           ) : (
             <CatalogKindIcon
@@ -156,6 +157,7 @@ export const PackageCard: React.FC<PackageCardProps> = ({
               kind="package"
               size="md"
               title="Node package"
+              tooltip={false}
             >
               <span className={styles.cardIconText}>
                 {packageInitial(pkg.name)}
