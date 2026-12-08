@@ -29,8 +29,10 @@ isolation on, none parses any of it in the server's own process, and each
 answers as it does with isolation off; and a JavaScript node's result past
 the most Curio keeps fails in words, none of it parsed here. A result line
 in its wrapper's layout whose list value closes a bracket it never opened
-fails as one that is no JSON, and a line is read as the wrapper's only when
-its value's brackets close at its end; these need no zygote.
+fails as one that is no JSON, a list of objects written with white space
+after its bracket is saved as a dataset, and a line is read as the
+wrapper's only when its value's brackets close at its end; these need no
+zygote.
 """
 from __future__ import annotations
 
@@ -1782,6 +1784,23 @@ def test_a_javascript_result_line_whose_value_closes_a_bracket_it_never_opened_f
     answer = _javascript_run(_javascript_writing_its_result("'{\"success\":true,\"logs\":[],\"value\":[1]]}'"))
 
     assert (answer["output"]["path"], answer["stderr"]) == ("", "Node.js returned malformed result JSON.")
+
+
+def test_a_javascript_list_of_objects_written_with_white_space_after_its_bracket_is_saved_as_a_dataset(workspace):
+    """A JavaScript node that writes its own result line in its wrapper's
+    layout, its list of objects with white space after the bracket
+    (``[ \\t{``), has that list saved as a dataset too, as on main."""
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    answer = _javascript_run(
+        _javascript_writing_its_result("'{\"success\":true,\"logs\":[],\"value\":[ \\t{\"a\":1},{\"a\":2}]}'"),
+        save_dataset=True,
+    )
+
+    dataset = answer["output"].get("dataset")
+    assert dataset, f"no dataset was saved: {answer}"
+    frame = load_from_duckdb(dataset, session_id=MINE)
+    assert (len(frame), list(frame.columns)) == (2, ["a"])
 
 
 @pytest.mark.parametrize("line,read", [
