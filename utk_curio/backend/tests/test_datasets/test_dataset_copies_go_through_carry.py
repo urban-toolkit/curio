@@ -458,7 +458,8 @@ REACHED = {
     ),
     ("datasets/application/mutations.py", "CatalogMutations.publish_dataset"): Reached(
         "catches", ("installer.install_dataset_from_catalog",),
-        "a publish under a new id: the publisher's copy of the entry under it, once the entry is published",
+        "a publish under a new id: the publisher's copy of the entry under it, once the entry is published, its "
+        "failure dropped unsaid",
         "the publish is done by then, and an unpublish later makes her copy whole first or refuses (case unpublish)",
     ),
     ("datasets/install/bundle.py", "install_computed_bundle_for_node"): Reached(
@@ -506,7 +507,8 @@ REACHED = {
     ),
     ("projects/services.py", "_copy_saved_outputs"): Reached(
         "catches, loops", ("copy.stage_computed_copy",),
-        "a copy's saved outputs, each staged, then placed: those placed taken back when one cannot be copied",
+        "a copy's saved outputs, each staged, then placed: one whose source cannot be read is left out and logged; "
+        "those placed are taken back when one cannot be copied",
         ("save-a-copy-own-account", "save-a-copy-another-account", "duplicate"),
     ),
     ("projects/services.py", "_seed_dataset_defaults"): Reached(
