@@ -200,6 +200,14 @@ ALLOWED = {
     ("sandbox/app/worker.py", "_stage_package_modules"): (
         1, "has a folder for a run's package modules made by the module, and names it for the run",
     ),
+    ("sandbox/isolation/account_folders.py", "hand_over_at_start"): (
+        1, "names exec-scratch, beside the shared data folder, through the module, for the start's hand-over of "
+           "each account's folders, which the module opens",
+    ),
+    ("sandbox/isolation/account_folders.py", "handed_over"): (
+        1, "names exec-scratch through the module, which opens it, to read whether the start handed every "
+           "account's folders over",
+    ),
     ("sandbox/isolation/runner.py", "execute_isolated"): (
         5, "has a run's scratch folder made and its work folder readied by the module, and names both for the run",
     ),
@@ -223,6 +231,23 @@ ALLOWED = {
 #: Each function outside the module that hands something to an account, with
 #: the number of hand-overs it holds and what it does.
 HAND_OVERS = {
+    ("sandbox/isolation/account_folders.py", "_copy_over"): (
+        1, "makes the copy it wrote, on the descriptor it made, the account's whose name of a shared file it replaces",
+    ),
+    ("sandbox/isolation/account_folders.py", "_hand_over_file"): (
+        1, "makes a file of an account's folder its account's at the sandbox's start, on the descriptor it opened "
+           "without following",
+    ),
+    ("sandbox/isolation/account_folders.py", "_hand_over_folder"): (
+        1, "makes a folder of an account's folder its account's at the sandbox's start, on its descriptor",
+    ),
+    ("sandbox/isolation/account_folders.py", "_hand_over_tree"): (
+        1, "makes a link of an account's folder its account's at the sandbox's start, relative to its folder's "
+           "descriptor, without following it",
+    ),
+    ("sandbox/isolation/account_folders.py", "_opened"): (
+        1, "gives a run's folder or file a saved output records its account's group, on its descriptor",
+    ),
     ("sandbox/util/staging.py", "_take_from_child"): (
         1, "makes a file a run left the server's own, on the descriptor it opened without following",
     ),
