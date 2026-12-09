@@ -1500,16 +1500,18 @@ class CatalogMutations:
         copies, or, where the catalog holds none, refuses the add with 404
         (:meth:`_catalogs_entry`). Where the collections changed before the
         locks were taken (``carry.NotHeld``), the add lets go and takes them
-        again. It goes round ``installer.TRIES`` times in all, then refuses
-        with 409, in words that say to try again. A member that cannot be
-        copied refuses the add in its words, and the folders this add made,
-        which no other action could use while it held them, go with their
-        index rows before it lets go; a folder the store held before stays
-        as it was. Once every member is copied, the add lets go, then lists
-        them all in one write: a copy it made stays whole in the store where
-        that write fails. The collections their rows name are listed after
-        them (:meth:`_list_collections_named`), and a member with no folder
-        in the store is added after them, as an add of it alone adds it."""
+        again, each pass copying the members as they resolved, not as a
+        copy taken back left them. It goes round ``installer.TRIES`` times
+        in all, then refuses with 409, in words that say to try again. A
+        member that cannot be copied refuses the add in its words, and the
+        folders this add made, which no other action could use while it
+        held them, go with their index rows before it lets go; a folder the
+        store held before stays as it was. Once every member is copied, the
+        add lets go, then lists them all in one write: a copy it made stays
+        whole in the store where that write fails. The collections their
+        rows name are listed after them (:meth:`_list_collections_named`),
+        and a member with no folder in the store is added after them, as an
+        add of it alone adds it."""
         from utk_curio.backend.app.datasets.install import carry
         from utk_curio.backend.app.datasets.install.installer import TRIES
 
@@ -1522,13 +1524,17 @@ class CatalogMutations:
         refused: carry.NotHeld | None = None
         gone: set[str] = set()
         for _attempt in range(TRIES):
-            folders = {member["id"]: self._store_folder(member) for member in members}
+            # Each pass copies the members as they resolved: a copy that a
+            # later member's refusal took back leaves its member as it was.
+            trial = deepcopy(members)
+            folders = {member["id"]: self._store_folder(member) for member in trial}
             try:
-                gone = self._members_copied(members, folders)
+                gone = self._members_copied(trial, folders)
             except carry.NotHeld as error:
                 refused, gone = error, set()
                 continue
             if not gone:
+                members = trial
                 break
             refused = None
             for at, member in enumerate(members):
