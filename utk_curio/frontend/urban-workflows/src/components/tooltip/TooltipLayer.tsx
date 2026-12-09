@@ -14,13 +14,13 @@
  * show theirs through the same store (tooltipStore.ts).
  *
  * The rules:
+ * - no tooltip takes the pointer: it goes through to what lies under it, so
+ *   a click where a tooltip lies reaches the control there;
  * - the pointer resting on a target shows it, after a wait the store keeps;
- *   leaving hides it a moment later, and the pointer may cross over onto it.
- *   Leaving the tooltip hides it the same way, whoever opened it. One at the
- *   pointer (a chart's) lets the pointer through to the marks under it;
+ *   leaving the target hides it a moment later, for the tooltip's own box
+ *   as for anywhere else;
  * - a press on a target hides it, and it stays off while the pointer stays on
- *   that target; a press inside the tooltip keeps it. A press on a chart
- *   leaves its marks' tooltips on;
+ *   that target. A press on a chart leaves its marks' tooltips on;
  * - a wheel, a drag, Escape or the window losing focus hide it, and so does a
  *   scroll of what holds the element it is placed beside;
  * - focus from the keyboard shows it at once, until blur or Escape, and the
@@ -33,7 +33,7 @@
  *   rewrites it as the pointer crosses marks), and goes when it is cleared;
  * - an open tooltip is placed again whenever its size changes: a preview
  *   grows as its read comes back, and grown down from where it was it would
- *   cover its target and take the pointer from it;
+ *   cover its target;
  * - an open tooltip goes when the element that asked for it leaves the page,
  *   as a dialog's X does when a key closes the dialog: no blur and no press
  *   need come.
@@ -166,15 +166,12 @@ export function TooltipLayer(): React.ReactElement | null {
     let pressed: Element | null = null;
     /** The target this layer last asked a tooltip for; it lets go of no other, an editor's included. */
     let current: Element | null = null;
-    /** Whether the pointer is on the tooltip, whoever opened it. */
-    let onTip = false;
     /** Whether a mouse button is held: a drag asks for no tooltip on its way. */
     let buttonDown = false;
     /** Which came last, a key or a press: keyboard focus shows a tooltip, a click's does not. */
     let keyboard = false;
     let hold: ReturnType<typeof setTimeout> | null = null;
 
-    const inTooltip = (el: Element | null) => !!el && !!ref.current && ref.current.contains(el);
     const stopHold = () => {
       if (hold !== null) clearTimeout(hold);
       hold = null;
@@ -185,21 +182,10 @@ export function TooltipLayer(): React.ReactElement | null {
       current = null;
     };
 
-    // Where the pointer is now decides: on the tooltip it stays, on a target
-    // it is asked for, anywhere else this layer's goes.
+    // Where the pointer is now decides: on a target it is asked for, anywhere
+    // else this layer's goes.
     const settle = () => {
       const el = hovered && hovered.isConnected ? hovered : null;
-      if (el && inTooltip(el)) {
-        onTip = true;
-        tooltipStore.keep();
-        return;
-      }
-      if (onTip) {
-        // Off the tooltip: it goes a moment later, whoever opened it (an
-        // editor's included), unless what the pointer is on now asks for it.
-        onTip = false;
-        tooltipStore.leave();
-      }
       if (!el) {
         letGo();
         return;
@@ -236,7 +222,7 @@ export function TooltipLayer(): React.ReactElement | null {
     };
     const onOut = (event: PointerEvent) => {
       if (event.pointerType === "touch" || event.relatedTarget) return;
-      // Out of the window, from the tooltip or from anything else.
+      // Out of the window.
       hovered = null;
       settle();
     };
@@ -244,7 +230,6 @@ export function TooltipLayer(): React.ReactElement | null {
       keyboard = false;
       const el = event.target instanceof Element ? event.target : null;
       if (event.pointerType !== "touch") buttonDown = true;
-      if (inTooltip(el)) return;
       if (event.pointerType === "touch") {
         // The next touch anywhere hides one, and a touch held long enough shows one.
         tooltipStore.hide();
@@ -409,15 +394,13 @@ export function TooltipLayer(): React.ReactElement | null {
   if (!shown) return null;
   const { content } = shown;
   const caps = tooltipMaxSize(content.kind, { width: window.innerWidth, height: window.innerHeight });
-  // One at the pointer sits just above it: the pointer goes through to the marks.
-  const through = shown.request.side === "pointer" ? ` ${styles.through}` : "";
   return createPortal(
     <div
       ref={ref}
       id={id}
       role="tooltip"
       data-curio-tooltip=""
-      className={`${styles.tooltip} ${content.kind === "text" ? styles.text : styles.rich}${through}`}
+      className={`${styles.tooltip} ${content.kind === "text" ? styles.text : styles.rich}`}
       style={{ maxWidth: caps.maxWidth, maxHeight: caps.maxHeight }}
     >
       {content.kind === "text" ? content.text : content.node}
