@@ -571,7 +571,9 @@ def test_cached_files_the_sandbox_cannot_describe_now_are_not_read_here(app, tmp
 
     rows = pd.read_parquet(dataset["path"])
     assert opened == [], f"opened here: {opened}"
-    assert "duration_s" not in rows.columns or rows["duration_s"].isna().all(), rows.to_dict("records")
+    # A later cache reads only a file whose row has neither (``cache_collection._unread``).
+    for column in ("duration_s", "probe_error"):
+        assert column not in rows.columns or rows[column].isna().all(), rows.to_dict("records")
 
 
 @pytest.mark.parametrize("how", NOT_NOW)
