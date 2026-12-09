@@ -50,7 +50,7 @@ An agent uses only what you have: the code it writes reads your Data Catalog's d
 **Seven agents ship with Curio.** Four of them are the catalog: **Researcher**, **Node Builder**, **Dataflow Builder** and **Dataset Finder**. Every account has these four in all its dataflows from the start, the examples and every new dataflow among them. This guide uses four words for what an agent does and knows:
 
 - **In chat:** what you can ask an agent where you dropped it.
-- **Tools:** the actions an agent takes during a chat, such as reading the dataflow, searching the web, adding a node or asking to install a package. A change to your dataflow lands at once, as your own edit does, and you can undo it from the chat; an install waits for your review.
+- **Tools:** the actions an agent takes during a chat, such as reading the dataflow, searching the web, adding a node or asking to install a package. A change to your dataflow lands at once, as your own edit does, and you can undo it from the chat; an install waits for your review. [Agent tools](AGENT-TOOLS.md) lists every tool.
 - **Modes:** what another agent, Solve or the agent itself can ask it to do. A mode runs as a separate call with no tools, on evidence Curio gathers for it, and has its own prompt when it needs one. You never chat with a mode. Each mode's capability id and prompt are listed under [Modes](#modes).
 - **Skills:** what tells an agent how to do a specific task, such as writing a Map Editor node's edits. See [Skills](#skills), and the [Skill Catalog](SKILL-CATALOG.md) for every skill.
 
@@ -534,7 +534,7 @@ A minimal, complete manifest:
 | `inputs`, `outputs` | | The context the agent reads (`inputs.reads`), the [catalog settings](#catalog-settings) every run of it receives (`inputs.requiredConfig`), and the named outputs it produces. |
 | `runtime` | | `execution` (`foreground` or `background`) and `reviewPolicy` (`report-only` or `review-before-apply`). |
 | `providerRequirements` | | Provider *capability* requirements such as `structured-output`, as a preference: an agent runs on the configuration chosen for it whatever these say. Credentials and configurations are never in a manifest. |
-| `tools` | | Typed, allowlisted tool **requirements**, not a permission grant. A chat that lists skills holds **skill.read** whatever this names. |
+| `tools` | | Typed, allowlisted tool **requirements**, not a permission grant, by the ids [Agent tools](AGENT-TOOLS.md) lists. A chat that lists skills holds **skill.read** whatever this names. |
 | `skills` | | The [skills](SKILL-CATALOG.md#what-ships-with-curio) the agent's calls may hold, by name: skills Curio ships and [your own](#add-skills-and-agents). Its chat lists those its preamble does not hold and loads one when a task needs it; its modes are handed the ones their task needs. Without this field, every skill Curio ships; an empty list, none, and then its chat lists no skills and holds no skill.read. |
 | `settingsDefaults` | | Non-secret seed suggestions. |
 | `catalog` | | `{ listed, order }`, set by the agents Curio ships only: `listed` is `true` for a catalog agent and `false` for a helper, and `order` is the agent's place in the order the lists of who asks follow. A catalog agent is also in every account's projects by default. No other key is accepted, and an import that sets it is refused. |
@@ -645,6 +645,7 @@ Run `python curio.py start --help` for the current list. A flag writes its varia
 ## See also
 
 - [`docs/SKILL-CATALOG.md`](SKILL-CATALOG.md): the skills agents read, how a call holds them, and importing, publishing and removing your own.
+- [`docs/AGENT-TOOLS.md`](AGENT-TOOLS.md): every tool, what it does, its kind and the agents that use it.
 - [`docs/NODE-CATALOG.md`](NODE-CATALOG.md): the node package catalog, whose storage and publish model this one mirrors.
 - [`docs/DATA-CATALOG.md`](DATA-CATALOG.md): the dataset catalog, the closest peer to this one.
 - [`docs/DISCOVERY-CATALOG.md`](DISCOVERY-CATALOG.md): the data portals the Dataset Finder can search.
