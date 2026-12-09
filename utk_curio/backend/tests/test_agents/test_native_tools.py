@@ -407,7 +407,14 @@ class TestMutations:
         landed = _run_calls()[2][-1]
         assert landed["is_error"] is False, landed
         assert "the plan added 1 node and 1 connection. Topology: acyclic." in landed["content"], landed["content"]
-        assert _offered()[0]["tools"][1] == "dataflow__plan__write"
+        # The Builder's tools in its manifest's order, then skill.read, as its
+        # run lists skills, then the delegation tool: the plan's call is third,
+        # after the two reads of the dataflow and of a node's code.
+        assert _offered()[0]["tools"] == [
+            "dataflow__read", "node__read", "dataflow__plan__write", "node__runtime__read", "node__history__read",
+            "node__create", "node__settings__write", "scenario__duplicate", "examples__read", "scenarios__search",
+            "package__draft__apply", "skill__read", "delegate",
+        ]
 
 
 #: A plan whose scenario holds its one node, and the same plan breaking one of
