@@ -191,8 +191,10 @@ ENV CURIO_DEV=0
 # Unprivileged account for isolated node execution
 # (utk_curio/sandbox/isolation/). Creating it changes nothing on its own: the
 # container still runs as root and no process uses this account unless a launch
-# turns isolation on, which --deploy does by discovering this very account. It exists here because the
-# account has to be in the image for isolation to have anything to drop to.
+# turns isolation on, which --deploy does by discovering this very account. It exists here because
+# isolation needs it in the image: it turns on a system account for each of
+# Curio's accounts, which node code runs as, and every run of node code carries
+# its group.
 #
 # Deliberately NOT adding a `USER` directive or chowning anything. CI depends on
 # the container running as root and works around bind-mount ownership with

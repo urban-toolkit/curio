@@ -49,11 +49,11 @@ guest's own in the account's media folder, named as their datasets are
 served: in their requests, on a run's thread, and through a signed link. No
 guest's page, route or signed link reads another's, and they go when the
 server starts too. Node code reaches every guest's: the hosted guests' runs
-all run as one system account (``isolation/accounts.py``'s ``VISITORS``), in
-the one working folder that holds them. The steps of an example's own
-dashboard write in the account's media folder instead, and their kept outputs
-serve every visitor; the steps of a guest's own copy's or new dataflow's
-dashboard derive in that guest's own folder, as their plays do.
+all run as one system account (``isolation/accounts.py``'s ``VISITORS``), and
+their Python works in the one folder that holds them. The steps of an
+example's own dashboard write in the account's media folder instead, and
+their kept outputs serve every visitor; the steps of a guest's own copy's or
+new dataflow's dashboard derive in that guest's own folder, as their plays do.
 
 The guest's own edits on the canvas land on the copy too: the guest's tab
 joins the room of its copy (:func:`room_for`), keyed by the copy's id, and

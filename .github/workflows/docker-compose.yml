@@ -1263,7 +1263,7 @@ jobs:
       # The image's CUDA (NVRTC and the driver API) runs a tiny MLP on this
       # runner's GPU inside the curio container, and its torch multiplies on it, as plain
       # Python (utk_curio/sandbox/tests/test_cuda_mlp.py and test_cuda_torch.py)
-      # and as a node in an isolated child that runs as curio-exec under seccomp
+      # and as a node in an isolated child, as the system account of an account, under seccomp
       # at the deploy's budget (test_cuda_isolated.py), and the tiny SAM 3 Track Objects runs
       # twice in each of torch's modes, each mode in a process of its own, whose two runs must
       # agree (test_cuda_sam3.py); only -m cuda selects them. After the e2e
@@ -1709,7 +1709,7 @@ jobs:
   # Scoped to the workflows whose nodes are Python, because isolation forks a
   # child for /exec only. /execJs spawns Node either way (sandbox/app/api.py),
   # here as the sandbox, with no execution account; test-exec-user runs it as
-  # curio-exec.
+  # the system account of the account its run is for.
   test-isolated:
     needs: [pick-runners, build-image]
     if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint && !inputs.tests }}
