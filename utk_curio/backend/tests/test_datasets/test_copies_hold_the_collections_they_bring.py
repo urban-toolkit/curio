@@ -40,10 +40,11 @@ holds the collection's too, in one set with those of its own folders.
 - an add of a dataset the shared catalog holds, which her dataflow lists
   and her store no longer holds, copies it again and lists it, and so do an
   add of its layer group and her Add to all projects; an add of her own
-  dataset her store no longer holds answers 404 in words that say so; an
-  add whose folder in her store is not whole refuses in words that say so
-  and lists nothing; and an add whose folder is gone at each look, after
-  each look-up found it, says to try again and lists nothing.
+  dataset, which her dataflow lists and her store no longer holds, answers
+  404 in words that say so; an add whose folder in her store is not whole
+  refuses in words that say so and lists nothing; and an add whose folder
+  is gone at each look, after each look-up found it, says to try again and
+  lists nothing.
 
 The interleavings are forced with events, and every wait is bounded; no
 wait is asserted. A hook records where each step came, and that is asserted
