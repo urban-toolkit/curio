@@ -100,29 +100,33 @@ MIXED_SUITE = {
 }
 
 
-@pytest.mark.parametrize("words, passed", [
+@pytest.mark.parametrize("words, left_out, passed", [
     pytest.param(["test_agents/test_first.py", "test_top.py", "test_agents/test_second.py",
                   "test_projects/test_one.py::TestOne::test_a", "test_other_top.py",
-                  "test_projects/test_one.py::TestOne::test_b"], 6, id="files-and-ids-between-top-level-files"),
+                  "test_projects/test_one.py::TestOne::test_b"], [], 6, id="files-and-ids-between-top-level-files"),
     pytest.param(["test_projects", "test_top.py", "test_agents/test_first.py", "test_other_top.py",
-                  "test_agents/test_second.py"], 6, id="a-folder-files-and-top-level-files"),
+                  "test_agents/test_second.py"], [], 6, id="a-folder-files-and-top-level-files"),
+    pytest.param(["test_agents", "test_top.py", "test_agents/test_first.py"], ["test_agents/test_first.py"], 3,
+                 id="a-folder-a-top-level-file-and-a-file-of-that-folder"),
 ])
-def test_any_mix_of_words_runs_each_test_with_its_folders_conftest(tmp_path, words, passed):
+def test_any_mix_of_words_runs_each_test_with_its_folders_conftest(tmp_path, words, left_out, passed):
     """pytest collects the folder of a file named alone once more, which
     makes new nodes of the folders in it, while a folder's conftest gives
     its fixtures to the node of that folder collected first. A run whose
     words named a top-level file between two files of test_agents ran the
     second without test_agents' fixtures (68 setup errors, "fixture
-    'user_and_token' not found"). The words ``targets`` gives pytest run
-    every test with the fixtures of each conftest above it, whatever their
-    order, each test once."""
+    'user_and_token' not found"). A folder named with a file of its own
+    is the same: the file is collected under a later node of the folder
+    than the one the folder's word names. The words ``targets`` gives
+    pytest run every test with the fixtures of each conftest above it,
+    whatever their order, each test once: a word that names a part of
+    what another word names is left out."""
     backend = tmp_path / "utk_curio" / "backend"
     for name, text in MIXED_SUITE.items():
         (backend / name).parent.mkdir(parents=True, exist_ok=True)
         (backend / name).write_text(text, encoding="utf-8")
     words = [f"{selected.BACKEND}/{word}" for word in words]
     chosen = selected.targets("backend", words, root=tmp_path)
-    assert sorted(chosen) == sorted(words), "the words given are not the words run"
     done = subprocess.run(
         # As scripts/test.sh runs the backend's words: from the repository
         # root, each word made absolute.
@@ -137,6 +141,8 @@ def test_any_mix_of_words_runs_each_test_with_its_folders_conftest(tmp_path, wor
     # Every test once: the summary's count, with no error or failure in it.
     [*_, summary] = done.stdout.strip().splitlines() or [""]
     assert summary.startswith(f"{passed} passed"), said
+    run = [word for word in words if word not in {f"{selected.BACKEND}/{left}" for left in left_out}]
+    assert sorted(chosen) == sorted(run), "the words run are not the words given, less those another names a part of"
 
 
 @pytest.mark.parametrize("word", [
