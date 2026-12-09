@@ -329,14 +329,16 @@ class _Watched:
     the install lock of the store folder *folder* while another hold has it
     (``"asked"``), and its end (``"ended"``), which :meth:`run` records.
     ``came[k]`` is set as it comes to the (k + 1)th of those, and every one
-    as it ends; ``seen`` holds, for each, what it was and, for each of
-    *releases*, whether it was not set yet."""
+    as it ends; ``seen`` holds, for each, what it was and, for each action
+    *held* names by its (reached, release) events, whether that action had
+    reached its held step and was not released yet, so whether it still
+    held its locks."""
 
-    def __init__(self, monkeypatch, name: str, folder: Path, *releases: threading.Event, steps: int = 1):
+    def __init__(self, monkeypatch, name: str, folder: Path, *held: tuple, steps: int = 1):
         from utk_curio.backend.app.datasets.install import installer
 
         self.folder = folder.resolve()
-        self.releases = releases
+        self.held = held
         self.came = [threading.Event() for _ in range(steps)]
         self.seen: list = []
         real = installer.output_install_lock
@@ -357,7 +359,7 @@ class _Watched:
         return file_locks.is_held(self.folder.parent / f".{self.folder.name}.install.lock")
 
     def _record(self, what: str) -> None:
-        self.seen.append((what, tuple(not release.is_set() for release in self.releases)))
+        self.seen.append((what, tuple(reached.is_set() and not release.is_set() for reached, release in self.held)))
         for event in self.came if what == "ended" else self.came[len(self.seen) - 1:len(self.seen)]:
             event.set()
 
@@ -371,8 +373,8 @@ class _Watched:
         return ran
 
     def early(self, steps: int = 1) -> list:
-        """For each of the first *steps* it came to, whether each release
-        was not set yet."""
+        """For each of the first *steps* it came to, whether each held
+        action had reached its held step and was not released yet."""
         return [releases for _what, releases in self.seen[:steps]]
 
 
@@ -424,7 +426,7 @@ def test_an_apply_whose_table_needs_a_collection_another_apply_takes_back_puts_i
     reached, release = threading.Event(), threading.Event()
     _no_room_once_held(monkeypatch, dataset_requests, "_copy_cached_files", {"collection": (reached, release)},
                        "Street photos")
-    table = _Watched(monkeypatch, "table", _folder(people.alice, COLLECTION), release)
+    table = _Watched(monkeypatch, "table", _folder(people.alice, COLLECTION), (reached, release))
     threads: list = []
     try:
         first = _start(threads, "collection", lambda: _apply(people, flows[0], requests[0]))
@@ -435,8 +437,8 @@ def test_an_apply_whose_table_needs_a_collection_another_apply_takes_back_puts_i
         _release_and_join(threads, release)
 
     status, said = first.get("value") or (None, "")
-    assert (reached.is_set(), table.early(), status, said.endswith(NO_ROOM), second.get("value")) == (
-        True, [(True,)], 409, True, (200, ""),
+    assert (table.early(), status, said.endswith(NO_ROOM), second.get("value")) == (
+        [(True,)], 409, True, (200, ""),
     ), (first, second, table.seen)
     assert TABLE in _listed(people.alice, flows[1])
     assert FILES[0] in _files_in(_folder(people.alice, COLLECTION)), (
@@ -464,7 +466,7 @@ def test_an_apply_of_a_collection_that_starts_as_a_copy_is_about_to_put_it_in_pl
     requests = [_asked(people, flows[0], TABLE), _asked(people, flows[1], COLLECTION)]
     reached, release = _held_at(monkeypatch, carry, "_place_staged", "table",
                                 lambda _key, put, *_args, **_kwargs: bool(put.staged))
-    collection = _Watched(monkeypatch, "collection", _folder(people.alice, COLLECTION), release)
+    collection = _Watched(monkeypatch, "collection", _folder(people.alice, COLLECTION), (reached, release))
     threads: list = []
     try:
         first = _start(threads, "table", lambda: _apply(people, flows[0], requests[0]))
@@ -474,8 +476,8 @@ def test_an_apply_of_a_collection_that_starts_as_a_copy_is_about_to_put_it_in_pl
     finally:
         _release_and_join(threads, release)
 
-    assert (reached.is_set(), collection.early(), first.get("value"), second.get("value")) == (
-        True, [(True,)], (200, ""), (200, ""),
+    assert (collection.early(), first.get("value"), second.get("value")) == (
+        [(True,)], (200, ""), (200, ""),
     ), (first, second, collection.seen)
     assert (TABLE in _listed(people.alice, flows[0]), COLLECTION in _listed(people.alice, flows[1])) == (True, True)
     assert (FILES[0] in _files_in(_folder(people.alice, COLLECTION)), _strays(people.alice)) == (True, [])
@@ -506,7 +508,7 @@ def test_a_delete_of_a_collection_that_starts_as_an_add_adds_rows_to_its_index_l
     index = hers / "data" / "index.parquet"
     reached, release = _held_at(monkeypatch, carry, "_write_over", "add",
                                 lambda path, *_args, **_kwargs: Path(path) == index)
-    delete = _Watched(monkeypatch, "delete", hers, release)
+    delete = _Watched(monkeypatch, "delete", hers, (reached, release))
     threads: list = []
     try:
         added = _start(threads, "add", lambda: _add(people, flows[0], PUBLISHED))
@@ -516,8 +518,8 @@ def test_a_delete_of_a_collection_that_starts_as_an_add_adds_rows_to_its_index_l
     finally:
         _release_and_join(threads, release)
 
-    assert (reached.is_set(), delete.early(), added.get("value"), _status(deleted)) == (
-        True, [(True,)], (200, ""), 200,
+    assert (delete.early(), added.get("value"), _status(deleted)) == (
+        [(True,)], (200, ""), 200,
     ), (added, deleted, delete.seen)
     assert not hers.exists() or (hers / "manifest.json").is_file(), (
         "a folder of the collection is left in her store without its manifest"
@@ -560,7 +562,7 @@ def test_an_add_given_a_folder_that_is_gone_lists_the_dataset_only_where_her_sto
         return real(self, dataset_id, *args, **kwargs)
 
     monkeypatch.setattr(DatasetCatalogService, "get_dataset", looked_up_again)
-    add = _Watched(monkeypatch, "add", hers, release)
+    add = _Watched(monkeypatch, "add", hers, (reached, release))
     gone = {"id": PLAIN, "title": "Street trees", "origin": "imported", "format": "json", "dirName": f"{PLAIN}@1"}
     try:
         added = _start(threads, "add", add.run(lambda: _add(people, flows[0], PLAIN, gone)))
@@ -568,7 +570,7 @@ def test_an_add_given_a_folder_that_is_gone_lists_the_dataset_only_where_her_sto
     finally:
         _release_and_join(threads, release)
 
-    assert (reached.is_set(), add.early(), _status(applied.get("outcome") or {})) == (True, [(True,)], 409), (
+    assert (add.early(), _status(applied.get("outcome") or {})) == ([(True,)], 409), (
         added, applied, add.seen,
     )
     assert (_status(added), PLAIN in _listed(people.alice, flows[0]), _whole(hers)) in {
@@ -615,8 +617,7 @@ def test_an_add_of_a_layer_group_lists_a_layer_only_where_her_store_holds_it_who
         return real(self, dataset_id, *args, **kwargs)
 
     monkeypatch.setattr(DatasetCatalogService, "get_dataset", looked_up_again)
-    group = _Watched(monkeypatch, "group", _folder(people.alice, LAYERS[0]), held["first"][1], held["second"][1],
-                     steps=2)
+    group = _Watched(monkeypatch, "group", _folder(people.alice, LAYERS[0]), held["first"], held["second"], steps=2)
     try:
         applied["first"] = _start(threads, "first", lambda: _apply(people, flows[1], requests[0]))
         held["first"][0].wait(STEP_SECONDS)
@@ -628,9 +629,8 @@ def test_an_add_of_a_layer_group_lists_a_layer_only_where_her_store_holds_it_who
         held["first"][1].set()
         _release_and_join(threads, held["second"][1])
 
-    assert ([reached.is_set() for reached, _release in held.values()], group.early(2),
-            [_status(applied.get(name) or {}) for name in held]) == (
-        [True, True], [(True, True), (False, True)], [409, 409],
+    assert (group.early(2), [_status(applied.get(name) or {}) for name in held]) == (
+        [(True, False), (False, True)], [409, 409],
     ), (added, applied, group.seen)
     listed = _listed(people.alice, flows[0]) & set(LAYERS)
     whole = {layer for layer in LAYERS if _whole(_folder(people.alice, layer))}
