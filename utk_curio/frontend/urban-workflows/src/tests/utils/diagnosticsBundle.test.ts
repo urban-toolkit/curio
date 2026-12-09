@@ -36,6 +36,7 @@ function monitor(): MonitorPayload {
       memoryLimit: "cgroup",
       memoryLimitReason: null,
       execUserConfigured: true,
+      hardLinkProtection: "on",
       authEnabled: true,
       projectsEnabled: true,
       guestLoginAllowed: true,

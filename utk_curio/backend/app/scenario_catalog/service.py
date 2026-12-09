@@ -370,8 +370,10 @@ class ScenarioCatalogService:
         except projects.OutputGone as gone:
             raise ScenarioCatalogError(f"The saved output of {gone.node_id} in {row.name} is gone.", 409) from None
         except projects.CopyFailed as failed:
+            why = f": {failed.reason}" if failed.reason else ""
             raise ScenarioCatalogError(
-                f"The saved output of {failed.node_id} in {row.name} could not be copied. Try again in a moment.", 409,
+                f"The saved output of {failed.node_id} in {row.name} could not be copied{why}. Try again in a moment.",
+                409,
             ) from None
         loaders = {node: copied.dataset_ids[node] for source, node in copies if source in context}
 

@@ -758,6 +758,123 @@ def test_a_file_to_take_that_is_not_a_regular_file_fails_the_persist_and_goes(sc
     assert not os.path.lexists(path)
 
 
+def test_a_stored_output_of_several_names_fails_the_persist(workspace, scratch, monkeypatch):
+    """With an execution account, a stored output that has another name, and
+    is not yet a file the store keeps (the sandbox's own at
+    STORED_FILE_MODE), fails the persist as a file that cannot be taken does,
+    and changes nothing else."""
+    import stat
+
+    from utk_curio.sandbox.util.db import get_connection
+
+    taken = []
+    monkeypatch.setattr(staging.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(staging.os, "fchown", lambda *args: taken.append(args))
+    descriptor = _child_file(scratch, "dataframe", mode=0o600)
+    other = scratch / "kept.parquet"
+    os.link(descriptor["path"], other)
+    before = os.lstat(other)
+
+    with pytest.raises(staging.StagingError, match="could not take .* from the child"):
+        staging.persist_output(descriptor, exec_uid=1000)
+
+    after = os.lstat(other)
+    assert (after.st_uid, stat.S_IMODE(after.st_mode)) == (before.st_uid, 0o600), (after.st_uid, oct(after.st_mode))
+    assert taken == []
+    assert _stored_files(workspace) == []
+    assert get_connection().execute("SELECT count(*) FROM artifacts").fetchone() == (0,)
+
+
+def _staged_raster(workspace, scratch, read, mode=staging.STORED_FILE_MODE):
+    """A raster a run staged, the sandbox's own file at *mode*, by default
+    STORED_FILE_MODE as the store keeps one: read from a stored output, or
+    from a saved output of its dataflow (``stage_saved_output``). The file it
+    was staged from, and the input spec."""
+    if read == "stored":
+        dem = _raster(workspace, "dem.tif", 4)
+        art_id = _stored_with_rasters(dem, "mine", dem)
+        os.chmod(workspace / "dem.tif", mode)
+        return workspace / "dem.tif", staging.stage_input(art_id, scratch, session_id="mine")
+    saved = workspace / "saved"
+    saved.mkdir()
+    _raster(saved, "dem.tif", 4).close()
+    os.chmod(saved / "dem.tif", mode)
+    return saved / "dem.tif", staging.stage_saved_output(
+        {"path": str(saved / "dem.tif"), "dataType": "raster"}, scratch, name="dem",
+    )
+
+
+def _persisted_raster(scratch, spec):
+    """What persisting, with an execution account, a run's raster output
+    that names the file *spec* staged gives: the path its row names, or
+    the error it raised."""
+    from utk_curio.sandbox.util.db import get_connection
+
+    descriptor = {"kind": "raster", "file": spec["file"], "path": str(scratch / spec["file"])}
+    try:
+        art_id = staging.persist_output(descriptor, exec_uid=1000)
+    except staging.StagingError as error:
+        return error
+    return get_connection().execute("SELECT value_str FROM artifacts WHERE id = ?", [art_id]).fetchone()[0]
+
+
+@pytest.mark.parametrize("read", ["stored", "saved"], ids=["a-stored-output", "a-saved-output"])
+def test_a_raster_a_node_hands_on_as_it_got_it_is_stored(workspace, scratch, monkeypatch, read):
+    """With an execution account, a raster a node hands on as it got it,
+    staged as a second name of a file the store keeps, is stored as that
+    file: a row names it at a new path, the one file stays the sandbox's own
+    at STORED_FILE_MODE, and nothing is handed over."""
+    import stat
+
+    taken = []
+    monkeypatch.setattr(staging.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(staging.os, "fchown", lambda *args: taken.append(args))
+    kept, spec = _staged_raster(workspace, scratch, read)
+
+    stored = _persisted_raster(scratch, spec)
+
+    assert isinstance(stored, str), f"the raster handed on was not stored: {stored}"
+    assert os.path.realpath(stored) != os.path.realpath(kept), "the row names the file it was staged from"
+    status = os.lstat(stored)
+    assert (status.st_dev, status.st_ino) == (os.lstat(kept).st_dev, os.lstat(kept).st_ino)
+    assert stat.S_IMODE(status.st_mode) == staging.STORED_FILE_MODE, oct(status.st_mode)
+    assert taken == []
+
+
+@pytest.mark.parametrize("read", ["stored", "saved"], ids=["a-stored-output", "a-saved-output"])
+def test_a_raster_a_node_hands_on_that_the_store_does_not_keep_yet_is_stored_as_a_copy(
+    workspace, scratch, monkeypatch, read,
+):
+    """With an execution account, where the host's hard link protection is
+    on (``exec_folders.protected_hardlinks`` 1), a raster a node hands on as
+    it got it, staged as a second name of a stored file that is not yet one
+    the store keeps (here at 0600), is stored as a copy of its own: a row
+    names a new file, the sandbox's own at STORED_FILE_MODE, with the same
+    bytes, and the file it was staged from stays as it was."""
+    import stat
+
+    from utk_curio.sandbox.isolation import exec_folders
+
+    taken = []
+    monkeypatch.setattr(staging.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(staging.os, "fchown", lambda *args: taken.append(args))
+    monkeypatch.setattr(exec_folders, "protected_hardlinks", lambda: 1)
+    kept, spec = _staged_raster(workspace, scratch, read, mode=0o600)
+    before = os.lstat(kept)
+
+    stored = _persisted_raster(scratch, spec)
+
+    assert isinstance(stored, str), f"the raster handed on was not stored: {stored}"
+    status = os.lstat(stored)
+    assert (status.st_dev, status.st_ino) != (before.st_dev, before.st_ino), "the row names the file it was staged from"
+    assert stat.S_IMODE(status.st_mode) == staging.STORED_FILE_MODE, oct(status.st_mode)
+    with open(stored, "rb") as copy:
+        assert copy.read() == kept.read_bytes(), "the stored copy differs from the raster handed on"
+    after = os.lstat(kept)
+    assert (after.st_ino, stat.S_IMODE(after.st_mode), after.st_uid) == (before.st_ino, 0o600, before.st_uid)
+    assert taken == []
+
+
 def test_persist_moves_the_childs_file_and_copies_nothing(workspace, scratch):
     """The store's file is the very file the child wrote, which the Data
     Catalog then links as a saved output: no copy is made anywhere."""
