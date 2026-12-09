@@ -147,8 +147,10 @@ def cannot_open_now(exc: BaseException) -> OSError | None:
     makes); or, made again of its number, one that a failure of that chain
     keeps as its ``not_opened_now``, as a failure made without the words
     and the chain of what a request that sent a source's key met keeps it
-    (egress's ``_keys_kept_out``, ``transport.DiscoveryTransportError``);
-    None when there is none. This process's fetch of a file that meets one
+    (egress's ``_keys_kept_out``, ``transport.DiscoveryTransportError``),
+    and as the address check's refusal of a lookup this process could not
+    make now carries it (``egress_policy.not_looked_up_now``); None when
+    there is none. This process's fetch of a file that meets one
     says nothing of the file: an add fails on it
     (``index_collection._probed``), and a thumbnail answers 503
     (``media._fetched``)."""

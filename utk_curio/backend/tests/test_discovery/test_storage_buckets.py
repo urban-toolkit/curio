@@ -188,24 +188,34 @@ def _a_thumbnails_url(client, auth, thumbnail_of):
 
 def _a_fetch_that_meets(met, number, monkeypatch):
     """The fetch of a thumbnail's file from the bucket meets the error
-    *number* where *met* says: ``in-its-connection``, a connection that
-    cannot be made, raised as requests raises it, the fetch going through
-    the network transport (``S3Storage`` over ``HttpDiscoveryTransport``);
-    ``in-its-read``, the bucket's read of the file (``S3Storage.open``), as
-    of one in its mount; ``in-its-copy-here``, the file its bytes are
-    written to for the read that draws it, in a read inbox folder of its own
-    (``media._fetched``)."""
+    *number* where *met* says: ``in-its-lookup``, the address check's
+    lookup of the bucket's host, raised as Python raises a lookup's error
+    of the system, the fetch going through the network transport
+    (``S3Storage`` over ``HttpDiscoveryTransport``); ``in-its-connection``,
+    a connection that cannot be made, raised as requests raises it, through
+    that transport too; ``in-its-read``, the bucket's read of the file
+    (``S3Storage.open``), as of one in its mount; ``in-its-copy-here``, the
+    file its bytes are written to for the read that draws it, in a read
+    inbox folder of its own (``media._fetched``)."""
     import os
     import tempfile
 
     import requests
 
     from utk_curio.backend.app.agents.infrastructure import egress
+    from utk_curio.backend.app.common import egress_policy
     from utk_curio.backend.app.discovery.infrastructure import transport
     from utk_curio.backend.app.discovery.providers.s3 import S3Storage
 
     unopened = OSError(number, os.strerror(number))
-    if met == "in-its-connection":
+    if met == "in-its-lookup":
+        def unlooked(_host):
+            # As Python raises a lookup's error of the system: the error's own number.
+            raise OSError(number, os.strerror(number))
+
+        monkeypatch.delenv(transport.ENV_FIXTURES, raising=False)
+        monkeypatch.setattr(egress_policy, "_default_resolver", unlooked)
+    elif met == "in-its-connection":
         def unreached(url, **_kwargs):
             try:
                 raise unopened
@@ -300,8 +310,43 @@ class TestABucket:
         messages = [record.getMessage() for record in caplog.records]
         assert any(host in message and address in message for message in messages), messages
 
+    @pytest.mark.parametrize("answer", ["a-name-error", "a-non-public-address"])
+    @pytest.mark.parametrize("thumbnail_of", ["a-collections-file", "a-sample"])
+    def test_a_thumbnail_whose_buckets_host_does_not_resolve_or_is_not_public_answers_502(
+        self, client, auth, app, bucket_corpus, monkeypatch, thumbnail_of, answer,
+    ):
+        """The thumbnail of a bucket's file that is not on this machine whose
+        fetch's lookup of the bucket's host answers, a name that does not
+        resolve or an address that is not public, answers 502 with the
+        address check's refusal, as each route of the Discovery Catalog
+        answers one: only a lookup that cannot be made now answers 503."""
+        import socket
+
+        from utk_curio.backend.app.common import egress_policy
+        from utk_curio.backend.app.discovery.infrastructure import transport
+
+        host = urlsplit(BUCKET).hostname
+        url = _a_thumbnails_url(client, auth, thumbnail_of)
+
+        def _resolve(_name):
+            if answer == "a-name-error":
+                raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+            return ["10.213.17.43"]
+
+        monkeypatch.delenv(transport.ENV_FIXTURES, raising=False)
+        monkeypatch.setattr(egress_policy, "_default_resolver", _resolve)
+        res = client.get(url, headers=auth)
+
+        assert res.status_code == 502, res.get_data(as_text=True)
+        words = res.get_json()["error"]
+        if answer == "a-name-error":
+            assert words.startswith("refused by the egress policy: the host does not resolve: "), words
+        else:
+            refused = f"host '{host}' resolves to a non-public address - refused"
+            assert words == f"refused by the egress policy: {refused}", words
+
     @pytest.mark.parametrize("error", ["EMFILE", "ENFILE", "ENOMEM", "ENOTCONN"])
-    @pytest.mark.parametrize("met", ["in-its-connection", "in-its-read", "in-its-copy-here"])
+    @pytest.mark.parametrize("met", ["in-its-lookup", "in-its-connection", "in-its-read", "in-its-copy-here"])
     @pytest.mark.parametrize("thumbnail_of", ["a-collections-file", "a-sample"])
     def test_a_thumbnail_whose_fetch_cannot_be_made_now_answers_503(
         self, client, auth, app, bucket_corpus, monkeypatch, thumbnail_of, met, error,
@@ -309,10 +354,11 @@ class TestABucket:
         """The thumbnail of a bucket's file that is not on this machine, of a
         collection added from the bucket or of a sample of its listing, whose
         fetch this process cannot make now, out of open files or memory, or
-        a bucket's mount gone, met in the fetch's connection, in the
-        bucket's read of the file or in the copy of its bytes written for
-        the read that draws it, answers 503, as a thumbnail that cannot be
-        drawn now: that says nothing of the file, which can be drawn later."""
+        a bucket's mount gone, met in the lookup of the bucket's host, in the
+        fetch's connection, in the bucket's read of the file or in the copy
+        of its bytes written for the read that draws it, answers 503, as a
+        thumbnail that cannot be drawn now: that says nothing of the file,
+        which can be drawn later."""
         import errno
         import os
 

@@ -147,7 +147,7 @@ class HttpDiscoveryTransport:
         except egress.EgressRefused as exc:
             if not keys:
                 raise
-            failure = egress.EgressRefused(_redact(str(exc), keys))
+            failure = egress.EgressRefused(_redact(str(exc), keys), not_opened_now=exc.not_opened_now)
         except Exception as exc:  # transport: unreachable, never a policy claim
             if not keys:
                 raise DiscoveryTransportError(f"could not reach {_host(url)}: {exc}", unanswered=True) from exc
@@ -234,7 +234,9 @@ class HttpDiscoveryTransport:
         except egress.EgressRefused as exc:
             if not keys:
                 raise
-            failure = egress.EgressRefused(_redact(str(exc), keys))
+            # Made anew without the key, keeping the number of a lookup that
+            # could not be made now (``not_opened_now``).
+            failure = egress.EgressRefused(_redact(str(exc), keys), not_opened_now=exc.not_opened_now)
         except Exception as exc:
             if raised and exc is raised[-1]:
                 # The caller's own sink stopped it (a cancelled job): its
