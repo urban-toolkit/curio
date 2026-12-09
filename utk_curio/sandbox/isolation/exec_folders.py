@@ -286,10 +286,11 @@ class Folder:
 
     *path* names it in messages. *owner*, and *group*, are who what the
     module makes in it is handed to: None for this process's own. *account*
-    is the execution account its files are checked against
-    (:meth:`open_fd`), None where none confines node code; where it is set,
-    a folder made in it that cannot be given its mode raises. *dev* is its
-    base's filesystem, *depth* how many folders below its base it is.
+    is the uid its files are checked against (:meth:`open_fd`): the
+    execution account's, or the system account a read is made for
+    (``reads.open_held``); None where none confines node code. Where it is
+    set, a folder made in it that cannot be given its mode raises. *dev* is
+    its base's filesystem, *depth* how many folders below its base it is.
     *opened* is its status as :meth:`child` opened it by descriptor, None
     for a folder opened otherwise.
     """

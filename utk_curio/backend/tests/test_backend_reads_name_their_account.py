@@ -30,11 +30,11 @@ by a URL the call writes out (:func:`_reads_by_url`) only in a function
 
 A function is found by its name: through an import of it or of its module,
 with ``as`` or not, at the module's top or in a function, or as the module's
-own. A call of a method through ``self`` or an object is not resolved: the
-scan finds a method that hands its account on to a read, but checks no such
-call of it, so no function but ``reads.read`` takes the request's account
-by default (:func:`request_defaults`). The scan does not follow
-``getattr``, ``importlib`` or a function handed on as a value.
+own. A read made by a call of a method through ``self`` or an object is
+not checked: the scan finds a method that hands its account on to a read,
+but checks no such call of it, so no function but ``reads.read`` takes the
+request's account by default (:func:`request_defaults`). The scan does not
+follow ``getattr``, ``importlib`` or a function handed on as a value.
 
 The sandbox makes three reads of its own that name no account, each made
 as a read no account asked for (the sandbox's ``runner.read_identity``):
