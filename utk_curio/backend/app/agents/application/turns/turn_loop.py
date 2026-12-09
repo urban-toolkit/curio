@@ -539,8 +539,11 @@ class AttachmentTurn:
         once more too in a last round that offered no call, and otherwise at
         the cap ends as a dropped request does, with the line that says the
         rounds ran out when the turn has no text. Returns CONTINUE for a
-        correction round or a call asked again, BREAK when the reply is final,
-        or the recovered request."""
+        correction round, a plan block whose mint failed before it changed
+        anything (the model answered as for the plan's call that failed, with
+        no call in the run's record and no line of a call in the chat), or a
+        call asked again, BREAK when the reply is final, or the recovered
+        request."""
         kind, payload, visible_override = agents_tool_rounds._handle_plan_reply(
             self.user_key, self.project_id, self.loop_ctx, result["reply"], result["parts"],
             self.minted, self.rounds_used,
@@ -558,8 +561,23 @@ class AttachmentTurn:
                 agents_tool_rounds._plan_correction_message(payload, native=True),
             )
             return CONTINUE
+        if kind == "failed":
+            # A plan block whose mint raised before it changed anything: the
+            # model is answered as _tool_round answers the plan's call that
+            # failed, a round spent and the plan's next try open. The block,
+            # landed or failed, adds no call to the run's record and no line
+            # of a call to the chat; _tool_round adds both for the call. Its
+            # words are not folded, as a correction's are not: the next
+            # round's are the truth.
+            self.rounds_used += 1
+            self.plan_corrected, self.plan_errors = True, list(payload)
+            self.conversation.add_text_round(
+                result["reply"],
+                agents_tool_rounds._tool_result_message("dataflow.plan.write", "error", payload[0], final=False),
+            )
+            return CONTINUE
         if kind == "none":
-            # #245: only once the plan handler has declined — a toolRequest the
+            # #245: only once the plan handler has declined: a toolRequest the
             # parser could not take (wrong fence, trailing prose, correctable
             # params) must never fold into the chat as raw JSON.
             kind, payload, visible_override, req = agents_tool_rounds._handle_tool_reply(

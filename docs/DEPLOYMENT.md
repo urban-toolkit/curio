@@ -76,15 +76,10 @@ passed, and the connected peer re-checked before any response body is read. A
 download started from the Dataset Finder's card, or from an agent's approved
 proposal, is the same download under the same policy.
 
-Under `--deploy`, each request of a user's own LLM configuration, API
-Settings' model list among them, resolves the host of its URL once and goes
-out only when every address the host resolves to is public: to an address
-that lookup returned, each redirect hop checked the same way, and through no
-proxy the environment names. A request that fails the check is not sent, and
-the user reads that this Curio sends a model's requests only to public
-internet addresses. The endpoints of `--llm-endpoint-file`, and every start
-without `--deploy`, are not checked: a model server on this machine or its
-network goes in that file ([LLM configurations](#llm-configurations)).
+A user's own LLM configuration is not checked: an OpenAI-compatible one's
+requests, API Settings' model list among them, go to the server its base URL
+names, wherever that server is, as the requests of `--llm-endpoint-file`'s
+endpoints do.
 
 What a deployment should know:
 
@@ -104,9 +99,8 @@ What a deployment should know:
   SOCKS proxy is made by urllib3's SOCKS support, which this check does not
   cover: the peer re-check alone reads where its answer came from, once its
   request line and headers have gone out.
-- **A refusal of an address gives the host and the policy's reason**, but
-  one of a user's own LLM configuration, which reads the one sentence above.
-  The server's log names the address.
+- **A refusal of an address gives the host and the policy's reason.** The
+  server's log names the address.
 - **A user's key goes only to its source.** A key sent in a header goes to the
   host of the source's `baseUrl` and to nothing else: not to the image hosts
   Mapillary's photos come from, and not on a redirect to another origin. Google
@@ -207,10 +201,7 @@ of their own, and it is the **guest configuration** every guest answers with.
 To change it for everyone, reorder the file and recreate the stack. No
 endpoint's key or address reaches a browser.
 
-Under `--deploy`, a user's own configuration sends only to public addresses
-(see [Outbound requests](#outbound-requests)), and guests are not offered API
-Settings' model list. A model server on this machine or its network, such as
-the Ollama above, goes in this file, whose endpoints are not checked.
+Under `--deploy`, guests are not offered API Settings' model list.
 
 To set it up on a server:
 
@@ -1042,7 +1033,6 @@ flooding it cannot push real errors out of the log.
 - `--no-allow-publish` covers the skills the Skill Catalog shares too. Without it, any signed-in user other than a guest can publish a skill they imported there; only its publisher can publish over it or unpublish it. See [SKILL-CATALOG.md](SKILL-CATALOG.md#operator-notes).
 - **Library installs are on, and scoped per user.** With isolation on (below), an install goes to `.curio/exec-overlays/users/<key>/` rather than the interpreter every user's nodes share. Three limits: a user's tree is readable by other users' node code (the execution account is shared), there is no size quota, so disk is the operator's to watch, and the shared guest cannot install at all.
 - **Keys saved without `--deploy` are not used with it.** Without `--deploy`, Curio signs everyone in as the shared guest, which saves data source keys and node code keys like any account. Started with `--deploy` on the same `.curio/` and database, Curio sends none of them, and guests cannot save new ones. The keys stay where they are, and a later run without `--deploy` uses them again.
-- **A user's own LLM configuration sends only to public addresses.** Under `--deploy`, each request of one, API Settings' model list among them, goes out only when every address its host resolves to is public, to an address that lookup returned, and through no proxy the environment names. Serve a model on this machine or its network through `--llm-endpoint-file`, whose endpoints are not checked.
 - **A deployment that cannot isolate does not start.** `--deploy` needs Linux, fork, setrlimit, pyseccomp and the `curio-exec` account; without them it exits with what is missing instead of serving accounts that share one interpreter, unless `CURIO_ISOLATION=off` turns isolation off (below). Run the Docker image, which has all of it, or drop `--deploy` and run Curio as the single-user tool it then is.
 - **Verify the sandbox is not exposed**: `docker compose ps` must not list a published port for 2000. The sandbox executes arbitrary node code; only the backend inside the container should reach it. The image binds it to `127.0.0.1` and publishes nothing, so a published 2000 means a local override added one.
 - **Verify the sandbox token is set**: `docker compose logs curio | grep CURIO_SANDBOX_TOKEN` must print `CURIO_SANDBOX_TOKEN=<set>` (the value itself is never logged). A deployment with auth on refuses to start without it.

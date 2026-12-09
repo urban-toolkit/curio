@@ -23,13 +23,6 @@ def _cfg(**kw):
     return ProviderConfig(**base)
 
 
-def _no_http_client(**_settings):
-    """A fake SDK module's ``DefaultHttpxClient``: ``providers._sdk`` makes
-    one for a user's own configuration on a hosted stack, as the suite runs,
-    and the fake client sends nothing through it."""
-    return None
-
-
 def _openai_answer(asked: dict, *, content=None, tool_calls=None, finish_reason="stop", usage=None):
     """What an OpenAI-compatible server answers the request *asked*: a
     completion when it is not streamed; when it is, its chunks: the text, each
@@ -113,7 +106,6 @@ class TestAnthropic:
         fake.Anthropic = lambda **kw: types.SimpleNamespace(
             messages=types.SimpleNamespace(create=_create)
         )
-        fake.DefaultHttpxClient = _no_http_client
         monkeypatch.setitem(sys.modules, "anthropic", fake)
 
         msgs = [
@@ -139,7 +131,6 @@ class TestAnthropic:
         fake.Anthropic = lambda **kw: types.SimpleNamespace(
             messages=types.SimpleNamespace(create=_create)
         )
-        fake.DefaultHttpxClient = _no_http_client
         monkeypatch.setitem(sys.modules, "anthropic", fake)
         run_chat_completion(_cfg(api_type="anthropic"), [{"role": "user", "content": "hi"}])
         assert seen["system"] is sentinel
@@ -292,14 +283,14 @@ class TestStreaming:
                 return False
 
         class FakeClient:
-            def __init__(self, api_key, base_url, http_client=None):
+            def __init__(self, api_key, base_url):
                 seen["api_key"], seen["base_url"] = api_key, base_url
                 self.messages = t.SimpleNamespace(stream=self._stream)
             def _stream(self, model, system, messages, max_tokens):
                 seen["model"], seen["system"], seen["messages"] = model, system, messages
                 return FakeStream()
 
-        fake_mod = t.SimpleNamespace(Anthropic=FakeClient, DefaultHttpxClient=_no_http_client, NOT_GIVEN="NOT_GIVEN")
+        fake_mod = t.SimpleNamespace(Anthropic=FakeClient, NOT_GIVEN="NOT_GIVEN")
         monkeypatch.setitem(sys.modules, "anthropic", fake_mod)
         out = list(
             stream_chat_completion(
@@ -377,14 +368,13 @@ class TestMaxOutputTokens:
         seen = {}
 
         class FakeClient:
-            def __init__(self, api_key, base_url, http_client=None):
+            def __init__(self, api_key, base_url):
                 self.messages = t.SimpleNamespace(create=self._create)
             def _create(self, model, system, messages, max_tokens):
                 seen["max_tokens"] = max_tokens
                 return t.SimpleNamespace(content=[t.SimpleNamespace(text="x")])
 
-        monkeypatch.setitem(sys.modules, "anthropic", t.SimpleNamespace(
-            Anthropic=FakeClient, DefaultHttpxClient=_no_http_client, NOT_GIVEN="NG"))
+        monkeypatch.setitem(sys.modules, "anthropic", t.SimpleNamespace(Anthropic=FakeClient, NOT_GIVEN="NG"))
         run_chat_completion(_cfg(api_type="anthropic"), [{"role": "user", "content": "hi"}], max_output_tokens=999)
         assert seen["max_tokens"] == 999
         run_chat_completion(_cfg(api_type="anthropic"), [{"role": "user", "content": "hi"}])
@@ -443,12 +433,11 @@ class TestUsageCapture:
                 return t.SimpleNamespace(usage=t.SimpleNamespace(input_tokens=3, output_tokens=5))
 
         class FakeClient:
-            def __init__(self, api_key, base_url, http_client=None):
+            def __init__(self, api_key, base_url):
                 self.messages = t.SimpleNamespace(stream=lambda **kw: FakeStream())
 
         monkeypatch.setitem(
-            sys.modules, "anthropic",
-            t.SimpleNamespace(Anthropic=FakeClient, DefaultHttpxClient=_no_http_client, NOT_GIVEN="NG"),
+            sys.modules, "anthropic", t.SimpleNamespace(Anthropic=FakeClient, NOT_GIVEN="NG")
         )
         sink = {}
         out = list(
@@ -552,7 +541,6 @@ class TestTheSystemTurnPerProvider:
         fake = types.ModuleType("anthropic")
         fake.NOT_GIVEN = object()
         fake.Anthropic = lambda **kw: types.SimpleNamespace(messages=types.SimpleNamespace(create=_create))
-        fake.DefaultHttpxClient = _no_http_client
         monkeypatch.setitem(sys.modules, "anthropic", fake)
         sink = {}
         turn = run_chat_turn(_cfg(api_type="anthropic"), _slotted(), usage_out=sink)
@@ -588,7 +576,6 @@ class TestTheSystemTurnPerProvider:
 
         fake = types.SimpleNamespace(
             Anthropic=lambda **kw: types.SimpleNamespace(messages=types.SimpleNamespace(stream=_stream)),
-            DefaultHttpxClient=_no_http_client,
             NOT_GIVEN="NG",
         )
         monkeypatch.setitem(sys.modules, "anthropic", fake)
@@ -832,7 +819,7 @@ class TestNativeToolsOnAnthropic:
                 return types.SimpleNamespace(content=content_blocks, usage=None)
 
         class FakeClient:
-            def __init__(self, api_key, base_url, http_client=None):
+            def __init__(self, api_key, base_url):
                 self.messages = types.SimpleNamespace(create=self._create, stream=self._stream)
 
             def _create(self, **kwargs):
@@ -843,8 +830,7 @@ class TestNativeToolsOnAnthropic:
                 seen.update(kwargs)
                 return FakeStream()
 
-        monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(
-            Anthropic=FakeClient, DefaultHttpxClient=_no_http_client, NOT_GIVEN="NG"))
+        monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=FakeClient, NOT_GIVEN="NG"))
         return seen
 
     def test_tools_calls_and_results_in_anthropic_shape(self, monkeypatch):
@@ -1049,7 +1035,10 @@ class TestTheRealSDKs:
     (``httpx2``), read off its client class for OpenAI's and Anthropic's, and
     put in Gemini's clients by ``_support/gemini_transport.py``. The three SDKs
     are Curio's requirements, so a missing one fails here rather than passing
-    unseen."""
+    unseen. No client gets an HTTP client of Curio's: each SDK's stand-in
+    fails the test on one made on the test's thread before it puts the mock
+    transport's in, and OpenAI's and Anthropic's are made with exactly the
+    settings Curio passes, besides that client and no retries."""
 
     @staticmethod
     def _http(sdk_name: str):
@@ -1104,8 +1093,16 @@ class TestTheRealSDKs:
             return respond(request)
 
         real = openai.OpenAI
-        monkeypatch.setattr(openai, "OpenAI", lambda **kw: real(
-            **{**kw, "max_retries": 0, "http_client": httpx.Client(transport=httpx.MockTransport(handler))}))
+
+        def make(**kw):
+            # A client given an HTTP client of Curio's fails the test, through
+            # pytest.fail, which no ``except Exception`` of the code under
+            # test can take for one of its own failures.
+            if "http_client" in kw:
+                pytest.fail(f"the OpenAI SDK's client was given an HTTP client of Curio's: {kw['http_client']!r}")
+            return real(**{**kw, "max_retries": 0, "http_client": httpx.Client(transport=httpx.MockTransport(handler))})
+
+        monkeypatch.setattr(openai, "OpenAI", make)
         return seen
 
     def _anthropic(self, monkeypatch, respond):
@@ -1122,8 +1119,17 @@ class TestTheRealSDKs:
             return respond(request)
 
         real = anthropic.Anthropic
-        monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: real(
-            **{**kw, "max_retries": 0, "http_client": httpx.Client(transport=httpx.MockTransport(handler))}))
+
+        def make(**kw):
+            # As OpenAI's stand-in: a client given an HTTP client of Curio's
+            # fails the test, through pytest.fail, which no ``except
+            # Exception`` of the code under test can take for one of its own
+            # failures.
+            if "http_client" in kw:
+                pytest.fail(f"the Anthropic SDK's client was given an HTTP client of Curio's: {kw['http_client']!r}")
+            return real(**{**kw, "max_retries": 0, "http_client": httpx.Client(transport=httpx.MockTransport(handler))})
+
+        monkeypatch.setattr(anthropic, "Anthropic", make)
         return seen
 
     def test_openai_a_call_and_a_native_round(self, monkeypatch):
@@ -1271,6 +1277,42 @@ class TestTheRealSDKs:
             run_chat_turn(_cfg(api_type="anthropic"), [{"role": "user", "content": "go"}], tools=_TOOLS)
         with pytest.raises(NativeToolsRefused, match="bad schema"):
             list(stream_chat_turn(_cfg(api_type="anthropic"), [{"role": "user", "content": "go"}], tools=_TOOLS))
+
+    def test_a_client_given_an_http_client_of_curios_fails_the_test(self, monkeypatch):
+        """Each SDK's stand-in, OpenAI's, Anthropic's and Gemini's, fails the
+        test on a client given an HTTP client of the caller's own, where it
+        would otherwise put the mock transport's client over it and pass. The
+        failure passes through an ``except Exception`` around the client's
+        making, as code under test may hold one."""
+        import anthropic
+        import openai
+        from google import genai
+        from google.genai import types
+
+        from utk_curio.backend.tests._support import gemini_transport as gemini
+
+        def as_code_under_test_makes_it(make):
+            try:
+                return make()
+            except Exception as exc:  # the catch-all code under test may hold
+                return exc
+
+        self._openai(monkeypatch, lambda request: None)
+        self._anthropic(monkeypatch, lambda request: None)
+        gemini.send_to(monkeypatch, lambda request: None)
+        curios = object()
+        failed: list = []
+        for make in (
+            lambda: openai.OpenAI(api_key="sk-test", http_client=curios),
+            lambda: anthropic.Anthropic(api_key="test-key", http_client=curios),
+            lambda: genai.Client(api_key="test-key", vertexai=False,
+                                 http_options=types.HttpOptions().model_copy(update={"httpx_client": curios})),
+        ):
+            try:
+                as_code_under_test_makes_it(make)
+            except pytest.fail.Exception as exc:
+                failed.append(str(exc))
+        assert len(failed) == 3 and all("HTTP client" in words for words in failed), failed
 
     #: How long each wait of a Gemini request lasts at most, per phase, as
     #: the request carries it to its transport: a turn's, and a listing's.
@@ -1809,7 +1851,7 @@ class TestTheRealSDKs:
 
         def client(**kwargs):
             made.append(kwargs)
-            return real(**{**kwargs, "http_client": httpx.Client(transport=httpx.MockTransport(handler))})
+            return real(**kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
 
         monkeypatch.setattr(anthropic, "Anthropic", client)
         cfg = _cfg(api_type="anthropic", model="claude-x")
@@ -1918,8 +1960,7 @@ class TestTheRealSDKs:
 
         def client(**kwargs):
             made.append(kwargs)
-            return real(**{**kwargs, "max_retries": 0,
-                           "http_client": httpx.Client(transport=httpx.MockTransport(handler))})
+            return real(**{**kwargs, "max_retries": 0}, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
 
         monkeypatch.setattr(anthropic, "Anthropic", client)
         go = [{"role": "user", "content": "go"}]
@@ -1935,18 +1976,12 @@ class TestTheRealSDKs:
             ("POST", "https", host, f"{prefix}/v1/messages"),
             ("GET", "https", host, f"{prefix}/v1/models"),
         ]
-        # A user's own configuration on a hosted stack, as the suite runs, is
-        # given its SDK's HTTP client, through the address check, and its
-        # listing is asked once; a section of the endpoint file is not.
-        guarded = not on_deployment
-        assert [{key: value for key, value in kwargs.items() if key != "http_client"} for kwargs in made] == [
+        assert made == [
             {"api_key": "k", "base_url": made_at},
             {"api_key": "k", "base_url": made_at},
             {"api_key": "k", "base_url": made_at, "timeout": 15, "max_retries": 0},
-            {"api_key": "k", "base_url": made_at, "timeout": 20.0, **({"max_retries": 0} if guarded else {})},
+            {"api_key": "k", "base_url": made_at, "timeout": 20.0},
         ]
-        assert [isinstance(kwargs.get("http_client"), anthropic.DefaultHttpxClient) for kwargs in made] == (
-            [guarded] * 4)
 
     @pytest.mark.parametrize("on_deployment, base_url, host, prefix", _GEMINI_PLACES, ids=_PLACE_IDS)
     def test_gemini_requests_go_to_a_sections_base_url_and_nowhere_else(
@@ -2026,7 +2061,7 @@ class TestReplySchemas:
         seen = {}
 
         class FakeClient:
-            def __init__(self, api_key, base_url, http_client=None):
+            def __init__(self, api_key, base_url):
                 self.messages = types.SimpleNamespace(create=self._create)
 
             def _create(self, **kwargs):
@@ -2034,8 +2069,7 @@ class TestReplySchemas:
                 return types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text="{}")],
                                              usage=None, stop_reason="end_turn")
 
-        monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(
-            Anthropic=FakeClient, DefaultHttpxClient=_no_http_client, NOT_GIVEN="NG"))
+        monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=FakeClient, NOT_GIVEN="NG"))
         schema = self._schema(reply_schemas.FLAVOR_CLOSED)
         run_chat_turn(_cfg(api_type="anthropic"), [{"role": "user", "content": "go"}], reply_schema=schema)
         assert seen["output_config"] == {"format": {"type": "json_schema", "schema": schema["schema"]}}

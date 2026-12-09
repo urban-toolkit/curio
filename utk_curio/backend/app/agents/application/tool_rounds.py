@@ -9,8 +9,10 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import json as _json
+import logging
 import re
 import time
+import traceback
 
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.domain import content
@@ -19,11 +21,18 @@ from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.agents.infrastructure.providers import ChatTurn
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
 from utk_curio.backend.app.agents.infrastructure.providers import ToolCall
+from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.proposals import mint as agents_mint
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.repositories import sessions
+from utk_curio.backend.app.collaboration import dataflow_docs
+from utk_curio.backend.app.projects import editor_requests as projects_editor_requests
+from utk_curio.backend.app.projects import storage as projects_storage
+
+log = logging.getLogger(__name__)
 
 
 def _plan_correction_message(errors: list[str], *, native: bool = False) -> dict:
@@ -46,6 +55,121 @@ def _plan_correction_message(errors: list[str], *, native: bool = False) -> dict
     }
 
 
+def _tool_failure(tool_id: str, loop_ctx: dict, exc: Exception) -> str:
+    """What a tool that raised *exc* answers the model, a read, or a mint
+    before anything it can change moved (:func:`_changed_since`): the read
+    tools' words for a failure (``tools.execute_read_tool``), so the chat
+    turn goes on. Called in the ``except`` that took *exc*, it logs the
+    traceback as a failed turn's is logged, so a bug in a mint still shows:
+    the job's key scope takes every key out of the line
+    (``sink_keys.install_log_scrub``), and a refusal of an address says only
+    the host and the policy's reason, its address kept as data
+    (``EgressRefused``)."""
+    log.error("tool %s of attachment %s failed:\n%s", tool_id, loop_ctx.get("attachment_id"), traceback.format_exc())
+    return agent_text.message("tools.tool-failed", exc=exc)
+
+
+#: No mint ran yet, so nothing of one can have changed (:func:`_execute_tool_request`).
+_UNREAD = object()
+
+
+def _mint_marks(user_key: str, project_id: str, loop_ctx: dict, tool_id: str) -> tuple | None:
+    """What a mint of the chat's attachment, of the tool *tool_id*, can
+    change, as it stands now, read before the mint runs and again once it
+    raised (:func:`_changed_since`):
+
+    * the dataflow: where its doc's log ends (``dataflow_docs.log_end_of``),
+      which every change to the doc moves as it lands, one that only deletes
+      among them, and which stays moved when the spec file's write after it
+      fails;
+    * what lives beside the doc, such as the attachment's proposals: the spec
+      file's revision and the file itself, which every write of it replaces
+      (``storage.write_spec``);
+    * the requests an invited editor asks the owner for, of every kind, kept
+      in one file beside the spec (``editor_requests.REQUESTS_FILE``), which
+      every write of it replaces: an editor's write of a loader files one
+      (``loader_datasets.before_a_write``), and the owner's settles or files
+      one (``loader_datasets.after_a_write``);
+    * for a tool whose work is a proposal, any but ``changes.CHANGE_TOOLS``,
+      the statuses of the proposals in the chat's transcript, where a later
+      reply's proposal supersedes those before it (``store._store_proposal``).
+      A change stores no proposal, so its marks never read the transcript.
+
+    A draft's build is not among them: a second call of the same draft
+    re-attaches to its job and its staged artifact (``jobs.create_job``).
+    None when one of them could not be read."""
+    try:
+        folder = projects_storage.project_dir(user_key, project_id)
+        return (
+            dataflow_docs.log_end_of(user_key, project_id),
+            projects_storage.spec_revision(user_key, project_id),
+            _file_mark(folder / projects_storage.SPEC_FILE),
+            _file_mark(folder / projects_editor_requests.REQUESTS_FILE),
+            () if tool_id in agents_changes.CHANGE_TOOLS
+            else _proposal_statuses(user_key, project_id, loop_ctx.get("session_id")),
+        )
+    except Exception:  # noqa: BLE001 - a mark that could not be read rules no change out
+        log.warning("what a mint can change in dataflow %s could not be read", project_id, exc_info=True)
+        return None
+
+
+def _file_mark(path) -> tuple | None:
+    """The file at *path* as it stands, by what a write through a temporary
+    file moved over it changes: its inode, its size and the time of its last
+    write. None when there is none."""
+    try:
+        status = path.stat()
+    except FileNotFoundError:
+        return None
+    return status.st_ino, status.st_size, status.st_mtime_ns
+
+
+def _proposal_statuses(user_key: str, project_id: str, session_id) -> tuple:
+    """Each proposal of the chat *session_id* with its status, in order."""
+    try:
+        turns = sessions.read_turns(user_key, project_id, session_id)
+    except sessions.SessionError:
+        return ()  # no chat by that id: no proposal of it
+    return tuple(
+        (part.get("proposalId"), part.get("status"))
+        for turn in turns for part in turn.get("content") or []
+        if isinstance(part, dict) and part.get("type") == "proposal"
+    )
+
+
+def _changed_since(marks, user_key: str, project_id: str, loop_ctx: dict, tool_id: str) -> bool:
+    """Whether anything a mint of the tool *tool_id* can change moved since
+    *marks* were read (:func:`_mint_marks`), a co-editor's change meanwhile
+    among them. A mark that could not be read, then or now, counts as moved:
+    only a mint known to have changed nothing answers with its failure."""
+    if marks is None:
+        return True
+    now = _mint_marks(user_key, project_id, loop_ctx, tool_id)
+    return now is None or now != marks
+
+
+def _mint_plan_block(user_key: str, project_id: str, loop_ctx: dict, plan) -> tuple[str, str, dict | None]:
+    """A plan's block, minted by the mint its ``dataflow.plan.write`` call
+    runs, with the call's check of what that mint changed
+    (:func:`_execute_tool_request`). A mint that raises before anything it
+    can change moved (:func:`_changed_since`) answers ``error`` with a
+    tool's failure (:func:`_tool_failure`), which the model is answered with
+    as for the plan's call that failed (``turn_loop``). One that raises once
+    its plan began to land raises: the chat turn ends, as before, so no step
+    lands twice. Landed or failed, the block adds no call to the run's record
+    (``tool_calls``) and no line of a call to the chat (the ``tool_*``
+    events): only the call form does."""
+    marks = _mint_marks(user_key, project_id, loop_ctx, "dataflow.plan.write")
+    try:
+        return agents_plans._mint_dataflow_plan(user_key, project_id, loop_ctx, plan)
+    except Exception as exc:  # noqa: BLE001 - a plan that changed nothing answers with its failure
+        if _changed_since(marks, user_key, project_id, loop_ctx, "dataflow.plan.write"):
+            log.warning("the plan of attachment %s raised once it began to land; the turn ends",
+                        loop_ctx.get("attachment_id"))
+            raise
+        return "error", _tool_failure("dataflow.plan.write", loop_ctx, exc), None
+
+
 def _handle_plan_reply(
     user_key: str,
     project_id: str,
@@ -57,29 +181,36 @@ def _handle_plan_reply(
 ) -> tuple[str, list]:
     """In-loop plan handling (dev/52 mint, dev/54 correction rounds).
 
-    Returns ``(kind, payload, visible_override)``: ``("none", parts, None)``
-    — not a plan situation (ungranted agents keep the informational part;
-    generic fail-open untouched); ``("mint", parts, override?)`` — the
+    Returns ``(kind, payload, visible_override)``: ``("none", parts, None)``:
+    not a plan situation (ungranted agents keep the informational part;
+    generic fail-open untouched); ``("mint", parts, override?)``: the
     plan landed (its change card appended to *minted*; the override strips a
     scanned fence block from the persisted text, dev/56); ``("correct", errors,
-    None)`` — feed the errors back and re-round (shares the MAX_TOOL_ROUNDS
-    budget); ``("cap", parts+card, None)`` — budget exhausted: fail loudly,
-    never silently."""
+    None)``: feed the errors back and re-round (shares the MAX_TOOL_ROUNDS
+    budget); ``("cap", parts+card, None)``: budget exhausted, fail loudly,
+    never silently. ``("failed", [text], None)``: the plan's mint raised
+    before anything it can change moved (:func:`_mint_plan_block`), so its
+    failure is what the model is answered with, never a plan to correct,
+    since the plan was not invalid: ``turn_loop`` answers the model as
+    ``_tool_round`` answers the plan's call that failed, though the block
+    adds no call to the run's record and no line of a call to the chat."""
     if "dataflow.plan.write" not in loop_ctx.get("granted", []):
         return "none", parts, None
     fence_guidance = agent_text.message("tool-round.plan-fence")
     plan_part = next((p for p in parts if p.get("type") == "dataflowPlan"), None)
     if plan_part is not None:
-        status, error_text, part = agents_plans._mint_dataflow_plan(user_key, project_id, loop_ctx, plan_part)
+        status, error_text, part = _mint_plan_block(user_key, project_id, loop_ctx, plan_part)
         if part is not None:
             minted.append(part)
             return "mint", [p for p in parts if p is not plan_part], None
+        if status == "error":
+            return _plan_failed(error_text, parts, rounds_used)
         errors = [error_text]
     else:
         _, tail_body = content.split_tail(reply)
         errors = content.plan_tail_diagnosis(tail_body)
         if not errors:
-            # No terminal-tail attempt — the fence-agnostic scanner (dev/56):
+            # No terminal-tail attempt: the fence-agnostic scanner (dev/56):
             # models emit ```json / bare fences, often mid-reply.
             stripped, raw = content.extract_plan_attempt(reply)
             if raw is None:
@@ -89,14 +220,14 @@ def _handle_plan_reply(
             else:
                 plan, plan_errors = content.parse_dataflow_plan_verbose(raw)
                 if not plan_errors:
-                    status, error_text, part = agents_plans._mint_dataflow_plan(
-                        user_key, project_id, loop_ctx, plan
-                    )
+                    status, error_text, part = _mint_plan_block(user_key, project_id, loop_ctx, plan)
                     if part is not None:
                         minted.append(part)
                         # The plan's card is its home: the raw JSON block is
                         # stripped from the persisted text.
                         return "mint", parts, stripped
+                    if status == "error":
+                        return _plan_failed(error_text, parts, rounds_used)
                     errors = [error_text, fence_guidance]
                 else:
                     errors = plan_errors + [fence_guidance]
@@ -104,6 +235,16 @@ def _handle_plan_reply(
         return "correct", errors, None
     card = _plan_cap_card(errors)
     return "cap", [p for p in parts if p.get("type") != "dataflowPlan"] + [card], None
+
+
+def _plan_failed(text: str, parts: list, rounds_used: int) -> tuple[str, list, None]:
+    """A plan block whose mint failed, *text* its failure: below the cap,
+    what the model is answered with for the next round, as for the plan's
+    call that failed (``"failed"``); at the cap, its card, as the plan's call
+    that fails on its last try gets (``turn_loop.AttachmentTurn._tool_round``)."""
+    if rounds_used < MAX_TOOL_ROUNDS:
+        return "failed", [text], None
+    return "cap", [p for p in parts if p.get("type") != "dataflowPlan"] + [_plan_cap_card([text])], None
 
 
 def _plan_cap_card(errors: list[str]) -> dict:
@@ -425,19 +566,61 @@ def _egress_cost(tool_id: str, params: dict) -> int:
     return 1
 
 
+def _show_the_room_its_skills(project_id: str, loop_ctx: dict) -> None:
+    """The agent at work in the room lists the skills it loaded
+    (``in_the_room.uses_skills``). It runs after each skill.read that is not
+    refused, an already-loaded answer and a file's read included, though
+    neither loads a skill. A failure to show them is logged and leaves the
+    read as it was: its answer and its record stand. A room it failed to show
+    is shown again only at the next such read, so a failure at the turn's
+    last read is never shown."""
+    try:
+        agents_room.uses_skills(project_id, loop_ctx.get("attachment_id"), loop_ctx["skills"].loaded)
+    except Exception:  # noqa: BLE001 - the read is done; only the room's list waits for the next one
+        log.warning("the room of dataflow %s could not be shown the skills attachment %s loaded",
+                    project_id, loop_ctx.get("attachment_id"), exc_info=True)
+
+
 def _execute_tool_request(
     user_key: str, project_id: str, loop_ctx: dict, req: dict, tool_calls: list, minted: list
 ) -> tuple[str, str]:
-    """Handle one model toolRequest inside the loop (memo dev/41).
+    """Handle one model toolRequest inside the loop (memo dev/41), the chat
+    turn's: no other loop runs tools (``turn_loop.AttachmentTurn._tool_round``).
 
     A granted read contract executes; a granted mutate contract runs its
     mint: a change to the dataflow lands as the agent's change, and an
     install becomes a proposal the person reviews (`DEC-006`). Everything
     else resolves to a synthetic result the model can recover from: loudly
-    to the model, invisibly to the user, never a run error. Appends to
-    ``tool_calls`` (the execution record's tool history) and ``minted`` (the
-    change and proposal parts for the persisted turn). A granted call that
-    failed also records the line the chat may show for it
+    to the model, invisibly to the user, never a run error. A granted call
+    that raises before it changed anything answers ``error`` with the read
+    tools' words for a failure (:func:`_tool_failure`), and the turn goes on;
+    the server's log keeps its traceback. A mint that raises once its change
+    began to land (:func:`_changed_since`) raises: the turn ends, as before,
+    so nothing lands twice.
+
+    A call answered ``error`` leaves on *loop_ctx*, and on what it holds,
+    no record of work it did not do that a later call's answer reads, but
+    for the web budget's charge: a skill.read records a skill or a file only
+    once its text is read (``skill_runs.read``), and shows the room the
+    skills it loaded only after that, a failure there logged and the read's
+    answer kept. What stays is the web budget's charge (``egressCalls``),
+    made as the call is asked, by the requests it would make, and given back
+    only for a parameter refusal, so a web read answered ``error`` keeps it
+    whether or not a request went out; and what the call did do: the
+    grounding gate's budgets it spent (``_egress_budget`` and
+    ``_page_budget``, which count requests sent) and the outcome of each
+    probe it made, whatever came of the call (``_probe_cache``,
+    ``_verified_urls``). This holds for the calls run here (skill.read, the
+    eight mints of ``mint._mint_proposal``, the read tools, handed only its
+    ``target`` and ``asker``, which they read) and for a plan's block
+    (:func:`_mint_plan_block`). A mint's other writes to *loop_ctx* follow
+    its change's landing, after which a raise ends the turn (``_landed``,
+    ``_note_creates``), or name the run's mints rather than the call
+    (``_mint_sequence_id``).
+
+    Appends to ``tool_calls`` (the execution record's tool history) and
+    ``minted`` (the change and proposal parts for the persisted turn). A
+    granted call that failed also records the line the chat may show for it
     (:func:`_failure_fields`, #447)."""
     tool_id = req.get("tool", "")
     started = time.monotonic()
@@ -445,56 +628,69 @@ def _execute_tool_request(
     if not granted:
         status, text = "refused", agent_text.message("tool-round.not-granted", tool=repr(tool_id))
     elif tool_id in _EGRESS_TOOLS and loop_ctx.get("egressCalls", 0) >= egress.MAX_CALLS_PER_RUN:
-        # dev/67-4 (DEC-053): the per-run egress budget — verification, never
+        # dev/67-4 (DEC-053): the per-run egress budget: verification, never
         # crawling. The refusal is data the model must surface honestly.
         status, text = "error", agent_text.message("tool-round.egress-spent", calls=egress.MAX_CALLS_PER_RUN)
     else:
-        if tool_id in _EGRESS_TOOLS:
-            # Charged by the number of requests the call will ACTUALLY make,
-            # not one per tool call. A federated discovery.search contacts every
-            # searchable portal, so a flat tick would let one call issue five
-            # requests against a budget of four - the same undercount
-            # CallBudget's docstring records being fixed once already, where a
-            # Socrata verification fetched twice per row.
-            loop_ctx["egressCalls"] = loop_ctx.get("egressCalls", 0) + _egress_cost(
-                tool_id, req.get("params") or {}
-            )
-        contract = tools.REGISTRY.get(tool_id)
-        if contract is None:
-            status, text = "refused", agent_text.message("tool-round.not-available", tool=repr(tool_id))
-        elif tool_id == agents_skill_runs.TOOL and loop_ctx.get("skills") is not None:
-            # A skill, from the run's own list, recorded as loaded; a name or
-            # a path the model can fix is a parameter refusal.
-            status, text = agents_skill_runs.read(loop_ctx["skills"], req.get("params") or {})
-            if status == "refused":
-                text = ParamRefusal(text)
+        marks = _UNREAD
+        try:
+            if tool_id in _EGRESS_TOOLS:
+                # Charged by the number of requests the call will ACTUALLY make,
+                # not one per tool call. A federated discovery.search contacts every
+                # searchable portal, so a flat tick would let one call issue five
+                # requests against a budget of four - the same undercount
+                # CallBudget's docstring records being fixed once already, where a
+                # Socrata verification fetched twice per row.
+                loop_ctx["egressCalls"] = loop_ctx.get("egressCalls", 0) + _egress_cost(
+                    tool_id, req.get("params") or {}
+                )
+            contract = tools.REGISTRY.get(tool_id)
+            if contract is None:
+                status, text = "refused", agent_text.message("tool-round.not-available", tool=repr(tool_id))
+            elif tool_id == agents_skill_runs.TOOL and loop_ctx.get("skills") is not None:
+                # A skill, from the run's own list, recorded as loaded once
+                # read; a name or a path the model can fix is a parameter
+                # refusal.
+                status, text = agents_skill_runs.read(loop_ctx["skills"], req.get("params") or {})
+                if status == "refused":
+                    text = ParamRefusal(text)
+                else:
+                    _show_the_room_its_skills(project_id, loop_ctx)
+            elif contract.effect == "mutate":
+                # What its mint can change, read before it runs: one that
+                # raises answers with its failure only when none of it moved.
+                marks = _mint_marks(user_key, project_id, loop_ctx, tool_id)
+                status, text, part = agents_mint._mint_proposal(user_key, project_id, loop_ctx, req)
+                if part is not None:
+                    minted.append(part)
             else:
-                # The agent at work in the room lists what it loaded.
-                agents_room.uses_skills(project_id, loop_ctx.get("attachment_id"), loop_ctx["skills"].loaded)
-        elif contract.effect == "mutate":
-            status, text, part = agents_mint._mint_proposal(user_key, project_id, loop_ctx, req)
-            if part is not None:
-                minted.append(part)
-        else:
-            status, text = tools.execute_read_tool(
-                tool_id,
-                user_key=user_key,
-                project_id=project_id,
-                target=loop_ctx.get("target"),
-                params=req.get("params") or {},
-                # Who the run is for: the asker a Solve's thread names, else
-                # the request's account, which a chat turn's job reads in a
-                # request of its own (``askers.as_asked``). What a run printed
-                # is theirs to read or not.
-                reader=loop_ctx.get("asker"),
-            )
-            if status == "refused" and tool_id in _WEB_READS:
-                # A web read with no URL or no query, which the model can
-                # give, is a parameter refusal, as a skill's name is. It
-                # made no request, so it gives back the web call charged
-                # above, and the reads after it keep the whole budget.
-                text = ParamRefusal(text)
-                loop_ctx["egressCalls"] -= _egress_cost(tool_id, req.get("params") or {})
+                status, text = tools.execute_read_tool(
+                    tool_id,
+                    user_key=user_key,
+                    project_id=project_id,
+                    target=loop_ctx.get("target"),
+                    params=req.get("params") or {},
+                    # Who the run is for: the asker a Solve's thread names, else
+                    # the request's account, which a chat turn's job reads in a
+                    # request of its own (``askers.as_asked``). What a run printed
+                    # is theirs to read or not.
+                    reader=loop_ctx.get("asker"),
+                )
+                if status == "refused" and tool_id in _WEB_READS:
+                    # A web read with no URL or no query, which the model can
+                    # give, is a parameter refusal, as a skill's name is. It
+                    # made no request, so it gives back the web call charged
+                    # above, and the reads after it keep the whole budget.
+                    text = ParamRefusal(text)
+                    loop_ctx["egressCalls"] -= _egress_cost(tool_id, req.get("params") or {})
+        except Exception as exc:  # noqa: BLE001 - a tool that changed nothing answers with its failure
+            if marks is not _UNREAD and _changed_since(marks, user_key, project_id, loop_ctx, tool_id):
+                # Its change began to land: the turn ends, as it did before
+                # this catch, and what landed stays once.
+                log.warning("tool %s of attachment %s raised once its change began to land; the turn ends",
+                            tool_id, loop_ctx.get("attachment_id"))
+                raise
+            status, text = "error", _tool_failure(tool_id, loop_ctx, exc)
     record = {
         "tool": tool_id,
         "status": status,

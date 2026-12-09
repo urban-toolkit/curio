@@ -852,6 +852,33 @@ def log_end(entry: _OpenDoc) -> tuple[str, str, int]:
         return entry.doc_id, entry.segment, 0
 
 
+def log_end_of(user_key: str, project_id: str) -> Optional[tuple[str, str, int]]:
+    """Where the dataflow's doc's log ends now, as :func:`log_end` says it of
+    the open doc, read without opening a doc that is closed, which
+    ``history.log_place`` would open: the doc and the segment its pointer names,
+    and the size of that segment's updates. ``None`` while the dataflow has
+    no log. Every change to the doc is added to its log as it lands, one that
+    only deletes among them, which leaves the doc's clocks where they were,
+    and it stays there when the write of the spec file after it fails; a
+    change the log could not take is cut off it again. So a reader who finds
+    the end where it was knows the doc did not change meanwhile."""
+    entry = _open_entry(project_id, user_key)
+    if entry is not None:
+        return log_end(entry)
+    try:
+        folder = storage.project_dir(user_key, project_id)
+    except ValueError:
+        return None
+    pointer = _read_pointer(folder)
+    if pointer is None:
+        return None
+    _, path = _segment_files(folder / LOG_DIR / pointer["doc"], pointer["segment"])
+    try:
+        return pointer["doc"], pointer["segment"], path.stat().st_size
+    except FileNotFoundError:
+        return pointer["doc"], pointer["segment"], 0
+
+
 def segment_in(folder: Path, doc_id: str, day: str) -> tuple[bytes, list[tuple[int, bytes]]]:
     """*day*'s segment of the log of doc *doc_id* in the dataflow folder
     *folder*: its checkpoint, and its updates, each with the place its record

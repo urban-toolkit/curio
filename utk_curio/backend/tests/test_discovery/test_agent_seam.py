@@ -431,3 +431,37 @@ class TestServiceSourcesAreNotOffered:
         assert status == "refused" and card is None
         assert "downloads for an area set on its page" in text
 
+
+class TestAPortalWhoseHostTheCheckRefuses:
+    """A proposal to add a resource of a portal whose host the address check
+    refuses is refused, as one the portal could not describe is: its words
+    give the host and the policy's reason, never the address."""
+
+    def test_a_proposal_for_its_resource_is_refused_with_the_host_and_the_reason(
+        self, app, discovery_dir, monkeypatch,
+    ):
+        from utk_curio.backend.app.agents.application.proposals import acquire as services
+        from utk_curio.backend.app.common import egress_policy
+        from utk_curio.backend.app.discovery.infrastructure import transport
+        from utk_curio.backend.tests.test_discovery.conftest import a_manifest, write_source
+
+        host, address = "portal.example", "10.213.17.43"
+
+        def _resolve(name):
+            if name == host:
+                return [address]
+            raise OSError(f"no stand-in answer for {name}")
+
+        monkeypatch.delenv(transport.ENV_FIXTURES, raising=False)
+        monkeypatch.setattr(egress_policy, "_default_resolver", _resolve)
+        write_source(discovery_dir, "source.example.portal@1", a_manifest())
+
+        status, text, card = services._mint_discovery_acquire(
+            "1", "p", {}, {"params": {"sourceId": "source.example.portal@1", "resourceId": "street-trees:trees-csv"}}
+        )
+
+        assert (status, card) == ("refused", None), text
+        assert "street-trees:trees-csv" in text, text
+        assert f"'{host}'" in text and "non-public address" in text, text
+        assert address not in text, text
+
