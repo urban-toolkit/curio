@@ -1368,8 +1368,9 @@ class TestUndoAfterALaterEdit:
     two saves, which fill an empty list with what the first made its
     scenario feed, and a list emptied by hand, which the save fills at once
     with everything its scenario feeds, when that is more than one save of
-    the plan's list gives (four of them pinned by
-    :meth:`test_undo_after_edits_no_single_save_leaves_is_refused`).
+    the plan's list gives. Three of these, in four cases, are pinned by
+    :meth:`test_undo_after_edits_no_single_save_leaves_is_refused`; the
+    connections drawn in two saves are not.
     It is taken where main's was refused after a pick equal to everything
     the scenario feeds, on a list empty when the plan landed or filled by
     it (row 4), which reads exactly as a fill. Row 4's fills and writes

@@ -1143,10 +1143,11 @@ def _written_by_the_plan(before: dict, then: dict) -> set:
     between *before*, the dataflow its first write found, and *then*, the one
     its last write left, but for :data:`_ONE_BY_ONE`. Between a plan's writes
     only its goal, its own nodes with everything in them and every connection
-    to them, and an outcomes list that one save of the list the earlier write
-    left gives on the dataflow the later write found, change without refusing
-    its Undo (:func:`_only_the_plan_between`), as when a connection drawn to
-    the plan's node fills an empty list. So each such field is the plan's, a
+    to them, the connections it drew, the scenarios it saved, and an outcomes
+    list that one save of the list the earlier write left gives on the
+    dataflow the later write found, change without refusing its Undo
+    (:func:`_only_the_plan_between`), as when a connection drawn to the
+    plan's node fills an empty list. So each such field is the plan's, a
     list a save changed between its writes among them."""
     return {name for name in (set(before) | set(then)) - _ONE_BY_ONE
             if not doc_mapping.same(before.get(name, doc_mapping.MISSING), then.get(name, doc_mapping.MISSING))}
@@ -1273,9 +1274,10 @@ def _outside_the_plan(dataflow: dict, change: dict, wrote: set, outcomes: dict |
 def _only_the_plan_between(user_key: str, project_id: str, earlier: dict, later: dict, change: dict) -> bool:
     """Whether what reached the log between two of a plan's points, *earlier*
     and *later*, changed nothing of the dataflow but its goal and the plan's
-    own nodes (``history.between``), which the plan's Undo does not compare:
-    the Undo removes those nodes with everything in them and every
-    connection to them, as :func:`_outside_the_plan` leaves them out. So an
+    own nodes, connections and scenarios (``history.between``), which the
+    plan's Undo does not compare: the Undo removes those nodes with
+    everything in them and every connection to them, as
+    :func:`_outside_the_plan` leaves them out with the rest. So an
     open tab's write into a node the plan just added, a setting its canvas
     gives the node, code typed there or a connection drawn to it, is the
     plan's. Both sides read each outcomes list as one save keeps it on the
