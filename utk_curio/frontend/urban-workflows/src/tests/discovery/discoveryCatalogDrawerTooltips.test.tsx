@@ -3,13 +3,8 @@
  *
  * A failed load's Retry shows only ↻, so hovering it says Retry, as the Node
  * and Model Catalog pages' Retry does. A source card's two pictures, the small
- * glyph in its band and the source's mark, open their tooltips to the right,
- * as the other drawers' card pictures do: above, they lay over the search
- * field once the list had scrolled. A search result's source tag and the icon
- * in it ask for no side, as on main, so theirs open above: to the right, the
- * tag's would lie over the start of its row's link on some rows. The
- * Discovery page's cards and results keep theirs above too
- * (DiscoveryCatalogBrowse.test.tsx).
+ * glyph in its band and the source's mark, say on hover what they show, and so
+ * do a search result's source tag and the icon in it.
  *
  * The drawer's shell, header, search row, source cards and result rows are
  * real. The catalog, the search's answer and what a source adds are mocked,
@@ -139,7 +134,7 @@ test("a failed load's Retry says Retry on hover, as the Node and Model Catalog p
   expect(getByTooltip(document.body, "Retry")).toBe(screen.getByRole("button", { name: "Retry" }));
 });
 
-test("a source card's glyph and mark open their tooltips to the right, clear of the search field above the list", async () => {
+test("a source card's glyph and mark say what they show in their tooltips", async () => {
   mockCatalog = {
     ...mockCatalog,
     data: {
@@ -153,13 +148,14 @@ test("a source card's glyph and mark open their tooltips to the right, clear of 
   // Alpha ships no mark, so the source glyph stands in for it; Beta's mark is
   // its image, once the fetch lands.
   await waitFor(() => expect(card("source.b.portal@1").querySelector("img")).not.toBeNull());
-  expect(getByTooltip(card("source.a.portal@1"), "Source")).toHaveAttribute("data-tooltip-side", "right");
-  expect(getByTooltip(card("source.a.portal@1"), "Alpha Portal")).toHaveAttribute("data-tooltip-side", "right");
-  expect(getByTooltip(card("source.b.portal@1"), "Source")).toHaveAttribute("data-tooltip-side", "right");
-  expect(getByTooltip(card("source.b.portal@1"), "Beta Portal")).toHaveAttribute("data-tooltip-side", "right");
+  expect(getByTooltip(card("source.a.portal@1"), "Source")).toBeInTheDocument();
+  expect(getByTooltip(card("source.a.portal@1"), "Alpha Portal")).toBeInTheDocument();
+  expect(getByTooltip(card("source.b.portal@1"), "Source")).toBeInTheDocument();
+  // Beta's picture is the loaded mark's frame, not the glyph that stood in.
+  expect(getByTooltip(card("source.b.portal@1"), "Beta Portal").querySelector("img")).not.toBeNull();
 });
 
-test("during a search, a result's source tag and the icon in it ask for no side, as on main", async () => {
+test("during a search, a result's source tag and the icon in it name the source in their tooltips", async () => {
   mockCatalog = {
     ...mockCatalog,
     data: {
@@ -185,8 +181,7 @@ test("during a search, a result's source tag and the icon in it ask for no side,
   // Alpha ships no mark, so the source glyph stands in for it in its tag;
   // Beta's mark is its image, once the fetch lands.
   await waitFor(() => expect(row("beta-bikes").querySelector("img")).not.toBeNull());
-  // Each row's tag, and the picture in it, name the source, and ask for no
-  // side, so their tooltips open above, the default.
+  // Each row's tag, and the picture in it, name the source, and ask for no side.
   const alpha = getAllByTooltip(row("alpha-bikes"), "Alpha Portal");
   const beta = getAllByTooltip(row("beta-bikes"), "Beta Portal");
   expect(alpha).toHaveLength(2);

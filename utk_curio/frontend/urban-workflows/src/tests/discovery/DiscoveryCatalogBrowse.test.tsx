@@ -239,9 +239,7 @@ describe('DiscoveryCatalogBrowse', () => {
     expect(tile.getByText('Token needed')).toBeInTheDocument();
   });
 
-  test("the page's cards ask for no side, so their glyph and mark keep their tooltips above", async () => {
-    // The canvas's drawer opens them to the right
-    // (discoveryCatalogDrawerTooltips.test.tsx); the page asks for no side.
+  test("a card's glyph and mark say what they show in their tooltips, and ask for no side", async () => {
     // Beta's mark is fetched with the token and shown through an object URL,
     // neither of which jsdom has: both stand in for this test alone.
     const globals = global as any;
@@ -354,8 +352,7 @@ describe('DiscoveryCatalogBrowse: federated search mode', () => {
     const row = document.querySelector('[data-discovery-resource]') as HTMLElement;
     expect(row).not.toBeNull();
     expect(within(row).getByText('Alpha Portal')).toBeInTheDocument();
-    // The tag and the icon in it ask for no side, so their tooltips open
-    // above, as in the canvas's drawer (discoveryCatalogDrawerTooltips.test.tsx).
+    // The tag and the icon in it name the portal, and ask for no side.
     const named = getAllByTooltip(row, 'Alpha Portal');
     expect(named).toHaveLength(2);
     named.forEach((el) => expect(el).not.toHaveAttribute('data-tooltip-side'));

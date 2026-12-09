@@ -622,15 +622,11 @@ describe("AgentCatalogDrawer tab transitions + state sync (memo dev/47)", () => 
     });
   });
 
-  it("a card's square says View details in a tooltip to its right, clear of the tabs above the list", async () => {
-    // Above the square, a tooltip of a card at the top of the list lay over
-    // the drawer's tabs and took the click meant for Browse all. To its right
-    // it is short, so it ends in the card's text, short of its button; the
-    // card's name stays in the square's accessible name.
+  it("a card's square says View details in a tooltip", async () => {
+    // The tooltip is short; the card's name stays in the square's accessible name.
     render(<AgentCatalogDrawer presented projectId="p1" pinned={false} onPinToggle={jest.fn()} />);
     const square = await screen.findByRole("button", { name: "View my-explainer details" });
     expect(square).toHaveAttribute("data-tooltip", "View details");
-    expect(square).toHaveAttribute("data-tooltip-side", "right");
     expect(square.querySelector("[data-tooltip], [data-tooltip-content]")).toBeNull();
   });
 

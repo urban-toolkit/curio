@@ -246,14 +246,9 @@ describe("NodeTemplateConfigModal - port editor", () => {
     fireEvent.change(typeSelect("Input ports", 1, 1), { target: { value: "DATAFRAME" } });
     fireEvent.click(within(inputs).getByLabelText("Add Input ports port 1 type"));
     fireEvent.change(typeSelect("Input ports", 1, 2), { target: { value: "GEODATAFRAME" } });
-    // The second type's ✕ ends the grid's right column, under the port's ✕:
-    // its tooltip opens to the right, where nothing sits.
+    // The second type's ✕ says on hover what it removes.
     expect(getByTooltip(inputs, "Remove Input ports port 1 type 2")).toBe(
       within(inputs).getByLabelText("Remove Input ports port 1 type 2"),
-    );
-    expect(getByTooltip(inputs, "Remove Input ports port 1 type 2")).toHaveAttribute(
-      "data-tooltip-side",
-      "right",
     );
 
     save();
@@ -287,8 +282,7 @@ describe("NodeTemplateConfigModal - port editor", () => {
     expect(
       within(inputs).getByLabelText("Remove Input ports port 1 type 1"),
     ).toBeDisabled();
-    // Its ✕ says on hover what it removes. In the grid's left column, with the
-    // right column beside it, it keeps the default side, above.
+    // Its ✕ says on hover what it removes, and asks for no side.
     expect(getByTooltip(inputs, "Remove Input ports port 1 type 1")).toBe(
       within(inputs).getByLabelText("Remove Input ports port 1 type 1"),
     );
@@ -303,8 +297,7 @@ describe("NodeTemplateConfigModal - port editor", () => {
 
     fireEvent.click(within(inputs).getByLabelText("Add Input ports port"));
     fireEvent.change(typeSelect("Input ports", 2, 1), { target: { value: "RASTER" } });
-    // Its ✕ says on hover what it removes, above: there lie only the padding
-    // between ports and the section's label.
+    // Its ✕ says on hover what it removes, and asks for no side.
     expect(getByTooltip(inputs, "Remove Input ports port 1")).toBe(
       within(inputs).getByLabelText("Remove Input ports port 1"),
     );

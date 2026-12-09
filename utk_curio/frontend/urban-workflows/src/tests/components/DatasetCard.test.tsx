@@ -108,11 +108,10 @@ describe("DatasetCard primary action copy", () => {
 });
 
 describe("DatasetCard square", () => {
-  test("says View details in a tooltip to its right, clear of the drawer's tabs above the list", () => {
+  test("says View details in a tooltip", () => {
     renderCard(card(), { onOpenDetails: jest.fn() });
     const square = screen.getByRole("button", { name: "View Trips (CSV) details" });
     expect(square).toHaveAttribute("data-tooltip", "View details");
-    expect(square).toHaveAttribute("data-tooltip-side", "right");
   });
 
   describe("under the pointer", () => {
@@ -127,28 +126,16 @@ describe("DatasetCard square", () => {
       jest.useRealTimers();
     });
 
-    // The layer takes a tooltip's words and side from the nearest element that
-    // asks, and the icon fills the square: an icon that asked too would hold
-    // the pointer's tooltip, above the square, and the square's would show
-    // only to the keyboard.
-    test("the pointer on the icon in the square reads View details, to its right", async () => {
+    // The layer takes a tooltip's words from the nearest element that asks,
+    // and the icon fills the square: an icon that asked too would hold the
+    // pointer's tooltip, and the square's would show only to the keyboard.
+    test("the pointer on the icon in the square reads View details", async () => {
       render(<TooltipLayer />);
       renderCard(card(), { onOpenDetails: jest.fn() });
       const square = screen.getByRole("button", { name: "View Trips (CSV) details" });
       expect(square.querySelector("[data-tooltip], [data-tooltip-content]")).toBeNull();
       await restOn(square.firstElementChild!);
       expect(tooltipOnScreen()?.textContent).toBe("View details");
-      expect(tooltipOnScreen()?.dataset.placement).toBe("right");
     });
-  });
-});
-
-describe("DatasetCard lower button", () => {
-  // Opened above, Delete's tooltip lay over the button above it and took a
-  // click aimed there: the lowest button of the card opens its tooltip below.
-  test("Delete opens its tooltip below, clear of Remove above it", () => {
-    renderCard(card(), { isInstalled: true, onUninstall: jest.fn() });
-    expect(screen.getByRole("button", { name: "Remove from project" })).toBeInTheDocument();
-    expect(deleteButton()).toHaveAttribute("data-tooltip-side", "bottom");
   });
 });

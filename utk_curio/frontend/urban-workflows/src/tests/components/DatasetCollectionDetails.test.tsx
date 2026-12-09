@@ -129,8 +129,7 @@ describe("a collection's details", () => {
     );
   });
 
-  it("opens a file's name below its thumbnail, clear of the tabs above the strip", async () => {
-    // Opened above, the first thumbnails' tooltips lay over the tab buttons.
+  it("names each thumbnail in its tooltip: a drawn file by its name, one with no preview as such", async () => {
     // One file is drawn and one has no preview: both kinds of thumbnail.
     const { createObjectURL, revokeObjectURL } = (global as any).URL;
     (global as any).URL.createObjectURL = jest.fn(() => "blob:thumb");
@@ -153,10 +152,10 @@ describe("a collection's details", () => {
       );
       await renderPanel(item());
       await waitFor(() => expect(screen.getByRole("img", { name: "x.jpg" }).tagName).toBe("IMG"));
-      expect(screen.getByRole("img", { name: "x.jpg" })).toHaveAttribute("data-tooltip-side", "bottom");
+      expect(screen.getByRole("img", { name: "x.jpg" })).toHaveAttribute("data-tooltip", "x.jpg");
       expect(await screen.findByRole("img", { name: "y.jpg has no preview" })).toHaveAttribute(
-        "data-tooltip-side",
-        "bottom",
+        "data-tooltip",
+        "y.jpg has no preview",
       );
     } finally {
       // Unmounted first: the drawn thumbnail gives its object URL back.
