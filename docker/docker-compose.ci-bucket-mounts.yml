@@ -6,10 +6,11 @@
 #
 # The job runs the backend's own self-test in it, from the checkout it mounts
 # read-only (scripts/bucket-mounts/ci_check.py), and reads the test mount as
-# curio-exec, an account it makes as Curio's image makes one, so the read shows
-# what node code can read. The self-test runs Curio's proxy in it too, at the
-# port the service's HTTPS_PROXY names; no other check does. Its healthcheck
-# waits for that account.
+# node code reads it: with fork isolation and curio-exec, an account it makes as
+# Curio's image makes one, as a uid of the accounts' range with curio-exec's
+# group, so the read shows what node code can read. The self-test runs Curio's
+# proxy in it too, at the port the service's HTTPS_PROXY names; no other check
+# does. Its healthcheck waits for that account.
 services:
   curio:
     image: python:3.12-alpine
@@ -21,6 +22,7 @@ services:
       CURIO_BUCKET_MOUNTS_DIR: /bucket-mounts
       CURIO_BUCKET_MOUNT_SOCKET: /run/curio-bucket-mounts/rc.sock
       CURIO_EXEC_USER: curio-exec
+      CURIO_ISOLATION: fork
     healthcheck:
       test: ["CMD", "id", "curio-exec"]
       interval: 2s

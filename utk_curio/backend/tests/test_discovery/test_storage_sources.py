@@ -604,6 +604,67 @@ class TestTheExecUserAudit:
         monkeypatch.setenv("CURIO_ISOLATION", "off")
         assert audit_folder_roots() == []
 
+    @staticmethod
+    def _as_each_account_runs(monkeypatch, tmp_path, execution_uid, execution_gid):
+        """Each account's node code runs as a system account of its own
+        (``isolation/accounts.py``), the execution account named
+        ``curio-exec`` being *execution_uid* and *execution_gid*, and every
+        folder above *tmp_path* passes others through, as a deployment's
+        folders above a source's do."""
+        import pwd
+        import stat
+
+        from utk_curio.sandbox.isolation import exec_folders
+
+        class _Execution:
+            pw_uid, pw_gid = execution_uid, execution_gid
+
+        monkeypatch.setattr(pwd, "getpwnam", lambda name: _Execution)
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        monkeypatch.setenv("CURIO_EXEC_USER", "curio-exec")
+        monkeypatch.setattr(exec_folders, "confined_uid", lambda: execution_uid)
+        current = tmp_path
+        while str(current) != os.path.dirname(str(current)):
+            mode = stat.S_IMODE(os.stat(current).st_mode)
+            if not mode & stat.S_IXOTH:
+                os.chmod(current, mode | stat.S_IXGRP | stat.S_IXOTH)
+            current = current.parent
+
+    def test_a_folder_only_the_execution_account_reads_is_named_where_each_account_runs_as_its_own(
+        self, discovery_dir, tmp_path, monkeypatch,
+    ):
+        """There node code reads as a uid of the accounts' range, with the
+        execution account's group, never as the execution account: a folder
+        only that account reads is one whose nodes fail."""
+        from utk_curio.backend.app.discovery.infrastructure.storage import audit_folder_roots
+
+        own = write_files(tmp_path / "own", {"a.jpg": b"\xff\xd8\xff"})
+        os.chmod(own / "a.jpg", 0o644)
+        os.chmod(own, 0o700)
+        write_source(discovery_dir, SOURCE, a_storage_manifest(own, [
+            {"id": "pics", "name": "Pics", "kind": "images", "path": "*"}
+        ]))
+        self._as_each_account_runs(monkeypatch, tmp_path, os.getuid(), os.getgid() + 4242)
+
+        warnings = audit_folder_roots()
+
+        assert [warning for warning in warnings if SOURCE in warning and str(own) in warning], warnings
+
+    def test_a_folder_the_execution_group_reads_is_not_named_where_each_account_runs_as_its_own(
+        self, discovery_dir, tmp_path, monkeypatch,
+    ):
+        from utk_curio.backend.app.discovery.infrastructure.storage import audit_folder_roots
+
+        shared = write_files(tmp_path / "shared", {"a.jpg": b"\xff\xd8\xff"})
+        os.chmod(shared / "a.jpg", 0o640)
+        os.chmod(shared, 0o750)
+        write_source(discovery_dir, SOURCE, a_storage_manifest(shared, [
+            {"id": "pics", "name": "Pics", "kind": "images", "path": "*"}
+        ]))
+        self._as_each_account_runs(monkeypatch, tmp_path, os.getuid() + 4242, os.stat(shared).st_gid)
+
+        assert [warning for warning in audit_folder_roots() if SOURCE in warning] == []
+
 
 class TestNarrowingARow:
     def _added(self, client, auth, resource_id, **body):

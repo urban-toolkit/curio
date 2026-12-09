@@ -172,6 +172,39 @@ def test_a_deployment_that_can_isolate_does(linux_host, has_exec_account):
     assert os.environ["CURIO_EXEC_USER"] == "curio-exec"
 
 
+def test_a_start_where_each_account_runs_as_its_own_names_system_entries_in_their_range(
+    linux_host, has_exec_account, monkeypatch,
+):
+    """Where each account's node code runs as a system account of its own
+    (``sandbox/isolation/accounts.py``), the launcher's log names each system
+    account and group whose uid or gid is one of that range, by its name and
+    number, read through ``pwd`` and ``grp``, and the start goes on."""
+    import grp
+    import pwd
+
+    from utk_curio.cli import environment
+
+    said = []
+    monkeypatch.setattr(environment, "log_warning", said.append)
+    monkeypatch.setattr(pwd, "getpwall", lambda: [
+        SimpleNamespace(pw_name="curio-exec", pw_uid=999, pw_gid=999),
+        SimpleNamespace(pw_name="range-uid", pw_uid=2_000_041, pw_gid=100),
+        SimpleNamespace(pw_name="range-gid", pw_uid=1001, pw_gid=35_554_431),
+    ])
+    monkeypatch.setattr(grp, "getgrall", lambda: [
+        SimpleNamespace(gr_name="staff", gr_gid=50),
+        SimpleNamespace(gr_name="range-group", gr_gid=18_777_216),
+    ])
+
+    set_environment_variables(**BASE, deploy=True)
+
+    assert os.environ["CURIO_ISOLATION"] == "fork"
+    named = [line for line in said if line.startswith("The system ")]
+    for name, number in (("range-uid", "2000041"), ("range-gid", "35554431"), ("range-group", "18777216")):
+        assert [line for line in named if name in line and number in line], said
+    assert len(named) == 3, named
+
+
 def test_a_local_launch_does_not_isolate_even_where_it_could(
     linux_host, has_exec_account,
 ):

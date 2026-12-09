@@ -225,7 +225,12 @@ def audit_folder_roots(log=logger) -> list[str]:
 
     Under fork isolation a node runs as the execution user and reads a folder
     collection's files by path, so a root that user cannot read is a
-    collection whose nodes fail. Checked once at boot; returns the warnings.
+    collection whose nodes fail. Where each account runs as a system account
+    of its own (``isolation/accounts.py``), a node reads as a uid of the
+    accounts' range with the execution user's group instead, so the question
+    is asked of a uid of the range that owns nothing there, with that group
+    alone (:func:`_node_code_reader`). Checked once at boot; returns the
+    warnings.
     """
     if (os.environ.get("CURIO_ISOLATION") or "").strip().lower() != "fork":
         return []
@@ -238,7 +243,7 @@ def audit_folder_roots(log=logger) -> list[str]:
         entry = pwd.getpwnam(user)
     except (ImportError, KeyError):
         return []
-    gids = {entry.pw_gid} | set(os.getgrouplist(user, entry.pw_gid)) if hasattr(os, "getgrouplist") else {entry.pw_gid}
+    uid, gids, user = _node_code_reader(user, entry)
     from utk_curio.backend.app.discovery.domain.manifest import ManifestError, load_source_manifest_from_dir
 
     warnings = []
@@ -257,9 +262,9 @@ def audit_folder_roots(log=logger) -> list[str]:
             where = f" ({exc.path})" if exc.path else ""
             warnings.append(f"{manifest.dir_name}: {exc}{where}")
             continue
-        blocked = unreadable_part(root, entry.pw_uid, gids)
+        blocked = unreadable_part(root, uid, gids)
         if blocked is None:
-            blocked = _unreadable_sample(root, entry.pw_uid, gids)
+            blocked = _unreadable_sample(root, uid, gids)
         if blocked is not None:
             warnings.append(
                 f"{manifest.dir_name}: {user} cannot read {blocked}, so nodes cannot open "
@@ -268,6 +273,21 @@ def audit_folder_roots(log=logger) -> list[str]:
     for warning in warnings:
         log.warning("Discovery Catalog folder source %s", warning)
     return warnings
+
+
+def _node_code_reader(user: str, entry) -> tuple[int, set[int], str]:
+    """``(uid, groups, words)`` of who a node reads a folder source as: the
+    execution user *user*, whose ``pwd`` entry is *entry*, with its groups;
+    or, where each account runs as a system account of its own
+    (``exec_folders.confined_uid``), a uid of the accounts' range that owns
+    nothing there, ``accounts.NO_ACCOUNT``, with the execution user's group
+    alone, as every run carries it (``accounts.groups_for``)."""
+    from utk_curio.sandbox.isolation import accounts, exec_folders
+
+    if exec_folders.confined_uid() is not None:
+        return accounts.NO_ACCOUNT, {entry.pw_gid}, "the system accounts node code runs as"
+    gids = {entry.pw_gid} | set(os.getgrouplist(user, entry.pw_gid)) if hasattr(os, "getgrouplist") else {entry.pw_gid}
+    return entry.pw_uid, gids, user
 
 
 def _unreadable_sample(root: Path, uid: int, gids: set[int]) -> Path | None:
