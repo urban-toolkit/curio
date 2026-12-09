@@ -25,7 +25,8 @@ functions :data:`NAMES_NONE` lists pass it, each with why. A function
 request calls it, and its read is made for the account signed in to that
 request (``reads._made_for``). A client's call whose path is no constant is
 made only in a function :data:`OTHER_PATHS` lists, and a read route is read
-by its URL only in a function :data:`BY_URL` lists.
+by a URL the call writes out (:func:`_reads_by_url`) only in a function
+:data:`BY_URL` lists.
 
 A function is found by its name: through an import of it or of its module,
 with ``as`` or not, at the module's top or in a function, or as the module's
@@ -268,7 +269,11 @@ def _path_of(call: ast.Call):
 
 
 def _reads_by_url(call: ast.Call) -> bool:
-    """Whether *call*'s first argument is a URL that ends in a read route."""
+    """Whether *call*'s first argument is a URL that ends in a read route,
+    written out in the call: an f-string whose last part is a constant, or a
+    constant string that names its scheme. A URL that a helper builds, such
+    as ``sandbox_artifacts._sandbox_url("/get")``, or that a name holds, is
+    not seen."""
     first = call.args[0] if call.args else None
     if isinstance(first, ast.JoinedStr) and first.values and isinstance(first.values[-1], ast.Constant):
         text = str(first.values[-1].value)
