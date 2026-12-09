@@ -235,8 +235,7 @@ def provision_user_node_deps(
     A check before the install that cannot run hands pip every library
     (:func:`_failures_before_an_install`).
     """
-    overlay = packages_backend_runtime.user_node_overlay_dir(user_key)
-    overlay.mkdir(parents=True, exist_ok=True)
+    overlay = packages_backend_runtime.make_user_node_overlay_dir(user_key)
     installed: list[str] = []
     with packages_pip_runner.for_account(user_key):
         with target_lock(user_key, NODE_OVERLAY_LOCK):

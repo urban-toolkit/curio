@@ -280,6 +280,27 @@ def user_node_overlay_dir(user_key: str) -> Path:
     return node_overlays_dir() / "users" / str(user_key)
 
 
+def make_user_node_overlay_dir(user_key: str) -> Path:
+    """:func:`user_node_overlay_dir`, made where it is not there, with each
+    folder above it that is not there either, ``0755`` whatever the creation
+    mask: every account's runs read the libraries, and only the server writes
+    them or the folders that hold them. A folder that is there keeps its
+    mode."""
+    overlay = user_node_overlay_dir(user_key)
+    missing = []
+    folder = overlay
+    while not folder.is_dir() and folder.parent != folder:
+        missing.append(folder)
+        folder = folder.parent
+    for made in reversed(missing):
+        try:
+            os.mkdir(made, 0o700)
+        except FileExistsError:
+            continue  # made by another start or request: it keeps its mode
+        os.chmod(made, 0o755)
+    return overlay
+
+
 def shared_data_dir() -> Path:
     """The sandbox's shared data folder, ``CURIO_SHARED_DATA`` from the
     launch folder, resolved: beside it are the accounts' node libraries

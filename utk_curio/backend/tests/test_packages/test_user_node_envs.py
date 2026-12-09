@@ -14,6 +14,9 @@ contract.
 """
 from __future__ import annotations
 
+import os
+import stat
+
 import pytest
 
 from utk_curio.backend.app.packages.infrastructure import backend_runtime as rt
@@ -107,6 +110,27 @@ class TestWhereTheDepsLand:
 
         assert [c[0] for c in pip_calls] == ["target"]
         assert str(rt.user_node_overlay_dir("7")) == pip_calls[0][2]
+
+    def test_an_accounts_library_folder_is_made_0755_whatever_the_creation_mask(
+        self, isolated, pip_calls, probe_says_missing, launch_tree,
+    ):
+        """The folder of an account's node libraries, and the folders that
+        hold every account's, are made 0755 whatever the creation mask: every
+        account's runs read them, and only the server writes them."""
+        tree = rt.user_node_overlay_dir("7")
+        assert not rt.node_overlays_dir().exists()
+
+        previous = os.umask(0)
+        try:
+            provisioning.provision_python_deps("7", "ai.test.demo@1", _Manifest({"humanize": ""}))
+        finally:
+            os.umask(previous)
+
+        modes = {
+            str(folder.relative_to(launch_tree)): oct(stat.S_IMODE(folder.stat().st_mode))
+            for folder in (tree.parent.parent, tree.parent, tree)
+        }
+        assert set(modes.values()) == {oct(0o755)}, modes
 
     def test_two_users_get_two_trees(
         self, isolated, pip_calls, probe_says_missing, launch_tree,

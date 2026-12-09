@@ -259,8 +259,7 @@ def install_user_library(user_key: str, name: str, version: str):
     deps = {name: version}
     if not packages_backend_runtime.per_user_node_envs():
         return packages_pip_runner.install_python_deps(deps)
-    overlay = packages_backend_runtime.user_node_overlay_dir(user_key)
-    overlay.mkdir(parents=True, exist_ok=True)
+    overlay = packages_backend_runtime.make_user_node_overlay_dir(user_key)
     with target_lock(user_key, packages_provisioning.NODE_OVERLAY_LOCK), \
             packages_pip_runner.for_account(user_key):
         # In front of the image's libraries, which win where they meet the

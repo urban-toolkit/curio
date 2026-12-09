@@ -348,8 +348,7 @@ def _install_user_node_deps_at_boot(user_key: str, entries) -> None:
         )
     if not merged:
         return
-    overlay = backend_runtime.user_node_overlay_dir(user_key)
-    overlay.mkdir(parents=True, exist_ok=True)
+    overlay = backend_runtime.make_user_node_overlay_dir(user_key)
     try:
         taken_out = give_way_to_the_image(user_key)
     except (PipInstallError, OSError) as exc:
