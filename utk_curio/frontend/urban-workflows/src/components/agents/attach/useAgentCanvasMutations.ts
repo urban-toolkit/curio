@@ -145,11 +145,15 @@ export function useAgentCanvasMutations(): void {
 
   // #662: scenarios the apply saved join the canvas's, which a save writes;
   // one the canvas holds already takes the saved one's place. An Undo's
-  // scenarios leave (*removed*), in the same write.
+  // scenarios leave (*removed*), in the same write. A change that saves none
+  // and takes none away leaves the canvas's scenarios unread, and a context
+  // that holds none (a canvas whose operations are stood in for) reads as none.
   const joinSaved = (saved: Scenario[] | undefined, removed?: string[]) => {
+    if (!saved?.length && !removed?.length) return;
+    const held = scenarios ?? [];
     const gone = new Set(removed ?? []);
-    if (!saved?.length && !scenarios.some((s) => gone.has(s.id))) return;
-    setScenarios(joinScenarios(scenarios, saved ?? []).filter((s) => !gone.has(s.id)));
+    if (!saved?.length && !held.some((s) => gone.has(s.id))) return;
+    setScenarios(joinScenarios(held, saved ?? []).filter((s) => !gone.has(s.id)));
   };
 
   // The goal the plan gave a dataflow that had none, or the one its Undo put

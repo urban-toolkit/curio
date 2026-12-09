@@ -8,9 +8,11 @@ but the dataflow itself. For the reads that take it, ``graphContext``,
 the graph here, the text dataflow.read answers with (``tools.dataflow_view``):
 its nodes without their code, read from the dataflow as it is now, so a
 node nobody saved yet is in it, and fitted to what the run context's bound
-(``policy.CONTEXT_MAX_CHARS``) leaves after the lines the browser sent. An
-agent reads a node's code with node.read; a node's own snapshot, which the
-browser sends for ``targetContext`` on a node, keeps its code.
+(``policy.CONTEXT_MAX_CHARS``) leaves after the lines the browser sent, or
+left out whole, with a line that says so, when even what the fit never
+sheds passes that room. An agent reads a node's code with node.read; a
+node's own snapshot, which the browser sends for ``targetContext`` on a
+node, keeps its code.
 
 A tab opened before this sent the whole dataflow, code and all, as one line
 labelled ``Current Trill:``; that line is left out, and the graph is sent in
@@ -83,8 +85,12 @@ def compose(user_key: str, project_id: str, manifest, target: Mapping | None,
     sent (*run_context*), less a whole dataflow an old tab sends, then, for
     an agent whose reads take it (:func:`takes_the_graph`), the dataflow's
     graph under its frame line, fitted to the room the bound leaves after
-    those lines, so a context within the bound never cuts its JSON. None
-    when there is nothing to say."""
+    those lines. When even what the fit never sheds (the connections, the
+    scenarios and what ran) passes that room, the graph is left out whole,
+    and a line before those lines says so and that dataflow.read reads it:
+    the bound, which cuts those lines when they pass it, keeps that line. So
+    the context never cuts the graph's JSON. None when there is nothing to
+    say."""
     sent = without_a_whole_dataflow(run_context)
     if manifest is None or not takes_the_graph(manifest.inputs_reads, target):
         return sent
@@ -94,4 +100,7 @@ def compose(user_key: str, project_id: str, manifest, target: Mapping | None,
     graph = tools.dataflow_view(user_key, project_id, bound=max(room, 0))
     if graph is None:
         return sent
+    if len(graph) > room:
+        # The fit shed all it can, and what is left passes the room.
+        return "\n".join(part for part in (agent_text.message("turn.graph-left-out"), sent) if part)
     return "\n".join(part for part in (sent, frame, graph) if part)

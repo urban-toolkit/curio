@@ -1727,6 +1727,10 @@ the worked example {key} is not available in this project; call examples.read wi
 
 …[truncated: context exceeded the run-context bound]
 
+## turn.graph-left-out
+
+[the dataflow's graph is left out of this context, which has no room for even its connections, scenarios and run statuses; dataflow.read reads it]
+
 ## turn.cut-at-output-limit
 
 *Cut off: the model's server stopped this reply at its limit of {limit} tokens, before the model finished it.*

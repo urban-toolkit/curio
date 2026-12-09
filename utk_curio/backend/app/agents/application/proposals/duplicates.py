@@ -75,10 +75,12 @@ def _values(user_key: str, project_id: str, raw: object, scenario: dict, members
     """The copies' widget values, by original node id, each judged by its
     widget's rule as ``node.settings.write`` judges it; the widgets their
     templates declare that a node holds none of yet, which its copy takes
-    first; the card's line of each value; and the problems."""
-    if raw is None:
+    first; the card's line of each value; and the problems. An empty map
+    sets no value, as a call without one does, and as a plan's duplicate
+    reads one."""
+    if raw is None or raw == {}:
         return {}, {}, [], []
-    if not isinstance(raw, dict) or not raw:
+    if not isinstance(raw, dict):
         return {}, {}, [], [agent_text.message("scenario-duplicate.values-not-map")]
     values: dict = {}
     adds: dict = {}
