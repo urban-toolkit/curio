@@ -11,21 +11,28 @@ again only when what the run's own model call raised says its server failed
 it in a way a later try may not meet; Curio's own error shows at once. An
 error of the HTTP library says so by its kind, raised bare or as the cause
 of the SDK's own connection error: one that says Curio's own request was
-wrong, its base URL's scheme or the request itself, is Curio's error. And
-each seam takes the parameters of the function it wraps, which a test here
-checks for every one, so the next change to a function cannot break its seam
-quietly.
+wrong, its base URL's scheme or the request itself, is Curio's error. It
+says so too when the call sent a key, as every real evaluation's does: what
+such a call raises is scrubbed of the key, which takes off the error it was
+raised from, words and all, and the kinds of those errors are kept on it.
+And each seam takes the parameters of the function it wraps, which a test
+here checks for every one, so the next change to a function cannot break its
+seam quietly.
 
 Each run is the worker's own (``Worker.run``, its seams installed as a
-worker's are), on the scripted provider (``testing_provider``). New names are
-read inside each test, so this module imports on a checkout without them and
-each test fails on its own.
+worker's are), on the scripted provider (``testing_provider``), but for the
+calls that send a key: those go through ``providers.run_chat_turn`` and its
+stream to the OpenAI SDK itself, on a transport that fails every request.
+New names are read inside each test, so this module imports on a checkout
+without them and each test fails on its own.
 """
 
 from __future__ import annotations
 
 import inspect
 import json
+import random
+import string
 import types
 
 import pytest
@@ -197,6 +204,137 @@ def test_an_http_error_is_its_servers_failure_by_its_kind_bare_or_as_the_sdks_ca
     said = "the run answered 502: agent run failed: the model's call failed"
     assert skill_eval_worker._transient(502, said, failure) is tried_again, (
         f"{name}, {raised}: {'not ' if tried_again else ''}tried again")
+
+
+#: The HTTP library's errors a keyed call's SDK error is raised from here:
+#: two that say Curio's own request was wrong, and one that says its server
+#: refused the connection.
+KEYED_CAUSES = [("UnsupportedProtocol", False), ("LocalProtocolError", False), ("ConnectError", True)]
+#: The words of the HTTP library's error, which nothing the call raises keeps.
+CAUSE_WORDS = "the call failed"
+
+
+def _a_key() -> str:
+    """A key as long as a provider's, ``sk-`` and 48 letters and digits,
+    built here and the same on every run."""
+    pick = random.Random(1763)
+    return "sk-" + "".join(pick.choice(string.ascii_letters + string.digits) for _ in range(48))
+
+
+def _every_request_fails(monkeypatch, name: str):
+    """The OpenAI SDK's client sends each request through a transport of its
+    own HTTP library (httpx2) that raises that library's error *name*, so the
+    SDK raises its own connection error from it, as it does for a real one.
+    A request the turn sends again goes again at once. The requests sent, as
+    a list, and an OpenAI-compatible endpoint's configuration with a key of a
+    provider's length (:func:`_a_key`)."""
+    import importlib
+
+    import openai
+
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    http = importlib.import_module(openai.DefaultHttpxClient.__mro__[1].__module__.split(".")[0])
+    sent: list = []
+
+    def handler(request):
+        sent.append(request)
+        raise getattr(http, name)(CAUSE_WORDS, request=request)
+
+    real = openai.OpenAI
+
+    def make(**settings):
+        return real(**{**settings, "max_retries": 0, "http_client": http.Client(transport=http.MockTransport(handler))})
+
+    monkeypatch.setattr(openai, "OpenAI", make)
+    monkeypatch.setattr(providers, "_RESEND_WAITS_S", (0.0, 0.0))
+    config = providers.ProviderConfig(api_key=_a_key(), api_type="openai_compatible",
+                                      base_url="http://endpoint.invalid/v1", model="test-model")
+    return sent, config
+
+
+def _holds_no_key_and_no_cause(failure: BaseException, key: str) -> None:
+    """*failure*, what a call that sent *key* raised, holds neither that key
+    nor the error it was raised from, nor that error's words, in its words,
+    its arguments or any text it keeps."""
+    assert failure.__cause__ is None, repr(failure.__cause__)
+    texts = [value for value in vars(failure).values() if isinstance(value, (str, bytes, list, tuple, dict))]
+    for held in (str(failure), repr(failure.args), repr(texts)):
+        assert key not in held, held
+        assert CAUSE_WORDS not in held, held
+
+
+@pytest.mark.parametrize("name, tried_again", KEYED_CAUSES)
+def test_a_keyed_runs_sdk_error_is_tried_again_by_the_kind_it_was_raised_from(monkeypatch, name, tried_again):
+    """A run's own model call goes through ``providers.run_chat_turn`` with a
+    key, as every real evaluation's does, and the seam keeps what it raised
+    (``_Seams.failed``). That is the SDK's own connection error, scrubbed of
+    the key, which takes off the error it was raised from, with its words.
+    The run is tried again by that error's kind all the same: not when it
+    says Curio's own request was wrong, as when the endpoint's base URL has
+    a scheme the HTTP library cannot send; yes when the server refused the
+    connection. Before the fix every such error was tried again, read as a
+    connection the SDK lost."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+    from utk_curio.tools import skill_eval_worker
+
+    sent, config = _every_request_fails(monkeypatch, name)
+    _taken_off_after(monkeypatch)
+    seams = skill_eval_worker._Seams()
+    seams.install()
+    with pytest.raises(Exception) as raised:
+        providers.run_chat_turn(config, [{"role": "user", "content": MESSAGE}])
+    assert sent, "the SDK sent no request"
+    failure = raised.value
+    assert seams.failed is failure
+    assert type(failure).__name__ == "APIConnectionError", repr(failure)
+    _holds_no_key_and_no_cause(failure, config.api_key)
+    said = "the run answered 502: agent run failed: the model's call failed"
+    assert skill_eval_worker._transient(502, said, seams.failed) is tried_again, (
+        f"{name}: {'not ' if tried_again else ''}tried again")
+
+
+@pytest.mark.parametrize("name, tried_again", KEYED_CAUSES)
+def test_a_keyed_streams_sdk_error_says_whose_failure_it_was_by_the_kind_it_was_raised_from(
+        monkeypatch, name, tried_again):
+    """The same through the streamed turn (``providers.stream_chat_turn``),
+    whose failure is scrubbed of the key as a whole turn's is."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+    from utk_curio.tools import skill_eval_worker
+
+    sent, config = _every_request_fails(monkeypatch, name)
+    with pytest.raises(Exception) as raised:
+        list(providers.stream_chat_turn(config, [{"role": "user", "content": MESSAGE}]))
+    assert sent, "the SDK sent no request"
+    failure = raised.value
+    assert type(failure).__name__ == "APIConnectionError", repr(failure)
+    _holds_no_key_and_no_cause(failure, config.api_key)
+    assert skill_eval_worker._server_failed(failure) is tried_again, (
+        f"{name}: {'not ' if tried_again else ''}its server's failure")
+
+
+@pytest.mark.parametrize("name, tried_again", KEYED_CAUSES)
+def test_a_keyed_grade_is_asked_again_by_the_kind_its_sdk_error_was_raised_from(
+        monkeypatch, tmp_path, name, tried_again):
+    """The grader's call goes through ``providers.run_chat_turn`` with the
+    endpoint's key too. A grade whose SDK error was raised from an error
+    that says Curio's own request was wrong ends at once, its one attempt
+    counted; one raised from a connection the server refused is asked again,
+    every attempt. Before the fix every such grade was asked three times."""
+    from utk_curio.tools import skill_eval_worker
+
+    sent, config = _every_request_fails(monkeypatch, name)
+    monkeypatch.setattr(skill_eval_worker, "RETRY_WAITS_S", (0, 0))
+    monkeypatch.setattr(skill_eval_worker.provider_config, "resolve_llm", lambda *args, **kwargs: config)
+    worker = skill_eval_worker.Worker.__new__(skill_eval_worker.Worker)
+    worker.results, worker.user_key = tmp_path, "grader"
+    worker.endpoint = types.SimpleNamespace(model=config.model)
+    grading = worker._grade(_task(), {"reply": MESSAGE}, {"changed": {}})
+    assert sent, "the SDK sent no request"
+    assert "assertion_results" not in grading and grading.get("error"), grading
+    expected = skill_eval_worker.GRADER_ATTEMPTS if tried_again else 1
+    assert grading["grader"]["attempts"] == expected, grading
+    assert config.api_key not in json.dumps(grading)
 
 
 def test_a_run_curios_own_error_failed_is_not_tried_again(

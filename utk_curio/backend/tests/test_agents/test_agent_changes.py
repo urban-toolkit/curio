@@ -14,6 +14,7 @@ test.
 """
 from __future__ import annotations
 
+import copy
 import json
 
 import pytest
@@ -1041,6 +1042,414 @@ class TestUndoByKind:
         user, token = user_and_token
         project, att = _setup(client, user, token)
         assert _undo(client, token, project, att, "no-such-change").status_code == 404
+
+
+def _plain(node_id: str, title: str, x: int) -> dict:
+    """A node with no connections of its own, titled *title*."""
+    return {"id": node_id, "type": CA, "title": title, "goal": f"Keep the {title.lower()}", "content": "return 0",
+            "x": x, "y": 300}
+
+
+def _scenario(scenario_id: str, name: str, nodes: list, color: str, *, context=(), outcomes=()) -> dict:
+    """A scenario as a person writes it, with its context and outcomes."""
+    return {"id": scenario_id, "name": name, "color": color, "nodes": list(nodes), "context": list(context),
+            "outcomes": list(outcomes)}
+
+
+def _edge(edge_id: str, source: str, target: str, circle: str = "in") -> dict:
+    return {"id": edge_id, "source": source, "target": target, "sourceHandle": "out", "targetHandle": circle}
+
+
+def _rows(flow: dict) -> list[tuple]:
+    """Each scenario of *flow*, in order: its id, name, nodes, context and outcomes."""
+    return [(s["id"], s["name"], s["nodes"], s["context"], s["outcomes"]) for s in flow.get("scenarios") or []]
+
+
+def _named(listed, count: str) -> list:
+    """*listed* with ``count`` standing for the plan's node, *count*."""
+    return [count if node == "count" else node for node in listed]
+
+
+#: The kinds of plan of fix round 3's table, by what the plan's writes do to
+#: the scenarios: it fills a list only, cuts a list only, writes the
+#: scenarios, or changes no scenario.
+PLAN_KINDS = ("fills", "cuts", "writes", "none")
+#: The table's later edits, made after the plan or, for one, while it lands.
+LATER_EDITS = ("rename", "pick-its-node", "pick-only-its-connection-feeds", "pick-all-it-feeds",
+               "box-a-listed-node", "its-node-deleted", "another-node-deleted", "its-connection-deleted",
+               "connection-to-its-node", "connection-to-its-node-while-it-lands", "scenario-naming-its-node")
+#: The cells whose Undo is refused, with nothing changed; every other is taken.
+REFUSED = frozenset({
+    ("writes", "rename"), ("writes", "box-a-listed-node"),
+    *((kind, edit) for kind in PLAN_KINDS for edit in (
+        "pick-its-node", "pick-only-its-connection-feeds", "another-node-deleted", "scenario-naming-its-node")),
+})
+#: The name a rename gives.
+RENAMED = "Renamed after the plan"
+
+
+def _plan_kind(kind: str) -> dict:
+    """The dataflow of *kind*: its nodes beside the loader and ``sum``, its
+    connections and the person's scenarios, every scenario on a node that
+    feeds nothing but through the plan's connections or its own; the plan;
+    each scenario's context and outcomes once the plan landed (``count`` is
+    the plan's node); and what each later edit does on it: the scenario a
+    rename renames, the list a pick picks and what it picks, the node a new
+    scenario boxes, the node another deletion takes, the plan's connection
+    a deletion takes, and the connection drawn to the plan's node (its
+    source, its circle, and the scenario whose empty list it fills)."""
+    count = {"ref": "c", "nodeType": CA, "title": "Count", "intent": "count what comes in"}
+    if kind == "fills":
+        return {
+            "nodes": [_note(), _plain("map", "Map", 0)],
+            "edges": [_edge("e1", "load", "sum")],
+            "scenarios": [_scenario("s1", "Cool roofs", ["note"], "#4477aa"),
+                          _scenario("s3", "Summed", ["sum"], "#aa7744")],
+            "plan": {"goal": "count the notes", "nodes": [count],
+                     "edges": [{"from": "note", "to": "c"}, {"from": "note", "to": "map"}]},
+            "landed": {"s1": ([], ["map", "count"]), "s3": ([], [])},
+            "renamed": "s1", "picked": "s1", "pick-its-node": ["count"],
+            "pick-only-its-connection-feeds": ["map"], "pick-all-it-feeds": (False, "s1", ["map", "count"]),
+            "boxed": "map", "deleted": "map", "its-connection": ("note", "map"), "drawn": ("sum", "in_1", "s3"),
+        }
+    if kind == "cuts":
+        return {
+            "nodes": [_note(), _plain("map", "Map", 0), _plain("chart", "Chart", 400), _plain("extra", "Extra", 800)],
+            "edges": [_edge("e1", "load", "sum"), _edge("e2", "load", "map"), _edge("e3", "load", "chart")],
+            "scenarios": [_scenario("s2", "Loaded", ["load"], "#4477aa", outcomes=["sum", "map", "chart"]),
+                          _scenario("s1", "Cool roofs", ["note"], "#aa7744")],
+            "plan": {"goal": "count the sums", "nodes": [count],
+                     "edges": [{"from": "sum", "to": "c"}, {"from": "sum", "to": "extra"}], "removeEdges": ["e2"]},
+            "landed": {"s2": ([], ["sum", "chart"]), "s1": ([], [])},
+            "renamed": "s2", "picked": "s2", "pick-its-node": ["sum", "chart", "count"],
+            "pick-only-its-connection-feeds": ["sum", "chart", "extra"], "pick-all-it-feeds": (True, "s1", ["count"]),
+            "boxed": "chart", "deleted": "chart", "its-connection": ("sum", "extra"), "drawn": ("note", "in_1", "s1"),
+        }
+    if kind == "writes":
+        return {
+            "nodes": [_note(), _plain("map", "Map", 0), _plain("extra", "Extra", 800)],
+            "edges": [_edge("e1", "load", "sum")],
+            "scenarios": [_scenario("s1", "Cool roofs", ["note"], "#4477aa"),
+                          _scenario("s3", "Summed", ["sum"], "#aa7744", context=["load"]),
+                          _scenario("s5", "Extras", ["extra"], "#77aa44")],
+            "plan": {"goal": "count the sums", "nodes": [count],
+                     "edges": [{"from": "sum", "to": "c"}, {"from": "note", "to": "map"}, {"from": "map", "to": "c"}],
+                     "removeNodes": ["load"]},
+            "landed": {"s1": ([], ["map", "count"]), "s3": ([], ["count"]), "s5": ([], [])},
+            "renamed": "s1", "picked": "s1", "pick-its-node": ["count"],
+            "pick-only-its-connection-feeds": ["map"], "pick-all-it-feeds": (False, "s1", ["map", "count"]),
+            "boxed": "map", "deleted": "map", "its-connection": ("note", "map"), "drawn": ("extra", "in_2", "s5"),
+        }
+    return {
+        "nodes": [_note(), _plain("map", "Map", 0)],
+        "edges": [_edge("e1", "load", "sum")],
+        "scenarios": [_scenario("s3", "Loaded", ["load"], "#4477aa", outcomes=["sum"]),
+                      _scenario("s1", "Cool roofs", ["note"], "#aa7744")],
+        "plan": {"goal": "count the maps", "nodes": [count],
+                 "edges": [{"from": "load", "to": "map"}, {"from": "map", "to": "c"}]},
+        "landed": {"s3": ([], ["sum"]), "s1": ([], [])},
+        "renamed": "s1", "picked": "s3", "pick-its-node": ["sum", "count"],
+        "pick-only-its-connection-feeds": ["sum", "map"], "pick-all-it-feeds": (True, "s1", ["count"]),
+        "boxed": "sum", "deleted": "sum", "its-connection": ("load", "map"), "drawn": ("note", "in_1", "s1"),
+    }
+
+
+def _later_edit(kind: str, edit: str, count: str):
+    """The person's *edit*, a row of the table, after a plan of *kind* whose
+    node is *count*: a change for :func:`_person_writes`."""
+    case = _plan_kind(kind)
+    source, circle, _ = case["drawn"]
+
+    def scenario(flow, scenario_id):
+        return next(s for s in flow["scenarios"] if s["id"] == scenario_id)
+
+    def change(flow):
+        if edit == "rename":
+            scenario(flow, case["renamed"])["name"] = RENAMED
+        elif edit in ("pick-its-node", "pick-only-its-connection-feeds"):
+            scenario(flow, case["picked"])["outcomes"] = _named(case[edit], count)
+        elif edit == "pick-all-it-feeds":
+            connects, scenario_id, listed = case[edit]
+            if connects:
+                flow["edges"].append(_edge(f"{source}-to-count", source, count, circle))
+            scenario(flow, scenario_id)["outcomes"] = _named(listed, count)
+        elif edit == "box-a-listed-node":
+            flow["scenarios"].append(_scenario("s4", "Boxed", [case["boxed"]], "#44aa77"))
+        elif edit in ("its-node-deleted", "another-node-deleted"):
+            gone = count if edit == "its-node-deleted" else case["deleted"]
+            flow["nodes"] = [n for n in flow["nodes"] if n["id"] != gone]
+            flow["edges"] = [e for e in flow["edges"] if gone not in (e["source"], e["target"])]
+        elif edit == "its-connection-deleted":
+            flow["edges"] = [e for e in flow["edges"] if (e["source"], e["target"]) != case["its-connection"]]
+        elif edit in ("connection-to-its-node", "connection-to-its-node-while-it-lands"):
+            flow["edges"].append(_edge(f"{source}-to-count", source, count, circle))
+        else:
+            flow["scenarios"].append(_scenario("s9", "Counted", [count], "#aa4477"))
+    return change
+
+
+def _later_edit_landed(kind: str, edit: str, count: str, held: dict) -> None:
+    """The dataflow *held* once the person's *edit* landed holds it as meant."""
+    case = _plan_kind(kind)
+    scenarios = {s["id"]: s for s in held.get("scenarios") or []}
+    ends = {(e["source"], e["target"]) for e in held["edges"]}
+    if edit == "rename":
+        assert scenarios[case["renamed"]]["name"] == RENAMED, held
+    elif edit in ("pick-its-node", "pick-only-its-connection-feeds"):
+        assert scenarios[case["picked"]]["outcomes"] == _named(case[edit], count), held
+    elif edit == "pick-all-it-feeds":
+        _, scenario_id, listed = case[edit]
+        assert scenarios[scenario_id]["outcomes"] == _named(listed, count), held
+    elif edit == "box-a-listed-node":
+        assert scenarios["s4"]["nodes"] == [case["boxed"]], held
+    elif edit in ("its-node-deleted", "another-node-deleted"):
+        assert (count if edit == "its-node-deleted" else case["deleted"]) not in _by_id(held), held
+    elif edit == "its-connection-deleted":
+        assert case["its-connection"] not in ends, held
+    elif edit in ("connection-to-its-node", "connection-to-its-node-while-it-lands"):
+        source, _, filled = case["drawn"]
+        # The connection made the scenario feed the plan's node, and the save filled its empty list.
+        assert (source, count) in ends and scenarios[filled]["outcomes"] == [count], held
+    else:
+        assert scenarios["s9"]["nodes"] == [count], held
+
+
+def _undone_rows(kind: str, edit: str, found: dict) -> list[tuple]:
+    """The scenarios an Undo that goes ahead leaves (:func:`_rows`): those
+    the plan found, *found*, but for what the person's edit made of them
+    that the Undo keeps: a new name, or a new scenario, whose box leaves out
+    of each list the node it holds."""
+    case = _plan_kind(kind)
+    rows = _rows(found)
+    if edit == "rename":
+        rows = [(i, RENAMED if i == case["renamed"] else name, nodes, context, outcomes)
+                for i, name, nodes, context, outcomes in rows]
+    elif edit == "box-a-listed-node":
+        boxed = case["boxed"]
+        rows = [(i, name, nodes, context, [n for n in outcomes if n != boxed])
+                for i, name, nodes, context, outcomes in rows] + [("s4", "Boxed", [boxed], [], [])]
+    return rows
+
+
+def _taken_on_a_tab(held: dict, canvas: list) -> dict:
+    """The dataflow a tab no doc binds holds once it took an Undo's canvas
+    mutations, *held* the one it held (``useAgentCanvasMutations.ts``), as
+    its next save writes it: the nodes and connections the Undo takes away
+    leave, each connection of a node that leaves with it, and those it brings
+    back come in; each scenario it hands whole takes the place of the tab's
+    of its id, or comes after them, those it takes away leave, and each list
+    it hands by scenario id becomes that scenario's outcomes (``joinSaved``).
+    The save then puts each scenario in its set, with its context and
+    outcomes (``dataflow_docs._in_sets``), as the canvas's own write does."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    flow = copy.deepcopy(held)
+    for mutation in canvas:
+        gone = set(mutation.get("removedNodeIds") or [])
+        cut = set(mutation.get("removedEdgeIds") or [])
+        flow["nodes"] = [n for n in flow["nodes"] if n["id"] not in gone]
+        flow["edges"] = [e for e in flow["edges"]
+                         if e["id"] not in cut and e["source"] not in gone and e["target"] not in gone]
+        present = set(_by_id(flow))
+        flow["nodes"] += [copy.deepcopy(n) for n in mutation.get("nodes") or [] if n["id"] not in present]
+        drawn = {e["id"] for e in flow["edges"]}
+        flow["edges"] += [copy.deepcopy(e) for e in mutation.get("edges") or [] if e["id"] not in drawn]
+        scenarios = list(flow.get("scenarios") or [])
+        for whole in mutation.get("scenarios") or []:
+            at = [i for i, s in enumerate(scenarios) if s["id"] == whole["id"]]
+            if at:
+                scenarios[at[0]] = copy.deepcopy(whole)
+            else:
+                scenarios.append(copy.deepcopy(whole))
+        removed = set(mutation.get("removedScenarioIds") or [])
+        lists = mutation.get("scenarioOutcomes") or {}
+        flow["scenarios"] = [{**s, "outcomes": list(lists[s["id"]])} if s["id"] in lists else s
+                             for s in scenarios if s["id"] not in removed]
+    return dataflow_docs._in_sets({"dataflow": flow})["dataflow"]
+
+
+class TestUndoAfterALaterEdit:
+    """The Undo of a plan by what the plan did to the scenarios, as fix round
+    3's table lays it out: a plan that fills an empty outcomes list alone,
+    one that cuts a list alone, one that writes the scenarios, and one that
+    changes no scenario; then a person's edit after it, or while it lands.
+    Each save keeps in a list only what its scenario feeds, and fills an
+    empty one with what it feeds (the owner's call, 12-09). The Undo reads a
+    scenario's list, on both sides of each comparison and in the put-back,
+    one way: as a save keeps it on the dataflow now, its nodes, boxes and
+    connections (``history.outcomes_read``). A list that reads as the plan
+    left it, which only a save changed since, goes back as the plan found
+    it; one a person picked, or a scenario made after the plan, is theirs.
+
+    The Undo is refused where main's was (21043f7ead), but for a pick, made
+    after the plan, of a node only the plan's connection feeds, which the
+    Undo would leave the scenario not feeding; and it is taken where main's
+    was refused for a pick equal to everything the scenario feeds, which
+    reads exactly as a fill. Each cell is checked on the doc's path and on a
+    tab no doc binds, which must hold what the server holds once it took
+    the Undo's canvas. Before the fix the Undo was refused (409) after the
+    plan's own node was deleted (a plan that fills or writes), after a
+    scenario boxed a node a list names (fills, cuts, none), after a
+    connection to the plan's node, made after it or while it landed (every
+    kind), and after a pick equal to everything (cuts, none)."""
+
+    def _land(self, client, user, token, monkeypatch, kind: str, while_it_lands=None):
+        """The dataflow of *kind* (:func:`_plan_kind`), the person's
+        scenarios on it, and the plan of that kind landed on it.
+        *while_it_lands*, given, is the person's change
+        ``while_it_lands(node)``, written once right after the plan's node
+        landed, before the plan's next write, as an open tab's own write is.
+        The project, the attachment, the plan's card, the dataflow as the
+        plan found it, and the plan's node."""
+        from utk_curio.backend.app.agents.application import in_the_room
+        from utk_curio.backend.app.collaboration import history
+        from utk_curio.backend.app.projects.services import _user_dir_key
+
+        case = _plan_kind(kind)
+        project, att = _setup(client, user, token, coord=DFB, nodes=_nodes() + case["nodes"], edges=case["edges"])
+        _person_writes(user, project, lambda flow: flow.update(scenarios=case["scenarios"]))
+        found = _saved(client, token, project)
+        written: list = []
+        if while_it_lands is not None:
+            act = in_the_room.act
+
+            def acting(peer, action, **kwargs):
+                acted = act(peer, action, **kwargs)
+                added = [node_id for verb, thing, node_id in action.did if (verb, thing) == ("added", "node")]
+                if acted.landed and added and not written:
+                    written.append(added[0])
+                    _person_writes(user, project, while_it_lands(added[0]))
+                return acted
+
+            monkeypatch.setattr(in_the_room, "act", acting)
+        body, _ = _ask(client, token, project, att, monkeypatch, ["Here.\n" + _plan_tail(case["plan"])])
+        card = _the_card(body)
+        landed = _saved(client, token, project)
+        [count] = [node_id for node_id in _by_id(landed) if node_id not in _by_id(found)]
+        if while_it_lands is None:
+            lists = {s["id"]: (s["context"], s["outcomes"]) for s in landed["scenarios"]}
+            assert lists == {i: (context, _named(outcomes, count)) for i, (context, outcomes) in case["landed"].items()}
+        else:
+            # The person's write came between two of the plan's writes.
+            key = _user_dir_key(user)
+            points = [p for p in history.points(key, project) if p.get("change") == card["changeId"]]
+            assert written == [count], written
+            assert any(not history.follows(key, project, a, b) for a, b in zip(points, points[1:])), points
+        return project, att, card, found, count
+
+    @pytest.mark.parametrize("kind, edit", [(kind, edit) for edit in LATER_EDITS for kind in PLAN_KINDS],
+                             ids=[f"{kind}-{edit}" for edit in LATER_EDITS for kind in PLAN_KINDS])
+    def test_undo_after_a_later_edit(self, client, user_and_token, tmp_curio, monkeypatch, kind, edit):
+        """Each cell of the table: refused with nothing changed, or taken,
+        the dataflow then the one the plan found but for what the edit made
+        that the Undo keeps, on the doc and on a tab no doc binds."""
+        user, token = user_and_token
+        lands = edit == "connection-to-its-node-while-it-lands"
+        project, att, card, found, count = self._land(
+            client, user, token, monkeypatch, kind,
+            while_it_lands=(lambda node: _later_edit(kind, edit, node)) if lands else None)
+        if not lands:
+            _person_writes(user, project, _later_edit(kind, edit, count))
+        held = _saved(client, token, project)
+        _later_edit_landed(kind, edit, count, held)
+        undone = _undo(client, token, project, att, card["changeId"])
+        if (kind, edit) in REFUSED:
+            assert undone.status_code == 409, undone.get_json()
+            assert "changed this dataflow after; nothing was undone." in undone.get_json()["error"]
+            # A tab no doc binds gets nothing to take.
+            assert "canvas" not in undone.get_json()
+            assert _saved(client, token, project) == held
+            return
+        assert undone.status_code == 200, undone.get_json()
+        flow = _saved(client, token, project)
+        assert _by_id(flow) == _by_id(found)
+        assert flow["edges"] == found["edges"]
+        assert _rows(flow) == _undone_rows(kind, edit, found)
+        # A tab no doc binds that held the dataflow as it was before the Undo
+        # holds it as it is now once it took the Undo's canvas.
+        taken = _taken_on_a_tab(held, undone.get_json()["canvas"])
+        assert set(_by_id(taken)) == set(_by_id(flow))
+        assert {e["id"] for e in taken["edges"]} == {e["id"] for e in flow["edges"]}
+        assert _rows(taken) == _rows(flow)
+
+    def test_undo_after_another_node_deleted_refuses_through_the_nodes_not_the_lists(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """After a plan that filled a list alone, someone deletes the map, a
+        node the plan found that the list names. Their save drops the map
+        from the list, and both sides of the Undo's comparison read the list
+        alike, on the dataflow now: the refusal comes from the map itself, a
+        node outside the plan that is gone, as on main. Before the fix the
+        comparison kept a deleted node in the list the plan left, so the
+        lists differed too, and so they did when the plan's own node was the
+        one deleted."""
+        from utk_curio.backend.app.agents.application import spec_reads
+        from utk_curio.backend.app.agents.application.proposals import plans
+        from utk_curio.backend.app.collaboration import dataflow_docs, doc_mapping, history
+        from utk_curio.backend.app.projects.services import _user_dir_key
+
+        user, token = user_and_token
+        project, att, card, _, count = self._land(client, user, token, monkeypatch, "fills")
+        _person_writes(user, project, _later_edit("fills", "another-node-deleted", count))
+        key = _user_dir_key(user)
+        record = spec_reads._record_or_404(spec_reads._live_spec_or_404(key, project), att)
+        [change] = [c for c in record.get("changes") or [] if c.get("changeId") == card["changeId"]]
+        points = [p for p in history.points(key, project) if p.get("change") == card["changeId"]]
+        then = history.dataflow_at(key, project, points[-1]["id"])
+        before = history.dataflow_found_by(key, project, points[0])
+        current = doc_mapping.owned(dataflow_docs.live(key, project)["dataflow"])
+        wrote = plans._written_by_the_plan(before, then)
+        outcomes = plans._outcomes_by_the_plan(before, then, change)
+        assert outcomes == {"s1": []}, outcomes
+        wrote.discard("scenarios")
+        left = plans._outside_the_plan(then, change, wrote, outcomes, now=current)
+        now = plans._outside_the_plan(current, change, wrote, outcomes, now=current)
+        assert left["scenarios"] == now["scenarios"] == {"s1": [count]}, (left["scenarios"], now["scenarios"])
+        assert "map" in left["nodes"] and "map" not in now["nodes"]
+        held = _saved(client, token, project)
+        refused = _undo(client, token, project, att, card["changeId"])
+        assert refused.status_code == 409, refused.get_json()
+        assert "changed this dataflow after; nothing was undone." in refused.get_json()["error"]
+        assert _saved(client, token, project) == held
+
+    def test_undo_of_a_fill_picked_whole_ends_as_mains_once_saved(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A plan connects the note to the map, a node the dataflow held, and
+        nothing else: the note's scenario fed nothing, so the plan's write
+        fills its empty outcomes with the map. Someone then picks the map
+        into the list, all the scenario feeds: the list reads exactly as the
+        fill left it, so the Undo takes the plan away and gives the list back
+        empty, as the plan found it. Main took this Undo too: its plan filled
+        nothing, and its Undo kept the person's pick, the map, which then fed
+        nothing. A save reads main's end state as this Undo's: the list
+        empty."""
+        user, token = user_and_token
+        project, att = _setup(client, user, token, coord=DFB, nodes=_nodes() + [_note(), _plain("map", "Map", 0)])
+        _person_writes(user, project, lambda flow: flow.update(
+            scenarios=[_scenario("s1", "Cool roofs", ["note"], "#4477aa")]))
+        found = _saved(client, token, project)
+        plan = {"goal": "map the notes", "edges": [{"from": "note", "to": "map"}]}
+        body, _ = _ask(client, token, project, att, monkeypatch, ["Here.\n" + _plan_tail(plan)])
+        card = _the_card(body)
+        assert [s["outcomes"] for s in _saved(client, token, project)["scenarios"]] == [["map"]]
+
+        def picks(flow):
+            flow["scenarios"][0]["outcomes"] = ["map"]
+
+        _person_writes(user, project, picks)
+        held = _saved(client, token, project)
+        undone = _undo(client, token, project, att, card["changeId"])
+        assert undone.status_code == 200, undone.get_json()
+        flow = _saved(client, token, project)
+        assert _by_id(flow) == _by_id(found)
+        assert flow["edges"] == found["edges"]
+        assert _rows(flow) == _rows(found) == [("s1", "Cool roofs", ["note"], [], [])]
+        assert _rows(_taken_on_a_tab(held, undone.get_json()["canvas"])) == _rows(flow)
+        # Main's end state: the dataflow the plan found, with the person's
+        # pick kept. A save reads it as this Undo left it.
+        _person_writes(user, project, picks)
+        assert _rows(_saved(client, token, project)) == _rows(flow)
 
 
 class TestAPlanFillsAnEmptyGoal:
