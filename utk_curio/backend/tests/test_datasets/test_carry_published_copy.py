@@ -496,6 +496,33 @@ def test_a_copy_another_backend_process_refused_for_an_account_not_handed_over_y
     assert carry.not_copied_words(DatasetCatalogError(words, 409)) == words
 
 
+def test_an_unpublish_that_copies_into_a_publisher_not_handed_over_yet_says_so_with_409(
+    confined, db, tmp_path, monkeypatch,
+):
+    """An unpublish that copies the entry into the store of its publisher,
+    whose folder the server's start has not handed to her system account
+    yet, refuses with 409, as an add does, in words that say the server is
+    handing each account its files as it starts, and leaves the entry in
+    the Data Catalog."""
+    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    publisher = _account(db, "publisher")
+    key = _user_dir_key(publisher)
+    catalog = tmp_path / "catalog"
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
+    _run(key, confined)
+    entry = _rows(catalog, publisher=str(publisher))
+    carry.publish(key, entry)
+    _not_handed_over_yet(key, confined)
+
+    refused = _refusal(lambda: DatasetCatalogService(publisher).unpublish_dataset(ENTRY.split("@", 1)[0]))
+
+    assert refused == ("DatasetCatalogError", 409, f"The files of Rows{NOT_HANDED_OVER}"), refused
+    assert (entry / "manifest.json").is_file(), "a refused unpublish took the entry out of the Data Catalog"
+
+
 def test_boot_makes_each_published_file_a_fixed_copy(as_deployed, db, tmp_path, monkeypatch):
     """A dataset published and added before publishing kept fixed copies: at
     a start its published file is made a fixed copy and the adder's name is

@@ -2048,7 +2048,9 @@ class CatalogMutations:
         output among them. Else the entry is copied into her store first:
         her folder, when she has one, is set aside in her store, and goes
         once the copy is whole. A copy that is not whole afterwards, whatever
-        stopped it, refuses the unpublish in words that say why, and leaves
+        stopped it, refuses the unpublish in words that say why, with 409
+        where her folder of the accounts' folders is not hers yet, until the
+        server's start hands it over (``carry.FilesNotCopied``), and leaves
         the entry, and her folder, as they were. Once her folder is whole, as
         found or as copied, what an earlier unpublish set aside of it and
         could not put back goes too.
@@ -2113,7 +2115,10 @@ class CatalogMutations:
                                  else carry.files_not_copied(name))
                         logger.warning("The publisher's copy of %s could not be made whole", dir_name,
                                        exc_info=True)
-                        raise DatasetCatalogError(words, 500) from exc
+                        # 409 where her folder is not hers yet: asked again once
+                        # the server's start hands it over, the copy is made.
+                        status = 409 if getattr(exc, "status", None) == 409 else 500
+                        raise DatasetCatalogError(words, status) from exc
                 # Her folder is whole: what this unpublish set aside of it goes,
                 # and what an earlier one could not put back (:func:`_her_folder_back`).
                 _drop_beside(own.parent, f".{dir_name}.", _ASIDE)
