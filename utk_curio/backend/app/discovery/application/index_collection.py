@@ -164,8 +164,11 @@ def _probed(provider, files: list[MatchedFile], kinds: list[str], *, account) ->
     ``probe_error``. A read that could not be made now
     (``reads.not_made_now``), such as one the sandbox could not start or
     confine, says nothing of the files, so the add fails with it, and adding
-    again reads them."""
-    from utk_curio.sandbox.reads import ReadRefused
+    again reads them. The add fails so too, 503 ``runner-unavailable``, when
+    this process's own fetch of a file's first bytes, or the copy it writes
+    of them, meets an open that cannot be made now: out of open files or
+    memory, or a bucket's mount gone (:func:`_cannot_open_now`)."""
+    from utk_curio.sandbox.reads import ReadRefused, not_opened_now
 
     out: list[dict[str, Any]] = [{} for _ in files]
     held, places, read_kinds, cut = [], [], [], set()
@@ -191,6 +194,10 @@ def _probed(provider, files: list[MatchedFile], kinds: list[str], *, account) ->
                     if len(head) >= PROBE_BYTES:
                         cut.add(index)
             except Exception as exc:  # noqa: BLE001 - one file must not stop the rest
+                unopened = _cannot_open_now(exc)
+                if unopened is not None:
+                    # It says nothing of the file: adding again reads it.
+                    raise not_opened_now(found.relpath, unopened) from exc
                 out[index] = {"probe_error": f"{exc}"[:200] or type(exc).__name__}
                 continue
             held.append(entry)
@@ -219,6 +226,26 @@ def _written(folder: Path, head: bytes) -> Path:
     with tempfile.NamedTemporaryFile(dir=folder, prefix="head-", delete=False) as handle:
         handle.write(head)
     return Path(handle.name)
+
+
+def _cannot_open_now(exc: BaseException) -> OSError | None:
+    """The error of an open that cannot be made now
+    (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files or memory, or a
+    bucket's mount gone) that *exc* is, or that it was raised from, during,
+    or with among its arguments, as a bucket raises its transport's error
+    and the transport its connection's (the walk egress's ``_in_chain``
+    makes); None when there is none."""
+    from utk_curio.sandbox.reads import CANNOT_OPEN_NOW
+
+    seen: set[int] = set()
+    link: BaseException | None = exc
+    while link is not None and id(link) not in seen:
+        if isinstance(link, OSError) and link.errno in CANNOT_OPEN_NOW:
+            return link
+        seen.add(id(link))
+        links = [link.__cause__, link.__context__, *(arg for arg in link.args if isinstance(arg, BaseException))]
+        link = next((found for found in links if found is not None), None)
+    return None
 
 
 #: The statuses of a read's refusal that one of its files can cause: a read

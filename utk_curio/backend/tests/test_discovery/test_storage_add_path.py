@@ -479,7 +479,116 @@ class TestMetadataTables:
         assert list(joined["gps_lat"]) == [41.88]
 
 
+#: A public bucket, read over HTTP: an image's first bytes are one ranged
+#: download.
+BUCKET_SOURCE = "source.example.bucket@1"
+
+
+def a_bucket(discovery_dir):
+    """The manifest of :data:`BUCKET_SOURCE`, whose one resource is its
+    images."""
+    write_source(discovery_dir, BUCKET_SOURCE, {
+        "id": "source.example.bucket", "name": "Bucket", "version": "1.0.0", "compatibility": {"major": 1},
+        "provider": {"type": "s3", "baseUrl": "https://bucket.example", "options": {}},
+        "auth": {"mode": "public"},
+        "resources": [{"id": "p", "name": "Pictures", "kind": "images", "path": "*"}],
+    })
+    return load_source_manifest(discovery_dir / BUCKET_SOURCE)
+
+
+def _fetching(manifest, met, number, monkeypatch):
+    """A provider of *manifest*'s bucket, which holds ``a.jpg``, whose fetch
+    of a file's first bytes meets the error *number* where *met* says:
+    ``in-its-connection``, a connection that cannot be made, raised as
+    requests raises it, and from it as the bucket's transport and the
+    bucket raise theirs (``S3Storage`` over ``HttpDiscoveryTransport``);
+    ``in-its-read``, a read of the file in place, as in a bucket's mount;
+    ``in-its-copy-here``, the file its bytes are written to for the read."""
+    import requests
+
+    from utk_curio.backend.app.agents.infrastructure import egress
+    from utk_curio.backend.app.discovery.application import index_collection
+    from utk_curio.backend.app.discovery.infrastructure.transport import HttpDiscoveryTransport
+    from utk_curio.backend.app.discovery.providers.s3 import S3Storage
+
+    unopened = OSError(number, os.strerror(number))
+    if met == "in-its-connection":
+        def unreached(url, **_kwargs):
+            try:
+                raise unopened
+            except OSError as dialled:
+                # As requests raises it: while handling the error, which it carries.
+                raise requests.exceptions.ConnectionError(dialled)
+
+        monkeypatch.setattr(egress, "download", unreached)
+        return S3Storage(manifest, HttpDiscoveryTransport())
+    if met == "in-its-read":
+        class Unread(MemoryBucket):
+            def open(self, relpath, *, byte_range=None, **_kwargs):
+                raise unopened
+
+        return Unread({"a.jpg": JPEG})
+
+    def unwritten(_folder, _head):
+        raise unopened
+
+    monkeypatch.setattr(index_collection, "_written", unwritten)
+    return MemoryBucket({"a.jpg": JPEG})
+
+
 class TestIndexingOneFileAtATime:
+    @pytest.mark.parametrize("error", ["EMFILE", "ENFILE", "ENOMEM", "ENOTCONN"])
+    @pytest.mark.parametrize("met", ["in-its-connection", "in-its-read", "in-its-copy-here"])
+    def test_an_add_whose_files_first_bytes_cannot_be_fetched_now_fails(
+        self, app, discovery_dir, monkeypatch, met, error,
+    ):
+        """An add of a bucket's image whose first bytes this process cannot
+        fetch now, out of open files or memory, or a bucket's mount gone,
+        met in the fetch's connection, in a read of the file in place, or in
+        the copy of those bytes written for the read, fails as an add whose
+        read cannot be made now does, 503 ``runner-unavailable``, and writes
+        no row: that says nothing of the file, and adding again reads it."""
+        import errno
+
+        from utk_curio.backend.app.discovery.application import index_collection
+        from utk_curio.backend.app.discovery.application.scan import MatchedFile
+        from utk_curio.sandbox.reads import ReadRefused
+
+        number = getattr(errno, error)
+        manifest = a_bucket(discovery_dir)
+        provider = _fetching(manifest, met, number, monkeypatch)
+        files = [MatchedFile(relpath="a.jpg", size=len(JPEG), mtime=1.0, values={})]
+
+        with pytest.raises(ReadRefused) as refused:
+            index_collection.build_rows(manifest, provider, manifest.resources[0], files, account=None)
+
+        assert (refused.value.status, refused.value.code) == (503, "runner-unavailable"), str(refused.value)
+        assert str(refused.value) == f"a.jpg could not be opened now: {os.strerror(number)}"
+
+    @pytest.mark.parametrize("met, error", [
+        ("in-its-connection", "ECONNREFUSED"), ("in-its-read", "EACCES"), ("in-its-read", "EIO"),
+    ])
+    def test_any_other_failure_to_fetch_a_files_first_bytes_is_its_probe_error(
+        self, app, discovery_dir, monkeypatch, met, error,
+    ):
+        """Any other failure of the fetch of a file's first bytes, a refused
+        connection, a permission or an input or output error, is that file's
+        ``probe_error``, and the add goes on: one file must not stop the
+        rest."""
+        import errno
+
+        from utk_curio.backend.app.discovery.application import index_collection
+        from utk_curio.backend.app.discovery.application.scan import MatchedFile
+
+        number = getattr(errno, error)
+        manifest = a_bucket(discovery_dir)
+        provider = _fetching(manifest, met, number, monkeypatch)
+        files = [MatchedFile(relpath="a.jpg", size=len(JPEG), mtime=1.0, values={})]
+
+        rows = index_collection.build_rows(manifest, provider, manifest.resources[0], files, account=None)
+
+        assert len(rows) == 1 and os.strerror(number) in rows[0]["probe_error"], rows
+
     def test_a_file_gone_before_it_is_read_keeps_its_row(self, app, discovery_dir, tmp_path):
         from utk_curio.backend.app.discovery.application import index_collection
         from utk_curio.backend.app.discovery.application.scan import MatchedFile
