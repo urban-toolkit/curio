@@ -2645,9 +2645,8 @@ runs waits its turn (*Waiting its turn*), and **Withdraw** takes it back before
 it starts. A message Curio refuses stays in your chat with the reason under
 it, until you or someone else clears the chat. While a message runs and the
 box is empty, **Stop** is in **Send**'s place: it stops the message at its next
-step, keeping
-what it said and changed
-so far. The agent works on a message until it answers, calling its tools as
+step, within seconds while the model is still writing, keeping what it said and
+changed so far. The agent works on a message until it answers, calling its tools as
 many times as it needs. A message also ends after 15 minutes, after 4 rounds in
 a row that change nothing, or when the conversation, its older tool results
 left out, still grows past what the model can read at once: what it did until
@@ -2690,8 +2689,9 @@ sandbox, and code that passes lands, with its **Undo**, before the next node;
 the first failure pauses the build with nothing written after it, and
 **Resume** continues from there; once that node is built another way, by its
 row's **Solve** among them, the pause ends. **Step** does one action at a time.
-**Stop** ends a build once the round of the node it is building ends, and
-that node is left as it was unless that round passed. A build
+**Stop** ends a build within seconds while the node's agent writes its code,
+else once the round of the node it is building ends, and that node is left as
+it was unless that round passed. A build
 that leaves every node built ends with one sentence that says how each node's
 code was checked. The line's **Solve** fills in the planned
 nodes in one batch: it runs each node's code in the sandbox, corrects it when
