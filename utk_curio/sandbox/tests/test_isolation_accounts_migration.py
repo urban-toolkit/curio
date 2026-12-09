@@ -490,6 +490,134 @@ def test_the_start_writes_how_far_it_has_come_while_it_runs_and_keeps_every_line
     assert "1 of 1 account(s) walked, " in later[len(first):], later
 
 
+#: How a line that says how far a pass has come starts (``_Pass.progress``).
+PROGRESS_LINE = "handing the accounts' folders over, "
+
+#: The folder a past run left in ``exec-scratch``.
+PAST_RUN = "exec-1a2b3c4d"
+
+#: Each stretch of the start's pass, by the marks that open and close it
+#: (:func:`_marks_of_the_pass`), with how many lines saying how far the pass
+#: has come it holds at least, all its times together, while the pass says
+#: one at each look: one for each entry or account's folder the pass reads,
+#: walks, moves, removes or hands over there, in the folders
+#: :func:`_left_by_earlier_starts` makes. Walking each account's folder is
+#: the control.
+STRETCHES = {
+    "walking-each-accounts-folder": (("in", "walk"), ("out", "walk"), 3),
+    "listing-the-accounts": (("in", "_accounts_to_hand_over"), ("out", "_accounts_to_hand_over"), 3),
+    "moving-what-each-accounts-runs-left-into-work": (("in", "_move_into_work"), ("out", "_move_into_work"), 5),
+    "removing-a-past-runs-folder": (("in", f"remove {PAST_RUN}"), ("out", f"remove {PAST_RUN}"), 4),
+    "removing-the-hosted-guests-folder": (("in", "remove visitors"), ("out", "remove visitors"), 4),
+    "reading-a-temporary-folder": (("in", "temporary"), ("out", "temporary"), 2),
+    "handing-each-accounts-folder-over-last": (("out", "_settle_shared_files"), ("in", "_tell"), 3),
+}
+
+
+def _left_by_earlier_starts(old):
+    """What earlier starts left in *old*: four entries at the top of the
+    folder of the account 41 and one at the top of 42's, which move into
+    their ``work`` folders, a hosted guest's folder four entries deep, a
+    past run's folder of four entries, and two entries of the server's own
+    at the top of the temporary folder, which stay."""
+    for name in ("a.txt", "b.txt", "notes.txt"):
+        old.file("41", name)
+    old.file("41", "results", "table.csv")
+    old.file("42", "notes.txt")
+    old.file("guest", "media", "visitors", "v1", "kept", RUN, "frame.txt")
+    past = old.own(old.scratch / PAST_RUN, 0o700, folder=True)
+    inner = old.own(past / "inner", 0o700, folder=True)
+    for folder, names in ((past, ("out.txt",)), (inner, ("a.txt", "b.txt"))):
+        for name in names:
+            (folder / name).write_text(CANARY)
+            old.own(folder / name, 0o644)
+    for name in ("servers.txt", "other.txt"):
+        (old.temporary / name).write_text(CANARY)
+
+
+def _marks_of_the_pass(monkeypatch, old) -> list:
+    """What the start's pass in *old* says and where it goes, in order, as
+    it goes: each line it says, ``("said", line)``, and the start and the
+    end of each call that opens or closes a stretch of :data:`STRETCHES`,
+    ``("in", name)`` and ``("out", name)``."""
+    from utk_curio.sandbox.isolation import account_folders, exec_folders
+
+    marks = []
+    monkeypatch.setattr(account_folders, "_say", lambda line: marks.append(("said", line)))
+    temporary = str(old.temporary)
+    named = {
+        (account_folders, "_accounts_to_hand_over"): lambda *_args: "_accounts_to_hand_over",
+        (account_folders, "_move_into_work"): lambda *_args: "_move_into_work",
+        (account_folders, "_settle_shared_files"): lambda *_args: "_settle_shared_files",
+        (account_folders, "_tell"): lambda *_args: "_tell",
+        (account_folders, "_hand_over_tree"): lambda _folder, names, *_rest: "walk" if names == () else None,
+        (account_folders, "_remove_entries_of"): (
+            lambda folder, *_rest: "temporary" if folder.path == temporary else None
+        ),
+        (exec_folders.Folder, "remove"): (
+            lambda _folder, name, *_rest: f"remove {name}" if name in (PAST_RUN, "visitors") else None
+        ),
+    }
+    for (owner, function), name_of in named.items():
+        _mark_each_call(monkeypatch, owner, function, name_of, marks)
+    return marks
+
+
+def _mark_each_call(monkeypatch, owner, function, name_of, marks) -> None:
+    """Put in *marks* the start and the end of each call of *owner*'s
+    *function* that *name_of*, given the call's arguments, names, each
+    call then made as it was asked."""
+    real = getattr(owner, function)
+
+    def marked(*args, **kwargs):
+        name = name_of(*args)
+        if name is None:
+            return real(*args, **kwargs)
+        marks.append(("in", name))
+        try:
+            return real(*args, **kwargs)
+        finally:
+            marks.append(("out", name))
+
+    monkeypatch.setattr(owner, function, marked)
+
+
+def _progress_within(marks, opening, closing) -> list:
+    """How many lines saying how far the pass has come each stretch of
+    *marks* holds, from each mark *opening* to the first mark *closing*
+    after it."""
+    counts = []
+    for at, mark in enumerate(marks):
+        if mark == opening:
+            end = marks.index(closing, at + 1)
+            counts.append(sum(
+                1 for kind, said in marks[at + 1:end] if kind == "said" and said.startswith(PROGRESS_LINE)
+            ))
+    return counts
+
+
+@pytest.mark.parametrize("stretch", list(STRETCHES))
+def test_the_start_says_how_far_it_has_come_through_each_stretch_of_its_pass(old_folders, monkeypatch, stretch):
+    """The start's pass looks whether to say how far it has come between the
+    entries and the accounts' folders it reads, walks, moves, removes or
+    hands over, in each stretch of the pass, inside a folder it removes
+    too: with a line said at each look, each stretch holds one for each of
+    them. So a stretch that takes long on a large server still changes the
+    line the deploy's wait reads."""
+    from utk_curio.sandbox.isolation import account_folders
+
+    monkeypatch.setattr(account_folders, "PROGRESS_EVERY", 0)
+    _left_by_earlier_starts(old_folders)
+    marks = _marks_of_the_pass(monkeypatch, old_folders)
+    opening, closing, least = STRETCHES[stretch]
+
+    _start(old_folders)
+
+    assert old_folders.mark().is_file(), [said for kind, said in marks if kind == "said"]
+    within = _progress_within(marks, opening, closing)
+    assert within and all(within) and sum(within) >= least, (stretch, within)
+
+
 def test_a_copy_a_stopped_start_was_writing_goes(old_folders):
     """A copy an earlier start was writing when it stopped, the server's own
     under a name that starts with ``.curio-copy-``, goes as the next start
