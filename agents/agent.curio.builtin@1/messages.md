@@ -82,7 +82,7 @@ your last reply was empty, with no text and no call: answer the user, or make th
 
 ## tool-round.made-again
 
-not made again: this turn made this same call already, and nothing has changed since. What it made is in the dataflow, or waits for the user's review. Answer the user, or make another call
+not made again: this turn made this same call already, and nothing has changed since, so its result above still holds. Answer the user, or make another call
 
 ## tools.result-truncated
 
