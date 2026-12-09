@@ -1193,9 +1193,10 @@ def _outcomes_by_the_plan(before: dict, then: dict, change: dict) -> dict:
     scenario or put its nodes in one (``scenarioIds``,
     ``joinedScenarioIds``), or when its writes changed anything else of the
     scenarios: such a plan wrote the scenarios. The Undo of a plan that
-    changed only such lists gives back those lists, and every other list
-    that reads as the plan left it (``history._left_alone``), each as the
-    plan found it, and keeps every other change to the scenarios, so a
+    changed only such lists gives back those of the scenarios still there,
+    and every other list that reads as the plan left it
+    (``history._left_alone``), each as the plan found it, and keeps every
+    other change to the scenarios, a scenario removed since among them, so a
     scenario renamed after it, that one or another, keeps its name."""
     if change.get("scenarioIds") or change.get("joinedScenarioIds"):
         return {}
@@ -1353,7 +1354,7 @@ def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict,
     field it keeps, as a scenario made after the plan that holds one of its
     nodes, or an outcomes list that reads as a pick and names a node only
     the plan's connections feed (``history.KeptWouldChange``): a put-back
-    would erase what a person did. Each side of each comparison reads a
+    would erase what reads as a person's work. Each side of each comparison reads a
     scenario's outcomes list one way, as one save keeps it on one dataflow
     (``history.outcomes_read``): the dataflow now, or, between two of the
     plan's writes, the one the later write found. A list counts as Curio's,
@@ -1558,7 +1559,7 @@ def _plan_put_back(user_key: str, project_id: str, read: _UndoRead, change: dict
                                 left=copy.deepcopy(read.then))
     except history.KeptWouldChange as exc:
         # A field it keeps names what it takes away: a scenario made after the plan holding its node,
-        # or an outcomes list someone picked naming a node only the plan's connections feed.
+        # or an outcomes list that reads as a pick naming a node only the plan's connections feed.
         raise _changed_after(read.points[read.steps[-1] + 1:], change["changeId"]) from exc
     except history.HistoryError as exc:
         raise AgentServiceError(str(exc), exc.status) from exc
