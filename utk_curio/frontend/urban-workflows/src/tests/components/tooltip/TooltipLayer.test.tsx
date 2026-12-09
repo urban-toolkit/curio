@@ -6,10 +6,12 @@
  *
  * - it shows 400 ms after the pointer rests, and at once on a target reached
  *   within 600 ms of one closing;
- * - it hides 100 ms after the pointer leaves both the target and the tooltip,
- *   so the pointer can move onto it; and at once on a press on the target
- *   (then it stays off until the pointer leaves), a wheel, a scroll, a drag,
- *   Escape, or the window losing focus. A press inside it keeps it;
+ * - it lets the pointer through, so it never holds it: it hides 100 ms after
+ *   the pointer leaves the target, for the tooltip's own box as for anywhere
+ *   else; and at once on a press, on the target (then it stays off until the
+ *   pointer leaves) or where the tooltip lies, a wheel, a scroll, a drag,
+ *   Escape, or the window losing focus;
+ * - every target's opens the one way, above it, whatever side it asks for;
  * - focus from the keyboard shows it at once, until blur, Escape or its target
  *   leaving the page; focus from a click shows nothing;
  * - a touch held 500 ms shows it, and the next touch anywhere hides it; a tap
@@ -240,7 +242,7 @@ describe("the one Curio tooltip", () => {
       expect(shown()).toHaveLength(0);
     });
 
-    test("to the right of a target its list cuts off, it goes beside the part in view", async () => {
+    test("a target that asks for a side, its list cutting it off, opens the one way from its whole box", async () => {
       setup(
         <div data-testid="list" style={{ overflowY: "auto" }}>
           <button data-tooltip="View details" data-tooltip-side="right">
@@ -258,19 +260,17 @@ describe("the one Curio tooltip", () => {
       moveTo(square);
       await advance(400 + FRAME);
       const tip = tooltip() as HTMLElement;
-      expect(tip.dataset.placement).toBe("right");
-      // Centered on the 36 px in view, 100 to 136: not on the whole square, whose middle is at 100.
-      // The test window gives the tooltip no size, so its top is that middle.
-      expect(tip.style.top).toBe("118px");
-      expect(tip.style.left).toBe("94px");
+      expect(tip.dataset.placement).toBe("top");
+      // Above the whole square, 6 px from its top at 64, and centered on it.
+      // The test window gives the tooltip no size, so its left is that middle.
+      expect(tip.style.top).toBe("58px");
+      expect(tip.style.left).toBe("52px");
     });
 
-    test("a target above or beside no list is placed from its whole box", async () => {
+    test("a target beside no list is placed from its whole box, above it", async () => {
       setup(
         <div data-testid="plain">
-          <button data-tooltip="View details" data-tooltip-side="right">
-            square
-          </button>
+          <button data-tooltip="View details">square</button>
         </div>,
       );
       const square = screen.getByText("square");
@@ -279,7 +279,10 @@ describe("the one Curio tooltip", () => {
       jest.spyOn(square, "getBoundingClientRect").mockReturnValue(box(16, 64, 72, 72));
       moveTo(square);
       await advance(400 + FRAME);
-      expect((tooltip() as HTMLElement).style.top).toBe("100px");
+      const tip = tooltip() as HTMLElement;
+      expect(tip.dataset.placement).toBe("top");
+      expect(tip.style.top).toBe("58px");
+      expect(tip.style.left).toBe("52px");
     });
   });
 
@@ -321,21 +324,7 @@ describe("the one Curio tooltip", () => {
       expect(describedBy(button)).toEqual([]);
     });
 
-    test("the pointer may move onto the tooltip; it hides 100 ms after leaving both", async () => {
-      setup(<button data-tooltip="From Summarize: 2 values, a tuple">i</button>);
-      moveTo(screen.getByText("i"));
-      await advance(400 + FRAME);
-      moveTo(tooltip() as HTMLElement);
-      await advance(1000);
-      expect(said()).toBe("From Summarize: 2 values, a tuple");
-      moveTo(document.body);
-      await advance(99);
-      expect(shown()).toHaveLength(1);
-      await advance(1);
-      expect(shown()).toHaveLength(0);
-    });
-
-    test("over the gap between the target and the tooltip, onto it and off it: it hides 100 ms after", async () => {
+    test("over the gap between the target and the tooltip and on into its box: it hides 100 ms after leaving the target", async () => {
       setup(
         <>
           <button data-tooltip="From Summarize: 2 values, a tuple">i</button>
@@ -348,25 +337,21 @@ describe("the one Curio tooltip", () => {
       moveTo(screen.getByText("gap"));
       await advance(50);
       moveTo(tooltip() as HTMLElement);
-      await advance(1000);
+      await advance(49);
       expect(said()).toBe("From Summarize: 2 values, a tuple");
-      moveTo(document.body);
-      await advance(99);
-      expect(shown()).toHaveLength(1);
       await advance(1);
       expect(shown()).toHaveLength(0);
     });
 
-    test("a press inside the tooltip keeps it", async () => {
+    test("a press where the tooltip lies hides it at once, as a press anywhere does", async () => {
       setup(<button data-tooltip="sensor, pm25_mean">c</button>);
       moveTo(screen.getByText("c"));
       await advance(400 + FRAME);
-      const tip = tooltip() as HTMLElement;
-      moveTo(tip);
-      press(tip);
-      release(tip);
-      await advance(1000);
-      expect(said()).toBe("sensor, pm25_mean");
+      press(tooltip() as HTMLElement);
+      await advance(0);
+      expect(shown()).toHaveLength(0);
+      // The tooltip went with the press, so the button comes up on the page.
+      release(document.body);
     });
 
     test("a press on the target hides it at once, and it stays off until the pointer leaves", async () => {
