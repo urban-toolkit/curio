@@ -16,6 +16,7 @@ TypeScript module. The nodes themselves are copied by ``duplicate.py``.
 """
 from __future__ import annotations
 
+import math
 from typing import Iterable, Mapping
 
 from utk_curio.backend.app.projects.scenarios import next_scenario_color, next_scenario_name
@@ -37,7 +38,9 @@ MINIMIZED_NODE_MIN_HEIGHT = 40
 
 
 def _is_number(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return isinstance(value, int) or not math.isnan(value)
 
 
 def cards_height(count: int, header: float) -> float:

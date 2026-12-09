@@ -2178,21 +2178,31 @@ class _Handoff:
 
     def send(self, send) -> None:
         """``send()`` on this thread, as the call's: what it gives goes to the
-        waiting thread, or is closed once that thread left."""
+        waiting thread, or is closed once that thread left; what it raises,
+        the waiting thread raises."""
         _held("calls").append(self.call)
         try:
             value = send()
-        except BaseException as exc:  # noqa: BLE001 - the waiting thread raises it
-            with self._lock:
-                self._error = exc
-                self._done.set()
+        except Exception as exc:
+            self._raised(exc)
             return
+        except BaseException as exc:
+            # What no Exception handler takes, such as SystemExit, goes to the
+            # waiting thread too, and ends this thread as well.
+            self._raised(exc)
+            raise
         with self._lock:
             if not self._left:
                 self._value = value
                 self._done.set()
                 return
         _close(value)
+
+    def _raised(self, exc: BaseException) -> None:
+        """What ``send()`` raised, for the waiting thread to raise."""
+        with self._lock:
+            self._error = exc
+            self._done.set()
 
     def wait(self):
         """What the request gave, or :class:`CallEnded` once the call must end."""
@@ -2242,8 +2252,13 @@ class _Pipe:
                     return
                 self._pieces.put(("event", event))
             self._pieces.put(("end", None))
-        except BaseException as exc:  # noqa: BLE001 - the reading thread raises it
+        except Exception as exc:
             self._pieces.put(("error", exc))
+        except BaseException as exc:
+            # What no Exception handler takes, such as SystemExit, goes to the
+            # reading thread too, and ends this thread as well.
+            self._pieces.put(("error", exc))
+            raise
         finally:
             _close(events)
 
@@ -2253,14 +2268,14 @@ class _Pipe:
         piece, or while none comes, once the call must end."""
         while True:
             try:
-                kind, value = self._pieces.get(timeout=CALL_WATCH_S)
+                piece = self._pieces.get(timeout=CALL_WATCH_S)
             except queue.Empty:
-                kind, value = None, None
-            if kind in (None, "event") and self.call.must_end():
+                piece = None
+            if (piece is None or piece[0] == "event") and self.call.must_end():
                 self.leave()
                 raise CallEnded()
-            if kind is not None:
-                return kind, value
+            if piece is not None:
+                return piece
 
     def leave(self) -> None:
         """The reader reads no more: the call ends, its stream at the next

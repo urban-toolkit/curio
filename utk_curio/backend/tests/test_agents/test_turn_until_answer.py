@@ -252,7 +252,8 @@ class TestWhatElseEndsATurn:
             created, first_read, _ = [c["id"] for m in again if m.get("role") == "assistant"
                                       for c in m.get("tool_calls") or ()]
             # The node's result stays whole, and the first read's is one line.
-            assert _tool_message(again, created) == _tool_message(refused, created) is not None
+            kept = _tool_message(refused, created)
+            assert kept is not None and _tool_message(again, created) == kept, _tool_message(again, created)
             left_out = _message("tool-round.result-left-out", call='node.read {"nodeId":"n1"}')
             assert left_out is not None and _tool_message(again, first_read)["content"] == left_out
 
@@ -282,7 +283,8 @@ class TestWhatElseEndsATurn:
         assert line is not None and "\n" not in line
         assert whole["content"] != line
         assert _tool_message(again, "c1") == {**whole, "content": line}, _tool_message(again, "c1")
-        assert _tool_message(again, "c2") == _tool_message(refused, "c2") is not None
+        kept = _tool_message(refused, "c2")
+        assert kept is not None and _tool_message(again, "c2") == kept, _tool_message(again, "c2")
         assert len(again) == len(refused)
         assert [m for m in again if m.get("role") != "tool"] == [m for m in refused if m.get("role") != "tool"]
         for messages in (refused, again):
