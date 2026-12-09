@@ -5,7 +5,8 @@
  * canvas and the backend keep the same scenarios.
  *
  * Then the writer: `generateTrill` writes them when it is handed them, a
- * version snapshot and an agent's view only when there are some.
+ * version snapshot only when there are some. An agent's view of them is the
+ * server's.
  */
 jest.mock("../../registry/nodeRegistry", () => ({ getPaletteNodeTypes: () => [], tryGetNodeDescriptor: () => undefined }));
 
@@ -78,6 +79,10 @@ describe("generateTrill and scenarios", () => {
   });
 });
 
+// The dataflow's graph an agent reads, its scenarios with it, is the server's,
+// read from the dataflow as it is now (turns/canvas_context.py): test_tools.py
+// checks the scenarios ride it, and that a dataflow without any has no key for
+// them, and test_graph_context.py that they ride a chat's context.
 describe("an agent's view of the dataflow", () => {
   const reader: AgentAttachment = {
     attachmentId: "a1",
@@ -95,19 +100,11 @@ describe("an agent's view of the dataflow", () => {
     reads: ["dataflowContext"],
   };
 
-  const trillOf = (context: string | null) => JSON.parse(String(context).replace(/^Current Trill: /, ""));
-
-  test("carries the scenarios", () => {
-    const context = composeAgentRunContext(reader, {
-      nodes: NODES, edges: [], workflowName: "wf", workflowGoal: "", scenarios: [BASELINE],
-    });
-    expect(trillOf(context).dataflow.scenarios).toEqual([kept(BASELINE)]);
-  });
-
-  test("has no scenarios key when there are none", () => {
-    const context = composeAgentRunContext(reader, {
-      nodes: NODES, edges: [], workflowName: "wf", workflowGoal: "", scenarios: [],
-    });
-    expect("scenarios" in trillOf(context).dataflow).toBe(false);
+  test("is the server's: a tab sends no dataflow, so none of its scenarios", () => {
+    TrillGenerator.scenarios = [BASELINE, TALL];
+    for (const nodes of [NODES, []]) {
+      expect(composeAgentRunContext(reader, { nodes, edges: [], workflowName: "wf", workflowGoal: "" })).toBeNull();
+    }
+    TrillGenerator.reset();
   });
 });

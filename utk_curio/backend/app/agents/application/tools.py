@@ -1686,7 +1686,7 @@ def execute_read_tool(
     Implementations stay domain-owned (`ADR-AG-007`): these are thin wrappers
     over the dataflow as it is now (``dataflow_docs.read``: a change nobody
     saved yet is in it, as in a chat's context) and the dev/67-2 runtime
-    journal. Output is untrusted context data — bounded, and the dataflow
+    journal. Output is untrusted context data: bounded, and the dataflow
     read passes ``strip_agent_state`` so agent-private sections never enter
     model context (the rule-9 posture applies to tool output too).
 

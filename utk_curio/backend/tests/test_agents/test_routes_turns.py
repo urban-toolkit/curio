@@ -89,7 +89,17 @@ class TestRun:
             f"{preamble}\n\n{catalog}\n\n{handed}\n\n{instruction}\n\n{content_mod.tail_instruction()}"
         )
         assert "- dataflow.read:" in msgs[0]["content"]
-        assert msgs[1] == {"role": "user", "content": "explain this node"}
+        # The Researcher reads dataflowContext, so the server frames the
+        # dataflow's graph as its context, here the project's empty dataflow,
+        # and the message comes last.
+        from utk_curio.backend.app.agents.application.turns import canvas_context
+        from utk_curio.backend.app.agents.application.turns import policy as agents_policy
+
+        head = f"{agents_policy.context_frame()}\n{canvas_context.graph_frame()}\n"
+        assert msgs[1]["role"] == "user" and msgs[1]["content"].startswith(head)
+        graph = json.loads(msgs[1]["content"][len(head):])
+        assert graph["nodes"] == [] and graph["edges"] == []
+        assert msgs[2:] == [{"role": "user", "content": "explain this node"}]
 
     def test_run_unknown_attachment_404(self, client, user_and_token, tmp_curio, alice_project):
         _, token = user_and_token
@@ -250,9 +260,17 @@ class TestStreamRun:
                 json={"message": msg}, headers=_auth(token),
             )
             r.get_data()  # consume the stream so the exchange persists
-        assert [(m["role"], m["content"]) for m in calls[1][1:]] == [
-            ("user", "q1"), ("assistant", "ok"), ("user", "q2"),
-        ]
+        # The prior exchange, then the context the server frames of the
+        # dataflow's graph (the Researcher reads dataflowContext), then the
+        # message.
+        from utk_curio.backend.app.agents.application.turns import canvas_context
+        from utk_curio.backend.app.agents.application.turns import policy as agents_policy
+
+        head = f"{agents_policy.context_frame()}\n{canvas_context.graph_frame()}\n"
+        second = calls[1]
+        assert [(m["role"], m["content"]) for m in second[1:3]] == [("user", "q1"), ("assistant", "ok")]
+        assert second[3]["role"] == "user" and second[3]["content"].startswith(head)
+        assert [(m["role"], m["content"]) for m in second[4:]] == [("user", "q2")]
 
 
 class TestExecutionRecords:

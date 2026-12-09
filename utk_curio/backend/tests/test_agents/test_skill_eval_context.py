@@ -3,11 +3,13 @@
 The canvas composes it on every send (``composeAgentRunContext`` in
 ``src/services/agents/agentRunContext.ts``), from the reads the agent's
 manifest declares: ``Target node: {...}`` for the node the agent is attached
-to, ``Current Trill: {...}`` for the whole dataflow, and the rest. A run of
-``agent_eval.py skills`` posts its message to the same route, so it posts
-this beside it (``evaluation/run_context.py``), or its model would be told
-less than a user's model is: a Node Builder attached to a chart would not
-know which node "this chart" is.
+to, and the rest, but the dataflow's graph, which the run route adds
+(``turns/canvas_context.py``). A run of ``agent_eval.py skills`` posts its
+message to the same route, so it posts this beside it
+(``evaluation/run_context.py``), or its model would be told less than a
+user's model is: a Node Builder attached to a chart would not know which node
+"this chart" is. That the route tells an evaluation's run the graph as it
+tells a browser's is ``test_graph_context.py``'s.
 
 The composer is the canvas's, repeated in Python, so its cases here are the
 canvas's own (``src/tests/attach/agentRunContext.test.ts``), on the saved
@@ -57,35 +59,31 @@ def _compose(reads, target, spec=SPEC):
     return run_context.compose(reads, target, spec, name=NAME, goal=GOAL)
 
 
-def _trill(spec=SPEC) -> str:
-    from utk_curio.backend.app.agents.evaluation import run_context
-
-    return json.dumps(run_context.trill(spec, NAME, GOAL), ensure_ascii=False, separators=(",", ":"))
-
-
 # --- The canvas's cases -------------------------------------------------------------
 
 
 def test_a_node_attachments_content_reads_compose_labeled_fragments_byte_for_byte():
     context = _compose(["dataflowContext", "nodeId", "subtask", "workflowGoal"], ON_N1)
-    assert context == ("Current Trill: " + _trill() + "\n" + "Node ID: n1\n" + "Subtask: load the data\n"
-                       + "Task: analyze heat risk")
-    # The target's code rides the Trill, and so does every other node.
-    assert "print('old')" in context
-    assert "n2-unsaved" in context
+    # Each read's labeled line; dataflowContext is the route's.
+    assert context == "Node ID: n1\nSubtask: load the data\nTask: analyze heat risk"
+    # So no node's code, and no other node, rides it.
+    assert "print('old')" not in context
+    assert "n2-unsaved" not in context
 
 
-def test_the_trill_is_the_one_the_canvas_composes_its_name_its_task_and_no_packages():
-    trill = json.loads(_trill())["dataflow"]
-    assert list(trill)[:7] == ["nodes", "edges", "name", "task", "timestamp", "provenance_id", "packages"]
-    assert (trill["name"], trill["task"], trill["provenance_id"], trill["packages"]) == (NAME, GOAL, NAME, [])
-    assert [node["id"] for node in trill["nodes"]] == ["n1", "n2-unsaved"]
+def test_the_reads_of_the_dataflows_graph_compose_nothing_on_any_target():
+    # The route adds the graph (turns/canvas_context.py), as it does beside a
+    # browser's message; targetContext is the graph away from a node.
+    for target in (CANVAS, ON_N1, {"kind": "connection", "targetId": "e1"}):
+        assert _compose(["dataflowContext"], target, WIRED) is None, target
+        assert _compose(["graphContext"], target, WIRED) is None, target
+    for target in (CANVAS, {"kind": "connection", "targetId": "e1"}):
+        assert _compose(["targetContext"], target, WIRED) is None, target
 
 
 def test_generic_reads_compose_labeled_fragments_in_declared_order():
-    context = _compose(["dataflowContext", "workflowGoal"], CANVAS)
-    assert context.startswith("Current Trill: ")
-    assert "\nTask: analyze heat risk" in context
+    context = _compose(["dataflowContext", "workflowGoal", "nodeId", "mission"], ON_N1)
+    assert context == "Task: analyze heat risk\nNode ID: n1\nWorkflow: wf\nMission: analyze heat risk"
 
 
 def test_node_scoped_reads_resolve_from_the_attached_node_which_never_ran():
@@ -103,40 +101,34 @@ def test_agents_with_no_composable_reads_yield_none():
     assert _compose(["userMessage"], CANVAS) is None
 
 
-def test_the_researcher_sees_the_dataflow_once_and_on_a_node_that_node_first():
+def test_the_researcher_sends_its_mission_and_on_a_node_that_nodes_snapshot():
     reads = ["mission", "targetContext", "installedTemplates", "dataflowContext"]
-    on_canvas = _compose(reads, CANVAS)
-    assert on_canvas == "Workflow: wf\nMission: analyze heat risk\nCurrent Trill: " + _trill()
-    on_node = _compose(reads, ON_N1)
-    mission, target, dataflow = (on_node.index("Mission: analyze heat risk"), on_node.index("Target node: "),
-                                 on_node.index("Current Trill: " + _trill()))
-    assert mission < target < dataflow
-    snapshot = json.loads(on_node[target + len("Target node: "):].split("\n")[0])
+    assert _compose(reads, CANVAS) == "Workflow: wf\nMission: analyze heat risk"
+    lines = _compose(reads, ON_N1).split("\n")
+    assert lines[:2] == ["Workflow: wf", "Mission: analyze heat risk"]
+    assert len(lines) == 3 and lines[2].startswith("Target node: ")
+    snapshot = json.loads(lines[2][len("Target node: "):])
     assert snapshot["id"] == "n1"
     assert snapshot["content"] == "print('old')"
     assert "never-executed" in snapshot["current_output"]
-    assert "n2-unsaved" in on_node
+    assert "n2-unsaved" not in "\n".join(lines)
 
 
-def test_a_canvas_attachment_that_does_not_read_target_context_still_gets_dataflow_context():
-    assert _compose(["dataflowContext"], CANVAS) == "Current Trill: " + _trill()
+def test_a_canvas_attachment_that_reads_the_dataflow_alone_composes_nothing():
+    assert _compose(["dataflowContext"], CANVAS) is None
+    assert _compose(["graphContext"], CANVAS) is None
 
 
-def test_the_dataflow_builder_composes_its_mission_and_the_whole_graph_and_no_template_roster():
+def test_the_dataflow_builder_composes_its_mission_no_graph_and_no_template_roster():
     context = _compose(["mission", "graphContext", "installedTemplates"], CANVAS, WIRED)
-    assert "Mission: analyze heat risk" in context
-    assert "Workflow: wf" in context
-    assert '"source":"n1"' in context
-    assert "n2-unsaved" in context
+    assert context == "Workflow: wf\nMission: analyze heat risk"
+    assert '"source":"n1"' not in context
+    assert "n2-unsaved" not in context
     assert "Installed node templates:" not in context
 
 
-def test_the_node_builder_on_the_canvas_composes_the_whole_graph_as_its_target():
-    context = _compose(["nodeIntent", "targetContext", "externalSelection", "connectionSide"], CANVAS, WIRED)
-    assert context.startswith("Current Trill:")
-    assert '"source":"n1"' in context
-    assert "Node intent:" not in context
-    assert "Connection:" not in context
+def test_the_node_builder_on_the_canvas_composes_nothing_its_target_is_the_routes_graph():
+    assert _compose(["nodeIntent", "targetContext", "externalSelection", "connectionSide"], CANVAS, WIRED) is None
 
 
 def test_the_node_builder_on_a_node_composes_its_snapshot_and_its_intent():
@@ -151,8 +143,7 @@ def test_the_node_builder_on_a_node_composes_its_snapshot_and_its_intent():
 def test_the_node_builder_on_a_connection_names_both_its_ends():
     context = _compose(["nodeIntent", "targetContext", "externalSelection", "connectionSide"],
                        {"kind": "connection", "targetId": "e1"}, WIRED)
-    assert context.endswith("\nConnection: the output of node n1 into the input of node n2-unsaved")
-    assert context.startswith("Current Trill: ")
+    assert context == "Connection: the output of node n1 into the input of node n2-unsaved"
 
 
 def _input_of(spec, read: str, target=ON_N2):
@@ -210,6 +201,7 @@ def test_the_dataset_finder_gets_at_least_the_mission_on_a_canvas():
     context = _compose(["mission", "nodeContext", "catalog"], CANVAS, WIRED)
     assert "Mission: analyze heat risk" in context
     assert "catalog" not in context
+    assert "print('old')" not in context
 
 
 def test_an_empty_canvas_yields_none_for_mission_less_reads():
@@ -312,21 +304,16 @@ def test_a_run_on_a_node_tells_the_model_the_node_as_a_browser_does(
                                          "(curio.builtin/data-loading), which has not run")
     assert snapshot["current_output"] == "never-executed (declared: DEFAULT)"
     assert record["contextChars"] == len(contexts[0].split("\n", 1)[1])
+    # On a node the route adds no graph: the snapshot is the whole context.
+    from utk_curio.backend.app.agents.application.turns import canvas_context
+
+    assert canvas_context.graph_frame() not in contexts[0]
+    assert "import pandas as pd" not in contexts[0]
 
 
-def test_a_run_on_the_canvas_tells_the_model_the_whole_dataflow_as_a_browser_does(
-        client, user_and_token, tmp_curio, tmp_path, monkeypatch):
-    sent = _sent_to_the_model(monkeypatch)
-    _, token = user_and_token
-    task = _task(tmp_path, "canvas", None)
-    record: dict = {}
-    status, _body, _project, _before = _worker(client, token)._attempt(task, task.message, tmp_path, record)
-    assert status == 200 and "error" not in record, record
-    contexts = _context_messages(sent)
-    assert contexts, "the model was sent no context beside the message"
-    trill = json.loads(contexts[0].split("Current Trill: ", 1)[1].split("\n")[0])
-    assert [node["id"] for node in trill["dataflow"]["nodes"]] == ["scores", "scores-chart"]
-    assert trill["dataflow"]["edges"][0]["source"] == "scores"
+# A run on the canvas is told the dataflow's graph, which the route adds as it
+# does for a browser's run: test_graph_context.py's
+# test_an_evaluations_run_on_the_canvas_is_told_the_graph_as_a_browsers_run_is.
 
 
 def test_a_case_s_models_reach_its_account_so_models_search_lists_them(
