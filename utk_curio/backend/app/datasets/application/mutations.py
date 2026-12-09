@@ -1167,13 +1167,14 @@ class CatalogMutations:
         that dataflow's own lock; then its folder in the store looked at
         under the folder's install lock (:meth:`_found_whole`), which
         refuses the add where the folder is there but not whole. Where the
-        look finds no folder, the client's item, or a folder the store held
-        as the dataset resolved, is resolved and looked at again,
-        ``installer.TRIES`` times in all, then the add is refused with 409,
-        in words that say to try again; a folder the store did not hold as
-        the dataset resolved gives the shared catalog's own entry of the
-        dataset, which the add copies, or, where the catalog holds none,
-        refuses the add with 404 (:meth:`_catalogs_entry`)."""
+        look finds no folder after a look at the client's item, or at a
+        folder the store held as the dataset resolved, the dataset is
+        resolved and looked at again, ``installer.TRIES`` times in all, then
+        the add is refused with 409, in words that say to try again; where
+        the store held no folder as the dataset resolved, the add takes the
+        shared catalog's own entry of the dataset, which it copies, or,
+        where the catalog holds none, is refused with 404
+        (:meth:`_catalogs_entry`)."""
         from utk_curio.backend.app.datasets.install.installer import TRIES
 
         title = dataset_id
@@ -1299,8 +1300,9 @@ class CatalogMutations:
 
     def _store_holds(self, item: dict[str, Any]) -> bool:
         """Whether the account's store holds, now, the folder *item*'s
-        ``dirName`` names, whole or not; read with no lock, as the dataset
-        resolves (:meth:`_resolved_whole`)."""
+        ``dirName`` names, whole or not; read with no lock, right after the
+        dataset resolves (:meth:`_resolved_whole`,
+        :meth:`_install_layer_group`)."""
         import os
 
         folder = self._store_folder(item)
@@ -1492,16 +1494,16 @@ class CatalogMutations:
         holds already is looked at under those locks first, as an add of it
         alone looks at it (:meth:`_resolved_whole`): one that is there but
         not whole refuses the add. Where one is gone, the add lets go before
-        any copy and takes the locks again, to look at it again before the
-        copies: one whose folder the store held as it resolved is resolved
-        once more, with no install lock held, since its listing can rewrite
-        a dataflow under that dataflow's own lock; one the store did not
-        hold gives the shared catalog's own entry of it, which the add
-        copies, or, where the catalog holds none, refuses the add with 404
-        (:meth:`_catalogs_entry`). Where the collections changed before the
-        locks were taken (``carry.NotHeld``), the add lets go and takes them
-        again, each pass copying the members as they resolved, not as a
-        copy taken back left them. It goes round ``installer.TRIES`` times
+        any copy, then takes the locks again for another pass: one whose
+        folder the store held as it resolved is resolved once more, with no
+        install lock held, since its listing can rewrite a dataflow under
+        that dataflow's own lock, and looked at again; one the store did not
+        hold is the shared catalog's own entry of it, which that pass
+        copies, or, where the catalog holds none, the add is refused with
+        404 (:meth:`_catalogs_entry`). Where the collections changed before
+        the locks were taken (``carry.NotHeld``), the add lets go and takes
+        them again, each pass copying the members as they resolved, not as
+        a copy taken back left them. It goes round ``installer.TRIES`` times
         in all, then refuses with 409, in words that say to try again. A
         member that cannot be copied refuses the add in its words, and the
         folders this add made, which no other action could use while it
