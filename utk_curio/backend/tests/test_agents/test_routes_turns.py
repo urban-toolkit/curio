@@ -26,6 +26,7 @@ from utk_curio.backend.tests.test_agents.test_routes_proposals import (
     TestDataflowPlanMint,
     TestDestructiveReplan,
     TestNodeCreate,
+    TestReviewProposals,
     _changes,
     _landed_plan,
 )
@@ -1431,23 +1432,31 @@ class TestToolLoop:
         assert f"tool node.content.write of attachment {att_id} failed" in logged, logged[-2000:]
         assert "RuntimeError: the mint met a bug" in logged
 
-    def test_a_plan_block_whose_mint_raises_is_corrected_never_the_turns_end(
-        self, client, user_and_token, tmp_curio, alice_project, monkeypatch, caplog,
+    @pytest.mark.parametrize("block", ["tail", "json-fence"])
+    def test_a_plan_block_whose_mint_raises_before_it_changes_anything_is_answered_as_its_call(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch, caplog, block,
     ):
-        """A plan written as a block, not as a tool call, whose mint raises:
-        the correction round hands the model ``tools.tool-failed``'s words,
-        as for a plan the mint refused, and the turn ends with the model's
-        next reply, never "agent run failed". The server's log keeps the
-        traceback."""
+        """A plan written as a block, not as a tool call, whose mint raises
+        before it changes anything, the block ending the reply or in a
+        ```json fence within it: the model's next round gets the failure as
+        the plan's call that failed gets it, ``[tool result]
+        dataflow.plan.write: error`` with ``tools.tool-failed``'s words, never
+        a plan to correct, since the plan was not invalid. The turn ends with
+        the model's next reply, never "agent run failed". The server's log
+        keeps the traceback."""
         import logging
 
         from utk_curio.backend.app.agents.domain import agent_text
 
         user, token = user_and_token
         helper = TestDataflowPlanMint()
+        plan = (
+            "Here is the plan.\n" + helper._plan_tail() if block == "tail"
+            else TestFenceAgnosticPlanRecognition()._json_fence_reply()
+        )
         att_id, calls = helper._setup(
             client, user, token, alice_project, monkeypatch,
-            replies=["Here is the plan.\n" + helper._plan_tail(), "The plan could not be made."],
+            replies=[plan, "The plan could not be made."],
         )
         failure = RuntimeError("the plan's mint met a bug")
 
@@ -1461,12 +1470,245 @@ class TestToolLoop:
         body = r.get_json()
         assert body["reply"].startswith("The plan could not be made."), body["reply"]
         assert all(p["type"] not in ("proposal", "change") for p in body["content"]), body["content"]
-        correction = calls[1][-1]["content"]
-        assert "[plan validation]" in correction, correction
-        assert agent_text.message("tools.tool-failed", exc=failure) in correction, correction
+        answer = calls[1][-1]["content"]
+        words = agent_text.message("tools.tool-failed", exc=failure)
+        assert answer.startswith(f"[tool result] dataflow.plan.write: error\n{words}"), answer
+        assert "[plan validation]" not in answer, answer
         logged = "\n".join(record.getMessage() for record in caplog.records)
         assert f"tool dataflow.plan.write of attachment {att_id} failed" in logged, logged[-2000:]
         assert "RuntimeError: the plan's mint met a bug" in logged
+
+    @staticmethod
+    def _asks_for(reply):
+        """A run whose model sends *reply* at every round, the title's call
+        apart: the calls it was asked, which a turn that ends at its first
+        call asks once."""
+        calls = []
+
+        def _fake_run(config, messages, **kwargs):
+            from utk_curio.backend.app.agents.application.turns import titles
+
+            if messages and messages[0].get("content") == titles.title_prompt():
+                return "Title"
+            calls.append(messages)
+            return reply
+
+        return calls, _fake_run
+
+    @staticmethod
+    def _ended_as_it_always_did(r):
+        """A turn that ended with "agent run failed", as a mint that raised
+        always ended one."""
+        assert r.status_code == 502, r.get_data(as_text=True)
+        assert r.get_json()["error"].startswith("agent run failed"), r.get_json()
+
+    @pytest.mark.parametrize("raising", ["after-its-write", "at-its-file-write"])
+    def test_a_code_write_that_raises_once_its_code_landed_ends_the_turn_and_lands_once(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch, raising,
+    ):
+        """node.content.write whose code landed, then raised: after its write
+        (``loader_datasets.after_a_write``), or at the spec file's write once
+        the doc's log held the code, as on a full disk, which the change's
+        record beside the doc makes raise (``_written_once_logged``). The turn
+        ends as it always did, the model is never asked again, so the write it
+        asks for at every round never lands a second time: the node holds the
+        code, and its attachment keeps one change of it at most."""
+        from utk_curio.backend.app.collaboration import dataflow_docs
+        from utk_curio.backend.app.projects import storage as projects_storage
+
+        calls, _fake_run = self._asks_for(
+            '```curio.v1\n{"toolRequest": {"tool": "node.content.write", '
+            '"params": {"nodeId": "n1", "content": "new code"}}}\n```'
+        )
+        monkeypatch.setattr('utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn', _fake_run)
+        if raising == "after-its-write":
+            def _after(*args, **kwargs):
+                raise RuntimeError("the loader's datasets met a bug")
+
+            monkeypatch.setattr("utk_curio.backend.app.agents.application.loader_datasets.after_a_write", _after)
+        else:
+            real_write_spec, failed = projects_storage.write_spec, []
+
+            def _write_spec(user_key, project_id, spec):
+                nodes = (spec.get("dataflow") or {}).get("nodes") or []
+                if not failed and any(n.get("content") == "new code" for n in nodes):
+                    failed.append(project_id)
+                    raise OSError(28, "No space left on device")
+                return real_write_spec(user_key, project_id, spec)
+
+            monkeypatch.setattr("utk_curio.backend.app.projects.storage.write_spec", _write_spec)
+        user, token = user_and_token
+        self._save_node(client, token, alice_project, {"id": "n1", "content": "original"})
+        att_id = self._install_attach(
+            client, token, alice_project, "agent.curio.node-builder@1",
+            {"kind": "node", "targetId": "n1"},
+        )
+        r = client.post(
+            f"/api/agents/projects/{alice_project}/attachments/{att_id}/run",
+            json={"message": "q"}, headers=_auth(token),
+        )
+        self._ended_as_it_always_did(r)
+        assert len(calls) == 1, len(calls)
+        spec = dataflow_docs.read(_user_dir_key(user), alice_project)
+        assert [n["content"] for n in spec["dataflow"]["nodes"]] == ["new code"]
+        [record] = [a for a in spec["dataflow"]["agentAttachments"] if a["attachmentId"] == att_id]
+        kept = [c.get("content") for c in record.get("changes") or []]
+        if raising == "after-its-write":
+            assert kept == ["new code"], kept
+        else:
+            assert kept in ([], ["new code"]), kept  # the record rode the file's write that failed
+
+    def test_a_new_node_that_raises_once_it_landed_ends_the_turn_and_lands_once(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """node.create whose node landed, then raised after its write
+        (``loader_datasets.after_a_write``): the turn ends as it always did,
+        the model is never asked again, and the dataflow holds one new node
+        though every round asks for it."""
+        user, token = user_and_token
+        helper = TestNodeCreate()
+        att_id, calls = helper._setup(client, user, token, alice_project, monkeypatch, replies=[helper._create_tail()])
+
+        def _after(*args, **kwargs):
+            raise RuntimeError("the loader's datasets met a bug")
+
+        monkeypatch.setattr("utk_curio.backend.app.agents.application.loader_datasets.after_a_write", _after)
+        r = helper._run(client, token, alice_project, att_id)
+        self._ended_as_it_always_did(r)
+        assert len(calls) == 1, len(calls)
+        nodes = helper._spec_nodes(user, alice_project)
+        assert len(nodes) == 2 and nodes[0]["id"] == "n1", [n.get("id") for n in nodes]
+
+    @pytest.mark.parametrize("raising", ["in-its-second-step", "once-every-step-landed"])
+    @pytest.mark.parametrize("form", ["block", "call"])
+    def test_a_plan_that_raises_once_it_began_to_land_ends_the_turn_and_lands_once(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch, form, raising,
+    ):
+        """A plan of two nodes, written as a block or as its call, that raised
+        once it began to land: in its second step, its first node on the
+        canvas (``plans._PlanSteps.play``), or once every step landed
+        (``changes.landed``). The turn ends as it always did, the model is
+        never asked again, and the dataflow holds what landed, once, though
+        every round asks for the plan."""
+        from utk_curio.backend.app.agents.application import in_the_room
+
+        user, token = user_and_token
+        helper = TestDataflowPlanMint()
+        plan = (
+            "Here is the plan.\n" + helper._plan_tail() if form == "block"
+            else "Planning.\n" + TestPlanToolRequestForm()._tool_form_tail()
+        )
+        att_id, calls = helper._setup(client, user, token, alice_project, monkeypatch, replies=[plan])
+        if raising == "in-its-second-step":
+            real_act, acts = in_the_room.act, []
+
+            def _act(peer, action, **kwargs):
+                acts.append(action.what)
+                if len(acts) == 2:
+                    raise RuntimeError("the plan's second step met a bug")
+                return real_act(peer, action, **kwargs)
+
+            monkeypatch.setattr("utk_curio.backend.app.agents.application.in_the_room.act", _act)
+            landed = 1
+        else:
+            def _landed(*args, **kwargs):
+                raise RuntimeError("the plan's landing met a bug")
+
+            monkeypatch.setattr("utk_curio.backend.app.agents.application.proposals.changes.landed", _landed)
+            landed = 2
+        r = helper._run(client, token, alice_project, att_id)
+        self._ended_as_it_always_did(r)
+        assert len(calls) == 1, len(calls)
+        nodes = TestNodeCreate()._spec_nodes(user, alice_project)
+        assert len(nodes) == 1 + landed and nodes[0]["id"] == "n1", [n.get("id") for n in nodes]
+
+    def test_an_install_that_raises_once_its_proposal_is_stored_ends_the_turn_and_proposes_once(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """package.install whose proposal was stored beside the doc, then
+        raised (``store._store_proposal``): the turn ends as it always did,
+        the model is never asked again, and the attachment holds that one
+        proposal, pending, with none queued behind it, though every round
+        asks for the install."""
+        from utk_curio.backend.app.agents.application.proposals import store
+        from utk_curio.backend.app.projects import storage as projects_storage
+
+        user, token = user_and_token
+        helper = TestReviewProposals()
+        att_id, calls = helper._install_setup(
+            client, user, token, alice_project, monkeypatch, replies=[helper._install_tail("curio.marks@1")],
+        )
+        real_store = store._store_proposal
+
+        def _store(*args, **kwargs):
+            real_store(*args, **kwargs)
+            raise RuntimeError("the install's mint met a bug once its proposal was stored")
+
+        monkeypatch.setattr("utk_curio.backend.app.agents.application.proposals.store._store_proposal", _store)
+        r = helper._run(client, token, alice_project, att_id)
+        self._ended_as_it_always_did(r)
+        assert len(calls) == 1, len(calls)
+        spec = projects_storage.read_spec(_user_dir_key(user), alice_project)
+        [record] = [a for a in spec["dataflow"]["agentAttachments"] if a["attachmentId"] == att_id]
+        assert not record.get("queuedProposals"), record["queuedProposals"]
+        active = record["activeProposal"]
+        assert (active["tool"], active["dirName"], active["status"]) == ("package.install", "curio.marks@1", "pending")
+
+    def test_an_install_that_raises_once_it_superseded_the_pending_one_ends_the_turn(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        """package.install that superseded the proposal an earlier turn left
+        pending, then raised before its own was stored: the turn ends as it
+        always did, the model is never asked again, and the chat holds the
+        earlier proposal, superseded, and no other, though every later round
+        asks for the install."""
+        from utk_curio.backend.app.projects import storage as projects_storage
+
+        user, token = user_and_token
+        helper = TestReviewProposals()
+        att_id, calls = helper._install_setup(
+            client, user, token, alice_project, monkeypatch,
+            replies=[helper._install_tail(), "Asked.", helper._install_tail("curio.marks@1")],
+        )
+        first = helper._proposal_from_run(helper._run(client, token, alice_project, att_id))
+        asked = len(calls)
+
+        def _set_active(*args, **kwargs):
+            raise RuntimeError("the install's store met a bug")
+
+        monkeypatch.setattr("utk_curio.backend.app.agents.application.attachments.set_active_proposal", _set_active)
+        r = helper._run(client, token, alice_project, att_id, "install the marks instead")
+        self._ended_as_it_always_did(r)
+        assert len(calls) == asked + 1, (asked, len(calls))
+        assert helper._part_statuses(client, token, alice_project, att_id) == {first["proposalId"]: "superseded"}
+        spec = projects_storage.read_spec(_user_dir_key(user), alice_project)
+        [record] = [a for a in spec["dataflow"]["agentAttachments"] if a["attachmentId"] == att_id]
+        assert not record.get("queuedProposals"), record["queuedProposals"]
+
+    def test_a_mint_that_raises_when_what_it_can_change_cannot_be_read_ends_the_turn(self, monkeypatch):
+        """A mint that raises while what it can change cannot be read: no read
+        rules its change out, so the call raises, as it always did, and
+        records nothing."""
+        from utk_curio.backend.app.agents.application import tool_rounds
+
+        def _unreadable(*args, **kwargs):
+            raise OSError("the doc's log could not be read")
+
+        def _mint(user_key, project_id, loop_ctx, req):
+            raise RuntimeError("the mint met a bug")
+
+        monkeypatch.setattr(
+            "utk_curio.backend.app.collaboration.dataflow_docs.log_end_of", _unreadable, raising=False,
+        )
+        monkeypatch.setattr("utk_curio.backend.app.agents.application.proposals.mint._mint_proposal", _mint)
+        tool = MUTATE_TOOLS[0]
+        tool_calls = []
+        with pytest.raises(RuntimeError, match="the mint met a bug"):
+            tool_rounds._execute_tool_request(
+                "1", "p1", {"granted": [tool], "session_id": "s1", "attachment_id": "a1"},
+                {"tool": tool, "params": {}}, tool_calls, [],
+            )
+        assert tool_calls == []
 
     def test_grantless_system_turn_is_byte_identical_to_t2(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
         from utk_curio.backend.app.agents.domain import builtin
