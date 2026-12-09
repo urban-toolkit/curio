@@ -145,12 +145,13 @@ export function useAgentCanvasMutations(): void {
 
   // #662: scenarios the apply saved join the canvas's, which a save writes;
   // one the canvas holds already takes the saved one's place. An Undo's
-  // scenarios leave (*removed*), in the same write, and the Undo of a plan
-  // that only filled empty outcomes gives those scenarios their lists back
-  // (*outcomes*, by id), each keeping the rest, a name given since among it.
-  // A change that saves none, takes none away and gives no list back leaves
-  // the canvas's scenarios unread, and a context that holds none (a canvas
-  // whose operations are stood in for) reads as none.
+  // scenarios leave (*removed*), in the same write. Outcomes lists by id
+  // (*outcomes*) each go to the canvas's scenario of that id, which keeps
+  // the rest, a name given here that no save wrote yet among it: an empty
+  // list a plan's step filled, or the lists the Undo of a plan that only
+  // filled them gives back. A change that saves none, takes none away and
+  // gives no list leaves the canvas's scenarios unread, and a context that
+  // holds none (a canvas whose operations are stood in for) reads as none.
   const joinSaved = (saved: Scenario[] | undefined, removed?: string[], outcomes?: Record<string, string[]>) => {
     const lists = new Map(Object.entries(outcomes ?? {}).filter(([, list]) => Array.isArray(list)));
     if (!saved?.length && !removed?.length && !lists.size) return;

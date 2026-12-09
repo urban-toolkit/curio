@@ -815,9 +815,12 @@ class _PlanSteps:
         self.scenarios: list[dict] = []
         #: The scenarios already in the dataflow that its additions put nodes in, as the write left them.
         self.joined: list[dict] = []
+        #: The other scenarios already in the dataflow whose empty outcomes
+        #: list its connections' write filled with what they made the scenario
+        #: feed, and nothing else of them: those lists, by scenario id.
+        self.filled_outcomes: dict = {}
         #: The other scenarios already in the dataflow that its connections'
-        #: write changed, as it left them: an empty outcomes list it filled
-        #: with what its connections made the scenario feed.
+        #: write changed in any other way, as it left them.
         self.refilled: list[dict] = []
         self.removed_nodes: set = set()
         self.removed_edges: set = set()
@@ -992,20 +995,24 @@ class _PlanSteps:
         self.scenarios = [s for s in flow.get("scenarios") or [] if isinstance(s, dict) and s.get("id") in made]
         joined = set(plan_scenarios.joined_ids(self.landing))
         self.joined = [s for s in flow.get("scenarios") or [] if isinstance(s, dict) and s.get("id") in joined]
-        # A scenario it did not join whose outcomes the write filled: a tab
-        # no doc binds takes it as the write left it, and the plan's Undo
-        # puts it back as it was (:func:`_undo_plan`).
-        self.refilled = [
+        # A scenario it did not make or join that the write changed. When the
+        # write only filled its empty outcomes list, a tab no doc binds takes
+        # that list alone, by the scenario's id, and keeps the rest of the
+        # scenario as it holds it, a name given there that no save wrote yet
+        # among it; otherwise it takes the scenario as the write left it. The
+        # plan's Undo puts either back as it was (:func:`_undo_plan`).
+        changed = [
             s for s in flow.get("scenarios") or []
             if isinstance(s, dict) and s.get("id") in read and s.get("id") not in made | joined
             and not doc_mapping.same(read[s.get("id")], s)
         ]
+        self.filled_outcomes = {s.get("id"): copy.deepcopy(s.get("outcomes")) for s in changed
+                                if _only_filled(read[s.get("id")], s)}
+        self.refilled = [s for s in changed if s.get("id") not in self.filled_outcomes]
         did = [("added", "connection", str(e["id"])) for e in self.edges]
         did += [("added", "scenario", s["id"]) for s in self.scenarios if isinstance(s, dict) and s.get("id")]
         did += [("changed", "scenario", s["id"]) for s in self.joined]
-        shown = [*self.scenarios, *self.joined, *self.refilled]
-        step = self._step({"nodes": [], "edges": copy.deepcopy(self.edges),
-                           **({"scenarios": copy.deepcopy(shown)} if shown else {})})
+        step = self._step({"nodes": [], "edges": copy.deepcopy(self.edges), **self._scenarios_shown()})
         filled = [{"kind": "node-content-applied", "nodeId": node_id, "content": content}
                   for node_id, content in started.items()]
         return ([step, *filled] if filled else step), did
@@ -1051,15 +1058,23 @@ class _PlanSteps:
             record["builderSession"]["planProposalId"] = self.plan_id
             record["planProposal"] = {**self.landing, "status": "applied", "appliedNodeIds": dict(self.landed_refs)}
 
+    def _scenarios_shown(self) -> dict:
+        """The scenarios a canvas no doc binds takes as the plan lands: those
+        it made, joined or changed otherwise, whole (``scenarios``), and the
+        outcomes lists it only filled, by scenario id (``scenarioOutcomes``),
+        which leave the rest of each scenario as the canvas holds it."""
+        shown = [*self.scenarios, *self.joined, *self.refilled]
+        return {**({"scenarios": copy.deepcopy(shown)} if shown else {}),
+                **({"scenarioOutcomes": copy.deepcopy(self.filled_outcomes)} if self.filled_outcomes else {})}
+
     def canvas(self) -> dict:
         """The plan as it landed, as one canvas mutation, for a canvas the
         dataflow's doc binds, which has it already and frames it."""
-        shown = [*self.scenarios, *self.joined, *self.refilled]
         return {
             "kind": "graph-created", "planId": self.plan_id, "nodes": copy.deepcopy(self.created),
             "edges": copy.deepcopy(self.edges), "removedNodeIds": sorted(self.removed_nodes),
             "removedEdgeIds": sorted(self.removed_edges),
-            **({"scenarios": copy.deepcopy(shown)} if shown else {}),
+            **self._scenarios_shown(),
             **({"task": self.change["goalSet"]} if "goalSet" in self.change else {}),
         }
 
@@ -1125,6 +1140,14 @@ def _written_by_the_plan(before: dict, then: dict) -> set:
             if not doc_mapping.same(before.get(name, doc_mapping.MISSING), then.get(name, doc_mapping.MISSING))}
 
 
+def _only_filled(was: dict, now: dict) -> bool:
+    """Whether scenario *now* is *was* with its empty outcomes list filled, as
+    a write fills one with what the scenario feeds
+    (``scenario_sets.kept_context_outcomes``), and nothing else of it changed."""
+    return (was.get("outcomes") == [] and bool(now.get("outcomes"))
+            and doc_mapping.same({**was, "outcomes": now.get("outcomes")}, now))
+
+
 def _filled_by_the_plan(before: dict, then: dict, change: dict) -> dict:
     """The outcomes lists the plan's writes filled, when they are all it
     changed of the scenarios: each scenario whose outcomes were empty in
@@ -1148,8 +1171,7 @@ def _filled_by_the_plan(before: dict, then: dict, change: dict) -> dict:
             return {}
         if doc_mapping.same(was, now):
             continue
-        if was.get("outcomes") != [] or not now.get("outcomes") or not doc_mapping.same(
-                {**was, "outcomes": now.get("outcomes")}, now):
+        if not _only_filled(was, now):
             return {}
         filled[was.get("id")] = []
     return filled
