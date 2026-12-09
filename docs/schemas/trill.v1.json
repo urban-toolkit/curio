@@ -116,7 +116,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 },
-          "description": "Its outcomes: the nodes downstream of it, outside every box, that it feeds. Curio infers them by walking the edges down from its nodes; the person finalizes them. A write infers them again when the list holds no node of the dataflow outside every box, an empty list among them."
+          "description": "Its outcomes: the nodes downstream of it, outside every box, that it feeds. Curio infers them by walking the edges down from its nodes; the person finalizes them. A write keeps only the nodes it infers, and infers them all again when the list holds none of them, an empty list among them."
         },
         "collapsed": { "type": "boolean", "description": "Drawn as one box on the canvas. Emitted only when set." },
         "box": {

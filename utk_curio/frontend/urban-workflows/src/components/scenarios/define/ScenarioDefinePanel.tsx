@@ -53,7 +53,8 @@ export interface ScenarioDefinePanelProps {
  *    there already), or removes one with ×, as in step 2.
  * 2. Shared context & outcomes: Curio infers the shared context (every node upstream
  *    of them) and the outcomes (every node downstream), which the canvas
- *    marks; the person confirms them, removes some, or adds selected nodes.
+ *    marks; the person confirms them, removes some, or adds selected nodes,
+ *    the outcomes only a node the scenario feeds.
  * 3. Name & set: the scenario is named, given a color, and put in one of this dataflow's
  *    scenario sets, or in a new one, named there. Save scenario writes it;
  *    nothing is written before. A set is renamed with its pencil in the
@@ -121,8 +122,10 @@ export function ScenarioDefinePanel({ define, presented, onExitComplete }: Scena
 
   const close = () => setDefine(null);
 
+  // What the scenario's own nodes *ids* reach: its context and the nodes it feeds.
+  const inferred = (ids: string[]) => inferContextOutcomes(ids, nodeIds, edges, new Set([...boxedByOthers, ...ids]));
   const infer = (ids: string[]) => {
-    const found = inferContextOutcomes(ids, nodeIds, edges, new Set([...boxedByOthers, ...ids]));
+    const found = inferred(ids);
     setLists({ context: found.context, outcomes: found.outcomes });
     setListsFor(ids.join());
   };
@@ -141,11 +144,23 @@ export function ScenarioDefinePanel({ define, presented, onExitComplete }: Scena
     if (part === "nodes") setMembers((now) => now.filter((n) => n !== id));
     else setLists((now) => (now ? { ...now, [part]: now[part].filter((n) => n !== id) } : now));
   };
-  // In the dataflow's order.
+  // Selected nodes the scenario does not feed, named in the dataflow's order:
+  // what to connect before they can be its shared outcomes.
+  const notFed = (ids: string[]) => {
+    const names = nodeIds.filter((id) => ids.includes(id)).map((id) => `"${labelOf(id)}"`);
+    const named = names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : names[0];
+    const scenario = name.trim() || editing?.name || nextScenarioName(scenarios);
+    return `"${scenario}" does not feed ${named}: connect ${names.length > 1 ? "them" : named} downstream of its nodes on the canvas first.`;
+  };
+  // In the dataflow's order. A node in a scenario is left out, and so, from
+  // the shared outcomes, is a node the scenario does not feed, which a save
+  // would drop (`keptContextOutcomes`): with none left, a toast says why.
   const addSelected = (part: Part) => {
-    const picked = selection.filter((id) => !boxed.has(id));
+    const outside = selection.filter((id) => !boxed.has(id));
+    const fed = part === "outcomes" ? new Set(inferred(members).outcomes) : null;
+    const picked = fed ? outside.filter((id) => fed.has(id)) : outside;
     if (picked.length === 0) {
-      showToast("Select a node outside every scenario on the canvas first.", "warning");
+      showToast(outside.length === 0 ? "Select a node outside every scenario on the canvas first." : notFed(outside), "warning");
       return;
     }
     const merged = (now: string[]) => {

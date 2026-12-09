@@ -150,10 +150,15 @@ describe("scenarioCanvasView", () => {
     // Kept by none, they are the ones Curio infers: the loader deeper upstream too.
     expect(marked(SCENARIO_FIXED_CLASS)).toEqual(["load", "pool"]);
     expect(marked(SCENARIO_OUTCOME_CLASS)).toEqual(["chart"]);
-    // The lists it keeps, when it keeps them.
-    const kept = scenarioCanvasView(NODES, EDGES, [branch({ context: ["pool"], outcomes: ["b"] })], { fixedFor: "tall" });
+    // The lists it keeps, when it keeps them: here it feeds b too, and keeps b alone.
+    const feedingB = [...EDGES, edge("a", "b", "in_1")];
+    const kept = scenarioCanvasView(NODES, feedingB, [branch({ context: ["pool"], outcomes: ["b"] })], { fixedFor: "tall" });
     expect(kept.nodes.filter((n) => n.className?.includes(SCENARIO_FIXED_CLASS)).map((n) => n.id)).toEqual(["pool"]);
     expect(kept.nodes.filter((n) => n.className?.includes(SCENARIO_OUTCOME_CLASS)).map((n) => n.id)).toEqual(["b"]);
+    // An outcome it no longer feeds is not marked: the list that leaves empty marks what it feeds.
+    const unfed = scenarioCanvasView(NODES, EDGES, [branch({ context: ["pool"], outcomes: ["b"] })], { fixedFor: "tall" });
+    expect(unfed.nodes.filter((n) => n.className?.includes(SCENARIO_FIXED_CLASS)).map((n) => n.id)).toEqual(["pool"]);
+    expect(unfed.nodes.filter((n) => n.className?.includes(SCENARIO_OUTCOME_CLASS)).map((n) => n.id)).toEqual(["chart"]);
     // An empty outcomes list marks what it feeds, as a save fills it in.
     const emptied = scenarioCanvasView(NODES, EDGES, [branch({ context: ["pool"], outcomes: [] })], { fixedFor: "tall" });
     expect(emptied.nodes.filter((n) => n.className?.includes(SCENARIO_FIXED_CLASS)).map((n) => n.id)).toEqual(["pool"]);

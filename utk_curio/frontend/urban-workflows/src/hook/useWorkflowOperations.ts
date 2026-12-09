@@ -442,8 +442,9 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
 
     /** Each scenario's outcomes as the canvas's write keeps them (*saved*,
      *  `normalizeScenarioSets`), set without marking the dataflow Unsaved: an
-     *  empty list that write filled with what its scenario feeds, as the doc
-     *  brings it to every other tab. A list already as kept is left as it is. */
+     *  empty list that write filled with what its scenario feeds, or a list it
+     *  cut to the nodes its scenario still feeds, as the doc brings it to every
+     *  other tab. A list already as kept is left as it is. */
     const takeFilledOutcomes = useCallback((saved: Scenario[]) => {
         const kept = new Map(saved.map((s) => [s.id, s.outcomes]));
         let changed = false;

@@ -828,6 +828,29 @@ describe("an empty outcomes list takes what its scenario feeds, as every save fi
         expect(api.scenarios).toEqual([s1(["m"])]);
     });
 
+    test("a connection deleted here drops from the list the node its scenario no longer feeds, in the doc and on this canvas", async () => {
+        // The owner's call (12-09): each save drops from a scenario's
+        // outcomes every node it no longer feeds, picked or filled.
+        const loaded = feeding(["m", "k"]);
+        loaded.dataflow.nodes.push({
+            id: "k", type: TYPE, x: 1200, y: 0, content: "z = 1\n", out: "DEFAULT", in: "DEFAULT", goal: "",
+            saveOutputDataset: false,
+        });
+        loaded.dataflow.edges.push({ id: "n-k", source: "n", target: "k", sourceHandle: "out", targetHandle: "in" });
+        await open(serverDoc(loaded.dataflow), loaded);
+        expect(api.scenarios).toEqual([s1(["m", "k"])]);
+        const doomed = api.edges.filter((e: any) => e.id === "n-m");
+        expect(doomed).toHaveLength(1);
+        act(() => {
+            api.onEdgesDelete(doomed);
+            api.onEdgesChange(doomed.map((e: any) => ({ type: "remove", id: e.id })) as any);
+        });
+        await flush();
+        expect(docToDataflow(provider.doc).edges.map((e: any) => e.id)).toEqual(["n-k"]);
+        expect(docToDataflow(provider.doc).scenarios).toEqual([s1(["k"])]);
+        expect(api.scenarios).toEqual([s1(["k"])]);
+    });
+
     test("another writer's one change that takes the connection away and empties the list, as a plan's Undo does, leaves it empty here", async () => {
         await open(serverDoc(feeding(["m"]).dataflow), feeding(["m"]));
         await fromAnotherTab((df) => {

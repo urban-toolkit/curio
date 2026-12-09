@@ -1839,8 +1839,9 @@ def put_back(user_key: str, project_id: str, point_id: str, by: dict, *, keep: I
     *checked*): a plan's Undo puts the goal back only while it reads the
     plan's. *scenario_outcomes*, given while it keeps the scenarios, gives
     each scenario it names by id those outcomes in place of the ones it has
-    now: a plan's Undo that only filled empty outcomes puts back those lists
-    and keeps every other change to the scenarios. Refused, with nothing
+    now: the Undo of a plan whose writes changed only outcomes lists,
+    filling or cutting them, puts back those lists as they were and keeps
+    every other change to the scenarios. Refused, with nothing
     written (:class:`KeptWouldChange`), when its write would change a field
     it keeps (:func:`_changes_what_it_keeps`), but for those outcomes.
     ``refused``: the nodes whose code someone changed while it was being put
