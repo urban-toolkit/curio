@@ -108,9 +108,10 @@ type AgentCanvasMutationBody =
       removedScenarioIds?: string[];
       /** Outcomes lists by scenario id, each set on the canvas's scenario of
        *  that id, which keeps everything else as it is: on a plan's step, an
-       *  empty list its connections filled, of a scenario it did not save or
-       *  put nodes in; on the Undo's mutation of a plan that only filled
-       *  empty lists, those lists as they were. */
+       *  empty list its connections filled or a list its removals cut, of a
+       *  scenario it did not save or put nodes in, which it changed in
+       *  nothing else; on the Undo's mutation of a plan that changed only
+       *  such lists, those lists as they were. */
       scenarioOutcomes?: Record<string, string[]>;
       /** The dataflow's goal: the one the plan gave a dataflow that had
        *  none, which a canvas takes while its own goal is still empty or

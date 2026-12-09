@@ -984,8 +984,10 @@ To define one:
    marks its nodes **Already in the set** or **New to the set**, for the set the
    last step picks. Confirm them, remove a node with **×**, or select one on the
    canvas and click **+ Add selected node**. The shared outcomes hold only nodes
-   the scenario feeds: each save drops one it does not feed, and fills them with
-   every node the scenario feeds when they are empty.
+   the scenario feeds: **+ Add selected node** adds none it does not feed, and
+   when that leaves nothing to add, a message names the node to connect first;
+   each save drops one it does not feed, and fills them with every node the
+   scenario feeds when they are empty.
 3. **Next** asks for its name, its color and its scenario set: name a new set, or
    pick one of this dataflow's. **Save scenario** saves it; nothing changes before.
 
