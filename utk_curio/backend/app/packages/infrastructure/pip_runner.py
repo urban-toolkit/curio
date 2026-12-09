@@ -919,8 +919,16 @@ def distributions_for_module(module: str) -> list[str]:
 #: shell quoting, and writes ``{distribution: reason}`` for the failures.
 #: ``BaseException`` because a broken extension is not restricted to raising
 #: ``Exception`` — some abort with ``SystemExit`` on import.
+#: Its answer goes to a copy of its stdout taken before it imports any library,
+#: and its stdout, the descriptor and ``sys.stdout``, goes to its stderr: what
+#: a library writes as it imports, a banner or a native library's printf,
+#: neither spoils the answer nor hides a failure.
 _PROBE_SRC = """
-import importlib, json, sys
+import os, sys
+answer = os.fdopen(os.dup(1), "w")
+os.dup2(2, 1)
+sys.stdout = sys.stderr
+import importlib, json
 mapping = json.load(sys.stdin)
 out = {}
 for dist, module in mapping.items():
@@ -928,7 +936,8 @@ for dist, module in mapping.items():
         importlib.import_module(module)
     except BaseException as exc:
         out[dist] = "{}: {}".format(type(exc).__name__, exc)
-print(json.dumps(out))
+answer.write(json.dumps(out))
+answer.close()
 """
 
 
