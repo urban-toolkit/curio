@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import stat
+import subprocess
 
 import pytest
 
@@ -235,6 +236,30 @@ class TestIncremental:
             )
 
         monkeypatch.setattr(pip_runner, "import_failures_in", _refused)
+        outcome = provisioning.provision_python_deps(
+            "7", "ai.test.demo@1", _Manifest({"humanize": "", "titlecase": ""}),
+        )
+
+        assert [c[0] for c in pip_calls] == ["target"]
+        assert sorted(pip_calls[0][1]) == ["humanize", "titlecase"]
+        assert outcome.installed == ["humanize", "titlecase"]
+
+    @pytest.mark.parametrize("failure", [
+        pytest.param(OSError("the check's interpreter could not be started"), id="it-cannot-start"),
+        pytest.param(subprocess.TimeoutExpired(["python", "-c"], 60), id="it-does-not-end-in-time"),
+    ])
+    def test_a_check_whose_probe_cannot_start_hands_pip_every_library(
+        self, isolated, pip_calls, launch_tree, monkeypatch, failure,
+    ):
+        """The probe of the check before the install cannot start, or does
+        not end in its time: pip is handed every library, as when the check
+        raises. Read as no failure, the install installed nothing."""
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        def _cannot_run(*args, **kwargs):
+            raise failure
+
+        monkeypatch.setattr(pip_runner.subprocess, "run", _cannot_run)
         outcome = provisioning.provision_python_deps(
             "7", "ai.test.demo@1", _Manifest({"humanize": "", "titlecase": ""}),
         )

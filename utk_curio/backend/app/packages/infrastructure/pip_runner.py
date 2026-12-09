@@ -150,6 +150,9 @@ class _Block:
 #: this thread (:func:`for_account`); None outside any.
 _FOR_ACCOUNT: contextvars.ContextVar = contextvars.ContextVar("curio_pip_for_account", default=None)
 
+#: True in the block of :func:`checks_must_answer` on this thread.
+_MUST_ANSWER: contextvars.ContextVar = contextvars.ContextVar("curio_pip_checks_must_answer", default=False)
+
 #: :func:`_pip_bounds`' account when none is given: the one of the block
 #: it runs in (:func:`for_account`).
 _THE_BLOCKS = object()
@@ -353,6 +356,20 @@ def for_account(user_key: Optional[str]):
         _FOR_ACCOUNT.reset(entered)
         if block.home is not None:
             _remove_pip_folder(block.home)
+
+
+@contextlib.contextmanager
+def checks_must_answer():
+    """A check of a tree that this block makes on this thread, and whose
+    probe cannot start or does not end in its time, raises
+    ``PipInstallError`` rather than answering nothing
+    (:func:`import_failures_in`): before an install, an answer of nothing
+    reads as every library already there."""
+    entered = _MUST_ANSWER.set(True)
+    try:
+        yield
+    finally:
+        _MUST_ANSWER.reset(entered)
 
 
 def _remove_pip_folder(path: str) -> None:
@@ -1083,7 +1100,9 @@ def import_failures_in(deps: Iterable[str], search_path: str,
     rebuilds, so a repair can land without the version moving, and the answer is
     wanted once per install — after a pip run that already cost seconds.
 
-    Empty on a probe that cannot run: "no answer" is never "all fine".
+    Empty on a probe that cannot run: "no answer" is never "all fine". In the
+    block of :func:`checks_must_answer`, a probe that cannot start or does
+    not end in its time raises ``PipInstallError`` instead.
     """
     names = sorted({d for d in deps})
     if not names or not search_path:
@@ -1109,7 +1128,9 @@ def _run_target_probe(names, search_path,
 
     None means "no answer", never "all fine" — same contract as
     :func:`_run_probe`, so the caller can fall back rather than report a clean
-    bill of health it did not earn.
+    bill of health it did not earn. In the block of
+    :func:`checks_must_answer`, a probe that cannot start or does not end in
+    its time raises ``PipInstallError``.
 
     Where node code runs confined
     (``exec_folders.confined_uid``), the check runs as node code does:
@@ -1147,6 +1168,8 @@ def _run_target_probe(names, search_path,
         )
     except (subprocess.TimeoutExpired, OSError) as exc:
         log.warning("overlay import probe for %s failed to run: %s", names, exc)
+        if _MUST_ANSWER.get():
+            raise PipInstallError(f"the check of {', '.join(names)} could not run: {exc}") from exc
         return None
     if proc.returncode != 0 or not (proc.stdout or "").strip():
         log.warning(

@@ -255,14 +255,16 @@ def _failures_before_an_install(user_key: str, deps) -> dict[str, str]:
     it, which decides what pip is handed (:func:`provision_user_node_deps`).
 
     A check that cannot run, as one whose folder is refused
-    (``pip_runner._pip_folder``), hands pip every library: pip itself leaves
-    out what the tree or the image already holds at a version the range
-    accepts, and raises ``PipInstallError`` when it cannot run either. Read
-    as no failure, as the check after an install reads it, it would install
-    nothing and report nothing.
+    (``pip_runner._pip_folder``) or whose probe cannot start or does not end
+    in its time (``pip_runner.checks_must_answer``), hands pip every library:
+    pip itself leaves out what the tree or the image already holds at a
+    version the range accepts, and raises ``PipInstallError`` when it cannot
+    run either. Read as no failure, as the check after an install reads it,
+    it would install nothing and report nothing.
     """
     try:
-        return _node_overlay_verdict(user_key, deps)
+        with packages_pip_runner.checks_must_answer():
+            return _node_overlay_verdict(user_key, deps)
     except Exception as exc:  # noqa: BLE001 - pip decides instead, and says when it cannot run
         log.warning("node overlay check before an install failed for %s", sorted(deps), exc_info=True)
         return dict.fromkeys(deps, f"its check could not run: {exc}")
