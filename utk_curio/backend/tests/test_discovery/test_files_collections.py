@@ -191,7 +191,7 @@ class TestTheIndex:
         manifest = parse(a_storage_manifest(root, [{**RECORDS, "path": "{walk}/{part}"}]))
         provider = FolderStorage(manifest)
         group = scan.scan(manifest, provider).groups[0]
-        rows = index_collection.build_rows(manifest, provider, group.spec, group.files)
+        rows = index_collection.build_rows(manifest, provider, group.spec, group.files, account=None)
         assert sorted(r["name"] for r in rows) == ["README", "gps.csv", "metadata.json", "still.jpg", "video.mp4"]
         assert {r["kind"] for r in rows} == {"file"}
         read = {"probe_error", "width", "height", "duration_s", "codec", "taken_at", "sample_rate"}

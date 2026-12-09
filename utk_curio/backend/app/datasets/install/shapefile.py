@@ -26,10 +26,11 @@ class ShapefileError(Exception):
     words, which each caller words for its page."""
 
 
-def shapefile_to_parquet(shp: Path, dest: Path, *, account=reads.FOR_THE_REQUEST) -> int:
+def shapefile_to_parquet(shp: Path, dest: Path, *, account) -> int:
     """Convert a shapefile with its siblings to GeoParquet in EPSG:4326 at
     *dest*, and return how many features it holds, the read made for
-    *account*, by default the request's (``reads.read``). A shapefile that
+    *account* (``reads.read``), which its caller names: a file a Discovery
+    job adds serves no request. A shapefile that
     cannot be read, or whose read could not be made, raises
     :class:`ShapefileError` in the reader's own words."""
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError

@@ -127,6 +127,17 @@ def read_account(user_key: str | None, *, dataflow_id: str | None = None, viewer
     return user_key
 
 
+def read_account_for(user) -> str | None:
+    """The account a read made for the account *user* is made for, on any
+    thread, one that serves no request among them: :func:`read_account` of
+    the key its node runs name it by (``node_exec.exec_user_key``), the
+    hosted guests' own for a hosted guest; None with no account, a read of
+    no account's."""
+    from utk_curio.backend.app.execution.node_exec import exec_user_key
+
+    return read_account(exec_user_key(user))
+
+
 def resolve_collections(
     ids: list[str], user_key: str, *, user=None, dataflow_id: str | None = None,
 ) -> dict:

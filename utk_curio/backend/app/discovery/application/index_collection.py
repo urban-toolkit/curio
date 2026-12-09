@@ -103,12 +103,13 @@ def build_rows(
     *,
     items: Callable[[int, int | None], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
-    account=reads.FOR_THE_REQUEST,
+    account,
 ) -> list[dict[str, Any]]:
     """One dict per file, in relpath order, with what each says of itself,
     read a batch of up to :data:`PROBE_BATCH` files at a time on a small
-    pool (:func:`_probed`), by reads made for *account*, by default the
-    request's (``reads.read``): an add names the account it adds for."""
+    pool (:func:`_probed`), by reads made for *account* (``reads.read``),
+    which its caller names: an add names the account it adds for, and the
+    pool's threads serve no request."""
     kinds = [probing.file_kind(spec.kind, f.relpath) for f in files]
     batches = [range(start, min(start + PROBE_BATCH, len(files))) for start in range(0, len(files), PROBE_BATCH)]
 
@@ -160,7 +161,12 @@ def _probed(provider, files: list[MatchedFile], kinds: list[str], *, account) ->
     below its own folder, or the first :data:`PROBE_BYTES` of one that is
     not on this machine, fetched first into a read inbox folder, which goes
     once the read is made. A file that cannot be read says why in its
-    ``probe_error``."""
+    ``probe_error``. A read that could not be made now
+    (``reads.not_made_now``), such as one the sandbox could not start or
+    confine, says nothing of the files, so the add fails with it, and adding
+    again reads them."""
+    from utk_curio.sandbox.reads import ReadRefused
+
     out: list[dict[str, Any]] = [{} for _ in files]
     held, places, read_kinds, cut = [], [], [], set()
     inbox = None
@@ -191,6 +197,8 @@ def _probed(provider, files: list[MatchedFile], kinds: list[str], *, account) ->
             places.append(index)
             read_kinds.append(kind)
         for index, details in zip(places, described(held, read_kinds, account=account)):
+            if isinstance(details, ReadRefused) and reads.not_made_now(details):
+                raise details
             if isinstance(details, Exception):
                 details = {"probe_error": f"its details could not be read: {details}"[:200]}
             details = details or {}
@@ -232,7 +240,8 @@ def described(files: list, kinds: list[str], *, sizes: list[int] | None = None, 
     (:data:`FILE_REFUSALS`), or stopped or failed without a result
     (``read-stopped``, ``read-failed``: ``reads.ended_without_a_result``,
     with isolation on as with it off), is made again a file at a time; any
-    other refusal is every file's (``test_media_reads.py``'s
+    other refusal is every file's, a read that could not be made now
+    (``reads.not_made_now``) among them (``test_media_reads.py``'s
     ``test_a_batch_whose_read_ends_without_a_result_is_read_a_file_at_a_time``).
     A sandbox that could not be asked raises
     ``sandbox_client.SandboxTransportError``."""

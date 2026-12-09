@@ -279,7 +279,7 @@ def test_import_pbf_reports_clear_error_when_geo_extras_missing(monkeypatch):
     import pytest
 
     with pytest.raises(osm_pbf.OsmPbfError):
-        osm_pbf.convert_osm_pbf_layers(b"not-a-real-pbf")
+        osm_pbf.convert_osm_pbf_layers(b"not-a-real-pbf", account=None)
 
 
 def test_dataset_catalog_lists_hub_datasets(client, user_and_token, tmp_path, monkeypatch):

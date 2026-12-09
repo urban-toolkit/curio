@@ -69,7 +69,7 @@ def indexed(tmp_path, resource, files) -> dict:
     manifest = parse(a_storage_manifest(root, [resource]))
     provider = FolderStorage(manifest)
     group = scan.scan(manifest, provider).groups[0]
-    rows = index_collection.build_rows(manifest, provider, group.spec, group.files)
+    rows = index_collection.build_rows(manifest, provider, group.spec, group.files, account=None)
     return {row["relpath"].split("/")[-2]: row for row in rows}
 
 

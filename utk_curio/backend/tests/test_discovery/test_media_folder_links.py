@@ -325,8 +325,8 @@ def test_a_thumbnail_is_drawn_from_the_checked_file(
     swapped = []
     open_held = reads.open_held
 
-    def open_then_swap(path, beneath):
-        fd = open_held(path, beneath)
+    def open_then_swap(path, beneath, *, account=None):
+        fd = open_held(path, beneath, account=account)
         if not swapped:
             _a_link_in_place_of(row["path"], other)
             swapped.append(row["path"])

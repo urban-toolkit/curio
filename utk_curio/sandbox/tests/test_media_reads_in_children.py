@@ -77,6 +77,81 @@ def test_a_thumbnail_is_drawn_in_a_child_from_the_file_handed_to_it(read_childre
     assert green > red, "the picture drawn is not the file's"
 
 
+def _a_picture_of_two_names(folder):
+    """A picture, ``green.png`` in *folder*, given a second name,
+    ``also-green.png``, that only its owner may read, so it is no fixed copy
+    (``exec_folders.fixed_copy``)."""
+    picture = _a_picture(folder / "green.png", size=(64, 48))
+    os.chmod(picture, 0o600)
+    os.link(picture, folder / "also-green.png")
+    return picture
+
+
+def _read_for_the_account_of(monkeypatch, uid):
+    """Each read made where node code runs confined as an execution account
+    that owns none of the test's files, its child switched to *uid*, the
+    system account of the account it is made for
+    (``runner.read_identity``)."""
+    from utk_curio.sandbox.isolation import exec_folders, runner
+
+    def identity(config, user_key=None, library_keys=None):
+        return {"uid": uid, "gid": os.getgid(), "groups": []}
+
+    monkeypatch.setattr(exec_folders, "confined_uid", lambda: os.getuid() + 1)
+    monkeypatch.setattr(runner, "read_identity", identity)
+
+
+def test_an_accounts_own_file_of_two_names_is_drawn_for_it(read_children, monkeypatch):
+    """Where each account runs as a system account of its own, the
+    thumbnail of a file of two names that the account the read is made for
+    owns, as the start's hand-over leaves a file whose names are all in its
+    folders, is drawn: the file is checked against that account, and the
+    way to it against the execution account."""
+    from PIL import Image
+
+    from utk_curio.sandbox.reads import held_file, read
+
+    folder = read_children.folder / "pictures"
+    folder.mkdir()
+    picture = _a_picture_of_two_names(folder)
+    _read_for_the_account_of(monkeypatch, os.stat(picture).st_uid)
+
+    result = read(
+        "media.thumbnail", [held_file(str(picture), str(folder))], {"kind": "image"},
+        isolation=read_children.config, user_key="7",
+    )
+    try:
+        with result.open(result.files[0]) as handle:
+            drawn = handle.read()
+    finally:
+        result.close()
+
+    assert read_children.reads() == ["media.thumbnail"], "no child drew the picture"
+    with Image.open(io.BytesIO(drawn)) as thumbnail:
+        assert thumbnail.format == "JPEG", thumbnail.format
+
+
+def test_a_file_of_two_names_the_account_does_not_own_is_not_read_for_it(read_children, monkeypatch):
+    """The control: a file of two names that the account the read is made
+    for does not own, and that is no fixed copy, is refused, 422
+    ``unreadable``, before any child reads it."""
+    from utk_curio.sandbox.reads import ReadRefused, held_file, read
+
+    folder = read_children.folder / "pictures"
+    folder.mkdir()
+    picture = _a_picture_of_two_names(folder)
+    _read_for_the_account_of(monkeypatch, os.stat(picture).st_uid + 2)
+
+    with pytest.raises(ReadRefused) as refused:
+        read(
+            "media.thumbnail", [held_file(str(picture), str(folder))], {"kind": "image"},
+            isolation=read_children.config, user_key="7",
+        )
+
+    assert (refused.value.status, refused.value.code) == (422, "unreadable"), str(refused.value)
+    assert read_children.reads() == [], "a child read the file"
+
+
 def test_a_server_with_isolation_on_opens_no_image_video_or_recording_itself(monkeypatch, tmp_path):
     """With its isolation on, the sandbox's own opening of an image, a video
     or a recording is refused (``geo_open.ReadInAChild``), so a picture is
@@ -153,7 +228,10 @@ def test_a_read_takes_at_most_64_files_open(monkeypatch, tmp_path):
     picture = _a_picture(tmp_path / "a.png", size=(8, 8))
     opened = []
     real = reads.open_held
-    monkeypatch.setattr(reads, "open_held", lambda path, beneath: opened.append(path) or real(path, beneath))
+    monkeypatch.setattr(
+        reads, "open_held",
+        lambda path, beneath, account=None: opened.append(path) or real(path, beneath, account=account),
+    )
     many = MAX_HELD_FILES + 1
 
     with pytest.raises(ReadRefused) as refused:
@@ -193,8 +271,8 @@ def test_the_files_a_read_takes_open_are_closed_when_it_ends_or_one_is_refused(m
     held = []
     real = reads.open_held
 
-    def taken_open(path, beneath):
-        fd = real(path, beneath)
+    def taken_open(path, beneath, *, account=None):
+        fd = real(path, beneath, account=account)
         status = os.fstat(fd)
         held.append((fd, status.st_dev, status.st_ino))
         return fd
@@ -214,3 +292,44 @@ def test_the_files_a_read_takes_open_are_closed_when_it_ends_or_one_is_refused(m
     assert (len(read_held), after_the_read) == (2, []), "a file the read took open is still open once it ended"
     assert (refused.value.status, refused.value.code) == (422, "unreadable"), str(refused.value)
     assert (len(held), _still_open(held)) == (2, []), "a file taken open before the one refused is still open"
+
+
+def test_the_64_files_a_read_takes_open_are_closed_when_it_raises(monkeypatch, tmp_path):
+    """A read of the most files it may take open, 64, holds each of them
+    open while it reads; and when the read raises once every one is open,
+    its error is the read's answer and each of the 64 is closed then."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.reads import MAX_HELD_FILES, ReadRefused, held_file, kinds
+
+    folder = tmp_path / "collection"
+    folder.mkdir()
+    names = [f"{index:02d}.png" for index in range(MAX_HELD_FILES)]
+    for name in names:
+        _a_picture(folder / name, size=(8, 8))
+    held, open_while_it_read = [], []
+    real = reads.open_held
+
+    def taken_open(path, beneath, *, account=None):
+        fd = real(path, beneath, account=account)
+        status = os.fstat(fd)
+        held.append((fd, status.st_dev, status.st_ino))
+        return fd
+
+    def raising(values, options, folder):
+        open_while_it_read.extend(_still_open(held))
+        raise RuntimeError("the read raised with every file open")
+
+    monkeypatch.setattr(reads, "open_held", taken_open)
+    monkeypatch.setitem(kinds.KINDS, "collection.probe", raising)
+
+    with pytest.raises(ReadRefused) as refused:
+        reads.read(
+            "collection.probe", [held_file(str(folder / name), str(folder)) for name in names],
+            {"kinds": ["image"] * MAX_HELD_FILES},
+        )
+
+    assert MAX_HELD_FILES == 64
+    assert (refused.value.status, refused.value.code) == (500, "RuntimeError"), str(refused.value)
+    assert "the read raised with every file open" in str(refused.value), str(refused.value)
+    assert (len(held), len(open_while_it_read)) == (64, 64), "the read did not hold its 64 files open while it read"
+    assert _still_open(held) == [], "a file the read took open is still open once it raised"

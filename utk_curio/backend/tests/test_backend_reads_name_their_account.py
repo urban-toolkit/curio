@@ -1,6 +1,8 @@
-"""Every read the backend asks the sandbox for names the account it is made
-for (``X-Curio-Account``), so that the sandbox makes it as that account's
-system account, or names none where a table here says why.
+"""Every read the backend asks of the sandbox's read routes names the
+account it is made for (``X-Curio-Account``), so that the sandbox makes it
+as that account's system account, or names none where a table here says
+why. The reads the sandbox makes of its own, for which no read route is
+asked, name no account, and the scan does not see them (see below).
 
 The sandbox's read routes are the routes of ``sandbox/app/api.py`` whose
 handler reads the account a request names (``_read_for``), itself or through
@@ -23,22 +25,37 @@ functions :data:`NAMES_NONE` lists pass it, each with why. A function
 request calls it, and its read is made for the account signed in to that
 request (``reads._made_for``). A client's call whose path is no constant is
 made only in a function :data:`OTHER_PATHS` lists, and a read route is read
-by its URL only in a function :data:`BY_URL` lists.
+by a URL the call writes out (:func:`_reads_by_url`) only in a function
+:data:`BY_URL` lists.
 
 A function is found by its name: through an import of it or of its module,
 with ``as`` or not, at the module's top or in a function, or as the module's
-own; a method of a class is found by its name alone. The scan does not
-follow ``getattr``, ``importlib`` or a function handed on as a value.
+own. A call of a method through ``self`` or an object is not resolved: the
+scan finds a method that hands its account on to a read, but checks no such
+call of it, so no function but ``reads.read`` takes the request's account
+by default (:func:`request_defaults`). The scan does not follow
+``getattr``, ``importlib`` or a function handed on as a value.
+
+The sandbox makes three reads of its own that name no account, each made
+as a read no account asked for (the sandbox's ``runner.read_identity``):
+the read ``json.wrapper`` of a stored ``outputs`` wrapper of more than
+1 MiB, which the backend's ask of ``/artifacts/wraps``
+(``datasets/infrastructure/sandbox_artifacts.py``) and the staging of a
+node's input make (``sandbox/util/staging.py``), and a JavaScript run's
+reads ``js.result``, of a result line of more than 1 MiB in another layout
+than its wrapper writes, and ``js.dataset``, of the table its list or dict
+saves (``sandbox/app/worker.py``).
 
 Which account each read names is decided by one rule, :data:`RULE`
 (``exec_collections.read_account``), which names the hosted guests' own
 account for a read of what a hosted guest's run made, as their runs run as it
 (:func:`off_the_rule`). The account each read passes comes from a call of the
-rule; from a call of a function or a method of its class whose every return
-(the first item of a tuple it returns) does, or hands back a parameter of its
-own, which is followed to what its caller passes; from a name assigned only
-from one of these; from a parameter of a function that hands it on to a read,
-whose callers are checked in turn; or is none.
+rule; from a call of a function, or of a method through ``self``, found by
+its name alone, whose every return (the first item of a tuple it returns)
+does, or hands back a parameter of its own, which is followed to what its
+caller passes; from a name assigned only from one of these; from a parameter
+of a function that hands it on to a read, whose callers are checked in turn;
+or is none.
 """
 from __future__ import annotations
 
@@ -74,11 +91,6 @@ REQUEST_SERVED = {
         "the Data Catalog's Export of a GeoParquet file as GeoJSON",
     "utk_curio.backend.app.datasets.application.extent.dataset_extent":
         "the Data Catalog's extent of a dataset",
-    "utk_curio.backend.app.datasets.application.preview._geo_page":
-        "the Data Catalog's preview of a GeoParquet file or of a collection's index",
-    "utk_curio.backend.app.datasets.application.preview._json_page":
-        "the Data Catalog's preview of a JSON dataset, and the first rows of one an agent's "
-        "check reads (``first_rows``), in the request that asked for it (``askers.as_asked``)",
 }
 
 #: The functions that pass ``account=None``, with why the read is no
@@ -102,6 +114,13 @@ MISSING = object()
 #: The one rule that decides the account a read is made for: the hosted
 #: guests' own for a hosted guest's, else the account its caller names.
 RULE = "utk_curio.backend.app.discovery.application.exec_collections.read_account"
+
+#: The account a read is made for when its caller names none: the request's.
+FOR_THE_REQUEST = "utk_curio.backend.app.reads.FOR_THE_REQUEST"
+
+#: The one function whose account is the request's by default: ``reads.read``,
+#: each of whose calls :func:`scan` checks.
+REQUEST_BY_DEFAULT = READS
 
 
 def _module_of(path: Path, top: Path) -> str:
@@ -250,7 +269,11 @@ def _path_of(call: ast.Call):
 
 
 def _reads_by_url(call: ast.Call) -> bool:
-    """Whether *call*'s first argument is a URL that ends in a read route."""
+    """Whether *call*'s first argument is a URL that ends in a read route,
+    written out in the call: an f-string whose last part is a constant, or a
+    constant string that names its scheme. A URL that a helper builds, such
+    as ``sandbox_artifacts._sandbox_url("/get")``, or that a name holds, is
+    not seen."""
     first = call.args[0] if call.args else None
     if isinstance(first, ast.JoinedStr) and first.values and isinstance(first.values[-1], ast.Constant):
         text = str(first.values[-1].value)
@@ -442,6 +465,31 @@ def off_the_rule(modules: list) -> list:
     return findings
 
 
+def _names_the_request(module, function, value) -> bool:
+    """Whether *value*, a default of *function*'s, is ``reads.FOR_THE_REQUEST``:
+    named through an import of it or of its module, or in its own module."""
+    own = isinstance(value, ast.Name) and f"{module.name}.{value.id}" == FOR_THE_REQUEST
+    return own or module.resolve(value, function.around) == FOR_THE_REQUEST
+
+
+def request_defaults(modules: list) -> list:
+    """Each function of *modules* but :data:`REQUEST_BY_DEFAULT` with a
+    parameter whose default is the request's account
+    (``reads.FOR_THE_REQUEST``), by its qualified name: called on a thread
+    that serves no request, a pool's, a job's or a timer's, it would make
+    its read for no account."""
+    found = []
+    for module in modules:
+        for function in module.functions:
+            arguments = function.node.args
+            defaults = [*arguments.defaults, *(value for value in arguments.kw_defaults if value is not None)]
+            if function.qualified != REQUEST_BY_DEFAULT and any(
+                _names_the_request(module, function, value) for value in defaults
+            ):
+                found.append(function.qualified)
+    return found
+
+
 def _the_backend() -> list:
     modules = []
     for path in sorted((PACKAGE / "backend" / "app").rglob("*.py")):
@@ -520,6 +568,10 @@ def test_the_scan_finds_the_relays_a_read_goes_through():
         "utk_curio.backend.app.discovery.application.index_collection.described",
         "utk_curio.backend.app.discovery.application.index_collection._probed",
         "utk_curio.backend.app.discovery.application.index_collection.build_rows",
+        "utk_curio.backend.app.datasets.application.preview._json_page",
+        "utk_curio.backend.app.datasets.application.preview._geo_page",
+        "utk_curio.backend.app.datasets.application.preview.DatasetPreviewService._preview_json",
+        "utk_curio.backend.app.datasets.application.preview.DatasetPreviewService._preview_parquet",
     } <= relays
 
 
@@ -584,6 +636,41 @@ def test_every_read_names_its_account_by_the_rule_for_hosted_guests():
     whose runs made what they read, and every other account's for its own:
     no read of the backend names an account the rule does not decide."""
     assert off_the_rule(_the_backend()) == []
+
+
+def test_only_reads_read_takes_the_requests_account_by_default():
+    """A function that hands an account on to a read takes it from its
+    caller, with no default: a Discovery job, a pool of an add or of a
+    Solve and a timer serve no request, where the request's account is
+    none. Only ``reads.read`` keeps the request's by default, and the scan
+    checks each of its calls (:data:`REQUEST_SERVED`)."""
+    assert request_defaults(_the_backend()) == []
+
+
+def test_the_default_check_finds_the_requests_account_in_each_form():
+    """Positive control: a default of the request's account, through the
+    module or the name, of a function or a method, is found; a parameter
+    with no default, and ``reads.read``'s own, are not."""
+    found = request_defaults(_of({
+        "app.module": "from utk_curio.backend.app import reads\n"
+                      "def convert(blob, *, account=reads.FOR_THE_REQUEST):\n"
+                      "    return reads.read('import.gpkg', [blob], account=account)\n",
+        "app.name": "from utk_curio.backend.app.reads import FOR_THE_REQUEST, read\n"
+                    "class Reader:\n"
+                    "    def page(self, path, account=FOR_THE_REQUEST):\n"
+                    "        return read('json.preview', [path], account=account)\n",
+        "app.named": "from utk_curio.backend.app import reads\n"
+                     "def convert(blob, *, account):\n"
+                     "    return reads.read('import.gpkg', [blob], account=account)\n",
+        "utk_curio.backend.app.reads": "FOR_THE_REQUEST = object()\n"
+                                       "def read(kind, files, *, account=FOR_THE_REQUEST):\n    return kind\n"
+                                       "def converted_layers(kind, blob, *, account=FOR_THE_REQUEST):\n"
+                                       "    return read(kind, [blob], account=account)\n",
+    }))
+
+    assert sorted(found) == [
+        "app.module.convert", "app.name.Reader.page", "utk_curio.backend.app.reads.converted_layers",
+    ]
 
 
 #: Where the rule and the key of an account's storage are imported from.
