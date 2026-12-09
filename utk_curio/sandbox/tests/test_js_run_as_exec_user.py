@@ -364,16 +364,30 @@ def test_a_uid_the_kernel_refuses_stops_the_run_before_node_starts(as_the_accoun
     )
 
 
-@pytest.mark.parametrize("given", ["outside the range", "the execution account's"])
+@pytest.mark.parametrize("given", ["outside the range", "the execution account's",
+                                   "the execution account's, of the range"])
 def test_node_never_starts_as_ids_the_zygote_would_refuse_a_run(as_the_account, monkeypatch, given):
     """The ids a JavaScript run is given are checked as the zygote checks a
     run's (``accounts.refusal``): a uid the kernel takes, but outside the
     accounts' range, or the execution account's own, starts no Node, and
     the run says why in one line that names the uid. Node's run gets them
-    from ``accounts.uid_of``, made here to give them for the account."""
+    from ``accounts.uid_of``, made here to give them for the account. The
+    execution account's own uid is outside the range too, so its last case
+    has the system report the execution account with the uid of the account
+    the run is for (``pwd.getpwnam``), one of the range, which only the
+    check that the uid is not the execution account's refuses."""
+    import pwd
+
     from utk_curio.sandbox.isolation import accounts
 
     uid = 4242 if given == "outside the range" else as_the_account.account.pw_uid
+    if given == "the execution account's, of the range":
+        uid = ACCOUNT_UID
+        execution = as_the_account.account
+        reported = pwd.struct_passwd((execution.pw_name, execution.pw_passwd, uid, execution.pw_gid,
+                                      execution.pw_gecos, execution.pw_dir, execution.pw_shell))
+        real_entry = pwd.getpwnam
+        monkeypatch.setattr(pwd, "getpwnam", lambda name: reported if name == EXEC_USER else real_entry(name))
     real = accounts.uid_of
     monkeypatch.setattr(accounts, "uid_of", lambda key: uid if key == ACCOUNT_KEY else real(key))
     marker = as_the_account.drop / "node-started"
