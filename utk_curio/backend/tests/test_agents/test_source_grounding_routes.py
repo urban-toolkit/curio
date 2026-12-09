@@ -208,12 +208,13 @@ class TestRegression298:
         assert "Curio cannot see" in refusal
         assert "catalog.search" in refusal and "dataset.discover" in refusal
         assert "Never invent a filename" in refusal
-        # A parameter refusal spends no round (dev/105 D2): the execution
-        # record on the persisted agent turn says so.
+        # The refusal was a correction the model made, and its answer ended
+        # the turn: the execution record on the persisted agent turn says so.
         turns = client.get(
             f"/api/agents/projects/{project}/attachments/{att}/session", headers=_auth(token),
         ).get_json()["turns"]
-        assert turns[-1]["execution"]["refusedRounds"] == 1
+        execution = turns[-1]["execution"]
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("answer", 4), execution
 
     def test_shapefile_guess_is_refused_and_nothing_is_proposed(self, client, user_and_token, tmp_curio, project, monkeypatch):
         _, token = user_and_token

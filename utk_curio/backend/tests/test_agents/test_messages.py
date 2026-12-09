@@ -173,8 +173,13 @@ def test_an_edit_to_a_message_reaches_what_the_check_says(tmp_path, monkeypatch)
 
     edit("tool-round.tool-invalid")
     assert tool_rounds._tool_correction_message(["a problem"])["content"].startswith("EDITED [tool validation]")
-    edit("tool-round.final-round")
-    assert tool_rounds._native_result_text("ok", "the body", final=True).startswith("the body\nEDITED ")
+    edit("tool-round.result-left-out")
+    conversation = tool_rounds._RunConversation([{"role": "system", "content": "s"}, {"role": "user", "content": "go"}], {})
+    read = {"type": "toolRequest", "tool": "dataflow.read", "params": {}}
+    for _ in range(2):
+        conversation.add_text_round("a reply", tool_rounds._tool_result_message("dataflow.read", "ok", "the body"), req=read)
+    assert conversation.shrink()
+    assert conversation.messages[3]["content"].startswith("[tool result] EDITED dataflow.read {}: ")
     for message_id, said in _edited_checks():
         edit(message_id)
         assert "EDITED " in said(), message_id

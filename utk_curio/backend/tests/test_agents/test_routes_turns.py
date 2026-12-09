@@ -359,13 +359,14 @@ class TestExecutionRecords:
             "catalog.search", "discovery.sources", "discovery.search", "discovery.acquire",
             "dataset.install", "dataflow.read", "skill.read",
         ]
-        # The run caps and the budget it used to record are gone. Two pins
-        # are left: the output cap, and the room a model seen thinking gets
-        # on top of it (8,192 tokens; test_thinking_room.py).
+        # A turn's requests carry no output limit, so its pins are what ends
+        # a turn that does not answer: its clock, 15 minutes, and the rounds
+        # in a row that change nothing, 4 (test_turn_until_answer.py).
         assert pins["policy"] == {
-            "maxOutputTokens": policy.DEPLOYMENT_MAX_OUTPUT_TOKENS,
-            "thinkingTokens": 8192,
+            "turnDeadlineS": policy.TURN_DEADLINE_S,
+            "unchangedRounds": policy.UNCHANGED_ROUNDS,
         }
+        assert (policy.TURN_DEADLINE_S, policy.UNCHANGED_ROUNDS) == (15 * 60, 4)
 
     def test_run_usage_null_when_provider_reports_none(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
         self._mock_provider(monkeypatch)  # sink never touched (proxy strips usage)
@@ -861,7 +862,7 @@ class TestRunContext:
 
 
 class TestToolLoop:
-    """The bounded read-tool execution loop (memo dev/41): granted reads
+    """The read-tool execution loop (memo dev/41): granted reads
     execute with normalized events; everything else refuses loudly to the
     model, invisibly to the user; grant-less runs stay byte-identical to T2."""
 
@@ -1174,7 +1175,13 @@ class TestToolLoop:
         (call,) = turns[1]["execution"]["toolCalls"]
         assert call["status"] == "refused"
 
-    def test_round_cap_bounds_the_loop(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
+    def test_a_loop_that_changes_nothing_ends_after_four_such_rounds(
+            self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
+        """A model that always wants the same read: the first changes what
+        it has, and the four after it, each the same call with the same
+        result, change nothing, so the turn ends with its line."""
+        from utk_curio.backend.app.agents.domain import agent_text
+
         calls = []
 
         def _fake_run(config, messages, **kwargs):
@@ -1187,6 +1194,8 @@ class TestToolLoop:
             if messages and messages[0].get("content") == titles.title_prompt():
                 return "Title"
             calls.append(messages)
+            if len(calls) > 8:
+                return "Enough."  # a turn that did not end fails below rather than going on
             return f"Round {len(calls)}.\n" + TestToolLoop.TOOL_TAIL  # always wants more
 
         monkeypatch.setattr('utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn', _fake_run)
@@ -1201,19 +1210,25 @@ class TestToolLoop:
             json={"message": "q"}, headers=_auth(token),
         )
         assert r.status_code == 200
-        assert len(calls) == 4  # MAX_TOOL_ROUNDS executions + the final call
-        # The last tool result told the model to answer with what it has.
-        assert "answer with what you have" in calls[3][-1]["content"]
+        assert len(calls) == 5  # the read that changed something, then four that did not
+        # Every result the model was handed is the read's own, the last one's
+        # too: nothing told it to stop calling (the fake records the one
+        # conversation, so its last list holds every round).
+        results = [m["content"] for m in calls[-1]
+                   if m.get("role") == "user" and str(m.get("content")).startswith("[tool result] node.read: ok")]
+        assert len(results) == 5 and len(set(results)) == 1, results
         body = r.get_json()
-        # The dangling fourth READ request was dropped; all round text kept
-        # (dev/73: only a mutate dangle earns the cutoff card).
-        assert body["reply"] == "Round 1.\n\nRound 2.\n\nRound 3.\n\nRound 4."
+        # Every round's text stays, then the line that says why the turn
+        # ended; a read gets no card.
+        assert body["reply"] == "Round 1.\n\nRound 2.\n\nRound 3.\n\nRound 4.\n\nRound 5.\n\n" + agent_text.message(
+            "turn.ended-unchanged", rounds=4)
         assert body["content"] == []
         turns = client.get(
             f"/api/agents/projects/{alice_project}/attachments/{att_id}/session",
             headers=_auth(token),
         ).get_json()["turns"]
-        assert len(turns[1]["execution"]["toolCalls"]) == 3
+        execution = turns[1]["execution"]
+        assert (len(execution["toolCalls"]), execution.get("endedBy")) == (5, "unchanged"), execution
 
     def test_a_mutate_request_lands_only_as_the_agents_change(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
         """A mutate request is never run as a read tool is: it lands through
@@ -1585,16 +1600,14 @@ class TestRunsAreRecordedNotRationed:
         assert set(agg) == {"runs", "byTemplate", "byAttachment", "usage"}
 
 
-class TestOutputCapReachesTheProvider:
-    """The one claim that outlived the settings screens.
+class TestNoOutputLimitReachesTheProvider:
+    """What outlived the settings screens.
 
     ``TestProjectAgentDefaults`` and ``TestSettingsScreensApi`` covered three
     policy scopes, tighten-only writes, optimistic revisions and a lazy
-    materialization path. All six endpoints behind them are gone: nothing in
-    the interface could reach them once the limits UI was removed, and the only
-    field they still exposed was ``maxOutputTokens``. That field still matters,
-    because it is passed to every provider - it is just a deployment constant
-    now rather than something a user can override.
+    materialization path. All six endpoints behind them are gone, and so is
+    the output limit they set: a turn's request carries none, and the model's
+    server stops a reply at its own (test_no_output_limit.py).
     """
 
     COORD = "agent.curio.researcher@1"
@@ -1610,15 +1623,15 @@ class TestOutputCapReachesTheProvider:
             headers=_auth(token),
         ).get_json()["attachmentId"]
 
-    def test_the_deployment_cap_is_what_every_run_sends(
+    def test_a_run_sends_no_output_limit_and_its_title_its_own(
         self, client, user_and_token, tmp_curio, alice_project, monkeypatch
     ):
-        # seen[0] is the conversation run; a first run adds the small-capped
-        # title call after it.
+        # seen[0] is the conversation run; a first run adds the title call,
+        # a small request with its own limit, after it.
         seen = []
 
         def _fake(config, messages, max_output_tokens=None, **kwargs):
-            seen.append(max_output_tokens)
+            seen.append((max_output_tokens, kwargs.get("thinking_tokens")))
             return "ok"
 
         monkeypatch.setattr('utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn', _fake)
@@ -1628,13 +1641,10 @@ class TestOutputCapReachesTheProvider:
             f"/api/agents/projects/{alice_project}/attachments/{att}/run",
             json={"message": "q"}, headers=_auth(token),
         )
-        from utk_curio.backend.app.agents.application import catalog
-        from utk_curio.backend.app.agents.application.turns import delegates
-        from utk_curio.backend.app.agents.application.turns import policy
         from utk_curio.backend.app.agents.application.turns import titles
-        from utk_curio.backend.app.agents.infrastructure import providers
 
-        assert seen[0] == policy.DEPLOYMENT_MAX_OUTPUT_TOKENS
+        assert seen[0] == (None, None), seen
+        assert seen[-1] == (titles.TITLE_MAX_OUTPUT_TOKENS, titles.TITLE_THINKING_TOKENS), seen
 
     def test_the_retired_settings_endpoints_are_gone(self, app):
         # A guard on the removal: re-adding one should be a decision, not a
@@ -1811,10 +1821,8 @@ class TestReuseLadder:
         (install_result,) = self._results(calls)
         assert install_result.startswith("[tool result] package.install: proposed")
 
-    # dev/105 D2 — a parameter refusal is a millisecond correction, not a
-    # provider round. Live: search + two refusals = MAX_TOOL_ROUNDS, and the
-    # ladder's AUTHOR rung was unreachable. Here two misses cost nothing and
-    # the third request still mints.
+    # dev/105 D2: a parameter refusal is a correction the model makes. Here
+    # two misses, then the third request mints.
     def _install_req(self, dir_name):
         import json as _json
 
@@ -1843,44 +1851,47 @@ class TestReuseLadder:
             if m["role"] == "user" and m["content"].startswith("[tool result]")
         ]
 
-    def test_parameter_refusals_do_not_spend_rounds(
+    def test_two_refused_installs_are_corrections_and_the_third_mints(
         self, client, user_and_token, tmp_curio, alice_project, monkeypatch
     ):
-        from utk_curio.backend.app.agents.application import tool_rounds as agent_services
         from utk_curio.backend.app.projects.services import _user_dir_key
 
-        assert agent_services.MAX_TOOL_ROUNDS == 3  # the arithmetic below assumes it
         user, token = user_and_token
         key = _user_dir_key(user)
         att_id, calls = self._setup(
             client, user=user, token=token, project_id=alice_project,
             monkeypatch=monkeypatch, replies=[
-                self._install_req("curio.nothing"),   # free correction 1
-                self._install_req("curio.nada"),      # free correction 2
-                self._install_req("curio.notes@1"),   # round 1 — mints
+                self._install_req("curio.nothing"),   # refused: a correction
+                self._install_req("curio.nada"),      # refused: a correction
+                self._install_req("curio.notes@1"),   # mints
                 "Proposed.",
             ],
         )
         self._write_store_package(key, "curio.notes@1", "curio.notes", "note-surface", "Note")
         resp = self._run(client, token, alice_project, att_id)
         assert resp.status_code == 200
+        # Three requests, then the answer.
+        assert len(calls) == 4, len(calls)
         proposal = next(p for p in resp.get_json()["content"] if p["type"] == "proposal")
         assert proposal["pins"]["dirName"] == "curio.notes@1"
-        # Neither refusal told the model the budget was gone.
+        # Each result is the call's own, its status first.
         miss1, miss2, minted = self._results(calls)
         assert "not in the Nodes Catalog" in miss1 and "not in the Nodes Catalog" in miss2
-        for r in (miss1, miss2, minted):
-            assert "No further tool calls" not in r
+        assert [r.split("\n", 1)[0] for r in (miss1, miss2, minted)] == [
+            "[tool result] package.install: refused", "[tool result] package.install: refused",
+            "[tool result] package.install: proposed",
+        ]
         execution = self._execution(client, token, alice_project, att_id)
         assert [c["status"] for c in execution["toolCalls"]] == ["refused", "refused", "proposed"]
-        assert execution["refusedRounds"] == 2
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("answer", 4), execution
 
-    def test_refusal_cap_then_refusals_count_as_rounds_until_the_cutoff(
+    def test_refusals_that_never_change_end_the_turn_after_four(
         self, client, user_and_token, tmp_curio, alice_project, monkeypatch
     ):
-        """A model that never corrects still hits dev/73's cap: refusals 3–5
-        spend the three rounds, and the request at the cap gets the cutoff
-        card instead of silently vanishing."""
+        """A model that never corrects: each refused install changes nothing,
+        and the fourth in a row ends the turn with the line that says so; the
+        requests after it are never asked, so nothing is proposed."""
+        from utk_curio.backend.app.agents.domain import agent_text
         from utk_curio.backend.app.projects.services import _user_dir_key
 
         user, token = user_and_token
@@ -1893,22 +1904,24 @@ class TestReuseLadder:
         )
         self._write_store_package(key, "curio.notes@1", "curio.notes", "note-surface", "Note")
         resp = self._run(client, token, alice_project, att_id)
-        parts = resp.get_json()["content"]
-        assert all(p["type"] != "proposal" for p in parts)
-        assert any("package.install" in json.dumps(p) and p["type"] != "proposal" for p in parts), parts
+        body = resp.get_json()
+        assert all(p["type"] != "proposal" for p in body["content"])
+        assert body["reply"] == agent_text.message("turn.ended-unchanged", rounds=4), body["reply"]
         results = self._results(calls)
-        assert len(results) == 5
-        assert all("No further tool calls" not in r for r in results[:4])
-        assert "No further tool calls" in results[4]  # the 5th miss was the last round
+        assert len(results) == 4
+        assert all(r.startswith("[tool result] package.install: refused") and "not in the Nodes Catalog" in r
+                   for r in results), results
+        assert len(calls) == 4, len(calls)
         execution = self._execution(client, token, alice_project, att_id)
-        assert len(execution["toolCalls"]) == 5
-        assert execution["refusedRounds"] == 2
+        assert [c["status"] for c in execution["toolCalls"]] == ["refused"] * 4
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("unchanged", 4), execution
 
-    def test_catalog_unavailable_refusal_still_counts_as_a_round(
+    def test_a_dead_catalog_ends_the_turn_after_four_refusals(
         self, client, user_and_token, tmp_curio, alice_project, monkeypatch
     ):
-        """A refusal that cost real work (a broken catalog) is not a parameter
-        error — it keeps spending rounds so a dead store can never loop."""
+        """A refusal that cost real work (a broken catalog) changes nothing
+        either, so a dead store can never loop: the fourth ends the turn."""
+        from utk_curio.backend.app.agents.domain import agent_text
         from utk_curio.backend.app.packages.application import agent_reads
         from utk_curio.backend.app.packages.application import project_packages
         from utk_curio.backend.app.packages.application import store_reads
@@ -1928,12 +1941,14 @@ class TestReuseLadder:
         resp = self._run(client, token, alice_project, att_id)
         assert resp.status_code == 200
         results = self._results(calls)
-        assert len(results) == 3 and all("Nodes Catalog is unavailable" in r for r in results)
-        assert all("No further tool calls" not in r for r in results[:2])
-        assert "No further tool calls" in results[2]  # round 3 of 3
+        assert len(results) == 4 and all("Nodes Catalog is unavailable" in r for r in results)
+        assert all(r.startswith("[tool result] package.install: refused") for r in results), results
+        # The reply says why the turn ended, and "never reached" never was.
+        assert resp.get_json()["reply"] == agent_text.message("turn.ended-unchanged", rounds=4)
+        assert len(calls) == 4, len(calls)
         execution = self._execution(client, token, alice_project, att_id)
-        assert len(execution["toolCalls"]) == 3  # the 4th request hit the cap
-        assert "refusedRounds" not in execution
+        assert len(execution["toolCalls"]) == 4
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("unchanged", 4), execution
 
     # dev/105 S1 — the live roster: twelve built-in CODE templates plus an
     # enlisted Python compute node (not authorable, filtered from Available),
@@ -2687,9 +2702,9 @@ class TestSnapshotCostAndCoherence:
 
 
 class TestPlanCorrectionRounds:
-    """dev/54 — the primary path made self-correcting: imperfect plan
-    attempts feed precise errors back and re-round; failure at the cap is
-    loud, never silent."""
+    """dev/54: the primary path made self-correcting. Imperfect plan
+    attempts feed precise errors back and re-round; a turn that ends on them
+    fails loudly, never silently."""
 
     def _bad_json_tail(self):
         # A realistic slip: unquoted key — JSON breakage.
@@ -2744,6 +2759,8 @@ class TestPlanCorrectionRounds:
         assert "not an available template" in calls[1][-1]["content"]
 
     def test_persistent_failure_caps_loudly(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
+        from utk_curio.backend.app.agents.domain import agent_text
+
         user, token = user_and_token
         helper = TestDataflowPlanMint()
         att_id, calls = helper._setup(
@@ -2752,19 +2769,21 @@ class TestPlanCorrectionRounds:
         )
         r = helper._run(client, token, alice_project, att_id)
         body = r.get_json()
-        # Three corrective rounds (dev/73: MAX_TOOL_ROUNDS=3) consumed the
-        # shared budget; the fourth attempt fails LOUDLY: the raw tail is
-        # released (fail-open transparency) and the error card explains.
+        # Four attempts in a row that change nothing end the turn LOUDLY: the
+        # raw tail is released (fail-open transparency), the error card
+        # explains, and the reply's last line says why the turn ended.
         assert len(calls) == 4
         assert all(p["type"] not in ("proposal", "change") for p in body["content"])
         card = next(p for p in body["content"] if p["type"] == "card")
         assert card["title"] == "Plan could not be made"
         assert "not valid JSON" in card["lines"][0]
         assert "curio.v1" in body["reply"]  # the model's text is never lost
+        assert body["reply"].endswith("\n\n" + agent_text.message("turn.ended-unchanged", rounds=4)), body["reply"]
 
-    def test_plan_rounds_share_the_tool_budget(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
-        # A tool round plus corrective rounds draw from ONE budget: read tool
-        # (1) + correction (2) + still-bad plan → cap.
+    def test_the_count_of_rounds_that_change_nothing_begins_after_a_read(
+            self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
+        # A read changes what the model has; the plans after it that never
+        # parse change nothing, and the fourth of them ends the turn.
         user, token = user_and_token
         helper = TestDataflowPlanMint()
         read_tail = '```curio.v1\n{"toolRequest": {"tool": "dataflow.read", "params": {}}}\n```'
@@ -2774,9 +2793,8 @@ class TestPlanCorrectionRounds:
         )
         r = helper._run(client, token, alice_project, att_id)
         body = r.get_json()
-        # calls: tool round, bad plan, correction, correction (script repeats
-        # bad; dev/73 budget = 3) → cap.
-        assert len(calls) == 4
+        # calls: the read, then four bad plans (the script repeats the bad one).
+        assert len(calls) == 5
         assert any(p["type"] == "card" and p["title"] == "Plan could not be made" for p in body["content"])
         assert _changes(body) == []
 
@@ -3043,30 +3061,34 @@ class TestToolRequestRecovery:
         assert "x" * 200 not in body["reply"]
 
     def test_persistent_failure_contains_the_raw_json(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
-        """The deliberate inverse of the plan cap, which asserts
+        """The deliberate inverse of a plan's last try, which asserts
         ``"curio.v1" in body["reply"]``.
 
-        A plan tail is a spec the user can read, so dev/54 releases it at the
-        cap. A mutate request's params are an entire source file — releasing
-        that IS the #245 bug, so the block drops and the card explains instead.
+        A plan tail is a spec the user can read, so dev/54 releases it when
+        the turn ends on it. A mutate request's params are an entire source
+        file: releasing that IS the #245 bug, so the block drops and the card
+        explains instead.
         """
+        from utk_curio.backend.app.agents.domain import agent_text
+
         user, token = user_and_token
         broken = ('```curio.v1\n{"toolRequest": {"tool": "node.create", '
                   '"params": {oops}\n```')
         r, calls, _, _ = self._run(client, user, token, alice_project, monkeypatch,
                                    replies=[broken])
         body = r.get_json()
-        assert len(calls) == 4  # the shared MAX_TOOL_ROUNDS budget, then the cap
+        assert len(calls) == 4  # four corrections in a row that change nothing end the turn
         assert all(p["type"] != "proposal" for p in body["content"])
         card = next(p for p in body["content"] if p["type"] == "card")
         assert card["title"] == "Request not made"
         assert "not valid JSON" in card["lines"][0]
         assert "curio.v1" not in body["reply"]
         assert "toolRequest" not in body["reply"]
+        assert body["reply"] == agent_text.message("turn.ended-unchanged", rounds=4), body["reply"]
 
     def test_echoed_syntax_does_not_burn_a_round(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
         # The tail instruction's own literal template is valid JSON. Correcting
-        # a model that merely quoted it would spend the budget on nothing.
+        # a model that merely quoted it would ask it again for nothing.
         user, token = user_and_token
         echoed = ('To create a node I would send:\n\n```json\n'
                   '{"toolRequest": {"tool": "<tool id>", "params": {}}}\n```')
