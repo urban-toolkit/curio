@@ -135,17 +135,19 @@ def as_the_account(tmp_path_factory, monkeypatch):
     account's system account owns for its working directory, where the
     scenarios write their records, and *drop*, a folder every account may
     write in. The folders above them gain execute for everyone where they
-    lack it, so the account reaches its own without listing any of them."""
+    lack it, so the account reaches its own without listing any of them.
+    Fails, never skips, where it cannot run so: the unit job's image runs
+    it."""
     import pwd
 
     if not sys.platform.startswith("linux"):
-        pytest.skip("Node drops to the execution account only on Linux")
+        pytest.fail("Node drops to the execution account only on Linux")
     if os.getuid() != 0:
-        pytest.skip("dropping to the execution account requires a root sandbox")
+        pytest.fail("dropping to the execution account requires a root sandbox")
     try:
         account = pwd.getpwnam(EXEC_USER)
     except KeyError:
-        pytest.skip(f"the {EXEC_USER} account does not exist on this host")
+        pytest.fail(f"the {EXEC_USER} account does not exist on this host")
 
     root = tmp_path_factory.mktemp("js-as-the-account", numbered=True)
     current = root
