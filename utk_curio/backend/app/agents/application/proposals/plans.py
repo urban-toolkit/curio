@@ -815,6 +815,10 @@ class _PlanSteps:
         self.scenarios: list[dict] = []
         #: The scenarios already in the dataflow that its additions put nodes in, as the write left them.
         self.joined: list[dict] = []
+        #: The other scenarios already in the dataflow that its connections'
+        #: write changed, as it left them: an empty outcomes list it filled
+        #: with what its connections made the scenario feed.
+        self.refilled: list[dict] = []
         self.removed_nodes: set = set()
         self.removed_edges: set = set()
         self.started: set = set()
@@ -954,6 +958,9 @@ class _PlanSteps:
         spec = self._live()
         self._goal(spec)
         flow = spec.setdefault("dataflow", {})
+        # The scenarios as the step read them, before its write fills an
+        # empty outcomes list its connections make feed something.
+        read = {s.get("id"): copy.deepcopy(s) for s in flow.get("scenarios") or [] if isinstance(s, dict)}
         nodes, edges = flow.setdefault("nodes", []), flow.setdefault("edges", [])
         by_id = {n.get("id"): n for n in nodes if isinstance(n, dict)}
         started = {}
@@ -985,10 +992,18 @@ class _PlanSteps:
         self.scenarios = [s for s in flow.get("scenarios") or [] if isinstance(s, dict) and s.get("id") in made]
         joined = set(plan_scenarios.joined_ids(self.landing))
         self.joined = [s for s in flow.get("scenarios") or [] if isinstance(s, dict) and s.get("id") in joined]
+        # A scenario it did not join whose outcomes the write filled: a tab
+        # no doc binds takes it as the write left it, and the plan's Undo
+        # puts it back as it was (:func:`_undo_plan`).
+        self.refilled = [
+            s for s in flow.get("scenarios") or []
+            if isinstance(s, dict) and s.get("id") in read and s.get("id") not in made | joined
+            and not doc_mapping.same(read[s.get("id")], s)
+        ]
         did = [("added", "connection", str(e["id"])) for e in self.edges]
         did += [("added", "scenario", s["id"]) for s in self.scenarios if isinstance(s, dict) and s.get("id")]
         did += [("changed", "scenario", s["id"]) for s in self.joined]
-        shown = [*self.scenarios, *self.joined]
+        shown = [*self.scenarios, *self.joined, *self.refilled]
         step = self._step({"nodes": [], "edges": copy.deepcopy(self.edges),
                            **({"scenarios": copy.deepcopy(shown)} if shown else {})})
         filled = [{"kind": "node-content-applied", "nodeId": node_id, "content": content}
@@ -1039,7 +1054,7 @@ class _PlanSteps:
     def canvas(self) -> dict:
         """The plan as it landed, as one canvas mutation, for a canvas the
         dataflow's doc binds, which has it already and frames it."""
-        shown = [*self.scenarios, *self.joined]
+        shown = [*self.scenarios, *self.joined, *self.refilled]
         return {
             "kind": "graph-created", "planId": self.plan_id, "nodes": copy.deepcopy(self.created),
             "edges": copy.deepcopy(self.edges), "removedNodeIds": sorted(self.removed_nodes),
@@ -1276,16 +1291,24 @@ def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict,
     removed_edges = set(change.get("removedEdgeIds") or [])
     before = read.before
     goal_before = before.get("task") if isinstance(before.get("task"), str) else ""
+    # Each scenario already there that the plan changed goes back as it was:
+    # one it put nodes in, and one whose outcomes its write filled.
     joined = set(change.get("joinedScenarioIds") or [])
-    put_back = [s for s in before.get("scenarios") or [] if isinstance(s, dict) and s.get("id") in joined]
+    made = set(change.get("scenarioIds") or [])
+    then = {s.get("id"): s for s in read.then.get("scenarios") or [] if isinstance(s, dict)}
+    put_back = [
+        s for s in before.get("scenarios") or []
+        if isinstance(s, dict) and s.get("id") not in made
+        and (s.get("id") in joined or not doc_mapping.same(s, then.get(s.get("id"), doc_mapping.MISSING)))
+    ]
     return [{
         "kind": "graph-created", "planId": f"undo:{change['changeId']}",
         "nodes": [n for n in before.get("nodes") or [] if isinstance(n, dict) and n.get("id") in removed],
         "edges": [e for e in before.get("edges") or [] if isinstance(e, dict) and str(e.get("id")) in removed_edges],
         "removedNodeIds": list(change.get("nodeIds") or []),
         "removedEdgeIds": list(change.get("edgeIds") or []),
-        # The scenarios it saved go, and those it put nodes in are as they
-        # were, for a canvas no doc binds.
+        # The scenarios it saved go, and those it put nodes in or filled the
+        # outcomes of are as they were, for a canvas no doc binds.
         **({"removedScenarioIds": list(change["scenarioIds"])} if change.get("scenarioIds") else {}),
         **({"scenarios": put_back} if put_back else {}),
         # The goal it took back, for a canvas no doc binds, which takes it
@@ -1311,6 +1334,7 @@ class _UndoRead(NamedTuple):
     steps: list
     first: dict
     before: dict
+    then: dict
     current: dict
     keep: frozenset
     goal_back: bool
@@ -1322,9 +1346,10 @@ def _undo_read(user_key: str, project_id: str, change: dict, by: dict, label: st
                anyway: bool) -> _UndoRead:
     """What a plan's Undo reads before it writes (:func:`_undo_plan`): the
     history's points, the plan's own among them, the dataflow its first
-    write found (``before``) and the one now (``current``), the fields its
-    put-back keeps, whether the goal goes back, the plan's nodes, and who
-    typed into them (:func:`_typed_into`). Refused as :func:`_undo_plan`
+    write found (``before``), the one its last write left (``then``) and the
+    one now (``current``), the fields its put-back keeps, whether the goal
+    goes back, the plan's nodes, and who typed into them
+    (:func:`_typed_into`). Refused as :func:`_undo_plan`
     says, its put-back checked with nothing written (``history.put_back``'s
     ``dry_run``); and when people typed into the plan's nodes, it asks first
     (:class:`AsksFirst`), unless *anyway*."""
@@ -1353,7 +1378,7 @@ def _undo_read(user_key: str, project_id: str, change: dict, by: dict, label: st
     if not goal_back:
         keep.add("task")
     own = [str(node) for node in change.get("nodeIds") or []]
-    read = _UndoRead(points, steps, first, before, current, frozenset(keep), goal_back, own, [])
+    read = _UndoRead(points, steps, first, before, then, current, frozenset(keep), goal_back, own, [])
     # A put-back that would be refused is refused before anything is asked.
     _plan_put_back(user_key, project_id, read, change, by, label, dry_run=True)
     typed = _typed_into(user_key, project_id, first, own, current)

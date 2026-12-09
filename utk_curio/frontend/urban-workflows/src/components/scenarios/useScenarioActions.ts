@@ -127,8 +127,8 @@ export function useScenarioActions() {
    * named, recolored or put in another set. A collapsed scenario stays
    * collapsed, and so does its copy, its box just below the original's.
    * The copy reads what the original reads but feeds nothing (its outputs
-   * are left unwired), so it has no shared outcomes until they are wired and
-   * added.
+   * are left unwired), so it has no shared outcomes until they are wired:
+   * the next save then fills its empty list with what it feeds.
    */
   const duplicateScenario = useCallback(
     (id: string) => {

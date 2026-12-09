@@ -25,7 +25,7 @@
  */
 import { dashboardSourceNodeIds, isPassThroughNode, producersFeeding } from "../dashboardLayout";
 import type { Scenario } from "./scenarioModel";
-import { inferContextOutcomes, isInteraction } from "./scenarioSets";
+import { isInteraction, keptContextOutcomes } from "./scenarioSets";
 
 type FlowNodeLike = { id: string; type?: string | null; data?: any };
 type FlowEdgeLike = {
@@ -64,8 +64,9 @@ export function liveScenarios(scenarios: readonly Scenario[], nodes: readonly { 
 
 /**
  * The parts of *scenario*, one of the dataflow's *scenarios*. A node of a box
- * is never in its context or outcomes; a list the scenario does not keep is
- * the one Curio infers for it (`inferContextOutcomes`), as a save fills it in.
+ * is never in its context or outcomes; a list the scenario does not keep, and
+ * an outcomes list left empty, read as what a save keeps for it
+ * (`keptContextOutcomes`): the one Curio infers.
  */
 export function scenarioParts(
   scenario: Scenario,
@@ -80,18 +81,7 @@ export function scenarioParts(
   const boxed = new Set([...own, ...scenarios.flatMap((s) => s.nodes)]);
   const links = edges.filter((edge) => !isInteraction(edge) && known.has(edge.source) && known.has(edge.target));
 
-  let inferred: { context: string[]; outcomes: string[] } | null = null;
-  const kept = (key: "context" | "outcomes"): string[] => {
-    let given = scenario[key];
-    if (!Array.isArray(given)) {
-      inferred ??= inferContextOutcomes(own, order, links, boxed);
-      given = inferred[key];
-    }
-    const listed = new Set(given);
-    return order.filter((id) => listed.has(id) && !boxed.has(id));
-  };
-  const context = kept("context");
-  const outcomes = kept("outcomes");
+  const { context, outcomes } = keptContextOutcomes({ ...scenario, nodes: own }, order, links, boxed);
 
   const outcomeSet = new Set(outcomes);
   const everyOutcome = new Set([...outcomes, ...scenarios.flatMap((s) => s.outcomes ?? [])]);

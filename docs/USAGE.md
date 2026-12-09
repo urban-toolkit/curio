@@ -983,7 +983,8 @@ To define one:
    the edges, marked on the canvas. In a dataflow that has scenarios, each list
    marks its nodes **Already in the set** or **New to the set**, for the set the
    last step picks. Confirm them, remove a node with **×**, or select one on the
-   canvas and click **+ Add selected node**.
+   canvas and click **+ Add selected node**. If you leave the shared outcomes
+   empty, saving fills them with the nodes the scenario feeds.
 3. **Next** asks for its name, its color and its scenario set: name a new set, or
    pick one of this dataflow's. **Save scenario** saves it; nothing changes before.
 
@@ -996,7 +997,8 @@ between them, and every edge entering them feeds the copy too. The copy becomes
 a scenario of the same set, with the next color and the same shared context, and
 Define scenario opens on it at **Name & set**: rename it, recolor it, or put it
 in another set. Nothing reads the copy yet, so it has no shared outcomes: wire
-its nodes into a comparison, then add the comparison with **Edit scenario**.
+its nodes into a comparison, and the nodes the copy feeds become its shared
+outcomes.
 **View → Duplicate selection** copies the selected nodes without making a
 scenario.
 

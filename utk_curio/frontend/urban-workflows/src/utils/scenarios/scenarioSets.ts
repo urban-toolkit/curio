@@ -7,6 +7,8 @@
  * and `outcomes` (the nodes downstream of it it feeds), nodes outside every
  * box; a node in them can belong to some of a set's scenarios and not others.
  * `inferContextOutcomes` is what Curio proposes, which the person then edits.
+ * `keptContextOutcomes` is what a save keeps: an outcomes list left empty
+ * takes what the scenario feeds, and a list someone picked stays as picked.
  *
  * The twin of `utk_curio/backend/app/projects/scenario_sets.py`; both read
  * `scenarioSets.cases.json`.
@@ -67,6 +69,38 @@ export function inferContextOutcomes(
     context: nodeIds.filter((id) => context.has(id)),
     outcomes: nodeIds.filter((id) => outcomes.has(id)),
   };
+}
+
+/**
+ * The context and outcomes a save keeps for *scenario*, in the order of
+ * *nodeIds*: each list it gives, cut to the nodes of *nodeIds* outside *boxed*
+ * (the nodes of every scenario's box); a list it does not give, and an
+ * outcomes list that is empty once cut, the one Curio infers
+ * (`inferContextOutcomes`). So an empty outcomes list takes what the scenario
+ * feeds, and stays empty while it feeds nothing; a list that keeps a node
+ * stays as given. Kept again, either list is as it was.
+ */
+export function keptContextOutcomes(
+  scenario: Pick<Scenario, "nodes" | "context" | "outcomes">,
+  nodeIds: readonly string[],
+  edges: readonly EdgeLike[],
+  boxed: Iterable<string>,
+): { context: string[]; outcomes: string[] } {
+  const known = new Set(nodeIds);
+  const boxedSet = new Set(boxed);
+  let inferred: { context: string[]; outcomes: string[] } | null = null;
+  const out = { context: [] as string[], outcomes: [] as string[] };
+  for (const key of ["context", "outcomes"] as const) {
+    const given = scenario[key];
+    if (Array.isArray(given)) {
+      const keep = new Set(given);
+      out[key] = nodeIds.filter((id) => keep.has(id) && !boxedSet.has(id) && known.has(id));
+      if (out[key].length > 0 || key === "context") continue;
+    }
+    inferred ??= inferContextOutcomes(scenario.nodes ?? [], nodeIds, edges, boxedSet);
+    out[key] = inferred[key];
+  }
+  return out;
 }
 
 /**
@@ -164,10 +198,11 @@ export function newSetId(scenarioId: string, taken: Iterable<string>): string {
  * `{scenarios, sets}` as a spec keeps them, from scenarios already through
  * `normalizeScenarios`. A scenario without a `context` or `outcomes` list
  * gets the inferred one; the lists it has keep only nodes of the dataflow
- * outside every box, in the dataflow's order. A scenario whose `set` is not
- * one of *rawSets* is grouped with the others like it into a new set, named
- * after the dataflow when it is the only one. A set no scenario names is
- * dropped.
+ * outside every box, in the dataflow's order, and an outcomes list left empty
+ * takes the inferred one (`keptContextOutcomes`). A scenario whose `set` is
+ * not one of *rawSets* is grouped with the others like it into a new set,
+ * named after the dataflow when it is the only one. A set no scenario names
+ * is dropped.
  */
 export function normalizeScenarioSets(
   scenarios: readonly Scenario[],
@@ -177,22 +212,7 @@ export function normalizeScenarioSets(
   dataflowName?: string | null,
 ): { scenarios: Scenario[]; sets: ScenarioSet[] } {
   const boxed = new Set(scenarios.flatMap((s) => s.nodes));
-  const known = new Set(nodeIds);
-  const filled: Scenario[] = scenarios.map((s) => {
-    let inferred: { context: string[]; outcomes: string[] } | null = null;
-    const out: Scenario = { ...s };
-    for (const key of ["context", "outcomes"] as const) {
-      const given = s[key];
-      if (Array.isArray(given)) {
-        const keep = new Set(given);
-        out[key] = nodeIds.filter((id) => keep.has(id) && !boxed.has(id) && known.has(id));
-      } else {
-        inferred ??= inferContextOutcomes(s.nodes, nodeIds, edges, boxed);
-        out[key] = inferred[key];
-      }
-    }
-    return out;
-  });
+  const filled: Scenario[] = scenarios.map((s) => ({ ...s, ...keptContextOutcomes(s, nodeIds, edges, boxed) }));
 
   let sets = wellFormedSets(rawSets);
   const setIds = new Set(sets.map((x) => x.id));

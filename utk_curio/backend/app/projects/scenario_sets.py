@@ -13,11 +13,17 @@ proposes for them, which the person then edits.
 * :func:`infer_context_outcomes` walks the edges up and down from a
   scenario's nodes, never into another scenario's box and never along an
   Interaction link.
+* :func:`kept_context_outcomes` is the lists a save keeps for a scenario: a
+  list it gives, cut to the nodes outside every box, or the inferred one when
+  it gives none. An outcomes list that is empty once cut takes the inferred
+  one too, so it fills with what the scenario feeds once it feeds something,
+  and a list someone picked stays as picked.
 * :func:`group_into_sets` puts scenarios that share a context or outcome
   node in one set.
 * :func:`normalize_scenario_sets` is what a spec keeps: every scenario with a
-  set, a context and outcomes. A scenario written without them (a spec from
-  before sets) gets the inferred lists and a set grouped as above.
+  set, a context and outcomes, as :func:`kept_context_outcomes` keeps them. A
+  scenario written without them (a spec from before sets) gets the inferred
+  lists and a set grouped as above.
 
 The twin of ``src/utils/scenarios/scenarioSets.ts``; both read
 ``scenarioSets.cases.json`` beside it.
@@ -71,6 +77,31 @@ def infer_context_outcomes(
         "context": [n for n in node_ids if n in context],
         "outcomes": [n for n in node_ids if n in outcomes],
     }
+
+
+def kept_context_outcomes(scenario: dict, node_ids: list[str], edges: list[dict], boxed: Iterable[str]) -> dict:
+    """``{"context", "outcomes"}`` a save keeps for *scenario*, in the order
+    of *node_ids*: each list it gives, cut to the nodes of *node_ids* outside
+    *boxed* (the nodes of every scenario's box); a list it does not give, and
+    an outcomes list that is empty once cut, the one Curio infers
+    (:func:`infer_context_outcomes`). So an empty outcomes list takes what the
+    scenario feeds, and stays empty while it feeds nothing; a list that keeps
+    a node stays as given. Kept again, either list is as it was."""
+    known = set(node_ids)
+    boxed_set = set(boxed)
+    inferred = None
+    out: dict = {}
+    for key in ("context", "outcomes"):
+        given = scenario.get(key)
+        if isinstance(given, list):
+            keep = {n for n in given if isinstance(n, str)}
+            out[key] = [n for n in node_ids if n in keep and n not in boxed_set and n in known]
+            if out[key] or key == "context":
+                continue
+        if inferred is None:
+            inferred = infer_context_outcomes(scenario.get("nodes") or [], node_ids, edges, boxed_set)
+        out[key] = inferred[key]
+    return out
 
 
 def group_into_sets(scenarios: list[dict]) -> list[list[str]]:
@@ -167,27 +198,14 @@ def normalize_scenario_sets(
     *scenarios* are already normalized (``normalize_scenarios``). A scenario
     without a ``context`` or ``outcomes`` list gets the inferred one; the
     lists it has keep only nodes of the dataflow outside every box, in the
-    dataflow's order. A scenario whose ``set`` is not one of *raw_sets* is
-    grouped with the others like it (:func:`group_into_sets`) into a new set,
-    named after the dataflow when it is the only one. A set no scenario names
-    is dropped.
+    dataflow's order, and an outcomes list left empty takes the inferred one
+    (:func:`kept_context_outcomes`). A scenario whose ``set`` is not one of
+    *raw_sets* is grouped with the others like it (:func:`group_into_sets`)
+    into a new set, named after the dataflow when it is the only one. A set
+    no scenario names is dropped.
     """
     boxed = {n for s in scenarios for n in s.get("nodes") or []}
-    known = set(node_ids)
-    filled: list[dict] = []
-    for s in scenarios:
-        inferred = None
-        out = dict(s)
-        for key in ("context", "outcomes"):
-            given = s.get(key)
-            if isinstance(given, list):
-                keep = {n for n in given if isinstance(n, str)}
-                out[key] = [n for n in node_ids if n in keep and n not in boxed and n in known]
-            else:
-                if inferred is None:
-                    inferred = infer_context_outcomes(s.get("nodes") or [], node_ids, edges, boxed)
-                out[key] = inferred[key]
-        filled.append(out)
+    filled = [{**s, **kept_context_outcomes(s, node_ids, edges, boxed)} for s in scenarios]
 
     sets = _sets(raw_sets)
     set_ids = {x["id"] for x in sets}

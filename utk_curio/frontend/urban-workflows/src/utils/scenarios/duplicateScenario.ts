@@ -10,7 +10,8 @@
  *   (Duplicate selection's rule too).
  * - The scenario is named "Scenario N" unless a name is given, wears the next
  *   color, and is in the same set with the same shared context. It has no
- *   outcomes: the copy feeds nothing until it is connected and they are added.
+ *   outcomes: the copy feeds nothing until it is connected, and the next save
+ *   then fills them with what it feeds.
  * - A collapsed scenario's copy is collapsed too, its box just below the
  *   original's.
  */
