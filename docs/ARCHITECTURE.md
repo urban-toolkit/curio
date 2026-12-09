@@ -1829,8 +1829,9 @@ Five design points worth knowing:
   each account as soon as its folder is its own
   (`account_folders.handed_over`, `media_grants.open_saved_outputs`): the
   home backend looks as it starts, then every 2 seconds for up to a day, and
-  again at each round of the kept outputs' sweep (`runs/kept.py`), so an
-  account whose folder is not its own yet holds no other back.
+  once that look is over, again at each round of the kept outputs' sweep
+  (`runs/kept.py`), so an account whose folder is not its own yet holds no
+  other back.
   `.curio/.saved-outputs-opened` names the accounts opened, and the log names
   each account that still waits, with why.
 - **No pickle in either direction.** A child's manifest carries a kind tag,
