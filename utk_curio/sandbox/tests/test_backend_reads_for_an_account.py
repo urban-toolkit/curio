@@ -253,7 +253,10 @@ def test_a_picked_value_is_read_back_as_the_account_whose_run_picks_it(two_accou
     from utk_curio.sandbox.util.parsers import save_to_duckdb
 
     camera = save_to_duckdb({"camera": "W042"})
-    run = types.SimpleNamespace(input={"filename": camera, "dataType": "dict"}, input_slots=(0,), dataflow_id=None)
+    run = node_exec.NodeRun(
+        code="", node_type="curio.builtin/python-computation", input={"filename": camera, "dataType": "dict"},
+        input_slots=(0,),
+    )
     monkeypatch.setattr(node_exec, "_input_access", lambda user, signed_in, of, ref: node_exec._InputAccess(
         visitor=None, kept_on=None, names=[camera], saved_inputs={}, wrapped=[], kept_run=None,
     ))
