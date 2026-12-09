@@ -32,7 +32,8 @@ by a URL the call writes out (:func:`_reads_by_url`) only in a function
 :data:`BY_URL` lists.
 
 A function is found by its name: through an import of it or of its module,
-with ``as`` or not, at the module's top or in a function, or as the module's
+with ``as`` or not, or through its module's dotted name after
+``import a.b``, at the module's top or in a function, or as the module's
 own. A read made by a call of a method through ``self`` or an object is
 not checked: the scan finds a method that hands its account on to a read,
 but checks no such call of it, so no function but ``reads.read`` takes the
@@ -213,17 +214,24 @@ class _Module:
                 self._collect(child, prefix, around, is_package)
 
     def resolve(self, func, function: _Function | None) -> str | None:
-        """The qualified name of what *func*, a call's function, names."""
+        """The qualified name of what *func*, a call's function, names: a
+        name, or the attributes read from a name an import binds, as many
+        as there are, a module's dotted name after ``import a.b`` among
+        them."""
         scopes = [scope.imports for scope in (function.scopes() if function else ())] + [self.imports]
         if isinstance(func, ast.Name):
             for scope in scopes:
                 if func.id in scope:
                     return scope[func.id]
             return f"{self.name}.{func.id}" if func.id in self.defs else None
-        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+        attributes = []
+        while isinstance(func, ast.Attribute):
+            attributes.insert(0, func.attr)
+            func = func.value
+        if attributes and isinstance(func, ast.Name):
             for scope in scopes:
-                if func.value.id in scope:
-                    return f"{scope[func.value.id]}.{func.attr}"
+                if func.id in scope:
+                    return ".".join([scope[func.id], *attributes])
         return None
 
     def account_of(self, call: ast.Call, function: _Function | None):
@@ -643,6 +651,8 @@ def test_the_scan_finds_a_read_that_names_no_account_in_each_form():
                          "def peek(name):\n    return sandbox_client.sandbox_request('get', '/raster', label='x', timeout=1)\n",
         "app.reads": "from utk_curio.backend.app import reads as backend_reads\n"
                      "def extent(path):\n    return backend_reads.read('dataset.extent', [path])\n",
+        "app.dotted": "import utk_curio.backend.app.reads\n"
+                      "def extent(path):\n    return utk_curio.backend.app.reads.read('dataset.extent', [path])\n",
         "app.relay": f"from {CLIENT} import sandbox_request\n"
                      "def reader(*, account):\n"
                      "    def read(name):\n"
@@ -661,6 +671,7 @@ def test_the_scan_finds_a_read_that_names_no_account_in_each_form():
         "app.direct.peek reads (ask) and names no account",
         "app.attribute.peek reads (sandbox_request) and names no account",
         "app.reads.extent reads (read) and names no account",
+        "app.dotted.extent reads (read) and names no account",
         "app.relay.page reads (reader) and names no account",
         "app.splat.peek reads (sandbox_request) and names no account",
         "app.none.peek reads (sandbox_request) for no account, which NAMES_NONE does not list",
@@ -750,9 +761,10 @@ def test_the_request_check_finds_the_requests_account_named_in_each_form():
     """Positive control: the request's account named in a function, handed
     to a method through ``self`` by a function that imports its module, as
     the Data Catalog's preview does, imported by its name with ``as`` and
-    handed on in a ``**`` dict, handed on by place, or assigned to a name,
-    or named at a module's top, in a class's body there, or in the body of
-    a class a function holds, counted as the function's, is found;
+    handed on in a ``**`` dict, handed on by place, assigned to a name, or
+    read through its module's dotted name after ``import a.b``, or named at
+    a module's top, in a class's body there, or in the body of a class a
+    function holds, counted as the function's, is found;
     ``reads``' own, which :data:`NAMES_THE_REQUEST` lists, and an account
     handed on by its parameter's name, are not."""
     found = request_named(_of({
@@ -770,6 +782,9 @@ def test_the_request_check_finds_the_requests_account_named_in_each_form():
         "app.assigned": "from utk_curio.backend.app import reads\n"
                         "def page(reader, path):\n    whom = reads.FOR_THE_REQUEST\n"
                         "    return reader.page(path, account=whom)\n",
+        "app.dotted": "import utk_curio.backend.app.reads\n"
+                      "def page(reader, path):\n"
+                      "    return reader.page(path, account=utk_curio.backend.app.reads.FOR_THE_REQUEST)\n",
         "app.top": "from utk_curio.backend.app import reads\nWHOM = reads.FOR_THE_REQUEST\n",
         "app.body": "from utk_curio.backend.app import reads\nclass Pages:\n    whom = reads.FOR_THE_REQUEST\n",
         "app.nested": "def pages():\n"
@@ -786,8 +801,8 @@ def test_the_request_check_finds_the_requests_account_named_in_each_form():
     }))
 
     assert sorted(found) == [
-        "app.assigned.page", "app.body", "app.method.Pages.page", "app.name.page", "app.nested.pages",
-        "app.place.page", "app.top",
+        "app.assigned.page", "app.body", "app.dotted.page", "app.method.Pages.page", "app.name.page",
+        "app.nested.pages", "app.place.page", "app.top",
     ]
 
 
