@@ -87,9 +87,11 @@ _PIP_TIMEOUT_SECONDS = 30 * 60
 
 #: Forbids building from source, so pip only unpacks wheels and no ``setup.py``
 #: runs (#309). Gating decides who may install; this decides what the install is
-#: allowed to execute, which gating cannot touch: ``pip install`` is a plain
-#: subprocess of the backend, so an sdist's build script runs as the backend
-#: user whatever ``CURIO_ISOLATION`` says.
+#: allowed to execute, which gating cannot touch: ``pip install`` is a
+#: subprocess of the backend, outside the sandbox's isolation, so an sdist's
+#: build script runs with no seccomp filter and no memory limit, under the
+#: limits and as the account :func:`_pip_bounds` gives it, whatever
+#: ``CURIO_ISOLATION`` says.
 WHEEL_ONLY_ARG = "--only-binary=:all:"
 
 #: pip's wording when nothing installable was found. A wheel-only attempt that
@@ -289,14 +291,15 @@ def _as_node_code(cmd: list[str], *, in_front: str | None = None,
     ``PYTHONPATH``.
 
     Where node code runs confined (``exec_folders.confined_uid``), each
-    starts as the system account of the account it is for, with no other
-    group, under limits on its CPU time, on the size of a file it writes and
-    on the processes of that account, which the account's runs share
-    (:func:`_pip_bounds`), with node code's environment
-    (:func:`_node_code_env`); no seccomp filter and no memory limit apply to
-    it. Anywhere else pip starts under the limits on CPU time and file size,
-    as the execution account where one is configured, and the import check
-    under none, each with this process's environment."""
+    starts as the system account of the account it is for
+    (:func:`_system_account_of`), with no other group, under limits on its
+    CPU time, on the size of a file it writes and on the processes of that
+    account, which the account's runs share (:func:`_pip_bounds`), with node
+    code's environment (:func:`_node_code_env`); no seccomp filter and no
+    memory limit apply to it. Anywhere else pip starts under the limits on
+    CPU time and file size, as the execution account where one is configured
+    and this process can switch to it, and the import check under none, each
+    with this process's environment."""
     node_env = _node_code_env()
     args = _bounded(cmd) if pip or node_env is not None else list(cmd)
     if in_front is None:

@@ -246,7 +246,7 @@ def execute_isolated(
     copied into every run, since a link cannot cross the mount they sit on.
 
     *user_key* switches the child into that user's own work directory instead:
-    persistent, writable, and the one place an isolated node may write.
+    persistent and writable, where relative reads and writes in node code land.
     Isolated mode only -- in-process execution shares
     the sandbox's privileges anyway, so confining its cwd would buy nothing and
     would change behaviour for every existing dataflow.
