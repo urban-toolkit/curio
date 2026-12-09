@@ -326,6 +326,12 @@ def library_keys(raw, user_key=None):
     return found[:MAX_LIBRARY_KEYS]
 
 
+#: How :func:`prepare_user_overlay_dir` opens an account's library folder, to
+#: set its mode: the folder itself, never a link in its place.
+_LIBRARY_FOLDER = (os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+                   | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0))
+
+
 def prepare_user_overlay_dir(path, *, exec_uid=None):
     """Create the overlay directory readable by the child and writable only by
     the backend.
@@ -334,12 +340,20 @@ def prepare_user_overlay_dir(path, *, exec_uid=None):
     system account - the asymmetry with the work folders is the point: every
     account's runs read it and none writes it. ``exec_uid`` is accepted so
     the caller does not have to know that.
+
+    The mode is set through a descriptor of the folder, opened without
+    following a link: where a link stands in the folder's place, what it
+    leads to keeps its mode. A mode that cannot be set is left as it is.
     """
     os.makedirs(path, exist_ok=True)
     if sys.platform == "win32":
         return path
     with contextlib.suppress(OSError):
-        os.chmod(path, 0o755)
+        fd = os.open(path, _LIBRARY_FOLDER)
+        try:
+            os.fchmod(fd, 0o755)
+        finally:
+            os.close(fd)
     return path
 
 
