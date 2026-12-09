@@ -23,7 +23,8 @@ them added to their own copy of a dataflow (``projects/visitor_copies.py``)
 lists for that guest alone, and goes with the copy (:func:`drop_dataflow_outputs`).
 So does a file one of them imported or a dataset they downloaded, whose name
 holds the guest (``imported.<visitor>.x<id>``), and it goes when the server
-starts (:func:`drop_uploads`).
+starts, with what Curio made from its files, at the first start where the
+account's folder is its own (:func:`drop_uploads`).
 """
 
 from __future__ import annotations
@@ -313,14 +314,23 @@ def drop_uploads(user_key: str) -> list[str]:
     """Delete every dataset a hosted guest uploaded or downloaded to the
     store of *user_key*, whose name holds the guest
     (``visitor_copies.added_by``), with its index row and what Curio made
-    from its files; the folders that could not be deleted."""
+    from its files; the folders that could not be deleted, and those kept
+    whole. While the account's folder is not its own yet
+    (``media_dirs.handed_over``), what Curio made from those files in its
+    media folder cannot be removed, so each such dataset is kept whole, its
+    folder, its row and those files, for a later start to delete together."""
     from utk_curio.backend.app.datasets.infrastructure.storage import list_user_datasets
-    from utk_curio.backend.app.discovery.infrastructure.media_dirs import forget_media
+    from utk_curio.backend.app.discovery.infrastructure.media_dirs import forget_media, handed_over
     from utk_curio.backend.app.projects import visitor_copies
 
     left: list[str] = []
+    ready = False
     for dataset_root in list_user_datasets(user_key):
         if visitor_copies.added_by(dataset_root.name) is None:
+            continue
+        ready = ready or handed_over(user_key)
+        if not ready:
+            left.append(dataset_root.name)  # its media cannot go yet: it goes with them at a later start
             continue
         shutil.rmtree(dataset_root, ignore_errors=True)
         if dataset_root.exists():
