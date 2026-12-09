@@ -1,0 +1,72 @@
+# Agent tools
+
+An agent's **tools** are the actions it takes during a chat ([The agents](AGENT-CATALOG.md#the-agents)). This page lists every tool Curio defines: what it does, whether it reads, changes your dataflow or proposes something for your review, and which of Curio's agents use it.
+
+A tool is neither a mode nor a skill. A mode is what another agent, Solve or the agent itself asks an agent for, and it runs as a separate call with no tools ([Modes](AGENT-CATALOG.md#modes)). A skill tells an agent how to do a specific task ([Skill Catalog](SKILL-CATALOG.md)); a tool is what the agent does. An agent's manifest names the tools it uses, and Curio grants only the tools on this page ([Tools in an agent you write](#tools-in-an-agent-you-write)).
+
+## Reads, changes and proposals
+
+- **A read** changes nothing: it gives the agent what it asked for, such as a node's last run or the rows of a search.
+- **A change** lands at once, for everyone on the dataflow, as your own edit does. The chat shows it as a card with **Undo** ([3. Using an agent in a dataflow](AGENT-CATALOG.md#3-using-an-agent-in-a-dataflow)).
+- **A proposal** waits for your review: nothing is installed or downloaded until you apply it. On a dataflow you edit at its owner's invitation, the owner reviews it ([Invited editors](AGENT-CATALOG.md#invited-editors)).
+
+## The tools
+
+Reads come first, then changes, then proposals, as an agent's details list them. **Tool** is the id that **Show run details** prints under a reply, and **In an agent's details** is what an agent's details window prints for it.
+
+| Tool | In an agent's details | What it does | Kind | Used by |
+|---|---|---|---|---|
+| `dataflow.read` | Read the dataflow | Reads the dataflow: its nodes, their connections, each node's last run and the scenarios, with the nodes' code left out unless the agent asks for it | Reads | Researcher, Node Builder, Dataset Finder, Dataflow Builder |
+| `node.read` | Read a node | Reads one node whole, its code included | Reads | Researcher, Node Builder |
+| `node.runtime.read` | Read a node's last run | Reads how a node's last run ended: its status, the end of its error and of what it printed, and whether its code changed since | Reads | Researcher, Node Builder, Dataflow Builder |
+| `node.history.read` | Read a node's history | Lists a node's runs and edits, newest first, as its Provenance drawer does, and reads one entry's code | Reads | Node Builder, Dataflow Builder |
+| `catalog.search` | Search the Data Catalog | Searches the datasets of your Data Catalog, each with the line node code loads it by | Reads | Node Builder, Dataset Finder |
+| `models.search` | Search the Model Catalog | Searches the models of your Model Catalog, each with the line node code loads it by | Reads | Node Builder |
+| `scenarios.search` | Search the Scenario Catalog | Searches the scenarios saved in your projects, this dataflow's among them | Reads | Dataflow Builder |
+| `packages.catalog` | Search the Node Catalog | Lists the Node Catalog's packages, each with whether this dataflow has it | Reads | Node Builder |
+| `packages.resolve` | Check a package's dependencies and permissions | Reads what a package asks for: its permissions, its libraries, the packages it needs and the functions its modules give node code, with any conflict with what you have | Reads | Node Builder |
+| `examples.read` | Read worked examples | Lists the example dataflows Curio ships, and reads one's nodes, code and connections | Reads | Dataflow Builder |
+| `skill.read` | Read a skill | Loads one of the agent's skills, or a file the skill names, when a task needs it | Reads | Every agent's chat |
+| `web.search` | Search the web | Searches the web through the search provider the operator set | Reads | Researcher |
+| `web.fetch` | Read a web page | Reads one public https page: its status, its type and the start of its text | Reads | Researcher |
+| `discovery.sources` | List the data portals | Lists the portals and storage of the Discovery Catalog, each with what it delivers and whether you saved the key it needs | Reads | Dataset Finder |
+| `discovery.search` | Search the data portals | Searches one portal of the Discovery Catalog, or all of them | Reads | Dataset Finder |
+| `node.content.write` | Write a node's content | Replaces a node's code or spec | Changes | Node Builder |
+| `node.settings.write` | Change a node's settings | Sets a node's settings, such as a widget's value, a Data Pool's modes or a Simple View's image column, as the node's own controls do | Changes | Node Builder, Dataflow Builder |
+| `node.create` | Add a node | Adds one node to the canvas, a note among them | Changes | Researcher, Node Builder, Dataflow Builder |
+| `dataflow.plan.write` | Write a plan | Changes the dataflow by a plan, which adds nodes, connections and scenarios and removes nodes and connections, checked whole and landing as one change | Changes | Dataflow Builder |
+| `dataset.install` | Propose adding a dataset | Proposes adding a dataset of your Data Catalog to this dataflow | Proposes | Dataset Finder |
+| `package.install` | Propose a package install | Proposes adding a Node Catalog package to this dataflow, through the package's install review | Proposes | Researcher, Node Builder |
+| `package.draft.apply` | Propose a package draft | Proposes a new node package, or a change to one, built and shown for review with its code, its libraries and a preview | Proposes | Researcher, Node Builder, Dataflow Builder |
+| `discovery.acquire` | Propose a download | Proposes downloading one resource of a data portal into your Data Catalog | Proposes | Dataset Finder |
+
+`skill.read` is held by every chat that lists skills, whatever the agent's manifest names ([3. Using a skill](SKILL-CATALOG.md#3-using-a-skill)).
+
+## Tools that reach outside Curio
+
+Four tools send requests outside Curio while a chat runs:
+
+- `web.search` asks the search provider the operator set with `--agent-search-url`, DuckDuckGo when none is set ([Operator notes](AGENT-CATALOG.md#operator-notes)).
+- `web.fetch` reads the page it names. A private or internal address is refused.
+- `discovery.search` asks the portals it searches.
+- `discovery.acquire` asks the portal to describe the resource before it proposes the download.
+
+The other tools work on what Curio holds.
+
+## Seeing the tools an agent uses
+
+- An agent's details, in the Agent Catalog, list its tools under **Tools** in the words of the second column ([2. Surfaces and workflows](AGENT-CATALOG.md#2-surfaces-and-workflows)).
+- With **Show run details**, in a chat's **More** menu, the last line under a reply names the tools its run called, by their ids, as in *tools dataflow.read, catalog.search* ([3. Using an agent in a dataflow](AGENT-CATALOG.md#3-using-an-agent-in-a-dataflow)).
+
+## Tools in an agent you write
+
+An agent's manifest names its tools in `tools`, by the ids on this page ([6. The manifest](AGENT-CATALOG.md#6-the-manifest)). A tool Curio does not define is never granted, and the agent's details leave it out. An agent asks another agent for one of its modes when its manifest's `delegatesTo` names that agent; that takes no tool on this page ([Modes](AGENT-CATALOG.md#modes)).
+
+---
+
+## See also
+
+- [`docs/AGENT-CATALOG.md`](AGENT-CATALOG.md): the agents, what each does in chat, its tools, modes and skills, and writing your own.
+- [`docs/SKILL-CATALOG.md`](SKILL-CATALOG.md): the skills agents read, and how a chat loads one with `skill.read`.
+- [`docs/ARCHITECTURE.md`](ARCHITECTURE.md#agent-prompt-composition): how a run is told of the tools it is granted.
+- [`agents/agent.curio.builtin@1/tools.md`](../agents/agent.curio.builtin@1/tools.md): what a run is told of each tool.
