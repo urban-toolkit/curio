@@ -1,5 +1,5 @@
 {
-  "about": "Scenario sets: each scenario's inferred or given context and outcomes, and the set it is grouped into. Nodes are ids in the dataflow's order. Read by src/tests/utils/scenarioSets.cases.test.ts and utk_curio/backend/tests/test_projects/test_scenario_sets.py, so the canvas and the backend keep a spec's sets the same way.",
+  "about": "Scenario sets: each scenario's inferred or given context and outcomes, a given outcomes list cut to what its scenario feeds, and the set it is grouped into. Nodes are ids in the dataflow's order. Read by src/tests/utils/scenarioSets.cases.test.ts and utk_curio/backend/tests/test_projects/test_scenario_sets.py, so the canvas and the backend keep a spec's sets the same way.",
   "cases": [
     {
       "name": "three scenarios share a loader, one reads a node the others don't, and pairs feed change nodes",
@@ -1093,6 +1093,66 @@
         "scenarios": [
           {"id": "a", "name": "A", "color": "#2a9d8f", "nodes": ["a"], "set": "set-a", "context": [], "outcomes": ["chart"]},
           {"id": "b", "name": "B", "color": "#e76f51", "nodes": ["b"], "set": "set-a", "context": [], "outcomes": ["chart"]}
+        ]
+      }
+    },
+    {
+      "name": "an outcomes list drops each node its scenario no longer feeds, one only another scenario's box passes on among them, and keeps the rest as picked, in the dataflow's order",
+      "nodes": ["load", "a", "b", "chart", "table", "map", "other", "late"],
+      "edges": [
+        {"source": "load", "target": "a"},
+        {"source": "a", "target": "chart"},
+        {"source": "a", "target": "table"},
+        {"source": "a", "target": "map"},
+        {"source": "load", "target": "other"},
+        {"source": "a", "target": "b"},
+        {"source": "b", "target": "late"}
+      ],
+      "sets": [{"id": "shade", "name": "Shade"}],
+      "scenarios": [
+        {"id": "a", "name": "A", "color": "#2a9d8f", "nodes": ["a"], "set": "shade", "context": ["load"], "outcomes": ["late", "other", "map", "chart"]},
+        {"id": "b", "name": "B", "color": "#e76f51", "nodes": ["b"], "set": "shade", "context": [], "outcomes": []}
+      ],
+      "expected": {
+        "scenarioSets": [{"id": "shade", "name": "Shade"}],
+        "scenarios": [
+          {"id": "a", "name": "A", "color": "#2a9d8f", "nodes": ["a"], "set": "shade", "context": ["load"], "outcomes": ["chart", "map"]},
+          {"id": "b", "name": "B", "color": "#e76f51", "nodes": ["b"], "set": "shade", "context": [], "outcomes": ["late"]}
+        ]
+      }
+    },
+    {
+      "name": "an outcomes list whose every node its scenario no longer feeds takes what the scenario still feeds, a node someone took out by hand among them",
+      "nodes": ["load", "a", "chart", "table"],
+      "edges": [
+        {"source": "load", "target": "a"},
+        {"source": "a", "target": "chart"}
+      ],
+      "sets": [{"id": "shade", "name": "Shade"}],
+      "scenarios": [
+        {"id": "a", "name": "A", "color": "#2a9d8f", "nodes": ["a"], "set": "shade", "context": ["load"], "outcomes": ["table"]}
+      ],
+      "expected": {
+        "scenarioSets": [{"id": "shade", "name": "Shade"}],
+        "scenarios": [
+          {"id": "a", "name": "A", "color": "#2a9d8f", "nodes": ["a"], "set": "shade", "context": ["load"], "outcomes": ["chart"]}
+        ]
+      }
+    },
+    {
+      "name": "an outcomes list ends empty once its scenario feeds no node",
+      "nodes": ["load", "a", "chart"],
+      "edges": [
+        {"source": "load", "target": "a"}
+      ],
+      "sets": [{"id": "shade", "name": "Shade"}],
+      "scenarios": [
+        {"id": "a", "name": "A", "color": "#2a9d8f", "nodes": ["a"], "set": "shade", "context": ["load"], "outcomes": ["chart"]}
+      ],
+      "expected": {
+        "scenarioSets": [{"id": "shade", "name": "Shade"}],
+        "scenarios": [
+          {"id": "a", "name": "A", "color": "#2a9d8f", "nodes": ["a"], "set": "shade", "context": ["load"], "outcomes": []}
         ]
       }
     }

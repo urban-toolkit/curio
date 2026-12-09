@@ -1,5 +1,5 @@
 {
-  "about": "What a scenario is made of (#662), by role: its Scenario-specific nodes (\"nodes\"), its own last nodes (\"last\", those of its nodes whose output nothing in it reads, or that something outside it reads), its Shared context and Shared outcomes as it keeps them (or as Curio infers them when it keeps none, its Shared outcomes too when that list keeps no node), and its boundary, what crosses into it or into one of its shared outcomes from outside every box and every shared outcome; what saves its output because of the scenarios (\"saves\"), what stands for each one's boundary, own last nodes and shared outcomes; and the nodes whose saved outputs stand for a node's. Nodes and edges are written as a saved spec holds them. Read by src/tests/utils/scenarioParts.cases.test.ts, which hands them to the canvas as nodes, and by utk_curio/backend/tests/test_scenario_catalog/test_parts.py: the canvas and the Scenario Catalog read a scenario the same way.",
+  "about": "What a scenario is made of (#662), by role: its Scenario-specific nodes (\"nodes\"), its own last nodes (\"last\", those of its nodes whose output nothing in it reads, or that something outside it reads), its Shared context and Shared outcomes as it keeps them, its Shared outcomes cut to what it feeds (or as Curio infers them when it keeps none, its Shared outcomes too when that list keeps no node), and its boundary, what crosses into it or into one of its shared outcomes from outside every box and every shared outcome, each scenario's outcomes read as it keeps them; what saves its output because of the scenarios (\"saves\"), what stands for each one's boundary, own last nodes and shared outcomes; and the nodes whose saved outputs stand for a node's. Nodes and edges are written as a saved spec holds them. Read by src/tests/utils/scenarioParts.cases.test.ts, which hands them to the canvas as nodes, and by utk_curio/backend/tests/test_scenario_catalog/test_parts.py: the canvas and the Scenario Catalog read a scenario the same way.",
   "cases": [
     {
       "name": "a scenario reads a loader outside it, and the node it feeds is its shared outcome",
@@ -215,7 +215,7 @@
       "savedSources": {"sky": ["sky"], "walk": ["walk"]}
     },
     {
-      "name": "a node that is not on the canvas, or that is in a box, is left out, and an empty outcomes list reads as what its scenario feeds",
+      "name": "a node that is not on the canvas, that is in a box or that its scenario no longer feeds is left out, and an outcomes list left empty reads as what its scenario feeds",
       "nodes": [
         {"id": "a", "type": "curio.builtin/python-computation@1", "content": "return 1"},
         {"id": "b", "type": "curio.builtin/python-computation@1", "content": "return input_0"},
@@ -230,7 +230,7 @@
         {"id": "s2", "nodes": ["b"], "context": [], "outcomes": []}
       ],
       "expected": {
-        "s1": {"nodes": ["a"], "last": ["a"], "context": [], "outcomes": ["c"], "boundary": []},
+        "s1": {"nodes": ["a"], "last": ["a"], "context": [], "outcomes": [], "boundary": []},
         "s2": {"nodes": ["b"], "last": ["b"], "context": [], "outcomes": ["c"], "boundary": ["a"]}
       },
       "saves": ["a", "b", "c"]
@@ -260,6 +260,31 @@
         "s2": {"nodes": ["b"], "last": ["b"], "context": ["load"], "outcomes": ["compare"], "boundary": ["load"]}
       },
       "saves": ["a", "b", "compare", "extra", "load"]
+    },
+    {
+      "name": "a node another scenario's outcomes list names but that scenario no longer feeds is no shared outcome, so what it passes into one is the boundary",
+      "nodes": [
+        {"id": "load", "type": "curio.builtin/data-loading@1", "content": "return 1"},
+        {"id": "a", "type": "curio.builtin/python-computation@1", "content": "return input_0"},
+        {"id": "b", "type": "curio.builtin/python-computation@1", "content": "return input_0"},
+        {"id": "x", "type": "curio.builtin/python-computation@1", "content": "return 2"},
+        {"id": "y", "type": "curio.builtin/python-computation@1", "content": "return input_0"}
+      ],
+      "edges": [
+        {"source": "load", "target": "a"},
+        {"source": "load", "target": "b"},
+        {"source": "a", "target": "y", "targetHandle": "in"},
+        {"source": "x", "target": "y", "targetHandle": "in_1"}
+      ],
+      "scenarios": [
+        {"id": "s1", "nodes": ["a"], "context": ["load"], "outcomes": ["y"]},
+        {"id": "s2", "nodes": ["b"], "context": ["load"], "outcomes": ["x"]}
+      ],
+      "expected": {
+        "s1": {"nodes": ["a"], "last": ["a"], "context": ["load"], "outcomes": ["y"], "boundary": ["load", "x"]},
+        "s2": {"nodes": ["b"], "last": ["b"], "context": ["load"], "outcomes": [], "boundary": ["load"]}
+      },
+      "saves": ["a", "b", "load", "x", "y"]
     }
   ]
 }

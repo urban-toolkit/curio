@@ -4,11 +4,12 @@
  *
  * Its own nodes are its Scenario-specific nodes, and its last nodes those of
  * them whose output nothing in it reads, or that something outside it reads;
- * its shared context and shared outcomes are the lists it keeps, or the ones
- * Curio infers when it keeps none; its boundary is what crosses into it, or
- * into one of its shared outcomes from outside every box and every shared
- * outcome. What saves its output because of the scenarios is what stands for
- * each one's boundary, last nodes and shared outcomes, and nothing else.
+ * its shared context and shared outcomes are the lists it keeps, its outcomes
+ * cut to what it feeds, or the ones Curio infers when it keeps none; its
+ * boundary is what crosses into it, or into one of its shared outcomes from
+ * outside every box and every shared outcome. What saves its output because
+ * of the scenarios is what stands for each one's boundary, last nodes and
+ * shared outcomes, and nothing else.
  */
 import { NodeType } from "../../constants";
 import {
@@ -70,11 +71,18 @@ describe("scenarioParts", () => {
     });
   });
 
-  test("the lists a scenario keeps are its shared context and outcomes, whatever the edges say", () => {
+  test("the context a scenario keeps is its shared context whatever the edges say, and its outcomes only what it feeds", () => {
+    // pool feeds other, the scenario does not: the outcome it named is
+    // dropped, and the list it leaves empty reads as what the scenario feeds.
     const s = scenario(["a", "b"], { context: ["pool"], outcomes: ["other"] });
     expect(scenarioParts(s, nodes, edges, [s])).toEqual({
-      nodes: ["a", "b"], last: ["b"], context: ["pool"], outcomes: ["other"], boundary: ["pool"],
+      nodes: ["a", "b"], last: ["b"], context: ["pool"], outcomes: ["chart"], boundary: ["pool"],
     });
+    // A list it picked of what it feeds stays as picked.
+    const wider = [...nodes, node("table")];
+    const fed = [...edges, edge("b", "table")];
+    const picked = scenario(["a", "b"], { context: ["pool"], outcomes: ["table", "other"] });
+    expect(scenarioParts(picked, wider, fed, [picked]).outcomes).toEqual(["table"]);
   });
 
   test("an empty outcomes list reads as what the scenario feeds, as a save fills it in, and an empty context stays empty", () => {

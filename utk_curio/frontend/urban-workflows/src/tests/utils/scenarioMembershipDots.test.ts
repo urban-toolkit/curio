@@ -4,7 +4,7 @@
  * neither does a node inside a box.
  */
 import { membershipDots, scenarioCanvasView } from "../../utils/scenarios/scenarioCanvasView";
-import type { Node } from "reactflow";
+import type { Edge, Node } from "reactflow";
 import type { Scenario } from "../../utils/scenarios/scenarioModel";
 
 const s = (id: string, color: string, nodes: string[], context: string[], outcomes: string[], set = "park"): Scenario => ({
@@ -44,7 +44,11 @@ test("two sets draw their own circles", () => {
 
 test("the canvas view carries them, and marks a scenario being defined", () => {
   const nodes: Node[] = [...LIVE].map((id) => ({ id, position: { x: 0, y: 0 }, data: {} }));
-  const view = scenarioCanvasView(nodes, [], [EXISTING, TOWERS], { preview: { context: ["load"], outcomes: ["chart"] } });
+  // Each scenario feeds the outcomes it lists, which a list keeps only while it does.
+  const edges: Edge[] = ["e", "t"].flatMap((from) =>
+    ["chart", "changeT"].map((to) => ({ id: `${from}-${to}`, source: from, target: to })),
+  );
+  const view = scenarioCanvasView(nodes, edges, [EXISTING, TOWERS], { preview: { context: ["load"], outcomes: ["chart"] } });
   expect(view.dots.map((d) => d.node).sort()).toEqual(["around", "changeT", "chart", "load"]);
   expect(view.nodes.find((n) => n.id === "load")!.className).toContain("curio-scenario-fixed");
   expect(view.nodes.find((n) => n.id === "chart")!.className).toContain("curio-scenario-outcome");
