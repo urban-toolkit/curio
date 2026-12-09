@@ -140,9 +140,9 @@ def _script(form: str, plan: dict, task) -> None:
         block = json.dumps({"toolRequest": {"tool": PLAN_TOOL, "params": plan}})
         replies = [f"```curio.v1\n{block}\n```", "The plan is in."]
     else:
-        # A plan block lands and ends the turn.
+        # A plan block lands, and its result is answered as a call's is.
         testing_provider.script_chat_capabilities(tools=False)
-        replies = [scenario_routes._reply(plan)]
+        replies = [scenario_routes._reply(plan), "The plan is in."]
     testing_provider.push_replies(*replies, _grade(task))
 
 

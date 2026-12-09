@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED, after_the_plan
 from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_proposals
 from utk_curio.backend.tests.test_agents import test_routes_solve as routes_solve
 from utk_curio.backend.tests.test_agents import test_routes_turns as routes_turns
@@ -79,7 +80,9 @@ def _attach(client, token, pid, coord, target=None):
 
 def _script(monkeypatch, replies):
     """Provider script: each entry is a string or ``callable(calls) -> str``
-    (a dynamic reply can read the previous tool result)."""
+    (a dynamic reply can read the previous tool result). A plan that landed
+    is answered (:data:`PLAN_LANDED`), outside the script and *calls*, and
+    the turn ends on that answer."""
     calls: list = []
 
     def _fake_run(config, messages, **kwargs):
@@ -87,6 +90,8 @@ def _script(monkeypatch, replies):
 
         if messages and messages[0].get("content") == services_mod.title_prompt():
             return "Title"
+        if after_the_plan(messages):
+            return PLAN_LANDED
         calls.append(messages)
         entry = replies[min(len(calls) - 1, len(replies) - 1)]
         return entry(calls) if callable(entry) else entry

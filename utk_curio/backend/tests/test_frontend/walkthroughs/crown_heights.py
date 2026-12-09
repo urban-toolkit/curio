@@ -900,7 +900,10 @@ def crown_heights_first_version(ctx: Ctx) -> None:
         "sun's rays across. A table shows the grid's cells, to check them.",
         plan,
     )
-    script_agent_replies(ctx.backend, reply, FIRST_TITLE, by_intent=_solve_replies(spec, refs), dataflow=project_id)
+    # The plan, the Builder's answer once the plan's result came back, then
+    # the conversation's title.
+    script_agent_replies(ctx.backend, reply, "The first version is on the canvas.", FIRST_TITLE,
+                         by_intent=_solve_replies(spec, refs), dataflow=project_id)
     _reload(page)
 
     ctx.mark("clip", "start")
@@ -1255,6 +1258,7 @@ def crown_heights_plot_and_map(ctx: Ctx) -> None:
             "the streets.",
             plan,
         ),
+        "The plot and the map are on the canvas.",
         PLOT_AND_MAP_TITLE,
         by_intent=_solve_replies(spec, refs),
         dataflow=project_id,

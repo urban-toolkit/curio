@@ -18,6 +18,7 @@ from utk_curio.backend.tests._support.agent_routes import (
     _auth,
     db_user,
 )
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED, after_the_plan
 
 # Imported for their helpers. conftest.py runs each class only in the
 # file that defines it, never again here.
@@ -2844,8 +2845,12 @@ class TestPlanCorrectionRounds:
         calls = []
 
         def _fake_stream(config, messages, **kwargs):
-            calls.append(messages)
-            reply = script[min(len(calls) - 1, 1)]
+            if after_the_plan(messages):
+                # The plan landed: its result is answered, and the turn ends.
+                reply = PLAN_LANDED
+            else:
+                calls.append(messages)
+                reply = script[min(len(calls) - 1, 1)]
             for i in range(0, len(reply), 9):
                 yield reply[i : i + 9]
 
@@ -3288,9 +3293,11 @@ class TestFenceAgnosticPlanRecognition:
         calls = []
 
         def _fake_stream(config, messages, **kwargs):
+            # The plan, then, once it landed and its result is back, the answer.
+            said = PLAN_LANDED if after_the_plan(messages) else reply
             calls.append(messages)
-            for i in range(0, len(reply), 11):
-                yield reply[i : i + 11]
+            for i in range(0, len(said), 11):
+                yield said[i : i + 11]
 
         monkeypatch.setattr('utk_curio.backend.app.agents.infrastructure.providers.stream_chat_turn', _fake_stream)
         r = client.post(

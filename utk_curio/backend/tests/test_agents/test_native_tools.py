@@ -447,14 +447,14 @@ class TestAPlansTries:
 
     LAST = policy.UNCHANGED_ROUNDS  # a plan's tries in a row, each one call
 
-    def _fenced(self, client, headers, plans) -> tuple[dict, list]:
-        """*plans* as fenced blocks, one a reply, in a dataflow of their own:
-        the turn's answer and its run's calls."""
+    def _fenced(self, client, headers, plans, then=()) -> tuple[dict, list]:
+        """*plans* as fenced blocks, one a reply, then the replies *then*, in
+        a dataflow of their own: the turn's answer and its run's calls."""
         testing_provider.script_chat_capabilities(tools=False)
         pid = _new_dataflow(client, headers)
         att = _attach(client, headers, pid, DFB)
         before = len(_run_calls())
-        testing_provider.push_replies(*[scenario_routes._reply(plan) for plan in plans], attachment=att)
+        testing_provider.push_replies(*[scenario_routes._reply(plan) for plan in plans], *then, attachment=att)
         body = _run(client, headers, pid, att)
         testing_provider.script_chat_capabilities(tools=True)
         return body, _run_calls()[before:]
@@ -484,8 +484,11 @@ class TestAPlansTries:
         self, client, headers, project,
     ):
         plans = [RECOUNT_BROKEN] * (self.LAST - 1) + [RECOUNT]
-        fenced, fenced_calls = self._fenced(client, headers, plans)
-        assert len(fenced_calls) == self.LAST
+        fenced, fenced_calls = self._fenced(client, headers, plans, then=[LANDED])
+        # The block that landed went back to the model as its result, as the
+        # native call does below, and the model's answer ended the turn.
+        assert len(fenced_calls) == self.LAST + 1, "the plan block's result was not answered"
+        assert fenced["reply"] == f"Here is the plan.\n\n{LANDED}", fenced["reply"]
         resp, offered, calls = self._native(client, headers, project, plans, then=[LANDED])
         # Every call offers the plan's call, the one after the plan landed too.
         assert [o["toolChoice"] for o in offered] == ["auto"] * (self.LAST + 1), resp.get_data(as_text=True)
@@ -1639,7 +1642,7 @@ class TestTypedValuesInANativeCall:
         # Fenced, in a dataflow of its own.
         testing_provider.script_chat_capabilities(tools=False)
         fenced_project = _new_dataflow(client, headers)
-        testing_provider.push_replies(scenario_routes._reply(plan))
+        testing_provider.push_replies(scenario_routes._reply(plan), "The plan is on the canvas.")
         fenced = routes_proposals._landed_plan(
             _run(client, headers, fenced_project, _attach(client, headers, fenced_project, DFB)))
         # Native, as vLLM hands over Gemma 4's call.
@@ -1717,7 +1720,7 @@ class TestTypedValuesInANativeCall:
         plan["nodes"][1]["widgets"] = [{**scenario_routes.FACTOR, "value": 3}]
         testing_provider.script_chat_capabilities(tools=False)
         fenced_project = _new_dataflow(client, headers)
-        testing_provider.push_replies(scenario_routes._reply(plan))
+        testing_provider.push_replies(scenario_routes._reply(plan), "The plan is on the canvas.")
         fenced = routes_proposals._landed_plan(
             _run(client, headers, fenced_project, _attach(client, headers, fenced_project, DFB)))
         testing_provider.script_chat_capabilities(tools=True)

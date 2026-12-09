@@ -36,6 +36,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Mapping
 
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED, after_the_plan
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 DFB_COORD = "agent.curio.dataflow-builder@1"
@@ -550,16 +552,19 @@ class InProcessDriver:
 def oracle_responder(plan_reply: str, contents: Mapping) -> Callable:
     """A scripted provider that plays the oracle.
 
-    Call 0 is the planning turn and gets the plan tail. Every later call is a
-    per-node content request, answered with the code for the node its OWN
-    intent names -- so the reply depends on what was asked, exactly as a
-    model's would.
+    Call 0 is the planning turn and gets the plan tail, and the turn's call
+    that brings the plan's result back gets the answer (:data:`PLAN_LANDED`).
+    Every other call is a per-node content request, answered with the code
+    for the node its OWN intent names -- so the reply depends on what was
+    asked, exactly as a model's would.
     """
     refs = sorted(contents, key=len, reverse=True)
 
     def responder(messages, index):
         if index == 0:
             return plan_reply
+        if after_the_plan(messages):
+            return PLAN_LANDED
         inputs = InProcessDriver.delegate_inputs(messages)
         intent = str(inputs.get("intent") or "")
         for ref in refs:

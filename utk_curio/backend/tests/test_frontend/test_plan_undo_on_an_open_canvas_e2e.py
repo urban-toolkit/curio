@@ -45,6 +45,8 @@ from playwright.sync_api import expect
 
 import pytest
 
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED
+
 from .utils import (
     api_json,
     dismiss_toasts,
@@ -169,8 +171,9 @@ def test_a_plans_undo_on_the_canvas_it_landed_on_takes_its_nodes_its_connection_
     agents = f"{current_server}/api/agents/projects/{project_id}"
     api_json(f"{agents}/install", token, method="POST", payload={"coord": DFB_COORD})
     api_json(f"{agents}/attachments", token, method="POST", payload={"coord": DFB_COORD, "target": {"kind": "canvas"}})
-    # Every call in order: the plan, then the conversation's title.
-    script_agent_replies(current_server, PLAN_REPLY, TITLE, dataflow=project_id)
+    # Every call in order: the plan, the Builder's answer once the plan's
+    # result came back, then the conversation's title.
+    script_agent_replies(current_server, PLAN_REPLY, PLAN_LANDED, TITLE, dataflow=project_id)
 
     page.goto(f"{app_frontend.base_url}/dataflow/{project_id}", timeout=120000)
     page.wait_for_url(f"**/dataflow/{project_id}", timeout=20000)
@@ -266,8 +269,9 @@ def _plan_typed_into_on_an_open_canvas(app_frontend, current_server: str, page, 
     api_json(f"{agents}/install", token, method="POST", payload={"coord": DFB_COORD})
     att = api_json(f"{agents}/attachments", token, method="POST",
                    payload={"coord": DFB_COORD, "target": {"kind": "canvas"}})["attachmentId"]
-    # Every call in order: the plan, then the conversation's title.
-    script_agent_replies(current_server, PLAN_REPLY, TITLE, dataflow=project_id)
+    # Every call in order: the plan, the Builder's answer once the plan's
+    # result came back, then the conversation's title.
+    script_agent_replies(current_server, PLAN_REPLY, PLAN_LANDED, TITLE, dataflow=project_id)
 
     page.goto(f"{app_frontend.base_url}/dataflow/{project_id}", timeout=120000)
     page.wait_for_url(f"**/dataflow/{project_id}", timeout=20000)

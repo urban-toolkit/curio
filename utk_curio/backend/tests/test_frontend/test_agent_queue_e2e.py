@@ -30,6 +30,8 @@ from typing import TYPE_CHECKING
 import pytest
 from playwright.sync_api import expect
 
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED
+
 from .utils import (
     api_json,
     node_locator,
@@ -77,6 +79,12 @@ def _plan_reply() -> str:
         "edges": [{"from": "fetch", "to": "clean"}, {"from": "clean", "to": "count"}, {"from": "count", "to": SINK}],
     }
     return "Here is the plan.\n```curio.v1\n" + json.dumps({"dataflowPlan": plan}) + "\n```"
+
+
+def _plan_replies() -> tuple[str, str]:
+    """The planner's two calls: the plan, then its answer once the plan's
+    result came back."""
+    return _plan_reply(), PLAN_LANDED
 
 
 def _create_tail(title: str) -> str:
@@ -373,7 +381,7 @@ def _assert_dragged_one_at_a_time(log: list, saved: dict, att: str, labels: list
 
 def test_a_second_tab_sees_the_agent_drag_a_plans_nodes_one_at_a_time_then_its_connections_land(room):
     planner, _owner, editor = _ready(room)
-    script_agent_replies(room.backend, _plan_reply(), attachment=planner, dataflow=room.project_id)
+    script_agent_replies(room.backend, *_plan_replies(), attachment=planner, dataflow=room.project_id)
 
     reply = room.ask(planner, "Plan the parks' analysis.")
 
@@ -403,7 +411,7 @@ def test_a_second_tab_sees_the_agent_drag_a_plans_nodes_one_at_a_time_then_its_c
 
 def test_a_node_removed_under_a_queued_action_stops_the_queue_with_a_chat_line(room):
     planner, owner, editor = _ready(room)
-    script_agent_replies(room.backend, _plan_reply(), attachment=planner, dataflow=room.project_id)
+    script_agent_replies(room.backend, *_plan_replies(), attachment=planner, dataflow=room.project_id)
     replies: dict = {}
     asking = threading.Thread(
         target=lambda: replies.update(plan=room.ask(planner, "Plan the parks' analysis.")), daemon=True,
@@ -446,7 +454,7 @@ def test_removing_a_node_as_the_agents_node_lands_on_the_canvas_removes_that_nod
     editor.evaluate("() => document.activeElement && document.activeElement.blur && document.activeElement.blur()")
     editor.evaluate("() => { window.__curio_selectOnly = " + _SELECT_ONLY_JS + "; }")
     editor.evaluate(_SELECT_AT_THE_LANDING_JS, SINK)
-    script_agent_replies(room.backend, _plan_reply(), attachment=planner, dataflow=room.project_id)
+    script_agent_replies(room.backend, *_plan_replies(), attachment=planner, dataflow=room.project_id)
     replies: dict = {}
     asking = threading.Thread(
         target=lambda: replies.update(plan=room.ask(planner, "Plan the parks' analysis.")), daemon=True,
@@ -486,7 +494,7 @@ def test_removing_a_node_as_the_agents_node_lands_on_the_canvas_removes_that_nod
 def test_two_agents_queues_play_side_by_side_without_mixing(room):
     planner, _owner, editor = _ready(room)
     builder = room.attach(BUILDER, {"kind": "node", "targetId": SINK})
-    script_agent_replies(room.backend, _plan_reply(), attachment=planner, dataflow=room.project_id)
+    script_agent_replies(room.backend, *_plan_replies(), attachment=planner, dataflow=room.project_id)
     script_agent_replies(room.backend, _create_tail("One"), _create_tail("Two"), "Added two nodes.",
                          attachment=builder, reset=False, dataflow=room.project_id)
     replies: dict = {}

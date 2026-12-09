@@ -26,6 +26,7 @@ from pycrdt import Map
 from utk_curio.backend import config
 from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.tests._support.agent_routes import _auth, _record_defaults_removed_under
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED, after_the_plan
 from utk_curio.backend.tests.test_agents import test_routes_proposals
 from utk_curio.backend.tests.test_projects.test_guest_copy_leaks import (  # noqa: F401 - fixtures
     SHIPPED,
@@ -71,7 +72,8 @@ def _kept_on(project_id: str) -> str:
 
 def _script(monkeypatch, replies: list[str]) -> list:
     """The provider answers with *replies*, one per call, the last one again
-    after them, and a conversation title apart; the messages of each call."""
+    after them, and a conversation title and the answer to a plan that
+    landed (:data:`PLAN_LANDED`) apart; the messages of each call."""
     calls: list = []
 
     def _fake_run(config_, messages, **kwargs):
@@ -79,6 +81,8 @@ def _script(monkeypatch, replies: list[str]) -> list:
 
         if messages and messages[0].get("content") == titles.title_prompt():
             return "Title"
+        if after_the_plan(messages):
+            return PLAN_LANDED
         calls.append(messages)
         return replies[min(len(calls) - 1, len(replies) - 1)]
 

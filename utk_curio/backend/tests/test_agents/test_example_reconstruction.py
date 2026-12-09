@@ -33,6 +33,7 @@ from utk_curio.backend.app.agents.evaluation.fixtures import (
 )
 from utk_curio.backend.tests.test_agents._reconstruction_driver import (
     DATASET_FINDER_COORD,
+    PLAN_LANDED,
     RESEARCHER_COORD,
     InProcessDriver,
     oracle_attempt,
@@ -605,7 +606,8 @@ class TestResolutionModePackageTemplates:
             if phase["name"] == "enlist":
                 # The install, then, once its proposal is back, the answer.
                 return PROPOSED if _after("package.install", messages) else enlist
-            return plan.as_reply()
+            # The plan, then, once its result is back, the answer.
+            return PLAN_LANDED if _after("dataflow.plan.write", messages) else plan.as_reply()
 
         driver.script(responder)
         driver.fake_sandbox()
@@ -636,10 +638,17 @@ class TestResolutionModePackageTemplates:
 
         phase["name"] = "plan"
         driver.with_attachment(dfb)
+        calls_before = len(driver.calls)
         second = driver.run_turn("go ahead with the plan")
-        # The plan landed with the reply, as the agent's change.
+        # The plan landed with the reply, as the agent's change; its result
+        # went back to the model, as a native call's does, and the turn ended
+        # on the model's next reply, its answer.
         assert second.plan_change, second.reply[:200]
-        assert _ended_by(driver) == "answer"
+        turn_calls = driver.calls[calls_before:]
+        assert len(turn_calls) == 2, [str(call[-1].get("content"))[:80] for call in turn_calls]
+        landed = str(turn_calls[1][-1]["content"])
+        assert landed.startswith("[tool result] dataflow.plan.write: applied\n"), landed[:200]
+        assert (_ended_by(driver), second.reply) == ("answer", f"Here is the plan.\n\n{PLAN_LANDED}")
         driver.solve()
         spec = driver.read_spec()
         built = {
