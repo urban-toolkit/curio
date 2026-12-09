@@ -478,7 +478,7 @@ def _without_keys(exc: Exception, keys) -> Exception:
     cause = exc.__cause__
     while cause is not None and id(cause) not in seen:
         seen.add(id(cause))
-        kinds.append(tuple(klass.__name__ for klass in type(cause).__mro__))
+        kinds.append(tuple((klass.__module__, klass.__name__) for klass in type(cause).__mro__))
         cause = cause.__cause__
     failure = sink_keys.failure_without(exc, keys)
     try:
@@ -488,12 +488,13 @@ def _without_keys(exc: Exception, keys) -> Exception:
     return failure
 
 
-def cause_kinds(failure: BaseException | None) -> tuple[tuple[str, ...], ...]:
+def cause_kinds(failure: BaseException | None) -> tuple[tuple[tuple[str, str], ...], ...]:
     """The kinds of the errors *failure*, what a model call that sent a key
     raised, was raised from, the nearest first, though the key's scrub took
-    those errors off it: each the names of its class and of the class's
-    bases, nearest first, and nothing of its words. Empty for any other
-    failure, whose errors it was raised from are still on it
+    those errors off it: each the module and the name of its class and of
+    each of the class's bases, nearest first, so a class is told apart from
+    another module's of the same name, and nothing of its words. Empty for
+    any other failure, whose errors it was raised from are still on it
     (``__cause__``)."""
     kinds = getattr(failure, _CAUSE_KINDS, ())
     return kinds if isinstance(kinds, tuple) else ()

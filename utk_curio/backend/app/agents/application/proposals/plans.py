@@ -1233,8 +1233,9 @@ def _outside_the_plan(dataflow: dict, change: dict, wrote: set, outcomes: dict |
     own_edges = set(change.get("edgeIds") or [])
     own_scenarios = set(change.get("scenarioIds") or [])
     flow = doc_mapping.owned(dataflow)
-    if now is not None:
-        flow = history.outcomes_read(flow, doc_mapping.owned(now))
+    on = None if now is None else doc_mapping.owned(now)
+    if on is not None:
+        flow = history.outcomes_read(flow, on)
     out = {key: value for key, value in flow.items() if key in wrote and key != "scenarios"}
     out["nodes"] = {n.get("id"): n for n in flow.get("nodes") or [] if isinstance(n, dict) and n.get("id") not in own}
     out["edges"] = {
@@ -1246,9 +1247,12 @@ def _outside_the_plan(dataflow: dict, change: dict, wrote: set, outcomes: dict |
         out["scenarios"] = [s for s in flow.get("scenarios") or []
                             if not (isinstance(s, dict) and s.get("id") in own_scenarios)]
     elif outcomes:
-        # A list it changed, changed again since, or its scenario removed, refuses the Undo.
+        # A list it changed that reads otherwise since refuses the Undo. A scenario removed
+        # since is on neither side, by now's ids, and its list stays out of the put-back too.
+        there = None if on is None else {s.get("id") for s in on.get("scenarios") or [] if isinstance(s, dict)}
         out["scenarios"] = {s.get("id"): s.get("outcomes") for s in flow.get("scenarios") or []
-                            if isinstance(s, dict) and s.get("id") in outcomes}
+                            if isinstance(s, dict) and s.get("id") in outcomes
+                            and (there is None or s.get("id") in there)}
     return _normal(out)
 
 
