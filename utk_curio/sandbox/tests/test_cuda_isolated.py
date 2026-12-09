@@ -1,7 +1,8 @@
 """A node in an isolated child reaches the GPU through torch, at the deploy's budget.
 
-The deploy runs each node in a child the zygote forks, as the ``curio-exec``
-account, under the seccomp filter and a cgroup at ``--exec-memory-mb``: 24576
+The deploy runs each node in a child the zygote forks, as the system account
+of the account the run is for, under the seccomp filter and a cgroup at
+``--exec-memory-mb``: 24576
 MB on dev and flow (deploy.yml's site file). This starts such a zygote
 itself, as ``test_isolation_linux.py``'s ``isolated_dropped`` does, and runs a
 node there that imports torch and holds more of the GPU's memory than the
@@ -110,9 +111,10 @@ CUINIT_CAUSES = {
 
 @pytest.fixture
 def isolated_as_deployed(request, tmp_path_factory, monkeypatch):
-    """A zygote whose children run as the deploy's do: as ``curio-exec``, under
-    the seccomp filter, at the deploy's budget. Under the address-space cap
-    in a test marked ``address_space``."""
+    """A zygote whose children run as the deploy's do: each as the system
+    account of the account its run is for, under the seccomp filter, at the
+    deploy's budget. Under the address-space cap in a test marked
+    ``address_space``."""
     from utk_curio.sandbox.isolation import node_cgroups
 
     memory_limit = node_cgroups.ADDRESS_SPACE if request.node.get_closest_marker("address_space") else None
@@ -122,14 +124,16 @@ def isolated_as_deployed(request, tmp_path_factory, monkeypatch):
 
 @contextlib.contextmanager
 def _isolated_as_deployed(tmp_path_factory, monkeypatch, budget_mb, memory_limit=None):
-    """A zygote whose children run as ``curio-exec``, under the seccomp filter,
-    at *budget_mb*, under *memory_limit* (``isolated_as_deployed``)."""
+    """A zygote with the execution account ``curio-exec``, whose children run
+    each as the system account of the account its run is for, under the
+    seccomp filter, at *budget_mb*, under *memory_limit*
+    (``isolated_as_deployed``)."""
     from utk_curio.sandbox.isolation import lifecycle, runner
     from utk_curio.sandbox.util.db import init_db, release_connection
 
     if os.getuid() != 0:
-        pytest.fail("the zygote drops to the execution account only when started as root, "
-                    "as test-gpu starts this in its container")
+        pytest.fail("the zygote drops a run to its account's system account only when started as uid 0, "
+                    "as test-gpu starts this in its service")
     try:
         pwd.getpwnam(EXEC_USER)
     except KeyError:
@@ -172,8 +176,9 @@ def _isolated_as_deployed(tmp_path_factory, monkeypatch, budget_mb, memory_limit
 @pytest.mark.cuda
 @pytest.mark.address_space
 def test_a_node_in_an_isolated_child_reaches_the_gpu_through_torch(isolated_as_deployed, record_property):
-    """As ``curio-exec``, under seccomp and the deploy's cap, torch imports, sees the
-    GPU and multiplies on it as the CPU does."""
+    """As the system account of the run's account, under seccomp and the
+    deploy's cap, torch imports, sees the GPU and multiplies on it as the CPU
+    does."""
     from utk_curio.sandbox.isolation import lifecycle, runner
     from utk_curio.sandbox.util.parsers import load_from_duckdb
 
@@ -295,8 +300,9 @@ def test_a_node_holds_more_of_the_gpu_than_the_address_space_cap_allowed(
         tmp_path_factory, monkeypatch, record_property):
     """In a cgroup, the GPU's memory does not count against a node's budget.
 
-    As ``curio-exec``, under seccomp, the node holds an amount of the GPU's
-    memory that the address-space cap at its budget would refuse to map: its
+    As the system account of the run's account, under seccomp, the node holds
+    an amount of the GPU's memory that the address-space cap at its budget
+    would refuse to map: its
     address space at its peak passes the cap's limit, the zygote's mapping
     plus the budget. And its host memory stays inside the budget: its place
     holds the budget, and recorded no OOM.

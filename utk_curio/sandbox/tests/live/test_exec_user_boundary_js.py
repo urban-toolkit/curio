@@ -328,9 +328,10 @@ def test_an_autark_data_load_runs_within_its_share_of_threads(record_property):
     """An Autark node whose document only loads data runs on the server as the
     JavaScript ``autk_data_compiler`` compiles: these are its calls for example
     06's loader, the Back Bay extract fetched from the backend's ``/file/``
-    over loopback. Node runs as the execution account, whose threads every
-    isolated child's ``RLIMIT_NPROC`` counts, so its slot adds 256 to that
-    shared budget, and a load ends with fewer threads than that."""
+    over loopback. Node runs as the system account of the run's account,
+    whose threads the ``RLIMIT_NPROC`` of each of that account's runs counts,
+    so its slot adds 256 to that budget, and a load ends with fewer threads
+    than that."""
     result = assert_ran(run_js("""
         import { AutkDb } from '@urban-toolkit/autk-db';
         const fs = require('fs');
@@ -357,7 +358,7 @@ def test_an_autark_data_load_runs_within_its_share_of_threads(record_property):
     assert all(count > 0 for count in seen["features"].values()), seen["features"]
     assert seen["threads"] < 256, (
         "an Autark load ended with %d threads, past the 256 its slot adds to the "
-        "execution account's budget" % seen["threads"]
+        "budget of the run's account" % seen["threads"]
     )
 
 

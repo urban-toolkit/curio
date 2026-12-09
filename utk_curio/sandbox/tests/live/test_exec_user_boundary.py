@@ -387,7 +387,7 @@ def test_a_staged_input_cannot_be_written_by_the_child():
     assert printed(consumed).strip() == "10"
 
 
-def test_the_work_directory_is_writable_and_owned_by_the_exec_user():
+def test_the_work_directory_is_writable_and_owned_by_the_runs_account():
     """The folder an isolated node works in, which its run must own.
 
     Owned by any other uid, every relative write in node code would fail;

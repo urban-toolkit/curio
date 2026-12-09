@@ -113,13 +113,13 @@ def _cells(payload):
 @pytest.mark.parametrize(
     "sources_mode", [0o755, 0o700], ids=["sources-a-node-run-may-read", "sources-a-node-run-may-not-read"],
 )
-def test_a_raster_layer_reads_its_sources_with_the_execution_accounts_rights(
-    read_children_as_the_execution_account, sources_mode,
+def test_a_raster_layer_reads_its_sources_with_a_node_runs_rights(
+    read_children_as_no_account, sources_mode,
 ):
     """A layer whose cells come from another file reads that file with the
     rights a node run has: a source a node run may read is served, and one it
     may not is answered as a raster that could not be read."""
-    folder = read_children_as_the_execution_account.folder
+    folder = read_children_as_no_account.folder
     sources = folder / "sources"
     sources.mkdir()
     source = _cells_tif(sources / "cells.tif")
@@ -190,7 +190,7 @@ def _zipped_cells(made):
 @pytest.mark.parametrize(
     "sources_mode", [0o755, 0o700], ids=["sources-a-node-run-may-read", "sources-a-node-run-may-not-read"],
 )
-def test_the_backends_reads_are_made_in_children(read_children_as_the_execution_account, monkeypatch, sources_mode):
+def test_the_backends_reads_are_made_in_children(read_children_as_no_account, monkeypatch, sources_mode):
     """With isolation on, the backend's Export of a saved bundle whose one
     part is a layer whose cells come from another file is made in a child
     with the rights a node run has: a source a node run may read is zipped,
@@ -204,7 +204,7 @@ def test_the_backends_reads_are_made_in_children(read_children_as_the_execution_
     from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
     from utk_curio.sandbox.app import api
 
-    children = read_children_as_the_execution_account
+    children = read_children_as_no_account
     datasets = children.folder / "datasets"
     sources = datasets / "sources"
     data = datasets / "layer@1" / "data"

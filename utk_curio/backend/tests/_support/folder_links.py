@@ -1,8 +1,8 @@
 """Links in the folders node code writes, for the tests that check the
-server follows none of them: node code confined as the execution account,
-the owner changes and second names the server makes, recorded by the file
-or folder they reached, and what a folder holds, read without following a
-link."""
+server follows none of them: node code confined as a hosted deployment runs
+it, each account's as a system account of its own, the owner changes and
+second names the server makes, recorded by the file or folder they reached,
+and what a folder holds, read without following a link."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ import os
 import pwd
 import stat
 
-#: The account node code runs as in these tests.
+#: The execution account of these tests, with which each account's node code
+#: runs as a system account of its own.
 EXEC_USER = "curio-exec"
 
 #: Its uid where this system has no such account.
@@ -27,9 +28,10 @@ ELSEWHERE_BYTES = b"elsewhere"
 
 @contextlib.contextmanager
 def confined(monkeypatch):
-    """Node code confined as :data:`EXEC_USER` under fork isolation, as a
-    hosted deployment runs it, with the shared data folder the test's
-    (``CURIO_SHARED_DATA``); yields the account's uid. Folders are made with
+    """Node code confined under fork isolation with the execution account
+    :data:`EXEC_USER`, as a hosted deployment runs it, each account's as a
+    system account of its own, with the shared data folder the test's
+    (``CURIO_SHARED_DATA``); yields the execution account's uid. Folders are made with
     the umask ``022`` meanwhile, and the folders above the shared data
     folder that the test made written by no account but their owner.
 

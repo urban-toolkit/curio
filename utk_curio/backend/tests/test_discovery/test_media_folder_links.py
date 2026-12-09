@@ -40,9 +40,10 @@ def _fresh_listings():
 
 @pytest.fixture()
 def confined(app, monkeypatch):
-    """Node code confined as the execution account, and each read the
-    backend sends the sandbox made by the sandbox's route in this process
-    (``sandbox_reads.answered_here``)."""
+    """Node code confined as a hosted deployment runs it, each account's as
+    a system account of its own, and each read the backend sends the sandbox
+    made by the sandbox's route in this process
+    (``sandbox_reads.answered_here``); yields the execution account's uid."""
     with folder_links.confined(monkeypatch) as uid:
         sandbox_reads.answered_here(monkeypatch)
         yield uid

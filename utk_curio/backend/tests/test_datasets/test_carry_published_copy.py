@@ -7,10 +7,10 @@ collections it made among it, and says why. At a start, the files of each
 dataset published before are made fixed copies, once for the account the
 server runs as, every file of a run's folder however many it holds.
 
-Node code runs confined as the execution account here, as a hosted deployment
-runs it (``folder_links.confined``). The unit job runs these as the account
-the CI image's server runs as, which hands files to the execution account;
-where this process cannot, the checks of who owns a file and of a second add
+Node code runs confined here as a hosted deployment runs it, each account's
+as a system account of its own (``folder_links.confined``). The unit job runs
+these as the account the CI image's server runs as, which hands files to
+those system accounts; where this process cannot, the checks of who owns a file and of a second add
 are left out, and a start's tests run with isolation off. Names main lacks are
 looked up inside the tests, so the module imports there and each test fails on
 its own.
@@ -69,10 +69,11 @@ def confined(app, monkeypatch):
 
 @pytest.fixture()
 def as_deployed(app, monkeypatch):
-    """Node code confined as the execution account where this process hands
-    files over, as a hosted deployment runs it; with isolation off anywhere
-    else, where node code writes files of the server's own account. Yields
-    the account node code runs as, None for the server's own."""
+    """Node code confined where this process hands files over, as a hosted
+    deployment runs it, each account's as a system account of its own; with
+    isolation off anywhere else, where node code writes files of the server's
+    own account. Yields the execution account's uid, None for the server's
+    own."""
     if not HANDS_OVER:
         yield None
         return
