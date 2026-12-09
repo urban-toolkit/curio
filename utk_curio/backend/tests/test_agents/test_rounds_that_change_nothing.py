@@ -9,8 +9,11 @@ change landed since, is not made again: a model that sends the same node
 round after round adds one node, not one a round, and its result says that
 what it made is in the dataflow, or waits for the user's review
 (``tool-round.made-again``). A plan written as a block is kept as made by the
-key of the native call it stands for, so a model that sends its block again
-after its result came back lands the plan once; and a delegation that
+key of the native call it stands for, the plan that landed as the model wrote
+it, taken before the mint writes into the plan it reads, so a model that
+sends its block again after its result came back lands the plan once, the
+block its reply's last or not, and of two plans in one reply the one that
+landed is the one kept as made; and a delegation that
 succeeded, whose result is its text alone (``research.verify``), is not run
 again either, its result saying that the check's result above still holds
 (``tool-round.checked-again``). Each line is one short line, as a call's
@@ -76,6 +79,22 @@ RECOUNT = {"goal": "count twice", "nodes": [
     {"ref": "a", "nodeType": CA, "title": "Count", "intent": "count the rows again"}],
     "edges": [{"from": "n1", "to": "a"}], "scenarios": [{"name": "Recount", "nodes": ["a"]}]}
 LANDED = "The plan is in."
+#: The scenario on the canvas, and a plan that adds its node to it by name.
+BASELINE = {"id": "s0", "name": "Baseline", "color": "#3567c7", "nodes": ["n1"]}
+ADDED = {"goal": "count in the baseline", "nodes": [
+    {"ref": "a", "nodeType": CA, "title": "Count", "intent": "count the rows again"}],
+    "edges": [{"from": "n1", "to": "a"}], "scenarios": [{"scenario": "Baseline", "nodes": ["a"]}]}
+#: A second plan, whose node is its own.
+TOTAL = {"goal": "total the rows", "nodes": [
+    {"ref": "b", "nodeType": CA, "title": "Total", "intent": "total the rows"}],
+    "edges": [{"from": "n1", "to": "b"}]}
+#: The block of suggested prompts a reply may end with, after its plan's.
+PROMPTS = '```curio.v1\n{"suggestedPrompts": {"primary": "Run the plan."}}\n```'
+#: Where a scenario the plan names is: a new one, or the one on the canvas.
+NEW_SCENARIO, CANVAS_SCENARIO = "a new scenario", "the scenario on the canvas"
+#: Where the plan's block is in its reply: alone at its end, before a block of
+#: suggested prompts, or the first of two plans.
+ALONE, BEFORE_PROMPTS, FIRST_OF_TWO = "alone", "before prompts", "first of two"
 #: The Node Builder's ask of the Researcher to check a fact, as a fenced
 #: block, and the Researcher's answer.
 CHECK = ('```curio.v1\n{"delegateRequest": {"capability": "research.verify", '
@@ -193,6 +212,26 @@ def _saved_nodes(user, project) -> dict[str, dict]:
     return {n["id"]: n for n in projects_storage.read_spec(_user_dir_key(user), project)["dataflow"]["nodes"]}
 
 
+def _block(plan: dict) -> str:
+    """*plan* written as a block of its own."""
+    return "```curio.v1\n" + json.dumps({"dataflowPlan": plan}) + "\n```"
+
+
+def _written(where: str, plan: dict) -> str:
+    """A reply that writes *plan* as a block, *where* in it (``ALONE``,
+    ``BEFORE_PROMPTS``, ``FIRST_OF_TWO``, before :data:`TOTAL`)."""
+    if where == ALONE:
+        return scenario_routes._reply(plan)
+    if where == BEFORE_PROMPTS:
+        return scenario_routes._reply(plan) + "\n" + PROMPTS
+    return "Here are two plans.\n" + _block(plan) + "\n" + _block(TOTAL)
+
+
+def _cards(ended: dict) -> list:
+    """The cards the turn's end shows."""
+    return [part for part in ended.get("content") or [] if part.get("type") == "card"]
+
+
 @pytest.mark.parametrize("empty", ["", "\n\n"], ids=["no-text", "two-newlines"])
 @pytest.mark.parametrize("path", PATHS)
 def test_an_empty_reply_is_asked_again_and_the_prose_after_it_is_the_answer(client, headers, project, path, empty):
@@ -301,19 +340,99 @@ def test_a_plan_block_sent_again_after_its_result_came_back_lands_the_plan_once(
     assert execution.get("endedBy") == "answer", execution
 
 
-def test_a_plan_block_is_kept_as_made_by_the_key_of_the_native_call_it_stands_for():
+@pytest.mark.parametrize("scenario", [NEW_SCENARIO, CANVAS_SCENARIO])
+@pytest.mark.parametrize("path", PATHS)
+def test_a_plan_block_before_a_block_of_prompts_sent_again_lands_the_plan_once(
+        client, headers, project, user_and_token, path, scenario):
+    """The Dataflow Builder, on the fenced protocol, writes its plan as a
+    block, then a block of suggested prompts, so the plan's block is not its
+    reply's last. The plan puts its node in a new scenario, or in the one on
+    the canvas, by its name, and its mint writes into the plan it reads: the
+    new scenario's color, or the canvas scenario's id, name and color. The
+    plan lands, and its result goes back to the model, which sends the same
+    reply again: it is not made again, its result says why, and the model's
+    answer after it ends the turn, with no card that says a plan could not
+    be made. The plan's node is on the canvas once."""
+    user, _ = user_and_token
+    testing_provider.script_chat_capabilities(tools=False)
+    att = _attach(client, headers, project, DFB)
+    plan = RECOUNT
+    if scenario == CANVAS_SCENARIO:
+        spec = scenario_routes._spec(user, project)
+        spec["dataflow"]["scenarios"] = [dict(BASELINE)]
+        scenario_routes._write_spec(user, project, spec)
+        plan = ADDED
+    reply = _written(BEFORE_PROMPTS, plan)
+    testing_provider.push_replies(reply, reply, LANDED, attachment=att)
+    kind, ended, _ = _ask(client, headers, project, att, path)
+    calls = _run_calls()
+    assert (len(calls), testing_provider.pending()) == (3, 0), f"{len(calls)} requests: {ended!r}"
+    again = _made_again_line()
+    results = _results(calls[-1], "[tool result] dataflow.plan.write:")
+    assert len(results) == 2 and results[0].startswith("[tool result] dataflow.plan.write: applied\n"), results
+    assert results[1] == f"[tool result] dataflow.plan.write: error\n{again}", results
+    added = [n for n in _saved_nodes(user, project).values() if n["id"] != "n1"]
+    assert [n.get("title") for n in added] == ["Count"], added
+    assert [p.get("kind") for p in routes_proposals._changes(ended)] == ["plan"], ended
+    assert not _cards(ended), _cards(ended)
+    assert kind == "done" and str(ended.get("reply")).endswith(LANDED), ended
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_of_two_plan_blocks_in_a_reply_the_one_that_landed_is_kept_as_made(
+        client, headers, project, user_and_token, path):
+    """The Dataflow Builder, on the fenced protocol, writes two plans in one
+    reply, each as a block: the first lands, and it is the one kept as made.
+    Sent again alone, it is not made again, and its result says why; the
+    second, sent alone after it, lands, since no reply made it before. Each
+    plan's node is on the canvas once, and no card says a plan could not be
+    made."""
+    user, _ = user_and_token
+    testing_provider.script_chat_capabilities(tools=False)
+    att = _attach(client, headers, project, DFB)
+    testing_provider.push_replies(_written(FIRST_OF_TWO, RECOUNT), _written(ALONE, RECOUNT),
+                                  _written(ALONE, TOTAL), LANDED, attachment=att)
+    kind, ended, _ = _ask(client, headers, project, att, path)
+    calls = _run_calls()
+    assert (len(calls), testing_provider.pending()) == (4, 0), f"{len(calls)} requests: {ended!r}"
+    again = _made_again_line()
+    results = _results(calls[-1], "[tool result] dataflow.plan.write:")
+    assert len(results) == 3, results
+    assert results[0].startswith("[tool result] dataflow.plan.write: applied\n"), results
+    assert results[1] == f"[tool result] dataflow.plan.write: error\n{again}", results
+    assert results[2].startswith("[tool result] dataflow.plan.write: applied\n"), results
+    added = [n for n in _saved_nodes(user, project).values() if n["id"] != "n1"]
+    assert sorted(n.get("title") for n in added) == ["Count", "Total"], added
+    assert [p.get("kind") for p in routes_proposals._changes(ended)] == ["plan", "plan"], ended
+    assert not _cards(ended), _cards(ended)
+    assert kind == "done" and str(ended.get("reply")).endswith(LANDED), ended
+
+
+@pytest.mark.parametrize("where", [ALONE, BEFORE_PROMPTS, FIRST_OF_TWO])
+def test_a_plan_block_is_kept_as_made_by_the_key_of_the_native_call_it_stands_for(where):
     """The key a plan written as a block is kept as made by is the key of
     the native call of the plan with the same plan, so the made-again guard
-    reads both alike."""
+    reads both alike: the plan of the block the reply's plan part came from,
+    as the model wrote it, whether that block ends the reply, comes before a
+    block of suggested prompts, or is the first of two plans. What is
+    written into the part once it is read, as the mint writes a scenario's
+    color, does not reach the key."""
     from utk_curio.backend.app.agents.application import tool_rounds
-    from utk_curio.backend.app.agents.domain import tool_names
+    from utk_curio.backend.app.agents.domain import content, tool_names
     from utk_curio.backend.app.agents.infrastructure.providers import ToolCall
 
-    block = tool_rounds._plan_request(tool_rounds._tail_plan(scenario_routes._reply(RECOUNT), {}))
+    reply = _written(where, RECOUNT)
+    _, parts = content.extract_content(reply)
+    plan_part = next(part for part in parts if part.get("type") == "dataflowPlan")
+    block = tool_rounds._plan_request(tool_rounds._written_plan(reply, plan_part))
     native, errors = tool_rounds._native_request(
         ToolCall(id="call-1", name=tool_names.wire_name("dataflow.plan.write"), arguments=RECOUNT))
     assert native is not None and not errors, errors
-    assert tool_rounds._request_key(block) == tool_rounds._request_key(native), (block, native)
+    key = tool_rounds._request_key(native)
+    assert tool_rounds._request_key(block) == key, (block, native)
+    for entry in plan_part.get("scenarios") or []:
+        entry["color"] = "#000000"
+    assert tool_rounds._request_key(block) == key, "what the mint writes into the plan reached its key"
 
 
 @pytest.mark.parametrize("path", PATHS)

@@ -8,7 +8,10 @@ and 45 s: when a seam stopped taking what its function takes (the executor's
 ``made_again``), every case failed three times, a minute apart, with a
 TypeError that read as a lost connection. Now a run, and a grade, are asked
 again only when what the run's own model call raised says its server failed
-it in a way a later try may not meet; Curio's own error shows at once. And
+it in a way a later try may not meet; Curio's own error shows at once. An
+error of the HTTP library says so by its kind, raised bare or as the cause
+of the SDK's own connection error: one that says Curio's own request was
+wrong, its base URL's scheme or the request itself, is Curio's error. And
 each seam takes the parameters of the function it wraps, which a test here
 checks for every one, so the next change to a function cannot break its seam
 quietly.
@@ -156,6 +159,44 @@ def test_a_run_is_tried_again_only_when_its_model_call_says_its_server_failed():
             if skill_eval_worker._transient(status, said if status != 200 else None, failure) is not expected:
                 wrong.append(f"{what}: {'not ' if expected else ''}tried again")
     assert not wrong, "\n".join(wrong)
+
+
+#: The errors of the HTTP library the SDKs are built on (httpx2) that say a
+#: model's server failed a call: a connection it refused or dropped, a
+#: connection, a read or a write it left waiting, a reply it broke off.
+SERVER_ERRORS = ("ConnectError", "ConnectTimeout", "ReadError", "ReadTimeout", "WriteError", "WriteTimeout",
+                 "RemoteProtocolError")
+#: Its errors that say Curio's own request was wrong: a base URL's scheme it
+#: cannot send, and a request built wrong on this side.
+REQUEST_ERRORS = ("UnsupportedProtocol", "LocalProtocolError")
+
+
+@pytest.mark.parametrize("raised", ["bare", "as the SDK's cause"])
+@pytest.mark.parametrize("name, tried_again", [
+    *[(name, True) for name in SERVER_ERRORS],
+    *[(name, False) for name in REQUEST_ERRORS],
+])
+def test_an_http_error_is_its_servers_failure_by_its_kind_bare_or_as_the_sdks_cause(name, tried_again, raised):
+    """The HTTP library raises an error of its own kind for each way a
+    request fails, and the OpenAI SDK raises its own connection error
+    (``APIConnectionError``) from any of them. A run whose call raised one
+    that says the model's server failed it is tried again, the error bare or
+    the cause of the SDK's; one that says Curio's own request was wrong,
+    whose new try would fail as it did, is not, bare or as the cause."""
+    import httpx2
+    import openai
+
+    from utk_curio.tools import skill_eval_worker
+
+    request = httpx2.Request("POST", URL)
+    failure = getattr(httpx2, name)("the call failed", request=request)
+    if raised != "bare":
+        sdks = openai.APIConnectionError(request=request)
+        sdks.__cause__ = failure
+        failure = sdks
+    said = "the run answered 502: agent run failed: the model's call failed"
+    assert skill_eval_worker._transient(502, said, failure) is tried_again, (
+        f"{name}, {raised}: {'not ' if tried_again else ''}tried again")
 
 
 def test_a_run_curios_own_error_failed_is_not_tried_again(

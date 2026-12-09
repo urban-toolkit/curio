@@ -17,7 +17,11 @@ first message asks for, which a turn the clock ended asks for no more, and
 the Dataset Finder a loader's rounds ask after their last round, in Build &
 validate and in Solve this node as in a Solve's batch: a Stop ends the
 rounds as stopped, and at the node's budget the node keeps its failure. A
-build's Stop ends its builder's call as a Solve's does.
+build's Stop ends its builder's call as a Solve's does. So is the call made
+before a turn's rounds: the native-tools trial its preparation asks a model
+Curio has no answer for yet, and the one a delegate's asks, which a Stop or
+the clock ends within seconds with no answer kept, so the next turn asks
+again.
 
 The model is Curio's scripted one (``testing_provider``): a held reply
 (``{"hold": name}``) waits as a slow model does, until the test lets it go,
@@ -26,9 +30,10 @@ shows the same of a real call: it ends as soon, and its connection is shut,
 so its server stops writing, and so does a call whose server has not begun
 to answer, on an OpenAI-compatible server, on Anthropic's API and on
 Gemini's, whole or streamed: its connection is shut from the moment it is
-made. Each wait is bounded (``BOUND_S``), and every hold is let go as its
-test ends, so a checkout whose calls do not end fails at its bound and
-leaves nothing waiting.
+made. A call made under a bound that answered closes the HTTP client it was
+sent with as it returns, as an ended call does. Each wait is bounded
+(``BOUND_S``), and every hold is let go as its test ends, so a checkout
+whose calls do not end fails at its bound and leaves nothing waiting.
 """
 
 from __future__ import annotations
@@ -92,6 +97,9 @@ GHOST = "'ghost' is neither a ref of this plan nor an existing node id"
 #: Curio's scripted model, as a configuration a call is made on.
 SCRIPTED = providers.ProviderConfig(api_key="", api_type="testing", base_url="", model="scripted")
 OWN, DELEGATE = "its own call", "a delegate's call"
+#: The native-tools trial as Curio asks it, read as the module is imported,
+#: before the suite's conftest puts its stand-in in its place for each test.
+REAL_TRIAL = providers.probe_native_tools
 
 
 @pytest.fixture()
@@ -740,3 +748,199 @@ def test_a_call_whose_server_has_not_begun_to_answer_ends_and_its_connection_clo
     assert server.closed_at and server.closed_at[0] - ended_at[0] <= BOUND_S, (
         "the call ended, but its connection stayed open: its server went on with a request no one waits for")
     assert len(server.requests) == 1, f"the model was asked {len(server.requests)} times: {server.requests}"
+
+
+# ---------------------------------------------------------------------------
+# The native-tools trial, a turn's own and a delegate's
+# ---------------------------------------------------------------------------
+
+def _kept_answer(flow, base_url: str):
+    """What alice's account keeps of whether the model ``test-model`` at
+    *base_url* calls tools natively, or None when it keeps nothing."""
+    from utk_curio.backend.app.agents.repositories import model_catalog
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    return model_catalog.remembered_chat_capabilities(
+        _user_dir_key(flow.alice), "openai_compatible", base_url, "test-model")
+
+
+def _ended_as_asked(flow, ended_by: str) -> dict:
+    """The turn alice asked last, checked to have ended as *ended_by* says:
+    stopped by her, or by its clock, with the clock's line."""
+    turn = _session(flow, ALICE)["turns"][-1]
+    execution = turn["execution"]
+    if ended_by == "stop":
+        assert (execution["status"], execution.get("stoppedBy")) == ("stopped", _person(flow.alice)), execution
+    else:
+        assert execution.get("endedBy") == "clock", execution
+        assert turn["text"].endswith(_deadline_line()), turn["text"]
+    return turn
+
+
+@pytest.mark.parametrize("ended_by", ["stop", "clock"])
+@pytest.mark.parametrize("route", ["turns", "run"])
+def test_a_turns_native_tools_trial_ends_within_seconds_of_stop_or_the_clock_and_keeps_no_answer(
+        flow, monkeypatch, route, ended_by):
+    """alice asks the Node Builder on an OpenAI-compatible model Curio has no
+    answer for yet, so the turn's preparation first asks the model whether
+    it calls tools natively (the native-tools trial), and the model's server
+    holds the trial unanswered, as one reading a long prompt in does. alice
+    presses Stop, or the turn's clock runs out: the trial ends within
+    BOUND_S, its connection shut, and so does the turn, before any round,
+    saying why, on the streamed route and on the blocking one. The model is
+    asked once, and alice's account keeps no answer for it, so her next turn
+    asks again."""
+    monkeypatch.setattr(providers, "probe_native_tools", REAL_TRIAL)
+    clock = _Clock(monkeypatch) if ended_by == "clock" else None
+    server = _HoldsItsAnswer()
+    base_url = server.base_url("openai_compatible")
+    llm_deployment.offer(monkeypatch, llm_deployment.endpoint("Not asked yet", base_url=base_url))
+    asked, ended, ended_at = None, False, 0.0
+    try:
+        asked = _Asked(flow, route, "Rewrite the sum.")
+        assert server.asked.wait(WAIT_S), "the turn never asked its model whether it calls tools natively"
+        ended_at = time.monotonic()
+        asked.end(clock)
+        ended = asked.ended_within(BOUND_S)
+        server.closed.wait(max(0.0, ended_at + BOUND_S - time.monotonic()))
+    finally:
+        server.close()
+        if asked is not None:
+            asked.ended_within(WAIT_S)
+    assert ended, f"the turn went on {BOUND_S:g} s past its {ended_by}: its native-tools trial did not end"
+    assert server.closed_at and server.closed_at[0] - ended_at <= BOUND_S, (
+        "the trial ended, but its connection stayed open: its server went on with a request no one waits for")
+    assert len(server.requests) == 1, f"the model was asked {len(server.requests)} times: {server.requests}"
+    assert _kept_answer(flow, base_url) is None, "a trial Stop or the clock ended was kept as the model's answer"
+    _ended_as_asked(flow, ended_by)
+    if route == "run":
+        assert asked.answer is not None and asked.answer.status_code == 200, asked.answer
+        body = asked.answer.get_json()
+        assert body.get("stopped") == ({"by": _person(flow.alice)} if ended_by == "stop" else None), body
+
+
+@pytest.mark.parametrize("ended_by", ["stop", "clock"])
+def test_a_delegates_native_tools_trial_ends_within_seconds_of_stop_or_the_clock_and_keeps_no_answer(
+        slow, monkeypatch, ended_by):
+    """alice asks the Node Builder to rewrite the sum, and it hands the code
+    to its content mode, a delegate. The delegate's preparation asks whether
+    its model takes a reply schema, and its model is one Curio has no answer
+    for yet, as a delegate's own model may be (an OpenAI-compatible one
+    here), so it asks the native-tools trial first, which the model's server
+    holds unanswered. alice presses Stop, or the turn's clock runs out: the
+    trial ends within BOUND_S, its connection shut, and so does the turn,
+    saying why. The model is asked once, the account keeps no answer for it,
+    and nothing of the delegate lands."""
+    from utk_curio.backend.app.agents.application import delegation, reply_schemas
+
+    monkeypatch.setattr(providers, "probe_native_tools", REAL_TRIAL)
+    clock = _Clock(monkeypatch) if ended_by == "clock" else None
+    server = _HoldsItsAnswer()
+    not_asked = providers.ProviderConfig(api_key="test-key", api_type="openai_compatible",
+                                         base_url=server.base_url("openai_compatible"), model="test-model",
+                                         on_deployment=True)
+    monkeypatch.setattr(
+        delegation, "_reply_schema",
+        lambda user_key, project_id, manifest, capability, inputs, config: reply_schemas.for_run(
+            not_asked, user_key, reply_schemas.GRAMMAR_AUTK),
+    )
+    testing_provider.push_replies(delegation_tests._delegate_tail(), {"hold": HOLD, "text": CHILD_CODE}, REWRITTEN)
+    asked, ended, ended_at = None, False, 0.0
+    try:
+        asked = _Asked(slow, "turns", "Rewrite the sum.")
+        assert server.asked.wait(WAIT_S), "the delegate never asked its model whether it calls tools natively"
+        ended_at = time.monotonic()
+        asked.end(clock)
+        ended = asked.ended_within(BOUND_S)
+        server.closed.wait(max(0.0, ended_at + BOUND_S - time.monotonic()))
+    finally:
+        testing_provider.release_holds()
+        server.close()
+        if asked is not None:
+            asked.ended_within(WAIT_S)
+    assert ended, f"the turn went on {BOUND_S:g} s past its {ended_by}: its delegate's native-tools trial did not end"
+    assert server.closed_at and server.closed_at[0] - ended_at <= BOUND_S, (
+        "the trial ended, but its connection stayed open: its server went on with a request no one waits for")
+    assert len(server.requests) == 1, f"the model was asked {len(server.requests)} times: {server.requests}"
+    assert _kept_answer(slow, not_asked.base_url) is None, (
+        "a trial Stop or the clock ended was kept as the model's answer")
+    turn = _ended_as_asked(slow, ended_by)
+    assert REWRITTEN not in turn["text"], turn["text"]
+    code = agent_changes._by_id(agent_changes._saved(slow.client, ALICE, slow.project))["sum"]["content"]
+    assert code != CHILD_CODE, "the delegate's code landed"
+
+
+# ---------------------------------------------------------------------------
+# A call that answered
+# ---------------------------------------------------------------------------
+
+def _answered_at_once(monkeypatch, kind: str) -> tuple[providers.ProviderConfig, list]:
+    """A configuration of *kind* whose SDK sends each request to a mock
+    transport that answers "ok" at once, whole or streamed, and the list of
+    the HTTP clients made from then on, in the order they were made."""
+    import importlib
+
+    from utk_curio.backend.tests._support import gemini_transport
+
+    made: list = []
+    if kind == "gemini":
+        # _sdk makes Gemini's HTTP client itself, from the library's class.
+        library = gemini_transport.http()
+        owner, name = library, "Client"
+
+        def answer(request):
+            reply = gemini_transport.reply({"text": "ok"})
+            if gemini_transport.streamed(request):
+                return gemini_transport.stream_of(reply)
+            return gemini_transport.answered(reply)
+
+        config = providers.ProviderConfig(api_key="test-key", api_type="gemini", base_url="http://127.0.0.1:9/",
+                                          model="gemini-x", on_deployment=True)
+    else:
+        # _sdk makes the OpenAI SDK's own HTTP client, on the library it is built on.
+        import openai
+
+        library = importlib.import_module(openai.DefaultHttpxClient.__mro__[1].__module__.split(".")[0])
+        owner, name = openai, "DefaultHttpxClient"
+
+        def answer(request):
+            chunks = [stalls._chunk({"role": "assistant", "content": "ok"}), stalls._chunk({}, "stop")]
+            events = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+            return library.Response(200, headers={"content-type": "text/event-stream"},
+                                    content=events.encode("utf-8"))
+
+        config = providers.ProviderConfig(api_key="test-key", api_type="openai_compatible",
+                                          base_url="http://127.0.0.1:9/v1", model="test-model", on_deployment=True)
+
+    class _AnsweredAtOnce(getattr(owner, name)):
+        def __init__(self, *args, **kwargs):
+            kwargs.setdefault("transport", library.MockTransport(answer))
+            super().__init__(*args, **kwargs)
+            made.append(self)
+
+    monkeypatch.setattr(owner, name, _AnsweredAtOnce)
+    return config, made
+
+
+@pytest.mark.parametrize("asked", ["whole", "streamed"])
+@pytest.mark.parametrize("kind", ["openai_compatible", "gemini"])
+def test_a_call_that_answered_under_a_bound_closes_the_http_client_it_was_sent_with(monkeypatch, kind, asked):
+    """A call made under a bound sends through an HTTP client of its own,
+    which hands the call each connection it opens (``providers._sdk``), on
+    an OpenAI-compatible server and on Gemini's. Its server answers at once,
+    whole or streamed: the call returns the whole answer, and the client it
+    was sent with is closed as it returns, as a call its bound ended closes
+    it, so none is left open until the garbage collector frees it."""
+    llm_deployment.start_without_deploy(monkeypatch)
+    config, made = _answered_at_once(monkeypatch, kind)
+    with providers.bounded(lambda: False):
+        if asked == "whole":
+            text = providers.run_chat_turn(config, stalls.MESSAGES, max_output_tokens=SMALL_LIMIT).text
+        else:
+            text = "".join(event for event in providers.stream_chat_turn(
+                config, stalls.MESSAGES, max_output_tokens=SMALL_LIMIT) if isinstance(event, str))
+    sent_with = [client for client in made
+                 if providers._shut_at_its_end in (client.event_hooks.get("request") or [])]
+    assert text == "ok", f"the call answered {text!r}"
+    assert len(sent_with) == 1, f"the call was sent with {len(sent_with)} HTTP clients of its own: {made}"
+    assert sent_with[0].is_closed, "the call answered, but the HTTP client it was sent with is still open"
