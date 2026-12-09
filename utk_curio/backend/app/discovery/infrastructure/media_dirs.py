@@ -83,11 +83,12 @@ def account_uid_of(user_key: str) -> int | None:
     return accounts.uid_of(user_key)
 
 
-#: Why a request that meets an account whose folder the server's start has
-#: not handed to its system account yet is refused
-#: (``exec_folders.NotHandedOver``), in the words its answer gives: a copy's
-#: (``carry.files_not_copied``) and a media file's.
-HANDING_OVER = "the server is handing each account its files as it starts. Try again in a few minutes"
+#: Why a request that meets an account whose folder is not its system
+#: account's yet is refused (``exec_folders.NotHandedOver``), in the words its
+#: answer gives: a copy's (``carry.files_not_copied``) and a media file's.
+#: The same while the server's start hands the folders over and after a
+#: start that left the account's.
+HANDING_OVER = "an account's files are not ready yet. The server hands each account its files as it starts"
 
 
 def handed_over(user_key: str) -> bool:

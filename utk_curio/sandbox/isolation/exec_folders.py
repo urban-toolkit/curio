@@ -88,8 +88,8 @@ class NotHandedOver(LinkRefused):
     hands it over (``account_folders.hand_over_at_start``): what
     :func:`settle_account_folder` raises. A request that meets it refuses
     what it was asked for, a dataset's delete among them, in words that say
-    the server is handing each account its files as it starts, and never
-    reads the folder as empty; a sweep and the backend's start leave the
+    an account's files are not ready yet (``media_dirs.HANDING_OVER``), and
+    never reads the folder as empty; a sweep and the backend's start leave the
     folder as it is, and so does the removal of a run's folder, which a
     later sweep makes."""
 
@@ -628,12 +628,14 @@ class Folder:
             return False  # gone already, or it stays
         return True
 
-    def remove(self, name) -> bool:
+    def remove(self, name, *, each=None) -> bool:
         """Remove *name* from this folder, wherever it leads: a file or a
         link as it is, a folder with everything in it, walked by descriptor
-        and read one entry at a time (:func:`_empty`). What cannot be removed
-        stays, as ``shutil.rmtree(ignore_errors=True)`` leaves it. Whether
-        this call removed *name*."""
+        and read one entry at a time (:func:`_empty`). *each*, when given, is
+        called with no argument before each entry of the folder goes, every
+        level down. What cannot be removed stays, as
+        ``shutil.rmtree(ignore_errors=True)`` leaves it. Whether this call
+        removed *name*."""
         name = plain_name(name)
         status = self.stat_entry(name)
         if status is None:
@@ -645,7 +647,7 @@ class Folder:
         except LinkRefused:
             return self._unlinked(name)  # no longer a folder: removed as it is now
         with folder:
-            _empty(folder)
+            _empty(folder, each=each)
         try:
             if self.fd is None:
                 os.rmdir(self.at(name))
@@ -751,21 +753,24 @@ def _again(folder: Folder) -> Folder:
     return again
 
 
-def _empty(folder: Folder) -> None:
+def _empty(folder: Folder, *, each=None) -> None:
     """Remove what *folder* holds, each entry as it is read
     (:meth:`Folder.scan`): a folder with everything in it
-    (:meth:`Folder.remove`), anything else as it is. Read again once read
-    through, until a reading removes nothing: an entry a filesystem's
-    reading skips while others go is found by the next, and what cannot be
-    removed ends it."""
+    (:meth:`Folder.remove`, with *each*), anything else as it is. *each*,
+    when given, is called with no argument before each entry goes. Read
+    again once read through, until a reading removes nothing: an entry a
+    filesystem's reading skips while others go is found by the next, and
+    what cannot be removed ends it."""
     removed = True
     while removed:
         removed = False
         with contextlib.closing(folder.scan()) as listing:
             for entry in listing:
+                if each is not None:
+                    each()
                 with contextlib.suppress(OSError):  # it stays, as the rest is removed
                     if entry.is_dir(follow_symlinks=False):
-                        removed = folder.remove(entry.name) or removed
+                        removed = folder.remove(entry.name, each=each) or removed
                     else:
                         removed = folder._unlinked(entry.name) or removed
 

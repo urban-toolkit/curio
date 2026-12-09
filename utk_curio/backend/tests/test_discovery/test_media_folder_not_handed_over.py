@@ -7,10 +7,10 @@ meanwhile. The folder of a collection's cached files a run names is named,
 never made, there: none of the account's runs runs until the start hands its
 folder over.
 
-Node code runs confined as the execution account here, as a hosted
-deployment runs it (``folder_links.confined``), each account as a system
-account of its own. Names main lacks are looked up inside the tests, so the
-module imports there and each test fails on its own.
+Node code runs confined here as a hosted deployment runs it
+(``folder_links.confined``): each account's as a system account of its own.
+Names main lacks are looked up inside the tests, so the module imports there
+and each test fails on its own.
 """
 
 from __future__ import annotations
@@ -37,9 +37,9 @@ KEY, OWN = "7", "8"
 COLLECTION = "imported.x0123456789ab"
 FILE_ID = "0123456789abcdef"
 
-#: Why a request that meets an account whose folder the server's start has
-#: not handed to its system account yet is refused.
-HANDED_OVER_AS_IT_STARTS = "the server is handing each account its files as it starts. Try again in a few minutes"
+#: Why a request that meets an account whose folder is not its system
+#: account's yet is refused.
+HANDED_OVER_AS_IT_STARTS = "an account's files are not ready yet. The server hands each account its files as it starts"
 
 
 @pytest.fixture()
@@ -88,10 +88,10 @@ def _refusal(call):
 def test_a_cached_file_of_an_account_not_handed_over_yet_answers_503_in_words_that_say_so(confined):
     """A service's cached file, which no bucket serves, looked for in the
     media folder of an account whose folder the server's start has not
-    handed to its system account yet, answers 503 in words that say the
-    server is handing each account its files as it starts, never that it is
-    not on this machine; looked for in an account with no folder, a file
-    that is not cached is not on this machine."""
+    handed to its system account yet, answers 503 in words that say an
+    account's files are not ready yet, never that it is not on this machine;
+    looked for in an account with no folder, a file that is not cached is
+    not on this machine."""
     from utk_curio.backend.app.discovery.application import media
 
     _cached_file(KEY)
@@ -162,8 +162,8 @@ def test_a_cache_for_an_account_not_handed_over_yet_fetches_nothing_and_says_so(
 def test_an_add_of_a_services_images_for_an_account_not_handed_over_yet_asks_nothing_and_says_so(confined):
     """An add of a service's images for an account whose folder the server's
     start has not handed to its system account yet asks the service nothing
-    and adds nothing, and refuses with 503, in words that say the server is
-    handing each account its files as it starts, which its job gives."""
+    and adds nothing, and refuses with 503, in words that say an account's
+    files are not ready yet, which its job gives."""
     from utk_curio.backend.app.discovery.application.service_acquire import ServiceAcquire
     from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
 

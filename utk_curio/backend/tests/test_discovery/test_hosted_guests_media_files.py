@@ -2,15 +2,19 @@
 folder is opened as theirs where each account runs as a system account of
 its own (``media_dirs.media_folder``): a file of several names their runs
 made there is served, and one of several names of another owner there is
-not. Checked as the CI image runs the backend, by the system's first
-account, with ``curio-exec`` as the execution account, in the test's own
-folder.
+not. A collection a hosted guest added goes at a start only with its files
+cached in that account's media folder (``user_store.drop_uploads``). Checked
+as the CI image runs the backend, by the system's first account, with
+``curio-exec`` as the execution account, in the test's own folder.
 """
 
+import json
 import os
 import sys
 
 import pytest
+
+from utk_curio.backend.tests._support import folder_links
 
 #: The execution account the CI image makes.
 EXEC_USER = "curio-exec"
@@ -24,16 +28,19 @@ RUN = "k" + "fedcba9876543210" * 2
 #: What a run derived.
 FRAME = b"a frame a hosted guest's run derived"
 
+#: A collection the hosted guest VISITOR added, as the shared guest
+#: account's store names its folder (``visitor_copies.added_by``), and the
+#: id of its one file.
+UPLOAD = f"imported.{VISITOR}.x0123456789ab"
+FILE_ID = "0123456789abcdef"
 
-def _hosted_guests_run(tmp_path, monkeypatch):
-    """The folder of the run :data:`RUN` in the hosted guest :data:`VISITOR`'s
-    own folder, every folder on the way as the start and their runs leave
-    it, where each account runs as a system account of its own, in the
-    test's own folder: its path. Fails, never skips, where the backend
-    cannot run so: the unit job's image runs it."""
+
+def _as_the_ci_image_runs():
+    """Fails, never skips, where the backend cannot run as the CI image runs
+    it, each account as a system account of its own: Linux, the system's
+    first account and the execution account :data:`EXEC_USER`. The unit
+    job's image runs it so."""
     import pwd
-
-    from utk_curio.sandbox.isolation import accounts, exec_folders
 
     if not sys.platform.startswith("linux") or os.getuid() != 0:
         pytest.fail("this needs Linux and the system's first account, as in the CI image")
@@ -41,6 +48,17 @@ def _hosted_guests_run(tmp_path, monkeypatch):
         pwd.getpwnam(EXEC_USER)
     except KeyError:
         pytest.fail(f"the {EXEC_USER} account is not on this system; the CI image makes it")
+
+
+def _hosted_guests_run(tmp_path, monkeypatch):
+    """The folder of the run :data:`RUN` in the hosted guest :data:`VISITOR`'s
+    own folder, every folder on the way as the start and their runs leave
+    it, where each account runs as a system account of its own, in the
+    test's own folder: its path. Fails, never skips, where the backend
+    cannot run so (:func:`_as_the_ci_image_runs`)."""
+    from utk_curio.sandbox.isolation import accounts, exec_folders
+
+    _as_the_ci_image_runs()
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
     monkeypatch.setenv("CURIO_EXEC_USER", EXEC_USER)
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
@@ -97,3 +115,66 @@ def test_a_file_of_several_names_of_another_owner_in_their_folder_is_not_served(
     names = (*media_dirs.derived_names(VISITOR, kept=RUN), "frame.png")
     with pytest.raises(FileNotFoundError):
         media_dirs.open_media_file(accounts.GUEST_KEY, *names)
+
+
+def _given_to(folder, uid):
+    """Give *folder* and everything in it to *uid* and its group, following
+    no link."""
+    os.lchown(folder, uid, uid)
+    for here, folders, files in os.walk(folder):
+        for name in folders + files:
+            os.lchown(os.path.join(here, name), uid, uid)
+
+
+def test_a_collection_a_hosted_guest_added_goes_at_a_start_only_with_its_cached_files(app, monkeypatch):
+    """A collection a hosted guest added to the shared guest account's store,
+    its files cached in that account's media folder and its thumbnails in the
+    store, is kept whole by a start's drop while the account's folder is the
+    execution account's, as an earlier start left it: its folder, its index
+    row, its cached files and its thumbnails stay, and the drop names it
+    among those it left. Once the folder is handed over, a drop deletes it
+    with its cached files and its thumbnails."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.datasets.repositories import user_store
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation import accounts, exec_folders
+
+    _as_the_ci_image_runs()
+    name = f"{UPLOAD}@1"
+    with folder_links.confined(monkeypatch) as exec_uid:
+        collection = dataset_dir(accounts.GUEST_KEY, name)
+        (collection / "data").mkdir(parents=True)
+        (collection / "manifest.json").write_text(json.dumps({
+            "id": UPLOAD, "name": "Survey", "version": "1.0.0", "format": "collection",
+            "dataFile": "data/index.parquet", "compatibility": {"major": 1},
+            "collection": {"kind": "image", "sourceId": "source.curio.example-storage@1", "resourceId": "survey",
+                           "fileCount": 1},
+        }), encoding="utf-8")
+        pq.write_table(pa.table({"file_id": [FILE_ID], "kind": ["image"]}), collection / "data" / "index.parquet")
+        assert index_repo.upsert_from_dir(accounts.GUEST_KEY, collection) is not None
+        thumbnail = media_dirs.media_cache_dir(accounts.GUEST_KEY, UPLOAD) / f"{FILE_ID}.webp"
+        thumbnail.write_bytes(b"a thumbnail")
+        media = media_dirs.media_work_root(accounts.GUEST_KEY)
+        cached = media / "objects" / UPLOAD / f"{FILE_ID}.jpg"
+        cached.parent.mkdir(parents=True)
+        cached.write_bytes(b"a cached file")
+        _given_to(media.parent, exec_uid)
+
+        assert user_store.drop_uploads(accounts.GUEST_KEY) == [name]
+        assert collection.is_dir(), "the collection went while its cached files could not"
+        assert index_repo.get_by_dir(accounts.GUEST_KEY, name) is not None, "its index row went"
+        assert cached.is_file(), "its cached file went"
+        assert thumbnail.is_file(), "its thumbnail went"
+
+        _given_to(media.parent, accounts.BASE)
+        os.chmod(media.parent, exec_folders.ACCOUNT_FOLDER_MODE)
+
+        assert user_store.drop_uploads(accounts.GUEST_KEY) == []
+        assert not collection.exists(), "the collection stayed once its folder was handed over"
+        assert index_repo.get_by_dir(accounts.GUEST_KEY, name) is None, "its index row stayed"
+        assert not cached.parent.exists(), "its cached files stayed"
+        assert not thumbnail.exists(), "its thumbnail stayed"

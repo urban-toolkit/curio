@@ -11,10 +11,10 @@ written (:func:`open_to_invited_editors`, from ``media_records.write_record``),
 and, for what was saved before, once the account's folder is its own
 (:func:`open_saved_outputs`). The sandbox's start hands each account's
 folders to its system account; the home backend looks for the accounts it
-handed over as it starts (:func:`start_opening_saved_outputs`) and again at
-each round of the kept outputs' sweep (``runs/kept.py``), and an account
-whose folder is not its own yet holds no other back. Anywhere else they do
-nothing.
+handed over as it starts (:func:`start_opening_saved_outputs`), and once
+that look is over, again at each round of the kept outputs' sweep
+(``runs/kept.py``); an account whose folder is not its own yet holds no
+other back. Anywhere else they do nothing.
 """
 
 from __future__ import annotations
@@ -36,8 +36,8 @@ MARK = ".saved-outputs-opened"
 
 #: How long the start looks for the accounts the sandbox's start hands
 #: over, in seconds: a day, as long as that first hand-over may take on a
-#: large server; and how often it looks. The kept outputs' sweep looks again
-#: at each of its rounds.
+#: large server; and how often it looks. Once that look is over, the kept
+#: outputs' sweep looks again at each of its rounds.
 WAIT_FOR_HAND_OVER = 24 * 60 * 60
 LOOK_EVERY = 2.0
 
@@ -222,7 +222,12 @@ def _name_the_waiting(waiting) -> None:
 def open_saved_outputs_quietly() -> None:
     """One look of :func:`open_saved_outputs`, for a round of the kept
     outputs' sweep (``kept.start_prune_scheduler``), logging a failure
-    rather than raising it: the next round looks again."""
+    rather than raising it: the next round looks again. It looks at nothing
+    while the start's look (:func:`start_opening_saved_outputs`) still runs,
+    which looks every :data:`LOOK_EVERY` seconds and names each account that
+    still waits as it ends."""
+    if _thread is not None and _thread.is_alive():
+        return  # the start's look still looks, and names the accounts that wait as it ends
     try:
         open_saved_outputs(wait=0)
     except Exception:  # noqa: BLE001 - the next round looks again

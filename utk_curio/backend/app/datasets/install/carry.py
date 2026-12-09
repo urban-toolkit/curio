@@ -97,9 +97,9 @@ class FilesNotCopied(DatasetCatalogError):
     (:func:`into_account`, :func:`publish`, :func:`copy_folder`,
     :func:`copy_file`, :func:`copy_open_file`), with status 500; with 409
     where the folder of an account it copies from or into is not that
-    account's own yet (``exec_folders.NotHandedOver``), whose words say the
-    server is handing each account its files as it starts and to try again
-    in a few minutes. *reason* is that reason alone, for words of a
+    account's own yet (``exec_folders.NotHandedOver``), whose words say an
+    account's files are not ready yet and that the server hands each account
+    its files as it starts. *reason* is that reason alone, for words of a
     caller's own, or None where the error gives none."""
 
     def __init__(self, name: str, error: BaseException | None = None):
@@ -143,10 +143,10 @@ def _reason(error: BaseException | None) -> str | None:
     """The reason an ``OSError`` *error* gives by its number, or, for a
     ``shutil.Error``, the first error it gathered that gives one; for a
     :class:`NotHeld`, that another action was changing the files, and to try
-    again; for an account's folder that is not its own yet, that the server
-    is handing each account its files as it starts, and to try again in a
-    few minutes (``media_dirs.HANDING_OVER``); None for any other error, so
-    the words name no path of the server."""
+    again; for an account's folder that is not its own yet, that an
+    account's files are not ready yet and that the server hands each account
+    its files as it starts (``media_dirs.HANDING_OVER``); None for any other
+    error, so the words name no path of the server."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
     if isinstance(error, NotHeld):

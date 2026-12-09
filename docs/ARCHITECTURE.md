@@ -1804,9 +1804,11 @@ Five design points worth knowing:
   with why. `exec-scratch/.accounts`, written once every account is done and
   nothing past runs left stays, says no later start needs to. A request that
   meets an account's folder before its hand-over
-  (`exec_folders.NotHandedOver`) says the server is handing each account its
-  files as it starts (`media_dirs.HANDING_OVER`), and never reads the folder
-  as empty: an add, a publish and an owner's Apply are refused with 409
+  (`exec_folders.NotHandedOver`), while a start's pass runs or after one
+  that left the account, says an account's files are not ready yet and that
+  the server hands each account its files as it starts
+  (`media_dirs.HANDING_OVER`), and never reads the folder as empty: an add,
+  a publish and an owner's Apply are refused with 409
   (`carry.FilesNotCopied`), and an unpublish, which copies the dataset into
   its publisher's store, and a dataset's delete, before anything of it goes,
   with 409 too (`DatasetCatalogError`); an open and Save a copy say so for
@@ -1829,8 +1831,9 @@ Five design points worth knowing:
   each account as soon as its folder is its own
   (`account_folders.handed_over`, `media_grants.open_saved_outputs`): the
   home backend looks as it starts, then every 2 seconds for up to a day, and
-  again at each round of the kept outputs' sweep (`runs/kept.py`), so an
-  account whose folder is not its own yet holds no other back.
+  once that look is over, again at each round of the kept outputs' sweep
+  (`runs/kept.py`), so an account whose folder is not its own yet holds no
+  other back.
   `.curio/.saved-outputs-opened` names the accounts opened, and the log names
   each account that still waits, with why.
 - **No pickle in either direction.** A child's manifest carries a kind tag,
@@ -3434,7 +3437,7 @@ A hosted guest is a guest with sign-in on (`capabilities.is_hosted_guest`, the b
   - **Its registry.** From the guest's first visit, the copy made or not yet, the guest's runs are a dashboard of their own in the run registry, the copy's (`dashboard:<copy id>`, `visitor_copies.dashboard_copy_id`): no other visitor's start joins them or counts against their two live runs, and theirs neither join nor wait on another visitor's.
   - **Its process.** The page names the guest's own copy, made or not yet, as the guest's canvas does ([The dataflow a page names](#the-dataflow-a-page-names)): `GET /api/projects/<id>` and the page's data, `GET /api/projects/<id>/dashboard`, answer its id as `copy_id` (`visitor_copies.dashboard_copy_id`, through `own_copy_id`). In a start of several backend processes its viewer runs belong to the copy's process, which `viewer.start_viewer_run` refuses them by: the copy's process runs the copy, or, while the guest has none, the dataflow, kept on the dataflow as anyone's run of its dashboard is, reading either as a process reads a dataflow it does not own.
 
-`GET /api/projects/<id>` gives a hosted guest who has a copy that copy's spec and name (`canvas_spec`, `with_spec`), so a reload shows what they did. A sign-in names one visitor through a reload, which a socket's participant id does not. The home backend drops every copy, with the outputs kept on it, when it starts (`drop_all`, `server.py`), as it puts the shared examples back. The node outputs added to a copy go first (`user_store.drop_dataflow_outputs`), and a copy one of whose outputs cannot go stays for the next start, so that output never lists for another guest. The guests' uploads and downloads go then too (`user_store.drop_uploads`); one that cannot go is still named after its guest, so it lists for that guest alone until the next start. So do the files their nodes derived (`media_dirs.forget_visitors`); a folder that cannot go is still named after its guest, and the media route reads it for that guest alone.
+`GET /api/projects/<id>` gives a hosted guest who has a copy that copy's spec and name (`canvas_spec`, `with_spec`), so a reload shows what they did. A sign-in names one visitor through a reload, which a socket's participant id does not. The home backend drops every copy, with the outputs kept on it, when it starts (`drop_all`, `server.py`), as it puts the shared examples back. The node outputs added to a copy go first (`user_store.drop_dataflow_outputs`), and a copy one of whose outputs cannot go stays for the next start, so that output never lists for another guest. The guests' uploads and downloads go then too, each with what Curio made from its files (`user_store.drop_uploads`), at the first start where the shared guest account's folder is its own; one that cannot go yet is still named after its guest, so it lists for that guest alone until a later start drops it. So do the files their nodes derived (`media_dirs.forget_visitors`); a folder that cannot go is still named after its guest, and the media route reads it for that guest alone.
 
 **A hosted guest's File > New is a dataflow of its own** (`visitor_copies.new_dataflow`, which `save_project` calls through `_create_for_visitor` for a create that copies nothing: no `copy_of`, no history to carry). Its id is `copy_id(sign-in, "new:<uuid4>")`, and its `visitor.json` names `new:<uuid4>`, written before its spec, so `drop_all` drops it with the copies, and `reconcile_guest_projects`, which skips every folder with a `visitor.json`, never makes it a row. One rule tells a visitor's own copy or new dataflow from another's (`is_own_copy`: `copy_id(sign-in, what visitor.json names) == id`), and no token is kept. It is made as an account's create makes a dataflow (`_new_dataflow_spec`: the account's packages, and the agents `agents_for_new_dataflows` gives, asked before anything is written), without the outputs the create sends, the account's default datasets or a manifest, and answered as a create is.
 

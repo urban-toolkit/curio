@@ -420,8 +420,8 @@ def test_a_hosted_guests_run_never_works_in_a_folder_another_account_made(hosted
     assert made["stderr"] == "", made
     removing = exec_folders.Folder.remove
 
-    def made_again_as_it_is_removed(folder, name):
-        removed = removing(folder, name)
+    def made_again_as_it_is_removed(folder, name, **kwargs):
+        removed = removing(folder, name, **kwargs)
         if name == "visitors" and os.path.realpath(folder.path) == os.path.realpath(media):
             os.mkdir(work)
             os.chown(work, GUEST_ACCOUNT, GUEST_ACCOUNT)
@@ -459,7 +459,7 @@ def _prepared_twice_at_once(monkeypatch, prepare, parent, name) -> tuple[list, l
     arrivals, arrived = [], threading.Lock()
     paths, errors = [None, None], []
 
-    def removed_in_turn(folder, entry):
+    def removed_in_turn(folder, entry, **kwargs):
         if entry == name and os.path.realpath(folder.path) == os.path.realpath(parent):
             with arrived:
                 arrivals.append(entry)
@@ -470,7 +470,7 @@ def _prepared_twice_at_once(monkeypatch, prepare, parent, name) -> tuple[list, l
             else:
                 first_removes.set()
                 second_removes.wait(PAUSE)
-        return removing(folder, entry)
+        return removing(folder, entry, **kwargs)
 
     def first():
         try:

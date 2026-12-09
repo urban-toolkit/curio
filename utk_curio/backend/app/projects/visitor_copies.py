@@ -516,20 +516,22 @@ def drop_all() -> int:
     """Drop every copy the hosted guests worked on, and every new dataflow
     they made, with the outputs their plays kept on it and the node outputs
     they added to it as datasets; how many. The files they uploaded and the
-    datasets they downloaded go too, and so do the files their nodes derived
-    and the visitors' lists of their new dataflows. The home backend does when
-    it starts, as it puts the shared examples back."""
+    datasets they downloaded go too, each with what Curio made from its
+    files, once the account's folder is its own (``user_store.drop_uploads``),
+    and so do the files their nodes derived and the visitors' lists of their
+    new dataflows. The home backend does when it starts, as it puts the
+    shared examples back."""
     from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
     from utk_curio.backend.app.runs import kept
 
     # Each names its guest, so one that cannot go now lists for that guest
-    # alone until the next start drops it (:func:`lists_for`).
+    # alone until a later start drops it (:func:`lists_for`).
     try:
         from utk_curio.backend.app.datasets.repositories.user_store import drop_uploads
 
         left = drop_uploads(GUEST_KEY)
         if left:
-            logger.warning("%d hosted guest uploads stay until the next start", len(left))
+            logger.warning("%d hosted guest uploads stay until a later start", len(left))
     except Exception:  # noqa: BLE001 - a start goes on; they go at the next one
         logger.warning("could not drop the hosted guests' uploads", exc_info=True)
     # Each guest's in a folder named after them, so one that cannot go now

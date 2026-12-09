@@ -40,9 +40,10 @@ runs, :data:`PROGRESS` in ``exec-scratch`` says how far it has come, which
 the deploy's wait for the stack to serve reads, and each line it says is
 added to :data:`LOG` there, which no start empties.
 
-An account the pass cannot finish keeps its folder as it was: its runs are
-refused (``exec_folders.settle_account_folder``) until a later start finishes
-it, and the others go on. The backend opens to each account's invited
+The folder of an account the pass cannot finish stays its earlier owner's,
+the execution account's or another's: its runs are refused
+(``exec_folders.settle_account_folder``) until a later start finishes it, and
+the others go on. The backend opens to each account's invited
 editors the runs' folders its saved outputs record as soon as that account's
 folder is its own (:func:`handed_over`, ``media_grants.open_saved_outputs``),
 whatever another account's. A folder of ``users`` whose name is no account's
@@ -95,9 +96,9 @@ RUN_FOLDER_ENTRIES = 100_000
 NAMED = 20
 
 #: In ``exec-scratch``: how far the start's pass has come, one line, while
-#: it runs (:meth:`_Pass.tick`): written as it starts, written again at most
-#: every :data:`PROGRESS_EVERY` seconds, and removed as it ends. The
-#: deploy's wait for the stack to serve reads it
+#: it runs (:meth:`_Pass.tick`): written as it starts, written again as it
+#: goes once :data:`PROGRESS_EVERY` seconds have gone by since it last was,
+#: and removed as it ends. The deploy's wait for the stack to serve reads it
 #: (``.github/workflows/deploy.yml``).
 PROGRESS = ".accounts-progress"
 
@@ -106,8 +107,11 @@ PROGRESS = ".accounts-progress"
 #: empties it.
 LOG = ".accounts.log"
 
-#: How often, at most, in seconds, the pass writes :data:`PROGRESS` again
-#: and says how far it has come.
+#: How long, in seconds, the pass goes before it writes :data:`PROGRESS`
+#: again and says how far it has come: it looks between the entries it
+#: reads, walks, moves, removes, copies or hands over, and between the parts
+#: of a copy (:meth:`_Pass.tick`), and writes once this long has gone by
+#: since it last did.
 PROGRESS_EVERY = 30.0
 
 #: How the name a copy is written under, beside the name it replaces,
@@ -178,7 +182,9 @@ class _Pass:
         """Tell how far the pass has come (:meth:`progress`) and write it in
         :data:`PROGRESS`, under a name of its own and then renamed over it,
         when :data:`PROGRESS_EVERY` seconds have gone by since it last did,
-        or *now*."""
+        or *now*. The pass calls it before each entry and each account's
+        folder it reads, walks, moves, removes, copies or hands over, every
+        level down, and between the parts of a copy."""
         at = self._clock()
         if not now and self._ticked is not None and at - self._ticked < PROGRESS_EVERY:
             return
@@ -253,11 +259,12 @@ def _the_pass(base, scratch, execution_uid, temporary_folders, done: _Pass) -> b
         todo = _accounts_to_hand_over(users, execution_uid, done)
         ready = []
         for uid, key in todo:
+            done.tick()
             try:
                 with users.child(key) as folder:
-                    _move_into_work(folder, uid)
+                    _move_into_work(folder, uid, done)
                     if key == accounts.GUEST_KEY:
-                        _remove_visitors(folder)
+                        _remove_visitors(folder, done)
                 ready.append((uid, key))
             except OSError as error:
                 done.left[key] = _words(error)
@@ -275,6 +282,7 @@ def _the_pass(base, scratch, execution_uid, temporary_folders, done: _Pass) -> b
             done.tick()
         _settle_shared_files(users, shared, execution_uid, done)
         for uid, key in walked:
+            done.tick()
             if key in done.left:
                 continue
             try:
@@ -309,8 +317,11 @@ def _remove_leftovers(base, execution_uid, temporary_folders, done: _Pass) -> No
 def _remove_entries_of(folder, owner, done: _Pass, *, prefixes=None) -> None:
     """Remove each entry of *folder* that *owner* owns, of those whose names
     start with *prefixes* when it is given, and put in the pass's
-    ``not_removed`` each that stays, with why (:func:`_why_it_stays`)."""
+    ``not_removed`` each that stays, with why (:func:`_why_it_stays`). The
+    pass *done* tells how far it has come between the entries it reads, and
+    between those it removes inside each folder it removes."""
     for entry in folder.entries():
+        done.tick()
         if prefixes is not None and not entry.name.startswith(prefixes):
             continue
         try:
@@ -319,8 +330,7 @@ def _remove_entries_of(folder, owner, done: _Pass, *, prefixes=None) -> None:
             continue  # gone since it was listed
         if status.st_uid != owner:
             continue
-        done.tick()
-        if folder.remove(entry.name):
+        if folder.remove(entry.name, each=done.tick):
             done.removed += 1
             continue
         why = _why_it_stays(folder, entry.name)
@@ -358,9 +368,11 @@ def _accounts_to_hand_over(users, execution_uid, done: _Pass) -> list:
     """``(uid, key)`` of each account whose folder in *users* is not its
     system account's yet, by uid: the execution account's, or this
     process's. A folder of any other owner is left, and so is one whose name
-    names no account."""
+    names no account. The pass *done* tells how far it has come between the
+    folders it reads."""
     todo = []
     for name in sorted(users.folders()):
+        done.tick()
         try:
             uid = accounts.uid_of(name)
         except accounts.NotAnAccount:
@@ -376,19 +388,20 @@ def _accounts_to_hand_over(users, execution_uid, done: _Pass) -> list:
     return sorted(todo)
 
 
-def _move_into_work(account, uid) -> None:
+def _move_into_work(account, uid, done: _Pass) -> None:
     """Move every entry of the account's folder *account* but its media
     folder into its ``work`` folder, made for it under a name of its own
     that starts with :data:`WORK_BEING_MADE`, or the one an earlier start
     stopped in, and then given its name, by renames in the one filesystem:
     a ``work`` of this process's or of the account says an earlier pass did
     it, and one of the execution account's is one the account's runs made,
-    which moves in too, as does an entry of theirs whose name starts so."""
+    which moves in too, as does an entry of theirs whose name starts so. The
+    pass *done* tells how far it has come between the entries it reads."""
     here = os.geteuid()
     status = account.stat_entry(exec_folders.WORK)
     if status is not None and stat.S_ISDIR(status.st_mode) and status.st_uid in (here, uid):
         return
-    being_made = _work_being_made(account, here)
+    being_made = _work_being_made(account, here, done)
     if being_made is None:
         being_made = f"{WORK_BEING_MADE}{uuid.uuid4().hex}"
         os.mkdir(being_made, 0o700, dir_fd=account.fd)
@@ -396,6 +409,7 @@ def _move_into_work(account, uid) -> None:
         if work.opened is None or work.opened.st_uid != here:
             raise exec_folders.LinkRefused(errno.EPERM, f"{work.path} is not this process's folder")
         for entry in account.entries():
+            done.tick()
             name = entry.name
             if name == being_made or (name == exec_folders.MEDIA and entry.is_dir(follow_symlinks=False)):
                 continue
@@ -405,11 +419,13 @@ def _move_into_work(account, uid) -> None:
     account.rename_entry(being_made, account, exec_folders.WORK)
 
 
-def _work_being_made(account, here):
+def _work_being_made(account, here, done: _Pass):
     """The name of the folder of the account's folder *account* an earlier
     start began its work folder in: this process's own, *here*, whose name
-    starts with :data:`WORK_BEING_MADE`. None when there is none."""
+    starts with :data:`WORK_BEING_MADE`. None when there is none. The pass
+    *done* tells how far it has come between the entries it reads."""
     for entry in account.entries():
+        done.tick()
         if not entry.name.startswith(WORK_BEING_MADE):
             continue
         try:
@@ -421,15 +437,16 @@ def _work_being_made(account, here):
     return None
 
 
-def _remove_visitors(account) -> None:
+def _remove_visitors(account, done: _Pass) -> None:
     """Remove the hosted guests' folders of the shared guest account's media
-    folder, by descriptor, as each start does."""
+    folder, by descriptor, as each start does. The pass *done* tells how far
+    it has come between the entries it removes."""
     try:
         media = account.child(exec_folders.MEDIA)
     except (FileNotFoundError, exec_folders.LinkRefused):
         return  # no media folder, or none reached without following a link
     with media:
-        media.remove(exec_folders.VISITORS)
+        media.remove(exec_folders.VISITORS, each=done.tick)
 
 
 def _hand_over_tree(folder, names, uid, execution_uid, shared, key, done: _Pass) -> None:

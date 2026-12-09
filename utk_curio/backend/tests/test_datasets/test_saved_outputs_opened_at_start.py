@@ -211,13 +211,50 @@ def test_a_later_sweep_opens_an_account_handed_over_after_the_start(tmp_path, mo
 
     for sweep in ("prune_quietly", "sweep_store_quietly", "sweep_kept_media_quietly"):
         monkeypatch.setattr(kept, sweep, lambda: None)
-    monkeypatch.setattr("utk_curio.backend.config._is_testing", lambda: False)
     monkeypatch.setattr(kept, "_prune_timer", None)
     monkeypatch.setattr(kept.threading, "Timer", Timer)
 
-    kept.start_prune_scheduler(_App())
+    # The scheduler starts only outside the test rig. The flag also picks the
+    # state folder (``curio_root``), so it is off only while the scheduler
+    # starts: the sweep's round looks, and the mark is read, in the state
+    # folder the account's record was written to.
+    with monkeypatch.context() as starting:
+        starting.setattr("utk_curio.backend.config._is_testing", lambda: False)
+        kept.start_prune_scheduler(_App())
     rounds[0][1]()
 
     assert _owner_and_mode(run) == (ACCOUNT_41, ACCOUNT_41, 0o710)
     assert _owner_and_mode(run / "frame.txt") == (ACCOUNT_41, ACCOUNT_41, 0o640)
     assert _accounts_in_the_mark() == ["41"]
+
+
+def test_a_sweep_names_no_account_while_the_starts_look_still_looks(tmp_path, monkeypatch, caplog):
+    """While the start's look still runs, looking every few seconds for the
+    accounts the sandbox's start hands over, a round of the kept outputs'
+    sweep names no account that waits in the log; once that look is over, a
+    round looks again and names each account that still waits, with why."""
+    import threading
+
+    from utk_curio.backend.app.datasets.install import media_grants
+
+    execution = _deployed(tmp_path, monkeypatch)
+    run = _saved(tmp_path, "41", RUN, execution)
+    over = threading.Event()
+    starts_look = threading.Thread(target=over.wait, name="the start's look", daemon=True)
+    starts_look.start()
+    monkeypatch.setattr(media_grants, "_thread", starts_look)
+
+    try:
+        with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+            media_grants.open_saved_outputs_quietly()
+    finally:
+        over.set()
+        starts_look.join()
+
+    assert "account(s) 41 record" not in caplog.text, caplog.text
+    assert _owner_and_mode(run) == (*execution, 0o700)
+
+    with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+        media_grants.open_saved_outputs_quietly()
+
+    assert "account(s) 41 record" in caplog.text and media_grants.NOT_HANDED_OVER in caplog.text, caplog.text
