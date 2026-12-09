@@ -480,6 +480,39 @@ def test_a_runs_preparation_hands_over_a_folder_of_the_servers_own_once_the_pass
     assert _owner_and_mode(work) == (ACCOUNT_41, ACCOUNT_41, 0o700)
 
 
+def test_a_new_accounts_folder_another_process_made_and_fills_is_not_refused_before_the_pass_is_over(
+    old_folders, monkeypatch,
+):
+    """While the start's pass is not over, its mark not written, a run's
+    preparation finds the folder of an account the server's own and holding
+    nothing, as another preparation or a request has just made it, and that
+    one hands it to the account and makes its ``media`` folder there as this
+    one looks in it: the preparation reads the folder's owner again once it
+    finds an entry there, takes the folder as the account's and makes its
+    run's ``work`` folder there."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    folder = _made_the_servers(old_folders, "41")
+    media = folder / "media"
+    scanning = exec_folders.Folder.scan
+
+    def made_meanwhile(self):
+        if os.path.realpath(self.path) == os.path.realpath(folder) and not media.exists():
+            os.chown(folder, ACCOUNT_41, ACCOUNT_41)
+            media.mkdir()
+            os.chown(media, ACCOUNT_41, ACCOUNT_41)
+        return scanning(self)
+
+    monkeypatch.setattr(exec_folders.Folder, "scan", made_meanwhile)
+
+    work = exec_folders.prepare_account_work(str(folder), ACCOUNT_41)
+
+    assert _owner_and_mode(folder) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    assert _owner_and_mode(media) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    assert _owner_and_mode(work) == (ACCOUNT_41, ACCOUNT_41, 0o700)
+    assert not old_folders.mark().exists()
+
+
 def test_the_start_after_a_pass_that_left_a_folder_of_the_servers_own_walks_it_and_hands_it_over(
     old_folders, monkeypatch,
 ):

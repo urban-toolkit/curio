@@ -1216,7 +1216,9 @@ def _left_to_the_pass(folder: Folder, uid, scratch) -> bool:
     account's, holding anything, while the pass's mark
     (``account_folders.MARK``) is not in the base *scratch*, reached as
     *folder* was. One that holds nothing is not: the pass has nothing in it
-    to walk."""
+    to walk. Its owner is read again once it is found to hold anything, for
+    a run's preparation or a request that has just made the folder hands it
+    to the account before it makes anything in it."""
     from utk_curio.sandbox.isolation import account_folders
 
     if folder.fd is None:
@@ -1227,6 +1229,9 @@ def _left_to_the_pass(folder: Folder, uid, scratch) -> bool:
     with contextlib.closing(folder.scan()) as listing:
         if next(listing, None) is None:
             return False
+    owner = os.fstat(folder.fd).st_uid
+    if owner == uid or owner != os.geteuid():
+        return False
     with open_base(scratch, account=folder.account) as base:
         return base.stat_entry(account_folders.MARK) is None
 
