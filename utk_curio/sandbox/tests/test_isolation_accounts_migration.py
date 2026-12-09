@@ -447,3 +447,44 @@ def test_what_past_runs_left_that_stays_is_named_with_why_and_the_accounts_go_on
     assert past.is_dir()
     assert _owner_and_mode(old_folders.path("41")) == (ACCOUNT_41, ACCOUNT_41, 0o710)
     assert not old_folders.mark().exists()
+
+
+def test_the_start_writes_how_far_it_has_come_while_it_runs_and_keeps_every_line(old_folders, monkeypatch):
+    """While the start's pass runs, a line in ``exec-scratch`` says how far
+    it has come, the accounts walked of how many among it, for the deploy's
+    wait to read, and it goes as the pass ends. Every line the pass says is
+    added to its log, the server's own alone, after those of an earlier
+    start, which no start empties."""
+    from utk_curio.sandbox.isolation import account_folders
+
+    monkeypatch.setattr(account_folders, "PROGRESS_EVERY", 0)
+    blocked = old_folders.file("41", "notes.txt").parent
+    os.chown(blocked, 4242, 4242)
+    for key in ("42", "43"):
+        old_folders.file(key, "notes.txt")
+    progress = old_folders.scratch / ".accounts-progress"
+    log = old_folders.scratch / ".accounts.log"
+    seen = []
+    settle = account_folders._settle_shared_files
+
+    def settling(*args):
+        seen.append(progress.read_text())
+        return settle(*args)
+
+    monkeypatch.setattr(account_folders, "_settle_shared_files", settling)
+
+    _start(old_folders)
+
+    assert len(seen) == 1 and "2 of 2 account(s) walked, " in seen[0], seen
+    assert not os.path.lexists(progress)
+    first = log.read_text()
+    assert "2 of 2 account(s) walked, " in first and "the folder of the account 41 " in first, first
+    assert _owner_and_mode(log) == (0, 0, 0o600)
+
+    os.chown(blocked, old_folders.execution.pw_uid, old_folders.execution.pw_gid)
+    _start(old_folders)
+
+    assert old_folders.mark().is_file()
+    later = log.read_text()
+    assert later.startswith(first), later
+    assert "1 of 1 account(s) walked, " in later[len(first):], later

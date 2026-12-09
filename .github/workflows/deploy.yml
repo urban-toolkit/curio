@@ -453,8 +453,23 @@ jobs:
           #
           # The image's HEALTHCHECK has --start-period=180s (it curls backend,
           # sandbox and frontend), so allow generously more than that.
+          #
+          # The sandbox serves only once its start has handed each account's
+          # folders to the account's own system account
+          # (utk_curio/sandbox/isolation/account_folders.py), which the first
+          # start that hands them over can take long to do on a large server.
+          # While that pass runs it writes how far it has come in
+          # .curio/exec-scratch/.accounts-progress, so the wait goes on while
+          # that line changes, until 420 s pass with no change, 3 hours at
+          # most, and prints it every minute. When the wait gives up it prints
+          # the pass's log, .curio/exec-scratch/.accounts.log, which no start
+          # empties.
           echo "=== waiting for health ==="
+          progress_file=.curio/exec-scratch/.accounts-progress
           deadline=$((SECONDS + 420))
+          cap=$((SECONDS + 10800))
+          progress=""
+          printed=$SECONDS
           while true; do
             health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' curio-dev 2>/dev/null || echo missing)"
             state="$(docker inspect -f '{{.State.Status}}' curio-dev 2>/dev/null || echo missing)"
@@ -467,9 +482,19 @@ jobs:
               docker compose -p curio-dev logs --no-color --tail=200 curio || true
               exit 1
             fi
-            if [ "$SECONDS" -ge "$deadline" ]; then
+            now="$(docker compose -p curio-dev exec -T curio cat "$progress_file" 2>/dev/null < /dev/null || true)"
+            if [ -n "$now" ] && [ "$now" != "$progress" ]; then
+              progress="$now"
+              deadline=$((SECONDS + 420))
+            fi
+            if [ -n "$now" ] && [ $((SECONDS - printed)) -ge 60 ]; then
+              echo "$now"
+              printed=$SECONDS
+            fi
+            if [ "$SECONDS" -ge "$deadline" ] || [ "$SECONDS" -ge "$cap" ]; then
               echo "::error::the stack never became healthy (state=$state health=$health)"
               docker compose -p curio-dev logs --no-color --tail=200 curio || true
+              docker run --rm -v "$PWD:/w" -w /w alpine tail -n 100 .curio/exec-scratch/.accounts.log < /dev/null || true
               exit 1
             fi
             sleep 5
@@ -954,8 +979,23 @@ jobs:
           #
           # The image's HEALTHCHECK has --start-period=180s (it curls backend,
           # sandbox and frontend), so allow generously more than that.
+          #
+          # The sandbox serves only once its start has handed each account's
+          # folders to the account's own system account
+          # (utk_curio/sandbox/isolation/account_folders.py), which the first
+          # start that hands them over can take long to do on a large server.
+          # While that pass runs it writes how far it has come in
+          # .curio/exec-scratch/.accounts-progress, so the wait goes on while
+          # that line changes, until 420 s pass with no change, 3 hours at
+          # most, and prints it every minute. When the wait gives up it prints
+          # the pass's log, .curio/exec-scratch/.accounts.log, which no start
+          # empties.
           echo "=== waiting for health ==="
+          progress_file=.curio/exec-scratch/.accounts-progress
           deadline=$((SECONDS + 420))
+          cap=$((SECONDS + 10800))
+          progress=""
+          printed=$SECONDS
           while true; do
             health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${CURIO_CONTAINER_NAME:-curio}" 2>/dev/null || echo missing)"
             state="$(docker inspect -f '{{.State.Status}}' "${CURIO_CONTAINER_NAME:-curio}" 2>/dev/null || echo missing)"
@@ -968,9 +1008,19 @@ jobs:
               docker compose -p curio logs --no-color --tail=200 curio || true
               exit 1
             fi
-            if [ "$SECONDS" -ge "$deadline" ]; then
+            now="$(docker compose -p curio exec -T curio cat "$progress_file" 2>/dev/null < /dev/null || true)"
+            if [ -n "$now" ] && [ "$now" != "$progress" ]; then
+              progress="$now"
+              deadline=$((SECONDS + 420))
+            fi
+            if [ -n "$now" ] && [ $((SECONDS - printed)) -ge 60 ]; then
+              echo "$now"
+              printed=$SECONDS
+            fi
+            if [ "$SECONDS" -ge "$deadline" ] || [ "$SECONDS" -ge "$cap" ]; then
               echo "::error::the stack never became healthy (state=$state health=$health)"
               docker compose -p curio logs --no-color --tail=200 curio || true
+              docker run --rm -v "$PWD:/w" -w /w alpine tail -n 100 .curio/exec-scratch/.accounts.log < /dev/null || true
               exit 1
             fi
             sleep 5

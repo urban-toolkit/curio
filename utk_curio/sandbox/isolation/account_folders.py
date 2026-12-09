@@ -34,6 +34,11 @@ execution account. Once, as the sandbox starts and before any run,
    whichever order the two starts reach it.
 5. The account's folder is handed over last, which says it is done.
 
+No run starts before the pass ends: the sandbox serves only then. While it
+runs, :data:`PROGRESS` in ``exec-scratch`` says how far it has come, which
+the deploy's wait for the stack to serve reads, and each line it says is
+added to :data:`LOG` there, which no start empties.
+
 An account the pass cannot finish keeps its folder as it was: its runs are
 refused (``exec_folders.settle_account_folder``) until a later start finishes
 it, and the others go on. The backend opens to each account's invited
@@ -88,8 +93,26 @@ RUN_FOLDER_ENTRIES = 100_000
 #: names, a line each (:func:`_tell`).
 NAMED = 20
 
+#: In ``exec-scratch``: how far the start's pass has come, one line, while
+#: it runs (:meth:`_Pass.tick`): written as it starts, written again at most
+#: every :data:`PROGRESS_EVERY` seconds, and removed as it ends. The
+#: deploy's wait for the stack to serve reads it
+#: (``.github/workflows/deploy.yml``).
+PROGRESS = ".accounts-progress"
+
+#: In ``exec-scratch``: every line the start's passes said, each progress
+#: line among them, each pass's after those of the passes before; no start
+#: empties it.
+LOG = ".accounts.log"
+
+#: How often, at most, in seconds, the pass writes :data:`PROGRESS` again
+#: and says how far it has come.
+PROGRESS_EVERY = 30.0
+
 _READ = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
 _NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+_REWRITE = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+_ADD = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
 _CHUNK = 1024 * 1024
 
 
@@ -98,17 +121,95 @@ def _say(line) -> None:
 
 
 class _Pass:
-    """What one start's pass did and left, for its log."""
+    """What one start's pass did and left, for its log, and how far it has
+    come while it runs. Each line it tells goes to *say* and is added to
+    :data:`LOG` in *base*, ``exec-scratch`` open by descriptor, where
+    :data:`PROGRESS` says how far it has come (:meth:`tick`); *clock* tells
+    the seconds."""
 
-    def __init__(self):
+    def __init__(self, base, say, clock=time.monotonic):
         self.accounts = 0
         self.entries = 0
         self.copies = 0
         self.copied_bytes = 0
+        self.copying = 0
         self.removed = 0
         self.not_removed = []
         self.left = {}
         self.other_names = []
+        self.to_walk = None
+        self.walked = 0
+        self._base = base
+        self._say = say
+        self._clock = clock
+        self.started = clock()
+        self._ticked = None
+
+    def seconds(self) -> float:
+        """How long the pass has run, in seconds."""
+        return self._clock() - self.started
+
+    def tell(self, line) -> None:
+        """Say *line*, and add it to :data:`LOG`."""
+        self._say(line)
+        self.log(line)
+
+    def log(self, line) -> None:
+        """Add *line* to :data:`LOG`, after what is there, with the time: a
+        log that is a link, or that cannot be written, takes nothing."""
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
+        try:
+            fd = os.open(LOG, _ADD, 0o600, dir_fd=self._base.fd)
+        except OSError:
+            return  # a link, or no room: the line goes to *say* alone
+        try:
+            os.write(fd, f"{stamp} {line}\n".encode("utf-8"))
+        except OSError:
+            pass  # no room: the line goes to *say* alone
+        finally:
+            os.close(fd)
+
+    def tick(self, *, now=False) -> None:
+        """Tell how far the pass has come (:meth:`progress`) and write it in
+        :data:`PROGRESS`, under a name of its own and then renamed over it,
+        when :data:`PROGRESS_EVERY` seconds have gone by since it last did,
+        or *now*."""
+        at = self._clock()
+        if not now and self._ticked is not None and at - self._ticked < PROGRESS_EVERY:
+            return
+        self._ticked = at
+        line = self.progress()
+        self.tell(line)
+        partial = f"{PROGRESS}.new"
+        try:
+            fd = os.open(partial, _REWRITE, 0o600, dir_fd=self._base.fd)
+            try:
+                os.write(fd, f"{line}\n".encode("utf-8"))
+            finally:
+                os.close(fd)
+            os.replace(partial, PROGRESS, src_dir_fd=self._base.fd, dst_dir_fd=self._base.fd)
+        except OSError:
+            pass  # a link, or no room: what was there stays, and the log has the line
+
+    def progress(self) -> str:
+        """How far the pass has come, in one line: the accounts walked of
+        those it hands over, the entries handed over, and the bytes
+        copied."""
+        if self.to_walk is None:
+            walked = "the accounts not counted yet"
+        else:
+            walked = f"{self.walked} of {self.to_walk} account(s) walked"
+        return (
+            f"handing the accounts' folders over, {self.seconds():.0f} s so far: {walked}, "
+            f"{self.entries} entries handed over, {self.copies} copies ({self.copied_bytes + self.copying} bytes "
+            f"copied), {self.removed} entries left by past runs removed"
+        )
+
+    def end(self) -> None:
+        """Remove :data:`PROGRESS`, as the pass ends."""
+        for name in (PROGRESS, f"{PROGRESS}.new"):
+            with contextlib.suppress(OSError):  # not there, or it stays until the next pass writes it
+                os.unlink(name, dir_fd=self._base.fd)
 
 
 def hand_over_at_start(shared_data_dir, *, execution, temporary_folders=(), say=None) -> bool:
@@ -117,55 +218,70 @@ def hand_over_at_start(shared_data_dir, *, execution, temporary_folders=(), say=
     says. *execution* is ``(uid, gid)`` of the execution account, whose
     entries are handed over; *temporary_folders* are the system's temporary
     folders whose top entries of it go. Each line for the log goes to *say*,
-    standard error by default. Whether the pass is over for good, every
-    account done and nothing past runs left staying: the mark :data:`MARK`
-    is there."""
-    say = say or _say
+    standard error by default, and to :data:`LOG`, which no start empties;
+    while the pass runs, :data:`PROGRESS` says how far it has come. Whether
+    the pass is over for good, every account done and nothing past runs
+    left staying: the mark :data:`MARK` is there."""
     if not exec_folders.BY_DESCRIPTOR:
         return False
-    started = time.monotonic()
     execution_uid = execution[0]
     scratch = exec_folders.scratch_base(shared_data_dir)
-    done = _Pass()
     with exec_folders.open_base(scratch, account=execution_uid) as base:
         if base.stat_entry(MARK) is not None:
             return True
-        _remove_leftovers(base, execution_uid, temporary_folders, done)
-        with exec_folders.users_folder(scratch, account=execution_uid) as users:
-            todo = _accounts_to_hand_over(users, execution_uid, done)
-            ready = []
-            for uid, key in todo:
-                try:
-                    with users.child(key) as folder:
-                        _move_into_work(folder, uid)
-                        if key == accounts.GUEST_KEY:
-                            _remove_visitors(folder)
-                    ready.append((uid, key))
-                except OSError as error:
-                    done.left[key] = _words(error)
-            shared = {}
-            walked = []
-            for uid, key in ready:
-                try:
-                    with users.child(key) as folder:
-                        done.entries += _hand_over_tree(folder, (), uid, execution_uid, shared, key)
-                    walked.append((uid, key))
-                except OSError as error:
-                    done.left[key] = _words(error)
-            _settle_shared_files(users, shared, execution_uid, done)
-            for uid, key in walked:
-                if key in done.left:
-                    continue
-                try:
-                    with users.child(key) as folder:
-                        _hand_over_folder(folder, uid, execution_uid, exec_folders.ACCOUNT_FOLDER_MODE)
-                    done.accounts += 1
-                except OSError as error:
-                    done.left[key] = _words(error)
-        finished = not done.left and not done.not_removed
-        if finished:
-            _write_mark(base, done)
-    _tell(say, scratch, done, time.monotonic() - started)
+        done = _Pass(base, say or _say)
+        try:
+            return _the_pass(base, scratch, execution_uid, temporary_folders, done)
+        except Exception as error:
+            done.log(f"the hand-over stopped: {type(error).__name__}: {error}; the next start tries again")
+            raise
+        finally:
+            done.end()
+
+
+def _the_pass(base, scratch, execution_uid, temporary_folders, done: _Pass) -> bool:
+    """The pass :func:`hand_over_at_start` makes in ``exec-scratch``, *base*,
+    at the path *scratch*, counted in *done*: whether it wrote the mark."""
+    done.tick(now=True)
+    _remove_leftovers(base, execution_uid, temporary_folders, done)
+    with exec_folders.users_folder(scratch, account=execution_uid) as users:
+        todo = _accounts_to_hand_over(users, execution_uid, done)
+        ready = []
+        for uid, key in todo:
+            try:
+                with users.child(key) as folder:
+                    _move_into_work(folder, uid)
+                    if key == accounts.GUEST_KEY:
+                        _remove_visitors(folder)
+                ready.append((uid, key))
+            except OSError as error:
+                done.left[key] = _words(error)
+        done.to_walk = len(ready)
+        shared = {}
+        walked = []
+        for uid, key in ready:
+            try:
+                with users.child(key) as folder:
+                    _hand_over_tree(folder, (), uid, execution_uid, shared, key, done)
+                walked.append((uid, key))
+            except OSError as error:
+                done.left[key] = _words(error)
+            done.walked += 1
+            done.tick()
+        _settle_shared_files(users, shared, execution_uid, done)
+        for uid, key in walked:
+            if key in done.left:
+                continue
+            try:
+                with users.child(key) as folder:
+                    _hand_over_folder(folder, uid, execution_uid, exec_folders.ACCOUNT_FOLDER_MODE)
+                done.accounts += 1
+            except OSError as error:
+                done.left[key] = _words(error)
+    finished = not done.left and not done.not_removed
+    if finished:
+        _write_mark(base, done)
+    _tell(scratch, done)
     return finished
 
 
@@ -197,6 +313,7 @@ def _remove_entries_of(folder, owner, done: _Pass, *, prefixes=None) -> None:
             continue  # gone since it was listed
         if status.st_uid != owner:
             continue
+        done.tick()
         if folder.remove(entry.name):
             done.removed += 1
             continue
@@ -309,17 +426,17 @@ def _remove_visitors(account) -> None:
         media.remove(exec_folders.VISITORS)
 
 
-def _hand_over_tree(folder, names, uid, execution_uid, shared, key) -> int:
+def _hand_over_tree(folder, names, uid, execution_uid, shared, key, done: _Pass) -> None:
     """Hand over what *folder*, the folder *names* below the account's own,
     holds, every level down, each entry as it is read (the module's step 3),
-    and put in *shared* each file of several names of the execution account,
-    and each file of another account of the range, for
-    :func:`_settle_shared_files`. A folder more than ``exec_folders.DEPTH``
-    deep, or on another filesystem, is left as it is. How many entries it
-    handed over."""
-    count = 0
+    each counted in the pass *done* as it is handed over, and put in
+    *shared* each file of several names of the execution account, and each
+    file of another account of the range, for :func:`_settle_shared_files`.
+    A folder more than ``exec_folders.DEPTH`` deep, or on another
+    filesystem, is left as it is."""
     with contextlib.closing(folder.scan()) as listing:
         for entry in listing:
+            done.tick()
             name = entry.name
             below = (*names, name)
             if key == accounts.GUEST_KEY and below == (exec_folders.MEDIA, exec_folders.VISITORS):
@@ -334,22 +451,21 @@ def _hand_over_tree(folder, names, uid, execution_uid, shared, key) -> int:
                 except (FileNotFoundError, exec_folders.LinkRefused):
                     continue  # gone, too deep, or on another filesystem: left as it is
                 with inner:
-                    count += _hand_over_folder_below(inner, below, uid, execution_uid)
-                    count += _hand_over_tree(inner, below, uid, execution_uid, shared, key)
+                    done.entries += _hand_over_folder_below(inner, below, uid, execution_uid)
+                    _hand_over_tree(inner, below, uid, execution_uid, shared, key, done)
             elif stat.S_ISREG(status.st_mode):
                 if status.st_uid == execution_uid and status.st_nlink == 1:
-                    count += _hand_over_file(folder, name, status, uid, _file_mode(below, status))
+                    done.entries += _hand_over_file(folder, name, status, uid, _file_mode(below, status))
                 elif status.st_uid == execution_uid or (accounts.in_range(status.st_uid) and status.st_uid != uid):
                     shared.setdefault((status.st_dev, status.st_ino), []).append((uid, key, below, status))
                 elif status.st_uid == uid:
-                    count += _hand_over_file(folder, name, status, uid, _file_mode(below, status))
+                    done.entries += _hand_over_file(folder, name, status, uid, _file_mode(below, status))
             elif stat.S_ISLNK(status.st_mode):
                 if status.st_uid == execution_uid:
                     os.chown(name, uid, uid, dir_fd=folder.fd, follow_symlinks=False)
-                    count += 1
+                    done.entries += 1
             elif status.st_uid == execution_uid:
                 os.unlink(name, dir_fd=folder.fd)
-    return count
 
 
 def _hand_over_folder_below(inner, names, uid, execution_uid) -> int:
@@ -441,13 +557,16 @@ def _settle_shared_files(users, shared, execution_uid, done: _Pass) -> None:
         for uid, key, below, status in sorted(names, key=lambda name: name[:3]):
             if key in done.left:
                 continue
+            done.tick()
             try:
                 with _parent_of(users, key, below) as parent:
                     if uid == keeper and owner == execution_uid:
                         if not kept:
                             kept = _hand_over_file(parent, below[-1], status, uid, mode) == 1
                     elif uid != keeper:
-                        done.copied_bytes += _copy_over(parent, below[-1], (dev, ino), uid, _file_mode(below, status))
+                        done.copied_bytes += _copy_over(
+                            parent, below[-1], (dev, ino), uid, _file_mode(below, status), done,
+                        )
                         done.copies += 1
             except OSError as error:
                 done.left[key] = _words(error)
@@ -462,11 +581,12 @@ def _parent_of(users, key, below):
             yield parent
 
 
-def _copy_over(parent, name, inode, uid, mode) -> int:
+def _copy_over(parent, name, inode, uid, mode, done: _Pass) -> int:
     """Replace the name *name* of *parent*, while it is of the file *inode*
     (``(dev, ino)``), by a copy of that file of the account *uid*'s own, at
-    *mode*: written beside it under a name of its own, then renamed over it.
-    How many bytes it copied."""
+    *mode*: written beside it under a name of its own, then renamed over it,
+    the bytes it has written so far in the pass *done*'s progress as it
+    goes. How many bytes it copied."""
     fd = os.open(name, _READ, dir_fd=parent.fd)
     temporary = f".curio-copy-{uuid.uuid4().hex}"
     made = False
@@ -487,6 +607,8 @@ def _copy_over(parent, name, inode, uid, mode) -> int:
                     written = os.write(out, view)
                     view = view[written:]
                 copied += len(chunk)
+                done.copying = copied
+                done.tick()
             os.fchown(out, uid, uid)
             os.fchmod(out, mode)
         finally:
@@ -498,6 +620,7 @@ def _copy_over(parent, name, inode, uid, mode) -> int:
         made = False
         return copied
     finally:
+        done.copying = 0
         os.close(fd)
         if made:
             with contextlib.suppress(FileNotFoundError):
@@ -539,35 +662,36 @@ def _words(error: OSError) -> str:
     return error.strerror or str(error)
 
 
-def _tell(say, scratch, done: _Pass, seconds) -> None:
-    """Say what the pass did and left: each account it left and each entry
+def _tell(scratch, done: _Pass) -> None:
+    """Tell what the pass *done* in ``exec-scratch``, at the path *scratch*,
+    did and left (:meth:`_Pass.tell`): each account it left and each entry
     of past runs it could not remove, with why, at most :data:`NAMED` of
     those, and what keeps :data:`MARK` from being written."""
     for key, why in sorted(done.left.items()):
-        say(
+        done.tell(
             f"the folder of the account {key} in {scratch} was not handed to its system account ({why}); "
             "its runs are refused until a start hands it over"
         )
     if done.other_names:
         shown = ", ".join(done.other_names[:20])
         more = f" and {len(done.other_names) - 20} more" if len(done.other_names) > 20 else ""
-        say(f"folders in {scratch}/users that name no account are left as they are: {shown}{more}")
+        done.tell(f"folders in {scratch}/users that name no account are left as they are: {shown}{more}")
     for path, why in done.not_removed[:NAMED]:
-        say(f"{path}, left by a past run, could not be removed ({why})")
+        done.tell(f"{path}, left by a past run, could not be removed ({why})")
     if len(done.not_removed) > NAMED:
-        say(f"{len(done.not_removed) - NAMED} more entries left by past runs could not be removed")
+        done.tell(f"{len(done.not_removed) - NAMED} more entries left by past runs could not be removed")
     holding = []
     if done.left:
         holding.append(f"{len(done.left)} account(s) not handed over")
     if done.not_removed:
         holding.append(f"{len(done.not_removed)} entr(ies) left by past runs not removed")
     if holding:
-        say(
+        done.tell(
             f"the hand-over is not over: {' and '.join(holding)}; each start tries them again, and writes "
             f"{scratch}/{MARK} once none is left"
         )
-    say(
-        f"handed {done.accounts} account(s)' folders to their system accounts in {seconds:.1f} s: "
+    done.tell(
+        f"handed {done.accounts} account(s)' folders to their system accounts in {done.seconds():.1f} s: "
         f"{done.entries} entries, {done.copies} copies of files several accounts named "
         f"({done.copied_bytes} bytes), {done.removed} folder(s) and file(s) of past runs removed"
     )
