@@ -128,6 +128,11 @@ def test_the_builders_context_on_crown_heights_is_its_graph_without_its_code(
     project_id, flow = _crown_heights(client, user, token)
     calls = _model(monkeypatch)
     _run(client, token, project_id, _attached(client, token, project_id, BUILDER))
+    # The tab sent nothing, and the context holds none of the code: node.read
+    # gives a node's.
+    context = _context(calls[0])
+    assert SUN_STEPS_CODE not in context and OTHER_CODE not in context
+    assert "Current Trill" not in context
     graph = _graph(calls[0])
     # Every node by its id, its type and its title, and how long its code is.
     assert {n["id"]: (n["type"], n["title"], n["contentChars"]) for n in graph["nodes"]} == {
@@ -137,10 +142,6 @@ def test_the_builders_context_on_crown_heights_is_its_graph_without_its_code(
         (e["id"], e["source"], e["target"]) for e in flow["edges"])
     # The scenarios.
     assert [(s["id"], s["name"]) for s in graph["scenarios"]] == [(s["id"], s["name"]) for s in flow["scenarios"]]
-    # And none of the code: node.read gives a node's.
-    context = _context(calls[0])
-    assert SUN_STEPS_CODE not in context and OTHER_CODE not in context
-    assert "Current Trill" not in context
 
 
 def test_the_whole_dataflow_an_older_tab_sends_is_left_out_and_the_graph_sent_in_its_place(
@@ -166,13 +167,13 @@ def test_the_builder_reads_a_nodes_code_with_node_read(client, user_and_token, t
     calls = _model(monkeypatch, replies=(request, "It lists the sun's steps through the year."))
     _run(client, token, project_id, _attached(client, token, project_id, BUILDER),
          message="What does the year's sun steps node compute?")
-    assert len(calls) >= 2, calls
-    # The context the model asked from holds none of the code; the read
-    # answers with the node's.
-    assert SUN_STEPS_CODE not in _context(calls[0])
+    assert len(calls) >= 2, f"{len(calls)} call(s): the model's node.read was never answered"
+    # The read answers with the node's code, which the context the model
+    # asked from does not hold.
     result = str(calls[1][-1]["content"])
     assert result.startswith("[tool result] node.read: ok"), result[:300]
     assert SUN_STEPS_CODE in result
+    assert SUN_STEPS_CODE not in _context(calls[0])
 
 
 def _added(node_id: str, code: str):
@@ -213,9 +214,7 @@ def test_a_node_only_in_the_live_dataflow_is_in_the_context_and_in_dataflow_read
 
     _run(client, token, alice_project, att_id)
 
-    graph = _graph(calls[0])
-    assert [(n["id"], n["title"], n["contentChars"]) for n in graph["nodes"]] == [("fresh", "Fresh total", len(code))]
-    assert "unsaved_total" not in _context(calls[0])
+    # dataflow.read and node.read read the dataflow as it is now.
     status, text = tools.execute_read_tool("dataflow.read", user_key=key, project_id=alice_project,
                                            target=None, params={})
     assert status == "ok", text
@@ -223,6 +222,10 @@ def test_a_node_only_in_the_live_dataflow_is_in_the_context_and_in_dataflow_read
     status, text = tools.execute_read_tool("node.read", user_key=key, project_id=alice_project,
                                            target=None, params={"nodeId": "fresh"})
     assert status == "ok" and "unsaved_total = 41 + 1" in text, text
+    # So does the Builder's context, which holds the node but not its code.
+    graph = _graph(calls[0])
+    assert [(n["id"], n["title"], n["contentChars"]) for n in graph["nodes"]] == [("fresh", "Fresh total", len(code))]
+    assert "unsaved_total" not in _context(calls[0])
 
 
 def test_the_node_builder_on_a_node_is_still_told_that_nodes_code(client, user_and_token, tmp_curio, monkeypatch):
@@ -285,9 +288,11 @@ def test_an_evaluations_run_on_the_canvas_is_told_the_graph_as_a_browsers_run_is
     run = next((messages for messages in sent
                 if any(str(m.get("content") or "").startswith(policy.context_frame()) for m in messages)), None)
     assert run is not None, "the model was sent no context beside the message"
+    # None of the loader's code is in it, and the worker sent nothing beside
+    # the message for this agent here.
+    assert "import pandas as pd" not in _context(run)
+    assert record["contextChars"] == 0
+    # The route added the graph.
     graph = _graph(run)
     assert [n["id"] for n in graph["nodes"]] == ["scores", "scores-chart"]
     assert [(e["source"], e["target"]) for e in graph["edges"]] == [("scores", "scores-chart")]
-    assert "import pandas as pd" not in _context(run)
-    # What the worker sent beside the message: nothing, for this agent here.
-    assert record["contextChars"] == 0
