@@ -16,6 +16,7 @@ stubbed so nothing reaches the network.
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 
@@ -398,6 +399,34 @@ def test_one_users_broken_manifest_does_not_stop_the_boot(
     launcher.install_manifest_dependencies()
 
     assert done == ["8"]
+
+
+def test_one_account_whose_tree_cannot_be_made_does_not_stop_the_boot(
+    launch_cwd, installed, installed_per_user, isolated, monkeypatch,
+):
+    """Best-effort per user too where an account's tree cannot be made, as
+    where a link stands in place of a folder made for it
+    (``make_user_node_overlay_dir``): that account's libraries are left out
+    of the start, and every other account's still install."""
+    from utk_curio.backend.app.packages.infrastructure import backend_runtime
+
+    real = backend_runtime.make_user_node_overlay_dir
+
+    def _made(user_key):
+        if user_key == "7":
+            tree = backend_runtime.user_node_overlay_dir(user_key)
+            raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(tree))
+        return real(user_key)
+
+    monkeypatch.setattr(backend_runtime, "make_user_node_overlay_dir", _made)
+    for user in ("7", "8"):
+        _write_package(
+            _user_store(launch_cwd, user), "acme.nodes@1",
+            deps={"inflection": ">=0.5"}, backend=False, python_template=True,
+        )
+    launcher.install_manifest_dependencies()
+
+    assert [os.path.basename(target) for _deps, target in installed_per_user] == ["8"]
 
 
 def test_an_overlay_routed_package_stays_out_of_the_user_tree_too(

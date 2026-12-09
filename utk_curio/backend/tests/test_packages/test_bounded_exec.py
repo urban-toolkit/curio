@@ -34,7 +34,14 @@ from utk_curio.backend.app.packages.infrastructure import bounded_exec
 from utk_curio.backend.app.packages.infrastructure import workspace as build_workspace
 from utk_curio.backend.app.packages.infrastructure.workspace import WorkerLimits
 
-pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX rlimits")
+
+@pytest.fixture(autouse=True)
+def runs_on_posix():
+    """Each test here runs on POSIX, which has the rlimits: anywhere else it
+    fails, never skips."""
+    if os.name != "posix":
+        pytest.fail("POSIX rlimits")
+
 
 # The whole packages tree: its modules sit in layer directories now.
 PACKAGES = Path(build_workspace.__file__).resolve().parents[1]

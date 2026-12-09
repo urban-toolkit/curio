@@ -208,11 +208,12 @@ def _no_open_dataflow_docs(monkeypatch):
 
 @pytest.fixture()
 def node_code_runs_as(monkeypatch):
-    """``node_code_runs_as(uid)``: from then on, node code runs with fork
-    isolation as the execution account *uid*, as on a hosted Curio; with
-    ``None``, with fork isolation and no execution account, as a launch on a
-    person's own computer may run it. Called in a test's body, after the
-    fixtures that install what the test needs. The account need not exist."""
+    """``node_code_runs_as(uid)``: from then on, node code runs confined
+    with the execution account *uid*, each account's as a system account of
+    its own, as on a hosted Curio; with ``None``, with fork isolation and no
+    execution account, as a launch on a person's own computer may run it.
+    Called in a test's body, after the fixtures that install what the test
+    needs. The account need not exist."""
     from utk_curio.sandbox.isolation import exec_folders
 
     def _as(uid):

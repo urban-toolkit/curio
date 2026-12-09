@@ -40,7 +40,7 @@ for key, value in spec.get("rlimits", []):
             name = next((n for n in sorted(dir(resource)) if n.startswith("RLIMIT_")
                          and getattr(resource, n) == key), str(key))
             sys.stderr.write(
-                "Curio did not start the build: it could not set its limit %s to %s (%s)\n"
+                "Curio did not start the command: it could not set its limit %s to %s (%s)\n"
                 % (name, value, getattr(exc, "strerror", None) or exc)
             )
             os._exit(126)
@@ -48,7 +48,7 @@ if switching:
     uid, gid = drop
     try:
         if uid == 0 or gid == 0:
-            raise OSError("a build never switches to uid 0 or gid 0")
+            raise OSError("a command never switches to uid 0 or gid 0")
         os.setgroups([])
         os.setgid(gid)
         os.setuid(uid)
@@ -57,7 +57,7 @@ if switching:
             raise OSError("the switch did not take: uids %s, gids %s, groups %s" % took)
     except Exception as exc:
         sys.stderr.write(
-            "Curio did not start the build: it could not switch to its account, uid %s and gid %s (%s)\n"
+            "Curio did not start the command: it could not switch to its account, uid %s and gid %s (%s)\n"
             % (uid, gid, getattr(exc, "strerror", None) or exc)
         )
         os._exit(126)

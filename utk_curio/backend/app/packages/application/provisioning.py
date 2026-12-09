@@ -232,7 +232,8 @@ def provision_user_node_deps(
     its package's nodes the image's copy, outside its range.
 
     pip's runs and the checks are for *user_key* (``pip_runner.for_account``).
-    A check before the install that cannot run hands pip every library
+    A check before the install that cannot run hands pip every library, and
+    one that gives no answer for a library hands pip that library
     (:func:`_failures_before_an_install`).
     """
     overlay = packages_backend_runtime.make_user_node_overlay_dir(user_key)
@@ -256,11 +257,13 @@ def _failures_before_an_install(user_key: str, deps) -> dict[str, str]:
 
     A check that cannot run, as one whose folder is refused
     (``pip_runner._pip_folder``) or whose probe cannot start or does not end
-    in its time (``pip_runner.checks_must_answer``), hands pip every library:
-    pip itself leaves out what the tree or the image already holds at a
-    version the range accepts, and raises ``PipInstallError`` when it cannot
-    run either. Read as no failure, as the check after an install reads it,
-    it would install nothing and report nothing.
+    in its time, hands pip every library, and a library whose own probe
+    gives no answer, as one whose start as the account is refused before it
+    runs, is handed to pip (``pip_runner.checks_must_answer``): pip itself
+    leaves out what the tree or the image already holds at a version the
+    range accepts, and raises ``PipInstallError`` when it cannot run either.
+    Read as no failure, as the check after an install reads it, either would
+    install nothing and report nothing.
     """
     try:
         with packages_pip_runner.checks_must_answer():

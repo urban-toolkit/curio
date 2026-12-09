@@ -326,7 +326,9 @@ def _install_user_node_deps_at_boot(user_key: str, entries) -> None:
     Best-effort per user, unlike the host install below, which exits non-zero.
     One account's unsatisfiable manifest must not stop an instance booting for
     everybody else - the failure belongs to whoever installed that package, and
-    they get a plain ImportError naming it the first time a node runs.
+    they get a plain ImportError naming it the first time a node runs. Nor
+    does a tree that cannot be made (``make_user_node_overlay_dir``): that
+    account's libraries are left out of the start, with an error in the log.
 
     The tree is in front of this interpreter, the image's, whose libraries win
     wherever they meet a package's range: a copy an earlier start put in front
@@ -348,7 +350,11 @@ def _install_user_node_deps_at_boot(user_key: str, entries) -> None:
         )
     if not merged:
         return
-    overlay = backend_runtime.make_user_node_overlay_dir(user_key)
+    try:
+        overlay = backend_runtime.make_user_node_overlay_dir(user_key)
+    except OSError as exc:
+        log_error(f"[Setup] Could not make the node deps tree of user {user_key}: {exc}")
+        return
     try:
         taken_out = give_way_to_the_image(user_key)
     except (PipInstallError, OSError) as exc:

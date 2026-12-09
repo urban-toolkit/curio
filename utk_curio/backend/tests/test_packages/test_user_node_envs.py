@@ -133,6 +133,33 @@ class TestWhereTheDepsLand:
         }
         assert set(modes.values()) == {oct(0o755)}, modes
 
+    def test_a_link_put_in_place_of_a_folder_it_made_is_not_followed(self, launch_tree, tmp_path, monkeypatch):
+        """A link put in place of the account's library folder once it is
+        made, before its mode is set, is not followed: what the link leads to
+        keeps its mode, and the folder is not handed back."""
+        tree = rt.user_node_overlay_dir("7")
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        os.chmod(elsewhere, 0o700)
+        real_mkdir = os.mkdir
+
+        def made_then_swapped(path, mode=0o777, *, dir_fd=None):
+            real_mkdir(path, mode, dir_fd=dir_fd)
+            if os.fspath(path) == os.fspath(tree):
+                os.rmdir(path)
+                os.symlink(elsewhere, path)
+
+        refused = None
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "mkdir", made_then_swapped)
+            try:
+                rt.make_user_node_overlay_dir("7")
+            except OSError as error:
+                refused = error
+
+        assert oct(stat.S_IMODE(elsewhere.stat().st_mode)) == oct(0o700), "the mode was set through the link"
+        assert refused is not None, "a link in place of the folder it made was handed back as the folder"
+
     def test_two_users_get_two_trees(
         self, isolated, pip_calls, probe_says_missing, launch_tree,
     ):
@@ -168,9 +195,9 @@ class TestWhereTheDepsLand:
     def test_where_node_code_runs_confined_no_handler_libraries_are_installed_or_checked(
         self, isolated, pip_calls, launch_tree, monkeypatch, node_code_runs_as,
     ):
-        """Where node code runs confined as an execution account, a package's
-        handlers never run, so the libraries only they import are neither
-        installed nor checked."""
+        """Where node code runs confined, each account's as a system account
+        of its own, a package's handlers never run, so the libraries only
+        they import are neither installed nor checked."""
         built = []
         monkeypatch.setattr(
             rt, "build_overlay", lambda *a, **kw: built.append(a) or {"libs": [], "bytes": 0},
@@ -247,17 +274,27 @@ class TestIncremental:
     @pytest.mark.parametrize("failure", [
         pytest.param(OSError("the check's interpreter could not be started"), id="it-cannot-start"),
         pytest.param(subprocess.TimeoutExpired(["python", "-c"], 60), id="it-does-not-end-in-time"),
+        pytest.param(subprocess.CompletedProcess(
+            ["python", "-c"], 126, "",
+            "Curio did not start the command: it could not set its limit RLIMIT_NPROC to 1024 "
+            "(Operation not permitted)\n",
+        ), id="it-is-refused-before-it-runs"),
     ])
     def test_a_check_whose_probe_cannot_start_hands_pip_every_library(
         self, isolated, pip_calls, launch_tree, monkeypatch, failure,
     ):
-        """The probe of the check before the install cannot start, or does
-        not end in its time: pip is handed every library, as when the check
-        raises. Read as no failure, the install installed nothing."""
+        """The probe of the check before the install cannot start, does not
+        end in its time, or is refused before it runs and so gives no
+        answer, as where the helper that starts it as the account cannot set
+        its limits (exit 126, one line on stderr): pip is handed every
+        library, as when the check raises. Read as no failure, the install
+        installed nothing."""
         from utk_curio.backend.app.packages.infrastructure import pip_runner
 
         def _cannot_run(*args, **kwargs):
-            raise failure
+            if isinstance(failure, BaseException):
+                raise failure
+            return failure
 
         monkeypatch.setattr(pip_runner.subprocess, "run", _cannot_run)
         outcome = provisioning.provision_python_deps(

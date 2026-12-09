@@ -549,6 +549,51 @@ class TestImportFailuresIn:
         assert pip_runner.import_failures_in(["a", "b"], str(tmp_path)) == {}
         assert calls == [["a", "b"]]
 
+    def test_where_checks_must_answer_a_library_whose_probe_gives_no_answer_fails(self, tmp_path, monkeypatch):
+        """Before an install, an answer of nothing reads as the library there.
+        In the block of ``checks_must_answer``, after a batch that gave no
+        answer, a library whose own probe gives none fails, and each other
+        library keeps its own probe's verdict: still one at a time."""
+        seen: list[list[str]] = []
+
+        def _fake(names, search_path, interpreter=None):
+            seen.append(list(names))
+            if len(names) > 1:
+                return None                       # the batch gave no answer
+            return {"brokenlib": {"brokenlib": "ImportError: boom"}, "goodlib": {}}.get(names[0])
+
+        monkeypatch.setattr(pip_runner, "_run_target_probe", _fake)
+        with pip_runner.checks_must_answer():
+            out = pip_runner.import_failures_in(["brokenlib", "goodlib", "silentlib"], str(tmp_path))
+
+        assert sorted(out) == ["brokenlib", "silentlib"], out
+        assert out["brokenlib"] == "ImportError: boom"
+        assert "no answer" in out["silentlib"], out
+        assert len(seen) == 4, "one batch attempt, then one probe per dep"
+
+    def test_where_checks_must_answer_a_probe_that_runs_answers_for_each_library(self, tmp_path):
+        """A probe that runs to its end prints its verdicts whatever they
+        are, ``{}`` when every library imports: in the block of
+        ``checks_must_answer`` a working library is still silent, and one
+        the tree lacks is still reported as not installed."""
+        overlay = tmp_path / "overlay"
+        (overlay / "worklib-1.0.dist-info").mkdir(parents=True)
+        (overlay / "worklib-1.0.dist-info" / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: worklib\nVersion: 1.0\n", encoding="utf-8",
+        )
+        (overlay / "worklib-1.0.dist-info" / "top_level.txt").write_text(
+            "worklib\n", encoding="utf-8",
+        )
+        (overlay / "worklib.py").write_text("VALUE = 1\n", encoding="utf-8")
+
+        with pip_runner.checks_must_answer():
+            silent = pip_runner.import_failures_in(["worklib"], str(overlay))
+            out = pip_runner.import_failures_in(["worklib", "zzz-not-a-real-dist"], str(overlay))
+
+        assert silent == {}
+        assert list(out) == ["zzz-not-a-real-dist"], out
+        assert "not installed" in out["zzz-not-a-real-dist"]
+
     def test_it_probes_the_interpreter_the_worker_will_use(self, tmp_path, monkeypatch):
         """An overlay exists to be imported by a backend handler.
 
