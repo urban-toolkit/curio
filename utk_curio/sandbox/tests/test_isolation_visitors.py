@@ -637,6 +637,33 @@ def test_a_hosted_guests_javascript_node_reads_what_their_python_node_made_in_th
     assert os.path.realpath(made["path"]).startswith(theirs + os.sep), made
 
 
+def test_a_javascript_run_that_names_no_account_reads_none_of_its_input(hosted, monkeypatch):
+    """A JavaScript run whose request names no account starts no Node, as a
+    Python node's run of no account starts nothing, and the process of its
+    own that would read its input, a raster, never starts either: the run is
+    refused first, in the words ``/exec`` answers it with."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.isolation import runner
+
+    stored = _stored_raster(_geotiff(hosted.drop / "cells.tif"))
+    asked = []
+    real_read = reads.read
+
+    def noted(kind, *args, **kwargs):
+        asked.append(kind)
+        return real_read(kind, *args, **kwargs)
+
+    monkeypatch.setattr(reads, "read", noted)
+    read_by = _read_by(monkeypatch)
+
+    reply = _sent("/execJs", "return 1;", user_key=None, input_path=stored, data_type="raster")
+
+    assert asked == [] and read_by == [], (
+        f"the input of a run that names no account was read ({asked}), as the system accounts {read_by}"
+    )
+    assert reply.get("stderr") == runner.NO_ACCOUNT_WORDS, reply
+
+
 def test_a_hosted_guests_javascript_node_cannot_change_the_guest_accounts_files_or_signal_its_processes(hosted):
     cached = _cached_object()
     code = (

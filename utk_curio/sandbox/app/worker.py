@@ -1098,6 +1098,33 @@ def _node_account(user_key=None, library_keys=None, visitor=False):
     return None if identity is None else {**identity, "nproc": config.limits["nproc"]}
 
 
+def _node_account_or_refusal(user_key, library_keys, visitor, node_type):
+    """``(account, None)``: what a JavaScript run's Node switches to
+    (:func:`_node_account`), None where it runs as the sandbox does; or
+    ``(None, why)`` for a run that starts no Node and reads nothing for it,
+    *why* the words it fails with, which go to the sandbox's log here with
+    *node_type*. Where accounts apply, that is a run whose execution account
+    does not exist, as the zygote does not start for one, and a run that
+    names no account, or a key that names none, in the words ``/exec``
+    answers it with (``runner.NO_ACCOUNT_WORDS``)."""
+    from utk_curio.sandbox.isolation import accounts
+
+    try:
+        return _node_account(user_key, library_keys, visitor), None
+    except KeyError:
+        refused = (
+            f"Curio did not start Node.js: the execution account {os.environ.get('CURIO_EXEC_USER')!r} "
+            f"does not exist, and a JavaScript node never runs as the sandbox's own account in its place."
+        )
+        print(f"[execJs] {refused}  node={node_type}", file=sys.__stderr__, flush=True)
+        return None, refused
+    except accounts.NotAnAccount:
+        from utk_curio.sandbox.isolation import runner
+
+        print(f"[execJs] refused: the run names no account  node={node_type}", file=sys.__stderr__, flush=True)
+        return None, runner.NO_ACCOUNT_WORDS
+
+
 @contextlib.contextmanager
 def _node_home(account):
     """The HOME and TMPDIR of one Node process run as *account*, the system
@@ -1254,20 +1281,9 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
     # An account that does not exist stops the run here, as it stops the
     # zygote: Node never runs as the sandbox in the account's place. Nor
     # does a run that names no account, where each runs as its own.
-    try:
-        account = _node_account(user_key, library_keys, visitor)
-    except KeyError:
-        refused = (
-            f"Curio did not start Node.js: the execution account {os.environ.get('CURIO_EXEC_USER')!r} "
-            f"does not exist, and a JavaScript node never runs as the sandbox's own account in its place."
-        )
-        print(f"[execJs] {refused}  node={node_type}", file=_sys.__stderr__, flush=True)
+    account, refused = _node_account_or_refusal(user_key, library_keys, visitor, node_type)
+    if refused is not None:
         return None, [], [refused]
-    except accounts.NotAnAccount:
-        from utk_curio.sandbox.isolation import runner
-
-        print(f"[execJs] refused: the run names no account  node={node_type}", file=_sys.__stderr__, flush=True)
-        return None, [], [runner.NO_ACCOUNT_WORDS]
 
     # Resolve bare package specifiers (e.g. '@urban-toolkit/autk-db') to an
     # ABSOLUTE file URL under the sandbox's node_modules so the dynamic ESM
@@ -1824,7 +1840,10 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     does Node (:func:`run_js_script`). visitor: a hosted guest's run of the
     shared guest account (``accounts.hosted_guests_run``), whose inputs are
     read for the hosted guests' account (``accounts.VISITORS_KEY``) and whose
-    Node runs as it, in the launch folder as every account's does.
+    Node runs as it, in the launch folder as every account's does. A run that
+    would start no Node (:func:`_node_account_or_refusal`), such as one that
+    names no account where each runs as its own, is refused before any of
+    its input is read, in the words :func:`run_js_script` gives.
 
     file_path: the node's input, as :func:`execute_code` takes it.
 
@@ -1873,6 +1892,13 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
 
     t0 = time.perf_counter()
     cwd = launch_dir or os.getcwd()
+
+    # A run that starts no Node has none of its input read either, here or
+    # in a process of its own: refused before anything is read, as /exec
+    # refuses a Python node's run before anything starts.
+    refused = _node_account_or_refusal(user_key, library_keys, visitor, node_type)[1]
+    if refused is not None:
+        return {'stdout': [], 'stderr': refused, 'output': {'path': '', 'dataType': 'str'}}
 
     # Resolve the frontend's backend-URL placeholder now, while the real host and
     # port are in this process's environment. Done before the import rewriting
