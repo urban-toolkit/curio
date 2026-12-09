@@ -360,11 +360,12 @@ def for_account(user_key: Optional[str]):
 
 @contextlib.contextmanager
 def checks_must_answer():
-    """A check of a tree that this block makes on this thread, and whose
-    probe cannot start or does not end in its time, raises
-    ``PipInstallError`` rather than answering nothing
-    (:func:`import_failures_in`): before an install, an answer of nothing
-    reads as every library already there."""
+    """In this block, on this thread, a check of a tree never answers
+    nothing for a library it could not check (:func:`import_failures_in`):
+    a check whose probe cannot start or does not end in its time raises
+    ``PipInstallError``, and a library whose own probe gives no answer
+    fails. Before an install, an answer of nothing reads as every library
+    already there."""
     entered = _MUST_ANSWER.set(True)
     try:
         yield
@@ -1100,9 +1101,14 @@ def import_failures_in(deps: Iterable[str], search_path: str,
     rebuilds, so a repair can land without the version moving, and the answer is
     wanted once per install — after a pip run that already cost seconds.
 
-    Empty on a probe that cannot run: "no answer" is never "all fine". In the
-    block of :func:`checks_must_answer`, a probe that cannot start or does
-    not end in its time raises ``PipInstallError`` instead.
+    A library whose probe gives no answer is left out, a failure never made
+    up. In the block of :func:`checks_must_answer`, where an answer of
+    nothing reads as every library there, a probe that cannot start or does
+    not end in its time raises ``PipInstallError`` instead, and a library
+    whose own probe gives no answer fails, "its check gave no answer". A
+    probe that runs to its end answers whatever it finds, ``{}`` when every
+    library imports (:data:`_TARGET_PROBE_SRC`), so nothing failing never
+    reads as no answer.
     """
     names = sorted({d for d in deps})
     if not names or not search_path:
@@ -1115,10 +1121,16 @@ def import_failures_in(deps: Iterable[str], search_path: str,
     # whole batch's stdout with it, and without this one such dep turns every
     # OTHER dep's verdict into silence — which the caller reads as "all fine".
     failures: dict[str, str] = {}
+    must_answer = _MUST_ANSWER.get()
     for name in names:
         one = _run_target_probe([name], search_path, interpreter)
         if one:
             failures.update(one)
+        elif one is None and must_answer:
+            # Before an install, no answer would read as the library there:
+            # it goes to pip, which leaves out what the tree or the image
+            # holds.
+            failures[name] = "its check gave no answer"
     return failures
 
 
@@ -1128,9 +1140,15 @@ def _run_target_probe(names, search_path,
 
     None means "no answer", never "all fine" — same contract as
     :func:`_run_probe`, so the caller can fall back rather than report a clean
-    bill of health it did not earn. In the block of
-    :func:`checks_must_answer`, a probe that cannot start or does not end in
-    its time raises ``PipInstallError``.
+    bill of health it did not earn: the probe cannot start, does not end in
+    its time, exits with a code other than 0, as where its start as the
+    account it is for is refused before it runs (``bounded_exec``, exit
+    126), prints nothing, or prints what is not JSON. A probe that runs to
+    its end prints its verdicts whatever they are, ``{}`` when every library
+    imports. In the block of :func:`checks_must_answer`, a probe that cannot
+    start or does not end in its time raises ``PipInstallError`` instead,
+    and :func:`import_failures_in` counts a library whose own probe gave no
+    answer as one that fails.
 
     Where node code runs confined
     (``exec_folders.confined_uid``), the check runs as node code does:

@@ -247,17 +247,27 @@ class TestIncremental:
     @pytest.mark.parametrize("failure", [
         pytest.param(OSError("the check's interpreter could not be started"), id="it-cannot-start"),
         pytest.param(subprocess.TimeoutExpired(["python", "-c"], 60), id="it-does-not-end-in-time"),
+        pytest.param(subprocess.CompletedProcess(
+            ["python", "-c"], 126, "",
+            "Curio did not start the command: it could not set its limit RLIMIT_NPROC to 1024 "
+            "(Operation not permitted)\n",
+        ), id="it-is-refused-before-it-runs"),
     ])
     def test_a_check_whose_probe_cannot_start_hands_pip_every_library(
         self, isolated, pip_calls, launch_tree, monkeypatch, failure,
     ):
-        """The probe of the check before the install cannot start, or does
-        not end in its time: pip is handed every library, as when the check
-        raises. Read as no failure, the install installed nothing."""
+        """The probe of the check before the install cannot start, does not
+        end in its time, or is refused before it runs and so gives no
+        answer, as where the helper that starts it as the account cannot set
+        its limits (exit 126, one line on stderr): pip is handed every
+        library, as when the check raises. Read as no failure, the install
+        installed nothing."""
         from utk_curio.backend.app.packages.infrastructure import pip_runner
 
         def _cannot_run(*args, **kwargs):
-            raise failure
+            if isinstance(failure, BaseException):
+                raise failure
+            return failure
 
         monkeypatch.setattr(pip_runner.subprocess, "run", _cannot_run)
         outcome = provisioning.provision_python_deps(
