@@ -106,6 +106,10 @@ type AgentCanvasMutationBody =
       scenarios?: AgentAppliedScenario[];
       /** On an Undo's mutation, the scenarios the plan saved, which leave. */
       removedScenarioIds?: string[];
+      /** On the Undo's mutation of a plan that only filled empty outcomes,
+       *  those lists as they were, by scenario id: each set on the canvas's
+       *  scenario of that id, which keeps everything else as it is. */
+      scenarioOutcomes?: Record<string, string[]>;
       /** The dataflow's goal: the one the plan gave a dataflow that had
        *  none, which a canvas takes while its own goal is still empty or
        *  only whitespace, or the one its Undo put back. */

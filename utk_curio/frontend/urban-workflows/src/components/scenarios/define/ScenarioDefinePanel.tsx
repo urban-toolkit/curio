@@ -14,7 +14,7 @@ import {
   setNameProblem,
   uniqueSetName,
 } from "../../../utils/scenarios/scenarioEdits";
-import { inferContextOutcomes, newSetId } from "../../../utils/scenarios/scenarioSets";
+import { inferContextOutcomes, keptContextOutcomes, newSetId } from "../../../utils/scenarios/scenarioSets";
 import { HeaderDrawer } from "../../layout/HeaderDrawer";
 import modal from "../../modal-content.module.css";
 import { nodeLabel } from "../scenarioLabels";
@@ -91,9 +91,15 @@ export function ScenarioDefinePanel({ define, presented, onExitComplete }: Scena
   const boxed = useMemo(() => new Set([...boxedByOthers, ...members]), [boxedByOthers, members]);
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const labelOf = (id: string) => nodeLabel(byId.get(id), id);
+  // A saved scenario's lists as a save keeps them, as the In project tab and
+  // the canvas read them (`keptContextOutcomes`, against every saved
+  // scenario's box): an outcomes list no save filled yet holds what the
+  // scenario feeds.
+  const keptOf = (scenario: Scenario) =>
+    keptContextOutcomes(scenario, nodeIds, edges, scenarios.flatMap((s) => s.nodes));
 
   const [lists, setLists] = useState<Record<Shared, string[]> | null>(() =>
-    editing ? { context: editing.context ?? [], outcomes: editing.outcomes ?? [] } : null,
+    editing ? keptOf(editing) : null,
   );
   // The nodes the shared lists were found from: other nodes find them anew.
   const [listsFor, setListsFor] = useState(() => (editing ? editing.nodes.join() : ""));
@@ -152,7 +158,7 @@ export function ScenarioDefinePanel({ define, presented, onExitComplete }: Scena
 
   const setId = choice.kind === "existing" ? choice.setId : null;
   const others = scenarios.filter((s) => setId && s.set === setId && s.id !== editing?.id);
-  const inSet = (part: Shared) => new Set(others.flatMap((s) => s[part] ?? []));
+  const inSet = (part: Shared) => new Set(others.flatMap((s) => keptOf(s)[part]));
 
   // No two scenarios of a set share a name; a new set has none yet.
   const nameProblem = scenarioNameProblem(scenarios, scenarioSets, setId, name, editing?.id);
