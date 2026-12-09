@@ -11,7 +11,8 @@
  *   else; and at once on a press, on the target (then it stays off until the
  *   pointer leaves) or where the tooltip lies, a wheel, a scroll, a drag,
  *   Escape, or the window losing focus;
- * - every target's opens the one way, above it, whatever side it asks for;
+ * - every target's opens the one way, above it, whatever side it asks for, but
+ *   a chart's, which opens from the pointer;
  * - focus from the keyboard shows it at once, until blur, Escape or its target
  *   leaving the page; focus from a click shows nothing;
  * - a touch held 500 ms shows it, and the next touch anywhere hides it; a tap
