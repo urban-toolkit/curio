@@ -3,7 +3,9 @@ account those runs are made for: the account the Solve works for, and for an
 editor its owner invited, him, then her (``runner.run_account``). The backend
 names that account in the ``X-Curio-Account`` header of each read
 (``runner.load_artifact_preview``), and the sandbox makes the read as that
-account's system account."""
+account's system account. So are the first rows its rounds read of the
+datasets their code reads (``verified_loop.VerifiedRounds._datasets_read``),
+on a thread of the Solve's that serves no request (``reads.read``)."""
 from __future__ import annotations
 
 import json
@@ -15,6 +17,10 @@ from utk_curio.backend.tests.test_agents.test_cuts_keep_no_key import KEY, PID, 
 
 #: The header a read names its account in, then the owners it reads for.
 ACCOUNT_HEADER = "X-Curio-Account"
+
+#: The editor the owner invited, as the request that asked for a Solve
+#: hands its account to the Solve's thread.
+EDITOR = types.SimpleNamespace(id=77, is_guest=False, username="bob")
 
 
 class _Preview:
@@ -75,7 +81,7 @@ def test_a_node_solves_results_are_read_for_the_account_its_rounds_run_for(app, 
 
 @pytest.mark.parametrize("acting, expected", [
     (None, KEY),
-    (types.SimpleNamespace(id=77, is_guest=False, username="bob"), f"77,{KEY}"),
+    (EDITOR, f"77,{KEY}"),
 ], ids=["the-account-it-works-for", "an-editor-the-owner-invited"])
 def test_a_solve_batchs_results_are_read_for_the_account_its_runs_run_for(app, tmp_curio, monkeypatch, acting, expected):
     heard = _heard(monkeypatch)
@@ -88,3 +94,101 @@ def test_a_solve_batchs_results_are_read_for_the_account_its_runs_run_for(app, t
         batch.schema_of_artifact("art-n1")
 
     assert heard == [expected]
+
+
+def _heard_by_the_sandbox(monkeypatch) -> list:
+    """The account each read the backend asks the sandbox's ``/read`` for
+    names (its ``X-Curio-Account`` header, None for none), in order; each
+    answered by the sandbox's own route in this process, with its isolation
+    off, as a sandbox whose read processes this process does not see."""
+    from urllib.parse import urlsplit
+
+    import requests
+
+    from utk_curio.backend.app.execution import sandbox_client
+    from utk_curio.sandbox.app import api
+
+    heard = []
+
+    def post(url, timeout=None, **kwargs):
+        headers = dict(kwargs.get("headers") or {})
+        heard.append(headers.get(ACCOUNT_HEADER))
+        with monkeypatch.context() as inside:
+            inside.setenv("CURIO_ISOLATION", "off")
+            inside.setattr(api, "_isolation_state", False)
+            response = api.app.test_client().open(
+                urlsplit(url).path, method="POST", json=kwargs.get("json"), headers=headers,
+            )
+            try:
+                answered = requests.models.Response()
+                answered.status_code = response.status_code
+                answered.headers.update(dict(response.headers))
+                answered._content = response.get_data()
+                answered._content_consumed = True
+                answered.url = url
+            finally:
+                response.close()
+        return answered
+
+    monkeypatch.setattr(sandbox_client._sandbox_session, "post", post)
+    return heard
+
+
+def _on_a_thread_of_its_own(app, work):
+    """What *work* returns, run on a thread that holds the app's context and
+    no request, as a Solve's pool runs its rounds (``job_registry``); what
+    it raised, raised here."""
+    import threading
+
+    from flask import has_request_context
+
+    done: dict = {}
+
+    def run():
+        try:
+            with app.app_context():
+                done["in a request"] = has_request_context()
+                done["returned"] = work()
+        except Exception as exc:  # noqa: BLE001 - raised again on the test's thread
+            done["raised"] = exc
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout=120)
+    assert not thread.is_alive(), "the thread did not end"
+    if "raised" in done:
+        raise done["raised"]
+    assert done["in a request"] is False
+    return done["returned"]
+
+
+@pytest.mark.parametrize("acting, expected", [
+    (None, KEY),
+    (EDITOR, f"77,{KEY}"),
+], ids=["the-account-it-works-for", "an-editor-the-owner-invited"])
+def test_the_first_rows_a_solves_rounds_read_of_a_json_dataset_are_read_for_the_account_its_runs_run_for(
+    app, tmp_curio, monkeypatch, acting, expected,
+):
+    """The rows a round's null-column check reads of a JSON dataset its code
+    reads, read on a thread that serves no request, as a Solve's pool reads
+    them, name the account the rounds' runs run for and the owners they read
+    for, and hold the dataset's rows."""
+    from utk_curio.backend.app.agents.application.solve.verified_loop import VerifiedRounds
+
+    data = tmp_curio / "datasets" / "counts.json"
+    data.parent.mkdir(parents=True, exist_ok=True)
+    data.write_text(json.dumps([{"area": "Loop", "count": 1}, {"area": "Pilsen", "count": 2}]), encoding="utf-8")
+    heard = _heard_by_the_sandbox(monkeypatch)
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    rounds = object.__new__(VerifiedRounds)
+    rounds.user_key, rounds.project_id, rounds.acting_user = KEY, PID, acting
+    rounds.node = {"id": "n1", "type": PY, "title": "Counts", "goal": "load the counts", "content": ""}
+    rounds.candidate = 'import pandas as pd\nreturn pd.read_json(curio_data_path("imported.xcounts"))'
+    rounds.dataset_paths = {"imported.xcounts": str(data)}
+    rounds.dataset_formats = {"imported.xcounts": {"format": "json"}}
+    rounds.grounding_base = {"keys": KEY}
+
+    summaries = _on_a_thread_of_its_own(app, rounds._datasets_read)
+
+    assert heard == [expected]
+    assert [[column["name"] for column in summary["columns"]] for summary in summaries] == [["area", "count"]]

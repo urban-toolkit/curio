@@ -59,14 +59,17 @@ def _load_json_file(path: Path) -> Any:
     return _load_json_cached(str(path), stat.st_mtime_ns, stat.st_size)
 
 
-def _json_page(path: Path, row_limit: int, offset: int, part_index: int | None) -> dict[str, Any]:
+def _json_page(
+    path: Path, row_limit: int, offset: int, part_index: int | None, *, account, owners=(),
+) -> dict[str, Any]:
     """The page of the JSON file at *path*, a dataset saved from a node's
     list or dict, compressed as the store keeps one (``.json.zlib``) or
     plain, that the preview shows, as ``tabular_preview.json_page`` gives
-    it, made by the read ``json.preview`` (``backend/app/reads.py``): by
-    the sandbox, in a process of its own, when isolation is on. It reads up
-    to ``file_meta.MAX_PARSED_COUNT_BYTES`` of the file's JSON, and refuses
-    a file that holds more, and a page that holds more than
+    it, made by the read ``json.preview`` (``backend/app/reads.py``) for
+    *account* and *owners*, as ``reads.read`` takes them: by the sandbox,
+    in a process of its own, when isolation is on. It reads up to
+    ``file_meta.MAX_PARSED_COUNT_BYTES`` of the file's JSON, and refuses a
+    file that holds more, and a page that holds more than
     :data:`MAX_PAGE_BYTES` of JSON (``reads.ReadRefused``, ``too-large``)."""
     import shutil
     import tempfile
@@ -83,7 +86,7 @@ def _json_page(path: Path, row_limit: int, offset: int, part_index: int | None) 
                 "rowLimit": row_limit, "offset": offset, "partIndex": part_index,
                 "maxJsonBytes": file_meta.MAX_PARSED_COUNT_BYTES, "maxPageBytes": MAX_PAGE_BYTES,
             },
-            into=target,
+            into=target, account=account, owners=owners,
         )
         if target.stat().st_size > MAX_PAGE_BYTES:
             raise ReadRefused(400, "too-large", kinds.page_past_the_limit(MAX_PAGE_BYTES))
@@ -272,12 +275,13 @@ def _parquet_null_counts(path: Path) -> dict[str, int] | None:
 
 
 def _geo_page(
-    path: Path, row_limit: int, offset: int, collection: dict[str, Any] | None,
+    path: Path, row_limit: int, offset: int, collection: dict[str, Any] | None, *, account, owners=(),
 ) -> tuple[list[dict[str, Any]], int, dict[str, Any]]:
     """``(rows, total, parsed)`` of a page of the GeoParquet file at *path*,
     as ``tabular_preview.preview_parquet_file`` gives them, *parsed* with
     its ``schema``, made by the read ``geo.preview``
-    (``backend/app/reads.py``): by the sandbox, in a process of its own,
+    (``backend/app/reads.py``) for *account* and *owners*, as
+    ``reads.read`` takes them: by the sandbox, in a process of its own,
     when isolation is on."""
     import shutil
     import tempfile
@@ -289,7 +293,7 @@ def _geo_page(
         target = folder / "preview.json"
         reads.read(
             "geo.preview", [path], {"rowLimit": row_limit, "offset": offset, "collection": collection},
-            into=target,
+            into=target, account=account, owners=owners,
         )
         with open(target, encoding="utf-8") as handle:
             page = json.load(handle)
@@ -311,22 +315,34 @@ class DatasetPreviewService:
         """*collection*, for a collection, is where its files are for node
         code, found for ``item["id"]``, the id its rows are named by
         (``exec_collections.resolve_collections``): its index's rows show as
-        ``curio_load_collection`` gives them."""
+        ``curio_load_collection`` gives them.
+
+        The Data Catalog's preview, which only a request asks for: its reads
+        are made for the account signed in to that request
+        (``reads.FOR_THE_REQUEST``). A read on a thread that serves no
+        request names its account (:meth:`first_rows`)."""
+        from utk_curio.backend.app import reads
+
         # Paginated payloads are small (<= row_limit rows per part), so sanitizing
         # the whole result is cheap and guarantees no non-finite float escapes to
         # the strict browser JSON parser, regardless of which format handler ran.
-        return _json_safe(
-            self._dispatch(item, row_limit=row_limit, offset=offset, part_index=part_index, collection=collection)
-        )
+        return _json_safe(self._dispatch(
+            item, row_limit=row_limit, offset=offset, part_index=part_index, collection=collection,
+            account=reads.FOR_THE_REQUEST,
+        ))
 
-    def first_rows(self, path: str | Path, fmt: str | None = None, *, limit: int) -> list[dict[str, Any]] | None:
+    def first_rows(
+        self, path: str | Path, fmt: str | None = None, *, limit: int, account, owners=(),
+    ) -> list[dict[str, Any]] | None:
         """The first *limit* rows of the dataset file at *path*, each a dict
         of its columns with a missing value as None: what the data itself
         holds there, as a loader that reads the file gets it. A Parquet file's
         are read by Arrow and a CSV file's by pandas, neither past those rows,
         but for one scan of the column of each index level a Parquet file
         keeps as JSON text (``_first_parquet_rows``); a GeoJSON or JSON
-        file's as its preview shows them. *fmt* is how the
+        file's as its preview shows them, a JSON file's by a read made for
+        *account* and *owners*, as ``reads.read`` takes them, which a caller
+        on a thread that serves no request names. *fmt* is how the
         dataset is read (``parquet``, ``csv``, ``geojson`` or ``json``), else
         the file's suffix says. None for any other format, or for a file that
         cannot be read."""
@@ -338,7 +354,9 @@ class DatasetPreviewService:
             elif fmt == "csv":
                 rows = _first_csv_rows(path, limit)
             elif fmt in ("geojson", "json"):
-                rows = self.preview({"path": str(path), "format": fmt}, row_limit=limit).get("rows")
+                rows = _json_safe(self._dispatch(
+                    {"path": str(path), "format": fmt}, row_limit=limit, account=account, owners=owners,
+                )).get("rows")
             else:
                 return None
         except Exception:  # noqa: BLE001 - a file that cannot be read says nothing of its rows
@@ -357,7 +375,11 @@ class DatasetPreviewService:
         offset: int = 0,
         part_index: int | None = None,
         collection: dict[str, Any] | None = None,
+        account,
+        owners=(),
     ) -> dict[str, Any]:
+        """The preview of *item*, by its format, each read of it made for
+        *account* and *owners*, as ``reads.read`` takes them."""
         path_value = item.get("path")
         if not path_value or str(path_value).startswith("curio://"):
             return {
@@ -390,21 +412,26 @@ class DatasetPreviewService:
             # returning that part's table preview so each tab can page through all
             # of its rows. Without it, return every part's first page for the tabs.
             if part_index is not None:
-                return self._preview_bundle_part(path, part_index, row_limit, offset, item)
-            return self._preview_bundle(path, row_limit, offset, item)
+                return self._preview_bundle_part(
+                    path, part_index, row_limit, offset, item, account=account, owners=owners,
+                )
+            return self._preview_bundle(path, row_limit, offset, item, account=account, owners=owners)
         if fmt == "csv":
             return self._preview_csv(path, row_limit, offset, item)
         if fmt == "json":
-            return self._preview_json(path, row_limit, offset, item, part_index=part_index)
+            return self._preview_json(
+                path, row_limit, offset, item, part_index=part_index, account=account, owners=owners,
+            )
         if fmt == "geojson":
             return self._preview_geojson(path, row_limit, offset, item)
         if fmt == "parquet":
-            return self._preview_parquet(path, row_limit, offset, item)
+            return self._preview_parquet(path, row_limit, offset, item, account=account, owners=owners)
         if fmt == "collection":
             # A collection's data file is its Parquet index, whose rows show
             # as node code gets them.
             return self._preview_parquet(
                 path, row_limit, offset, item, collection={"id": item.get("id"), "entry": collection or {}},
+                account=account, owners=owners,
             )
         if fmt == "geotiff":
             return {
@@ -495,7 +522,11 @@ class DatasetPreviewService:
             fields.append(field)
         return fields
 
-    def _preview_bundle(self, bundle_path: Path, row_limit: int, offset: int, item: dict[str, Any]) -> dict[str, Any]:
+    def _preview_bundle(
+        self, bundle_path: Path, row_limit: int, offset: int, item: dict[str, Any], *, account, owners=(),
+    ) -> dict[str, Any]:
+        """Every part's first page, each read for *account* and *owners*
+        (:meth:`_preview_one_part`)."""
         try:
             spec = json.loads(bundle_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
@@ -523,7 +554,9 @@ class DatasetPreviewService:
                 continue
             # First page only (offset 0) — the tab bar just needs each part's
             # label, format and totalRows; deeper pages are fetched per part.
-            parts_payload.append(self._preview_one_part(part, dataset_folder, row_limit, 0, item))
+            parts_payload.append(
+                self._preview_one_part(part, dataset_folder, row_limit, 0, item, account=account, owners=owners)
+            )
 
         part_count = len(parts_payload)
         schema = item.get("schema") or {
@@ -545,7 +578,8 @@ class DatasetPreviewService:
         }
 
     def _preview_one_part(
-        self, part: dict[str, Any], dataset_folder: Path, row_limit: int, offset: int, item: dict[str, Any]
+        self, part: dict[str, Any], dataset_folder: Path, row_limit: int, offset: int, item: dict[str, Any],
+        *, account, owners=(),
     ) -> dict[str, Any]:
         """Preview a single bundle part at ``offset``, tagged with its label/format/kind.
 
@@ -554,7 +588,8 @@ class DatasetPreviewService:
         is the dataset's folder, resolved. The part is read only when its file is a
         regular file inside that folder, not a link, the rule staging and
         ``curio_load_data`` find parts by (``catalog_helpers.bundle_part_file``);
-        any other shows as not available.
+        any other shows as not available. A read of it is made for *account*
+        and *owners*, as ``reads.read`` takes them.
         """
         from utk_curio.sandbox.util.catalog_helpers import bundle_part_file
 
@@ -566,7 +601,9 @@ class DatasetPreviewService:
             if fmt == "csv":
                 part_preview = self._preview_csv(part_path, row_limit, offset, sub_item)
             elif fmt == "parquet":
-                part_preview = self._preview_parquet(part_path, row_limit, offset, sub_item)
+                part_preview = self._preview_parquet(
+                    part_path, row_limit, offset, sub_item, account=account, owners=owners,
+                )
             elif fmt == "geojson":
                 part_preview = self._preview_geojson(part_path, row_limit, offset, sub_item)
             elif fmt == "geotiff":
@@ -581,7 +618,9 @@ class DatasetPreviewService:
                     "message": "Raster preview is not available in the catalog yet.",
                 }
             else:
-                part_preview = self._preview_json(part_path, row_limit, offset, sub_item)
+                part_preview = self._preview_json(
+                    part_path, row_limit, offset, sub_item, account=account, owners=owners,
+                )
         else:
             part_preview = {
                 "schema": {"fields": []},
@@ -601,11 +640,13 @@ class DatasetPreviewService:
         }
 
     def _preview_bundle_part(
-        self, bundle_path: Path, part_index: int, row_limit: int, offset: int, item: dict[str, Any]
+        self, bundle_path: Path, part_index: int, row_limit: int, offset: int, item: dict[str, Any],
+        *, account, owners=(),
     ) -> dict[str, Any]:
         """Paginate one part of a bundle. Returns that part's table preview (the
         same shape as a single-file preview) so a bundle tab can page through all
-        of its rows, with ``partIndex``/``bundle`` echoed so the client can route it."""
+        of its rows, with ``partIndex``/``bundle`` echoed so the client can route it.
+        The part is read for *account* and *owners* (:meth:`_preview_one_part`)."""
         not_found = {
             "schema": {"fields": []},
             "rows": [],
@@ -631,7 +672,9 @@ class DatasetPreviewService:
             return not_found
 
         dataset_folder = bundle_path.parent.parent.resolve()
-        preview = self._preview_one_part(part, dataset_folder, row_limit, offset, item)
+        preview = self._preview_one_part(
+            part, dataset_folder, row_limit, offset, item, account=account, owners=owners,
+        )
         return {**preview, "bundle": True, "partIndex": part_index}
 
     def _preview_csv(self, path: Path, row_limit: int, offset: int, item: dict[str, Any]) -> dict[str, Any]:
@@ -746,15 +789,18 @@ class DatasetPreviewService:
         offset: int,
         item: dict[str, Any],
         part_index: int | None = None,
+        *,
+        account,
+        owners=(),
     ) -> dict[str, Any]:
         """A page of the JSON file at *path*, as the read ``json.preview``
-        makes it (:func:`_json_page`): computed dict/list outputs
-        (``.json.zlib``) decompress transparently, up to the size
-        ``file_meta.MAX_PARSED_COUNT_BYTES`` names."""
+        makes it for *account* and *owners* (:func:`_json_page`): computed
+        dict/list outputs (``.json.zlib``) decompress transparently, up to
+        the size ``file_meta.MAX_PARSED_COUNT_BYTES`` names."""
         from utk_curio.sandbox.reads import ReadRefused
 
         try:
-            page = _json_page(path, row_limit, offset, part_index)
+            page = _json_page(path, row_limit, offset, part_index, account=account, owners=owners)
         except Exception as exc:  # noqa: BLE001
             return {
                 "schema": item.get("schema") or {"fields": []},
@@ -791,19 +837,22 @@ class DatasetPreviewService:
 
     def _preview_parquet(
         self, path: Path, row_limit: int, offset: int, item: dict[str, Any], *,
-        collection: dict[str, Any] | None = None,
+        collection: dict[str, Any] | None = None, account, owners=(),
     ) -> dict[str, Any]:
         """*collection*, for a collection's index, is its ``id`` and its
         ``entry``, where its files are: the page shows its rows as node code
         gets them. A GeoParquet file's page is read by the read
-        ``geo.preview`` (``backend/app/reads.py``), any other file's here,
-        by the same function (``tabular_preview.preview_parquet_file``)."""
+        ``geo.preview`` (``backend/app/reads.py``), made for *account* and
+        *owners* (:func:`_geo_page`), any other file's here, by the same
+        function (``tabular_preview.preview_parquet_file``)."""
         from utk_curio.sandbox.util.parsers import parquet_is_geo
         from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
 
         try:
             if parquet_is_geo(path):
-                rows, total_rows, parsed = _geo_page(path, row_limit, offset, collection)
+                rows, total_rows, parsed = _geo_page(
+                    path, row_limit, offset, collection, account=account, owners=owners,
+                )
             else:
                 rows, total_rows, parsed = preview_parquet_file(
                     path,

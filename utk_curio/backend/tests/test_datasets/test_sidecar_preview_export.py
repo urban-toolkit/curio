@@ -119,7 +119,7 @@ def test_the_first_rows_that_a_fresh_process_samples_show_periods_and_intervals(
     sampler = (
         "import json, sys\n"
         "from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService\n"
-        "print(json.dumps(DatasetPreviewService().first_rows(sys.argv[1], 'parquet', limit=2)))\n"
+        "print(json.dumps(DatasetPreviewService().first_rows(sys.argv[1], 'parquet', limit=2, account=None)))\n"
     )
     root = Path(__file__).resolve().parents[4]
 
@@ -147,8 +147,8 @@ def test_the_first_rows_of_a_saved_table_with_no_columns_hold_nothing(tmp_path, 
     assert filename is not None, "a table with no columns did not save"
     path = tmp_path / filename
 
-    assert DatasetPreviewService().first_rows(path, "parquet", limit=2) == [{}, {}]
-    assert DatasetPreviewService().first_rows(path, "parquet", limit=5) == [{}, {}, {}]
+    assert DatasetPreviewService().first_rows(path, "parquet", limit=2, account=None) == [{}, {}]
+    assert DatasetPreviewService().first_rows(path, "parquet", limit=5, account=None) == [{}, {}, {}]
 
 
 def test_the_first_rows_of_an_uploaded_table_with_an_index_of_text_show_it_as_the_preview_does(tmp_path):
@@ -168,7 +168,7 @@ def test_the_first_rows_of_an_uploaded_table_with_an_index_of_text_show_it_as_th
 
     assert parsed["columns"] == ["index"]
     assert rows == [{"index": "a"}, {"index": "b"}]
-    assert DatasetPreviewService().first_rows(path, "parquet", limit=2) == rows
+    assert DatasetPreviewService().first_rows(path, "parquet", limit=2, account=None) == rows
 
 
 _TRIPS = pd.DataFrame({"borough": ["Bronx", "Queens", "Bronx", "Kings"], "mode": ["bike", "bus", "bus", "bike"], "n": [1, 2, 3, 4]})
@@ -208,7 +208,7 @@ def test_the_first_rows_of_an_uploaded_table_show_its_index_levels_as_the_previe
     frame.to_parquet(path)
 
     rows, _total, parsed = preview_parquet_file(path, row_limit=3)
-    first = DatasetPreviewService().first_rows(path, "parquet", limit=3)
+    first = DatasetPreviewService().first_rows(path, "parquet", limit=3, account=None)
 
     assert parsed["indexColumns"] == levels
     assert [list(row)[: len(levels)] for row in rows] == [levels] * 3
@@ -240,7 +240,7 @@ def test_every_page_of_a_saved_table_shows_the_index_levels_its_file_stores(tmp_
     assert (total, parsed["indexColumns"], parsed["columns"]) == (51, ["index"], ["index", "v"])
     assert last_page == [{"index": "a", "v": 50}]
 
-    first = DatasetPreviewService().first_rows(path, "parquet", limit=2)
+    first = DatasetPreviewService().first_rows(path, "parquet", limit=2, account=None)
     assert [list(row) for row in first] == [list(row) for row in first_page]
 
 
@@ -323,7 +323,7 @@ def test_every_page_of_an_uploaded_table_whose_level_is_named_as_a_reader_calls_
         assert (parsed["indexColumns"], parsed["columns"]) == (levels, columns), offset
         assert [list(row) for row in answer["rows"]] == [columns] * len(rows), offset
         pages.append(rows)
-    assert DatasetPreviewService().first_rows(path, "parquet", limit=2) == pages[0]
+    assert DatasetPreviewService().first_rows(path, "parquet", limit=2, account=None) == pages[0]
     assert index_column_names(pd.read_parquet(path)) == levels
 
 
@@ -383,7 +383,7 @@ def test_the_first_rows_of_a_saved_table_decode_what_its_record_lists_as_the_pre
 
     rows, _total, _parsed = preview_parquet_file(path, row_limit=limit)
 
-    assert DatasetPreviewService().first_rows(path, "parquet", limit=limit) == rows
+    assert DatasetPreviewService().first_rows(path, "parquet", limit=limit, account=None) == rows
 
 
 @pytest.mark.parametrize(
@@ -427,7 +427,7 @@ def test_the_first_rows_decode_no_label_of_a_listed_level_past_their_rows_but_th
 
     monkeypatch.setattr(codec, "_decode_object_cell_from_parquet", counted)
 
-    first = DatasetPreviewService().first_rows(path, "parquet", limit=3)
+    first = DatasetPreviewService().first_rows(path, "parquet", limit=3, account=None)
 
     assert first == rows
     assert len(decoded) == decodes
@@ -449,7 +449,7 @@ def test_the_first_rows_keep_a_listed_level_as_text_for_a_dict_past_the_first_ba
     rows, _total, _parsed = preview_parquet_file(path, row_limit=3)
 
     assert [row["zip"] for row in rows] == ["0", "1", "2"]
-    assert DatasetPreviewService().first_rows(path, "parquet", limit=3) == rows
+    assert DatasetPreviewService().first_rows(path, "parquet", limit=3, account=None) == rows
 
 
 def test_an_uploaded_index_of_integers_with_a_missing_value_is_named_by_every_reader(tmp_path):
@@ -468,7 +468,7 @@ def test_an_uploaded_index_of_integers_with_a_missing_value_is_named_by_every_re
     _TRIPS.set_axis(pd.Index(pd.array([1, None, 3, 4], dtype="Int64"))).to_parquet(path)
 
     pages = [preview_parquet_file(path, row_limit=2, offset=offset) for offset in (0, 2)]
-    first = DatasetPreviewService().first_rows(path, "parquet", limit=2)
+    first = DatasetPreviewService().first_rows(path, "parquet", limit=2, account=None)
 
     assert [parsed["indexColumns"] for _rows, _total, parsed in pages] == [["index"], ["index"]]
     assert [list(row) for row in first] == [list(row) for row in pages[0][0]]
@@ -500,7 +500,7 @@ def test_a_saved_level_named_by_a_numpy_float_is_decoded_by_every_reader(tmp_pat
     assert rows == [{"0.1": 1, "v": 1}, {"0.1": "a", "v": 2}, {"0.1": 2, "v": 3}]
     assert list(read_dataset(str(path), "parquet").index) == [1, "a", 2]
     assert list(parsers.load_dataset_parquet(path).index) == [1, "a", 2]
-    assert DatasetPreviewService().first_rows(path, "parquet", limit=3) == rows
+    assert DatasetPreviewService().first_rows(path, "parquet", limit=3, account=None) == rows
 
 
 def _installed(frame):
@@ -609,7 +609,7 @@ def test_the_first_rows_of_a_saved_geo_table_show_no_index_as_the_preview_does(t
     path = tmp_path / filename
 
     rows, _total, _parsed = preview_parquet_file(path, row_limit=3)
-    first = DatasetPreviewService().first_rows(path, "parquet", limit=3)
+    first = DatasetPreviewService().first_rows(path, "parquet", limit=3, account=None)
 
     assert [list(row) for row in first] == [list(row) for row in rows]
     assert [{k: v for k, v in row.items() if k != "geometry"} for row in first] == [
@@ -646,7 +646,7 @@ def test_the_first_rows_of_a_parquet_whose_geo_key_geopandas_refuses_show_its_in
     pq.write_table(table, path)
 
     rows, _total, parsed = preview_parquet_file(path, row_limit=2)
-    first = DatasetPreviewService().first_rows(path, "parquet", limit=2)
+    first = DatasetPreviewService().first_rows(path, "parquet", limit=2, account=None)
 
     assert parsed["indexColumns"] == ["name"]
     assert [list(row) for row in first] == [list(row) for row in rows]
@@ -693,7 +693,7 @@ def test_the_preview_reads_a_geoparquet_whose_geo_key_is_in_its_footer_alone_as_
     assert pq.read_metadata(path).metadata[b"geo"] == geo
 
     rows, _total, parsed = preview_parquet_file(path, row_limit=2)
-    first = DatasetPreviewService().first_rows(path, "parquet", limit=2)
+    first = DatasetPreviewService().first_rows(path, "parquet", limit=2, account=None)
 
     assert parsed["indexColumns"] == []
     assert [row["geometry"] for row in rows] == ["POINT (0 0)", "POINT (1 1)"]

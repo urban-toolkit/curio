@@ -24,7 +24,8 @@ Each read is made for an account, as the sandbox's other reads are
 (``sandbox_client.sandbox_request``): by default the account signed in to
 the request the read serves, and for an editor the owner of the dataflow
 the request names invited, her account after his (:func:`_made_for`). A
-read made outside a request names its account, or None on purpose.
+read made outside a request names its account, with the accounts whose
+files it reads for it, or None on purpose.
 """
 from __future__ import annotations
 
@@ -61,15 +62,17 @@ TIMEOUT_SECONDS = 600
 CHUNK_BYTES = 1 << 20
 
 
-def read(kind, files, options=None, *, into=None, account=FOR_THE_REQUEST):
+def read(kind, files, options=None, *, into=None, account=FOR_THE_REQUEST, owners=()):
     """The answer of the read *kind* of *files*, paths or files the read
     takes open (:func:`held_file`), with *options*: by
     the sandbox when isolation is on, else here. A read that writes a file,
     a zip, writes it to the path *into*.
 
-    The sandbox makes the read for *account*, a storage key, or for no
-    account with None; by default for the account of the request the read
-    serves (:func:`_made_for`).
+    The sandbox makes the read for *account*, a storage key, and for the
+    accounts whose files it reads for it, *owners*, their storage keys, as
+    a node run names them (``runner.run_account``), or for no account with
+    None; by default for the account of the request the read serves, which
+    names its owners too (:func:`_made_for`).
 
     Raises ``reads.ReadRefused`` with the status and words a read answered
     with, 503 ``runner-unavailable`` for one the sandbox could not make now
@@ -83,8 +86,8 @@ def read(kind, files, options=None, *, into=None, account=FOR_THE_REQUEST):
 
     options = dict(options or {})
     if isolation_on():
-        key, owners = _made_for(kind, account)
-        return _read_by_the_sandbox(kind, files, options, into, account=key, owners=owners)
+        key, read_owners = _made_for(kind, account, owners)
+        return _read_by_the_sandbox(kind, files, options, into, account=key, owners=read_owners)
     return _read_here(kind, files, options, into)
 
 
@@ -126,10 +129,10 @@ def not_made_now(failed) -> bool:
     return isinstance(failed, ReadRefused) and failed.status >= 500 and not ended_without_a_result(failed)
 
 
-def _made_for(kind, account) -> tuple:
+def _made_for(kind, account, owners=()) -> tuple:
     """``(key, owners)``: the account the read *kind* is made for, and the
-    accounts whose files it reads for it. *account* as its caller names it,
-    with no owners; by default (:data:`FOR_THE_REQUEST`) the account signed
+    accounts whose files it reads for it. *account* and *owners* as its
+    caller names them; by default (:data:`FOR_THE_REQUEST`) the account signed
     in to the request in hand, as its node runs name it
     (``node_exec.exec_user_key``), the hosted guests' for a hosted guest, as
     their runs run as it (``exec_collections.read_account``), and, for an
@@ -138,7 +141,7 @@ def _made_for(kind, account) -> tuple:
     read her files (``node_exec.owners_packages_for``). With no account
     signed in, or no request, the read is no account's, which the log says."""
     if account is not FOR_THE_REQUEST:
-        return account, ()
+        return account, tuple(owners)
     from flask import g, has_request_context
 
     if not has_request_context():
