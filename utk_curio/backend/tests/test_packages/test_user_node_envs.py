@@ -133,6 +133,33 @@ class TestWhereTheDepsLand:
         }
         assert set(modes.values()) == {oct(0o755)}, modes
 
+    def test_a_link_put_in_place_of_a_folder_it_made_is_not_followed(self, launch_tree, tmp_path, monkeypatch):
+        """A link put in place of the account's library folder once it is
+        made, before its mode is set, is not followed: what the link leads to
+        keeps its mode, and the folder is not handed back."""
+        tree = rt.user_node_overlay_dir("7")
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        os.chmod(elsewhere, 0o700)
+        real_mkdir = os.mkdir
+
+        def made_then_swapped(path, mode=0o777, *, dir_fd=None):
+            real_mkdir(path, mode, dir_fd=dir_fd)
+            if os.fspath(path) == os.fspath(tree):
+                os.rmdir(path)
+                os.symlink(elsewhere, path)
+
+        refused = None
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "mkdir", made_then_swapped)
+            try:
+                rt.make_user_node_overlay_dir("7")
+            except OSError as error:
+                refused = error
+
+        assert oct(stat.S_IMODE(elsewhere.stat().st_mode)) == oct(0o700), "the mode was set through the link"
+        assert refused is not None, "a link in place of the folder it made was handed back as the folder"
+
     def test_two_users_get_two_trees(
         self, isolated, pip_calls, probe_says_missing, launch_tree,
     ):

@@ -112,6 +112,11 @@ _OVERLAY_DIRNAME = "package-backend-overlays"
 # able to read it. ``isolation.supervisor`` spells this too; the two are pinned
 # together by test.
 _USER_NODE_OVERLAY_SUBDIR = "exec-overlays"
+#: How :func:`make_user_node_overlay_dir` opens a folder it made, to set its
+#: mode: the folder itself, never a link in its place, as ``exec_folders``
+#: opens a folder.
+_MADE_FOLDER = (os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0))
 
 #: dev/92 B-3 — the crash-loop quarantine breaker. Counted per
 #: (user, package, handler): only INFRASTRUCTURE failures count
@@ -285,7 +290,9 @@ def make_user_node_overlay_dir(user_key: str) -> Path:
     folder above it that is not there either, ``0755`` whatever the creation
     mask: every account's runs read the libraries, and only the server writes
     them or the folders that hold them. A folder that is there keeps its
-    mode."""
+    mode. Each folder it made is given its mode through a descriptor of that
+    folder, opened without following a link: a link put in its place raises
+    ``OSError``, and what it leads to keeps its mode."""
     overlay = user_node_overlay_dir(user_key)
     missing = []
     folder = overlay
@@ -297,7 +304,11 @@ def make_user_node_overlay_dir(user_key: str) -> Path:
             os.mkdir(made, 0o700)
         except FileExistsError:
             continue  # made by another start or request: it keeps its mode
-        os.chmod(made, 0o755)
+        fd = os.open(made, _MADE_FOLDER)
+        try:
+            os.fchmod(fd, 0o755)
+        finally:
+            os.close(fd)
     return overlay
 
 
