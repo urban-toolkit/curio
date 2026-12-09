@@ -341,9 +341,11 @@ def prepare_user_overlay_dir(path, *, exec_uid=None):
     account's runs read it and none writes it. ``exec_uid`` is accepted so
     the caller does not have to know that.
 
-    The mode is set through a descriptor of the folder, opened without
-    following a link: where a link stands in the folder's place, what it
-    leads to keeps its mode. A mode that cannot be set is left as it is.
+    Its mode is set through a descriptor of the folder, opened without
+    following a link, 0755 whatever the creation mask, where it leaves the
+    sandbox the read of the folder: where a link stands in the folder's
+    place, what it leads to keeps its mode. A folder that cannot be opened
+    so, or whose mode cannot be set, keeps the mode it has.
     """
     os.makedirs(path, exist_ok=True)
     if sys.platform == "win32":
