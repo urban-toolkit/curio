@@ -670,8 +670,10 @@ def read(run: RunSkills, params) -> tuple[str, str]:
     the run's catalog, wrapped as :func:`content` gives it, or one of its
     files when ``path`` names one. A skill or file the conversation holds
     already is answered with a line that says so instead of its text, and
-    what is loaded is recorded on *run*. A name the catalog does not list,
-    or a path the skill holds no file at, is refused (``refused``)."""
+    what is loaded is recorded on *run* once its text is read: a read that
+    raises records nothing, so its retry reads it. A name the catalog does
+    not list, or a path the skill holds no file at, is refused
+    (``refused``)."""
     params = params if isinstance(params, dict) else {}
     listed = {skill.name: skill for skill in run.catalog}
     name = params.get("name")
@@ -682,14 +684,15 @@ def read(run: RunSkills, params) -> tuple[str, str]:
     if path is None or path == "":
         if run.holds(name):
             return "ok", agent_text.message("skills.already-loaded", name=name)
+        text = content(skill, readable=True)
         run.loaded.append(name)
-        return "ok", content(skill, readable=True)
+        return "ok", text
     if not isinstance(path, str) or path not in skill.files:
         return "refused", agent_text.message(
             "skills.no-such-file", name=name, path=repr(path), files=", ".join(skill.files) or "none",
         )
     if (name, path) in run.files_read:
         return "ok", agent_text.message("skills.file-already-read", name=name, path=path)
-    run.files_read.append((name, path))
     text = tools._truncate((skill.folder / path).read_text(encoding="utf-8", errors="replace").rstrip("\n"))
+    run.files_read.append((name, path))
     return "ok", f"<skill_file name={quoteattr(name)} path={quoteattr(path)}>\n{text}\n</skill_file>"

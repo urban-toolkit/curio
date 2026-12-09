@@ -205,19 +205,10 @@ reads that wait at most the check's limit, and no request sent again
 what failed is read by its kind and status, never its text.
 
 **Where a user's endpoint may be.** Every client of a provider's SDK is made
-by :func:`_sdk`. On a hosted stack (``--deploy``), a client for a
-configuration a user chose, not one of this Curio's own endpoints, sends each
-request through ``llm_egress``'s transport, which resolves its host once,
-sends nothing unless every address it resolves to is public, and connects to
-an address it checked. A refused request answers ``llm_egress.refusal()``
-alone, before any key or text of the failure is read: a turn and a stream
-raise :class:`llm_egress.LlmAddressRefused`, the native-tools trial answers
-unanswered, and a listing raises :class:`ModelListingUnavailable` with those
-words. A refused OpenAI-compatible request is not asked again
-(:func:`_ask_for_stream` raises it at once), and a listing on such a
-configuration is asked once unless its caller names its retries. An
-Anthropic turn, whole or streamed, keeps its SDK's retries, and each of its
-tries looks the host up again and is refused (:func:`_anthropic_client`).
+by :func:`_sdk`. An OpenAI-compatible configuration a user chose sends each
+request to the server its base URL names, at any address, as this Curio's own
+endpoints do; an Anthropic or Gemini one sends to its provider's own API
+(:func:`_provider_base_url`).
 
 The words the trial and the check send, the trial's tool's description among
 them, are sections of the base entry's :data:`CHECKS_PAGE`, read through
@@ -246,7 +237,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
 from utk_curio.backend.app.agents.domain import agent_text
-from utk_curio.backend.app.agents.infrastructure import llm_egress
 from utk_curio.backend.app.common import service_checks, sink_keys
 from utk_curio.backend.app.monitor import llm_performance as monitor_llm_performance
 from utk_curio.common.redaction import map_texts
@@ -729,65 +719,47 @@ def _provider_base_url(config: ProviderConfig) -> str:
     return _ANTHROPIC_BASE_URL if (config.api_type or "").strip() == "anthropic" else _GEMINI_BASE_URL
 
 
-def _sdk(kind: str, config: ProviderConfig, **settings):
-    """A client of a provider's SDK for a request on *config*: ``"openai"``
-    (an OpenAI-compatible endpoint), ``"anthropic"`` or ``"gemini"``, made
-    with *settings*. The one place in Curio such a client is made, for a
-    turn, whole or streamed, the native-tools trial, a listing of the models
-    and /monitor's check of a model alike.
-
-    On a configuration whose requests go through the address check
-    (``llm_egress.guarded``: a user's own, on a hosted stack), the client
-    sends through ``llm_egress``'s transport: OpenAI's and Anthropic's
-    through their SDK's ``DefaultHttpxClient`` made with it, Gemini's
-    through an httpx2 client of its own in its ``HttpOptions``, whose other
-    options, the timeout among them, are kept. Any other configuration's
-    client is made with *settings* as they are.
+def _sdk(kind: str, **settings):
+    """A client of a provider's SDK: ``"openai"`` (an OpenAI-compatible
+    endpoint), ``"anthropic"`` or ``"gemini"``, made with *settings*. The
+    one place in Curio such a client is made, for a turn, whole or streamed,
+    the native-tools trial, a listing of the models and /monitor's check of
+    a model alike.
 
     A client made for a call under a bound is closed when the call ends
     (:meth:`_Call.closes`), so neither its SDK nor Curio sends the request
     again, and sends through an HTTP client that hands the call each
     connection it opens, as it opens it (:func:`_shut_at_its_end`): the
     call's end shuts it, whether its server began to answer or not. That
-    client is the one a guarded configuration's requests go through, else
-    its SDK's ``DefaultHttpxClient``, or for Gemini an httpx2 client of its
-    own, closed with the call, with no wait of its own, as the SDK names
-    each request's."""
-    guarded = llm_egress.guarded(config)
+    client is its SDK's ``DefaultHttpxClient``, or for Gemini an httpx2
+    client of its own, closed with the call, with no wait of its own, as the
+    SDK names each request's, in its ``HttpOptions``, whose other options,
+    the timeout among them, are kept. A client made outside a bound is made
+    with *settings* as they are."""
     call = _current_call()
     hooks = {"request": [_shut_at_its_end]} if call is not None else None
-    made_with: dict = {}
-    if guarded:
-        made_with.update(transport=llm_egress.transport_for(config), trust_env=False)
-    if hooks is not None:
-        made_with["event_hooks"] = hooks
     if kind == "gemini":
         from google import genai
 
-        http_client = None
-        if guarded:
-            http_client = llm_egress.http_client(config)
-        elif hooks is not None:
+        if hooks is not None:
             import httpx2
 
             http_client = httpx2.Client(timeout=None)
-        if http_client is not None:
-            if hooks is not None:
-                http_client.event_hooks = hooks
-                call.closes(http_client.close)
+            http_client.event_hooks = hooks
+            call.closes(http_client.close)
             settings["http_options"] = settings["http_options"].model_copy(update={"httpx_client": http_client})
         client = genai.Client(**settings)
     elif kind == "anthropic":
         import anthropic
 
-        if made_with:
-            settings["http_client"] = anthropic.DefaultHttpxClient(**made_with)
+        if hooks is not None:
+            settings["http_client"] = anthropic.DefaultHttpxClient(event_hooks=hooks)
         client = anthropic.Anthropic(**settings)
     else:
         import openai
 
-        if made_with:
-            settings["http_client"] = openai.DefaultHttpxClient(**made_with)
+        if hooks is not None:
+            settings["http_client"] = openai.DefaultHttpxClient(event_hooks=hooks)
         client = openai.OpenAI(**settings)
     if call is not None:
         call.closes(getattr(client, "close", None))
@@ -800,15 +772,8 @@ def _anthropic_client(config: ProviderConfig, **settings):
     streamed, with the lookup of its model's longest reply on a copy of the
     turn's client (:func:`_anthropic_max_tokens`), /monitor's check of a
     model and a listing of the models, each sent to
-    :func:`_provider_base_url`.
-
-    A turn's client, whole or streamed, keeps the SDK's own retries, for an
-    overloaded server or a 5xx. The SDK tries a request again after any
-    error of its transport as well, so a turn the address check refuses
-    (``llm_egress``) is looked up again at each of the SDK's tries, at most
-    ``max_retries`` and one, and refused at each before any connection: it
-    is never sent, and the turn raises :class:`llm_egress.LlmAddressRefused`."""
-    return _sdk("anthropic", config, api_key=config.api_key, base_url=_provider_base_url(config), **settings)
+    :func:`_provider_base_url`."""
+    return _sdk("anthropic", api_key=config.api_key, base_url=_provider_base_url(config), **settings)
 
 
 def _anthropic_max_tokens(config: ProviderConfig, client) -> int:
@@ -816,15 +781,12 @@ def _anthropic_max_tokens(config: ProviderConfig, client) -> int:
     limit: its model's longest reply, as Anthropic's Models API lists it
     (``models.retrieve``, its ``max_tokens``), per model and base URL. It is
     asked on the turn's own *client*, so on its key, its base URL and its
-    HTTP client, through the address check when the turn goes through it
-    (``llm_egress``), with no retry and within :data:`_ANTHROPIC_LISTING_S`.
+    HTTP client, with no retry and within :data:`_ANTHROPIC_LISTING_S`.
     A listing that answered is kept for the process, and a model it gives no
     number for gets :data:`ANTHROPIC_FALLBACK_MAX_TOKENS`. A listing that
     fails gets the fallback too, and its model is asked again once
     :data:`_ANTHROPIC_LOOKUP_RETRY_S` have passed: whatever the listing
-    raises stays here, so the turn is asked all the same, but a refusal of
-    the address check, which the turn's own request would meet too. That is
-    raised, and nothing is kept."""
+    raises stays here, so the turn is asked all the same."""
     key = (config.model, _provider_base_url(config))
     with _anthropic_maxima_lock:
         known = _anthropic_maxima.get(key)
@@ -838,9 +800,7 @@ def _anthropic_max_tokens(config: ProviderConfig, client) -> int:
             client.with_options(timeout=_ANTHROPIC_LISTING_S, max_retries=0).models.retrieve(config.model),
             "max_tokens", None,
         )
-    except Exception as exc:  # noqa: BLE001 - a listing that fails gives the fallback
-        if llm_egress.refused(exc):
-            raise
+    except Exception:  # noqa: BLE001 - a listing that fails gives the fallback
         with _anthropic_maxima_lock:
             _anthropic_failed_at[key] = _lookup_clock()
         return ANTHROPIC_FALLBACK_MAX_TOKENS
@@ -1200,7 +1160,7 @@ def _gemini_client(config: ProviderConfig, seconds: float):
     from google.genai import types
 
     return _sdk(
-        "gemini", config,
+        "gemini",
         api_key=(config.api_key or "").strip() or "no-key",
         vertexai=False,
         http_options=types.HttpOptions(
@@ -1540,8 +1500,6 @@ def run_chat_turn(
     except CallEnded:
         raise
     except Exception as exc:
-        if llm_egress.refused(exc):
-            raise llm_egress.LlmAddressRefused() from None
         # With a key sent, no failure it was raised in goes on with it.
         cause = None if keys else exc
         if _too_long(exc):
@@ -1707,7 +1665,7 @@ def _openai_events(config, messages, max_output_tokens, usage_out, tools, tool_c
               "timeout": openai.Timeout(first_chunk_s, connect=_CONNECT_S)}
     if config.base_url:
         kwargs["base_url"] = config.base_url
-    client = _sdk("openai", config, **kwargs)
+    client = _sdk("openai", **kwargs)
     create_kwargs = {
         "model": config.model,
         "messages": _openai_messages(messages),
@@ -1811,8 +1769,6 @@ def _ask_for_stream(client, create_kwargs, first_chunk_s: float, *, resend: bool
                 raise
             wait = _asked_wait(exc.response, wait)
         except openai.APIConnectionError as exc:  # APITimeoutError is one
-            if llm_egress.refused(exc):
-                raise  # never sent, and never sent again
             if _read_timed_out(exc):
                 raise _stopped_sending(first_chunk_s, began=False) from exc
             if wait is None:
@@ -2385,8 +2341,6 @@ def stream_chat_turn(
         except CallEnded:
             raise
         except Exception as exc:
-            if llm_egress.refused(exc):
-                raise llm_egress.LlmAddressRefused() from None
             if not started and _too_long(exc):
                 raise ContextWindowExceeded(keys.text(_redacted(exc, config))) from (None if keys else exc)
             if tools and not started and _status_code_of(exc) in (400, 422):
@@ -2612,8 +2566,6 @@ def probe_native_tools(config: ProviderConfig, usage_out: dict | None = None) ->
             ),
         )
     except Exception as exc:  # noqa: BLE001 - every failure is an answer here
-        if llm_egress.refused(exc):
-            return None, llm_egress.refusal(), TRIAL_UNANSWERED
         if _status_code_of(exc) in (400, 422):
             return False, f"the endpoint refused a tool: {_redacted(exc, config)}", TRIAL_REFUSED
         return None, f"could not ask the endpoint: {_redacted(exc, config)}", TRIAL_UNANSWERED
@@ -2661,8 +2613,6 @@ def list_provider_models(config: ProviderConfig, *, timeout: float = 20.0,
     Raises :class:`ModelListingUnavailable` when the endpoint cannot answer. The
     caller decides what to do about that; ``model_catalog`` holds the fallback.
     """
-    if max_retries is None and llm_egress.guarded(config):
-        max_retries = 0  # a listing through the address check is asked once
     retries = {} if max_retries is None else {"max_retries": max_retries}
     api_type = (config.api_type or "").strip()
 
@@ -2703,11 +2653,9 @@ def list_provider_models(config: ProviderConfig, *, timeout: float = 20.0,
         kwargs: dict = {"api_key": config.api_key, "timeout": timeout, **retries}
         if config.base_url:
             kwargs["base_url"] = config.base_url
-        listing = _sdk("openai", config, **kwargs).models.list()
+        listing = _sdk("openai", **kwargs).models.list()
         return sorted({m.id for m in listing.data if getattr(m, "id", None)})
     except Exception as exc:  # noqa: BLE001 - every SDK failure is one answer here
-        if llm_egress.refused(exc):
-            raise ModelListingUnavailable(llm_egress.refusal()) from exc
         # A rejected key, an unreachable host and an endpoint without a models
         # route all mean "cannot offer a live choice".
         raise ModelListingUnavailable(f"Could not list models: {_redacted(exc, config)}") from exc

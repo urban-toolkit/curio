@@ -180,7 +180,7 @@ export function useDiscoverySearch(
     let timer: ReturnType<typeof setTimeout>;
     setLoading(true);
 
-    const run = (polls: number) => {
+    const run = (polls: number, rescanPolls: number) => {
       const request = sourceDir
         ? discoveryCatalogApi.searchSource(
             sourceDir,
@@ -199,11 +199,17 @@ export function useDiscoverySearch(
           setSearched(true);
           setLoading(false);
           // A storage source on its first scan answers "scanning": asked
-          // again, quietly, until its rows are in, so they join the results
-          // without a new query.
+          // again, quietly, up to MAX_SEARCH_SCAN_POLLS times, so its rows
+          // join the results without a new query. One whose scan failed
+          // answers "failed" with `rescanning` while its new scan runs: asked
+          // again a few times, so a source whose new scan ends within those
+          // asks shows its rows too.
           const scanning = !sourceDir && res.sources.some((leg) => leg.status === "scanning");
-          if (scanning && polls < MAX_SEARCH_SCAN_POLLS) {
-            timer = setTimeout(() => run(polls + 1), SCAN_POLL_MS);
+          const rescanning = !sourceDir && res.sources.some((leg) => leg.rescanning === true);
+          const again = scanning || (rescanning && rescanPolls < MAX_SEARCH_RESCAN_POLLS);
+          if (again && polls < MAX_SEARCH_SCAN_POLLS) {
+            const next = rescanning ? rescanPolls + 1 : rescanPolls;
+            timer = setTimeout(() => run(polls + 1, next), SCAN_POLL_MS);
           }
         })
         .catch((err: Error) => {
@@ -216,7 +222,7 @@ export function useDiscoverySearch(
           setSearched(true);
         });
     };
-    timer = setTimeout(() => run(0), SEARCH_DEBOUNCE_MS);
+    timer = setTimeout(() => run(0, 0), SEARCH_DEBOUNCE_MS);
 
     return () => {
       cancelled = true;
@@ -270,6 +276,10 @@ export function useDiscoverySearch(
 const SCAN_POLL_MS = 1000;
 /** How many times a federated search asks again for a source being scanned. */
 const MAX_SEARCH_SCAN_POLLS = 30;
+/** How many of those it asks for a source whose failed scan runs again
+ *  (`rescanning`): each search starts a failed scan again, so a source that
+ *  keeps failing reads `rescanning` on every answer. */
+const MAX_SEARCH_RESCAN_POLLS = 5;
 /** A storage search is answered from memory, so it only waits out typing. */
 const STORAGE_DEBOUNCE_MS = 150;
 

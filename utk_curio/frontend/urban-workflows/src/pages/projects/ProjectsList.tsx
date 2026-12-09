@@ -30,6 +30,7 @@ import DataflowCategoriesDialog from "../../components/projects/DataflowCategori
 import { UNREADABLE_FILE_MESSAGE } from "../../utils/dataflowImport";
 import { backendUrl } from "../../utils/backendUrl";
 import { countLabel } from "../../utils/countLabel";
+import { copyDataflow, sayFilesNotCopied } from "../../utils/dataflowCopies";
 import { askAgain } from "../../utils/askAgain";
 import { mayPassAgain } from "../../utils/authApi";
 import { reportHandledError } from "../../utils/clientErrorReporter";
@@ -286,12 +287,14 @@ const ProjectsList: React.FC = () => {
       showToast(hostedGuestSignInNote("duplicate dataflows"), "warning");
       return;
     }
-    try {
-      await projectsApi.duplicate(project.id);
-      loadProjects();
-    } catch (err) {
-      console.error("Duplicate failed:", err);
-    }
+    // Where the files of its outputs could not be copied, the copy has none
+    // of them, and the toast says why, as Save a copy's does; a refused
+    // Duplicate says why too (``copyDataflow``).
+    const copy = await copyDataflow(() => projectsApi.duplicate(project.id), showToast, {
+      made: `Duplicated "${project.name}"`,
+      failed: "Duplicate failed",
+    });
+    if (copy) loadProjects();
   };
 
   const performDelete = async (project: ProjectSummary) => {
@@ -359,7 +362,15 @@ const ProjectsList: React.FC = () => {
       try {
         const trillSpec = await notebookToTrill(json, backendUrl());
         const name = file.name.replace(/\.ipynb$/i, "");
-        await projectsApi.create({ name, spec: trillSpec as unknown as Record<string, unknown>, outputs: [] });
+        const made = await projectsApi.create({
+          name,
+          spec: trillSpec as unknown as Record<string, unknown>,
+          outputs: [],
+        });
+        // The new dataflow lacks each dataset the account adds to all its
+        // dataflows whose files could not be copied, and the toast says why,
+        // as Duplicate's does (``sayFilesNotCopied``).
+        sayFilesNotCopied(made, showToast, `Imported "${made.name || name}"`);
         loadProjects();
       } catch (err) {
         // Was console-only: picking a file and getting no response at all

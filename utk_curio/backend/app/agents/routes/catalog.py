@@ -136,10 +136,7 @@ def list_provider_models():
 
     A hosted guest is refused first, before the body is read, with the words
     and the 403 of API Settings' other LLM routes (``llm_config_refusal``):
-    a hosted guest has no LLM configurations of its own. On a hosted stack
-    the listing goes out as every request of a user's own configuration does,
-    through the address check of ``llm_egress``, and a refused one answers
-    its words.
+    a hosted guest has no LLM configurations of its own.
     """
 
     refusal = llm_config_refusal(g.user)

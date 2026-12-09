@@ -25,6 +25,7 @@ import { setTooltipTimings } from "../../components/tooltip/tooltipStore";
 import { focusLinkedNodes } from "../../utils/focusDatasetNodes";
 import type { DatasetPaletteGroup } from "../../services/datasetCatalog";
 import type { DatasetCatalogItem } from "../../services/datasetCatalog";
+import { getByTooltip } from "../_support/tooltips";
 
 const focusLinkedNodesMock = focusLinkedNodes as jest.Mock;
 
@@ -156,6 +157,8 @@ describe("DatasetGroupRow", () => {
     const toggle = screen.getByRole("button", { name: /Expand chicago_loop/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("chicago_loop (points)")).not.toBeInTheDocument();
+    // The caret shows only a chevron: hovering it says what it does.
+    expect(getByTooltip(document.body, "Expand chicago_loop: OSM PBF import with 3 layers")).toBe(toggle);
   });
 
   test("the parent has a draggable handle for the full multilayer dataset", () => {

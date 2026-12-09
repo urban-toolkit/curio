@@ -54,11 +54,6 @@ const ToolsMenu = memo(function ToolsMenu() {
     // outside clicks and Escape deliberately leave it open. An agent's drag
     // names its palette by these names (`RAIL_PALETTES`), and starts at the
     // rail's edge beside the button of one that is closed.
-    //
-    // Every button of the rail opens its tooltip to its right, as its palette
-    // rows do. The buttons are 6px apart, so a tooltip above one (6px away) lay
-    // over the lower half of the button above it, and a click there landed on
-    // the tooltip.
     const [activePalette, setActivePalette] = useState<RailPalette | null>(null);
     const setBuiltinOpen = useCallback((value: boolean) => {
         setActivePalette((prev) => (value ? "builtin" : prev === "builtin" ? null : prev));
@@ -92,7 +87,7 @@ const ToolsMenu = memo(function ToolsMenu() {
                 <DatasetsPaletteDropdown open={activePalette === "datasets"} setOpen={setDatasetsOpen} />
                 <AgentsPaletteDropdown open={activePalette === "agents"} setOpen={setAgentsOpen} />
                 <ModelsPaletteDropdown open={activePalette === "models"} setOpen={setModelsOpen} />
-                <RunAllButton tooltipSide="right" />
+                <RunAllButton />
             </div>
         </div>
     );

@@ -52,6 +52,9 @@ export function TemplatePortEditor({
         // Tolerates a draft persisted before this was an array: a canvas node's
         // stored config still carries the old comma string.
         const types = normalizePortTypes(port.types);
+        // A ✕ names what it removes, to a screen reader and in its tooltip.
+        const removePortLabel = `Remove ${title} port ${i + 1}`;
+        const removeTypeLabel = (ti: number) => `Remove ${title} port ${i + 1} type ${ti + 1}`;
         return (
           <div key={port.id} className={styles.portGroup}>
             <div className={styles.portGroupHeader}>
@@ -77,7 +80,8 @@ export function TemplatePortEditor({
               <button
                 type="button"
                 className={styles.smallBtn}
-                aria-label={`Remove ${title} port ${i + 1}`}
+                aria-label={removePortLabel}
+                data-tooltip={removePortLabel}
                 onClick={() => removePort(i)}
               >
                 ✕
@@ -113,7 +117,8 @@ export function TemplatePortEditor({
                   <button
                     type="button"
                     className={styles.smallBtn}
-                    aria-label={`Remove ${title} port ${i + 1} type ${ti + 1}`}
+                    aria-label={removeTypeLabel(ti)}
+                    data-tooltip={removeTypeLabel(ti)}
                     // A port with no types accepts nothing, so the last one
                     // stays put. Removing the PORT is the way to say "none".
                     disabled={types.length <= 1}

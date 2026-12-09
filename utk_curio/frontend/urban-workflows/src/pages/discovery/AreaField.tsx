@@ -357,6 +357,7 @@ function NamedAreas({
               <button
                 type="button"
                 aria-label={`Remove ${name}`}
+                data-tooltip={`Remove ${name}`}
                 onClick={() => {
                   const next = areas.filter((a) => a !== name);
                   setAreas(next);

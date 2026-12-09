@@ -24,6 +24,7 @@ jest.mock("../../registry/nodeRegistry", () => ({
 }));
 
 import { NodeTemplateConfigModal } from "../../components/packages/editing/NodeTemplateConfigModal";
+import { getByTooltip } from "../_support/tooltips";
 
 const descriptor = (over: Record<string, any> = {}) =>
   ({
@@ -245,6 +246,10 @@ describe("NodeTemplateConfigModal - port editor", () => {
     fireEvent.change(typeSelect("Input ports", 1, 1), { target: { value: "DATAFRAME" } });
     fireEvent.click(within(inputs).getByLabelText("Add Input ports port 1 type"));
     fireEvent.change(typeSelect("Input ports", 1, 2), { target: { value: "GEODATAFRAME" } });
+    // The second type's ✕ says on hover what it removes.
+    expect(getByTooltip(inputs, "Remove Input ports port 1 type 2")).toBe(
+      within(inputs).getByLabelText("Remove Input ports port 1 type 2"),
+    );
 
     save();
     expect(onSave.mock.calls[0][0].inputPorts[0].types).toEqual([
@@ -277,6 +282,13 @@ describe("NodeTemplateConfigModal - port editor", () => {
     expect(
       within(inputs).getByLabelText("Remove Input ports port 1 type 1"),
     ).toBeDisabled();
+    // Its ✕ says on hover what it removes, and asks for no side.
+    expect(getByTooltip(inputs, "Remove Input ports port 1 type 1")).toBe(
+      within(inputs).getByLabelText("Remove Input ports port 1 type 1"),
+    );
+    expect(getByTooltip(inputs, "Remove Input ports port 1 type 1")).not.toHaveAttribute(
+      "data-tooltip-side",
+    );
   });
 
   test("the row remove button drops only that row", () => {
@@ -285,6 +297,11 @@ describe("NodeTemplateConfigModal - port editor", () => {
 
     fireEvent.click(within(inputs).getByLabelText("Add Input ports port"));
     fireEvent.change(typeSelect("Input ports", 2, 1), { target: { value: "RASTER" } });
+    // Its ✕ says on hover what it removes, and asks for no side.
+    expect(getByTooltip(inputs, "Remove Input ports port 1")).toBe(
+      within(inputs).getByLabelText("Remove Input ports port 1"),
+    );
+    expect(getByTooltip(inputs, "Remove Input ports port 1")).not.toHaveAttribute("data-tooltip-side");
     // Remove port 1; the appended one must survive with its edit intact.
     fireEvent.click(within(inputs).getByLabelText("Remove Input ports port 1"));
 

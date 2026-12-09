@@ -2960,6 +2960,62 @@ class TestRunEgressBudget:
         # One more request would be the (2n+1)th: the bound still means something.
         assert loop_ctx["_egress_budget"].exhausted
 
+    def test_a_probe_its_loops_budget_cut_off_is_asked_again_by_the_next_loop(self, tmp_curio, monkeypatch):
+        """A Solve's loops share what their probes found (``_probe_cache``,
+        ``_verified_urls``), each with a budget of its own
+        (``VerifiedRounds._loop_grounding_ctx``). A probe its loop's budget
+        cut off, here at its redirect's hop, found nothing of its URL: the
+        next loop probes the URL again and gets its answer, which the loop
+        after it reads without asking. The policy's refusal of a URL is kept,
+        as what a probe that was made found is."""
+        from utk_curio.backend.app.agents.application.solve import verified_loop
+        from utk_curio.backend.app.agents.infrastructure import egress
+
+        url = "https://files.example.org/api/v1/rows"
+        refused = "https://refused.invalid/api/v1/rows"
+        asked: list[str] = []
+        checked: list[str] = []
+
+        def _request(method, url, **kw):
+            asked.append(url)
+            if url.endswith("/final"):
+                return 200, {"Content-Type": "application/json"}, b'{"ok": true}', None
+            return 302, {"Location": url + "/final"}, b"", url + "/final"
+
+        def _check(url, **kw):
+            checked.append(url)
+            return (False, "the policy refuses this host") if url.startswith(refused) else (True, "")
+
+        monkeypatch.setattr(egress, "_default_request", _request)
+        monkeypatch.setattr(egress, "check_url", _check)
+        shared: dict = {"granted": [], "manifest": None}
+        base = {"catalog_paths": {}, "catalog_ids": {}, "verified": {}, "secrets": {}, "texts": [],
+                "models": {}, "keys": KEY}
+
+        def _a_loop():
+            loop_ctx = verified_loop.VerifiedRounds._loop_grounding_ctx(shared)
+            ctx = packages_grounding._grounding_context(KEY, PID, loop_ctx, node_type=None, base=base)
+            return loop_ctx["_egress_budget"], ctx
+
+        # The first loop's earlier probes left it one request: the URL's
+        # first hop spends it, and the redirect's hop is cut off.
+        budget, first = _a_loop()
+        budget.used = budget.limit - 1
+        assert first.probe(refused)["status"] == "refused"
+        cut = first.probe(url)
+        assert asked == [url], asked
+        assert cut["status"] == "refused" and budget.exhausted, cut
+        budget, second = _a_loop()
+        answer = second.probe(url)
+        assert asked == [url, url, url + "/final"], asked
+        assert answer["status"] == "verified" and budget.used == 2, answer
+        assert second.probe(refused)["status"] == "refused"
+        assert checked.count(refused) == 1, checked
+        budget, third = _a_loop()
+        assert third.probe(url)["status"] == "verified"
+        assert asked == [url, url, url + "/final"] and budget.used == 0, asked
+        assert shared["_verified_urls"][url]["status"] == "verified"
+
 
 class TestAttemptTrailCarriesTheCodeAndTheBound:
     """dev/127: the owner could see three truncated tracebacks and no code, and

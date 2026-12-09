@@ -38,8 +38,18 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import NamedTuple
 
 logger = logging.getLogger(__name__)
+
+
+class Provisioned(NamedTuple):
+    """What a provisioning did: the directory names it copied, and the words
+    of each dataset whose files could not be copied
+    (``carry.not_copied_words``), which an open's answer says."""
+
+    seeded: list[str]
+    not_copied: list[str]
 
 
 def example_dep_dataset_dirs() -> tuple[str, ...]:
@@ -95,17 +105,21 @@ def seed_example_datasets(user_key: str) -> list[str]:
     catalog directory is logged and skipped, exactly as the package seeder
     tolerates a fixture it cannot copy.
     """
-    return _install_missing(user_key, example_dep_dataset_dirs())
+    return _install_missing(user_key, example_dep_dataset_dirs()).seeded
 
 
-def _install_missing(user_key: str, dir_names: tuple[str, ...]) -> list[str]:
-    """Copy each of *dir_names* into *user_key*'s store unless already complete."""
+def _install_missing(user_key: str, dir_names: tuple[str, ...]) -> Provisioned:
+    """Copy each of *dir_names* into *user_key*'s store unless already
+    complete. One whose files could not be copied keeps none of them, and
+    its words are kept for the caller to say."""
+    from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.datasets.install.installer import (
         InstallerError,
         install_dataset_from_catalog,
     )
 
     seeded: list[str] = []
+    not_copied: list[str] = []
     for dir_name in dir_names:
         # Asked before the install so the return value distinguishes real work
         # from a no-op; the install itself is idempotent either way, so this only
@@ -113,7 +127,10 @@ def _install_missing(user_key: str, dir_names: tuple[str, ...]) -> list[str]:
         already_complete = _is_complete(user_key, dir_name)
         try:
             install_dataset_from_catalog(user_key, dir_name)
-        except InstallerError:
+        except InstallerError as exc:
+            words = carry.not_copied_words(exc)
+            if words:
+                not_copied.append(words)
             logger.warning(
                 "Example dataset %s could not be provisioned for user_key=%s; "
                 "it stays browsable from the hub but will not appear in the "
@@ -123,7 +140,10 @@ def _install_missing(user_key: str, dir_names: tuple[str, ...]) -> list[str]:
                 exc_info=True,
             )
             continue
-        except Exception:  # noqa: BLE001 - seeding must never block startup
+        except Exception as exc:  # noqa: BLE001 - seeding must never block startup
+            words = carry.not_copied_words(exc)
+            if words:
+                not_copied.append(words)
             logger.warning(
                 "Unexpected failure provisioning example dataset %s for "
                 "user_key=%s",
@@ -134,7 +154,7 @@ def _install_missing(user_key: str, dir_names: tuple[str, ...]) -> list[str]:
             continue
         if not already_complete:
             seeded.append(dir_name)
-    return seeded
+    return Provisioned(seeded, not_copied)
 
 
 def _is_complete(user_key: str, dir_name: str) -> bool:
@@ -174,8 +194,10 @@ def dataflow_dataset_dirs(spec: dict | None) -> tuple[str, ...]:
     return tuple(sorted(dir_names))
 
 
-def ensure_dataflow_datasets_installed(user_key: str, spec: dict | None) -> None:
-    """Provision the datasets *this* dataflow declares, into *user_key*'s store.
+def ensure_dataflow_datasets_installed(user_key: str, spec: dict | None) -> list[str]:
+    """Provision the datasets *this* dataflow declares, into *user_key*'s store,
+    and return the words of each whose files could not be copied, which the
+    open's answer says (``files_not_copied``).
 
     Called from ``load_project``, which is where a real authenticated user first
     touches the dataset system: the startup seeder only ever covers the shared
@@ -200,19 +222,20 @@ def ensure_dataflow_datasets_installed(user_key: str, spec: dict | None) -> None
     """
     dir_names = dataflow_dataset_dirs(spec)
     if not dir_names:
-        return
+        return []
     try:
-        seeded = _install_missing(user_key, dir_names)
+        provisioned = _install_missing(user_key, dir_names)
     except Exception:  # noqa: BLE001 - seeding must never block a project request
         logger.warning(
             "Dataflow dataset provisioning failed for user_key=%s", user_key,
             exc_info=True,
         )
-        return
-    if seeded:
+        return []
+    if provisioned.seeded:
         logger.info(
             "Provisioned %d dataset(s) for user_key=%s: %s",
-            len(seeded),
+            len(provisioned.seeded),
             user_key,
-            ", ".join(seeded),
+            ", ".join(provisioned.seeded),
         )
+    return provisioned.not_copied

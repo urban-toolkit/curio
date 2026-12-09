@@ -646,16 +646,18 @@ class AttachmentTurn:
         toolRequest twin (#245), then a call the model wrote as text in its
         own call syntax (``callMarkup``), when neither found a request: a
         plan block is the plan's call, answered as a native call of it is
-        (:meth:`_plan_block_round`), and the turn goes on; a request or a
+        (:meth:`_plan_block_round`), a block whose mint raised before it
+        changed anything as the plan's call that failed is
+        (:meth:`_plan_block_failed`), and the turn goes on; a request or a
         plan the parser could not take is a correction round, which asks for
         it again, and so is a call written as text in a run that may call
         tools. A reply with none of them is the turn's answer, but for one
         with no text and no part, which is asked again
         (:meth:`_empty_reply`), and an answer right after a plan's refusal
-        gets the plan's card (:meth:`_plan_not_made`), as a turn that ends on
-        such refusals does. Returns CONTINUE for a plan's round or a
-        correction round, BREAK when the reply is final or the turn ends on
-        rounds that changed nothing (:meth:`_end_on_a_correction`), or the
+        or failure gets the plan's card (:meth:`_plan_not_made`), as a turn
+        that ends on such refusals does. Returns CONTINUE for a plan's round
+        or a correction round, BREAK when the reply is final or the turn ends
+        on rounds that changed nothing (:meth:`_end_on_a_correction`), or the
         recovered request."""
         kind, payload, visible_override, ran = agents_tool_rounds._handle_plan_reply(
             self.user_key, self.project_id, self.loop_ctx, result["reply"], result["parts"], self.minted,
@@ -663,6 +665,8 @@ class AttachmentTurn:
         )
         if kind in ("mint", "again"):
             return (yield from self._plan_block_round(result, visible_override, ran))
+        if kind == "failed":
+            return (yield from self._plan_block_failed(result, ran))
         if kind == "correct":
             # Corrective prose is not folded: the invalid attempt never
             # reaches the user; the final round's text is the truth.
@@ -682,7 +686,7 @@ class AttachmentTurn:
             return BREAK
         req = None
         if kind == "none":
-            # #245: only once the plan handler has declined — a toolRequest the
+            # #245: only once the plan handler has declined: a toolRequest the
             # parser could not take (wrong fence, trailing prose, correctable
             # params) must never fold into the chat as raw JSON.
             kind, payload, visible_override, extra = agents_tool_rounds._handle_tool_reply(
@@ -766,6 +770,30 @@ class AttachmentTurn:
             self._end_unchanged()
             return BREAK
         return CONTINUE
+
+    def _plan_block_failed(self, result: dict, ran: tuple):
+        """A plan the reply wrote as a block whose mint raised before it
+        changed anything (``tool_rounds._handle_plan_reply``'s ``failed``):
+        the model is answered as :meth:`_tool_round` answers the plan's call
+        that failed, a round counted as that call's is (:meth:`_changed_by`),
+        and the plan's next try is open (:meth:`_plan_not_made`). The block
+        adds no call to the run's record and no line of a call to the chat;
+        :meth:`_tool_round` adds both for the call. Its words are not folded,
+        as a correction's are not: the next round's are the truth, unless the
+        turn ends on it (:meth:`_end_on_a_correction`). Returns CONTINUE, or
+        BREAK when the turn ends on rounds that changed nothing."""
+        req, status, text = ran
+        self.plan_corrected, self.plan_errors = True, [text]
+        self.conversation.add_text_round(
+            result["reply"], agents_tool_rounds._tool_result_message(req["tool"], status, text), req=req,
+        )
+        if not self._unchanged(self._changed_by(req, status, text)):
+            return CONTINUE
+        # The plan was not made: its card says why (_end_unchanged).
+        yield from self._end_on_a_correction(
+            result, [part for part in result["parts"] if part.get("type") != "dataflowPlan"],
+        )
+        return BREAK
 
     def _asks_for_the_block(self, result: dict, parts) -> bool:
         """Whether the reply of the round *result* answers, which offers no

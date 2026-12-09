@@ -40,6 +40,7 @@ import { notifyDatasetCatalogRefresh } from "../services/datasetCatalog/datasetC
 import type { InstallSyncOutcome, PendingInstall } from "../services/datasetCatalog/datasetCatalogTypes";
 import { setOpenDataflow } from "../services/dataflowReads";
 import { nameDataflow } from "../utils/requestHeaders";
+import { sayFilesNotCopied } from "../utils/dataflowCopies";
 import {
     getCurrentProjectId,
     getCurrentProjectPackagesList,
@@ -1258,6 +1259,9 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
                 | undefined;
             const seededPackages = dataflowSpec?.packages;
             setCurrentProject(detail.id, Array.isArray(seededPackages) ? seededPackages : []);
+            // The new dataflow lacks each dataset the account adds to all its
+            // dataflows whose files could not be copied, and the answer says why.
+            sayFilesNotCopied(detail, showToast, `Saved "${detail.name}"`);
             return detail;
         })();
         createInFlightRef.current = create;
@@ -1266,7 +1270,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         };
         create.then(done, done);
         return create;
-    }, [reactFlow, workflowNameRef, deps.outputsRef, defaultSaveOutputDataset, syncDatasetsFromSavedSpec, noteLoadedDataflow, getAllNodeProvenance, sendRowName]);
+    }, [reactFlow, workflowNameRef, deps.outputsRef, defaultSaveOutputDataset, syncDatasetsFromSavedSpec, noteLoadedDataflow, getAllNodeProvenance, sendRowName, showToast]);
 
     /**
      * The dataflow's id, for an action on the server's copy of it (a dataset
@@ -1627,9 +1631,12 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
             execStatus[o.node_id] = "executed";
         }
         setNodeExecStatus(execStatus);
+        // The dataflow opens without each dataset it names whose files could
+        // not be copied into the account's store, and the answer says why.
+        sayFilesNotCopied(project, showToast, `Opened "${project.name}"`);
 
         return result;
-    }, []);
+    }, [showToast]);
 
     const loadSharedProject = useCallback(async (id: string, options?: LoadOptions) => {
         const result = await projectsApi.getShared(id, options);

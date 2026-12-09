@@ -105,14 +105,11 @@ export const CatalogBrowseDrawerBody: React.FC<CatalogBrowseDrawerBodyProps> = (
     <>
       <div className={styles.drawerHeader}>
         <CatalogDrawerTitle kind={kind} title={headerTitle} />
-        {/* Its tooltip opens below it: above, under the top bar, it would lie
-            over the bar's Sign out and take its click. */}
         <button
           className={styles.drawerClose}
           type="button"
           aria-label="Close"
           data-tooltip="Close"
-          data-tooltip-side="bottom"
           onClick={onClose}
         >
           ✕

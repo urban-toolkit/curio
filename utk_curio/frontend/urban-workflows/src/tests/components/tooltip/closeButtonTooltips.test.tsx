@@ -19,9 +19,8 @@
  *   one, but no guard reads it for a name, so it is listed too. The toast
  *   turns its header's X off and draws its own.
  * - On screen: the X of a drawer's header and of a browse page's details
- *   drawer open their tooltips below them, since under the top bar one above
- *   would lie over the account's Sign out and take its click; a dialog's X
- *   says Close to the keyboard, and its tooltip goes with the dialog it closes.
+ *   drawer say their names on hover; a dialog's X says Close to the keyboard,
+ *   and its tooltip goes with the dialog it closes.
  */
 import fs from "fs";
 import path from "path";
@@ -445,11 +444,6 @@ function hover(el: Element) {
   fireEvent.pointerMove(el, { ...MOUSE, clientX: 10, clientY: 10 });
 }
 
-/** A box on screen, as getBoundingClientRect gives one. */
-function box(left: number, top: number, width: number, height: number): DOMRect {
-  return { left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) };
-}
-
 describe("on screen", () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -462,7 +456,7 @@ describe("on screen", () => {
     jest.useRealTimers();
   });
 
-  test("a drawer's X says its name below it: under the top bar, the bar's Sign out stays clear", async () => {
+  test("a drawer's X says its name on hover", async () => {
     render(
       <>
         <TooltipLayer />
@@ -479,12 +473,9 @@ describe("on screen", () => {
     );
     const close = screen.getByRole("button", { name: "Close Data Catalog drawer" });
     expect(getByTooltip(document.body, "Close Data Catalog drawer")).toBe(close);
-    // Where Define scenario's X is, under the 65 px top bar: room above it.
-    jest.spyOn(close, "getBoundingClientRect").mockReturnValue(box(952, 83, 28, 28));
     hover(close);
     await advance(400 + FRAME);
     expect(said()).toBe("Close Data Catalog drawer");
-    expect(tooltip()?.dataset.placement).toBe("bottom");
   });
 
   test("a header drawer's X says Close and its title, the name it had", () => {
@@ -495,10 +486,9 @@ describe("on screen", () => {
     );
     const close = screen.getByRole("button", { name: "Close Monitor" });
     expect(getByTooltip(document.body, "Close Monitor")).toBe(close);
-    expect(close).toHaveAttribute("data-tooltip-side", "bottom");
   });
 
-  test("a browse page's details drawer's X says Close, below it", () => {
+  test("a browse page's details drawer's X says Close", () => {
     render(
       <CatalogBrowseDrawerBody
         kind="dataset"
@@ -517,7 +507,6 @@ describe("on screen", () => {
     );
     const close = screen.getByRole("button", { name: "Close" });
     expect(getByTooltip(document.body, "Close")).toBe(close);
-    expect(close).toHaveAttribute("data-tooltip-side", "bottom");
   });
 
   test("a dialog's X says Close to the keyboard, and its tooltip goes with the dialog it closes", async () => {

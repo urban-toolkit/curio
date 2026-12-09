@@ -66,10 +66,8 @@ export const ScenarioCard: React.FC<ScenarioCardProps> = ({
         <button
           type="button"
           className={`${styles.cardAvatar} ${styles.cardAvatarButton} ${local.avatarThumb}`}
-          /* Short, and to its right: clear of the tabs above the list. The
-             name is in its accessible name. */
+          /* Short: the name is in its accessible name. */
           data-tooltip="View details"
-          data-tooltip-side="right"
           aria-label={detailsLabel}
           onClick={() => onOpenDetails?.(scenario)}
         >

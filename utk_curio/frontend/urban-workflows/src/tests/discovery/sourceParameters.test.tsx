@@ -39,6 +39,7 @@ import { MAX_TAGS, TagsField, parseTagEntry } from '../../pages/discovery/TagsFi
 import { DiscoveryAddDialog } from '../../pages/discovery/DiscoveryAddDialog';
 import { DiscoveryResourceRow } from '../../pages/discovery/DiscoveryResourceRow';
 import type { DiscoveryParameter, DiscoveryResource } from '../../services/discoveryCatalog';
+import { getByTooltip } from '../_support/tooltips';
 
 const AREA: DiscoveryParameter = {
   id: 'area', type: 'area', label: 'Area', description: '', required: true, accepts: ['box'], maxAreaKm2: 4,
@@ -228,6 +229,8 @@ describe('the area field', () => {
     expect(screen.queryByText('Loop Street')).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: /^Loop/ }));
     expect(onChange).toHaveBeenLastCalledWith({ names: { geocodeArea: 'Chicago', areas: ['Loop'] } });
+    // The chosen area's × says on hover what it takes off.
+    expect(getByTooltip(document.body, 'Remove Loop')).toBe(screen.getByRole('button', { name: 'Remove Loop' }));
   });
 
   test('the place in Within is looked up on Enter, never as it is typed, and shown as OpenStreetMap names it', async () => {
@@ -423,6 +426,10 @@ describe('the tags field', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     expect(screen.getAllByText('amenity=school')).toHaveLength(1);
     expect(input).toHaveValue('');
+    // A tag's × says on hover what it takes off.
+    expect(getByTooltip(document.body, 'Remove amenity=school')).toBe(
+      screen.getByRole('button', { name: 'Remove amenity=school' }),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Remove amenity=school' }));
     expect(screen.queryByText('amenity=school')).toBeNull();
   });

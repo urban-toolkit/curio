@@ -93,10 +93,9 @@ export interface CatalogKindIconProps {
   decorative?: boolean;
   /**
    * Whether it asks for a tooltip of its own. False for an icon inside a
-   * control that asks for one (a card's square): the layer takes the words and
-   * the side from the nearest element that asks, so an icon that asked too
-   * would hold the pointer's tooltip, and the control's would show only to the
-   * keyboard.
+   * control that asks for one (a card's square): the layer takes the words
+   * from the nearest element that asks, so an icon that asked too would hold
+   * the pointer's tooltip, and the control's would show only to the keyboard.
    */
   tooltip?: boolean;
   children?: React.ReactNode;

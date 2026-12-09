@@ -2,16 +2,14 @@
 clickable.
 
 The catalog drawers list their cards under two tabs, Browse all and In
-project. A card's square, the way into its details, said so in a tooltip above
-it, 6 px away, so with a square at the top of the scrolled list the tooltip
-lay over the lower part of the tabs. The tooltip takes the pointer, since the
-pointer may cross onto a tooltip without it closing, so a click on Browse all
-there landed on the tooltip and the tab did not open. Found by the guide
-recorder: after a card left the project, the pointer rested on the square at
-the top of the scrolled list, and its tooltip lay over the tabs. A square now
-opens its tooltip to the right, as the tool rail's buttons do
-(``test_tools_rail_fits.py``); the Jest tests of each drawer's card check the
-same.
+project. A card's square, the way into its details, says so in a tooltip, 6 px
+from it, so with a square at the top of the scrolled list the tooltip can lie
+over the lower part of the tabs. When a tooltip took the pointer, a click on
+Browse all there landed on the tooltip and the tab did not open. Found by the
+guide recorder: after a card left the project, the pointer rested on the
+square at the top of the scrolled list, and its tooltip lay over the tabs. No
+tooltip takes the pointer now, so the click reaches the tab, as on the tool
+rail (``test_tools_rail_fits.py``).
 
 The test scrolls the In project list until the first card's square is at its
 top and rests the pointer on the square until its tooltip shows. It checks
@@ -175,8 +173,8 @@ def test_resting_on_the_top_cards_square_leaves_browse_all_clickable(
             f"the In project list does not scroll {name}'s square to its top: {placed}"
         )
 
-        # On either side the tooltip says View and details; above the square
-        # it also named the card between them.
+        # Its tooltip says View details; the card's name is in the square's
+        # accessible name.
         tip = hover_until_tooltip_says(
             page, _square_selector(coord, name), f"{name}'s square, at the top of the list", ["View", "details"]
         )

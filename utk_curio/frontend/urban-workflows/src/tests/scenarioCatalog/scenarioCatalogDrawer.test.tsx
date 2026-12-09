@@ -257,12 +257,11 @@ describe("the canvas Scenario Catalog drawer", () => {
     expect(api.getScenario).toHaveBeenCalledWith("p-heat", "s-cool");
   });
 
-  test("a card's square says View details in a tooltip to its right, clear of the tabs above the list", async () => {
+  test("a card's square says View details in a tooltip", async () => {
     renderDrawer();
     await within(root()).findByText("Cool roofs");
     const square = screen.getByRole("button", { name: "View Cool roofs (Heat study) details" });
     expect(square).toHaveAttribute("data-tooltip", "View details");
-    expect(square).toHaveAttribute("data-tooltip-side", "right");
     expect(square.querySelector("[data-tooltip], [data-tooltip-content]")).toBeNull();
   });
 

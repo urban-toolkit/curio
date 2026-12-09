@@ -31,6 +31,8 @@ export interface MonitorDeployment {
   /** Why not a cgroup, in words from a closed list; null otherwise. */
   memoryLimitReason: string | null;
   execUserConfigured: boolean;
+  /** Whether the host's hard link protection (`fs.protected_hardlinks`) is on; `unknown` where it cannot be read. */
+  hardLinkProtection: "on" | "off" | "unknown";
   authEnabled: boolean;
   projectsEnabled: boolean;
   guestLoginAllowed: boolean;

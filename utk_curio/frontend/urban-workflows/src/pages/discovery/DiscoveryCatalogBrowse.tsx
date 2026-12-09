@@ -245,6 +245,7 @@ export const DiscoveryCatalogBrowse: React.FC = () => {
               type="button"
               className={browseStyles.browseBannerDismiss}
               aria-label="Retry"
+              data-tooltip="Retry"
               onClick={reload}
             >
               ↻

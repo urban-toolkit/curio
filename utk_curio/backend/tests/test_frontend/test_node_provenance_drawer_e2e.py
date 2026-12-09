@@ -218,10 +218,8 @@ def _enter_with_a_held_run_entry(page, app_frontend, current_server: str, hold_j
 
 
 def _open_run_from_off_the_drawer(page, panel, run_id: str) -> None:
-    """Open the run *run_id*, the pointer moved off the drawer first. A row's
-    tooltip shows above it, over the row before, and stays while the pointer
-    is on it: with the pointer left on the next row, a click on *run_id*'s
-    row would land on that tooltip."""
+    """Open the run *run_id*, the pointer moved off the drawer first, so no
+    row's tooltip is open when the run opens."""
     park_pointer_off_drawer(page)
     no_tooltip(page, "the drawer, before a run opens", timeout=5000)
     _open_run(panel, run_id)

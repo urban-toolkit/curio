@@ -304,15 +304,13 @@ def _seen_thinking(server: _Server) -> None:
 # -- a model that thinks ----------------------------------------------------------
 
 @pytest.mark.parametrize("thinking", [40, 600], ids=["as-gemma4", "a-longer-thought"])
-def test_a_model_that_thinks_before_it_calls_the_tool_is_found_to_call_tools(
-        tmp_curio, model_server, thinking, monkeypatch):
+def test_a_model_that_thinks_before_it_calls_the_tool_is_found_to_call_tools(tmp_curio, model_server, thinking):
     """The model thinks before it calls ping: 40 tokens, as gemma4 thought
     118 characters and called after 47 tokens on 11-03, or 600. Its server
     counts the thinking against the trial's 32 tokens, which ran out while it
     thought, and the account kept the fenced protocol. The trial is asked
     again with the room, the call comes, and native tools are kept; both
     requests are charged."""
-    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(thinking=thinking)
     found = cc.chat_capabilities(server.config(), USER)
     assert (found.protocol, found.source) == ("native", "trial"), f"the trial of a model that thinks said {found!r}"
@@ -321,11 +319,10 @@ def test_a_model_that_thinks_before_it_calls_the_tool_is_found_to_call_tools(
     assert _charged() == [{"inputTokens": 2 * PROMPT_TOKENS, "outputTokens": TRIAL_CAP + thinking + CALL_TOKENS}]
 
 
-def test_a_model_seen_thinking_is_tried_with_the_room_at_once(tmp_curio, model_server, monkeypatch):
+def test_a_model_seen_thinking_is_tried_with_the_room_at_once(tmp_curio, model_server):
     """An endpoint already seen thinking in this process, here by a call
     without tools as a conversation's title is asked, is tried with the room
     from the start: one request, and the call."""
-    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(thinking=40, turn_thinking=100)
     _seen_thinking(server)
     found = cc.chat_capabilities(server.config(), USER)
@@ -333,12 +330,11 @@ def test_a_model_seen_thinking_is_tried_with_the_room_at_once(tmp_curio, model_s
     assert server.trial_caps == [TRIAL_WITH_ROOM]
 
 
-def test_a_trial_its_room_still_cut_is_no_answer_and_is_asked_again(tmp_curio, model_server, monkeypatch):
+def test_a_trial_its_room_still_cut_is_no_answer_and_is_asked_again(tmp_curio, model_server):
     """The model thinks past the trial's room too: 5,000 tokens. A cut trial
     never counts as "the server takes no tools": the run goes fenced, the
     account keeps nothing, and the next run asks again, with the room at
     once, since the model was seen thinking."""
-    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(thinking=5000)
     found = cc.chat_capabilities(server.config(), USER)
     assert (found.protocol, found.source) == ("fenced", "unknown"), f"a cut trial was taken for an answer: {found!r}"
@@ -350,13 +346,12 @@ def test_a_trial_its_room_still_cut_is_no_answer_and_is_asked_again(tmp_curio, m
     assert server.trial_caps == [TRIAL_CAP, TRIAL_WITH_ROOM, TRIAL_WITH_ROOM]
 
 
-def test_a_server_that_refuses_the_room_is_no_answer_either(tmp_curio, model_server, monkeypatch):
+def test_a_server_that_refuses_the_room_is_no_answer_either(tmp_curio, model_server):
     """The server's window holds the trial's 32 tokens but not the room: it
     refuses the request that carries the room with a 400, as vLLM refuses one
     whose prompt and cap pass its window. That refusal is the room's, never
     the tools': the trial is asked again without the room, the model's
     thinking runs out again, and the trial is no answer."""
-    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(thinking=40, refuse_above=TRIAL_CAP)
     found = cc.chat_capabilities(server.config(), USER)
     assert (found.protocol, found.source) == ("fenced", "unknown"), f"the room's refusal was taken for an answer: {found!r}"
@@ -367,14 +362,13 @@ def test_a_server_that_refuses_the_room_is_no_answer_either(tmp_curio, model_ser
 # -- a server that takes no tools ---------------------------------------------------
 
 @pytest.mark.parametrize("seen_thinking", [False, True], ids=["first-asked", "seen-thinking"])
-def test_a_server_that_refuses_tools_is_still_fenced(tmp_curio, model_server, seen_thinking, monkeypatch):
+def test_a_server_that_refuses_tools_is_still_fenced(tmp_curio, model_server, seen_thinking):
     """vLLM started without tool calling answers any request offering tools
     with a 400. The trial says the fenced protocol, the account keeps it, and
     the next run asks nothing. On an endpoint seen thinking, the trial is
     asked with the room first; that request's refusal is taken for the
     room's, and the one asked without the room, refused too, decides. Passes
     without the fix too: a guard."""
-    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(refuses_tools=True, turn_thinking=100)
     if seen_thinking:
         _seen_thinking(server)
@@ -391,14 +385,13 @@ def test_a_server_that_refuses_tools_is_still_fenced(tmp_curio, model_server, se
 
 # -- an account kept fenced from a cut trial ----------------------------------------
 
-def test_an_account_kept_fenced_from_a_cut_trial_is_tried_again(tmp_curio, model_server, monkeypatch):
+def test_an_account_kept_fenced_from_a_cut_trial_is_tried_again(tmp_curio, model_server):
     """Before the fix the account kept what the trial said of the model that
     thinks: the fenced protocol, because "the model answered without calling
     the tool it was offered", the reason the trial gave a reply its 32 tokens
     cut while the model thought as well as one that ignored the tool. Nothing
     told the two apart, so the next run tries the endpoint again, with no one
     doing anything, and the trial's answer replaces the old one."""
-    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(thinking=40)
     _kept_before(server, tools=False, reason=REASON_BEFORE_THE_FIX)
     found = cc.chat_capabilities(server.config(), USER)
@@ -416,12 +409,11 @@ def test_an_account_kept_fenced_from_a_cut_trial_is_tried_again(tmp_curio, model
     {"tools": False, "reason": "the endpoint refused a run's native tools: tools are not supported"},
     {"tools": True, "reason": "the model called the tool it was offered"},
 ], ids=["the-trial-was-refused", "a-run-was-refused", "the-model-called"])
-def test_an_answer_kept_before_the_fix_that_was_no_cut_stands(tmp_curio, model_server, kept, monkeypatch):
+def test_an_answer_kept_before_the_fix_that_was_no_cut_stands(tmp_curio, model_server, kept):
     """What an account kept before the fix stands when it cannot have been a
     cut: the endpoint refused the trial's tool, it refused a run's tools, or
     the model called the tool. The endpoint is not asked again. Passes
     without the fix too: a guard."""
-    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(thinking=40)
     _kept_before(server, **kept)
     found = cc.chat_capabilities(server.config(), USER)
@@ -432,12 +424,11 @@ def test_an_answer_kept_before_the_fix_that_was_no_cut_stands(tmp_curio, model_s
 # -- a model that does not think ----------------------------------------------------
 
 @pytest.mark.parametrize("calls", [True, False], ids=["calls-the-tool", "answers-without-it"])
-def test_a_model_that_does_not_think_is_tried_as_before(tmp_curio, model_server, calls, monkeypatch):
+def test_a_model_that_does_not_think_is_tried_as_before(tmp_curio, model_server, calls):
     """No thinking: one request of 32 tokens offering ping, with tool choice
     auto, and its answer kept: native tools when the model calls ping, the
     fenced protocol when it answers "pong" without it. The next run asks
     nothing. Passes without the fix too: a guard."""
-    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(thinking=0, calls=calls)
     found = cc.chat_capabilities(server.config(), USER)
     assert (found.protocol, found.source) == ("native" if calls else "fenced", "trial"), found
@@ -471,7 +462,6 @@ def test_a_server_that_sends_nothing_is_given_up_on_at_the_trials_wait(tmp_curio
     the next run asks again. Scaled down: a wait of 0.5 s, a request held
     3 s."""
     monkeypatch.setattr(providers, "TRIAL_WAIT_S", SCALED_WAIT_S, raising=False)
-    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(hold=True)
     found = cc.chat_capabilities(server.config(), USER)
     assert (found.protocol, found.source) == ("fenced", "unknown"), found

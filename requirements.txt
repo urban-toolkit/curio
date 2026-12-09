@@ -110,8 +110,9 @@ skills-ref==0.1.1
 # the canvas's socket.io-client connects over WebSocket. Only the harness
 # imports it; without it the client can only poll.
 websocket-client>=1.8.0
-# The certificate authority and server certificates
-# test_agents/test_llm_egress.py makes as it runs, to see TLS verify a model
-# endpoint's name. google-auth, which google-genai requires, installs it too;
-# named here so the tests do not lean on that.
+# The certificate authority and server certificates that
+# utk_curio/backend/tests/_support/tls_servers.py makes as a test runs, to see
+# TLS verify a host's name (test_agents/test_egress.py). google-auth, which
+# google-genai requires, installs it too; named here so the tests do not lean
+# on that.
 cryptography>=41.0.5

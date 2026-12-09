@@ -76,15 +76,10 @@ passed, and the connected peer re-checked before any response body is read. A
 download started from the Dataset Finder's card, or from an agent's approved
 proposal, is the same download under the same policy.
 
-Under `--deploy`, each request of a user's own LLM configuration, API
-Settings' model list among them, resolves the host of its URL once and goes
-out only when every address the host resolves to is public: to an address
-that lookup returned, each redirect hop checked the same way, and through no
-proxy the environment names. A request that fails the check is not sent, and
-the user reads that this Curio sends a model's requests only to public
-internet addresses. The endpoints of `--llm-endpoint-file`, and every start
-without `--deploy`, are not checked: a model server on this machine or its
-network goes in that file ([LLM configurations](#llm-configurations)).
+A user's own LLM configuration is not checked: an OpenAI-compatible one's
+requests, API Settings' model list among them, go to the server its base URL
+names, wherever that server is, as the requests of `--llm-endpoint-file`'s
+endpoints do.
 
 What a deployment should know:
 
@@ -104,9 +99,8 @@ What a deployment should know:
   SOCKS proxy is made by urllib3's SOCKS support, which this check does not
   cover: the peer re-check alone reads where its answer came from, once its
   request line and headers have gone out.
-- **A refusal of an address gives the host and the policy's reason**, but
-  one of a user's own LLM configuration, which reads the one sentence above.
-  The server's log names the address.
+- **A refusal of an address gives the host and the policy's reason.** The
+  server's log names the address.
 - **A user's key goes only to its source.** A key sent in a header goes to the
   host of the source's `baseUrl` and to nothing else: not to the image hosts
   Mapillary's photos come from, and not on a redirect to another origin. Google
@@ -207,10 +201,7 @@ of their own, and it is the **guest configuration** every guest answers with.
 To change it for everyone, reorder the file and recreate the stack. No
 endpoint's key or address reaches a browser.
 
-Under `--deploy`, a user's own configuration sends only to public addresses
-(see [Outbound requests](#outbound-requests)), and guests are not offered API
-Settings' model list. A model server on this machine or its network, such as
-the Ollama above, goes in this file, whose endpoints are not checked.
+Under `--deploy`, guests are not offered API Settings' model list.
 
 To set it up on a server:
 
@@ -777,7 +768,7 @@ Each stack runs its own [bucket mount service](#bucket-mounts) when the deployed
 
 Each stack runs its own [web search service](#web-search) when the deployed release has it, with a key the deploy makes once in the checkout's `.secrets/searxng.env`, and starts Curio with `--agent-search-url` naming it. Once the new stack is up, the deploy fails unless `/api/monitor` says Curio has the URL and the URL answers from Curio's container with JSON; an answer with no results is a warning. When the deployed release's `/api/monitor` reports the search provider Curio's agents ask, the deploy also fails unless that provider is `searxng:8080`.
 
-Before a deploy stops the running stack, it also checks that Docker Engine is 28 or newer, and once the new stack is up, it fails unless `/version` says `"memory_limit": "cgroup"`.
+Before a deploy stops the running stack, it also checks that Docker Engine is 28 or newer, and once the new stack is up, it fails unless `/version` says `"memory_limit": "cgroup"`. When the deployed release's sandbox reads the host's `fs.protected_hardlinks`, the deploy also fails before it stops the running stack while that setting is 0, with the command to run on the host, `sysctl -w fs.protected_hardlinks=1`, and a file in `/etc/sysctl.d` to keep it.
 
 Both stacks start with `--backend-processes 16` when the deployed release has the flag, so each serves on 16 backend processes behind nginx ([Build and run](#3-build-and-run)). Once the new stack is up, the deploy fails unless all 16 answer `/api/monitor`.
 
@@ -829,7 +820,9 @@ It has two tabs. **Status**, `/monitor`, shows:
   `--llm-endpoint-file`.
 - **Deployment** - version, the requested and active isolation mode, the
   memory limit isolated nodes run under (**Node memory**: a cgroup limit, or
-  the address-space cap and why), and which optional features are configured. Settings that have a value somebody chose
+  the address-space cap and why), whether the host's hard link protection is
+  on (**Hard link protection**: on, off, or unknown where it cannot be read),
+  and which optional features are configured. Settings that have a value somebody chose
   (the execution account, and whether Curio offers LLM models of its own) are
   reported only as "configured" or "none", never as their value.
 - **Hardware** - CPU model and core count, memory, swap, load average (raw and
@@ -1040,11 +1033,10 @@ flooding it cannot push real errors out of the log.
 - `--no-allow-publish` covers the skills the Skill Catalog shares too. Without it, any signed-in user other than a guest can publish a skill they imported there; only its publisher can publish over it or unpublish it. See [SKILL-CATALOG.md](SKILL-CATALOG.md#operator-notes).
 - **Library installs are on, and scoped per user.** With isolation on (below), an install goes to `.curio/exec-overlays/users/<key>/` rather than the interpreter every user's nodes share. Three limits: a user's tree is readable by other users' node code (the execution account is shared), there is no size quota, so disk is the operator's to watch, and the shared guest cannot install at all.
 - **Keys saved without `--deploy` are not used with it.** Without `--deploy`, Curio signs everyone in as the shared guest, which saves data source keys and node code keys like any account. Started with `--deploy` on the same `.curio/` and database, Curio sends none of them, and guests cannot save new ones. The keys stay where they are, and a later run without `--deploy` uses them again.
-- **A user's own LLM configuration sends only to public addresses.** Under `--deploy`, each request of one, API Settings' model list among them, goes out only when every address its host resolves to is public, to an address that lookup returned, and through no proxy the environment names. Serve a model on this machine or its network through `--llm-endpoint-file`, whose endpoints are not checked.
 - **A deployment that cannot isolate does not start.** `--deploy` needs Linux, fork, setrlimit, pyseccomp and the `curio-exec` account; without them it exits with what is missing instead of serving accounts that share one interpreter, unless `CURIO_ISOLATION=off` turns isolation off (below). Run the Docker image, which has all of it, or drop `--deploy` and run Curio as the single-user tool it then is.
 - **Verify the sandbox is not exposed**: `docker compose ps` must not list a published port for 2000. The sandbox executes arbitrary node code; only the backend inside the container should reach it. The image binds it to `127.0.0.1` and publishes nothing, so a published 2000 means a local override added one.
 - **Verify the sandbox token is set**: `docker compose logs curio | grep CURIO_SANDBOX_TOKEN` must print `CURIO_SANDBOX_TOKEN=<set>` (the value itself is never logged). A deployment with auth on refuses to start without it.
-- **Isolated node execution is on.** `--deploy` turns it on: Linux, plus the unprivileged `curio-exec` account the image creates. Each node's Python then runs in a confined child process: memory and CPU capped, network, `ptrace` and new sessions or process groups denied by seccomp, and no read access to `instance/` or `.curio/data`. Its memory is a cgroup at `--exec-memory-mb`, for the node and every process it starts together, the files they read included and the GPU's memory not. Past it the node stops with all it started and says so, and Docker records an `oom` event for the container, and `"OOMKilled": true` once the container stops, though only the node stopped. Where the container's cgroups are not writable, each node has an address-space cap instead, its interpreter's footprint plus the budget, and **Node memory** on `/monitor` says why. A JavaScript node's Node.js runs as `curio-exec` too, under the same seccomp denials but the network's, with a home folder of its own that ends with the node, and reads neither. Every process a node starts ends when the node does: when it returns, fails or reaches its time limit. `docker-compose.deploy.yml` also passes `CURIO_ISOLATION=fork`, which makes the sandbox **fail-closed** too: if it cannot confine, it refuses to start. With isolation on and an execution account, Curio does not start while a folder on the way to `.curio/exec-scratch` is that account's or can be written by it; the message names the folder. `exec-scratch` and `exec-overlays` are on the filesystem of `.curio`. The execution account must be able to enter `.curio` (`0755` or `0711`): node libraries are installed and read through it. The deploy workflow checks the result over `/version` and fails the deployment if it is not `fork`, or if its nodes have no cgroup. To check a running instance yourself:
+- **Isolated node execution is on.** `--deploy` turns it on: Linux, plus the unprivileged `curio-exec` account the image creates. Each node's Python then runs in a confined child process: memory and CPU capped, network, `ptrace` and new sessions or process groups denied by seccomp, and no read access to `instance/` or `.curio/data`. Its memory is a cgroup at `--exec-memory-mb`, for the node and every process it starts together, the files they read included and the GPU's memory not. Past it the node stops with all it started and says so, and Docker records an `oom` event for the container, and `"OOMKilled": true` once the container stops, though only the node stopped. Where the container's cgroups are not writable, each node has an address-space cap instead, its interpreter's footprint plus the budget, and **Node memory** on `/monitor` says why. A JavaScript node's Node.js runs as `curio-exec` too, under the same seccomp denials but the network's, with a home folder of its own that ends with the node, and reads neither. Every process a node starts ends when the node does: when it returns, fails or reaches its time limit. `docker-compose.deploy.yml` also passes `CURIO_ISOLATION=fork`, which makes the sandbox **fail-closed** too: if it cannot confine, it refuses to start. With isolation on and an execution account, Curio does not start while a folder on the way to `.curio/exec-scratch` is that account's or can be written by it; the message names the folder. Nor does it start while the host's `fs.protected_hardlinks` reads 0; the message names the setting. `exec-scratch` and `exec-overlays` are on the filesystem of `.curio`. The execution account must be able to enter `.curio` (`0755` or `0711`): node libraries are installed and read through it. The deploy workflow checks the result over `/version` and fails the deployment if it is not `fork`, or if its nodes have no cgroup. To check a running instance yourself:
 
   ```bash
   docker compose -p curio exec -T curio curl -sf http://127.0.0.1:2000/version
