@@ -16,7 +16,10 @@
 Either way the caller gets a :class:`ReadResult`, or :class:`ReadRefused`
 with the status and words to answer, or :class:`ReadFailed` when the read's
 process ended without a result: :class:`ReadStopped` when it was stopped,
-over its memory budget among others.
+over its memory budget among others. A read that cannot be made now, its
+folder or its process not made, or its process not confined, is refused 503
+``runner-unavailable``, as a read is when the zygote cannot start
+(``api._read_isolation``): it says nothing of the files the read was to read.
 """
 from __future__ import annotations
 
@@ -521,7 +524,11 @@ def _write_bytes_file(data, folder, slot) -> str:
 # ---------------------------------------------------------------------------
 
 def _read_in_a_child(kind, inputs, options, config, user_key=None, library_keys=None) -> ReadResult:
-    """:func:`read` with isolation on."""
+    """:func:`read` with isolation on. A read whose folder or process cannot
+    be made, or whose process the sandbox could not confine (the death
+    :data:`READ_DEATH_WORDS` calls ``refused``), is refused 503
+    ``runner-unavailable`` in words that say why: it cannot be made now, and
+    asking again later can make it."""
     from utk_curio.sandbox.isolation import protocol, runner, supervisor
     from utk_curio.sandbox.util.parsers import _shared_data_dir
 
@@ -535,7 +542,7 @@ def _read_in_a_child(kind, inputs, options, config, user_key=None, library_keys=
             exec_gid=identity["gid"] if identity is not None else None,
         )
     except OSError as exc:
-        raise ReadFailed(f"Could not make a folder for this read: {exc}") from exc
+        raise ReadRefused(503, "runner-unavailable", f"Could not make a folder for this read: {exc}") from exc
     done = False
     try:
         specs, names = _staged(inputs, folder)
@@ -555,7 +562,11 @@ def _read_in_a_child(kind, inputs, options, config, user_key=None, library_keys=
         try:
             died = runner.execute_read(request, config=config, descriptors=_descriptors(inputs))
         except supervisor.IsolatedExecutionError as exc:
-            raise ReadFailed(f"This read could not be made in a process of its own: {exc}") from exc
+            raise ReadRefused(
+                503, "runner-unavailable", f"This read could not be made in a process of its own: {exc}",
+            ) from exc
+        if died == READ_DEATH_WORDS["refused"]:
+            raise ReadRefused(503, "runner-unavailable", died)
         if died is not None:
             raise ReadStopped(died)
         result = _result(folder, read_result(folder))
@@ -626,7 +637,9 @@ def _saved_output(item):
 
 #: What a read whose child died answers, by the branch a node run's death
 #: takes (``supervisor.NODE_DEATH_WORDS``), filled as a node run's words are
-#: (``supervisor.describe_death``).
+#: (``supervisor.describe_death``): :class:`ReadStopped`, but for ``refused``,
+#: a child the sandbox could not confine, whose read is refused 503
+#: ``runner-unavailable`` in its words (:func:`_read_in_a_child`).
 READ_DEATH_WORDS = {
     "timeout": "This read was stopped after {wall_timeout} s.",
     "budget": "This read used more than its memory budget of {memory_mb} MB, so it was stopped.{peak}",

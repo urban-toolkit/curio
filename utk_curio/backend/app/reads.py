@@ -72,11 +72,13 @@ def read(kind, files, options=None, *, into=None, account=FOR_THE_REQUEST):
     serves (:func:`_made_for`).
 
     Raises ``reads.ReadRefused`` with the status and words a read answered
-    with; for one that ended without a result, ``reads.ReadFailed`` when
-    this process made it, and ``reads.ReadRefused``, 500 ``read-stopped`` or
-    ``read-failed``, when the sandbox did (:func:`ended_without_a_result`
-    tells either); and ``sandbox_client.SandboxTransportError`` when the
-    sandbox could not be asked."""
+    with, 503 ``runner-unavailable`` for one the sandbox could not make now
+    (:func:`not_made_now`); for one that ended without a result,
+    ``reads.ReadFailed`` when this process made it, and
+    ``reads.ReadRefused``, 500 ``read-stopped`` or ``read-failed``, when the
+    sandbox did (:func:`ended_without_a_result` tells either); and
+    ``sandbox_client.SandboxTransportError`` when the sandbox could not be
+    asked."""
     from utk_curio.backend.app.discovery.infrastructure.media_dirs import isolation_on
 
     options = dict(options or {})
@@ -106,6 +108,22 @@ def ended_without_a_result(failed) -> bool:
     return isinstance(failed, ReadFailed) or (
         isinstance(failed, ReadRefused) and failed.status == 500 and failed.code in ENDED_WITHOUT_A_RESULT
     )
+
+
+def not_made_now(failed) -> bool:
+    """Whether *failed*, what :func:`read` raised, says the read could not
+    be made now, which asking again later can make: the sandbox's refusal
+    with a 5xx status but for a read that ended without a result
+    (:func:`ended_without_a_result`), so 503 ``runner-unavailable`` among
+    them, the answer of a read whose folder or process the sandbox could not
+    make, or whose process it could not confine. It says nothing of the
+    files the read was to read: a thumbnail answers 503 for it
+    (``media._not_drawn``), an add fails on it (``index_collection._probed``),
+    and a cache leaves the files' details for a later cache
+    (``cache_collection._read_cached_details``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    return isinstance(failed, ReadRefused) and failed.status >= 500 and not ended_without_a_result(failed)
 
 
 def _made_for(kind, account) -> tuple:

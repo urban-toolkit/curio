@@ -139,6 +139,42 @@ def _the_sandbox_cannot_be_asked(monkeypatch) -> None:
     monkeypatch.setattr(sandbox_client, "sandbox_request", unanswered)
 
 
+#: How a read the sandbox makes with its isolation on cannot be made now:
+#: its folder is not made, the zygote refuses to start its process, or its
+#: process cannot be confined, which ends it with status 3 before it reads.
+NOT_NOW = ("no-folder", "no-process", "not-confined")
+
+
+def _reads_not_made_now(patched, tmp_path, how) -> None:
+    """The sandbox makes its reads with its isolation on, and none can be
+    made now, as *how* names it (:data:`NOT_NOW`); *patched* is the
+    monkeypatch that takes this back. Its ``/read`` is answered in this
+    process (``sandbox_reads.answered_here``)."""
+    import errno
+
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.isolation import runner, supervisor
+
+    config = runner.IsolationConfig(
+        socket_path=str(tmp_path / "zygote.sock"), limits=dict(supervisor.DEFAULT_LIMITS), wall_timeout=30,
+    )
+
+    def no_folder(*args, **kwargs):
+        raise OSError(errno.EMFILE, "Too many open files")
+
+    def no_process(_client, _request, **_kwargs):
+        raise supervisor.IsolatedExecutionError("zygote refused: fork failed: [Errno 11] Try again")
+
+    def not_confined(_client, _request, **_kwargs):
+        return 3, None, False
+
+    patched.setattr(api, "_read_isolation", lambda: config)
+    if how == "no-folder":
+        patched.setattr(supervisor, "make_scratch_dir", no_folder)
+    else:
+        patched.setattr(supervisor.ZygoteClient, "run", no_process if how == "no-process" else not_confined)
+
+
 # ── thumbnails ─────────────────────────────────────────────────────────────
 
 
@@ -235,6 +271,60 @@ def test_a_thumbnail_whose_read_is_stopped_over_its_budget_is_not_asked_for_agai
 
     assert res.status_code == 415, res.data[:300]
     assert words in res.get_data(as_text=True), res.data[:300]
+
+
+@pytest.mark.parametrize("isolation", ["on", "off"])
+def test_a_thumbnail_whose_read_ends_without_a_result_is_not_asked_for_again(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, isolation,
+):
+    """A thumbnail whose read ended without a result answers 415 in the
+    read's words, with isolation on as with it off, and not 503: the read
+    was made, and asking again would end the same way."""
+    from utk_curio.sandbox import reads
+
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
+    )
+    words = ENDED["failed"][1]
+    real = reads.read
+
+    def read(kind, inputs, options=None, **kwargs):
+        if kind == "media.thumbnail":
+            raise reads.ReadFailed(words)
+        return real(kind, inputs, options, **kwargs)
+
+    monkeypatch.setattr(reads, "read", read)
+    if isolation == "on":
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        sandbox_reads.answered_here(monkeypatch)
+    else:
+        monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert res.status_code == 415, res.data[:300]
+    assert words in res.get_data(as_text=True), res.data[:300]
+
+
+@pytest.mark.parametrize("how", NOT_NOW)
+def test_a_thumbnail_whose_read_cannot_be_made_now_answers_503(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, how,
+):
+    """With isolation on, a thumbnail whose read the sandbox cannot make
+    now, its folder or its process not made, or its process not confined,
+    answers 503, as one the sandbox cannot be asked for: it can be drawn
+    later."""
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
+    )
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    asked = sandbox_reads.answered_here(monkeypatch)
+    _reads_not_made_now(monkeypatch, tmp_path, how)
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert res.status_code == 503, res.data[:300]
+    assert asked == ["media.thumbnail"], f"the reads the sandbox was asked for: {asked}"
 
 
 # ── what a collection's files say of themselves ────────────────────────────
@@ -389,6 +479,33 @@ def test_a_collection_block_names_systems_from_its_labels(app, discovery_dir, tm
     assert built == [], "a coordinate system was built from what a file named"
 
 
+class _InPlace:
+    """A folder source's files, read where they are, below *root*."""
+
+    def __init__(self, root):
+        self.root = root
+
+    def local_path(self, relpath):
+        return self.root / relpath
+
+
+def _a_picture_in_place(discovery_dir, folder):
+    """``(manifest, provider, files)``: a folder source in *folder* whose
+    resource holds one picture, ``files/green.png``, read in place, and the
+    file as its scan matched it."""
+    from utk_curio.backend.app.discovery.application.scan import MatchedFile
+    from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
+
+    root = write_files(folder, {"files/green.png": _a_picture()})
+    write_source(discovery_dir, SOURCE, a_storage_manifest(root, [
+        {"id": "files", "name": "Files", "kind": "images", "path": "files/*"},
+    ]))
+    manifest = load_source_manifest(discovery_dir / SOURCE)
+    files = [MatchedFile(relpath="files/green.png", size=(root / "files" / "green.png").stat().st_size,
+                         mtime=1.0, values={})]
+    return manifest, _InPlace(root), files
+
+
 def test_a_collections_files_the_sandbox_cannot_describe_now_are_not_read_here(
     app, discovery_dir, tmp_path, monkeypatch,
 ):
@@ -396,29 +513,38 @@ def test_a_collections_files_the_sandbox_cannot_describe_now_are_not_read_here(
     collection stops at its first batch of files, and none of them is
     opened here instead."""
     from utk_curio.backend.app.discovery.application import index_collection
-    from utk_curio.backend.app.discovery.application.scan import MatchedFile
-    from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
 
-    root = write_files(tmp_path / "f", {"files/green.png": _a_picture()})
-    write_source(discovery_dir, SOURCE, a_storage_manifest(root, [
-        {"id": "files", "name": "Files", "kind": "images", "path": "files/*"},
-    ]))
-    manifest = load_source_manifest(discovery_dir / SOURCE)
-
-    class InPlace:
-        def local_path(self, relpath):
-            return root / relpath
-
-    files = [MatchedFile(relpath="files/green.png", size=(root / "files" / "green.png").stat().st_size,
-                         mtime=1.0, values={})]
+    manifest, provider, files = _a_picture_in_place(discovery_dir, tmp_path / "f")
     opened = _decoders_opened(monkeypatch)
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
     _the_sandbox_cannot_be_asked(monkeypatch)
 
     with pytest.raises(SandboxTransportError):
-        index_collection.build_rows(manifest, InPlace(), manifest.resources[0], files)
+        index_collection.build_rows(manifest, provider, manifest.resources[0], files)
     assert opened == [], f"opened here: {opened}"
+
+
+@pytest.mark.parametrize("how", NOT_NOW)
+def test_an_add_whose_read_cannot_be_made_now_fails(app, discovery_dir, tmp_path, monkeypatch, how):
+    """With isolation on, indexing a collection whose read of its files'
+    details the sandbox cannot make now, its folder or its process not
+    made, or its process not confined, fails with that read's refusal, 503
+    ``runner-unavailable``, and writes no row: the read says nothing of the
+    files, and adding again reads them."""
+    from utk_curio.backend.app.discovery.application import index_collection
+    from utk_curio.sandbox.reads import ReadRefused
+
+    manifest, provider, files = _a_picture_in_place(discovery_dir, tmp_path / "f")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    asked = sandbox_reads.answered_here(monkeypatch)
+    _reads_not_made_now(monkeypatch, tmp_path, how)
+
+    with pytest.raises(ReadRefused) as refused:
+        index_collection.build_rows(manifest, provider, manifest.resources[0], files, account=None)
+
+    assert (refused.value.status, refused.value.code) == (503, "runner-unavailable"), str(refused.value)
+    assert asked == ["collection.probe"], f"the reads the sandbox was asked for: {asked}"
 
 
 def test_cached_files_the_sandbox_cannot_describe_now_are_not_read_here(app, tmp_path, monkeypatch):
@@ -446,6 +572,41 @@ def test_cached_files_the_sandbox_cannot_describe_now_are_not_read_here(app, tmp
     rows = pd.read_parquet(dataset["path"])
     assert opened == [], f"opened here: {opened}"
     assert "duration_s" not in rows.columns or rows["duration_s"].isna().all(), rows.to_dict("records")
+
+
+@pytest.mark.parametrize("how", NOT_NOW)
+def test_cached_files_whose_read_cannot_be_made_now_are_read_by_a_later_cache(app, tmp_path, monkeypatch, how):
+    """With isolation on, a cached clip whose read the sandbox cannot make
+    now, its folder or its process not made, or its process not confined,
+    gets no ``probe_error``, which would keep every later cache from reading
+    it: the next cache whose read the sandbox makes reads its details."""
+    import pandas as pd
+
+    from utk_curio.backend.app.discovery.application import cache_collection
+
+    from .test_cache_collection import CLIP, _index
+
+    dataset = _index(tmp_path, ["walks/a.mp4"])
+    index = pd.read_parquet(dataset["path"])
+    index["bytes"] = CLIP.stat().st_size
+    index.to_parquet(dataset["path"], index=False)
+    with folder_links.confined(monkeypatch):
+        asked = sandbox_reads.answered_here(monkeypatch)
+        folder = cache_collection.objects_dir(KEY, dataset["id"])
+        (folder / cache_collection.cached_name(index["file_id"][0], index["ext"][0])).write_bytes(CLIP.read_bytes())
+        with monkeypatch.context() as patched:
+            _reads_not_made_now(patched, tmp_path, how)
+            cache_collection._read_cached_details(KEY, dataset)
+        first = pd.read_parquet(dataset["path"])
+
+        cache_collection._read_cached_details(KEY, dataset)
+
+    later = pd.read_parquet(dataset["path"])
+    assert asked == ["collection.probe", "collection.probe"], f"the reads the sandbox was asked for: {asked}"
+    for column in ("probe_error", "duration_s"):
+        assert column not in first.columns or first[column].isna().all(), first.to_dict("records")
+    assert "probe_error" not in later.columns or later["probe_error"].isna().all(), later.to_dict("records")
+    assert later["duration_s"].tolist() == [pytest.approx(1.0)], later.to_dict("records")
 
 
 @pytest.mark.parametrize("ended", sorted(ENDED))
