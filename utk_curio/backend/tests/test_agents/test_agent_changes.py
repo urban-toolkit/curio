@@ -1074,13 +1074,15 @@ def _named(listed, count: str) -> list:
 #: the scenarios: it fills a list only, cuts a list only, writes the
 #: scenarios, or changes no scenario.
 PLAN_KINDS = ("fills", "cuts", "writes", "none")
-#: The table's later edits, made after the plan or, for one, while it lands.
+#: The table's later edits, made after the plan or, for one, while it lands;
+#: the last, a scenario removed, is fix round 4's row.
 LATER_EDITS = ("rename", "pick-its-node", "pick-only-its-connection-feeds", "pick-all-it-feeds",
                "box-a-listed-node", "its-node-deleted", "another-node-deleted", "its-connection-deleted",
-               "connection-to-its-node", "connection-to-its-node-while-it-lands", "scenario-naming-its-node")
+               "connection-to-its-node", "connection-to-its-node-while-it-lands", "scenario-naming-its-node",
+               "scenario-removed")
 #: The cells whose Undo is refused, with nothing changed; every other is taken.
 REFUSED = frozenset({
-    ("writes", "rename"), ("writes", "box-a-listed-node"),
+    ("writes", "rename"), ("writes", "box-a-listed-node"), ("writes", "scenario-removed"),
     *((kind, edit) for kind in PLAN_KINDS for edit in (
         "pick-its-node", "pick-only-its-connection-feeds", "another-node-deleted", "scenario-naming-its-node")),
 })
@@ -1096,8 +1098,11 @@ def _plan_kind(kind: str) -> dict:
     the plan's node); and what each later edit does on it: the scenario a
     rename renames, the list a pick picks and what it picks, the node a new
     scenario boxes, the node another deletion takes, the plan's connection
-    a deletion takes, and the connection drawn to the plan's node (its
-    source, its circle, and the scenario whose empty list it fills)."""
+    a deletion takes, the connection drawn to the plan's node (its source,
+    its circle, and the scenario whose empty list it fills), and the
+    scenario a removal takes: the one whose list the plan filled or cut, or,
+    for a plan that changed no scenario, the one whose picked list the
+    plan's connection made feed more."""
     count = {"ref": "c", "nodeType": CA, "title": "Count", "intent": "count what comes in"}
     if kind == "fills":
         return {
@@ -1111,6 +1116,7 @@ def _plan_kind(kind: str) -> dict:
             "renamed": "s1", "picked": "s1", "pick-its-node": ["count"],
             "pick-only-its-connection-feeds": ["map"], "pick-all-it-feeds": (False, "s1", ["map", "count"]),
             "boxed": "map", "deleted": "map", "its-connection": ("note", "map"), "drawn": ("sum", "in_1", "s3"),
+            "removed": "s1",
         }
     if kind == "cuts":
         return {
@@ -1124,6 +1130,7 @@ def _plan_kind(kind: str) -> dict:
             "renamed": "s2", "picked": "s2", "pick-its-node": ["sum", "chart", "count"],
             "pick-only-its-connection-feeds": ["sum", "chart", "extra"], "pick-all-it-feeds": (True, "s1", ["count"]),
             "boxed": "chart", "deleted": "chart", "its-connection": ("sum", "extra"), "drawn": ("note", "in_1", "s1"),
+            "removed": "s2",
         }
     if kind == "writes":
         return {
@@ -1139,6 +1146,7 @@ def _plan_kind(kind: str) -> dict:
             "renamed": "s1", "picked": "s1", "pick-its-node": ["count"],
             "pick-only-its-connection-feeds": ["map"], "pick-all-it-feeds": (False, "s1", ["map", "count"]),
             "boxed": "map", "deleted": "map", "its-connection": ("note", "map"), "drawn": ("extra", "in_2", "s5"),
+            "removed": "s1",
         }
     return {
         "nodes": [_note(), _plain("map", "Map", 0)],
@@ -1151,6 +1159,7 @@ def _plan_kind(kind: str) -> dict:
         "renamed": "s1", "picked": "s3", "pick-its-node": ["sum", "count"],
         "pick-only-its-connection-feeds": ["sum", "map"], "pick-all-it-feeds": (True, "s1", ["count"]),
         "boxed": "sum", "deleted": "sum", "its-connection": ("load", "map"), "drawn": ("note", "in_1", "s1"),
+        "removed": "s3",
     }
 
 
@@ -1183,6 +1192,8 @@ def _later_edit(kind: str, edit: str, count: str):
             flow["edges"] = [e for e in flow["edges"] if (e["source"], e["target"]) != case["its-connection"]]
         elif edit in ("connection-to-its-node", "connection-to-its-node-while-it-lands"):
             flow["edges"].append(_edge(f"{source}-to-count", source, count, circle))
+        elif edit == "scenario-removed":
+            flow["scenarios"] = [s for s in flow["scenarios"] if s["id"] != case["removed"]]
         else:
             flow["scenarios"].append(_scenario("s9", "Counted", [count], "#aa4477"))
     return change
@@ -1210,6 +1221,9 @@ def _later_edit_landed(kind: str, edit: str, count: str, held: dict) -> None:
         source, _, filled = case["drawn"]
         # The connection made the scenario feed the plan's node, and the save filled its empty list.
         assert (source, count) in ends and scenarios[filled]["outcomes"] == [count], held
+    elif edit == "scenario-removed":
+        # That scenario is gone, and every other the person made is still there.
+        assert case["removed"] not in scenarios and len(scenarios) == len(case["scenarios"]) - 1, held
     else:
         assert scenarios["s9"]["nodes"] == [count], held
 
@@ -1217,13 +1231,16 @@ def _later_edit_landed(kind: str, edit: str, count: str, held: dict) -> None:
 def _undone_rows(kind: str, edit: str, found: dict) -> list[tuple]:
     """The scenarios an Undo that goes ahead leaves (:func:`_rows`): those
     the plan found, *found*, but for what the person's edit made of them
-    that the Undo keeps: a new name, or a new scenario, whose box leaves out
-    of each list the node it holds."""
+    that the Undo keeps: a new name, a scenario removed, which stays
+    removed, or a new scenario, whose box leaves out of each list the node
+    it holds."""
     case = _plan_kind(kind)
     rows = _rows(found)
     if edit == "rename":
         rows = [(i, RENAMED if i == case["renamed"] else name, nodes, context, outcomes)
                 for i, name, nodes, context, outcomes in rows]
+    elif edit == "scenario-removed":
+        rows = [row for row in rows if row[0] != case["removed"]]
     elif edit == "box-a-listed-node":
         boxed = case["boxed"]
         rows = [(i, name, nodes, context, [n for n in outcomes if n != boxed])
@@ -1268,30 +1285,103 @@ def _taken_on_a_tab(held: dict, canvas: list) -> dict:
     return dataflow_docs._in_sets({"dataflow": flow})["dataflow"]
 
 
+#: Edits after a plan that pick nothing but leave a list where no single save
+#: of the list the plan left would, by the kind of plan they follow (review
+#: round 4, IMPORTANT 1 and 2): the plan's connection to its node deleted and
+#: drawn again; a node the list names boxed in a new scenario that is then
+#: removed; and a list emptied by hand, which the save fills again at once
+#: with everything its scenario feeds. Main's Undo took each of them.
+NO_SINGLE_SAVE = [("fills", "its-connection-drawn-again"), ("none", "a-box-made-and-removed"),
+                  ("cuts", "its-list-emptied"), ("none", "its-list-emptied")]
+
+
+def _edits_no_single_save_leaves(kind: str, edits: str, count: str) -> tuple[list, str, list]:
+    """The person's *edits* after a plan of *kind* whose node is *count*, a
+    row of :data:`NO_SINGLE_SAVE`: the changes for :func:`_person_writes`,
+    in order, the scenario whose list they leave, and that list."""
+    if edits == "its-connection-drawn-again":
+        taken: list = []
+
+        def deleted(flow):
+            # The plan's connection from the note to its node.
+            taken.extend(e for e in flow["edges"] if (e["source"], e["target"]) == ("note", count))
+            flow["edges"] = [e for e in flow["edges"] if (e["source"], e["target"]) != ("note", count)]
+
+        def drawn_again(flow):
+            flow["edges"].append({**taken[0], "id": "note-to-count-again"})
+
+        # The first save cuts s1 to the map, which the note still feeds; the
+        # second keeps the map alone, since the list is not empty.
+        return [deleted, drawn_again], "s1", ["map"]
+    if edits == "a-box-made-and-removed":
+        def boxed(flow):
+            flow["scenarios"].append(_scenario("s4", "Boxed", ["sum"], "#44aa77"))
+
+        def unboxed(flow):
+            flow["scenarios"] = [s for s in flow["scenarios"] if s["id"] != "s4"]
+
+        # The box cuts s3's [sum] to nothing, so the save fills it with what
+        # the loader still feeds; once the box goes, the list keeps that.
+        return [boxed, unboxed], "s3", ["map", count]
+    scenario_id = _plan_kind(kind)["picked"]
+
+    def emptied(flow):
+        next(s for s in flow["scenarios"] if s["id"] == scenario_id)["outcomes"] = []
+
+    # The save fills the emptied list at once with everything its scenario feeds.
+    fills = {"cuts": ["sum", "chart", "extra", count], "none": ["sum", "map", count]}
+    return [emptied], scenario_id, fills[kind]
+
+
 class TestUndoAfterALaterEdit:
     """The Undo of a plan by what the plan did to the scenarios, as fix round
-    3's table lays it out: a plan that fills an empty outcomes list alone,
-    one that cuts a list alone, one that writes the scenarios, and one that
-    changes no scenario; then a person's edit after it, or while it lands.
-    Each save keeps in a list only what its scenario feeds, and fills an
-    empty one with what it feeds (the owner's call, 12-09). The Undo reads a
-    scenario's list, on both sides of each comparison and in the put-back,
-    one way: as a save keeps it on the dataflow now, its nodes, boxes and
-    connections (``history.outcomes_read``). A list that reads as the plan
-    left it, which only a save changed since, goes back as the plan found
-    it; one a person picked, or a scenario made after the plan, is theirs.
+    3's table lays it out, with fix round 4's row, a scenario removed: a
+    plan that fills an empty outcomes list alone, one that cuts a list
+    alone, one that writes the scenarios, and one that changes no scenario;
+    then a person's edit after it, or while it lands. Each save keeps in a
+    list only what its scenario feeds, and fills an empty one with what it
+    feeds (the owner's call, 12-09).
 
-    The Undo is refused where main's was (21043f7ead), but for a pick, made
-    after the plan, of a node only the plan's connection feeds, which the
-    Undo would leave the scenario not feeding; and it is taken where main's
-    was refused for a pick equal to everything the scenario feeds, which
-    reads exactly as a fill. Each cell is checked on the doc's path and on a
-    tab no doc binds, which must hold what the server holds once it took
-    the Undo's canvas. Before the fix the Undo was refused (409) after the
-    plan's own node was deleted (a plan that fills or writes), after a
-    scenario boxed a node a list names (fills, cuts, none), after a
-    connection to the plan's node, made after it or while it landed (every
-    kind), and after a pick equal to everything (cuts, none)."""
+    The rule the Undo applies: a list counts as Curio's when one save of
+    the list the plan left gives it, read on the dataflow now, or, between
+    two of the plan's writes, on the dataflow the later write found, with
+    its nodes, boxes and connections (``history.outcomes_read``). Such a
+    list goes back as the plan found it. Any other list reads as a pick. A
+    pick refuses the Undo in a list the plan changed, of a scenario still
+    there, and in any scenario when the plan wrote the scenarios; in any
+    other list it stays as it is, and refuses the Undo only when the
+    put-back's write would change it (``history.KeptWouldChange``). When
+    the plan did not write the scenarios, a scenario made after it, or
+    removed after it, stays as the person left it.
+
+    The departures from main's Undo (21043f7ead) are consequences of that
+    rule. It is refused where main's was taken after a pick, made after the
+    plan, of a node only the plan's connection feeds (row 3), which the
+    Undo would leave the scenario not feeding. It is refused there too
+    after edits that pick nothing but leave a list where no single save
+    would: the plan's connection to its node deleted and drawn again, or a
+    node the list names boxed in a new scenario that is then removed; and a
+    list emptied by hand, which the save fills at once with everything its
+    scenario feeds, when that is more than one save of the plan's list
+    gives (:meth:`test_undo_after_edits_no_single_save_leaves_is_refused`).
+    It is taken where main's was refused after a pick equal to everything
+    the scenario feeds, on a list empty when the plan landed or filled by
+    it (row 4), which reads exactly as a fill. Row 4's fills and writes
+    cells are writes that change nothing in this PR, since the list already
+    holds what the scenario feeds: they test only how main differs.
+
+    Each cell is checked on the doc's path and on a tab no doc binds, which
+    must hold what the server holds once it took the Undo's canvas. That
+    tab's own save reads a filled list empty again whether or not the
+    canvas hands it, so the lists the canvas hands are checked themselves:
+    by scenario id, each list the Undo changed, as the server holds it, and
+    no other; none after a plan that wrote the scenarios, which it hands
+    whole. Before fix round 3 the Undo was refused (409) after the plan's
+    own node was deleted (a plan that fills or writes), after a scenario
+    boxed a node a list names (fills, cuts, none), after a connection to
+    the plan's node, made after it or while it landed (every kind), and
+    after a pick equal to everything (cuts, none); before fix round 4,
+    after the scenario whose list the plan filled or cut was removed."""
 
     def _land(self, client, user, token, monkeypatch, kind: str, while_it_lands=None):
         """The dataflow of *kind* (:func:`_plan_kind`), the person's
@@ -1342,7 +1432,8 @@ class TestUndoAfterALaterEdit:
     def test_undo_after_a_later_edit(self, client, user_and_token, tmp_curio, monkeypatch, kind, edit):
         """Each cell of the table: refused with nothing changed, or taken,
         the dataflow then the one the plan found but for what the edit made
-        that the Undo keeps, on the doc and on a tab no doc binds."""
+        that the Undo keeps, on the doc and on a tab no doc binds, with the
+        lists the Undo's canvas hands that tab."""
         user, token = user_and_token
         lands = edit == "connection-to-its-node-while-it-lands"
         project, att, card, found, count = self._land(
@@ -1365,12 +1456,61 @@ class TestUndoAfterALaterEdit:
         assert _by_id(flow) == _by_id(found)
         assert flow["edges"] == found["edges"]
         assert _rows(flow) == _undone_rows(kind, edit, found)
+        # The canvas hands a tab no doc binds, by scenario id, each list the
+        # Undo changed, as the server holds it now, and no other; none after a
+        # plan that wrote the scenarios, which it hands whole. The tab's own
+        # save below reads a filled list empty again whether or not it is
+        # handed, so the lists handed are checked themselves.
+        canvas = undone.get_json()["canvas"]
+        handed: dict = {}
+        for mutation in canvas:
+            handed.update(mutation.get("scenarioOutcomes") or {})
+        was = {s["id"]: s["outcomes"] for s in held["scenarios"]}
+        changed = {s["id"]: s["outcomes"] for s in flow["scenarios"] if was.get(s["id"]) != s["outcomes"]}
+        assert handed == ({} if kind == "writes" else changed), (handed, changed)
+        if edit == "scenario-removed":
+            # Nothing the canvas hands brings the removed scenario back.
+            assert _plan_kind(kind)["removed"] not in handed, handed
         # A tab no doc binds that held the dataflow as it was before the Undo
         # holds it as it is now once it took the Undo's canvas.
-        taken = _taken_on_a_tab(held, undone.get_json()["canvas"])
+        taken = _taken_on_a_tab(held, canvas)
         assert set(_by_id(taken)) == set(_by_id(flow))
         assert {e["id"] for e in taken["edges"]} == {e["id"] for e in flow["edges"]}
         assert _rows(taken) == _rows(flow)
+
+    @pytest.mark.parametrize("kind, edits", NO_SINGLE_SAVE, ids=[f"{kind}-{edits}" for kind, edits in NO_SINGLE_SAVE])
+    def test_undo_after_edits_no_single_save_leaves_is_refused(
+        self, client, user_and_token, tmp_curio, monkeypatch, kind, edits,
+    ):
+        """Edits after the plan that pick nothing, but leave a list that no
+        single save of the plan's list gives on the dataflow now: the list
+        reads as a pick, and the Undo is refused with nothing changed, on
+        the doc's path, where main's was taken. A save never puts back a node
+        an earlier save cut, so once the plan's connection from the note to
+        Count is deleted, drawing it again leaves the note's list [map]. A
+        box cuts the loader's [sum] to nothing, the save fills it with
+        [map, count], and the box's removal keeps that. A list emptied by
+        hand fills at once with everything its scenario feeds, more than the
+        plan's list held. These pin the verdicts the code gives as it stands
+        (review round 4, IMPORTANT 1 and 2)."""
+        user, token = user_and_token
+        project, att, card, _, count = self._land(client, user, token, monkeypatch, kind)
+        changes, scenario_id, left = _edits_no_single_save_leaves(kind, edits, count)
+        for change in changes:
+            _person_writes(user, project, change)
+        held = _saved(client, token, project)
+        lists = {s["id"]: s["outcomes"] for s in held["scenarios"]}
+        assert lists[scenario_id] == left, held
+        if edits == "its-connection-drawn-again":
+            assert ("note", count) in {(e["source"], e["target"]) for e in held["edges"]}, held
+        elif edits == "a-box-made-and-removed":
+            assert "s4" not in lists, held
+        undone = _undo(client, token, project, att, card["changeId"])
+        assert undone.status_code == 409, undone.get_json()
+        assert "changed this dataflow after; nothing was undone." in undone.get_json()["error"]
+        # A tab no doc binds gets nothing to take.
+        assert "canvas" not in undone.get_json()
+        assert _saved(client, token, project) == held
 
     def test_undo_after_another_node_deleted_refuses_through_the_nodes_not_the_lists(
         self, client, user_and_token, tmp_curio, monkeypatch,
