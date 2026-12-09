@@ -76,8 +76,9 @@ GROUPS = "--groups"
 #: have at once, ``--nproc N`` (``RLIMIT_NPROC``, which counts them by uid).
 NPROC = "--nproc"
 
-#: The mask a process that drops runs under, the isolated child's
-#: (``child.ACCOUNT_UMASK``): what it makes is its account's alone.
+#: The mask a process that drops runs under, the isolated child
+#: (``child._live_as_the_account``) and a JavaScript run's Node alike: what
+#: it makes is its account's alone.
 ACCOUNT_UMASK = 0o077
 
 #: Signals Python ignores when it starts. An ignored signal stays ignored

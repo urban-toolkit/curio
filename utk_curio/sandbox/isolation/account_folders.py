@@ -15,7 +15,8 @@ execution account. Once, as the sandbox starts and before any run,
    ``work`` folder, where its runs work now, so their relative paths keep
    working; its media folder stays. The shared guest account's hosted guests'
    folders go, as each start removes them, and what of them cannot go is
-   left as it is: it is never handed to the guest account (:data:`VISITORS`).
+   left as it is: it is never handed to the guest account
+   (``exec_folders.VISITORS``).
 3. Each entry of the execution account is handed to the account, its group
    the account's, with no rights for group or others but those of its media
    folder, the folders on the way to its cached objects and its runs'
@@ -61,19 +62,11 @@ MARK = ".accounts"
 #: starts (:func:`_move_into_work`).
 WORK_BEING_MADE = ".curio-work-moving-"
 
-#: The folder of an account's folder that stays where it is
-#: (``media_dirs.media_work_root``).
-MEDIA = "media"
-
-#: In the shared guest account's media folder: the hosted guests' own
-#: folders (``media_dirs.VISITORS``), which each start removes and the
-#: hand-over leaves out, by this name.
-VISITORS = "visitors"
-
-#: The folders of an account's media folder its group passes through, below
-#: the account's folder, and where its cached objects are.
-_WAY = ((MEDIA,), (MEDIA, "objects"), (MEDIA, "kept"))
-_OBJECTS = (MEDIA, "objects")
+#: The folders of an account's media folder (``exec_folders.MEDIA``, the
+#: folder of an account's folder that stays where it is) its group passes
+#: through, below the account's folder, and where its cached objects are.
+_WAY = ((exec_folders.MEDIA,), (exec_folders.MEDIA, "objects"), (exec_folders.MEDIA, "kept"))
+_OBJECTS = (exec_folders.MEDIA, "objects")
 
 #: The prefixes of the folders past runs and pip builds used in
 #: ``exec-scratch`` (``exec_folders.new_folder``).
@@ -238,7 +231,7 @@ def _move_into_work(account, uid) -> None:
             raise exec_folders.LinkRefused(errno.EPERM, f"{work.path} is not this process's folder")
         for entry in account.entries():
             name = entry.name
-            if name == being_made or (name == MEDIA and entry.is_dir(follow_symlinks=False)):
+            if name == being_made or (name == exec_folders.MEDIA and entry.is_dir(follow_symlinks=False)):
                 continue
             if work.stat_entry(name) is not None:
                 raise FileExistsError(errno.EEXIST, f"{work.at(name)} is there already")
@@ -266,11 +259,11 @@ def _remove_visitors(account) -> None:
     """Remove the hosted guests' folders of the shared guest account's media
     folder, by descriptor, as each start does."""
     try:
-        media = account.child(MEDIA)
+        media = account.child(exec_folders.MEDIA)
     except (FileNotFoundError, exec_folders.LinkRefused):
         return  # no media folder, or none reached without following a link
     with media:
-        media.remove(VISITORS)
+        media.remove(exec_folders.VISITORS)
 
 
 def _hand_over_tree(folder, names, uid, execution_uid, shared, key) -> int:
@@ -286,7 +279,7 @@ def _hand_over_tree(folder, names, uid, execution_uid, shared, key) -> int:
         for entry in listing:
             name = entry.name
             below = (*names, name)
-            if key == accounts.GUEST_KEY and below == (MEDIA, VISITORS):
+            if key == accounts.GUEST_KEY and below == (exec_folders.MEDIA, exec_folders.VISITORS):
                 continue  # the hosted guests' own: what of it was not removed stays as it is
             try:
                 status = entry.stat(follow_symlinks=False)
@@ -540,7 +533,7 @@ def open_run_folders(shared_data_dir, key, uid, names, *, most=RUN_FOLDER_ENTRIE
         return 0  # the account has no folder: no run of it kept one
     with account:
         try:
-            media = account.child(MEDIA)
+            media = account.child(exec_folders.MEDIA)
         except (FileNotFoundError, exec_folders.LinkRefused):
             return 0
         with media:

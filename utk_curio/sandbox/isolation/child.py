@@ -200,23 +200,19 @@ def _drop_privileges(uid, gid, groups=None):
     return True
 
 
-#: The creation mask of a run that lives as its account
-#: (:func:`_live_as_the_account`): what it makes is that account's alone.
-ACCOUNT_UMASK = 0o077
-
-
 def _live_as_the_account(uid, scratch_dir):
     """Live as the system account *uid*, which has no entry in the system's
     list of users: what the run makes is its account's alone (the creation
-    mask :data:`ACCOUNT_UMASK`), its HOME and its temporary folder are its
-    own folder *scratch_dir*, which goes when it ends, and USER and LOGNAME
-    name it (``accounts.run_environment``). The temporary folder Python
-    chose in the zygote is replaced, as Python keeps the one it chose."""
+    mask ``seccomp_filter.ACCOUNT_UMASK``, a JavaScript run's Node's too),
+    its HOME and its temporary folder are its own folder *scratch_dir*,
+    which goes when it ends, and USER and LOGNAME name it
+    (``accounts.run_environment``). The temporary folder Python chose in the
+    zygote is replaced, as Python keeps the one it chose."""
     import tempfile
 
     from utk_curio.sandbox.isolation import accounts
 
-    os.umask(ACCOUNT_UMASK)
+    os.umask(seccomp_filter.ACCOUNT_UMASK)
     os.environ.update(accounts.run_environment(uid, scratch_dir))
     tempfile.tempdir = os.fspath(scratch_dir)
 
