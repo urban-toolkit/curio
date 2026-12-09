@@ -23,7 +23,8 @@ execution account. Once, as the sandbox starts and before any run,
    folders, and its cached objects, which its group reads as the server makes
    them (``exec_folders.MEDIA_MODES``). A run's folder stays its own until a
    saved output records it (:func:`open_run_folders`). A link is handed over
-   as a link, and a pipe, socket or device goes.
+   as a link, and a pipe, socket or device goes, as does a copy an earlier
+   start stopped writing (step 4).
 4. A file of several names whose names are in more than one account's folder
    stays with the account that owns it, or else the lowest-numbered one, and
    each other account's name of it becomes a copy of its own. One with a
@@ -108,6 +109,10 @@ LOG = ".accounts.log"
 #: How often, at most, in seconds, the pass writes :data:`PROGRESS` again
 #: and says how far it has come.
 PROGRESS_EVERY = 30.0
+
+#: How the name a copy is written under, beside the name it replaces,
+#: before it takes it, starts (:func:`_copy_over`).
+COPY_BEING_MADE = ".curio-copy-"
 
 _READ = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
 _NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
@@ -432,8 +437,10 @@ def _hand_over_tree(folder, names, uid, execution_uid, shared, key, done: _Pass)
     each counted in the pass *done* as it is handed over, and put in
     *shared* each file of several names of the execution account, and each
     file of another account of the range, for :func:`_settle_shared_files`.
-    A folder more than ``exec_folders.DEPTH`` deep, or on another
-    filesystem, is left as it is."""
+    A copy an earlier start stopped writing before it took its name
+    (:data:`COPY_BEING_MADE`, this process's own) goes. A folder more than
+    ``exec_folders.DEPTH`` deep, or on another filesystem, is left as it
+    is."""
     with contextlib.closing(folder.scan()) as listing:
         for entry in listing:
             done.tick()
@@ -454,7 +461,10 @@ def _hand_over_tree(folder, names, uid, execution_uid, shared, key, done: _Pass)
                     done.entries += _hand_over_folder_below(inner, below, uid, execution_uid)
                     _hand_over_tree(inner, below, uid, execution_uid, shared, key, done)
             elif stat.S_ISREG(status.st_mode):
-                if status.st_uid == execution_uid and status.st_nlink == 1:
+                if name.startswith(COPY_BEING_MADE) and status.st_uid == os.geteuid():
+                    with contextlib.suppress(FileNotFoundError):  # gone since it was listed
+                        os.unlink(name, dir_fd=folder.fd)
+                elif status.st_uid == execution_uid and status.st_nlink == 1:
                     done.entries += _hand_over_file(folder, name, status, uid, _file_mode(below, status))
                 elif status.st_uid == execution_uid or (accounts.in_range(status.st_uid) and status.st_uid != uid):
                     shared.setdefault((status.st_dev, status.st_ino), []).append((uid, key, below, status))
@@ -584,11 +594,12 @@ def _parent_of(users, key, below):
 def _copy_over(parent, name, inode, uid, mode, done: _Pass) -> int:
     """Replace the name *name* of *parent*, while it is of the file *inode*
     (``(dev, ino)``), by a copy of that file of the account *uid*'s own, at
-    *mode*: written beside it under a name of its own, then renamed over it,
-    the bytes it has written so far in the pass *done*'s progress as it
-    goes. How many bytes it copied."""
+    *mode*: written beside it under a name of its own that starts with
+    :data:`COPY_BEING_MADE`, then renamed over it, the bytes it has written
+    so far in the pass *done*'s progress as it goes. How many bytes it
+    copied."""
     fd = os.open(name, _READ, dir_fd=parent.fd)
-    temporary = f".curio-copy-{uuid.uuid4().hex}"
+    temporary = f"{COPY_BEING_MADE}{uuid.uuid4().hex}"
     made = False
     try:
         status = os.fstat(fd)

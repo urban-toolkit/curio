@@ -488,3 +488,22 @@ def test_the_start_writes_how_far_it_has_come_while_it_runs_and_keeps_every_line
     later = log.read_text()
     assert later.startswith(first), later
     assert "1 of 1 account(s) walked, " in later[len(first):], later
+
+
+def test_a_copy_a_stopped_start_was_writing_goes(old_folders):
+    """A copy an earlier start was writing when it stopped, the server's own
+    under a name that starts with ``.curio-copy-``, goes as the next start
+    walks the account's folder, while a file of such a name the account's
+    runs made is handed over as any other."""
+    table = old_folders.file("41", "results", "table.csv")
+    stopped = table.parent / (".curio-copy-" + "0" * 32)
+    stopped.write_text(CANARY)
+    os.chmod(stopped, 0o600)
+    made = old_folders.file("41", "results", ".curio-copy-" + "1" * 32)
+
+    _start(old_folders)
+
+    assert not os.path.lexists(old_folders.path("41", "work", "results", stopped.name))
+    assert _owner_and_mode(old_folders.path("41", "work", "results", made.name)) == (ACCOUNT_41, ACCOUNT_41, 0o600)
+    assert _owner_and_mode(old_folders.path("41", "work", "results", "table.csv")) == (ACCOUNT_41, ACCOUNT_41, 0o600)
+    assert old_folders.mark().is_file()
