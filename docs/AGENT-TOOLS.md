@@ -1,8 +1,6 @@
 # Agent tools
 
-An agent's **tools** are the actions it takes during a chat ([The agents](AGENT-CATALOG.md#the-agents)). This page lists every tool Curio defines: what it does, whether it reads, changes your dataflow or proposes something for your review, and which of Curio's agents use it.
-
-A tool is neither a mode nor a skill. A mode is what another agent, Solve or the agent itself asks an agent for, and it runs as a separate call with no tools ([Modes](AGENT-CATALOG.md#modes)). A skill tells an agent how to do a specific task ([Skill Catalog](SKILL-CATALOG.md)); a tool is what the agent does. An agent's manifest names the tools it uses, and Curio grants only the tools on this page ([Tools in an agent you write](#tools-in-an-agent-you-write)).
+**Tools** are one of the four words [The agents](AGENT-CATALOG.md#the-agents) defines for what an agent does and knows, beside in chat, modes and skills. This page lists every tool Curio defines: what it does, whether it reads, changes your dataflow or proposes something for your review, and which of Curio's agents use it. An agent's manifest names the tools it uses, and Curio grants only the tools on this page ([Tools in an agent you write](#tools-in-an-agent-you-write)).
 
 ## Reads, changes and proposals
 
