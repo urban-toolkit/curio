@@ -76,6 +76,14 @@ invalid call, not run. Fix exactly these problems and call it again:
 
 the call was written into the reply as text, in the model's own call syntax, which runs nothing and is never shown
 
+## tool-round.empty-reply
+
+your last reply was empty, with no text and no call: answer the user, or make the call you meant
+
+## tool-round.made-again
+
+not made again: this turn made this same call already, and nothing has changed since. What it made is in the dataflow, or waits for the user's review. Answer the user, or make another call
+
 ## tools.result-truncated
 
 …[truncated: result exceeded the tool output bound]
@@ -94,27 +102,27 @@ no account is signed in to this run, so there is no Scenario Catalog to search
 
 ## tools.goals-shortened
 
-node goals shortened to fit the tool output bound
+node goals shortened to fit this graph's bound
 
 ## tools.lineage-left-out
 
-the nodes each copy was copied from (copiedFrom) left out to fit the tool output bound; node.read gives a node's
+the nodes each copy was copied from (copiedFrom) left out to fit this graph's bound; node.read gives a node's
 
 ## tools.goals-left-out
 
-node goals left out to fit the tool output bound; node.read gives a node's goal
+node goals left out to fit this graph's bound; node.read gives a node's goal
 
 ## tools.datasets-shortened
 
-the dataflow's datasets cut to their ids to fit the tool output bound
+the dataflow's datasets cut to their ids to fit this graph's bound
 
 ## tools.values-left-out
 
-node widgets, selection tags and settings left out to fit the tool output bound; node.read gives a node's
+node widgets, selection tags and settings left out to fit this graph's bound; node.read gives a node's
 
 ## tools.nodes-left-out
 
-the nodes past the tool output bound left out, as many as nodesElided says; the edges name each, and node.read gives one
+the nodes past this graph's bound left out, as many as nodesElided says; the edges name each, and node.read gives one
 
 ## mint.no-saved-spec
 
@@ -1695,6 +1703,10 @@ delegate {coord} was cut off: its model's server stopped its reply at its limit 
 
 delegate {coord} was cut off: its model's server stopped its reply at its own limit, before it finished, so none of it was used
 
+## delegate.cut-at-context-window
+
+delegate {coord} was cut off: its model's context window filled before it finished its reply, so none of it was used
+
 ## delegate.cut-while-thinking
 
 delegate {coord} was cut off: its model's server stopped it at its limit of {limit} tokens while it was still thinking, before it wrote its reply, so nothing was used
@@ -1722,6 +1734,10 @@ the worked example {key} is not available in this project; call examples.read wi
 ## turn.cut-by-server
 
 *Cut off: the model's server stopped this reply at its own limit, before the model finished it.*
+
+## turn.cut-at-context-window
+
+*Cut off: the model's context window filled before the model finished this reply.*
 
 ## turn.cut-while-thinking
 

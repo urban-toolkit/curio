@@ -309,9 +309,10 @@ def _refuse_params(text: str) -> tuple[str, str, None]:
 
 class NotRun(str):
     """The text of a call the runtime did not run: the run's web calls were
-    spent (``tool-round.egress-spent``). Its status stays ``error``, as the
-    model reads it, and a turn counts it with the refusals, as a round that
-    changed nothing (``turn_loop``, "What ends a turn")."""
+    spent (``tool-round.egress-spent``), or its turn made the same change or
+    proposal already (``tool-round.made-again``). Its status stays ``error``,
+    as the model reads it, and a turn counts it with the refusals, as a round
+    that changed nothing (``turn_loop``, "What ends a turn")."""
 
 
 # The mutate tools _mint_proposal dispatches (dev/73). A streamed round holds
@@ -346,7 +347,8 @@ def _egress_cost(tool_id: str, params: dict) -> int:
 
 
 def _execute_tool_request(
-    user_key: str, project_id: str, loop_ctx: dict, req: dict, tool_calls: list, minted: list
+    user_key: str, project_id: str, loop_ctx: dict, req: dict, tool_calls: list, minted: list,
+    *, made_again: bool = False,
 ) -> tuple[str, str]:
     """Handle one model toolRequest inside the loop (memo dev/41).
 
@@ -354,16 +356,20 @@ def _execute_tool_request(
     mint: a change to the dataflow lands as the agent's change, and an
     install becomes a proposal the person reviews (`DEC-006`). Everything
     else resolves to a synthetic result the model can recover from: loudly
-    to the model, invisibly to the user, never a run error. Appends to
-    ``tool_calls`` (the execution record's tool history) and ``minted`` (the
-    change and proposal parts for the persisted turn). A granted call that
-    failed also records the line the chat may show for it
+    to the model, invisibly to the user, never a run error. A change or a
+    proposal its turn made already (*made_again*, ``turn_loop``'s
+    ``_made_again``) is not made twice: a call not run (:class:`NotRun`).
+    Appends to ``tool_calls`` (the execution record's tool history) and
+    ``minted`` (the change and proposal parts for the persisted turn). A
+    granted call that failed also records the line the chat may show for it
     (:func:`_failure_fields`, #447)."""
     tool_id = req.get("tool", "")
     started = time.monotonic()
     granted = tool_id in loop_ctx["granted"]
     if not granted:
         status, text = "refused", agent_text.message("tool-round.not-granted", tool=repr(tool_id))
+    elif made_again:
+        status, text = "error", NotRun(agent_text.message("tool-round.made-again"))
     elif tool_id in _EGRESS_TOOLS and loop_ctx.get("egressCalls", 0) >= egress.MAX_CALLS_PER_RUN:
         # dev/67-4 (DEC-053): the per-run egress budget — verification, never
         # crawling. The refusal is data the model must surface honestly.
@@ -615,8 +621,8 @@ class _RunConversation:
 
     It keeps where each round's result of a call lies in both forms, so that
     when the model's server refuses the conversation as too long for its
-    context window, the results of the rounds before the last are left out
-    (:meth:`shrink`).
+    context window, the results of the reads before the last round are left
+    out (:meth:`shrink`).
     """
 
     def __init__(self, messages: list, loop_ctx: dict):
@@ -713,24 +719,28 @@ class _RunConversation:
 
     def _keep(self, req: dict, native: int | None) -> None:
         """Where the result of *req*, the round just added, lies: last in the
-        fenced form, and at *native* in the native one."""
-        self._results.append({"round": self.rounds, "call": _call_named(req),
+        fenced form, and at *native* in the native one. The result of a
+        change, a proposal or a delegation is never left out (:meth:`shrink`):
+        it says what landed or what was done, and made again it would make a
+        second copy."""
+        whole = req.get("type") == "delegateRequest" or req.get("tool") in MUTATE_PROPOSAL_TOOLS
+        self._results.append({"round": self.rounds, "call": _call_named(req), "whole": whole,
                               "fenced": len(self._fenced) - 1, "native": native, "leftOut": False})
 
     def shrink(self) -> bool:
-        """Leave out the result of every call made before the last round, the
+        """Leave out the result of every read made before the last round, the
         model's server having refused the conversation as too long for its
         context window: each becomes one line that names the call and says it
         can be made again (``tool-round.result-left-out``), in both forms. The
-        model's own replies and the last round's results stay whole, and
-        nothing is left out before such a refusal. False when no result was
-        left to leave out.
+        model's own replies, the last round's results and the result of every
+        change, proposal and delegation stay whole, and nothing is left out
+        before such a refusal. False when no result was left to leave out.
 
         Each result left out is a new message in its place, so a list sent
         before keeps what it sent."""
         left_out = False
         for result in self._results:
-            if result["leftOut"] or result["round"] >= self.rounds:
+            if result["leftOut"] or result["whole"] or result["round"] >= self.rounds:
                 continue
             line = agent_text.message("tool-round.result-left-out", call=result["call"])
             self._fenced[result["fenced"]] = _left_out(self._fenced[result["fenced"]], line)

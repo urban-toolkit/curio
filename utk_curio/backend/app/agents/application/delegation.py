@@ -374,7 +374,8 @@ def run_delegate(
     ``delegate.cut-while-thinking-by-server`` when its server streamed
     thinking and no reply came), naming the limit when the request carried
     one (``ChatTurn.cut_at``: ``delegate.cut-at-output-limit``,
-    ``delegate.cut-while-thinking``), and its record says
+    ``delegate.cut-while-thinking``), or that its model's context window
+    filled (``delegate.cut-at-context-window``), and its record says
     ``cutAtOutputLimit``.
     """
     child_id = uuid.uuid4().hex
@@ -439,10 +440,13 @@ def run_delegate(
 
 def _cut_reason(coord: str, turn: ChatTurn) -> str:
     """Why a child whose server cut its reply failed (:func:`run_delegate`):
-    the limit, when its request carried one, and whether it was still
-    thinking, when its server streamed thinking and no reply came."""
+    its model's context window filled, when that stopped it; else the limit,
+    when its request carried one, and whether it was still thinking, when its
+    server streamed thinking and no reply came."""
     thinking = turn.thinking and not turn.text.strip()
     limit = f"{turn.cut_at:,}" if turn.cut_at else None
+    if turn.cut_at_context_window:
+        return agent_text.message("delegate.cut-at-context-window", coord=coord)
     if limit is not None and thinking:
         return agent_text.message("delegate.cut-while-thinking", coord=coord, limit=limit)
     if limit is not None:

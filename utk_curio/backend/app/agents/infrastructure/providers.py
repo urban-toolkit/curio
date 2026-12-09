@@ -118,7 +118,8 @@ limit: the model's longest reply, or the end of its context window. A reply
 its server stopped says so by that reason: an OpenAI-compatible server's
 ``length``, Anthropic's ``max_tokens`` or ``model_context_window_exceeded``,
 Gemini's ``MAX_TOKENS``; its text and calls are then only the start of the
-reply (``ChatTurn.cut_at_output_cap``). This module only reports it; what the
+reply (``ChatTurn.cut_at_output_cap``, and ``ChatTurn.cut_at_context_window``
+for the end of the context window). This module only reports it; what the
 reply then says is the run's (``turns/turn_loop.py``, ``delegation.py``). A
 server that streams the model's thinking apart from its reply (an
 OpenAI-compatible delta's ``reasoning_content`` or ``reasoning``, as vLLM's
@@ -129,9 +130,10 @@ stopped while its model still thought can say so.
 **An Anthropic turn's limit.** Anthropic's API takes no request without a
 ``max_tokens``. A turn that asks for no limit is sent its model's own longest
 reply, as Anthropic's Models API lists it (``models.retrieve``, its
-``max_tokens``), read once per model and base URL in this process
-(:func:`_anthropic_max_tokens`); a model the listing gives no number for, or
-a listing that fails, gets :data:`ANTHROPIC_FALLBACK_MAX_TOKENS`. The SDK
+``max_tokens``), per model and base URL (:func:`_anthropic_max_tokens`): a
+listing that answered is kept for the process, one that failed is asked
+again after 10 minutes, and until then, or for a model the listing gives no
+number for, the turn gets :data:`ANTHROPIC_FALLBACK_MAX_TOKENS`. The SDK
 sends so large a request only as a stream, so every such request is
 streamed, and a whole turn is read from its stream's final message.
 ``ChatTurn.output_limit`` is that number: a run's turn carries no other.
@@ -277,10 +279,12 @@ class ReplyWithheld(RuntimeError):
 #: Anthropic's ``max_tokens`` and Gemini's ``MAX_TOKENS`` (its finish reason's
 #: name).
 _OUTPUT_CAP_STOP_REASONS = frozenset({"length", "max_tokens", "MAX_TOKENS"})
-#: The stop reasons of a reply its server cut: an output limit's, and
-#: Anthropic's ``model_context_window_exceeded``, a reply that reached the end
-#: of the model's context window, which no output limit stopped.
-_CUT_STOP_REASONS = _OUTPUT_CAP_STOP_REASONS | {"model_context_window_exceeded"}
+#: Anthropic's stop reason for a reply that reached the end of the model's
+#: context window, which no output limit stopped.
+_CONTEXT_WINDOW_STOP_REASON = "model_context_window_exceeded"
+#: The stop reasons of a reply its server cut: an output limit's, and the
+#: end of the model's context window.
+_CUT_STOP_REASONS = _OUTPUT_CAP_STOP_REASONS | {_CONTEXT_WINDOW_STOP_REASON}
 #: What a server's refusal of a request too long for its model's context
 #: window says (see the module docstring), each matched in its error's text:
 #: OpenAI's code and the words of vLLM's and DeepSeek's, Anthropic's two, and
@@ -335,11 +339,23 @@ _ANTHROPIC_BASE_URL = "https://api.anthropic.com/"
 ANTHROPIC_FALLBACK_MAX_TOKENS = 64_000
 #: How long the Models API's answer for a model may take, once per model.
 _ANTHROPIC_LISTING_S = 20.0
+#: How long a listing that failed stands before the model is asked again:
+#: until then its turns carry :data:`ANTHROPIC_FALLBACK_MAX_TOKENS`.
+_ANTHROPIC_LOOKUP_RETRY_S = 600.0
 #: Each Anthropic model's longest reply, by ``(model, base URL)``, as the
-#: Models API listed it, or :data:`ANTHROPIC_FALLBACK_MAX_TOKENS`: read once
-#: in this process.
+#: Models API listed it, or :data:`ANTHROPIC_FALLBACK_MAX_TOKENS` when its
+#: listing gave no number: read once in this process.
 _anthropic_maxima: dict[tuple[str, str], int] = {}
+#: When the listing of each model whose listing failed failed, by
+#: ``(model, base URL)``, on :func:`_lookup_clock`.
+_anthropic_failed_at: dict[tuple[str, str], float] = {}
 _anthropic_maxima_lock = threading.Lock()
+
+
+def _lookup_clock() -> float:
+    """The clock a failed listing's wait runs on (:data:`_ANTHROPIC_LOOKUP_RETRY_S`):
+    ``time.monotonic``, which a test moves on through this name."""
+    return time.monotonic()
 #: The finish reasons a whole Gemini turn is taken with, by their names: none
 #: given, the reply's end, and the output cap. The old SDK raised on any other.
 _GEMINI_WHOLE_REASONS = frozenset({"", "FINISH_REASON_UNSPECIFIED", "STOP", "MAX_TOKENS"})
@@ -542,6 +558,13 @@ class ChatTurn:
             return self.output_limit
         return None
 
+    @property
+    def cut_at_context_window(self) -> bool:
+        """Whether a cut turn's reply stopped at the end of the model's
+        context window (Anthropic's ``model_context_window_exceeded``), not
+        at an output limit."""
+        return self.stop_reason == _CONTEXT_WINDOW_STOP_REASON
+
     @classmethod
     def of(cls, value) -> "ChatTurn":
         """*value* as a turn. A bare string is a text-only turn: what a
@@ -729,20 +752,25 @@ def _anthropic_client(config: ProviderConfig, **settings):
 def _anthropic_max_tokens(config: ProviderConfig, client) -> int:
     """The ``max_tokens`` of an Anthropic turn on *config* that asks for no
     limit: its model's longest reply, as Anthropic's Models API lists it
-    (``models.retrieve``, its ``max_tokens``), read once per model and base
-    URL in this process. It is asked on the turn's own *client*, so on its
-    key, its base URL and its HTTP client, through the address check when
-    the turn goes through it (``llm_egress``), with no retry and within
-    :data:`_ANTHROPIC_LISTING_S`. A model the listing gives no number for,
-    or a listing that fails, gets :data:`ANTHROPIC_FALLBACK_MAX_TOKENS`:
-    whatever the listing raises stays here, so the turn is asked all the
-    same, but a refusal of the address check, which the turn's own request
-    would meet too. That is raised, and nothing is kept."""
+    (``models.retrieve``, its ``max_tokens``), per model and base URL. It is
+    asked on the turn's own *client*, so on its key, its base URL and its
+    HTTP client, through the address check when the turn goes through it
+    (``llm_egress``), with no retry and within :data:`_ANTHROPIC_LISTING_S`.
+    A listing that answered is kept for the process, and a model it gives no
+    number for gets :data:`ANTHROPIC_FALLBACK_MAX_TOKENS`. A listing that
+    fails gets the fallback too, and its model is asked again once
+    :data:`_ANTHROPIC_LOOKUP_RETRY_S` have passed: whatever the listing
+    raises stays here, so the turn is asked all the same, but a refusal of
+    the address check, which the turn's own request would meet too. That is
+    raised, and nothing is kept."""
     key = (config.model, _provider_base_url(config))
     with _anthropic_maxima_lock:
         known = _anthropic_maxima.get(key)
+        failed_at = _anthropic_failed_at.get(key)
     if known is not None:
         return known
+    if failed_at is not None and _lookup_clock() - failed_at < _ANTHROPIC_LOOKUP_RETRY_S:
+        return ANTHROPIC_FALLBACK_MAX_TOKENS
     try:
         listed = getattr(
             client.with_options(timeout=_ANTHROPIC_LISTING_S, max_retries=0).models.retrieve(config.model),
@@ -751,10 +779,13 @@ def _anthropic_max_tokens(config: ProviderConfig, client) -> int:
     except Exception as exc:  # noqa: BLE001 - a listing that fails gives the fallback
         if llm_egress.refused(exc):
             raise
-        listed = None
+        with _anthropic_maxima_lock:
+            _anthropic_failed_at[key] = _lookup_clock()
+        return ANTHROPIC_FALLBACK_MAX_TOKENS
     if not isinstance(listed, int) or isinstance(listed, bool) or listed <= 0:
         listed = ANTHROPIC_FALLBACK_MAX_TOKENS
     with _anthropic_maxima_lock:
+        _anthropic_failed_at.pop(key, None)
         return _anthropic_maxima.setdefault(key, listed)
 
 
@@ -812,8 +843,13 @@ def _openai_message(m: dict) -> dict:
 
 def _openai_messages(messages: list) -> list:
     """The list as an OpenAI-compatible server takes it: one system message,
-    its slots left behind (its content is their joined text)."""
-    return [_openai_message(m) for m in messages]
+    its slots left behind (its content is their joined text). An assistant
+    turn with no text and no call, an empty reply the turn asked again after
+    (``turn_loop``), is left out, as Anthropic's and Gemini's are: the line
+    after it follows the user turn before it, as the canvas context follows
+    the dataflow block."""
+    return [_openai_message(m) for m in messages
+            if not (m.get("role") == "assistant" and not m.get("tool_calls") and _blank(m.get("content")))]
 
 
 def _chat_messages(messages: list) -> list:
@@ -821,10 +857,19 @@ def _chat_messages(messages: list) -> list:
     return [_without_slots(m) for m in messages if m.get("role") != "system"]
 
 
+def _blank(text) -> bool:
+    """Whether a turn's *text* holds nothing but white space, or nothing."""
+    return not str(text or "").strip()
+
+
 def _anthropic_messages(messages: list) -> list:
     """The conversation as Anthropic takes it: a call is a ``tool_use`` block
     of its assistant turn, and the results of one turn's calls are the
-    ``tool_result`` blocks of the user turn that follows."""
+    ``tool_result`` blocks of the user turn that follows. Anthropic takes no
+    text block that is blank, nor an assistant turn with nothing in it, so an
+    empty reply the turn asked again after (``turn_loop``) is left out, and
+    the line after it joins the user turn before it, as Anthropic joins two
+    user turns in a row."""
     out: list = []
     for m in _chat_messages(messages):
         if m.get("role") == "tool":
@@ -837,13 +882,15 @@ def _anthropic_messages(messages: list) -> list:
             else:
                 out.append({"role": "user", "content": [block]})
         elif m.get("role") == "assistant" and m.get("tool_calls"):
-            blocks = [{"type": "text", "text": m["content"]}] if m.get("content") else []
+            blocks = [] if _blank(m.get("content")) else [{"type": "text", "text": m["content"]}]
             blocks.extend(
                 {"type": "tool_use", "id": call["id"], "name": call["name"],
                  "input": call.get("arguments") or {}}
                 for call in m["tool_calls"]
             )
             out.append({"role": "assistant", "content": blocks})
+        elif m.get("role") == "assistant" and _blank(m.get("content")):
+            continue
         else:
             out.append(m)
     return out
@@ -958,7 +1005,9 @@ def _gemini_contents(messages: list) -> list:
     """The conversation as Gemini contents: a text turn is one ``text``
     part, a call is a ``function_call`` part of its model turn, with its
     thought signature (:func:`_gemini_call_part`), and one turn's results are
-    the ``function_response`` parts of the user turn that follows."""
+    the ``function_response`` parts of the user turn that follows. A model
+    turn with no text and no call, an empty reply the turn asked again after
+    (``turn_loop``), is left out, as Gemini takes no empty text."""
     contents: list = []
     for m in _chat_messages(messages):
         if m.get("role") == "tool":
@@ -973,9 +1022,11 @@ def _gemini_contents(messages: list) -> list:
             else:
                 contents.append({"role": "user", "parts": [part]})
         elif m.get("role") == "assistant" and m.get("tool_calls"):
-            parts: list = [{"text": m["content"]}] if m.get("content") else []
+            parts: list = [] if _blank(m.get("content")) else [{"text": m["content"]}]
             parts.extend(_gemini_call_part(call) for call in m["tool_calls"])
             contents.append({"role": "model", "parts": parts})
+        elif m.get("role") == "assistant" and _blank(m.get("content")):
+            continue
         else:
             role = "user" if m["role"] == "user" else "model"
             contents.append({"role": role, "parts": [{"text": m["content"]}]})
