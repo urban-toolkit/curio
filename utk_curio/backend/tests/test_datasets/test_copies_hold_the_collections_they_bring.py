@@ -31,11 +31,19 @@ holds the collection's too, in one set with those of its own folders.
 - an add, an add of a layer group, a seed of an example's dataset, an
   unpublish and an Apply each hold the install lock of each collection they
   bring; each says to try again, and keeps nothing, where carry would bring
-  a collection it does not hold each time it tries; and carry refuses a
+  a collection it does not hold each time it tries, an add of a layer group
+  copying its layers as they resolved at each try; and carry refuses a
   collection whose install lock its caller does not hold;
 - an add, an add of a layer group and an Apply list a folder of the store
   only where they found it whole under its lock, a folder looked up again
-  among them.
+  among them;
+- an add of a dataset the shared catalog holds, which her dataflow lists
+  and her store no longer holds, copies it again and lists it, and so do an
+  add of its layer group and her Add to all projects; an add of her own
+  dataset her store no longer holds answers 404 in words that say so; an
+  add whose folder in her store is not whole refuses in words that say so
+  and lists nothing; and an add whose folder is gone at each look, after
+  each look-up found it, says to try again and lists nothing.
 
 The interleavings are forced with events, and every wait is bounded; no
 wait is asserted. A hook records where each step came, and that is asserted
@@ -886,9 +894,10 @@ def test_an_action_lists_each_folder_of_her_store_only_where_it_found_it_whole_u
     listing, people, monkeypatch,
 ):
     """Each action of :data:`LISTINGS` answers 200, and her dataflow lists
-    only datasets whose look under their install locks
-    (``CatalogMutations._found_whole``) found them whole, the first look of
-    the dataset it names gone finding it gone."""
+    only datasets ``CatalogMutations._found_whole`` answered True for:
+    looked at whole under their install locks, or copied by the action
+    itself under them; the first look of the dataset it names gone finds it
+    gone."""
     from utk_curio.backend.app.datasets.application.mutations import CatalogMutations
 
     case = LISTINGS[listing](people)
