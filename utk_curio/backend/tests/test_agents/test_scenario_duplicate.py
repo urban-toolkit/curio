@@ -400,6 +400,25 @@ class TestAPlanGrowsTheCopy:
 
 
 class TestATakenCircle:
+    @staticmethod
+    def _refusal(calls) -> str:
+        """The refusal of the first plan, which the model's second request
+        ended with as it was asked. The turn goes on once the fixed plan
+        lands: that request's own list of messages then takes the fixed plan
+        and its result after the refusal (``plan_answers``). The refusal is
+        the request's one, nothing landed before it, and after it comes at
+        most the fixed plan and its result."""
+        from utk_curio.backend.tests._support.plan_answers import PLAN_RESULT
+
+        said = [(m.get("role"), str(m.get("content") or "")) for m in calls[1]]
+        refused = [i for i, (role, text) in enumerate(said) if role == "user" and text.startswith("[plan validation]")]
+        assert len(refused) == 1, said
+        before, after = said[:refused[0]], said[refused[0] + 1:]
+        assert not [text for _, text in before if text.startswith(PLAN_RESULT)], "a plan landed before its refusal"
+        assert [role for role, _ in after] in ([], ["assistant", "user"]), after
+        assert not after or after[1][1].startswith(PLAN_RESULT), after
+        return said[refused[0]][1]
+
     def test_a_plan_naming_a_circle_a_connection_holds_is_refused_and_lands_once_it_removes_that_connection(
         self, client, user_and_token, tmp_curio, monkeypatch,
     ):
@@ -422,7 +441,7 @@ class TestATakenCircle:
         body, calls = _ask(client, token, project, att, monkeypatch, [plan(), plan(removeEdges=[holder])],
                            message="set the proposed tower's height with a widget")
         assert len(calls) == 2, "a plan naming a circle another connection holds landed"
-        feedback = calls[1][-1]["content"]
+        feedback = self._refusal(calls)
         # The refusal names the connection on that circle and the free ones.
         named = f"edges[1].toHandle 'in_2': the connection {holder!r} from 'Add proposed tower (1550 Bedford Ave)"
         assert named in feedback, feedback
@@ -459,7 +478,7 @@ class TestATakenCircle:
 
         body, calls = _ask(client, token, project, att, monkeypatch, [plan("in"), plan("in_1")], message="join them")
         assert len(calls) == 2, "two connections named on one circle landed"
-        feedback = calls[1][-1]["content"]
+        feedback = self._refusal(calls)
         assert ("edges[1].toHandle 'in': edges[0] names that circle of 'Both readings' too, and a circle takes one "
                 'connection: name a free circle for one of them: "in_1", "in_2", ...') in feedback, feedback
         card = _landed_plan(body)

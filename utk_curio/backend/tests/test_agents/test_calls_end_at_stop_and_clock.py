@@ -12,21 +12,34 @@ Solve's Stop and at its session's deadline, and Solve this node's at the
 node's budget. A turn that Stop or the clock ends right after a plan's
 refusal shows the plan's card, as a turn that answers then does.
 
+The calls made once the work is over are bounded too: the title a turn's
+first message asks for, which a turn the clock ended asks for no more, and
+the Dataset Finder a loader's rounds ask after their last round, in Build &
+validate and in Solve this node as in a Solve's batch: a Stop ends the
+rounds as stopped, and at the node's budget the node keeps its failure. A
+build's Stop ends its builder's call as a Solve's does.
+
 The model is Curio's scripted one (``testing_provider``): a held reply
 (``{"hold": name}``) waits as a slow model does, until the test lets it go,
 and the call it answers ends as a real one does. A model server on 127.0.0.1
 shows the same of a real call: it ends as soon, and its connection is shut,
-so its server stops writing. Each wait is bounded (``BOUND_S``), and every
-hold is let go as its test ends, so a checkout whose calls do not end fails
-at its bound and leaves nothing waiting.
+so its server stops writing, and so does a call whose server has not begun
+to answer, on an OpenAI-compatible server, on Anthropic's API and on
+Gemini's, whole or streamed: its connection is shut from the moment it is
+made. Each wait is bounded (``BOUND_S``), and every hold is let go as its
+test ends, so a checkout whose calls do not end fails at its bound and
+leaves nothing waiting.
 """
 
 from __future__ import annotations
 
 import json
+import select
+import socket
 import threading
 import time
 import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -38,6 +51,8 @@ from utk_curio.backend.tests.test_agents import test_agent_changes as agent_chan
 from utk_curio.backend.tests.test_agents import test_delegation as delegation_tests
 from utk_curio.backend.tests.test_agents import test_model_server_stalls as stalls
 from utk_curio.backend.tests.test_agents import test_plan_scenario_routes as scenario_routes
+from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_proposals
+from utk_curio.backend.tests.test_agents import test_routes_solve as routes_solve
 from utk_curio.backend.tests.test_agents import test_verified_rounds as verified_rounds
 from utk_curio.backend.tests.test_agents.test_editors_drive_agents import _person
 from utk_curio.backend.tests.test_agents.test_map_edits_grounding import _write_tail
@@ -251,6 +266,39 @@ def test_a_turn_stop_or_the_clock_ends_right_after_a_plans_refusal_shows_the_pla
             execution, turn["text"])
 
 
+#: The title a slow model would write for alice's first message.
+TITLE = "Sums of the rows"
+
+
+@pytest.mark.parametrize("route", ["turns", "run"])
+def test_a_turn_the_clock_ended_asks_for_no_title_and_ends_within_seconds(slow, monkeypatch, route):
+    """alice's first message to the Node Builder, which wants a title for
+    the chat. The first round lands the new code, the next call waits on a
+    model that writes slowly, and the turn's clock runs out: the turn ends
+    within BOUND_S, with no call for its title, which the same slow model
+    would have kept waiting. The title's call is made under the turn's Stop
+    and clock, as its rounds' are."""
+    from utk_curio.backend.app.agents.application.turns import titles
+
+    clock = _Clock(monkeypatch)
+    testing_provider.push_replies(_write_tail("sum", NEW_CODE), {"hold": HOLD, "text": REWRITTEN},
+                                  {"hold": HOLD, "text": TITLE})
+    asked = _Asked(slow, route, "Rewrite the sum.")
+    try:
+        assert _held(), "the model's call was never made"
+        clock.run_out()
+        ended = asked.ended_within(BOUND_S)
+    finally:
+        testing_provider.release_holds()
+        asked.ended_within(WAIT_S)
+    titled = [m for m in testing_provider.captured() if m and m[0].get("content") == titles.title_prompt()]
+    assert ended, f"the turn went on {BOUND_S:g} s past its clock: {len(titled)} call(s) for its title"
+    assert not titled, "a turn its clock ended asked its model for a title"
+    turn = _session(slow, ALICE)["turns"][-1]
+    assert turn["execution"].get("endedBy") == "clock" and turn["text"].endswith(_deadline_line()), turn
+    assert agent_changes._by_id(agent_changes._saved(slow.client, ALICE, slow.project))["sum"]["content"] == NEW_CODE
+
+
 # ---------------------------------------------------------------------------
 # A Solve's builder
 # ---------------------------------------------------------------------------
@@ -381,6 +429,127 @@ def test_solve_this_nodes_builder_call_in_flight_ends_once_the_nodes_budget_is_s
     assert helper._content(ctx) == FAILING
 
 
+#: What the plan's nodes' builder writes, slowly, in a build.
+BUILT_CODE = "print('generated')"
+
+
+def test_a_builds_builder_call_in_flight_ends_within_seconds_of_its_stop(
+        client, user_and_token, tmp_curio, alice_project, monkeypatch):
+    """Build & validate over a plan that landed: the first node's builder
+    waits on a model that writes slowly when alice presses the build's Stop.
+    The builder's call ends within BOUND_S, the build ends saying it was
+    cancelled, and no code is written into the plan's nodes."""
+    user, token = user_and_token
+    monkeypatch.setattr(testing_provider, "HOLD_MAX_S", HOLD_MAX_S)
+    testing_provider.reset()
+    # Made before the plan's script takes the provider's place, so its calls
+    # are the provider's own.
+    builder = _HeldBuilder()
+    build = routes_solve.TestBuildAndValidate()
+    build._fake_exec(monkeypatch)
+    plan = routes_proposals.TestDataflowPlanMint()._plan_tail()
+    att_id, card, ids, _ = build._setup(client, user, token, alice_project, monkeypatch, replies=["Plan.\n" + plan])
+    monkeypatch.setattr(providers, "run_chat_turn", builder.run)
+    testing_provider.push_replies(*[{"hold": HOLD, "text": BUILT_CODE}] * 2)
+    events: list = []
+    asking = client.application.test_client()
+
+    def _build() -> None:
+        events.extend(build._simulate(asking, token, alice_project, att_id, "auto"))
+
+    building = threading.Thread(target=_build, name="build", daemon=True)
+    building.start()
+    try:
+        held = _held()
+        if held:
+            stopping = client.post(f"/api/agents/projects/{alice_project}/attachments/{att_id}/simulate/cancel",
+                                   headers=_auth(token))
+            assert stopping.status_code == 200, stopping.get_data(as_text=True)
+            building.join(BOUND_S)
+        alive = building.is_alive()
+    finally:
+        testing_provider.reset()
+        building.join(WAIT_S)
+    assert held, "the plan's first node's builder was never asked"
+    assert not alive, f"the build went on {BOUND_S:g} s past its Stop: its builder's call did not end"
+    assert events and events[-1][0] == "done" and events[-1][1].get("status") == "cancelled", events[-1:]
+    saved = routes_solve._saved_nodes(user, alice_project)
+    assert [saved[ids[node["ref"]]]["content"] for node in card["plan"]["nodes"]] == ["", ""], (
+        "code was written into the plan's nodes")
+
+
+# ---------------------------------------------------------------------------
+# A Dataset Finder asked after a loader's last round
+# ---------------------------------------------------------------------------
+
+#: What a loader's builder answers with no source it may load: it declines,
+#: naming what it needs, so its round fails for its source and the rounds end.
+DECLINE = "Missing source for the heat readings in catalogDatasets or verifiedUrls."
+
+
+@pytest.mark.parametrize("ended_by", ["stop", "the node's budget"])
+def test_a_finder_asked_after_the_last_round_ends_within_seconds_of_stop_or_the_nodes_budget(
+        app, tmp_curio, monkeypatch, ended_by):
+    """A loader's builder declines for want of a source, so its round fails
+    for it, and the node's Dataset Finder is asked once the rounds are over,
+    as Build & validate and Solve this node ask it. The Finder's model writes
+    slowly when Build & validate's Stop is pressed, or Solve this node's
+    budget is spent: its call ends within BOUND_S of either, as a Solve's
+    batch ends it. A Stop ends the rounds as stopped, with nothing written;
+    at the budget the node keeps its own failure, and nothing says that its
+    Finder failed."""
+    monkeypatch.setattr(testing_provider, "HOLD_MAX_S", HOLD_MAX_S)
+    testing_provider.reset()
+    testing_provider.push_replies({"hold": HOLD, "text": "No source of heat readings was found."})
+    pressed = threading.Event()
+    finder_failed = f"the Dataset Finder run failed: {agent_text.message('call.ended')}"
+
+    def resolve(node, ctx, *, stage="pre", ask=True, rounds_failed=0):
+        if stage != "post" or not ask or rounds_failed:
+            return {}
+        try:
+            providers.run_chat_turn(SCRIPTED, [{"role": "user", "content": "Find a source of heat readings."}])
+        except providers.CallEnded:
+            # As the Finder's own run answers a call that ended
+            # (``dataset_resolution.initiate``).
+            return {"state": "unresolved", "detail": finder_failed, "discovery": "unavailable"}
+        return {"state": "awaiting", "detail": "1 source awaiting your selection", "wait": "pick"}
+
+    bounds = {"stopped": pressed.is_set} if ended_by == "stop" else {"node_budget_s": NODE_BUDGET_S}
+    node = {"id": "n1", "type": verified_rounds.DL, "goal": "load the heat readings", "content": ""}
+    outcome: list = []
+
+    def _rounds() -> None:
+        _events, done, _inputs = verified_rounds._rounds(
+            app, node, replies=[DECLINE], exec_fn=verified_rounds._Exec(), resolve_source=resolve, **bounds,
+        )
+        outcome.append(done)
+
+    started = time.monotonic()
+    rounds_thread = threading.Thread(target=_rounds, name="verified-rounds", daemon=True)
+    rounds_thread.start()
+    try:
+        held = _held()
+        if held and ended_by == "stop":
+            pressed.set()
+            rounds_thread.join(BOUND_S)
+        elif held:
+            rounds_thread.join(max(0.0, started + NODE_BUDGET_S + BOUND_S - time.monotonic()))
+        alive = rounds_thread.is_alive()
+    finally:
+        testing_provider.reset()
+        rounds_thread.join(WAIT_S)
+    assert held, f"the Finder was never asked after the last round: {outcome}"
+    assert not alive, f"the rounds went on {BOUND_S:g} s past {ended_by}: the Finder's call did not end"
+    [done] = outcome
+    assert agent_text.message("call.ended") not in json.dumps(done), done
+    if ended_by == "stop":
+        assert (done["verdict"], done["candidate"], done["stoppedBy"]) == ("stopped", "", "stopped"), done
+    else:
+        assert (done["verdict"], done["evidence"]["kind"], done["stoppedBy"]) == (
+            "fail", "source-missing", "budget"), done
+
+
 # ---------------------------------------------------------------------------
 # A real call: its connection shut
 # ---------------------------------------------------------------------------
@@ -444,3 +613,130 @@ def test_a_real_model_call_ends_within_seconds_and_its_server_stops_writing(
     if answer == "drip":
         assert server.cut.wait(BOUND_S), "the server went on writing to the call that ended"
     assert len(server.requests) == 1, f"the model was asked {len(server.requests)} times"
+
+
+#: The output limit of the calls below: a small request's own, so an
+#: Anthropic call looks up no model's longest reply and asks whole.
+SMALL_LIMIT = 64
+
+
+class _HoldsItsAnswer:
+    """A model server on 127.0.0.1 that holds every request unanswered, not
+    even its answer's headers sent, as a server does while it reads a long
+    prompt in, and watches the request's connection: it notes when the
+    caller shuts it. Any provider's request is one to it: an
+    OpenAI-compatible server's, Anthropic's or Gemini's."""
+
+    def __init__(self):
+        self.requests: list[str] = []
+        self.asked = threading.Event()
+        self.closed = threading.Event()
+        self.closed_at: list[float] = []
+        self._released = threading.Event()
+        self._connections: list = []
+        holder = self
+
+        class _Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                holder.requests.append(self.path)
+                holder.asked.set()
+                holder._hold(self.connection)
+                self.close_connection = True
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.httpd.daemon_threads = True
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def base_url(self, kind: str) -> str:
+        host, port = self.httpd.server_address[:2]
+        return f"http://{host}:{port}" + ("/v1" if kind == "openai_compatible" else "")
+
+    def _hold(self, connection) -> None:
+        """Hold the request until its caller shuts its connection, or for
+        HOLD_MAX_S, or until the server closes."""
+        self._connections.append(connection)
+        ends_at = time.monotonic() + HOLD_MAX_S
+        while time.monotonic() < ends_at and not self._released.is_set():
+            readable, _, _ = select.select([connection], [], [], 0.05)
+            if not readable:
+                continue
+            try:
+                shut = not connection.recv(1, socket.MSG_PEEK)
+            except OSError:
+                shut = True
+            if shut:
+                self.closed_at.append(time.monotonic())
+                self.closed.set()
+                return
+            time.sleep(0.05)
+
+    def close(self) -> None:
+        """Let every held request go, its connection shut from this side
+        too, so no caller is left waiting on it."""
+        self._released.set()
+        for connection in self._connections:
+            try:
+                socket.socket.shutdown(connection, socket.SHUT_RDWR)
+            except OSError:
+                pass  # the connection is gone already
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(5)
+
+
+@pytest.mark.parametrize("asked", ["whole", "streamed"])
+@pytest.mark.parametrize("kind", ["openai_compatible", "anthropic", "gemini"])
+def test_a_call_whose_server_has_not_begun_to_answer_ends_and_its_connection_closes_within_seconds(
+        monkeypatch, kind, asked):
+    """A model server on 127.0.0.1 holds the request unanswered, not even its
+    answer's headers sent, as one reading a long prompt in does. The bound
+    the call is made under says it must end once the server has the request:
+    the call raises CallEnded within BOUND_S, and the server finds the call's
+    connection shut within BOUND_S too, so it stops working on a request no
+    one waits for. On an OpenAI-compatible server, this Curio's own among
+    them, on Anthropic's API, a small request's whole reply among them, and
+    on Gemini's, whole or streamed, and nothing is sent again."""
+    llm_deployment.start_without_deploy(monkeypatch)
+    server = _HoldsItsAnswer()
+    config = providers.ProviderConfig(api_key="test-key", api_type=kind, base_url=server.base_url(kind),
+                                      model="test-model", on_deployment=True)
+    must_end, gave_up = threading.Event(), threading.Event()
+    ended_at: list[float] = []
+
+    def _end_once_asked() -> None:
+        while not gave_up.is_set():
+            if server.asked.wait(0.05):
+                ended_at.append(time.monotonic())
+                must_end.set()
+                return
+
+    def _call():
+        if asked == "whole":
+            return providers.run_chat_turn(config, stalls.MESSAGES, max_output_tokens=SMALL_LIMIT)
+        return list(providers.stream_chat_turn(config, stalls.MESSAGES, max_output_tokens=SMALL_LIMIT))
+
+    ender = threading.Thread(target=_end_once_asked, name="ends-the-call", daemon=True)
+    ender.start()
+    try:
+        with providers.bounded(must_end.is_set):
+            outcome = stalls._outcome(_call)
+        returned = time.monotonic()
+        if ended_at:
+            server.closed.wait(max(0.0, ended_at[0] + BOUND_S - time.monotonic()))
+    finally:
+        gave_up.set()
+        server.close()
+        ender.join(WAIT_S)
+    assert ended_at, f"the server was never asked: the call ended with {outcome!r}"
+    assert isinstance(outcome, providers.CallEnded), f"the call ended with {outcome!r}"
+    assert returned - ended_at[0] <= BOUND_S, f"the call went on {returned - ended_at[0]:.1f} s past its end"
+    assert server.closed_at and server.closed_at[0] - ended_at[0] <= BOUND_S, (
+        "the call ended, but its connection stayed open: its server went on with a request no one waits for")
+    assert len(server.requests) == 1, f"the model was asked {len(server.requests)} times: {server.requests}"

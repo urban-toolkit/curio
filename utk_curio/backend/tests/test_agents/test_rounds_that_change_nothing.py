@@ -5,14 +5,17 @@ ends a turn"). A reply with no text and no call is no answer: the model is
 asked again with the same tools, after a line that says its reply was empty
 (``tool-round.empty-reply``), and the prose that comes after it answers. A
 change or a proposal the turn made already, asked for again with no other
-change landed since, is not made again (``tool-round.made-again``): a model
-that sends the same node round after round adds one node, not one a round.
-A plan written as a block is kept as made by the key of the native call it
-stands for, so a model that sends its block again after its result came back
-lands the plan once; and a delegation that succeeded, whose result is its
-text alone (``research.verify``), is not run again either. A delegation that
-failed is asked again. Each such round changes nothing, and four in a row end
-the turn (``turn.ended-unchanged``).
+change landed since, is not made again: a model that sends the same node
+round after round adds one node, not one a round, and its result says that
+what it made is in the dataflow, or waits for the user's review
+(``tool-round.made-again``). A plan written as a block is kept as made by the
+key of the native call it stands for, so a model that sends its block again
+after its result came back lands the plan once; and a delegation that
+succeeded, whose result is its text alone (``research.verify``), is not run
+again either, its result saying that the check's result above still holds
+(``tool-round.checked-again``). Each line is one short line, as a call's
+result is. A delegation that failed is asked again. Each such round changes
+nothing, and four in a row end the turn (``turn.ended-unchanged``).
 
 An empty reply was the turn's answer before, and the chat showed an empty
 message: DeepSeek, Curio's default model on dev and stable, wrote one in 28
@@ -80,6 +83,21 @@ CHECK = ('```curio.v1\n{"delegateRequest": {"capability": "research.verify", '
 CHECKED = "VERIFIED: the column exists."
 #: What the turn's request frames each of the Researcher's tasks with.
 DELEGATED = "[delegated task"
+#: The longest a line the turn tells its model of a call may be, as any line
+#: of Curio's own (``test_prose_guard.MAX_CHARS``).
+LINE_MAX_CHARS = 200
+#: What the line of a change made again says of it, and of a check run again.
+MADE_CUE = "what it made is in the dataflow, or waits for the user's review"
+CHECKED_CUE = "its result above still holds"
+
+
+def _made_again_line() -> str | None:
+    """The line a change or a proposal asked for again is answered with,
+    checked to be one short line that says where what it made is."""
+    again = _message("tool-round.made-again")
+    assert again is not None and len(again) <= LINE_MAX_CHARS and "\n" not in again, again
+    assert MADE_CUE in again and CHECKED_CUE not in again, again
+    return again
 
 
 @pytest.fixture()
@@ -231,8 +249,7 @@ def test_a_node_asked_for_again_is_added_once_and_the_turn_ends_on_the_rounds_th
     assert [n.get("content") for n in added] == ["return 2"], added
     made = calls[1][-1]
     assert made["is_error"] is False and "is on the canvas" in made["content"], made
-    again = _message("tool-round.made-again")
-    assert again is not None
+    again = _made_again_line()
     assert [(c[-1].get("is_error"), c[-1].get("content")) for c in calls[2:]] == (
         [(True, f"error: {again}")] * (UNCHANGED_ROUNDS - 1)), [c[-1] for c in calls[2:]]
     line = _message("turn.ended-unchanged", rounds=UNCHANGED_ROUNDS)
@@ -272,8 +289,7 @@ def test_a_plan_block_sent_again_after_its_result_came_back_lands_the_plan_once(
     kind, ended, _ = _ask(client, headers, project, att, path)
     calls = _run_calls()
     assert (len(calls), testing_provider.pending()) == (3, 0), f"{len(calls)} requests: {ended!r}"
-    again = _message("tool-round.made-again")
-    assert again is not None
+    again = _made_again_line()
     results = _results(calls[-1], "[tool result] dataflow.plan.write:")
     assert len(results) == 2 and results[0].startswith("[tool result] dataflow.plan.write: applied\n"), results
     assert results[1] == f"[tool result] dataflow.plan.write: error\n{again}", results[1]
@@ -305,9 +321,10 @@ def test_a_check_asked_for_again_runs_its_delegate_once_and_the_turn_ends_on_the
         client, headers, project, path):
     """The Node Builder asks the Researcher to check the same fact in every
     reply. The first ask runs the Researcher, whose answer is the result;
-    each ask after it, the second and the third among them, is not made
-    again and its result says why. The fourth such round ends the turn, and
-    the answer queued after them is never asked for."""
+    each ask after it, the second and the third among them, is not run again
+    and its result says why: the check's result above still holds, a check
+    having made nothing. The fourth such round ends the turn, and the answer
+    queued after them is never asked for."""
     testing_provider.script_chat_capabilities(tools=False)
     client.post(f"/api/agents/projects/{project}/install", json={"coord": RS}, headers=headers)
     att = _attach(client, headers, project, NB)
@@ -317,11 +334,12 @@ def test_a_check_asked_for_again_runs_its_delegate_once_and_the_turn_ends_on_the
     asked, delegated = _by_whom(_run_calls())
     assert (len(asked), len(delegated), testing_provider.pending()) == (1 + UNCHANGED_ROUNDS, 1, 1), (
         f"{len(asked)} requests of the turn, {len(delegated)} of the Researcher: {ended!r}")
-    again = _message("tool-round.made-again")
-    assert again is not None
+    checked = _message("tool-round.checked-again")
+    assert checked is not None and len(checked) <= LINE_MAX_CHARS and "\n" not in checked, checked
+    assert CHECKED_CUE in checked and MADE_CUE not in checked, checked
     results = _results(asked[-1], "[delegate result]")
     assert results[0].endswith(f": ok\n{CHECKED}"), results
-    assert results[1:] == [f"[delegate result] research.verify: error\n{again}"] * (UNCHANGED_ROUNDS - 1), results
+    assert results[1:] == [f"[delegate result] research.verify: error\n{checked}"] * (UNCHANGED_ROUNDS - 1), results
     line = _message("turn.ended-unchanged", rounds=UNCHANGED_ROUNDS)
     assert line is not None and (kind, ended.get("reply")) == ("done", line), ended
     execution = _last_turn(client, headers, project, att)["execution"]

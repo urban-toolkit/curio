@@ -116,19 +116,23 @@ def test_a_run_is_tried_again_only_when_its_model_call_says_its_server_failed():
     (a 5xx, a 408 or a 429 it answered, a connection lost, refused or timed
     out), and never for Curio's own error, a call that answered, a request
     the server refused, a server that stopped sending, a call Stop or the
-    clock ended, or a run Curio failed itself (500)."""
-    import httpx
+    clock ended, or a run Curio failed itself (500). The SDKs are built on
+    httpx2, the HTTP library the image installs, whose errors they raise."""
+    import httpx2
     import openai
 
     from utk_curio.backend.app.agents.infrastructure import providers
     from utk_curio.tools import skill_eval_worker
 
+    decides_by = inspect.signature(skill_eval_worker._transient)
+    assert list(decides_by.parameters) == ["status", "error", "failure"], (
+        f"the worker decides a new try by {decides_by}, not by what the run's own model call raised")
     said = "the run answered 502: agent run failed: the model's call failed"
-    request = httpx.Request("POST", URL)
+    request = httpx2.Request("POST", URL)
     retried = [
         ("a connection lost", 502, openai.APIConnectionError(request=request)),
         ("a request that timed out", 502, openai.APITimeoutError(request=request)),
-        ("a read its HTTP library timed out", 502, httpx.ReadTimeout("timed out", request=request)),
+        ("a read its HTTP library timed out", 502, httpx2.ReadTimeout("timed out", request=request)),
         ("a connection reset", 502, ConnectionResetError("reset by peer")),
         ("a reply its server ended before the model finished", 502, providers.ReplyCutShort("cut short")),
         ("a 500 its server answered", 502, _Answered(500)),

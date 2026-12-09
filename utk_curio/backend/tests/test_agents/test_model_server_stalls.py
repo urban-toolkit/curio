@@ -338,13 +338,19 @@ def test_the_evaluation_runs_no_case_again_whose_model_server_stopped_sending(mo
     the evaluation's runner runs such a case again, but not one whose server
     stopped sending: the new try would wait out the silence too. The runner
     reads both what the route answered and what the run's model call raised:
-    either one saying the server stopped sending is enough not to run it again."""
-    import httpx
+    either one saying the server stopped sending is enough not to run it again.
+    The SDKs are built on httpx2, the HTTP library the image installs."""
+    import inspect
+
+    import httpx2
     import openai
 
     from utk_curio.tools import skill_eval_worker
 
-    lost = openai.APIConnectionError(request=httpx.Request("POST", "http://127.0.0.1/v1/chat/completions"))
+    decides_by = inspect.signature(skill_eval_worker._transient)
+    assert "failure" in decides_by.parameters, (
+        f"the runner decides a new try by {decides_by}, not by what the run's model call raised")
+    lost = openai.APIConnectionError(request=httpx2.Request("POST", "http://127.0.0.1/v1/chat/completions"))
     dropped = f"the run answered 502: agent run failed: {lost}"
     assert skill_eval_worker._transient(502, dropped, lost), dropped
     llm_deployment.start_without_deploy(monkeypatch)
