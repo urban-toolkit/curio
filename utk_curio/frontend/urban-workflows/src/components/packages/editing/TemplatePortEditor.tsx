@@ -124,9 +124,11 @@ export function TemplatePortEditor({
                     // ✕ or the ✕ of the type above. The left column has no
                     // side free in every row (the right column beside it, the
                     // next row's ✕ under it), so it keeps the default, above,
-                    // where from the third type on it lies over part of the ✕
-                    // above. The port's own ✕ keeps it above too: there lie
-                    // only the padding between ports and the section's label.
+                    // where from the third type on it covers part of the row
+                    // above it: the ✕ above and the ends of the two selects
+                    // beside that ✕. The port's own ✕ keeps it above too:
+                    // there lie only the padding between ports and the
+                    // section's label.
                     data-tooltip-side={ti % 2 === 1 ? "right" : undefined}
                     // A port with no types accepts nothing, so the last one
                     // stays put. Removing the PORT is the way to say "none".
