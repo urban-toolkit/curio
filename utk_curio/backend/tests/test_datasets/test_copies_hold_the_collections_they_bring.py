@@ -1167,8 +1167,8 @@ def test_an_add_whose_folder_is_gone_at_each_look_answers_409_and_lists_nothing(
     """Each add of :data:`GONE_AT_EACH_LOOK` looks at the folder
     :data:`TRIES` times, each look finding it gone after a look-up found it
     in her store, then answers 409 in words that say to try again; her
-    dataflow lists nothing, and her store holds no copy of the shared
-    catalog's layer: the add copied nothing."""
+    dataflow lists nothing, and, for the group, her store holds no copy of
+    the shared catalog's layer: the add copied nothing."""
     case = GONE_AT_EACH_LOOK[add](people, monkeypatch)
 
     status, said = case.act()
