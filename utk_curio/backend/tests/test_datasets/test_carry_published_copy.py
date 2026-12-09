@@ -482,6 +482,20 @@ def test_a_derived_file_of_an_account_not_handed_over_yet_answers_503_in_words_t
     ), looked_up(TO)
 
 
+def test_a_copy_another_backend_process_refused_for_an_account_not_handed_over_yet_keeps_its_words():
+    """A copy another backend process of the start refused with 409, for an
+    account whose folder the server's start has not handed to its system
+    account yet, comes back as that process answered it, its words and its
+    status alone (``owner_calls``): those words are said as the copy's, as
+    an open's answer says them, never dropped."""
+    from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+    from utk_curio.backend.app.datasets.install import carry
+
+    words = f"The files of Rows{NOT_HANDED_OVER}"
+
+    assert carry.not_copied_words(DatasetCatalogError(words, 409)) == words
+
+
 def test_boot_makes_each_published_file_a_fixed_copy(as_deployed, db, tmp_path, monkeypatch):
     """A dataset published and added before publishing kept fixed copies: at
     a start its published file is made a fixed copy and the adder's name is
