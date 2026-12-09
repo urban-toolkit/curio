@@ -393,15 +393,18 @@ def _taken_circle_errors(
     for conflict in _circle_conflicts(plan, available, existing_nodes, existing_edges, remove_node_set,
                                       remove_edge_set):
         free = _free_circle_names(conflict["taken"], conflict["max_in"])
-        where = {"i": conflict["index"], "handle": repr(conflict["handle"]),
-                 "target": repr(label(conflict["target"])), "free": free}
+        handle, target = repr(conflict["handle"]), repr(label(conflict["target"]))
         holder = conflict["holder"]
         if holder is not None:
             errors.append(agent_text.message(
-                "plan.circle-taken", **where, edge=repr(str(holder.get("id"))), source=repr(label(holder.get("source"))),
+                "plan.circle-taken", i=conflict["index"], handle=handle, target=target, free=free,
+                edge=repr(str(holder.get("id"))), source=repr(label(holder.get("source"))),
             ))
         else:
-            errors.append(agent_text.message("plan.circle-named-twice", **where, j=conflict["earlier"]))
+            errors.append(agent_text.message(
+                "plan.circle-named-twice", i=conflict["index"], handle=handle, target=target, free=free,
+                j=conflict["earlier"],
+            ))
     return errors
 
 
