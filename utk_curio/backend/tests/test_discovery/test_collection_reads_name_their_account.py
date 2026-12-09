@@ -56,8 +56,11 @@ def _reads_named(monkeypatch, *, details=None) -> list:
 
     named = []
     real = reads.read
+    # What a call that passes no account names: the read's own default.
+    unnamed = getattr(reads, "FOR_THE_REQUEST", None)
 
-    def read(kind, files, options=None, *, into=None, account=reads.FOR_THE_REQUEST):
+    def read(kind, files, options=None, *, into=None, **made_for):
+        account = made_for.get("account", unnamed)
         if kind == "media.thumbnail":
             named.append(account)
             Path(into).write_bytes(media.JPEG_START + b"\x00" * 16)
@@ -65,7 +68,7 @@ def _reads_named(monkeypatch, *, details=None) -> list:
         if kind == "collection.probe":
             named.append(account)
             return {"details": [dict(details or {}) for _ in files]}
-        return real(kind, files, options, into=into, account=account)
+        return real(kind, files, options, into=into, **made_for)
 
     monkeypatch.setattr(reads, "read", read)
     return named
