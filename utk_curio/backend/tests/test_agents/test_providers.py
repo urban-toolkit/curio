@@ -30,6 +30,53 @@ def _no_http_client(**_settings):
     return None
 
 
+#: The longest reply Anthropic's Models API lists for each model here: what
+#: an Anthropic request that asks for no limit of its own carries.
+LISTED = 128_000
+
+
+class _AnthropicStream:
+    """What a fake ``messages.stream`` gives: the text blocks of *message*,
+    then *message* itself as the stream's final message."""
+
+    def __init__(self, message):
+        self.message = message
+        self.text_stream = iter([getattr(block, "text", "") for block in getattr(message, "content", None) or []
+                                 if getattr(block, "type", "text") == "text"])
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def get_final_message(self):
+        return self.message
+
+
+def _fake_anthropic_client(answer, sent: list | None = None):
+    """A fake client of Anthropic's SDK whose every request, whole
+    (``messages.create``) or streamed (``messages.stream``, as a request
+    with no limit of its own is sent), ``answer(**request)`` answers, each
+    kept in *sent* as ``(how, max_tokens)``. Its Models API lists
+    :data:`LISTED` as each model's longest reply (``models.retrieve``)."""
+    sent = [] if sent is None else sent
+
+    def _create(**request):
+        sent.append(("create", request.get("max_tokens")))
+        return answer(**request)
+
+    def _stream(**request):
+        sent.append(("stream", request.get("max_tokens")))
+        return _AnthropicStream(answer(**request))
+
+    return types.SimpleNamespace(
+        messages=types.SimpleNamespace(create=_create, stream=_stream),
+        models=types.SimpleNamespace(
+            retrieve=lambda model, **settings: types.SimpleNamespace(id=model, max_tokens=LISTED)),
+    )
+
+
 def _openai_answer(asked: dict, *, content=None, tool_calls=None, finish_reason="stop", usage=None):
     """What an OpenAI-compatible server answers the request *asked*: a
     completion when it is not streamed; when it is, its chunks: the text, each
@@ -103,6 +150,7 @@ class TestOpenAICompatible:
 class TestAnthropic:
     def test_splits_system_and_returns_first_block(self, monkeypatch):
         seen = {}
+        sent: list = []
 
         def _create(model, system, messages, max_tokens):
             seen.update(model=model, system=system, messages=messages, max_tokens=max_tokens)
@@ -110,9 +158,7 @@ class TestAnthropic:
 
         fake = types.ModuleType("anthropic")
         fake.NOT_GIVEN = object()
-        fake.Anthropic = lambda **kw: types.SimpleNamespace(
-            messages=types.SimpleNamespace(create=_create)
-        )
+        fake.Anthropic = lambda **kw: _fake_anthropic_client(_create, sent)
         fake.DefaultHttpxClient = _no_http_client
         monkeypatch.setitem(sys.modules, "anthropic", fake)
 
@@ -124,7 +170,8 @@ class TestAnthropic:
         assert out == "claude-reply"
         assert seen["system"] == "be terse"
         assert seen["messages"] == [{"role": "user", "content": "hi"}]  # system removed
-        assert seen["max_tokens"] == 4096
+        # No limit asked for: the model's longest reply, which the SDK sends only as a stream.
+        assert (seen["max_tokens"], sent) == (LISTED, [("stream", LISTED)])
 
     def test_no_system_uses_not_given(self, monkeypatch):
         sentinel = object()
@@ -136,9 +183,7 @@ class TestAnthropic:
 
         fake = types.ModuleType("anthropic")
         fake.NOT_GIVEN = sentinel
-        fake.Anthropic = lambda **kw: types.SimpleNamespace(
-            messages=types.SimpleNamespace(create=_create)
-        )
+        fake.Anthropic = lambda **kw: _fake_anthropic_client(_create)
         fake.DefaultHttpxClient = _no_http_client
         monkeypatch.setitem(sys.modules, "anthropic", fake)
         run_chat_completion(_cfg(api_type="anthropic"), [{"role": "user", "content": "hi"}])
@@ -340,7 +385,9 @@ class TestStreaming:
 
 
 class TestMaxOutputTokens:
-    """The effective resources.maxOutputTokens reaches each provider call."""
+    """A request's own limit reaches each provider call. A request with none
+    sends none, but on Anthropic, whose requests carry its model's longest
+    reply."""
 
     def test_openai_compatible_run_and_stream(self, monkeypatch):
         import types as t
@@ -370,25 +417,25 @@ class TestMaxOutputTokens:
         run_chat_completion(_cfg(), msgs)  # unset → provider default (no kwarg)
         assert "max_tokens" not in seen
 
-    def test_anthropic_uses_effective_or_4096(self, monkeypatch):
+    def test_anthropic_uses_the_requests_limit_or_its_models_longest_reply(self, monkeypatch):
         import types as t
         from utk_curio.backend.app.agents.infrastructure.providers import run_chat_completion
 
         seen = {}
+        sent: list = []
 
-        class FakeClient:
-            def __init__(self, api_key, base_url, http_client=None):
-                self.messages = t.SimpleNamespace(create=self._create)
-            def _create(self, model, system, messages, max_tokens):
-                seen["max_tokens"] = max_tokens
-                return t.SimpleNamespace(content=[t.SimpleNamespace(text="x")])
+        def _create(model, system, messages, max_tokens):
+            seen["max_tokens"] = max_tokens
+            return t.SimpleNamespace(content=[t.SimpleNamespace(text="x")])
 
         monkeypatch.setitem(sys.modules, "anthropic", t.SimpleNamespace(
-            Anthropic=FakeClient, DefaultHttpxClient=_no_http_client, NOT_GIVEN="NG"))
+            Anthropic=lambda **kw: _fake_anthropic_client(_create, sent),
+            DefaultHttpxClient=_no_http_client, NOT_GIVEN="NG"))
         run_chat_completion(_cfg(api_type="anthropic"), [{"role": "user", "content": "hi"}], max_output_tokens=999)
         assert seen["max_tokens"] == 999
         run_chat_completion(_cfg(api_type="anthropic"), [{"role": "user", "content": "hi"}])
-        assert seen["max_tokens"] == 4096
+        assert seen["max_tokens"] == LISTED
+        assert sent == [("create", 999), ("stream", LISTED)]
 
 class TestUsageCapture:
     """Actual token usage flows into the caller's sink (memo dev/37)."""
@@ -540,6 +587,7 @@ class TestTheSystemTurnPerProvider:
 
     def test_anthropic_gets_a_block_per_slot_with_the_preamble_cacheable(self, monkeypatch):
         seen = {}
+        sent: list = []
 
         def _create(model, system, messages, max_tokens):
             seen.update(system=system, messages=messages)
@@ -551,12 +599,13 @@ class TestTheSystemTurnPerProvider:
 
         fake = types.ModuleType("anthropic")
         fake.NOT_GIVEN = object()
-        fake.Anthropic = lambda **kw: types.SimpleNamespace(messages=types.SimpleNamespace(create=_create))
+        fake.Anthropic = lambda **kw: _fake_anthropic_client(_create, sent)
         fake.DefaultHttpxClient = _no_http_client
         monkeypatch.setitem(sys.modules, "anthropic", fake)
         sink = {}
         turn = run_chat_turn(_cfg(api_type="anthropic"), _slotted(), usage_out=sink)
         assert turn == ChatTurn(text="ok")
+        assert sent == [("stream", LISTED)]
         assert seen["system"] == [
             {"type": "text", "text": "PREAMBLE", "cache_control": {"type": "ephemeral"}},
             {"type": "text", "text": "INSTRUCTION"},
@@ -996,8 +1045,7 @@ class TestNativeToolsOnGemini:
             turn = run_chat_turn(cfg, conversation.messages, tools=_TOOLS)
         assert [call.name for call in turn.tool_calls] == ["node__read", "delegate"]
         conversation.add_call_round(turn, {"type": "toolRequest", "tool": "node.read", "params": {"nodeId": "n1"}},
-                                    "ok", '{"id": "n1"}', final=False,
-                                    fenced_feedback={"role": "user", "content": "the node"})
+                                    "ok", '{"id": "n1"}', fenced_feedback={"role": "user", "content": "the node"})
         assert run_chat_turn(cfg, conversation.messages, tools=_TOOLS).text == "There is one node."
         assert len(requests) == 2
         model_turn = gemini.body(requests[1])["contents"][1]
@@ -1108,7 +1156,45 @@ class TestTheRealSDKs:
             **{**kw, "max_retries": 0, "http_client": httpx.Client(transport=httpx.MockTransport(handler))}))
         return seen
 
+    @classmethod
+    def _anthropic_reply(cls, request, message: dict):
+        """The endpoint's answer to *request*: *message* as JSON when the
+        request is not streamed; when it is, the same message as the events a
+        server streams (its start, each block's start, delta and stop, then
+        the stop reason with the usage)."""
+        import json as _json
+
+        httpx = cls._http("anthropic")
+        if not _json.loads(request.content).get("stream"):
+            return httpx.Response(200, json=message)
+
+        def event(kind, data):
+            return f"event: {kind}\ndata: {_json.dumps({'type': kind, **data})}\n\n"
+
+        usage = message.get("usage") or {}
+        events = [event("message_start", {"message": {
+            **message, "content": [], "stop_reason": None, "stop_sequence": None,
+            "usage": {**usage, "output_tokens": 1}}})]
+        for index, block in enumerate(message["content"]):
+            if block["type"] == "tool_use":
+                events.append(event("content_block_start", {"index": index, "content_block": {**block, "input": {}}}))
+                events.append(event("content_block_delta", {"index": index, "delta": {
+                    "type": "input_json_delta", "partial_json": _json.dumps(block["input"])}}))
+            else:
+                events.append(event("content_block_start", {"index": index, "content_block": {**block, "text": ""}}))
+                events.append(event("content_block_delta", {"index": index, "delta": {
+                    "type": "text_delta", "text": block["text"]}}))
+            events.append(event("content_block_stop", {"index": index}))
+        events.append(event("message_delta", {"delta": {"stop_reason": message["stop_reason"], "stop_sequence": None},
+                                              "usage": {"output_tokens": usage.get("output_tokens", 0)}}))
+        events.append(event("message_stop", {}))
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=cls._sse(events))
+
     def _anthropic(self, monkeypatch, respond):
+        """Anthropic's SDK on a mock transport: its Models API lists
+        :data:`LISTED` as each model's longest reply, which a request with no
+        limit of its own carries (``models.retrieve``), and *respond* answers
+        every other request, each kept as it was sent."""
         import json as _json
 
         import anthropic
@@ -1118,6 +1204,10 @@ class TestTheRealSDKs:
         seen: list = []
 
         def handler(request):
+            if request.method == "GET" and request.url.path.startswith("/v1/models/"):
+                model = request.url.path.rsplit("/", 1)[-1]
+                return httpx.Response(200, json={"type": "model", "id": model, "display_name": model,
+                                                 "created_at": "2026-01-01T00:00:00Z", "max_tokens": LISTED})
             seen.append(_json.loads(request.content))
             return respond(request)
 
@@ -1195,14 +1285,12 @@ class TestTheRealSDKs:
                           tools=_TOOLS)
 
     def test_anthropic_a_call_and_a_native_round(self, monkeypatch):
-        httpx = self._http("anthropic")
-
         from utk_curio.backend.app.agents.infrastructure.providers import (
             ToolCall,
             run_chat_turn,
         )
 
-        seen = self._anthropic(monkeypatch, lambda request: httpx.Response(200, json={
+        seen = self._anthropic(monkeypatch, lambda request: self._anthropic_reply(request, {
             "id": "msg_1", "type": "message", "role": "assistant", "model": "c",
             "stop_reason": "tool_use", "stop_sequence": None,
             "content": [{"type": "text", "text": "Reading."},
@@ -1212,6 +1300,8 @@ class TestTheRealSDKs:
         turn = run_chat_turn(_cfg(api_type="anthropic"), _NATIVE_ROUND, tools=_TOOLS)
         assert (turn.text, turn.tool_calls) == ("Reading.", (ToolCall("toolu_1", "node__read", {"nodeId": "n1"}),))
         (sent,) = seen
+        # No limit asked for: the model's longest reply, sent as a stream, as the SDK asks of one that long.
+        assert (sent.get("stream"), sent["max_tokens"]) == (True, LISTED)
         assert sent["tool_choice"] == {"type": "auto"}
         assert sent["tools"][0]["input_schema"] == _TOOLS[0]["parameters"]
         assert [block["type"] for block in sent["messages"][1]["content"]] == ["text", "tool_use", "tool_use"]
@@ -1868,11 +1958,12 @@ class TestTheRealSDKs:
             self, monkeypatch, on_deployment, base_url, host, prefix, made_at):
         """Every Anthropic request on a section of ``--llm-endpoint-file``
         that names a base URL goes there, any path the URL holds kept before
-        the SDK's own: a whole turn, a streamed turn, /monitor's check of its
-        model and the listing of its models. A section that names none, and
-        any other configuration, a user's own whatever URL it holds among
-        them, go to Anthropic's own API. The server's environment moves none
-        of them."""
+        the SDK's own: the lookup of its model's longest reply, which a turn
+        that asks for no limit carries, a whole turn and a streamed one, both
+        streamed for that limit, /monitor's check of its model and the listing
+        of its models. A section that names none, and any other configuration,
+        a user's own whatever URL it holds among them, go to Anthropic's own
+        API. The server's environment moves none of them."""
         import json as _json
 
         import anthropic
@@ -1900,16 +1991,16 @@ class TestTheRealSDKs:
                                     "usage": {"output_tokens": 1}}),
             event("message_stop", {}),
         ])
-        listing = {"data": [{"type": "model", "id": "claude-x", "display_name": "Claude X",
-                             "created_at": "2026-01-01T00:00:00Z"}],
-                   "has_more": False, "first_id": "claude-x", "last_id": "claude-x"}
+        model = {"type": "model", "id": "claude-x", "display_name": "Claude X",
+                 "created_at": "2026-01-01T00:00:00Z", "max_tokens": LISTED}
+        listing = {"data": [model], "has_more": False, "first_id": "claude-x", "last_id": "claude-x"}
         made: list = []
         requests: list = []
 
         def handler(request):
             requests.append(request)
             if request.method == "GET":
-                return httpx.Response(200, json=listing)
+                return httpx.Response(200, json=model if request.url.path.endswith("/models/claude-x") else listing)
             if _json.loads(request.content).get("stream"):
                 return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=streamed)
             return httpx.Response(200, json=whole)
@@ -1930,23 +2021,30 @@ class TestTheRealSDKs:
         assert providers.list_provider_models(cfg) == ["claude-x"]
         assert [(request.method, request.url.scheme, request.url.host, request.url.path)
                 for request in requests] == [
+            ("GET", "https", host, f"{prefix}/v1/models/claude-x"),
             ("POST", "https", host, f"{prefix}/v1/messages"),
             ("POST", "https", host, f"{prefix}/v1/messages"),
             ("POST", "https", host, f"{prefix}/v1/messages"),
             ("GET", "https", host, f"{prefix}/v1/models"),
         ]
+        sent = [_json.loads(request.content) for request in requests if request.method == "POST"]
+        assert [(body.get("stream", False), body["max_tokens"]) for body in sent] == [
+            (True, LISTED), (True, LISTED), (False, 32)]
         # A user's own configuration on a hosted stack, as the suite runs, is
         # given its SDK's HTTP client, through the address check, and its
-        # listing is asked once; a section of the endpoint file is not.
+        # listing is asked once; a section of the endpoint file is not. The
+        # lookup of the model's longest reply, made once for the first turn
+        # after its client, is asked once either way.
         guarded = not on_deployment
         assert [{key: value for key, value in kwargs.items() if key != "http_client"} for kwargs in made] == [
             {"api_key": "k", "base_url": made_at},
+            {"api_key": "k", "base_url": made_at, "timeout": 20.0, "max_retries": 0},
             {"api_key": "k", "base_url": made_at},
             {"api_key": "k", "base_url": made_at, "timeout": 15, "max_retries": 0},
             {"api_key": "k", "base_url": made_at, "timeout": 20.0, **({"max_retries": 0} if guarded else {})},
         ]
         assert [isinstance(kwargs.get("http_client"), anthropic.DefaultHttpxClient) for kwargs in made] == (
-            [guarded] * 4)
+            [guarded] * 5)
 
     @pytest.mark.parametrize("on_deployment, base_url, host, prefix", _GEMINI_PLACES, ids=_PLACE_IDS)
     def test_gemini_requests_go_to_a_sections_base_url_and_nowhere_else(
@@ -2024,22 +2122,21 @@ class TestReplySchemas:
         from utk_curio.backend.app.agents.infrastructure.providers import run_chat_turn
 
         seen = {}
+        sent: list = []
 
-        class FakeClient:
-            def __init__(self, api_key, base_url, http_client=None):
-                self.messages = types.SimpleNamespace(create=self._create)
-
-            def _create(self, **kwargs):
-                seen.update(kwargs)
-                return types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text="{}")],
-                                             usage=None, stop_reason="end_turn")
+        def _create(**kwargs):
+            seen.update(kwargs)
+            return types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text="{}")],
+                                         usage=None, stop_reason="end_turn")
 
         monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(
-            Anthropic=FakeClient, DefaultHttpxClient=_no_http_client, NOT_GIVEN="NG"))
+            Anthropic=lambda **kw: _fake_anthropic_client(_create, sent),
+            DefaultHttpxClient=_no_http_client, NOT_GIVEN="NG"))
         schema = self._schema(reply_schemas.FLAVOR_CLOSED)
         run_chat_turn(_cfg(api_type="anthropic"), [{"role": "user", "content": "go"}], reply_schema=schema)
         assert seen["output_config"] == {"format": {"type": "json_schema", "schema": schema["schema"]}}
         assert "tools" not in seen
+        assert sent == [("stream", LISTED)]
 
     @pytest.mark.parametrize("status", [400, 422])
     def test_a_refusal_of_the_schema_is_typed(self, monkeypatch, status):
@@ -2075,12 +2172,12 @@ class TestReplySchemas:
         assert sent[0]["response_format"]["json_schema"]["schema"] == strict["schema"]
         assert sent[0]["response_format"]["json_schema"]["strict"] is True
 
-        http = sdks._http("anthropic")
-        sent = sdks._anthropic(monkeypatch, lambda request: http.Response(200, json={
+        sent = sdks._anthropic(monkeypatch, lambda request: sdks._anthropic_reply(request, {
             "id": "msg", "type": "message", "role": "assistant", "model": "c",
             "stop_reason": "end_turn", "stop_sequence": None,
             "content": [{"type": "text", "text": "{}"}], "usage": {"input_tokens": 1, "output_tokens": 1}}))
         closed = self._schema(reply_schemas.FLAVOR_CLOSED)
         turn = run_chat_turn(_cfg(api_type="anthropic"), [{"role": "user", "content": "go"}], reply_schema=closed)
         assert sent[0]["output_config"] == {"format": {"type": "json_schema", "schema": closed["schema"]}}
+        assert (sent[0].get("stream"), sent[0]["max_tokens"]) == (True, LISTED)
         assert turn.text == "{}"
