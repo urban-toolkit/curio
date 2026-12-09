@@ -310,13 +310,15 @@ class _Seams:
                         seams.systems.append((_CATALOG_MARK in text, text))
             return turn
 
-        def _execute(user_key, project_id, loop_ctx, req, tool_calls, minted):
+        def _execute(user_key, project_id, loop_ctx, req, tool_calls, minted, **options):
             # A native call or a fenced toolRequest, its params as given:
-            # copied first, as a check may change what it reads.
+            # copied first, as a check may change what it reads. *options*
+            # are the executor's own, such as whether the turn made the call
+            # already (made_again), passed on as they came.
             arguments = copy.deepcopy(req.get("params"))
             seams.requests += 1
             try:
-                status, text = execute(user_key, project_id, loop_ctx, req, tool_calls, minted)
+                status, text = execute(user_key, project_id, loop_ctx, req, tool_calls, minted, **options)
             finally:
                 seams.requests -= 1
             seams.called(req.get("tool"), status, arguments)
