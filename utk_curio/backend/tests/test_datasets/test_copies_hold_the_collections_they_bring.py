@@ -789,6 +789,38 @@ def test_a_copy_whose_collections_change_each_time_it_tries_says_to_try_again_an
             _strays(case.user)) == ([False] * (1 + len(case.own)), [])
 
 
+def test_an_add_of_a_layer_group_whose_second_layers_collection_changes_each_time_tries_each_time_from_the_start(
+    people, monkeypatch,
+):
+    """alice adds to a dataflow of hers a group of two layers the shared
+    catalog holds: the first, the newer, whose rows name no file, and the
+    second, whose rows name a file of :data:`COLLECTION`, kept for it. carry
+    would bring that collection, which the add does not hold, each time the
+    add tries, as where another action changed what the second layer's rows
+    need under it: each time the add copies the first layer, then carry
+    refuses the second. The add tries :data:`TRIES` times, then says to try
+    again, with 409; her store holds nothing of either layer or of the
+    collection, and her dataflow lists nothing."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    _layer(people.catalog / f"{LAYERS[0]}@1", LAYERS[0], newer=True)
+    second = people.catalog / f"{LAYERS[1]}@1"
+    _layer(second, LAYERS[1], newer=False, files=FILES[:1])
+    _kept_for(second, FILES[:1])
+    (flow,) = _dataflows(people, "Street layers")
+    # Main lacks it: the add holds its own folders alone.
+    monkeypatch.setattr(carry, "to_hold_from_catalog", lambda *_args, **_kwargs: [], raising=False)
+    refused = _refused(monkeypatch)
+
+    status, said = _add(people, flow, LAYER_GROUP)
+
+    whole = [_whole(_folder(people.alice, dataset_id)) for dataset_id in [COLLECTION, *LAYERS]]
+    listed = sorted(_listed(people.alice, flow))
+    assert (status, said.endswith(TRY_AGAIN), refused.count("NotHeld"), whole, listed, _strays(people.alice)) == (
+        409, True, TRIES, [False] * 3, [], [],
+    ), (status, said, refused, whole, listed)
+
+
 def test_carry_refuses_a_collection_whose_install_lock_its_caller_does_not_hold(people):
     """A copy into alice's store of bob's table, whose rows name a file of
     his collection, by a caller that holds the install lock of the table's
