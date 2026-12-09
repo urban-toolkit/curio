@@ -1675,8 +1675,10 @@ def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_datafl
 ):
     """As the test above, but the add of the first layer alone is held where
     it is about to list the layer in his other dataflow, while the second
-    layer finds no room and the group's add takes back what it added. The
-    add alone comes to list the layer only after the group's add ends: the
+    layer finds no room and the group's add takes back what it added. As the
+    add alone first asks for an install lock, the group's add has reached
+    its held step and is not let go yet, which is asserted once both ended.
+    The add alone comes to list the layer only after the group's add ends: the
     waits for it to come there and for the group's add to end are bounded
     and not asserted, and the add alone is let go once the group's add
     ended. Once both ended, the answers, the dataflows and his store are as
@@ -1684,6 +1686,7 @@ def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_datafl
     from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
     from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
         STEP_SECONDS,
+        _AskOrEnd,
         _held_at,
         _release_and_join,
         _start,
@@ -1691,12 +1694,13 @@ def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_datafl
 
     held = _a_layer_group_add_to_hold(file_db_app, db, tmp_path, monkeypatch, kind)
     about_to_list, release_alone = _held_at(monkeypatch, InstalledDatasetRepository, "mutate_refs", "alone")
+    alone_step = _AskOrEnd(monkeypatch, "alone", held.reached, held.release)
     group_ended = threading.Event()
     threads: list = []
     try:
         group = _start(threads, "group", lambda: held.add(held.flows[0], LAYER_GROUP), ended=group_ended)
         held.reached.wait(STEP_SECONDS)
-        alone = _start(threads, "alone", lambda: held.add(held.flows[1], held.layers[0]))
+        alone = _start(threads, "alone", alone_step.run(lambda: held.add(held.flows[1], held.layers[0])))
         # Not asserted: an add alone that waits for the group's add to end
         # comes to list the layer only after it.
         about_to_list.wait(STEP_SECONDS)
@@ -1708,7 +1712,7 @@ def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_datafl
         _release_and_join(threads, release_alone)
 
     status, said = group.get("value") or (None, "")
-    assert (held.reached.is_set(), bool(held.full.failed), alone.get("value"), status, "The files of " in said,
+    assert (alone_step.while_held, bool(held.full.failed), alone.get("value"), status, "The files of " in said,
             said.endswith(NO_ROOM)) == (True, True, (200, ""), 500, True, True), (alone, group)
     assert _left_of_the_first_layer(held) == _the_first_layer_kept(held)
 
