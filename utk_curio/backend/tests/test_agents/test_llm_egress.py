@@ -1,67 +1,60 @@
-"""A user's own LLM configuration on a hosted stack sends only to public
-addresses (``agents/infrastructure/llm_egress.py``).
+"""Where a user's own OpenAI-compatible LLM configuration sends on a hosted
+stack: to the server its base URL names, wherever that is, as the SDK sends
+it. An Anthropic or Gemini configuration a user chose goes to its provider's
+own API, whatever URL it holds (``providers._provider_base_url``).
 
-On a start with ``--deploy`` every request of a configuration a user chose
-goes out through ``egress_policy.PinnedTransport``: its host is resolved
-once, every address it resolves to must be public, and the connection goes
-to an address that lookup returned, TLS still asking for and verifying the
-host's name. A refused request is never sent, nor sent again, and whoever
-asked reads one sentence (``llm_egress.refusal``). This Curio's own
-endpoints (``--llm-endpoint-file``) and every start without ``--deploy``
-send as the SDK makes them.
+On a start with ``--deploy``, as on one without, each request of an
+OpenAI-compatible configuration a user chose goes out through a client
+``providers._sdk`` makes with its caller's settings alone: no HTTP client of
+Curio's, no lookup of the address check's, and the base URL as it is
+written, an address of this machine or of a private network among them.
+This Curio's own endpoints (``--llm-endpoint-file``) send the same way.
+:class:`TestTheOneDoor` keeps every client of a provider's SDK made in that
+one place.
 
-No request here leaves the machine: each host resolves through a stub, and
-each connection the check lets through goes to the test's own server, over
-TLS with certificates of a certificate authority made for the test as it
-runs, never kept.
+No request here leaves the machine: one a test answers reaches the test's
+own server on 127.0.0.1, or a stand-in under the SDK's own HTTP client, and
+the address check's lookup is a stub that keeps each host it is asked for.
 """
 
 from __future__ import annotations
 
 import ast
-import copy
 import functools
+import importlib
 import ipaddress
 import json
 import logging
 import os
-import pickle
 import socket
-import ssl
-import time
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
-import httpx2
 import openai
 import pytest
 
 from utk_curio.backend import config as backend_config
-from utk_curio.backend.app.agents.infrastructure import chat_capabilities
-from utk_curio.backend.app.agents.infrastructure import llm_egress
 from utk_curio.backend.app.agents.infrastructure import providers
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
-from utk_curio.backend.app.agents.repositories import model_catalog
 from utk_curio.backend.app.common import egress_policy
 from utk_curio.backend.tests._support import llm_deployment
 from utk_curio.backend.tests._support.agent_routes import _auth
-from utk_curio.backend.tests._support.tls_servers import Authority, Server
+from utk_curio.backend.tests._support.tls_servers import Server
 
-#: The host of the user's own endpoint, and the public address the stub DNS
-#: gives every host a test names no other answer for.
+#: The host of a user's own endpoint, and the private address the stub of
+#: the address check's lookup gives every name.
 HOST = "llm.example.org"
-PUBLIC = "93.184.216.34"
+PRIVATE = "10.0.0.5"
 BASE_URL = f"https://{HOST}/v1"
-#: Where a user's own Anthropic or Gemini configuration sends: the
-#: provider's own API.
-ANTHROPIC_HOST = "api.anthropic.com"
-GEMINI_HOST = "generativelanguage.googleapis.com"
-USER = "7"
 MODEL = "model-test"
 MESSAGES = [{"role": "user", "content": "Say hi."}]
 LISTING = "/api/agents/provider-models"
+#: An OpenAI-compatible server's list of its one model.
+MODELS = {"object": "list", "data": [{"id": MODEL, "object": "model", "created": 0, "owned_by": "test"}]}
 
 _REAL_PROBE = providers.probe_native_tools
+#: The HTTP library the OpenAI SDK sends with.
+_HTTP = importlib.import_module(openai.DefaultHttpxClient.__mro__[1].__module__.split(".")[0])
 
 
 @pytest.fixture(autouse=True)
@@ -71,50 +64,34 @@ def _on_a_hosted_stack(monkeypatch):
     monkeypatch.setattr(backend_config, "CURIO_NO_AUTH", False)
 
 
-def _config(api_type: str = "openai_compatible", **fields) -> ProviderConfig:
-    """A configuration a user chose, not one of this Curio's endpoints."""
-    settings = {"api_key": "sk-test", "api_type": api_type, "model": MODEL,
-                "base_url": BASE_URL if api_type == "openai_compatible" else ""}
+def _config(**fields) -> ProviderConfig:
+    """An OpenAI-compatible configuration a user chose, not one of this
+    Curio's endpoints."""
+    settings = {"api_key": "sk-test", "api_type": "openai_compatible", "model": MODEL, "base_url": BASE_URL}
     settings.update(fields)
     return ProviderConfig(**settings)
 
 
-class _Resolver:
-    """A stub of DNS for the check: each host to the answer *answers* names
-    for it (its addresses, or an error to raise), an address written as the
-    host to itself, and any other host to :data:`PUBLIC`. Each lookup is
-    kept in :attr:`asked`."""
+def _lookups(monkeypatch) -> list:
+    """Each host the address check's own lookup
+    (``egress_policy._default_resolver``) is asked for from now on. It
+    refuses a name under ``.invalid`` as a name no resolver knows, gives an
+    address written as the host for itself, and :data:`PRIVATE` for any
+    other name, so nothing is looked up on the network."""
+    asked: list = []
 
-    def __init__(self, answers: dict | None = None) -> None:
-        self.answers = dict(answers or {})
-        self.asked: list[str] = []
-
-    def __call__(self, host: str) -> list[str]:
-        self.asked.append(host)
-        answer = self.answers.get(host)
-        if isinstance(answer, BaseException):
-            raise answer
-        if answer is not None:
-            return list(answer)
+    def lookup(host: str) -> list[str]:
+        asked.append(host)
+        if host.endswith(".invalid"):
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
         try:
             ipaddress.ip_address(host)
         except ValueError:
-            return [PUBLIC]
+            return [PRIVATE]
         return [host]
 
-
-class _Clock:
-    """``providers``' ``time`` module, each wait it would sleep kept in
-    :attr:`slept` instead of slept."""
-
-    def __init__(self) -> None:
-        self.slept: list = []
-
-    def sleep(self, seconds) -> None:
-        self.slept.append(seconds)
-
-    def __getattr__(self, name):
-        return getattr(time, name)
+    monkeypatch.setattr(egress_policy, "_default_resolver", lookup)
+    return asked
 
 
 def _raised_from(exc: BaseException | None, kind: type) -> bool:
@@ -129,40 +106,27 @@ def _raised_from(exc: BaseException | None, kind: type) -> bool:
     return False
 
 
-def _clients_made(monkeypatch) -> list:
+def _clients_made(monkeypatch, answer=None) -> list:
     """The settings each client of the OpenAI SDK is made with from now on,
-    each client still the SDK's own."""
+    as Curio gave them, each client still the SDK's own. With *answer*, a
+    client Curio gives no HTTP client sends through the SDK's own HTTP
+    client on a stand-in transport, which answers each request with
+    ``answer(request)``, so nothing leaves the machine."""
     made: list = []
     sdk_client = openai.OpenAI
 
     def make(**settings):
-        made.append(settings)
+        made.append(dict(settings))
+        if answer is not None:
+            settings.setdefault("http_client", openai.DefaultHttpxClient(
+                transport=_HTTP.MockTransport(answer), trust_env=False))
         return sdk_client(**settings)
 
     monkeypatch.setattr(openai, "OpenAI", make)
     return made
 
 
-def _sdk_clients(monkeypatch) -> list:
-    """Each client ``providers._sdk`` makes for the rest of the test, as it
-    made it."""
-    made: list = []
-    make = providers._sdk
-
-    def kept(kind, config, **settings):
-        made.append(make(kind, config, **settings))
-        return made[-1]
-
-    monkeypatch.setattr(providers, "_sdk", kept)
-    return made
-
-
-# -- the test's certificate authority and model server ----------------------------
-
-@pytest.fixture()
-def authority(tmp_path) -> Authority:
-    return Authority(tmp_path)
-
+# -- the test's model server -------------------------------------------------------
 
 def _chunk(delta: dict, finish: str | None = None) -> str:
     """One event of an OpenAI-compatible stream."""
@@ -172,25 +136,21 @@ def _chunk(delta: dict, finish: str | None = None) -> str:
 
 class _Handler(BaseHTTPRequestHandler):
     """A request of the test's model server (HTTP/1.0: an answer ends when
-    its connection closes). A listing of the models is answered as
-    Gemini's API answers one (``/v1beta/models``), as Anthropic's does (the
-    Host it names), else as OpenAI's; a chat completion as an
-    OpenAI-compatible server streams one: a call of the first tool offered,
-    else ``Hi.``."""
+    its connection closes), answered as an OpenAI-compatible server answers
+    it: a listing with :data:`MODELS`, and a chat completion streamed, a
+    call of the first tool offered, else ``Hi.``."""
 
     def log_message(self, *args):
         pass
 
     def do_GET(self):
-        host = self._kept("GET")
-        if self.path.startswith("/v1beta/models"):
-            self._json({"models": [{"name": "models/gemini-test", "supportedGenerationMethods": ["generateContent"]}]})
-        elif host == ANTHROPIC_HOST:
-            self._json({"data": [{"type": "model", "id": "claude-test", "display_name": "Claude test",
-                                  "created_at": "2026-01-01T00:00:00Z"}],
-                        "has_more": False, "first_id": "claude-test", "last_id": "claude-test"})
-        else:
-            self._json({"object": "list", "data": [{"id": MODEL, "object": "model", "created": 0, "owned_by": "test"}]})
+        self._kept("GET")
+        data = json.dumps(MODELS).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def do_POST(self):
         asked = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
@@ -209,33 +169,20 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write("".join(f"data: {event}\n\n" for event in events).encode())
         self.wfile.flush()
 
-    def _kept(self, method: str) -> str:
-        host = self.headers.get("Host", "")
-        self.server.test_server.requests.append((method, self.path, host))
-        return host
-
-    def _json(self, body: dict) -> None:
-        data = json.dumps(body).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+    def _kept(self, method: str) -> None:
+        self.server.test_server.requests.append((method, self.path))
 
 
 class _ModelServer(Server):
-    """The test's own model server, on a port of this machine: with *certs*
-    (a name to the paths of its certificate and key), HTTPS presenting the
-    certificate of the name each connection asks for; without, plain HTTP.
-    :attr:`names` keeps the name each TLS connection asked for, and
-    :attr:`requests` each request answered, as ``(method, path, Host)``."""
+    """The test's own model server, over plain HTTP on a port of 127.0.0.1.
+    :attr:`requests` keeps each request answered, as ``(method, path)``."""
 
-    def __init__(self, certs: dict | None = None) -> None:
-        super().__init__(_Handler, certs)
+    def __init__(self) -> None:
+        super().__init__(_Handler)
 
     @property
     def base_url(self) -> str:
-        """Its OpenAI-compatible API over plain HTTP."""
+        """Its OpenAI-compatible API."""
         return f"http://127.0.0.1:{self.port}/v1"
 
 
@@ -244,8 +191,8 @@ def serve():
     """Start the test's model servers, each closed when the test ends."""
     started: list[_ModelServer] = []
 
-    def start(certs: dict | None = None) -> _ModelServer:
-        server = _ModelServer(certs)
+    def start() -> _ModelServer:
+        server = _ModelServer()
         started.append(server)
         return server
 
@@ -254,349 +201,169 @@ def serve():
         server.close()
 
 
-class _ToTheServer:
-    """The transport the check hands one host's requests to in these tests.
-    Each request, which the check addressed to the address it passed, is
-    kept in :attr:`sent` and goes on to the test's server instead, with its
-    headers, body and extensions (its timeouts, and the name TLS asks for
-    and verifies) as they came, through httpx2's own transport, which
-    trusts the test's authority alone."""
-
-    def __init__(self, server: _ModelServer, trusted: ssl.SSLContext) -> None:
-        self.sent: list = []
-        self._port = server.port
-        self._inner = httpx2.HTTPTransport(verify=trusted)
-
-    def handle_request(self, request):
-        self.sent.append(request)
-        moved = request.url.copy_with(host="127.0.0.1", port=self._port)
-        return self._inner.handle_request(httpx2.Request(
-            request.method, moved, headers=request.headers, stream=request.stream, extensions=request.extensions,
-        ))
-
-    def close(self) -> None:
-        self._inner.close()
-
-
-class _Dialer:
-    """``llm_egress``'s dialer in these tests: a :class:`_ToTheServer` for
-    each host it is asked for, kept in :attr:`made` as ``(host, transport)``."""
-
-    def __init__(self, server: _ModelServer, trusted: ssl.SSLContext) -> None:
-        self._server = server
-        self._trusted = trusted
-        self.made: list = []
-
-    def __call__(self, host: str) -> _ToTheServer:
-        transport = _ToTheServer(self._server, self._trusted)
-        self.made.append((host, transport))
-        return transport
-
-    @property
-    def sent(self) -> list:
-        """Each request handed over, as ``(host, request)``."""
-        return [(host, request) for host, transport in self.made for request in transport.sent]
-
-
-def _through_the_check(monkeypatch, server: _ModelServer, authority: Authority, answers: dict | None = None):
-    """The check's lookups through a :class:`_Resolver` answering *answers*,
-    and its connections to *server* through a :class:`_Dialer` trusting
-    *authority*: both, as ``(resolver, dialer)``."""
-    resolver = _Resolver(answers)
-    dialer = _Dialer(server, authority.trusted_by_a_client())
-    monkeypatch.setattr(llm_egress, "_resolver", resolver)
-    monkeypatch.setattr(llm_egress, "_dialer", dialer)
-    return resolver, dialer
-
-
-class _Log:
-    """``llm_egress``'s log, each warning kept as its text."""
-
-    def __init__(self) -> None:
-        self.lines: list[str] = []
-
-    def warning(self, message: str, *args) -> None:
-        self.lines.append(message % args)
-
-
-# -- API Settings' model list ------------------------------------------------------
-
-_NOT_PUBLIC = [
-    pytest.param(BASE_URL, ["10.0.0.5"], id="10.0.0.5"),
-    pytest.param(BASE_URL, ["127.0.0.1"], id="127.0.0.1"),
-    pytest.param(BASE_URL, ["100.64.0.1"], id="100.64.0.1"),
-    pytest.param(BASE_URL, ["169.254.1.1"], id="169.254.1.1"),
-    pytest.param(BASE_URL, ["::1"], id="v6-1"),
-    pytest.param(BASE_URL, ["fd00::5"], id="v6-fd00-5"),
-    pytest.param(BASE_URL, ["::ffff:10.0.0.5"], id="v6-ffff-10.0.0.5"),
-    pytest.param(BASE_URL, ["64:ff9b::a00:5"], id="v6-64-ff9b-a00-5"),
-    pytest.param(BASE_URL, [PUBLIC, "10.0.0.5"], id="one-public-one-not"),
-    pytest.param(BASE_URL, [], id="no-address"),
-    pytest.param(BASE_URL, OSError("no such name"), id="does-not-resolve"),
-    pytest.param("https://10.0.0.5/v1", None, id="an-address-as-the-host"),
-    pytest.param("https://[fd00::5]/v1", None, id="a-v6-address-as-the-host"),
-    pytest.param(f"http://{HOST}:8000/v1", ["10.0.0.5"], id="http-and-a-port"),
-]
-
-
-class TestAUsersOwnEndpoint:
-    """API Settings' model list on a hosted stack: a typed endpoint whose
-    host has an address that is not public, or none, is never asked, and
-    the answer is the check's one sentence, the same whatever the host."""
-
-    @pytest.mark.parametrize("base_url, answer", _NOT_PUBLIC)
-    def test_a_host_without_only_public_addresses_is_never_asked(
-        self, client, user_and_token, tmp_curio, monkeypatch, base_url, answer
-    ):
-        resolver = _Resolver({} if answer is None else {HOST: answer})
-        dialled: list = []
-        logged = _Log()
-        monkeypatch.setattr(llm_egress, "_resolver", resolver)
-        monkeypatch.setattr(llm_egress, "_dialer", dialled.append)
-        monkeypatch.setattr(llm_egress, "log", logged)
-        _, token = user_and_token
-
-        res = client.post(LISTING, headers=_auth(token), json={
-            "apiType": "openai_compatible", "baseUrl": base_url, "apiKey": "sk-typed",
-        })
-
-        assert (res.status_code, res.get_json()) == (400, {"error": llm_egress.refusal()})
-        assert len(resolver.asked) == 1 and dialled == []
-        # The server's log says which host, and why.
-        assert [line for line in logged.lines if repr(resolver.asked[0]) in line], logged.lines
-
-    def test_the_refusal_names_no_host_address_or_port(self):
-        words = llm_egress.refusal()
-        assert words and HOST not in words
-        assert not [character for character in words if character.isdigit()]
-        assert str(llm_egress.LlmAddressRefused()) == words
-
-    def test_the_refusal_is_copied_and_pickled_with_its_words(self):
-        refused = llm_egress.LlmAddressRefused()
-        refused.add_note("a note of the caller's")
-        made = [copy.copy(refused), copy.deepcopy(refused)]
-        made += [pickle.loads(pickle.dumps(refused, protocol)) for protocol in range(pickle.HIGHEST_PROTOCOL + 1)]
-        for again in made:
-            assert type(again) is llm_egress.LlmAddressRefused
-            assert (str(again), again.args) == (llm_egress.refusal(), (llm_egress.refusal(),))
-            assert again.__notes__ == ["a note of the caller's"]
-            assert llm_egress.refused(again)
-
-
-# -- each way a request is asked -----------------------------------------------------
-
-class TestARefusedRequest:
-    """Each way a request of a user's own configuration is asked: refused
-    before any connection, never sent, and its caller reads the refusal
-    alone. Its host is looked up once and not asked again, but for an
-    Anthropic turn, whole or streamed, whose client keeps the SDK's own
-    retries: each of the SDK's tries looks the host up again and is
-    refused."""
-
-    @pytest.fixture(autouse=True)
-    def _refused(self, monkeypatch):
-        self.resolver = _Resolver({HOST: ["10.0.0.5"], ANTHROPIC_HOST: ["10.0.0.5"], GEMINI_HOST: ["10.0.0.5"]})
-        self.dialled: list = []
-        self.clock = _Clock()
-        monkeypatch.setattr(llm_egress, "_resolver", self.resolver)
-        monkeypatch.setattr(llm_egress, "_dialer", self.dialled.append)
-        monkeypatch.setattr(providers, "time", self.clock)
-
-    def _asked_once(self, host: str = HOST) -> None:
-        assert (self.resolver.asked, self.dialled, self.clock.slept) == ([host], [], [])
-
-    def test_a_turn(self):
-        with pytest.raises(llm_egress.LlmAddressRefused) as caught:
-            providers.run_chat_turn(_config(), MESSAGES)
-        assert str(caught.value) == llm_egress.refusal()
-        assert caught.value.__cause__ is None and caught.value.__suppress_context__
-        self._asked_once()
-
-    def test_a_streamed_turn(self):
-        with pytest.raises(llm_egress.LlmAddressRefused) as caught:
-            list(providers.stream_chat_turn(_config(), MESSAGES))
-        assert str(caught.value) == llm_egress.refusal()
-        self._asked_once()
-
-    def test_a_gemini_turn(self):
-        with pytest.raises(llm_egress.LlmAddressRefused):
-            providers.run_chat_turn(_config("gemini"), MESSAGES)
-        self._asked_once(GEMINI_HOST)
-
-    def _looked_up_at_each_try(self, made: list) -> None:
-        """The one Anthropic client the turn made keeps the SDK's retries:
-        the host is looked up at most once a try, ``max_retries`` and one,
-        each try refused, and nothing is sent. The waits between tries are
-        the SDK's own, none of ``providers``'."""
-        (client,) = made
-        assert 1 <= len(self.resolver.asked) <= client.max_retries + 1
-        assert set(self.resolver.asked) == {ANTHROPIC_HOST}
-        assert (self.dialled, self.clock.slept) == ([], [])
-
-    def test_an_anthropic_turn(self, monkeypatch):
-        made = _sdk_clients(monkeypatch)
-        with pytest.raises(llm_egress.LlmAddressRefused) as caught:
-            providers.run_chat_turn(_config("anthropic"), MESSAGES)
-        assert str(caught.value) == llm_egress.refusal()
-        self._looked_up_at_each_try(made)
-
-    def test_an_anthropic_streamed_turn(self, monkeypatch):
-        made = _sdk_clients(monkeypatch)
-        with pytest.raises(llm_egress.LlmAddressRefused) as caught:
-            list(providers.stream_chat_turn(_config("anthropic"), MESSAGES))
-        assert str(caught.value) == llm_egress.refusal()
-        self._looked_up_at_each_try(made)
-
-    def test_the_native_tools_trial_answers_nothing_and_keeps_nothing(self, tmp_curio, monkeypatch):
-        monkeypatch.setattr(providers, "probe_native_tools", _REAL_PROBE)
-        found = chat_capabilities.chat_capabilities(_config(), USER)
-        assert (found.source, found.reason) == (chat_capabilities.SOURCE_UNKNOWN, llm_egress.refusal())
-        assert model_catalog.remembered_chat_capabilities(USER, "openai_compatible", BASE_URL, MODEL) is None
-        self._asked_once()
-
-    @pytest.mark.parametrize("api_type, host", [
-        ("openai_compatible", HOST), ("anthropic", ANTHROPIC_HOST), ("gemini", GEMINI_HOST),
-    ])
-    def test_a_listing(self, api_type, host):
-        with pytest.raises(providers.ModelListingUnavailable) as caught:
-            providers.list_provider_models(_config(api_type))
-        assert str(caught.value) == llm_egress.refusal()
-        self._asked_once(host)
-
-
-class TestTheServersLogOfARefusal:
-    """A request of a user's own configuration refused for an address its
-    lookup gave: its caller reads the check's one sentence, and the server's
-    log names the host and the address."""
-
-    def test_the_caller_reads_the_one_sentence_and_the_log_has_the_host_and_the_address(self, monkeypatch, caplog):
-        host = "models.example.org"
-        resolver = _Resolver({host: ["10.213.17.43"]})
-        dialled: list = []
-        monkeypatch.setattr(llm_egress, "_resolver", resolver)
-        monkeypatch.setattr(llm_egress, "_dialer", dialled.append)
-        monkeypatch.setattr(providers, "time", _Clock())
-        for logger in ("utk_curio.backend.app.common.egress_policy", llm_egress.__name__):
-            caplog.set_level(logging.WARNING, logger=logger)
-
-        with pytest.raises(llm_egress.LlmAddressRefused) as caught:
-            providers.run_chat_turn(_config(base_url=f"https://{host}/v1"), MESSAGES)
-
-        assert "10.213.17.43" not in str(caught.value)
-        assert str(caught.value) == llm_egress.refusal()
-        assert any(host in record.getMessage() and "10.213.17.43" in record.getMessage()
-                   for record in caplog.records)
-        assert (resolver.asked, dialled) == ([host], [])
-
-
-# -- an endpoint the check lets through ----------------------------------------------
-
-_SDKS = [("openai_compatible", HOST), ("anthropic", ANTHROPIC_HOST), ("gemini", GEMINI_HOST)]
-
-
-class TestAPublicEndpoint:
-    """An endpoint whose host has only public addresses answers as before:
-    the connection goes to the address the check passed, and TLS asks for
-    and verifies the host's own name, not that address."""
-
-    @pytest.mark.parametrize("api_type, host, models", [
-        ("openai_compatible", HOST, [MODEL]),
-        ("anthropic", ANTHROPIC_HOST, ["claude-test"]),
-        ("gemini", GEMINI_HOST, ["gemini-test"]),
-    ])
-    def test_each_sdk_lists_over_tls_verified_for_the_host(self, api_type, host, models, authority, serve,
-                                                           monkeypatch):
-        server = serve({host: authority.issue(host)})
-        resolver, dialer = _through_the_check(monkeypatch, server, authority)
-
-        listed = providers.list_provider_models(_config(api_type), timeout=7.5)
-
-        assert listed == models
-        assert (resolver.asked, [made for made, _ in dialer.made]) == ([host], [host])
-        ((_, request),) = dialer.sent
-        assert (request.url.host, request.headers["host"], request.extensions["sni_hostname"]) == (PUBLIC, host, host)
-        # The SDK's own limit reaches the connection as it gave it.
-        assert request.extensions["timeout"] == {"connect": 7.5, "read": 7.5, "write": 7.5, "pool": 7.5}
-        assert server.names == [host]
-        assert [(method, named) for method, _, named in server.requests] == [("GET", host)]
-
-    def test_a_certificate_for_another_name_is_refused(self, authority, serve, monkeypatch):
-        server = serve({HOST: authority.issue("other.example.org")})
-        _through_the_check(monkeypatch, server, authority)
-
-        with pytest.raises(providers.ModelListingUnavailable) as caught:
-            providers.list_provider_models(_config(), timeout=7.5)
-
-        assert _raised_from(caught.value, ssl.SSLCertVerificationError)
-        assert (server.names, server.requests) == ([HOST], [])
-
-    def test_a_streamed_turn_is_read_from_its_own_connection(self, authority, serve, monkeypatch):
-        server = serve({HOST: authority.issue(HOST)})
-        _, dialer = _through_the_check(monkeypatch, server, authority)
-        sockets: list = []
-        socket_of = providers._socket_of
-
-        def watched(stream):
-            sockets.append(socket_of(stream))
-            return sockets[-1]
-
-        monkeypatch.setattr(providers, "_socket_of", watched)
-        events = list(providers.stream_chat_turn(_config(), MESSAGES))
-
-        assert events == ["Hi."]
-        # The watch for a server that stops sending has its socket to cut.
-        assert len(sockets) == 1 and isinstance(sockets[0], socket.socket)
-        ((_, request),) = dialer.sent
-        waits = providers.FIRST_CHUNK_S
-        assert request.extensions["timeout"] == {"connect": providers._CONNECT_S, "read": waits, "write": waits,
-                                                 "pool": waits}
-
-    @pytest.mark.parametrize("api_type, host", _SDKS)
-    def test_no_proxy_the_environment_names_takes_the_request(self, api_type, host, authority, serve, monkeypatch):
-        for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"):
-            monkeypatch.setenv(name, "http://proxy.invalid:3128")
-        for name in ("NO_PROXY", "no_proxy"):
-            monkeypatch.delenv(name, raising=False)
-        server = serve({host: authority.issue(host)})
-        _, dialer = _through_the_check(monkeypatch, server, authority)
-
-        listed = providers.list_provider_models(_config(api_type), timeout=7.5)
-
-        assert listed
-        assert [(made, request.url.host) for made, request in dialer.sent] == [(host, PUBLIC)]
-
-
-# -- where nothing is checked --------------------------------------------------------
-
-class TestWhereNothingIsChecked:
-    """This Curio's own endpoints, and a user's own on a start without
-    ``--deploy``, send as the SDK makes them: no HTTP client of Curio's,
-    and no lookup of the check's."""
-
-    def test_a_start_without_deploy_sends_a_users_own_requests_as_they_are(self, serve, tmp_curio, monkeypatch):
-        llm_deployment.start_without_deploy(monkeypatch)
+# -- a server on this machine ------------------------------------------------------
+
+class TestAServerOnThisMachine:
+    """A user's own endpoint on 127.0.0.1 is asked, and answers, each way a
+    request is asked, on a hosted stack as on a start without ``--deploy``:
+    a turn, a streamed turn, the native-tools trial, a listing and API
+    Settings' model list. Each client is made with no HTTP client of
+    Curio's, and the address check looks no host up."""
+
+    @pytest.mark.parametrize("hosted", [True, False], ids=["hosted-stack", "start-without-deploy"])
+    def test_each_request_is_answered(self, hosted, serve, tmp_curio, monkeypatch):
+        if not hosted:
+            llm_deployment.start_without_deploy(monkeypatch)
         server = serve()
         made = _clients_made(monkeypatch)
-        resolver = _Resolver()
-        monkeypatch.setattr(llm_egress, "_resolver", resolver)
+        looked_up = _lookups(monkeypatch)
         config = _config(base_url=server.base_url)
 
         turn = providers.run_chat_turn(config, MESSAGES)
         streamed = list(providers.stream_chat_turn(config, MESSAGES))
-        tools, _, _ = _REAL_PROBE(config)
+        tools = _REAL_PROBE(config)[0]
         listed = providers.list_provider_models(config)
 
         assert (turn.text, streamed, tools, listed) == ("Hi.", ["Hi."], True, [MODEL])
         assert made and not [settings for settings in made if "http_client" in settings]
-        assert resolver.asked == []
-        assert [(method, path) for method, path, _ in server.requests] == (
-            [("POST", "/v1/chat/completions")] * 3 + [("GET", "/v1/models")])
+        assert looked_up == []
+        assert server.requests == [("POST", "/v1/chat/completions")] * 3 + [("GET", "/v1/models")]
+
+    def test_api_settings_lists_its_models(self, client, user_and_token, serve, tmp_curio, monkeypatch):
+        server = serve()
+        looked_up = _lookups(monkeypatch)
+        token = user_and_token[1]
+
+        res = client.post(LISTING, headers=_auth(token), json={
+            "apiType": "openai_compatible", "baseUrl": server.base_url, "apiKey": "sk-typed",
+        })
+
+        assert res.status_code == 200, res.get_data(as_text=True)
+        body = res.get_json()
+        assert (body["source"], body["models"], body["warning"]) == ("live", [MODEL], None)
+        assert server.requests == [("GET", "/v1/models")]
+        assert looked_up == []
+
+
+# -- any server ---------------------------------------------------------------------
+
+#: Base URLs a user may type for a server of their own: an address of this
+#: machine, in IPv4 and IPv6, of a private network, link-local or in the
+#: shared space carriers use, a private IPv6 address, an IPv4 address inside
+#: an IPv6 one (IPv4-mapped and NAT64's), and a name whose lookup gives a
+#: private address, over https and over plain http on a port of its own.
+_ANY_SERVER = [
+    pytest.param(f"https://{PRIVATE}/v1", id="a-private-address"),
+    pytest.param("https://127.0.0.1/v1", id="this-machine"),
+    pytest.param("https://[::1]/v1", id="this-machine-in-v6"),
+    pytest.param("https://192.168.1.20/v1", id="a-home-network"),
+    pytest.param("https://169.254.1.1/v1", id="a-link-local-address"),
+    pytest.param("https://100.64.0.1/v1", id="a-shared-address"),
+    pytest.param("https://[fd00::5]/v1", id="a-private-v6-address"),
+    pytest.param(f"https://[::ffff:{PRIVATE}]/v1", id="an-ipv4-mapped-address"),
+    pytest.param("https://[64:ff9b::a00:5]/v1", id="a-nat64-address"),
+    pytest.param(BASE_URL, id="a-name-of-a-private-address"),
+    pytest.param(f"http://{HOST}:8000/v1", id="plain-http-on-a-port"),
+]
+
+
+class TestAnyServer:
+    """A user's own OpenAI-compatible endpoint on a hosted stack is asked
+    wherever its base URL points, at the URL as it is written, for a listing
+    and a turn alike: the SDK's own client sends each request, Curio gives it
+    no HTTP client and looks no host up, and no line of the server's log
+    refuses it. An Anthropic or Gemini configuration a user chose goes to its
+    provider's own API instead (``providers._provider_base_url``)."""
+
+    @pytest.mark.parametrize("base_url", _ANY_SERVER)
+    def test_a_listing_is_sent_to_the_url_as_written(self, base_url, monkeypatch, caplog):
+        sent: list = []
+
+        def answer(request):
+            sent.append(request.url)
+            return _HTTP.Response(200, json=MODELS)
+
+        made = _clients_made(monkeypatch, answer)
+        looked_up = _lookups(monkeypatch)
+        caplog.set_level(logging.WARNING)
+        caplog.set_level(logging.WARNING, logger=egress_policy.log.name)
+
+        listed = providers.list_provider_models(_config(base_url=base_url))
+
+        assert listed == [MODEL]
+        assert sent == [_HTTP.URL(f"{base_url}/models")]
+        assert made and not [settings for settings in made if "http_client" in settings]
+        assert looked_up == []
+        said = [record.getMessage() for record in caplog.records]
+        assert not [line for line in said if "refused" in line], said
+
+    @pytest.mark.parametrize("base_url", _ANY_SERVER)
+    def test_a_turn_is_sent_to_the_url_as_written(self, base_url, monkeypatch, caplog):
+        sent: list = []
+        events = [_chunk({"role": "assistant", "content": ""}), _chunk({"content": "Hi."}), _chunk({}, "stop"),
+                  "[DONE]"]
+
+        def answer(request):
+            sent.append((request.method, request.url))
+            return _HTTP.Response(200, headers={"content-type": "text/event-stream"},
+                                  content="".join(f"data: {event}\n\n" for event in events).encode())
+
+        made = _clients_made(monkeypatch, answer)
+        looked_up = _lookups(monkeypatch)
+        caplog.set_level(logging.WARNING)
+        caplog.set_level(logging.WARNING, logger=egress_policy.log.name)
+
+        turn = providers.run_chat_turn(_config(base_url=base_url), MESSAGES)
+
+        assert turn.text == "Hi."
+        assert sent == [("POST", _HTTP.URL(f"{base_url}/chat/completions"))]
+        assert made and not [settings for settings in made if "http_client" in settings]
+        assert looked_up == []
+        said = [record.getMessage() for record in caplog.records]
+        assert not [line for line in said if "refused" in line], said
+
+
+# -- a name that does not resolve ---------------------------------------------------
+
+class TestANameThatDoesNotResolve:
+    """A user's own endpoint whose name does not resolve fails as a
+    connection that cannot be made fails: the SDK's transport raises its
+    connection error (a stand-in's here, as the SDK's own raises it for a
+    name no resolver knows), the address check is never asked, and the
+    listing says it could not list the models."""
+
+    def test_a_listing_says_it_could_not_list_the_models(self, monkeypatch):
+        host = "models.invalid"
+
+        def answer(request):
+            raise _HTTP.ConnectError(f"[Errno -2] Name or service not known: {host}", request=request)
+
+        made = _clients_made(monkeypatch, answer)
+        looked_up = _lookups(monkeypatch)
+
+        try:
+            providers.list_provider_models(_config(base_url=f"https://{host}/v1"), max_retries=0)
+        except providers.ModelListingUnavailable as exc:
+            failed = exc
+        else:
+            raise AssertionError(f"a listing at {host} answered")
+
+        assert str(failed).startswith("Could not list models"), str(failed)
+        assert _raised_from(failed, openai.APIConnectionError) and _raised_from(failed, _HTTP.ConnectError)
+        assert made and looked_up == []
+
+
+# -- this Curio's own endpoints -----------------------------------------------------
+
+class TestThisCuriosOwnEndpoint:
+    """This Curio's own endpoints (``--llm-endpoint-file``) send as the SDK
+    makes them on a hosted stack too: no HTTP client of Curio's, and no
+    lookup of the address check's."""
 
     def test_this_curios_own_endpoint_sends_as_it_is_on_a_hosted_stack(self, serve, monkeypatch):
         server = serve()
         made = _clients_made(monkeypatch)
-        resolver = _Resolver()
-        monkeypatch.setattr(llm_egress, "_resolver", resolver)
+        looked_up = _lookups(monkeypatch)
         config = _config(base_url=server.base_url, on_deployment=True)
 
         turn = providers.run_chat_turn(config, MESSAGES)
@@ -604,128 +371,7 @@ class TestWhereNothingIsChecked:
 
         assert (turn.text, listed) == ("Hi.", [MODEL])
         assert made and not [settings for settings in made if "http_client" in settings]
-        assert resolver.asked == []
-
-
-# -- the transport itself --------------------------------------------------------------
-
-def _pinned_client(resolver, seen: list, answer=None):
-    """An httpx2 client sending through a ``PinnedTransport`` with
-    *resolver*, whose dialer gives each host a mock transport that keeps in
-    *seen* each request it is handed, as ``(host, request)``, and answers
-    ``answer(request)`` (200 and no body without one). Returns the client
-    and the hosts the dialer was asked for."""
-    dialled: list = []
-
-    def dial(host):
-        dialled.append(host)
-
-        def handle(request):
-            request.read()
-            seen.append((host, request))
-            return answer(request) if answer is not None else httpx2.Response(200)
-
-        return httpx2.MockTransport(handle)
-
-    transport = egress_policy.PinnedTransport(resolver=resolver, dialer=dial)
-    return httpx2.Client(transport=transport, trust_env=False, follow_redirects=True), dialled
-
-
-class TestThePinnedTransport:
-    """``egress_policy.PinnedTransport``: a request goes to an address its
-    host's one lookup returned and the check passed, with everything else it
-    carried."""
-
-    def test_a_request_goes_to_the_checked_address_with_all_it_carried(self):
-        seen: list = []
-        client, dialled = _pinned_client(_Resolver(), seen)
-        with client:
-            client.post(f"https://{HOST}/v1/chat/completions", json={"model": MODEL},
-                        headers={"Authorization": "Bearer sk-test"}, timeout=httpx2.Timeout(9.0, connect=2.0))
-        ((host, request),) = seen
-        assert (host, dialled) == (HOST, [HOST])
-        assert (request.method, str(request.url)) == ("POST", f"https://{PUBLIC}/v1/chat/completions")
-        assert (request.headers["host"], request.headers["authorization"]) == (HOST, "Bearer sk-test")
-        assert json.loads(request.content) == {"model": MODEL}
-        assert request.extensions["sni_hostname"] == HOST
-        assert request.extensions["timeout"] == {"connect": 2.0, "read": 9.0, "write": 9.0, "pool": 9.0}
-
-    def test_an_ipv6_address_is_written_in_brackets(self):
-        seen: list = []
-        address = "2606:2800:220:1:248:1893:25c8:1946"
-        client, _ = _pinned_client(_Resolver({HOST: [address]}), seen)
-        with client:
-            client.get(f"https://{HOST}:8443/v1/models")
-        ((_, request),) = seen
-        assert str(request.url) == f"https://[{address}]:8443/v1/models"
-        assert (request.url.host, request.headers["host"]) == (address, f"{HOST}:8443")
-
-    def test_plain_http_names_no_tls_host(self):
-        seen: list = []
-        client, _ = _pinned_client(_Resolver(), seen)
-        with client:
-            client.get(f"http://{HOST}/v1/models")
-        ((_, request),) = seen
-        assert str(request.url) == f"http://{PUBLIC}/v1/models"
-        assert "sni_hostname" not in request.extensions
-
-    def test_each_request_is_looked_up_once_and_sent_where_that_lookup_said(self):
-        asked: list = []
-
-        def answers(host):
-            asked.append(host)
-            return [PUBLIC] if len(asked) == 1 else ["10.0.0.5"]
-
-        seen: list = []
-        client, _ = _pinned_client(answers, seen)
-        with client:
-            first = client.get(f"https://{HOST}/v1/models")
-            with pytest.raises(egress_policy.EgressRefused):
-                client.get(f"https://{HOST}/v1/models")
-        assert first.status_code == 200
-        assert asked == [HOST, HOST]
-        assert [request.url.host for _, request in seen] == [PUBLIC]
-
-    def test_every_hop_of_a_redirect_is_checked(self):
-        resolver = _Resolver({"next.example.org": ["93.184.216.35"], "inside.example.org": ["10.0.0.5"]})
-
-        def answer(request):
-            hops = {"/start": "https://next.example.org/second", "/second": "https://inside.example.org/third"}
-            if request.url.path in hops:
-                return httpx2.Response(307, headers={"Location": hops[request.url.path]})
-            return httpx2.Response(200)
-
-        seen: list = []
-        client, dialled = _pinned_client(resolver, seen, answer)
-        with client, pytest.raises(egress_policy.EgressRefused):
-            client.get(f"https://{HOST}/start")
-        assert resolver.asked == [HOST, "next.example.org", "inside.example.org"]
-        assert dialled == [HOST, "next.example.org"]
-        assert [(host, request.url.host, request.headers["host"]) for host, request in seen] == [
-            (HOST, PUBLIC, HOST), ("next.example.org", "93.184.216.35", "next.example.org")]
-
-    def test_an_address_that_takes_no_connection_hands_over_to_the_next(self):
-        resolver = _Resolver({HOST: [PUBLIC, "93.184.216.35"]})
-
-        def answer(request):
-            if request.url.host == PUBLIC:
-                raise httpx2.ConnectError("no connection", request=request)
-            return httpx2.Response(200)
-
-        seen: list = []
-        client, dialled = _pinned_client(resolver, seen, answer)
-        with client:
-            response = client.get(f"https://{HOST}/v1/models")
-        assert response.status_code == 200
-        assert [request.url.host for _, request in seen] == [PUBLIC, "93.184.216.35"]
-        assert dialled == [HOST]
-
-    def test_each_host_has_a_transport_of_its_own(self):
-        client, dialled = _pinned_client(_Resolver(), [])
-        with client:
-            for url in (f"https://{HOST}/a", f"https://{HOST}/b", "https://other.example.org/c"):
-                client.get(url)
-        assert dialled == [HOST, "other.example.org"]
+        assert looked_up == []
 
 
 # -- the one door ----------------------------------------------------------------------
@@ -1043,22 +689,26 @@ _AROUND_THE_DOOR = [
                  "google.genai.Client", id="an-sdk-through-its-namespace-elsewhere"),
 ]
 #: A provider port that keeps to the door: its clients made in ``_sdk``,
-#: and outside it only what makes no client, an SDK's errors checked
-#: against and an annotation.
+#: each with the settings it is given, as the real door makes them, and
+#: outside it only what makes no client, an SDK's errors checked against and
+#: an annotation.
 _THROUGH_THE_DOOR = '''
 import anthropic
 import openai
 
 
-def _sdk(kind, config, **settings):
-    from google import genai
-
+def _sdk(kind, **settings):
     if kind == "gemini":
+        from google import genai
+
         return genai.Client(**settings)
     if kind == "anthropic":
-        settings["http_client"] = anthropic.DefaultHttpxClient(trust_env=False)
+        import anthropic
+
         return anthropic.Anthropic(**settings)
-    return openai.OpenAI(http_client=openai.DefaultHttpxClient(trust_env=False), **settings)
+    import openai
+
+    return openai.OpenAI(**settings)
 
 
 def ask(client, messages) -> anthropic.types.Message:
@@ -1074,10 +724,9 @@ def ask(client, messages) -> anthropic.types.Message:
 
 class TestTheOneDoor:
     """Every request of a provider's SDK goes out through a client
-    ``providers._sdk`` makes, which asks ``llm_egress`` whether to check
-    it, and only an endpoint of the endpoint file is marked as this
-    Curio's own, so no request of a user's own configuration goes out
-    another way."""
+    ``providers._sdk`` makes, and only an endpoint of the endpoint file is
+    marked as this Curio's own, so no request of a user's own configuration
+    goes out another way."""
 
     def test_only_the_provider_port_imports_a_providers_sdk(self):
         assert {module for module, _ in _doors()["imports"]} == {_PROVIDERS}

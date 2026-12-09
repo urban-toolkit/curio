@@ -17,7 +17,8 @@ Outcomes are honest data:
   though the page itself answered no probe (``linkUnchecked``);
 - ``http-error``: it answered with an error status, which ``httpStatus`` names;
 - ``unreachable``: no answer came, the transport failed;
-- ``refused``: the egress policy refused the URL (SSRF shapes, schemes);
+- ``refused``: the egress policy refused the URL (SSRF shapes, schemes), or,
+  with ``budgetSpent``, the probe's budget ran out before the URL answered;
 - ``unverified``: nothing probeable (no URL), stated loudly, never implied.
 
 The probe says who it is and what it takes (:data:`PROBE_HEADERS`), as a
@@ -140,6 +141,11 @@ def verify_endpoint(url: str, *, request_fn=None, resolver=None, budget=None,
     except egress.EgressDeadlinePassed as exc:
         # No answer came in time: unreachable, as a probe that got none.
         return {"status": UNREACHABLE, "detail": _cut(str(exc), _DETAIL_MAX, keys), "checkedAt": _now()}
+    except egress.EgressBudgetSpent as exc:
+        # Its budget cut the probe off before the URL answered: refused, as
+        # any refusal, and marked so, since it found nothing of the URL.
+        return {"status": "refused", "budgetSpent": True, "detail": _cut(str(exc), _DETAIL_MAX, keys),
+                "checkedAt": _now()}
     except egress.EgressRefused as exc:
         return {"status": "refused", "detail": _cut(str(exc), _DETAIL_MAX, keys), "checkedAt": _now()}
     except Exception as exc:  # transport: unreachable, never a policy claim

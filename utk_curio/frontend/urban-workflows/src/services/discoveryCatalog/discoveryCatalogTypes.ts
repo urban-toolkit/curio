@@ -361,6 +361,9 @@ export interface DiscoverySearchLeg {
   /** Present on anything but `ok`. Written for a user, not a log. */
   detail?: string;
   count?: number;
+  /** A storage source whose scan failed, while the scan started again after
+   *  it runs: the line reads `failed`, with that scan's words. */
+  rescanning?: boolean;
 }
 
 /** What a storage row's files took for one path field: every value when

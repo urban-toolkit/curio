@@ -48,11 +48,8 @@ def withdraw(monkeypatch) -> None:
 
 
 def start_without_deploy(monkeypatch) -> None:
-    """Run as a start without ``--deploy`` (``config.CURIO_NO_AUTH`` on), as
-    a test does whose own LLM configuration names the test's own model
-    server: on a hosted stack, which the suite is by default, a user's own
-    configuration sends only to public addresses
-    (``agents/infrastructure/llm_egress.py``)."""
+    """Run as a start without ``--deploy`` (``config.CURIO_NO_AUTH`` on).
+    The suite runs as a hosted stack by default."""
     from utk_curio.backend import config
 
     monkeypatch.setattr(config, "CURIO_NO_AUTH", True)

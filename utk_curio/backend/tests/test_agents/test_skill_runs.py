@@ -406,6 +406,91 @@ def test_skill_read_refuses_a_name_the_run_does_not_list_and_a_file_the_skill_do
     assert run.loaded == [] and run.files_read == []
 
 
+def _loop_read(run, **params) -> tuple[str, str]:
+    """A chat turn's ``skill.read`` call of *params*, its run's skills *run*,
+    as the turn's tool loop runs it (``tool_rounds._execute_tool_request``):
+    its answer."""
+    from utk_curio.backend.app.agents.application import tool_rounds
+
+    skill_runs = _skill_runs()
+    return tool_rounds._execute_tool_request(
+        "1", "p1", {"granted": [skill_runs.TOOL], "skills": run, "attachment_id": "a1"},
+        {"tool": skill_runs.TOOL, "params": params}, [], [],
+    )
+
+
+def test_a_file_gone_when_it_is_read_is_read_by_the_retry_once_it_is_back(tmp_curio, street_trees):
+    """A listed file removed before its read, as when its skill is removed or
+    imported again mid-turn: the call answers ``error`` and records nothing,
+    so the retry, with the file back, gets the file, never
+    ``skills.file-already-read``."""
+    skill_runs = _skill_runs()
+    run = skill_runs.RunSkills(catalog=(street_trees,))
+    held = street_trees.folder / "references" / "species.md"
+    kept = held.read_text(encoding="utf-8")
+    held.unlink()
+    status, text = _loop_read(run, name="street-trees", path="references/species.md")
+    assert status == "error" and "species.md" in text, (status, text)
+    held.write_text(kept, encoding="utf-8")
+    assert _loop_read(run, name="street-trees", path="references/species.md") == (
+        "ok", '<skill_file name="street-trees" path="references/species.md">\nOak, elm, maple.\n</skill_file>',
+    )
+    assert run.files_read == [("street-trees", "references/species.md")]
+
+
+def test_a_skill_whose_read_raised_is_read_by_the_retry(tmp_curio, street_trees, monkeypatch):
+    """A read of a skill whose text raises once: the call answers ``error``
+    and records nothing, so the retry gets the skill, never
+    ``skills.already-loaded``."""
+    skill_runs = _skill_runs()
+    real, raised = skill_runs.text_of, []
+
+    def _text_of(skill):
+        if not raised:
+            raised.append(skill.name)
+            raise OSError("the skill's text could not be read")
+        return real(skill)
+
+    monkeypatch.setattr(skill_runs, "text_of", _text_of)
+    run = skill_runs.RunSkills(catalog=(street_trees,))
+    status, text = _loop_read(run, name="street-trees")
+    assert (status, raised) == ("error", ["street-trees"]), text
+    status, text = _loop_read(run, name="street-trees")
+    assert status == "ok" and _wrapped(text) == ["street-trees"], (status, text)
+    assert run.loaded == ["street-trees"]
+
+
+def test_a_room_that_cannot_be_shown_a_loaded_skill_leaves_the_read_as_it_was(
+    tmp_curio, street_trees, monkeypatch, caplog,
+):
+    """Once a read worked, the room is shown the skills the agent loaded
+    (``in_the_room.uses_skills``). When that raises, the call still answers
+    ``ok`` with the skill, the failure is logged, and a second read answers
+    ``skills.already-loaded``, which is true."""
+    import logging
+
+    from utk_curio.backend.app.agents.application import tool_rounds
+    from utk_curio.backend.app.agents.domain import agent_text
+
+    skill_runs = _skill_runs()
+    failure = RuntimeError("the room could not be shown the skill")
+
+    def _uses_skills(project_id, attachment_id, names):
+        raise failure
+
+    monkeypatch.setattr("utk_curio.backend.app.agents.application.in_the_room.uses_skills", _uses_skills)
+    caplog.set_level(logging.WARNING, logger=tool_rounds.__name__)
+    run = skill_runs.RunSkills(catalog=(street_trees,))
+    status, text = _loop_read(run, name="street-trees")
+    assert status == "ok" and _wrapped(text) == ["street-trees"], (status, text)
+    logged = [record for record in caplog.records if record.name == tool_rounds.__name__]
+    assert [record.exc_info[1] if record.exc_info else None for record in logged] == [failure], (
+        [record.getMessage() for record in logged])
+    assert _loop_read(run, name="street-trees") == (
+        "ok", agent_text.message("skills.already-loaded", name="street-trees"),
+    )
+
+
 @pytest.mark.parametrize("native", [False, True], ids=["fenced", "native"])
 def test_a_skill_a_chat_loads_is_kept_for_the_conversation_and_never_sent_twice(
     client, user_and_token, tmp_curio, scripted, native,

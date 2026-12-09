@@ -879,6 +879,8 @@ class _State:
     #: Files walked so far, while a scan runs.
     seen: int = 0
     error: str | None = None
+    #: The words of the failed scan this one followed, while this one runs.
+    failed_before: str | None = None
     #: The last finished scan, served while this one runs.
     previous: "_State | None" = None
     done: threading.Event = field(default_factory=threading.Event)
@@ -933,7 +935,8 @@ class ListingCache:
                 # while one runs is that same walk.
                 if state is None or state.status == "failed" or not fresh or rescan:
                     previous = state.view() if state is not None else None
-                    state = _State(status="scanning", started_at=now, previous=previous)
+                    failed_before = state.error if state is not None and state.status == "failed" else None
+                    state = _State(status="scanning", started_at=now, previous=previous, failed_before=failed_before)
                     self._states[key] = state
                     threading.Thread(
                         target=self._run, args=(manifest, build_provider, state), daemon=True

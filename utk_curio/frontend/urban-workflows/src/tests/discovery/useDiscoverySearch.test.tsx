@@ -11,6 +11,15 @@ jest.mock('../../utils/authApi', () => ({
 const { apiFetch } = require('../../utils/authApi') as { apiFetch: jest.Mock };
 
 const EMPTY = { resources: [], sources: [], nextCursor: null, totalHint: null, truncated: false };
+const STORAGE = 'source.curio.example-storage';
+/** A storage source's line after its scan failed. */
+const FAILED_LINE = {
+  sourceId: STORAGE,
+  status: 'failed',
+  detail: "host 'files.example.org' resolves to a non-public address - refused",
+};
+/** Another storage source's line on its first scan. */
+const SCANNING_LINE = { sourceId: 'source.curio.other-storage', status: 'scanning' };
 
 function Probe(props: { q: string; sourceDir?: string }) {
   const { data, loading, searched } = useDiscoverySearch(props);
@@ -148,6 +157,84 @@ describe('useDiscoverySearch', () => {
       jest.advanceTimersByTime(5000);
     });
     expect(apiFetch).toHaveBeenCalledTimes(2);
+  });
+
+  test('a storage source whose failed scan runs again is asked again, and its rows show once it recovers', async () => {
+    const rescanning = { ...EMPTY, sources: [{ ...FAILED_LINE, rescanning: true }] };
+    const recovered = {
+      ...EMPTY,
+      resources: [{ sourceId: STORAGE, resourceId: 'noise', name: 'Noise recordings' }],
+      sources: [{ sourceId: STORAGE, status: 'ok', count: 1 }],
+    };
+    apiFetch.mockResolvedValueOnce(rescanning).mockResolvedValueOnce(recovered);
+    render(<Probe q="noise" />);
+    await settle();
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('count').textContent).toBe('0');
+    expect(screen.getByTestId('loading').textContent).toBe('false');
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    await waitFor(() => expect(screen.getByTestId('count').textContent).toBe('1'));
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+  });
+
+  test('a storage source whose scan keeps failing is asked again five times, then no more', async () => {
+    apiFetch.mockResolvedValue({ ...EMPTY, sources: [{ ...FAILED_LINE, rescanning: true }] });
+    render(<Probe q="noise" />);
+    await settle();
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+    // Each next ask is set once the answer before it lands: a tick each.
+    for (let poll = 1; poll <= 5; poll += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(apiFetch).toHaveBeenCalledTimes(1 + poll);
+    }
+    for (let tick = 0; tick < 5; tick += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+    }
+    expect(apiFetch).toHaveBeenCalledTimes(6);
+  });
+
+  test('a failed storage line that is not scanning again asks nothing more', async () => {
+    apiFetch.mockResolvedValue({ ...EMPTY, sources: [FAILED_LINE] });
+    render(<Probe q="noise" />);
+    await settle();
+    for (let tick = 0; tick < 3; tick += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+    }
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+  });
+
+  const SOURCE_LISTS: Array<[string, object[]]> = [
+    ['alone', [SCANNING_LINE]],
+    ['beside a rescanning line', [SCANNING_LINE, { ...FAILED_LINE, rescanning: true }]],
+  ];
+  test.each(SOURCE_LISTS)('a storage source on its first scan is asked again up to thirty times, %s', async (_beside, sources) => {
+    apiFetch.mockResolvedValue({ ...EMPTY, sources });
+    render(<Probe q="noise" />);
+    await settle();
+    for (let poll = 1; poll <= 30; poll += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+    }
+    expect(apiFetch).toHaveBeenCalledTimes(31);
+    for (let tick = 0; tick < 5; tick += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+    }
+    expect(apiFetch).toHaveBeenCalledTimes(31);
   });
 });
 

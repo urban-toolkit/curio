@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from utk_curio.backend.app.common.egress_policy import EgressRefused
 from utk_curio.backend.app.discovery.domain.errors import (
     CapabilityUnsupported,
     DiscoveryError,
@@ -429,8 +430,8 @@ def _render(found: Located, variant: str, target: Path, *, account) -> None:
     for *account* (:func:`_draw`)."""
     try:
         picture = _draw(found, variant, account=account)
-    except DiscoveryError:
-        raise
+    except (DiscoveryError, EgressRefused):
+        raise  # the route answers each with its own status and words
     except Exception as exc:  # noqa: BLE001 - a file that cannot be drawn
         raise MediaUnavailable(f"{found.row.relpath} could not be drawn: {exc}"[:200]) from exc
     # A name of its own: two requests can draw the same thumbnail at once.

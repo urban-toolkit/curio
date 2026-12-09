@@ -7,8 +7,21 @@ mirror image of this bug (refusals being logged as 500s).
 """
 
 import json
+import socket
 
 from utk_curio.backend.app.monitor import errors, routes
+
+#: A file on a host the address check refuses, the private address its
+#: lookup gives, and a public address (as ``test_agents/test_egress.py``'s)
+#: for a check that passes. Constants, so no line of a route's traceback
+#: holds the address.
+_REFUSED_URL = "https://files.example.org/data.csv"
+_REFUSED_HOST = "files.example.org"
+_PRIVATE_ADDRESS = "10.213.17.44"
+_PUBLIC_ADDRESS = "93.184.216.34"
+#: What a refusal of that host's address says.
+_REFUSAL = f"host '{_REFUSED_HOST}' resolves to a non-public address - refused"
+_PROXIES = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy")
 
 
 def _hold_the_clock(monkeypatch, start):
@@ -94,6 +107,73 @@ class TestBackendExceptionHook:
     def test_a_403_is_not_logged(self, client):
         client.get("/")  # the root route aborts with 403
         assert client.get("/api/monitor/errors").get_json()["errors"] == []
+
+    @staticmethod
+    def _a_refusal_answered_and_logged(client, path: str) -> None:
+        """The request to *path*, whose egress request the address check
+        refuses, answers 500 with the refusal's words, the host and the
+        policy's reason, and the error log has one entry naming the route
+        and the refusal, its traceback ending in those words. None of them
+        holds the address."""
+        res = client.get(path)
+        assert res.status_code == 500, res.get_data(as_text=True)
+        assert res.get_json() == {"error": _REFUSAL}
+        entries = client.get("/api/monitor/errors").get_json()["errors"]
+        assert len(entries) == 1, entries
+        summary, detail = entries[0]["summary"], entries[0]["detail"]
+        assert entries[0]["source"] == "backend"
+        assert path in summary and "EgressRefused" in summary, summary
+        assert detail.rstrip().endswith(_REFUSAL), detail
+        assert _PRIVATE_ADDRESS not in summary and _PRIVATE_ADDRESS not in detail, detail
+
+    def test_a_refusal_at_the_urls_check_is_answered_with_its_words_and_no_address(
+        self, app, client, monkeypatch,
+    ):
+        """No live route lets an egress refusal reach the catch-all today, so
+        this route of the test's own makes one: the URL's own check refuses,
+        its lookup giving a private address, and the route leaves the
+        refusal to the catch-all."""
+        from utk_curio.backend.app.agents.infrastructure import egress
+        from utk_curio.backend.app.common import egress_policy
+
+        @app.route("/__refused_at_the_check__")
+        def refused_at_the_check():
+            return egress.fetch(_REFUSED_URL).body
+
+        def _lookup(host):
+            if host == _REFUSED_HOST:
+                return [_PRIVATE_ADDRESS]
+            raise OSError(f"no stand-in answer for {host}")
+
+        monkeypatch.setattr(egress_policy, "_default_resolver", _lookup)
+        self._a_refusal_answered_and_logged(client, "/__refused_at_the_check__")
+
+    def test_a_refusal_at_the_connections_own_lookup_is_answered_with_its_words_and_no_address(
+        self, app, client, monkeypatch,
+    ):
+        """The same for a refusal of the lookup the request's connection
+        makes as it dials: the URL's check passes, its lookup giving a
+        public address, and the connection's lookup gives a private one, so
+        nothing is dialled."""
+        from utk_curio.backend.app.agents.infrastructure import egress
+        from utk_curio.backend.app.common import egress_policy
+
+        @app.route("/__refused_at_the_connection__")
+        def refused_at_the_connection():
+            return egress.fetch(_REFUSED_URL).body
+
+        guarded_lookup = socket.getaddrinfo
+
+        def _connections_lookup(host, port, *args, **kwargs):
+            if host == _REFUSED_HOST:
+                return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (_PRIVATE_ADDRESS, port or 0))]
+            return guarded_lookup(host, port, *args, **kwargs)
+
+        for name in _PROXIES:
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(egress_policy, "_default_resolver", lambda host: [_PUBLIC_ADDRESS])
+        monkeypatch.setattr(socket, "getaddrinfo", _connections_lookup)
+        self._a_refusal_answered_and_logged(client, "/__refused_at_the_connection__")
 
 
 class TestClientIngest:
