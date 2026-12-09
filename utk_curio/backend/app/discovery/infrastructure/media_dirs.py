@@ -252,10 +252,14 @@ def media_folder(user_key: str, *parts: str, create: bool = False):
     of its own (:func:`account_uid_of`), handed to that account, with what
     is made in it, at ``exec_folders.MEDIA_MODES``; anywhere else handed to
     the execution user where this server can hand files to it, else left
-    this process's own. A link on the way raises
+    this process's own. A file of several names is opened there only when it
+    is the account's (``exec_folders.Folder.open_fd``): in the shared guest
+    account's :data:`VISITORS` folder, where each account runs as a system
+    account of its own, the hosted guests' (``accounts.VISITORS``), whose
+    runs write there. A link on the way raises
     ``exec_folders.LinkRefused``, a folder that is not there
     ``FileNotFoundError``."""
-    from utk_curio.sandbox.isolation import exec_folders
+    from utk_curio.sandbox.isolation import accounts, exec_folders
 
     key = user_key_segment(user_key)
     names = ["media", *(validate_component(part, field="media folder") for part in parts)]
@@ -275,7 +279,10 @@ def media_folder(user_key: str, *parts: str, create: bool = False):
         # folder is handed over, as in a work folder.
         account.owner = owner
     with account:
-        return account.reach(names, create=create)
+        reached = account.reach(names, create=create)
+    if uid is not None and key == accounts.GUEST_KEY and names[1:2] == [VISITORS]:
+        reached.account = accounts.VISITORS
+    return reached
 
 
 def media_file_status(user_key: str, *names: str) -> os.stat_result | None:
@@ -298,8 +305,9 @@ def open_media_file(user_key: str, *names: str):
     """The file *names*, its folders then its name, below *user_key*'s
     media folder, open to read as a binary file: reached by descriptor,
     following no link, and only a regular file of the account the folder is
-    checked against (the account's own where it has one, else this
-    process's own) or one with a single name (``exec_folders.Folder.open_fd``).
+    checked against (the account's own where it has one, the hosted guests'
+    in their folder, else this process's own) or one with a single name
+    (``exec_folders.Folder.open_fd``, :func:`media_folder`).
     Anything else raises FileNotFoundError, as a file that is not there
     does."""
     from utk_curio.sandbox.isolation import exec_folders
