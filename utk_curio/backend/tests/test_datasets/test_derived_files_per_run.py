@@ -558,8 +558,8 @@ def test_two_folders_files_of_one_id_keep_a_thumbnail_each(client, user_and_toke
     assert rows["red"]["file_id"] == rows["blue"]["file_id"]
     drawn = []
     draw = media._render
-    monkeypatch.setattr(media, "_render", lambda found, variant, target: (
-        drawn.append(str(found.local)), draw(found, variant, target))[1])
+    monkeypatch.setattr(media, "_render", lambda found, variant, target, *, account: (
+        drawn.append(str(found.local)), draw(found, variant, target, account=account))[1])
 
     for _ in range(2):
         for colour, row in rows.items():
