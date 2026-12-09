@@ -523,6 +523,35 @@ def test_an_unpublish_that_copies_into_a_publisher_not_handed_over_yet_says_so_w
     assert (entry / "manifest.json").is_file(), "a refused unpublish took the entry out of the Data Catalog"
 
 
+def test_a_delete_in_an_account_not_handed_over_yet_says_so_and_removes_nothing(
+    confined, db, tmp_path, monkeypatch,
+):
+    """A delete of a collection of an account whose folder the server's
+    start has not handed to its system account yet refuses with 409, in
+    words that say so, before it removes anything: the collection stays in
+    its store, and its cached file in its media folder, which no sweep
+    would remove once the collection is gone."""
+    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(tmp_path / "catalog"))
+    owner = _account(db, "owner")
+    key = _user_dir_key(owner)
+    cached = _media(key) / "objects" / COLLECTION / f"{FILE_ID}.jpg"
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(FRAME)
+    _not_handed_over_yet(key, confined)
+    folder = _collection(key)
+
+    refused = _refusal(lambda: DatasetCatalogService(owner).delete_dataset(COLLECTION))
+
+    assert refused == (
+        "DatasetCatalogError", 409, f"This dataset cannot be deleted now: {HANDED_OVER_AS_IT_STARTS}.",
+    ), refused
+    assert (folder / "manifest.json").is_file(), "a refused delete removed the collection"
+    assert cached.read_bytes() == FRAME, "a refused delete removed its cached file"
+
+
 def test_boot_makes_each_published_file_a_fixed_copy(as_deployed, db, tmp_path, monkeypatch):
     """A dataset published and added before publishing kept fixed copies: at
     a start its published file is made a fixed copy and the adder's name is

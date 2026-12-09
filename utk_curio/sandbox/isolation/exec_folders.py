@@ -86,9 +86,11 @@ class NotHandedOver(LinkRefused):
     owner's, the execution account's among them, until the server's start
     hands it over (``account_folders.hand_over_at_start``): what
     :func:`settle_account_folder` raises. A request that meets it refuses
-    what it was asked for, in words that say the server is handing each
-    account its files as it starts, and never reads the folder as empty; a
-    sweep, a removal and the backend's start leave the folder as it is."""
+    what it was asked for, a dataset's delete among them, in words that say
+    the server is handing each account its files as it starts, and never
+    reads the folder as empty; a sweep and the backend's start leave the
+    folder as it is, and so does the removal of a run's folder, which a
+    later sweep makes."""
 
 
 class NotARegularFile(OSError):

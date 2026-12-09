@@ -2131,7 +2131,12 @@ class CatalogMutations:
         The single path that deletes the account asset (uninstall keeps it).
         Cascades: unpublish from the hub if published → remove the dataset's ref
         from every dataflow that references it → delete the account-store folder.
-        A hosted guest is refused (:meth:`_refuse_hosted_guest`).
+        A hosted guest is refused (:meth:`_refuse_hosted_guest`). So is an
+        account whose folder the server's start has not handed to its system
+        account yet (``media_dirs.handed_over``), with 409, in words that say
+        so, before anything goes: what Curio made of a collection's files in
+        that folder goes with the dataset (``media_dirs.forget_media``), and
+        no sweep removes it once the dataset is gone.
         """
         if self.user is None:
             raise DatasetCatalogError("Authorization required", 401)
@@ -2140,8 +2145,11 @@ class CatalogMutations:
             list_user_datasets,
             user_datasets_dir,
         )
+        from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
         user_key = self._paths._user_key()
+        if not media_dirs.handed_over(user_key):
+            raise DatasetCatalogError(f"This dataset cannot be deleted now: {media_dirs.HANDING_OVER}.", 409)
         # The nodes whose saved output it holds, read before its folder goes.
         producers = _computed_producers(user_key, dataset_id)
 
