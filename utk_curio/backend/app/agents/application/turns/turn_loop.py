@@ -25,30 +25,38 @@ What ends a turn
 ================
 
 A turn runs until its model answers with no call: after each round (a call
-it ran, a delegation, a correction) the model is asked again, every call
-offering the tools (``tool_choice`` auto), and no count of rounds ends it.
-Each other end keeps what the turn said and landed until then, adds its own
-line at the end of the reply, which later turns read with the rest of it,
-and is named in the record (``endedBy``, beside the model's replies,
-``rounds``):
+it ran, a plan block, a delegation, a correction) the model is asked again,
+every call offering the tools (``tool_choice`` auto), and no count of rounds
+ends it. A plan written as a block is answered as a native call of the plan
+is, its result in the conversation, on either protocol. Each other end keeps
+what the turn said and landed until then, adds its own line at the end of
+the reply, which later turns read with the rest of it, and is named in the
+record (``endedBy``, beside the model's replies, ``rounds``):
 
 - Stop (:class:`Stop`): someone asked the turn to stop. It stops at its next
   step, between two pieces of the reply or before its next round, never in
-  the middle of a tool's or a delegate's landing, and its record names who
-  stopped it (``stoppedBy``).
+  the middle of a tool's or a delegate's landing, and a model call it waits
+  for, its own or a delegate's, whole or streamed, ends within seconds
+  (``providers.bounded``). Its record names who stopped it (``stoppedBy``).
 - The clock (``policy.TURN_DEADLINE_S``, 15 minutes from the turn's start,
-  its delegates' runs counted): the turn ends as at Stop, at its next step,
-  with ``turn.ended-at-deadline``.
+  its delegates' runs counted): the turn ends as at Stop, at its next step
+  or within seconds of a call it waits for, with ``turn.ended-at-deadline``.
 - Rounds that change nothing (``policy.UNCHANGED_ROUNDS``, 4 in a row): a
   call refused (its grant, its params, a check), a call not run (the run's
   web calls spent, ``tool_rounds.NotRun``), a call written as text, a request
   or a plan the parser could not take, an empty reply, a call made again
   with the result it had before (:meth:`AttachmentTurn._changed_by`), or a
-  change or a proposal asked for again with nothing landed since, which is
-  not made twice (:meth:`AttachmentTurn._made_again`). Anything that landed,
-  or a result the turn had not had, begins the count again. The turn ends
-  with ``turn.ended-unchanged``, and a request or a plan its last rounds
-  could not make gets the card that says why.
+  change, a proposal or a delegation that succeeded asked for again with
+  nothing landed since, which is not made twice
+  (:meth:`AttachmentTurn._made_again`). Anything that landed, or a result
+  the turn had not had, begins the count again. The turn ends with
+  ``turn.ended-unchanged``.
+
+A plan its last rounds asked for again and could not make gets the card that
+says why, whether the turn ends on its answer, on rounds that changed
+nothing, on Stop or on its clock (:meth:`AttachmentTurn._plan_not_made`); a
+request its last rounds could not make gets its card when the turn ends on
+rounds that changed nothing.
 - The model's context window: when the server refuses a request as too long
   for it (``providers.ContextWindowExceeded``), the results of the reads made
   before the last round are left out, one line each that names the call and
@@ -327,9 +335,12 @@ class AttachmentTurn:
         self.unchanged = 0
         self.corrections = 0
         self.results_seen: set = set()
-        # Each change or proposal the turn made, by its call, with the count
-        # of the turn's changes that had landed once it was made (_made_again).
+        # Each change or proposal the turn made, and each delegation that
+        # succeeded, by its call, with the count of the turn's changes that
+        # had landed once it was made (_made_again); and how the latest
+        # delegation ended (_note_made).
         self.made: dict[str, int] = {}
+        self.delegated: str | None = None
         # The server refused the latest request as too long for the model's
         # context window, which is asked once more with less (rounds).
         self.context_refused = False
@@ -356,10 +367,12 @@ class AttachmentTurn:
 
     def _stop_here(self, shown: str = "") -> None:
         """End the turn at Stop, or at its clock, which ends it as Stop does:
-        what the round showed (*shown*) stays, and the clock's line says why
-        it ended."""
+        what the round showed (*shown*) stays, a plan its last round, or the
+        round before, asked for again was not made, and its card says why
+        (:meth:`_plan_not_made`), and the clock's line says why it ended."""
         if shown:
             self.folded.append(shown)
+        self._plan_not_made()
         if self.stop is not None and self.stop.asked():
             self.stopped = True
             self.ended_by = "stop"
@@ -391,9 +404,11 @@ class AttachmentTurn:
         docstring's "What ends a turn"). Each streamed round streams its own
         deltas; a toolRequest tail becomes tool events and a delegateRequest
         tail becomes delegate events, never text. A stop, or the clock, ends
-        the loop before its next round, or in a round as the model writes:
-        what the model showed stays, and nothing it asked for in that round
-        runs. A round its server cut ends it too (:meth:`_cut`)."""
+        the loop before its next round, or in a round as the model writes or
+        while the turn waits for it, a delegate's call among them
+        (``providers.CallEnded``): what the model showed stays, and nothing
+        it asked for in that round runs. A round its server cut ends it too
+        (:meth:`_cut`)."""
         while True:
             if self._stopping():
                 self._stop_here()
@@ -401,6 +416,11 @@ class AttachmentTurn:
             self.usage_sink = {}
             try:
                 result = yield from self._provider_round()
+            except agents_providers.CallEnded:
+                # Stop, or the clock, ended a blocking round's call before
+                # the model answered: nothing came, and nothing runs.
+                self._stop_here()
+                break
             except NativeToolsRefused as refusal:
                 # The endpoint takes no native tools after all: the same round
                 # again, on the fenced protocol.
@@ -487,27 +507,30 @@ class AttachmentTurn:
 
     def _made_again(self, req: dict) -> bool:
         """Whether *req* asks again for a change or a proposal the turn made
-        already: the same request (``tool_rounds._request_key``) as a call
-        or a delegation that landed a change or put one up for review, with
-        no change of the turn's landed since. Such a call is not made again,
-        so a model that sends the same node, plan, install, package or
-        discovery round after round adds no copy of it nor runs its delegate
-        again; its result says so (``tool-round.made-again``),
-        a call not run (``tool_rounds.NotRun``), a round that changed
-        nothing. Once another change landed, the same request is made again,
-        as it may change the dataflow back."""
+        already, or for a delegation that succeeded: the same request
+        (``tool_rounds._request_key``) as a call, a plan block or a
+        delegation that landed a change or put one up for review, or as a
+        delegation whose result is its text alone (``research.verify``),
+        with no change of the turn's landed since. Such a call is not made
+        again, so a model that sends the same node, plan, install, package,
+        discovery or check round after round adds no copy of it nor runs its
+        delegate again; its result says so (``tool-round.made-again``), a
+        call not run (``tool_rounds.NotRun``), a round that changed nothing.
+        Once another change landed, the same request is made again, as it
+        may change the dataflow back. A delegation that failed is asked again."""
         return self.made.get(agents_tool_rounds._request_key(req)) == len(self.landed)
 
     def _note_made(self, req: dict, landed: int, minted: int) -> None:
         """Keep *req*, the round's call, as made (:meth:`_made_again`) when
-        it landed a change or put one up for review: a mutate tool's call
-        that succeeded, or a delegation whose work landed or that added to
-        the turn any part but its own ``delegation`` entry (a package
+        it landed a change or put one up for review, or delegated work that
+        succeeded: a mutate tool's call that succeeded, or a delegation that
+        ended ``ok`` (:attr:`delegated`), whose work landed, or that added
+        to the turn any part but its own ``delegation`` entry (a package
         draft's proposal, an install's, a card of dataset candidates).
         *landed* and *minted* are the counts of the turn's changes and of
         its parts before the round."""
         if req.get("type") == "delegateRequest":
-            made = len(self.landed) > landed or any(
+            made = self.delegated == "ok" or len(self.landed) > landed or any(
                 isinstance(part, dict) and part.get("type") != "delegation" for part in self.minted[minted:])
         else:
             made = (req.get("tool") in agents_tool_rounds.MUTATE_PROPOSAL_TOOLS and bool(self.tool_calls)
@@ -606,18 +629,24 @@ class AttachmentTurn:
         """Plan handling (dev/52 mint; dev/54 correction rounds), then the
         toolRequest twin (#245), then a call the model wrote as text in its
         own call syntax (``callMarkup``), when neither found a request: a
-        request or a plan the parser could not take is a correction round,
-        which asks for it again, and so is a call written as text in a run
-        that may call tools. A reply with none of them is the turn's answer,
-        but for one with no text and no part, which is asked again
+        plan block is the plan's call, answered as a native call of it is
+        (:meth:`_plan_block_round`), and the turn goes on; a request or a
+        plan the parser could not take is a correction round, which asks for
+        it again, and so is a call written as text in a run that may call
+        tools. A reply with none of them is the turn's answer, but for one
+        with no text and no part, which is asked again
         (:meth:`_empty_reply`), and an answer right after a plan's refusal
         gets the plan's card (:meth:`_plan_not_made`), as a turn that ends on
-        such refusals does. Returns CONTINUE for a correction round, BREAK
-        when the reply is final or the turn ends on rounds that changed
-        nothing (:meth:`_end_on_a_correction`), or the recovered request."""
-        kind, payload, visible_override = agents_tool_rounds._handle_plan_reply(
+        such refusals does. Returns CONTINUE for a plan's round or a
+        correction round, BREAK when the reply is final or the turn ends on
+        rounds that changed nothing (:meth:`_end_on_a_correction`), or the
+        recovered request."""
+        kind, payload, visible_override, ran = agents_tool_rounds._handle_plan_reply(
             self.user_key, self.project_id, self.loop_ctx, result["reply"], result["parts"], self.minted,
+            made_again=self._made_again,
         )
+        if kind in ("mint", "again"):
+            return (yield from self._plan_block_round(result, visible_override, ran))
         if kind == "correct":
             # Corrective prose is not folded: the invalid attempt never
             # reaches the user; the final round's text is the truth.
@@ -691,11 +720,36 @@ class AttachmentTurn:
         if effective_visible.strip():
             self.folded.append(effective_visible)
         self.final_parts = payload
-        if kind != "mint":
-            # An answer right after a plan's refusal: the plan was not made,
-            # and its card says why, never a silent drop under the answer.
-            self._plan_not_made()
+        # An answer right after a plan's refusal: the plan was not made, and
+        # its card says why, never a silent drop under the answer.
+        self._plan_not_made()
         return BREAK
+
+    def _plan_block_round(self, result: dict, visible_override: str | None, ran: tuple):
+        """A plan the reply wrote as a block, which landed or which the turn
+        made already (``tool_rounds._handle_plan_reply``), answered as a
+        native call of the plan is (:meth:`_tool_round`): the reply's text
+        stays, the plan's result goes into the conversation, and the model is
+        asked again, until it answers. A plan made so is kept as made
+        (:meth:`_made_again`), and its tries are over (:meth:`_plan_not_made`).
+        Returns CONTINUE, or BREAK when the turn ends on rounds that changed
+        nothing."""
+        req, status, text = ran
+        visible = visible_override if visible_override is not None else result["visible"]
+        if visible.strip():
+            self.folded.append(visible)
+        landed = len(self.landed)
+        yield from self._emit_landed()
+        if status in agents_tool_rounds._NATIVE_OK_STATUSES:
+            self.made[agents_tool_rounds._request_key(req)] = len(self.landed)
+        self.plan_try = self.plan_corrected = False
+        self.conversation.add_text_round(
+            result["reply"], agents_tool_rounds._tool_result_message(req["tool"], status, text), req=req,
+        )
+        if self._unchanged(self._changed_by(req, status, text) or len(self.landed) > landed):
+            self._end_unchanged()
+            return BREAK
+        return CONTINUE
 
     def _asks_for_the_block(self, result: dict, parts) -> bool:
         """Whether the reply of the round *result* answers, which offers no
@@ -777,6 +831,9 @@ class AttachmentTurn:
         return self._blocking_round()
 
     def _blocking_round(self) -> dict:
+        """One call of the model whose whole reply comes at once. Stop, or
+        the clock, ends it within seconds while the model writes, raising
+        ``providers.CallEnded`` (:meth:`rounds` ends the turn there)."""
         turn = ChatTurn.of(agents_providers.run_chat_turn(
             self.config,
             self.conversation.messages,
@@ -829,7 +886,8 @@ class AttachmentTurn:
         mutate toolRequest tail — and, unlike the plan tail, never released:
         the params are a whole source file, and streaming them as chat prose
         IS the bug (see ``_handle_tool_reply``). A stop asked meanwhile, or
-        the clock, ends the round at the model's next piece: it returns
+        the clock, ends the round at the model's next piece, or within
+        seconds while none comes (``providers.CallEnded``): it returns
         ``{stopped, shown}``, *shown* the text its deltas showed, and nothing
         more is read. The turn carries the stop reason the stream ended with;
         a tail held in a round its server cut is half written, so it is
@@ -892,6 +950,10 @@ class AttachmentTurn:
                     if emit:
                         shown.append(emit)
                         yield ("delta", emit)
+        except agents_providers.CallEnded:
+            # Stop, or the clock, ended the call while the model wrote, or
+            # before it sent anything: what the round showed stays.
+            return {"stopped": True, "shown": "".join(shown)}
         finally:
             close_stream = getattr(deltas, "close", None)
             if close_stream is not None:
@@ -971,6 +1033,7 @@ class AttachmentTurn:
         else:
             yield from self._emit("delegate_result", {"capability": req["capability"], "status": status})
             result_msg = agents_tool_rounds._delegate_result_message(None, req["capability"], status, text)
+        self.delegated = status
         self._re_prompt(result, native_calls, req, status, text, result_msg=result_msg)
         return self._changed_by(req, status, text)
 
@@ -1142,11 +1205,14 @@ class AttachmentTurn:
         # A plan refused is a correction, as an invalid plan block is (dev/54):
         # its result asks for the plan again, and the next call may make it. A
         # plan made already and asked for again is no refusal: it was made.
-        plan_refused = (not again and agents_tool_rounds._is_plan_request(self.loop_ctx, req)
-                        and status not in agents_tool_rounds._NATIVE_OK_STATUSES)
+        plan = agents_tool_rounds._is_plan_request(self.loop_ctx, req)
+        plan_refused = plan and not again and status not in agents_tool_rounds._NATIVE_OK_STATUSES
         self.plan_corrected = plan_refused
         if plan_refused:
             self.plan_errors = [text]
+        elif plan:
+            # The plan was made: no try of it is left (_plan_not_made).
+            self.plan_try = False
         result_msg = agents_tool_rounds._tool_result_message(req["tool"], status, text)
         self._re_prompt(result, native_calls, req, status, text, result_msg=result_msg)
         return self._changed_by(req, status, text)
@@ -1289,8 +1355,10 @@ class AttachmentTurn:
         yield ("execution", {"executionId": self.execution_id})
         try:
             # The agent is in the room while it works, and gone before its
-            # reply's last events: a reply on screen means it left.
-            with self.at_work():
+            # reply's last events: a reply on screen means it left. Stop and
+            # the clock end every model call its rounds make, its delegates'
+            # among them, within seconds (``providers.bounded``).
+            with self.at_work(), agents_providers.bounded(self._stopping):
                 yield from self.rounds()
         except Exception as exc:  # provider failure mid-stream
             self.settle_error(exc)

@@ -46,6 +46,33 @@ def _plan_correction_message(errors: list[str], *, native: bool = False) -> dict
     }
 
 
+def _plan_request(plan: dict) -> dict:
+    """A plan a reply wrote as a block, as the request a native call of the
+    plan is: dataflow.plan.write, its params the plan as the model wrote it.
+    The block is answered as that call is, and made at most once while
+    nothing else lands (``turn_loop``'s ``_made_again``), by the same key."""
+    return {"type": "toolRequest", "tool": "dataflow.plan.write", "params": plan}
+
+
+def _tail_plan(reply: str, plan_part: dict) -> dict:
+    """The plan of *reply*'s tail block as the model wrote it, or, when the
+    block cannot be read so, *plan_part*, its parse, without its type."""
+    _, tail_body = content.split_tail(reply)
+    try:
+        payload = _json.loads(tail_body or "")
+    except (TypeError, ValueError):
+        payload = None
+    if isinstance(payload, dict) and isinstance(payload.get("dataflowPlan"), dict):
+        return payload["dataflowPlan"]
+    return {key: value for key, value in plan_part.items() if key != "type"}
+
+
+def _made_again_result() -> tuple[str, str]:
+    """The result of a change the turn made already and nothing landed
+    since: not made twice (``tool-round.made-again``), a call not run."""
+    return "error", NotRun(agent_text.message("tool-round.made-again"))
+
+
 def _handle_plan_reply(
     user_key: str,
     project_id: str,
@@ -53,26 +80,38 @@ def _handle_plan_reply(
     reply: str,
     parts: list,
     minted: list,
-) -> tuple[str, list]:
+    *,
+    made_again=None,
+) -> tuple[str, list, str | None, tuple | None]:
     """In-loop plan handling (dev/52 mint, dev/54 correction rounds).
 
-    Returns ``(kind, payload, visible_override)``: ``("none", parts, None)``,
-    not a plan situation (ungranted agents keep the informational part;
-    generic fail-open untouched); ``("mint", parts, override?)``, the
-    plan landed (its change card appended to *minted*; the override strips a
-    scanned fence block from the persisted text, dev/56); ``("correct", errors,
-    None)``, feed the errors back and re-round, a round that changes
-    nothing: a turn that ends on such rounds ends with
-    :func:`_plan_cap_card`, failing loudly, never silently."""
+    Returns ``(kind, payload, visible_override, ran)``:
+    ``("none", parts, None, None)``, not a plan situation (ungranted agents
+    keep the informational part; generic fail-open untouched);
+    ``("mint", parts, override?, ran)``, the plan landed (its change card
+    appended to *minted*; the override strips a scanned fence block from the
+    persisted text, dev/56); ``("again", parts, override?, ran)``, the plan
+    is one the turn made already, with nothing landed since
+    (``made_again(req)`` answers so), and is not made twice; ``("correct",
+    errors, None, None)``, feed the errors back and re-round, a round that
+    changes nothing: a turn that ends on such rounds ends with
+    :func:`_plan_cap_card`, failing loudly, never silently. *ran* is
+    ``(req, status, text)``: the plan as its call (:func:`_plan_request`) and
+    the result its turn answers it with, as a native call of the plan is
+    answered."""
     if "dataflow.plan.write" not in loop_ctx.get("granted", []):
-        return "none", parts, None
+        return "none", parts, None, None
     fence_guidance = agent_text.message("tool-round.plan-fence")
     plan_part = next((p for p in parts if p.get("type") == "dataflowPlan"), None)
     if plan_part is not None:
+        req = _plan_request(_tail_plan(reply, plan_part))
+        rest = [p for p in parts if p is not plan_part]
+        if made_again is not None and made_again(req):
+            return "again", rest, None, (req, *_made_again_result())
         status, error_text, part = agents_plans._mint_dataflow_plan(user_key, project_id, loop_ctx, plan_part)
         if part is not None:
             minted.append(part)
-            return "mint", [p for p in parts if p is not plan_part], None
+            return "mint", rest, None, (req, status, error_text)
         errors = [error_text]
     else:
         _, tail_body = content.split_tail(reply)
@@ -82,24 +121,27 @@ def _handle_plan_reply(
             # models emit ```json / bare fences, often mid-reply.
             stripped, raw = content.extract_plan_attempt(reply)
             if raw is None:
-                return "none", parts, None  # genuinely not a plan attempt
+                return "none", parts, None, None  # genuinely not a plan attempt
             if isinstance(raw, str):
                 errors = (content.plan_tail_diagnosis(raw) or []) + [fence_guidance]
             else:
                 plan, plan_errors = content.parse_dataflow_plan_verbose(raw)
                 if not plan_errors:
+                    # The plan's card is its home: the raw JSON block is
+                    # stripped from the persisted text.
+                    req = _plan_request(raw)
+                    if made_again is not None and made_again(req):
+                        return "again", parts, stripped, (req, *_made_again_result())
                     status, error_text, part = agents_plans._mint_dataflow_plan(
                         user_key, project_id, loop_ctx, plan
                     )
                     if part is not None:
                         minted.append(part)
-                        # The plan's card is its home: the raw JSON block is
-                        # stripped from the persisted text.
-                        return "mint", parts, stripped
+                        return "mint", parts, stripped, (req, status, error_text)
                     errors = [error_text, fence_guidance]
                 else:
                     errors = plan_errors + [fence_guidance]
-    return "correct", errors, None
+    return "correct", errors, None, None
 
 
 def _plan_cap_card(errors: list[str]) -> dict:
@@ -369,7 +411,7 @@ def _execute_tool_request(
     if not granted:
         status, text = "refused", agent_text.message("tool-round.not-granted", tool=repr(tool_id))
     elif made_again:
-        status, text = "error", NotRun(agent_text.message("tool-round.made-again"))
+        status, text = _made_again_result()
     elif tool_id in _EGRESS_TOOLS and loop_ctx.get("egressCalls", 0) >= egress.MAX_CALLS_PER_RUN:
         # dev/67-4 (DEC-053): the per-run egress budget — verification, never
         # crawling. The refusal is data the model must surface honestly.

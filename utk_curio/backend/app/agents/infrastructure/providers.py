@@ -92,6 +92,19 @@ refused or dropped connection, a 429, a 5xx other than a 504), never after a
 read waited out :data:`FIRST_CHUNK_S`, and nothing is sent again once the
 answer has begun.
 
+**Stop and the clock.** A run's calls are made under its bound
+(:func:`bounded`): a chat turn's Stop and 15 minutes, its delegates' calls
+among them, and a Solve round's Stop and time budget. Such a call ends once
+its bound says so, within :data:`CALL_WATCH_S`, and raises
+:class:`CallEnded`, whatever it waits for: its request is sent, and its
+stream read, on a thread of its own while the caller waits and asks
+(:func:`_abortable`, :func:`_pumped`), so a call that blocks until its whole
+reply is written is not turned into a stream to be ended. The ended call's
+connection is shut where its socket can be reached, an OpenAI-compatible
+stream's and an Anthropic one's, so its server stops writing, and else
+closed at the next piece its server sends; its clients are closed, and
+nothing is sent again. A call that answered keeps its answer.
+
 **A Gemini request.** Each is asked through a client of its own
 (:func:`_gemini_client`), made with the key of the configuration it runs on,
 so no request goes out on another's key, as one could when the SDK kept one
@@ -218,13 +231,16 @@ User-facing overview: ``docs/AGENT-CATALOG.md``.
 
 from __future__ import annotations
 
+import contextvars
 import itertools
 import json
+import queue
 import socket
 import threading
 import time
 import uuid
 from collections import OrderedDict
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
 from utk_curio.backend.app.agents.domain import agent_text
@@ -274,6 +290,19 @@ class ReplyWithheld(RuntimeError):
     a part of the reply."""
 
 
+class CallEnded(RuntimeError):
+    """A model call its caller ended before the model answered
+    (:func:`bounded`): Stop was pressed, or the time the call's work had ran
+    out. Nothing the call received is the caller's, and its connection is
+    closed. Its message is always ``call.ended``'s, a copy's too."""
+
+    def __init__(self) -> None:
+        super().__init__(agent_text.message("call.ended"))
+
+    def __reduce__(self):
+        return type(self), (), self.__dict__ or None
+
+
 #: The stop reasons that say the model stopped at an output limit, the
 #: request's or its server's own: an OpenAI-compatible server's ``length``,
 #: Anthropic's ``max_tokens`` and Gemini's ``MAX_TOKENS`` (its finish reason's
@@ -311,6 +340,10 @@ FIRST_CHUNK_S = 300.0
 #: output limit to bound that: a call of 5,600 tokens at that pace takes this
 #: long, and a longer one held back ends as a server that stopped sending.
 STREAM_SILENCE_S = 120.0
+#: How often a call made under a bound (:func:`bounded`) asks whether it must
+#: end, while it waits for its server: the longest it goes on past Stop or
+#: its clock.
+CALL_WATCH_S = 0.25
 #: How long connecting may take: the SDK's own limit.
 _CONNECT_S = 5.0
 #: The waits before each new try of a request its server turned down at once
@@ -707,7 +740,11 @@ def _sdk(kind: str, config: ProviderConfig, **settings):
     through their SDK's ``DefaultHttpxClient`` made with it, Gemini's
     through an httpx2 client of its own in its ``HttpOptions``, whose other
     options, the timeout among them, are kept. Any other configuration's
-    client is made with *settings* as they are."""
+    client is made with *settings* as they are.
+
+    A client made for a call under a bound is closed when the call ends
+    (:meth:`_Call.closes`), so neither its SDK nor Curio sends the request
+    again."""
     guarded = llm_egress.guarded(config)
     if kind == "gemini":
         from google import genai
@@ -716,20 +753,27 @@ def _sdk(kind: str, config: ProviderConfig, **settings):
             settings["http_options"] = settings["http_options"].model_copy(
                 update={"httpx_client": llm_egress.http_client(config)}
             )
-        return genai.Client(**settings)
-    if kind == "anthropic":
+        client = genai.Client(**settings)
+    elif kind == "anthropic":
         import anthropic
 
         if guarded:
             settings["http_client"] = anthropic.DefaultHttpxClient(
                 transport=llm_egress.transport_for(config), trust_env=False
             )
-        return anthropic.Anthropic(**settings)
-    import openai
+        client = anthropic.Anthropic(**settings)
+    else:
+        import openai
 
-    if guarded:
-        settings["http_client"] = openai.DefaultHttpxClient(transport=llm_egress.transport_for(config), trust_env=False)
-    return openai.OpenAI(**settings)
+        if guarded:
+            settings["http_client"] = openai.DefaultHttpxClient(
+                transport=llm_egress.transport_for(config), trust_env=False
+            )
+        client = openai.OpenAI(**settings)
+    call = _current_call()
+    if call is not None:
+        call.closes(getattr(client, "close", None))
+    return client
 
 
 def _anthropic_client(config: ProviderConfig, **settings):
@@ -1170,7 +1214,7 @@ def _gemini_resent(send, waits: tuple | None = None):
     :data:`_RESEND_WAITS_S` when None) while Gemini's server turns it down at
     once as busy (a 503), as the old SDK sent such a request again. Nothing
     else is sent again: not a request that waited out its time, nor one
-    whose reply has begun."""
+    whose reply has begun, nor one whose call ended in a wait (:func:`_pause`)."""
     from google.genai import errors
 
     for wait in (*(_RESEND_WAITS_S if waits is None else waits), None):
@@ -1179,7 +1223,7 @@ def _gemini_resent(send, waits: tuple | None = None):
         except errors.APIError as exc:
             if wait is None or exc.code != 503:
                 raise
-        time.sleep(wait)
+        _pause(wait)
     return None
 
 
@@ -1300,7 +1344,9 @@ def _counted(config: ProviderConfig, sink: dict, *, started: float, first: float
     it was asked) to now; a stream's time to its first word or call (*first*,
     None for a request that is not streamed or that wrote none); the input
     and output tokens its provider reported, which a failed or stopped
-    request may have too; and whether it raised (*error*). Only a request on
+    request may have too; and whether it raised (*error*), a call its caller
+    ended (:class:`CallEnded`) counting as it stood, not as failed, as a
+    stream its caller stopped does. Only a request on
     this Curio's own endpoint (``config.on_deployment``) is counted: one on a
     key a user set for their own records nothing, and so does one the
     endpoint refused (400 or 422), which Curio asks again without what it
@@ -1317,7 +1363,7 @@ def _counted(config: ProviderConfig, sink: dict, *, started: float, first: float
             first_token_ms=None if first is None else (first - started) * 1000,
             input_tokens=_reported(sink.get("inputTokens")),
             output_tokens=_reported(sink.get("outputTokens")),
-            failed=error is not None,
+            failed=error is not None and not isinstance(error, CallEnded),
         )
     except Exception:  # noqa: BLE001
         # A request never fails over its bookkeeping.
@@ -1459,7 +1505,8 @@ def run_chat_turn(
     ends it before the model finished raises :class:`ReplyCutShort`, and one
     that stops sending raises :class:`ServerStoppedSending`. A turn its
     server cut is returned as it came, its stop reason saying so
-    (:attr:`ChatTurn.cut_at_output_cap`).
+    (:attr:`ChatTurn.cut_at_output_cap`). A call made under a bound ends
+    once the bound says so, raising :class:`CallEnded` (:func:`bounded`).
 
     The model reads no saved key: every text of *messages* is scrubbed of
     the call's own key, this Curio's and the scope's (:func:`_call_keys`),
@@ -1468,9 +1515,12 @@ def run_chat_turn(
     keys = _call_keys(config)
     messages = _as_read(messages, keys)
     try:
-        return _run_chat_turn(
-            config, messages, max_output_tokens, usage_out, tools, tool_choice, reply_schema, thinking_tokens
-        )
+        with _watched():
+            return _run_chat_turn(
+                config, messages, max_output_tokens, usage_out, tools, tool_choice, reply_schema, thinking_tokens
+            )
+    except CallEnded:
+        raise
     except Exception as exc:
         if llm_egress.refused(exc):
             raise llm_egress.LlmAddressRefused() from None
@@ -1502,7 +1552,9 @@ def _run_chat_turn(
         return turn
     return _asked_with_room(
         config, max_output_tokens, thinking_tokens, usage_out,
-        lambda limit, sink: _one_turn(config, messages, limit, sink, tools, tool_choice, reply_schema),
+        lambda limit, sink: _abortable(
+            lambda: _one_turn(config, messages, limit, sink, tools, tool_choice, reply_schema)
+        ),
     )
 
 
@@ -1552,6 +1604,7 @@ def _one_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice
             # The model's longest reply, which the SDK sends only as a stream:
             # the turn is its final message.
             with client.messages.stream(max_tokens=limit, **asked) as stream:
+                _reads_from(stream)
                 resp = stream.get_final_message()
         _anthropic_usage(usage_out, getattr(resp, "usage", None))
         return ChatTurn(
@@ -1653,6 +1706,7 @@ def _openai_events(config, messages, max_output_tokens, usage_out, tools, tool_c
             "name": reply_schema["name"], "schema": reply_schema["schema"], "strict": True,
         }}
     stream = _ask_for_stream(client, create_kwargs, first_chunk_s, resend=resend)
+    _reads_from(stream)
     silence = _Silence(stream)
     # A call arrives in pieces, by index: its id and name first, then its
     # arguments as fragments of one JSON text.
@@ -1726,7 +1780,8 @@ def _ask_for_stream(client, create_kwargs, first_chunk_s: float, *, resend: bool
     drops while it holds the request (after 60 s of silence, say) is a
     dropped connection like any other, and is sent again, as the SDK sent
     it. Without *resend*, as /monitor's check of a model asks, nothing is
-    sent again: the first answer is the one read."""
+    sent again: the first answer is the one read. A wait ends with its call,
+    which then sends nothing again (:func:`_pause`)."""
     import openai
 
     for wait in (*_RESEND_WAITS_S, None) if resend else (None,):
@@ -1744,7 +1799,7 @@ def _ask_for_stream(client, create_kwargs, first_chunk_s: float, *, resend: bool
                 raise _stopped_sending(first_chunk_s, began=False) from exc
             if wait is None:
                 raise
-        time.sleep(wait)
+        _pause(wait)
     return None
 
 
@@ -1821,6 +1876,344 @@ def _socket_of(stream):
     except Exception:  # noqa: BLE001 - a stream without one is only not watched
         return None
     return sock if isinstance(sock, socket.socket) else None
+
+
+# -- Stop and the clock: a call made under a bound ------------------------------
+
+#: What each thread holds (:func:`_held`): the bounds it is in (``ends``) and
+#: the model calls it makes now (``calls``), innermost last.
+_held_here = threading.local()
+
+
+def _held(name: str) -> list:
+    """This thread's list *name* (:data:`_held_here`)."""
+    held = getattr(_held_here, name, None)
+    if held is None:
+        held = []
+        setattr(_held_here, name, held)
+    return held
+
+
+def _let_go(held: list, item) -> None:
+    """Take *item* out of *held*, the list it was put in, by identity: the
+    block that put it there may end on another thread, as a stream closed
+    there does, or after a block it began before."""
+    for at in range(len(held) - 1, -1, -1):
+        if held[at] is item:
+            del held[at]
+            return
+
+
+@contextmanager
+def bounded(ends):
+    """Every model call this thread makes in the block, whole or streamed,
+    ends once ``ends()`` answers true: before anything is sent when it does
+    as the call begins, else within :data:`CALL_WATCH_S`, whatever the call
+    waits for. The call raises :class:`CallEnded`; one that answered keeps
+    its answer. A real provider's request is sent, and its stream read, on a
+    thread of their own while the caller waits and asks
+    (:func:`_abortable`, :func:`_pumped`), and a stream is asked again
+    between two of its pieces. An ended call's connection is shut where it
+    can be reached, so its server stops writing, else as soon as its server
+    sends anything (:meth:`_Call.end`). Bounds nest: a call ends once any
+    bound it is in says so. ``ends`` is asked only on the thread that makes
+    the call, while the call waits (:meth:`_Call.must_end`)."""
+    held = _held("ends")
+    held.append(ends)
+    try:
+        yield
+    finally:
+        _let_go(held, ends)
+
+
+def _shut(sock) -> None:
+    """Shut *sock*'s connection both ways, which wakes a read waiting on it:
+    the socket's own shutdown, not an SSL socket's (:class:`_Silence`)."""
+    try:
+        socket.socket.shutdown(sock, socket.SHUT_RDWR)
+    except OSError:
+        pass  # the connection is gone already
+
+
+def _quietly(close) -> None:
+    """``close()``, whatever it raises: what an ended call leaves, which no
+    one waits for."""
+    try:
+        close()
+    except Exception:  # noqa: BLE001 - nothing waits for what an ended call closes
+        return
+
+
+def _close(value) -> None:
+    """Close *value*, a stream or an answer an ended call was given, when it
+    can be closed."""
+    close = getattr(value, "close", None)
+    if callable(close):
+        _quietly(close)
+
+
+class _Call:
+    """One model call made under the bounds its thread was in as it began
+    (:func:`bounded`): whether it must end, and what ending it ends, the
+    sockets its answer is read from and the clients it was sent with."""
+
+    def __init__(self, ends: tuple):
+        self._ends = ends
+        #: The thread that makes the call, the one that asks its bounds.
+        self._maker = threading.get_ident()
+        self._lock = threading.Lock()
+        #: Set once the call ended (:meth:`end`).
+        self.over = threading.Event()
+        self._sockets: list = []
+        self._closes: list = []
+
+    def must_end(self) -> bool:
+        """Whether the call must end: it did, or, asked on the thread that
+        makes it, a bound says so now, the innermost asked first. A bound
+        that raises says nothing. Another thread, such as the one its
+        request is sent on, learns it only once the call ended
+        (:attr:`over`): a bound reads what its own thread may."""
+        if self.over.is_set():
+            return True
+        if threading.get_ident() != self._maker:
+            return False
+        for ends in reversed(self._ends):
+            try:
+                if ends():
+                    return True
+            except Exception:  # noqa: BLE001 - a bound that fails ends no call
+                continue
+        return False
+
+    def end(self) -> None:
+        """End the call: shut each connection its answer is read from, so a
+        read waiting on one wakes and its server stops writing, and close
+        each client it was sent with, so nothing is sent again."""
+        with self._lock:
+            if self.over.is_set():
+                return
+            self.over.set()
+            sockets, closes = list(self._sockets), list(self._closes)
+        for sock in sockets:
+            _shut(sock)
+        for close in closes:
+            _quietly(close)
+
+    def reads_from(self, sock) -> None:
+        """The call's answer is read from *sock*, None for a socket that
+        cannot be reached: shut at the call's end, or at once once it ended."""
+        if sock is None:
+            return
+        with self._lock:
+            if not self.over.is_set():
+                self._sockets.append(sock)
+                return
+        _shut(sock)
+
+    def closes(self, close) -> None:
+        """``close()`` closes a client the call is sent with: at the call's
+        end, or at once once it ended."""
+        if not callable(close):
+            return
+        with self._lock:
+            if not self.over.is_set():
+                self._closes.append(close)
+                return
+        _quietly(close)
+
+
+def _current_call() -> _Call | None:
+    """The model call this thread makes now, under a bound; None outside one."""
+    calls = getattr(_held_here, "calls", None)
+    return calls[-1] if calls else None
+
+
+def _end_if_ended() -> None:
+    """Raise :class:`CallEnded` when the model call this thread makes now
+    must end (:func:`bounded`), ending it."""
+    call = _current_call()
+    if call is not None and call.must_end():
+        call.end()
+        raise CallEnded()
+
+
+def _reads_from(stream) -> None:
+    """The model call this thread makes now reads its answer from *stream*'s
+    socket (:func:`_socket_of`), which its end shuts, when the call is made
+    under a bound."""
+    call = _current_call()
+    if call is not None:
+        call.reads_from(_socket_of(stream))
+
+
+def _pause(seconds: float) -> None:
+    """Wait *seconds* before a request is sent again, within the call it is
+    for: a call made under a bound that must end raises :class:`CallEnded`
+    then, and sends nothing again."""
+    call = _current_call()
+    if call is None:
+        time.sleep(seconds)
+        return
+    ends_at = time.monotonic() + seconds
+    while not call.over.wait(min(CALL_WATCH_S, max(0.0, ends_at - time.monotonic()))):
+        _end_if_ended()
+        if time.monotonic() >= ends_at:
+            return
+    raise CallEnded()
+
+
+@contextmanager
+def _watched():
+    """The model call the block makes, under every bound this thread is in
+    (:func:`bounded`), or None in none, which is the thread's current call
+    (:func:`_current_call`) until the block ends, a stream's while it is
+    read. A call a bound ends already raises :class:`CallEnded` before
+    anything is sent."""
+    ends = tuple(_held("ends"))
+    call = _Call(ends) if ends else None
+    if call is not None and call.must_end():
+        raise CallEnded()
+    calls = _held("calls")
+    calls.append(call)
+    try:
+        yield call
+    finally:
+        _let_go(calls, call)
+
+
+class _Handoff:
+    """One request of a call made under a bound, sent on a thread of its own,
+    and what it gave (:func:`_abortable`)."""
+
+    def __init__(self, call: _Call):
+        self.call = call
+        self._lock = threading.Lock()
+        self._done = threading.Event()
+        self._left = False
+        self._value = None
+        self._error: BaseException | None = None
+
+    def send(self, send) -> None:
+        """``send()`` on this thread, as the call's: what it gives goes to the
+        waiting thread, or is closed once that thread left."""
+        _held("calls").append(self.call)
+        try:
+            value = send()
+        except BaseException as exc:  # noqa: BLE001 - the waiting thread raises it
+            with self._lock:
+                self._error = exc
+                self._done.set()
+            return
+        with self._lock:
+            if not self._left:
+                self._value = value
+                self._done.set()
+                return
+        _close(value)
+
+    def wait(self):
+        """What the request gave, or :class:`CallEnded` once the call must end."""
+        while not self._done.wait(CALL_WATCH_S):
+            if self.call.must_end():
+                with self._lock:
+                    self._left = not self._done.is_set()
+                if self._left:
+                    self.call.end()
+                    raise CallEnded()
+        if self._error is not None:
+            raise self._error
+        return self._value
+
+
+def _abortable(send):
+    """``send()``, one request of a call made under a bound (:func:`bounded`),
+    sent on a thread of its own while this thread waits for it and asks
+    every :data:`CALL_WATCH_S` whether the call must end: once it must, the
+    call ends at once (:class:`CallEnded`), whatever the request still waits
+    for. Outside a bound, ``send()`` as it is."""
+    call = _current_call()
+    if call is None:
+        return send()
+    handoff = _Handoff(call)
+    context = contextvars.copy_context()
+    threading.Thread(target=context.run, args=(handoff.send, send), name="model-call", daemon=True).start()
+    return handoff.wait()
+
+
+class _Pipe:
+    """The stream of a call made under a bound, read on a thread of its own,
+    each piece handed to the thread that reads the call (:func:`_pumped`)."""
+
+    def __init__(self, call: _Call):
+        self.call = call
+        self._pieces: queue.SimpleQueue = queue.SimpleQueue()
+        self._left = threading.Event()
+
+    def read(self, events) -> None:
+        """Read *events* on this thread, as the call's, until they end or the
+        reader left; then close them."""
+        _held("calls").append(self.call)
+        try:
+            for event in events:
+                if self._left.is_set():
+                    return
+                self._pieces.put(("event", event))
+            self._pieces.put(("end", None))
+        except BaseException as exc:  # noqa: BLE001 - the reading thread raises it
+            self._pieces.put(("error", exc))
+        finally:
+            _close(events)
+
+    def next(self) -> tuple:
+        """The next ``(kind, value)``: a piece (``event``), the stream's end
+        (``end``) or its error (``error``); :class:`CallEnded` instead of a
+        piece, or while none comes, once the call must end."""
+        while True:
+            try:
+                kind, value = self._pieces.get(timeout=CALL_WATCH_S)
+            except queue.Empty:
+                kind, value = None, None
+            if kind in (None, "event") and self.call.must_end():
+                self.leave()
+                raise CallEnded()
+            if kind is not None:
+                return kind, value
+
+    def leave(self) -> None:
+        """The reader reads no more: the call ends, its stream at the next
+        piece it reads, or at once where its connection was reached."""
+        self._left.set()
+        self.call.end()
+
+
+def _pumped(events):
+    """*events*, the stream of one request of a call made under a bound
+    (:func:`bounded`), read on a thread of its own and each piece handed on
+    as it comes: before it hands a piece on, and every :data:`CALL_WATCH_S`
+    while it waits for one, this thread asks whether the call must end, and
+    once it must, the call ends at once (:class:`CallEnded`). Outside a
+    bound, *events* as they come."""
+    call = _current_call()
+    if call is None:
+        yield from events
+        return
+    pipe = _Pipe(call)
+    context = contextvars.copy_context()
+    threading.Thread(target=context.run, args=(pipe.read, events), name="model-stream", daemon=True).start()
+    over = False
+    try:
+        while True:
+            kind, value = pipe.next()
+            if kind == "event":
+                yield value
+                continue
+            over = True
+            if kind == "error":
+                raise value
+            return
+    finally:
+        if not over:
+            pipe.leave()
 
 
 def _read_timed_out(exc: BaseException | None) -> bool:
@@ -1911,30 +2304,36 @@ def stream_chat_turn(
     :class:`ServerStoppedSending`. A Gemini stream Gemini
     stopped for another reason than the reply's end or the output cap raises
     :class:`ReplyWithheld` after its last event, as a whole turn raises it.
+    A stream made under a bound ends once the bound says so, between two
+    events or while it waits for one, raising :class:`CallEnded`
+    (:func:`bounded`).
 
     The model reads no saved key, and what it raises holds none, as in
     :func:`run_chat_turn`.
     """
     keys = _call_keys(config)
-    events = _stream_chat_turn(config, _as_read(messages, keys), max_output_tokens, usage_out, tools,
-                               tool_choice, finish, thinking_tokens)
-    started = False
-    try:
-        for event in events:
-            started = True
-            yield event
-    except Exception as exc:
-        if llm_egress.refused(exc):
-            raise llm_egress.LlmAddressRefused() from None
-        if not started and _too_long(exc):
-            raise ContextWindowExceeded(keys.text(_redacted(exc, config))) from (None if keys else exc)
-        if tools and not started and _status_code_of(exc) in (400, 422):
-            raise NativeToolsRefused(keys.text(_redacted(exc, config))) from (None if keys else exc)
-        if not keys:
+    with _watched():
+        events = _stream_chat_turn(config, _as_read(messages, keys), max_output_tokens, usage_out, tools,
+                                   tool_choice, finish, thinking_tokens)
+        started = False
+        try:
+            for event in events:
+                started = True
+                yield event
+        except CallEnded:
             raise
-        raise sink_keys.failure_without(exc, keys) from None
-    finally:
-        events.close()
+        except Exception as exc:
+            if llm_egress.refused(exc):
+                raise llm_egress.LlmAddressRefused() from None
+            if not started and _too_long(exc):
+                raise ContextWindowExceeded(keys.text(_redacted(exc, config))) from (None if keys else exc)
+            if tools and not started and _status_code_of(exc) in (400, 422):
+                raise NativeToolsRefused(keys.text(_redacted(exc, config))) from (None if keys else exc)
+            if not keys:
+                raise
+            raise sink_keys.failure_without(exc, keys) from None
+        finally:
+            events.close()
 
 
 def _stream_chat_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice, finish=None,
@@ -1954,7 +2353,7 @@ def _stream_chat_turn(config, messages, max_output_tokens, usage_out, tools, too
         return
     yield from _streamed_with_room(
         config, max_output_tokens, thinking_tokens, usage_out, finish,
-        lambda limit, sink, ended: _one_stream(config, messages, limit, sink, tools, tool_choice, ended),
+        lambda limit, sink, ended: _pumped(_one_stream(config, messages, limit, sink, tools, tool_choice, ended)),
     )
 
 
@@ -1980,6 +2379,7 @@ def _one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choi
             max_tokens=limit,
             **create_kwargs,
         ) as stream:
+            _reads_from(stream)
             for text in stream.text_stream:
                 if text:
                     yield text

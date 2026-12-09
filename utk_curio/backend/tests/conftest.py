@@ -207,8 +207,10 @@ def _no_open_dataflow_docs(monkeypatch):
 
 
 #: How long an agent's chat turn may go on in a test, in seconds: its clock
-#: (``policy.TURN_DEADLINE_S``, 15 minutes) passes in this time.
-TEST_TURN_S = 30
+#: (``policy.TURN_DEADLINE_S``, 15 minutes) passes in this time, long enough
+#: for a turn that does real work, a delegate's sandbox run among it, on a
+#: loaded runner.
+TEST_TURN_S = 60
 
 
 @pytest.fixture(autouse=True)

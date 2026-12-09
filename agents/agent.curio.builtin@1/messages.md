@@ -1775,6 +1775,10 @@ the model's server stopped sending: nothing came for {seconds} s after the last 
 
 the model's server stopped sending: nothing came for {seconds} s after it was asked, so Curio stopped waiting for its reply
 
+## call.ended
+
+the call to the model was ended before it answered: Stop was pressed, or the time this work had ran out
+
 ## turn.prompt-blocked
 
 Gemini blocked the prompt ({reason}), so the model wrote no reply
