@@ -1015,9 +1015,11 @@ class AttachmentTurn:
             # Its work landed or waits for review already, or its check's
             # result is the turn's, and nothing landed since: no run, and its
             # line says which.
-            again = ("tool-round.checked-again" if agents_tool_rounds._request_key(req) in self.checks
-                     else "tool-round.made-again")
-            status, text, resolution = "error", agents_tool_rounds.NotRun(agent_text.message(again)), None
+            if agents_tool_rounds._request_key(req) in self.checks:
+                line = agent_text.message("tool-round.checked-again")
+            else:
+                line = agent_text.message("tool-round.made-again")
+            status, text, resolution = "error", agents_tool_rounds.NotRun(line), None
         else:
             status, text, resolution = agents_delegates._resolve_delegate_request(
                 self.user_key, self.project_id, self.loop_ctx, req, self.minted
