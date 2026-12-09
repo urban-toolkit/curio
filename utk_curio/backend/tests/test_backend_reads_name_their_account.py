@@ -76,6 +76,9 @@ REQUEST_SERVED = {
         "the Data Catalog's extent of a dataset",
     "utk_curio.backend.app.datasets.application.preview._geo_page":
         "the Data Catalog's preview of a GeoParquet file or of a collection's index",
+    "utk_curio.backend.app.datasets.application.preview._json_page":
+        "the Data Catalog's preview of a JSON dataset, and the first rows of one an agent's "
+        "check reads (``first_rows``), in the request that asked for it (``askers.as_asked``)",
 }
 
 #: The functions that pass ``account=None``, with why the read is no
@@ -512,6 +515,11 @@ def test_the_scan_finds_the_relays_a_read_goes_through():
         "utk_curio.backend.app.datasets.install.gpkg.convert_gpkg_layers",
         "utk_curio.backend.app.discovery.application.combine_tables.combine",
         "utk_curio.backend.app.agents.application.solve.session._artifact_summary_fn",
+        "utk_curio.backend.app.discovery.application.media._draw",
+        "utk_curio.backend.app.discovery.application.media._render",
+        "utk_curio.backend.app.discovery.application.index_collection.described",
+        "utk_curio.backend.app.discovery.application.index_collection._probed",
+        "utk_curio.backend.app.discovery.application.index_collection.build_rows",
     } <= relays
 
 

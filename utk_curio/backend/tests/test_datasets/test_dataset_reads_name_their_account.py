@@ -151,6 +151,31 @@ def test_a_read_a_hosted_guests_request_makes_names_the_hosted_guests_account(cl
     assert heard == ["visitors"]
 
 
+def test_a_json_datasets_preview_is_read_for_the_account_signed_in_to_its_request(
+    client, db, user_and_token, tmp_path, monkeypatch,
+):
+    """The Data Catalog's preview of a JSON dataset, read in a request
+    (``preview._json_page``), names the account signed in to it."""
+    import flask
+
+    from utk_curio.backend.app.datasets.service import DatasetPreviewService
+    from utk_curio.backend.app.users.models import User
+
+    user, _token = user_and_token
+    rows = tmp_path / "datasets" / "rows.json"
+    rows.parent.mkdir(parents=True, exist_ok=True)
+    rows.write_text(json.dumps([{"a": 1}, {"a": 2}]), encoding="utf-8")
+    heard = heard_by_this_sandbox(monkeypatch)
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+
+    with client.application.test_request_context("/"):
+        flask.g.user = db.session.get(User, user.id)
+        page = DatasetPreviewService().preview({"path": str(rows), "format": "json"}, row_limit=10)
+
+    assert [row.get("a") for row in page["rows"]] == [1, 2], page
+    assert heard == [str(user.id)]
+
+
 def _upload(kind, tmp_path) -> tuple:
     """``(bytes, file name)`` of an upload of *kind*: a GeoPackage, an
     OpenStreetMap extract or a zipped shapefile."""

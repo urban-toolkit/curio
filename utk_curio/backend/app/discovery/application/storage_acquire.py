@@ -458,7 +458,7 @@ class StorageAcquire:
         if stage:
             stage(f"Indexing {len(files):,} files…")
         rows = index_collection.build_rows(
-            manifest, provider, spec, files, items=items, cancelled=cancelled
+            manifest, provider, spec, files, items=items, cancelled=cancelled, account=self._read_account(),
         )
         frame, columns = index_collection.to_frame(spec, rows)
         frame = index_collection.join_metadata(manifest, provider, spec, frame)

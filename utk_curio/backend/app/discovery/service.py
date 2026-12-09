@@ -232,6 +232,7 @@ class DiscoveryService:
             find_held=self._find_held,
         )
         self._service_acquire = ServiceAcquire(
+            user=user,
             user_key=self.user_key,
             service_for=self._service_for,
             install_bytes=self._install_bytes,

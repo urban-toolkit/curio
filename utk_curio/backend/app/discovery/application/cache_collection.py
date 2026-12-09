@@ -578,7 +578,9 @@ def _read_cached_details(user_key: str, dataset: dict[str, Any], describe=None) 
     without a result, stopped or failed, says why in its row's
     ``probe_error``, with isolation on as with it off
     (``reads.ended_without_a_result``, ``test_media_reads.py``'s
-    ``test_a_cached_file_whose_read_ends_without_a_result_says_why``).
+    ``test_a_cached_file_whose_read_ends_without_a_result_says_why``). Each
+    read is made for *user_key*'s account, the hosted guests' for the shared
+    guest account's cache (``exec_collections.read_account``).
     *describe* then gets the collection as written and what its block says
     of its files, as indexing a folder counts it
     (``index_collection.collection_block``)."""
@@ -586,18 +588,20 @@ def _read_cached_details(user_key: str, dataset: dict[str, Any], describe=None) 
 
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.discovery.application import index_collection
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
 
     try:
         into = details_index(user_key, dataset)
         if into is None:
             return
         found = {}
+        account = read_account(user_key)
         rows = [row for row in _unread(_index_columns(into, _READ)) if _whole(user_key, dataset["id"], row)]
         for start in range(0, len(rows), index_collection.PROBE_BATCH):
             batch = rows[start:start + index_collection.PROBE_BATCH]
             described = index_collection.described(
                 [_held_cached(user_key, dataset["id"], row) for row in batch],
-                [row.kind for row in batch], sizes=[int(row.bytes) for row in batch],
+                [row.kind for row in batch], sizes=[int(row.bytes) for row in batch], account=account,
             )
             for row, details in zip(batch, described):
                 if reads.ended_without_a_result(details):

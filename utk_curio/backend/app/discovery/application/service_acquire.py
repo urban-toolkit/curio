@@ -117,12 +117,27 @@ class ServiceAcquire:
         install_bytes: Callable[..., dict[str, Any]],
         find_held: Callable[..., dict[str, Any] | None],
         install_path: Callable[..., dict[str, Any]] | None = None,
+        user=None,
     ) -> None:
         self.user_key = user_key
+        #: The account an add is for, whose account each of its reads is
+        #: made for (:meth:`_read_account`): an add runs on a job's thread,
+        #: which serves no request.
+        self.user = user
         self._service_for = service_for
         self._install_bytes = install_bytes
         self._find_held = find_held
         self._install_path = install_path
+
+    def _read_account(self) -> str | None:
+        """The account the reads of an add are made for: the one it adds
+        for, as its node runs name it (``node_exec.exec_user_key``), the
+        hosted guests' for a hosted guest (``exec_collections.read_account``);
+        None with no account, a read of no account's."""
+        from utk_curio.backend.app.discovery.application.exec_collections import read_account
+        from utk_curio.backend.app.execution.node_exec import exec_user_key
+
+        return read_account(exec_user_key(self.user))
 
     def acquire(
         self,
@@ -286,7 +301,9 @@ class ServiceAcquire:
                 MatchedFile(relpath=image.relpath, size=image.size, mtime=now, values={}, etag=image.image_id)
                 for image in answer.images
             ]
-            rows = index_collection.build_rows(manifest, _Folder(root), spec, files, cancelled=cancelled)
+            rows = index_collection.build_rows(
+                manifest, _Folder(root), spec, files, cancelled=cancelled, account=self._read_account(),
+            )
             for row, image in zip(rows, answer.images):
                 # What the service says about an image is more than its pixels say:
                 # the photographer, the capture time and the corrected position.

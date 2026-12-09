@@ -398,17 +398,37 @@ def thumbnail(service, found: Located, *, variant: str = "thumb") -> Path:
     target = cache / f"{found.row.file_id}-{variant}-{stamp}.jpg"
     if target.is_file():
         return target
-    _render(found, variant, target)
+    _render(found, variant, target, account=_drawn_for(service, found))
     for stale in cache.glob(f"{found.row.file_id}-{variant}-*.jpg"):
         if stale != target:
             stale.unlink(missing_ok=True)
     return target
 
 
-def _render(found: Located, variant: str, target: Path) -> None:
-    """Write at *target* the picture of *found*'s file (:func:`_draw`)."""
+def _drawn_for(service, found: Located) -> str | None:
+    """The account the read that draws *found*'s file is made for
+    (``exec_collections.read_account``): the account whose media folder holds
+    it, for a file there (:attr:`Located.held`), as the runs that wrote it
+    ran. In the shared guest account's, a file of its own runs' folders
+    (``kept/<name>/``), which the steps of an example's own dashboard derive
+    in, is read as that account; a file of a hosted guest's own folder, or a
+    collection's cached file, as the hosted guests' account. A source's file,
+    read in place or fetched, is read as the reader's (*service*'s
+    ``user_key``)."""
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
+    from utk_curio.sandbox.util.collections import KEPT_MEDIA
+
+    if found.held is None:
+        return read_account(service.user_key)
+    store, names = found.held
+    return read_account(store, viewers_step=bool(names) and names[0] == KEPT_MEDIA)
+
+
+def _render(found: Located, variant: str, target: Path, *, account) -> None:
+    """Write at *target* the picture of *found*'s file, drawn by a read made
+    for *account* (:func:`_draw`)."""
     try:
-        picture = _draw(found, variant)
+        picture = _draw(found, variant, account=account)
     except DiscoveryError:
         raise
     except Exception as exc:  # noqa: BLE001 - a file that cannot be drawn
@@ -497,14 +517,14 @@ def _drawn_kind(found: Located, variant: str) -> str:
 JPEG_START = b"\xff\xd8\xff"
 
 
-def _draw(found: Located, variant: str) -> bytes:
+def _draw(found: Located, variant: str, *, account) -> bytes:
     """The picture of *found*'s file, a JPEG, which the read
     ``media.thumbnail`` draws (``reads.read``) from the file it takes open
     (:func:`_held_source`): an image itself, a raster's bands, a video's
     frame or a recording's spectrogram, in a process of its own while
-    isolation is on, else in this one. A refusal says why in the words a
-    page shows (:func:`_not_drawn`); a picture that is not a JPEG is not
-    kept."""
+    isolation is on, else in this one, made for *account*. A refusal says
+    why in the words a page shows (:func:`_not_drawn`); a picture that is
+    not a JPEG is not kept."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
@@ -514,7 +534,7 @@ def _draw(found: Located, variant: str) -> bytes:
         folder = reads.inbox_folder()
         try:
             drawn = folder / "thumbnail.jpg"
-            reads.read("media.thumbnail", [source], {"kind": kind}, into=drawn)
+            reads.read("media.thumbnail", [source], {"kind": kind}, into=drawn, account=account)
             picture = drawn.read_bytes()
         except ReadRefused as refused:
             raise _not_drawn(found, refused) from None
@@ -555,9 +575,11 @@ def sample_thumbnail(manifest, provider, sample, *, user_key: str | None = None)
 
     Cached with the listing it belongs to: per source for a public one, and in
     *user_key*'s own media cache for a source that sends a token. Never in the
-    source itself.
+    source itself. Drawn by a read made for *user_key*'s account
+    (``exec_collections.read_account``), or for none for a public source.
     """
     from utk_curio.backend.app.common.user_storage import curio_root
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.sandbox.util.collections import DRAWN
 
     if sample.kind not in DRAWN:
@@ -586,7 +608,7 @@ def sample_thumbnail(manifest, provider, sample, *, user_key: str | None = None)
             problem = f"{sample.relpath} was not found in its bucket"
     row = IndexRow(key, sample.relpath, sample.relpath.rsplit(".", 1)[-1].lower(), sample.kind, sample.bytes, "")
     _render(Located(dataset_id="", row=row, local=Path(local) if local else None, provider=provider,
-                    problem=problem), "thumb", target)
+                    problem=problem), "thumb", target, account=read_account(user_key))
     return target
 
 

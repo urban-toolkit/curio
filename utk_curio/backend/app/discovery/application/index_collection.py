@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
+from utk_curio.backend.app import reads
 from utk_curio.backend.app.discovery.application import probe as probing
 from utk_curio.backend.app.discovery.application.scan import MatchedFile, Noted, bounds_said, may_hold
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
@@ -102,17 +103,21 @@ def build_rows(
     *,
     items: Callable[[int, int | None], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
+    account=reads.FOR_THE_REQUEST,
 ) -> list[dict[str, Any]]:
     """One dict per file, in relpath order, with what each says of itself,
     read a batch of up to :data:`PROBE_BATCH` files at a time on a small
-    pool (:func:`_probed`)."""
+    pool (:func:`_probed`), by reads made for *account*, by default the
+    request's (``reads.read``): an add names the account it adds for."""
     kinds = [probing.file_kind(spec.kind, f.relpath) for f in files]
     batches = [range(start, min(start + PROBE_BATCH, len(files))) for start in range(0, len(files), PROBE_BATCH)]
 
     def work(batch):
         if cancelled is not None and cancelled():
             return [{} for _ in batch]
-        return _probed(provider, [files[index] for index in batch], [kinds[index] for index in batch])
+        return _probed(
+            provider, [files[index] for index in batch], [kinds[index] for index in batch], account=account,
+        )
 
     rows: list[dict[str, Any]] = []
     done = 0
@@ -146,17 +151,16 @@ def build_rows(
     return rows
 
 
-def _probed(provider, files: list[MatchedFile], kinds: list[str]) -> list[dict[str, Any]]:
+def _probed(provider, files: list[MatchedFile], kinds: list[str], *, account) -> list[dict[str, Any]]:
     """What each of *files* says of itself, as the kind *kinds* gives it at
     its place: nothing for a ``files`` resource's file, of any type, nor for
     a video or a recording that is not on this machine, whose details can be
-    anywhere in it; for every other file, what one read of them all found
-    (:func:`described`): a source's file in place, below its own folder, or
-    the first :data:`PROBE_BYTES` of one that is not on this machine,
-    fetched first into a read inbox folder, which goes once the read is
-    made. A file that cannot be read says why in its ``probe_error``."""
-    from utk_curio.backend.app import reads
-
+    anywhere in it; for every other file, what one read of them all, made
+    for *account*, found (:func:`described`): a source's file in place,
+    below its own folder, or the first :data:`PROBE_BYTES` of one that is
+    not on this machine, fetched first into a read inbox folder, which goes
+    once the read is made. A file that cannot be read says why in its
+    ``probe_error``."""
     out: list[dict[str, Any]] = [{} for _ in files]
     held, places, read_kinds, cut = [], [], [], set()
     inbox = None
@@ -186,7 +190,7 @@ def _probed(provider, files: list[MatchedFile], kinds: list[str]) -> list[dict[s
             held.append(entry)
             places.append(index)
             read_kinds.append(kind)
-        for index, details in zip(places, described(held, read_kinds)):
+        for index, details in zip(places, described(held, read_kinds, account=account)):
             if isinstance(details, Exception):
                 details = {"probe_error": f"its details could not be read: {details}"[:200]}
             details = details or {}
@@ -214,11 +218,13 @@ def _written(folder: Path, head: bytes) -> Path:
 FILE_REFUSALS = frozenset({403, 404, 415, 422})
 
 
-def described(files: list, kinds: list[str], *, sizes: list[int] | None = None) -> list:
+def described(files: list, kinds: list[str], *, sizes: list[int] | None = None, account) -> list:
     """What each of *files*, a collection's files the read takes open
     (``reads.held_file``), says of itself, read as the kind *kinds* gives it at
     its place by one read ``collection.probe`` (``reads.read``), in a
-    process of its own while isolation is on. For each file, in their
+    process of its own while isolation is on, made for *account*: an add's,
+    the account it adds for, and a cache's, the account whose media folder
+    caches the files. For each file, in their
     order: its details as :func:`_details_of` takes them; None for a file
     whose size is not the one *sizes* gives it, which is not whole yet; or
     the ``reads.ReadRefused`` or ``reads.ReadFailed`` that says why no read
@@ -230,7 +236,6 @@ def described(files: list, kinds: list[str], *, sizes: list[int] | None = None) 
     ``test_a_batch_whose_read_ends_without_a_result_is_read_a_file_at_a_time``).
     A sandbox that could not be asked raises
     ``sandbox_client.SandboxTransportError``."""
-    from utk_curio.backend.app import reads
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
     if not files:
@@ -239,7 +244,7 @@ def described(files: list, kinds: list[str], *, sizes: list[int] | None = None) 
     if sizes is not None:
         options["sizes"] = [int(size) for size in sizes]
     try:
-        answer = reads.read("collection.probe", list(files), options)
+        answer = reads.read("collection.probe", list(files), options, account=account)
         found = answer.get("details") if isinstance(answer, dict) else None
         if not isinstance(found, list) or len(found) != len(files):
             raise ReadFailed("The read did not describe each of its files.")
@@ -252,6 +257,7 @@ def described(files: list, kinds: list[str], *, sizes: list[int] | None = None) 
             for index in range(len(files))
             for one in described(
                 files[index:index + 1], kinds[index:index + 1], sizes=None if sizes is None else sizes[index:index + 1],
+                account=account,
             )
         ]
     return [None if details is None else _details_of(details) for details in found]
