@@ -205,8 +205,8 @@ ALLOWED = {
            "each account's folders, which the module opens",
     ),
     ("sandbox/isolation/account_folders.py", "handed_over"): (
-        1, "names exec-scratch through the module, which opens it, to read whether the start handed every "
-           "account's folders over",
+        1, "names exec-scratch through the module, which opens it, to read whether the start handed an "
+           "account's folder over",
     ),
     ("sandbox/isolation/runner.py", "execute_isolated"): (
         5, "has a run's scratch folder made and its work folder readied by the module, and names both for the run",

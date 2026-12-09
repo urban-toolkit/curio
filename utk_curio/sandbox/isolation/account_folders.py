@@ -36,9 +36,15 @@ execution account. Once, as the sandbox starts and before any run,
 
 An account the pass cannot finish keeps its folder as it was: its runs are
 refused (``exec_folders.settle_account_folder``) until a later start finishes
-it, and the others go on. A folder of ``users`` whose name is no account's is
-left as it is, and named in the log. Once every account is done, the mark
-:data:`MARK` says so, and later starts do nothing.
+it, and the others go on. The backend opens to each account's invited
+editors the runs' folders its saved outputs record as soon as that account's
+folder is its own (:func:`handed_over`, ``media_grants.open_saved_outputs``),
+whatever another account's. A folder of ``users`` whose name is no account's
+is left as it is, and named in the log. Once every account is done and
+nothing past runs left stays, the mark :data:`MARK` says so, and later
+starts do nothing; until then each start tries again what is left, and its
+log names each account and each entry of past runs that keeps the mark from
+being written, and why.
 """
 
 from __future__ import annotations
@@ -55,7 +61,8 @@ import uuid
 from utk_curio.sandbox.isolation import accounts, exec_folders
 
 #: In ``exec-scratch``: written by :func:`hand_over_at_start` once every
-#: account's folders are their system accounts'.
+#: account's folders are their system accounts' and nothing past runs left
+#: stays.
 MARK = ".accounts"
 
 #: How the name the work folder is made under, before it takes its own,
@@ -77,6 +84,10 @@ PAST_RUNS = ("exec-", "pip-")
 #: walk of one.
 RUN_FOLDER_ENTRIES = 100_000
 
+#: The most entries of past runs that could not be removed one start's log
+#: names, a line each (:func:`_tell`).
+NAMED = 20
+
 _READ = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
 _NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
 _CHUNK = 1024 * 1024
@@ -95,7 +106,7 @@ class _Pass:
         self.copies = 0
         self.copied_bytes = 0
         self.removed = 0
-        self.not_removed = 0
+        self.not_removed = []
         self.left = {}
         self.other_names = []
 
@@ -106,8 +117,9 @@ def hand_over_at_start(shared_data_dir, *, execution, temporary_folders=(), say=
     says. *execution* is ``(uid, gid)`` of the execution account, whose
     entries are handed over; *temporary_folders* are the system's temporary
     folders whose top entries of it go. Each line for the log goes to *say*,
-    standard error by default. Whether every account is done: the mark
-    :data:`MARK` is there."""
+    standard error by default. Whether the pass is over for good, every
+    account done and nothing past runs left staying: the mark :data:`MARK`
+    is there."""
     say = say or _say
     if not exec_folders.BY_DESCRIPTOR:
         return False
@@ -173,6 +185,9 @@ def _remove_leftovers(base, execution_uid, temporary_folders, done: _Pass) -> No
 
 
 def _remove_entries_of(folder, owner, done: _Pass, *, prefixes=None) -> None:
+    """Remove each entry of *folder* that *owner* owns, of those whose names
+    start with *prefixes* when it is given, and put in the pass's
+    ``not_removed`` each that stays, with why (:func:`_why_it_stays`)."""
     for entry in folder.entries():
         if prefixes is not None and not entry.name.startswith(prefixes):
             continue
@@ -184,8 +199,36 @@ def _remove_entries_of(folder, owner, done: _Pass, *, prefixes=None) -> None:
             continue
         if folder.remove(entry.name):
             done.removed += 1
-        elif folder.stat_entry(entry.name) is not None:
-            done.not_removed += 1
+            continue
+        why = _why_it_stays(folder, entry.name)
+        if why is None:
+            done.removed += 1
+        else:
+            done.not_removed.append((folder.at(entry.name), why))
+
+
+def _why_it_stays(folder, name) -> str | None:
+    """Why the entry *name* of *folder* is still there once
+    ``exec_folders.Folder.remove`` has emptied it, in the log's words: what
+    removing it once more says, and for a folder that still holds something,
+    that a removal goes no deeper than ``exec_folders.DEPTH`` folders and
+    never into another filesystem. None when it is gone now."""
+    status = folder.stat_entry(name)
+    if status is None:
+        return None
+    try:
+        if stat.S_ISDIR(status.st_mode):
+            os.rmdir(name, dir_fd=folder.fd)
+        else:
+            os.unlink(name, dir_fd=folder.fd)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        if error.errno in (errno.ENOTEMPTY, errno.EEXIST):
+            return (f"it holds what could not be removed: a removal goes no deeper than {exec_folders.DEPTH} "
+                    "folders, and never into another filesystem")
+        return error.strerror or str(error)
+    return None
 
 
 def _accounts_to_hand_over(users, execution_uid, done: _Pass) -> list:
@@ -472,14 +515,22 @@ def _write_mark(base, done: _Pass) -> None:
         handle.write("\n")
 
 
-def handed_over(shared_data_dir) -> bool:
-    """Whether every account's folders beside the shared data folder
-    *shared_data_dir* are their system accounts' (:data:`MARK`)."""
+def handed_over(shared_data_dir, key, uid) -> bool:
+    """Whether the folder of the account *key* beside the shared data folder
+    *shared_data_dir* waits for no hand-over: it is the account's system
+    account *uid*'s, which the start's pass makes it last, once all it holds
+    is handed over, or no folder has its name. False while it is another
+    owner's, or cannot be read. Read by descriptor, following no link, and
+    changing nothing."""
     try:
         with exec_folders.open_base(exec_folders.scratch_base(shared_data_dir)) as base:
-            return base.stat_entry(MARK) is not None
-    except OSError:
+            with base.child(exec_folders.USERS) as users:
+                status = users.stat_entry(key)
+    except FileNotFoundError:
+        return True  # no folder of the accounts' yet: nothing waits for a hand-over
+    except (OSError, ValueError):
         return False
+    return status is None or not stat.S_ISDIR(status.st_mode) or status.st_uid == uid
 
 
 def _words(error: OSError) -> str:
@@ -489,6 +540,9 @@ def _words(error: OSError) -> str:
 
 
 def _tell(say, scratch, done: _Pass, seconds) -> None:
+    """Say what the pass did and left: each account it left and each entry
+    of past runs it could not remove, with why, at most :data:`NAMED` of
+    those, and what keeps :data:`MARK` from being written."""
     for key, why in sorted(done.left.items()):
         say(
             f"the folder of the account {key} in {scratch} was not handed to its system account ({why}); "
@@ -498,8 +552,20 @@ def _tell(say, scratch, done: _Pass, seconds) -> None:
         shown = ", ".join(done.other_names[:20])
         more = f" and {len(done.other_names) - 20} more" if len(done.other_names) > 20 else ""
         say(f"folders in {scratch}/users that name no account are left as they are: {shown}{more}")
+    for path, why in done.not_removed[:NAMED]:
+        say(f"{path}, left by a past run, could not be removed ({why})")
+    if len(done.not_removed) > NAMED:
+        say(f"{len(done.not_removed) - NAMED} more entries left by past runs could not be removed")
+    holding = []
+    if done.left:
+        holding.append(f"{len(done.left)} account(s) not handed over")
     if done.not_removed:
-        say(f"{done.not_removed} folder(s) or file(s) of past runs could not be removed; the next start tries again")
+        holding.append(f"{len(done.not_removed)} entr(ies) left by past runs not removed")
+    if holding:
+        say(
+            f"the hand-over is not over: {' and '.join(holding)}; each start tries them again, and writes "
+            f"{scratch}/{MARK} once none is left"
+        )
     say(
         f"handed {done.accounts} account(s)' folders to their system accounts in {seconds:.1f} s: "
         f"{done.entries} entries, {done.copies} copies of files several accounts named "

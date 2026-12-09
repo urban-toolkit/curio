@@ -301,7 +301,9 @@ def create_app(config_class=config_class, *, startup_work=None):
         start_prune_scheduler(app)
         # Where each account runs as a system account of its own: the runs'
         # folders saved outputs record, opened to the editors each account
-        # invited, once, after the sandbox's start (datasets/install/media_grants.py).
+        # invited as soon as the sandbox's start hands that account's folder
+        # over, and at each round of the kept outputs' sweep for an account
+        # handed over later (datasets/install/media_grants.py).
         from utk_curio.backend.app.datasets.install.media_grants import start_opening_saved_outputs
         start_opening_saved_outputs(app)
 

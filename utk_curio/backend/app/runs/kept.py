@@ -1181,8 +1181,12 @@ _prune_timer: Optional[threading.Timer] = None
 def start_prune_scheduler(app) -> None:
     """Sweep the kept outputs every :data:`PRUNE_INTERVAL_HOURS`, the first
     time a minute after the backend starts, so an output goes once its time is
-    up whether or not anyone runs a step. Off under ``--testing``, whose tests
-    call :func:`prune` themselves."""
+    up whether or not anyone runs a step. Each round also opens to its
+    invited editors the runs' folders the saved outputs of each account the
+    sandbox's start has handed over since record
+    (``media_grants.open_saved_outputs``). Off under ``--testing``, whose
+    tests call :func:`prune` themselves."""
+    from utk_curio.backend.app.datasets.install import media_grants
     from utk_curio.backend.config import _is_testing
 
     global _prune_timer
@@ -1195,6 +1199,7 @@ def start_prune_scheduler(app) -> None:
                 prune_quietly()
                 sweep_store_quietly()
                 sweep_kept_media_quietly()
+                media_grants.open_saved_outputs_quietly()
         finally:
             _schedule(PRUNE_INTERVAL_HOURS * 3600)
 

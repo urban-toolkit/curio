@@ -423,3 +423,27 @@ def test_an_account_whose_folder_cannot_be_handed_over_is_left_and_the_others_go
     assert _owner_and_mode(blocked) == (ACCOUNT_41, ACCOUNT_41, 0o710)
     assert _owner_and_mode(old_folders.path("41", "work", "notes.txt")) == (ACCOUNT_41, ACCOUNT_41, 0o600)
     assert old_folders.mark().is_file()
+
+
+def test_what_past_runs_left_that_stays_is_named_with_why_and_the_accounts_go_on(old_folders, capsys):
+    """A past run's folder deeper than any removal goes stays, and keeps
+    the mark from being written: the start's log names it and why, and says
+    what keeps the hand-over from being over, while each account's folder is
+    handed over all the same."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    past = old_folders.own(old_folders.scratch / "exec-1a2b3c4d", 0o700, folder=True)
+    inner = past
+    for _ in range(exec_folders.DEPTH + 2):
+        inner = old_folders.own(inner / "d", 0o700, folder=True)
+    old_folders.file("41", "notes.txt")
+
+    _start(old_folders)
+
+    said = capsys.readouterr().err
+    assert f"{past}, left by a past run, could not be removed" in said, said
+    assert f"a removal goes no deeper than {exec_folders.DEPTH} folders" in said, said
+    assert "the hand-over is not over: 1 entr(ies) left by past runs not removed;" in said, said
+    assert past.is_dir()
+    assert _owner_and_mode(old_folders.path("41")) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    assert not old_folders.mark().exists()

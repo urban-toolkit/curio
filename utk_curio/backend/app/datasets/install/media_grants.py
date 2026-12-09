@@ -8,10 +8,13 @@ the account invited carry the account's group, and read the files its saved
 outputs' rows name by those names once the run's folder is opened to that
 group (``account_folders.open_run_folders``): as each output's record is
 written (:func:`open_to_invited_editors`, from ``media_records.write_record``),
-and, for what was saved before, once at the home backend's start
-(:func:`start_opening_saved_outputs`), after the sandbox's start has handed
-every account's folders to its system account (``account_folders.handed_over``).
-Anywhere else they do nothing.
+and, for what was saved before, once the account's folder is its own
+(:func:`open_saved_outputs`). The sandbox's start hands each account's
+folders to its system account; the home backend looks for the accounts it
+handed over as it starts (:func:`start_opening_saved_outputs`) and again at
+each round of the kept outputs' sweep (``runs/kept.py``), and an account
+whose folder is not its own yet holds no other back. Anywhere else they do
+nothing.
 """
 
 from __future__ import annotations
@@ -25,18 +28,30 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-#: In the state folder (``user_storage.curio_root``): written once a start
-#: opened the runs' folders every saved output records
-#: (:func:`open_saved_outputs`).
+#: In the state folder (``user_storage.curio_root``): the accounts whose
+#: runs' folders their saved outputs record were opened once their folders
+#: were their own (:func:`open_saved_outputs`), which no later look opens
+#: again.
 MARK = ".saved-outputs-opened"
 
-#: How long the start waits for the sandbox's start to hand the accounts'
-#: folders to their system accounts, in seconds: a day, as long as that
-#: first hand-over may take on a large server; and how often it looks.
+#: How long the start looks for the accounts the sandbox's start hands
+#: over, in seconds: a day, as long as that first hand-over may take on a
+#: large server; and how often it looks. The kept outputs' sweep looks again
+#: at each of its rounds.
 WAIT_FOR_HAND_OVER = 24 * 60 * 60
 LOOK_EVERY = 2.0
 
+#: Why an account's runs' folders are not opened yet while its folder is
+#: another owner's, in the log's words.
+NOT_HANDED_OVER = "its folder is not its system account's yet, until the sandbox's start hands it over"
+
+#: The most accounts one line of the log names.
+NAMED = 20
+
 _thread = None
+#: Held through each look (:func:`_look`), so the start's and the sweep's
+#: never read and write :data:`MARK` at once.
+_looking = threading.Lock()
 
 
 def _account_uid(key) -> int | None:
@@ -101,66 +116,125 @@ def open_to_invited_editors(data_path, folders) -> int:
 
 def open_saved_outputs(*, wait=WAIT_FOR_HAND_OVER, look_every=LOOK_EVERY, clock=time.monotonic,
                        sleep=time.sleep) -> bool | None:
-    """Open the runs' folders the saved outputs of every account's store
-    record to the editors each account invited, as a save opens them
-    (:func:`open_to_invited_editors`), once: after the sandbox's start has
-    handed the accounts' folders to their system accounts, waited for up to
-    *wait* seconds, looked at every *look_every*. :data:`MARK` is written
-    only when every account's folders were opened. None where each account
-    does not run as a system account of its own, or when a start did it
-    already; else whether it opened them all."""
+    """Open the runs' folders the saved outputs of each account's store
+    record to the editors the account invited, as a save opens them
+    (:func:`open_to_invited_editors`), for each account whose folder is its
+    own (``account_folders.handed_over``) that no earlier look opened
+    (:data:`MARK`). An account whose folder the sandbox's start has not
+    handed over yet waits for a later look and holds no other back. Looks
+    at once, then every *look_every* seconds while an account waits, for up
+    to *wait* seconds, and then names in the log each account that still
+    waits, and why. None where each account does not run as a system
+    account of its own; else whether no account waits."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    if exec_folders.confined_uid() is None:
+        return None
+    deadline = clock() + wait
+    while True:
+        waiting = _look()
+        if not waiting:
+            return True
+        if clock() >= deadline:
+            _name_the_waiting(waiting)
+            return False
+        sleep(look_every)
+
+
+def _look() -> dict:
+    """One look of :func:`open_saved_outputs`: the runs' folders of each
+    account :data:`MARK` does not name whose folder is its own, opened, and
+    the account added to it. Each account that waits, with why."""
     from utk_curio.backend.app.common.user_storage import curio_root, users_base
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.packages.infrastructure import backend_runtime
     from utk_curio.sandbox.isolation import account_folders, exec_folders
 
-    if exec_folders.confined_uid() is None:
-        return None
-    mark = curio_root() / MARK
-    if mark.is_file():
-        return None
-    shared = str(backend_runtime.shared_data_dir())
-    deadline = clock() + wait
-    while not account_folders.handed_over(shared):
-        if clock() >= deadline:
-            logger.warning(
-                "The runs' folders saved outputs record were not opened to the editors each account invited: "
-                "the sandbox's start had not handed the accounts' folders to their system accounts after %d s; "
-                "the next start tries again", wait,
+    with _looking:
+        mark = curio_root() / MARK
+        done = _accounts_done(mark)
+        shared = str(backend_runtime.shared_data_dir())
+        waiting, now_done, opened = {}, [], 0
+        for key in exec_folders.folders_in(str(users_base())):
+            uid = None if key in done else _account_uid(key)
+            if uid is None:
+                continue
+            if not account_folders.handed_over(shared, key, uid):
+                waiting[key] = NOT_HANDED_OVER
+                continue
+            try:
+                opened += _open(key, uid, media_records.account_folders(key))
+            except FileNotFoundError:
+                pass  # no folder of the account's: no run of it kept a folder
+            except exec_folders.NotHandedOver:
+                waiting[key] = NOT_HANDED_OVER
+                continue
+            except OSError as error:
+                waiting[key] = error.strerror or str(error)
+                continue
+            now_done.append(key)
+        if now_done:
+            _keep_done(mark, done | set(now_done))
+            logger.info(
+                "Opened %d entries of the runs' folders the saved outputs of %d account(s) record to the editors "
+                "each invited", opened, len(now_done),
             )
-            return False
-        sleep(look_every)
-    opened = left = 0
-    for key in exec_folders.folders_in(str(users_base())):
-        uid = _account_uid(key)
-        folders = media_records.account_folders(key) if uid is not None else set()
-        if not folders:
-            continue
-        try:
-            opened += _open(key, uid, folders)
-        except FileNotFoundError:
-            continue  # no folder of the account's: no run of it kept a folder
-        except OSError:
-            left += 1
-            logger.warning(
-                "The runs' folders the saved outputs of the account %s record were not opened to the editors "
-                "it invited; the next start tries again", key, exc_info=True,
-            )
-    if left:
-        return False
+        return waiting
+
+
+def _accounts_done(mark) -> set:
+    """The accounts the file *mark* (:data:`MARK`) names; none when it is
+    not there or does not read as :func:`_keep_done` writes it."""
+    try:
+        named = json.loads(mark.read_text(encoding="utf-8")).get("accounts")
+    except (OSError, ValueError, AttributeError):
+        return set()
+    if not isinstance(named, list):
+        return set()
+    return {key for key in named if isinstance(key, str)}
+
+
+def _keep_done(mark, accounts) -> None:
+    """Write the file *mark* (:data:`MARK`) naming *accounts*, whole or not
+    at all: under a name of its own, then renamed over it."""
     mark.parent.mkdir(parents=True, exist_ok=True)
-    mark.write_text(json.dumps({"opened": opened}) + "\n", encoding="utf-8")
-    logger.info("Opened %d entries of the runs' folders saved outputs record to the editors each account invited",
-                opened)
-    return True
+    partial = mark.with_name(f"{mark.name}.partial")
+    partial.write_text(json.dumps({"accounts": sorted(accounts)}) + "\n", encoding="utf-8")
+    partial.replace(mark)
+
+
+def _name_the_waiting(waiting) -> None:
+    """Name in the log each account of *waiting* (``{key: why}``) whose
+    runs' folders its saved outputs record are not open to its invited
+    editors yet, a line for each why, at most :data:`NAMED` accounts on
+    each."""
+    keys_by_why = {}
+    for key, why in sorted(waiting.items()):
+        keys_by_why.setdefault(why, []).append(key)
+    for why, keys in sorted(keys_by_why.items()):
+        more = f" and {len(keys) - NAMED} more" if len(keys) > NAMED else ""
+        logger.warning(
+            "The runs' folders the saved outputs of the account(s) %s%s record are not open to the editors each "
+            "invited yet: %s. The kept outputs' sweep looks again", ", ".join(keys[:NAMED]), more, why,
+        )
+
+
+def open_saved_outputs_quietly() -> None:
+    """One look of :func:`open_saved_outputs`, for a round of the kept
+    outputs' sweep (``kept.start_prune_scheduler``), logging a failure
+    rather than raising it: the next round looks again."""
+    try:
+        open_saved_outputs(wait=0)
+    except Exception:  # noqa: BLE001 - the next round looks again
+        logger.warning("The runs' folders saved outputs record were not opened", exc_info=True)
 
 
 def start_opening_saved_outputs(app) -> None:
     """Run :func:`open_saved_outputs` on a thread of its own, in the process
-    that does the startup work, so the backend serves while it waits for the
-    sandbox's start. Off under ``--testing``, whose tests call it
-    themselves, and where each account does not run as a system account of
-    its own."""
+    that does the startup work, so the backend serves while the sandbox's
+    start hands the accounts' folders over. Off under ``--testing``, whose
+    tests call it themselves, and where each account does not run as a
+    system account of its own."""
     from utk_curio.backend.config import _is_testing
     from utk_curio.sandbox.isolation import exec_folders
 
@@ -172,7 +246,7 @@ def start_opening_saved_outputs(app) -> None:
         with app.app_context():
             try:
                 open_saved_outputs()
-            except Exception:  # noqa: BLE001 - the backend serves on; the next start tries again
+            except Exception:  # noqa: BLE001 - the backend serves on; the kept outputs' sweep looks again
                 logger.warning("The runs' folders saved outputs record were not opened", exc_info=True)
 
     _thread = threading.Thread(target=_run, name="curio-saved-outputs-opened", daemon=True)
