@@ -1,23 +1,28 @@
 """A model that thinks before it answers gets room to answer.
 
-Every agent call goes out with the run policy's output cap (``max_tokens``,
-4,096), and a server may count the model's thinking against it, as vLLM counts
-gemma4's. In the scenarios skill's live evaluations of 11-03, 9 of 48 runs
-ended with the line that the model "spent its whole output limit of 4,096
-tokens thinking" and no answer, each cut call 84 to 86 s of thinking, while
-the whole one-call turns wrote 510 to 3,518 tokens for replies of 227 to 550
-characters. A model seen thinking now gets the run policy's room for its
-thinking (8,192 tokens) on top of the cap: a reply the cap cut before it wrote
-anything is asked again with the room, and the endpoint's later calls carry
-it from the start. A model that does not think is asked as before.
+In the scenarios skill's live evaluations of 11-03, when every agent call
+carried an output limit of 4,096 tokens and a server counted the model's
+thinking against it, as vLLM counts gemma4's, 9 of 48 runs ended with the line
+that the model "spent its whole output limit of 4,096 tokens thinking" and no
+answer, each cut call 84 to 86 s of thinking, while the whole one-call turns
+wrote 510 to 3,518 tokens for replies of 227 to 550 characters. A turn's
+request, its delegates' among them, now carries no limit of its own
+(test_no_output_limit.py), so its model thinks as long as it thinks and then
+answers, in one request. A small request keeps its own limit: the
+conversation's title, the native-tools trial (test_tools_trial.py) and
+/monitor's check of a model. A model seen thinking gets room for its thinking
+on top of such a limit: a reply the limit cut before it wrote anything is
+asked again with the room, and the endpoint's later small requests carry it
+from the start. A model that does not think is asked as before.
 
 The OpenAI-compatible stub (:class:`_Thinker`, on test_output_cap.py's
 server) thinks before each round's reply and counts its thinking against the
-request's cap as vLLM does. Anthropic is a fake of its SDK, and Gemini a fake
-of its API under its own SDK, over a mock transport, whose models think the
-same way: Claude 5 and later think by default, and Gemini 2.5 and later count
-their thoughts against the cap. What a test checks is read as a value
-(``_outcome``), so a checkout without the fix fails at an assertion.
+request's limit as vLLM does, or against its own when the request carries
+none. Anthropic is a fake of its SDK, and Gemini a fake of its API under its
+own SDK, over a mock transport, whose models think the same way: Claude 5 and
+later think by default, and Gemini 2.5 and later count their thoughts against
+the limit. What a test checks is read as a value (``_outcome``), so a checkout
+without the fix fails at an assertion.
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ import types
 
 import pytest
 
+from utk_curio.backend.app.agents.application.turns import policy
 from utk_curio.backend.app.agents.infrastructure import providers
 from utk_curio.backend.app.agents.infrastructure.providers import ChatTurn, ProviderConfig
 from utk_curio.backend.app.projects.services import _user_dir_key
@@ -34,12 +40,8 @@ from utk_curio.backend.tests._support import llm_deployment
 from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents.test_output_cap import (
     CAP,
-    LIMIT,
-    LIMIT_WITH_ROOM,
     MESSAGE,
     PATHS,
-    ROOM,
-    WITH_ROOM,
     _attach,
     _ended,
     _last_turn,
@@ -50,6 +52,10 @@ from utk_curio.backend.tests.test_agents.test_output_cap import (
     _ThinkingModel,
 )
 
+#: The room a model seen thinking gets on top of a small request's limit
+#: (:data:`CAP` here), and that limit with it.
+ROOM = 8192
+WITH_ROOM = CAP + ROOM
 #: How long the model thinks before its reply: past the cap, inside the room.
 THOUGHT = 6000
 #: Past the cap and the room together.
@@ -73,22 +79,25 @@ def _is_title(asked: dict) -> bool:
 
 class _Thinker(_ModelServer):
     """A model that thinks before each reply, on a server that counts its
-    thinking against the request's cap, as vLLM counts gemma4's
+    thinking against the request's limit, as vLLM counts gemma4's, or against
+    its own *limit* when the request carries none (no limit when None)
     (:meth:`_ThinkingModel.reply_for`). Each round of the chat is
-    ``(thinking tokens, reply)``: a request whose cap cuts it gets the start
-    of the round, cut where the cap falls (``length``), and the same round is
+    ``(thinking tokens, reply)``: a request the limit cuts gets the start of
+    the round, cut where the limit falls (``length``), and the same round is
     asked again; a request with room for the whole round gets it whole
     (``stop``), and the next request is the next round. The title call gets
     :data:`TITLE` after *title_thinking* tokens of thinking. A request whose
-    cap passes *refuse_above* is refused with a 400, as vLLM refuses one whose
-    prompt and cap pass its context window."""
+    limit passes *refuse_above* is refused with a 400, as vLLM refuses one
+    whose prompt and limit pass its context window."""
 
-    def __init__(self, rounds, *, title_thinking: int = 0, refuse_above: int | None = None):
+    def __init__(self, rounds, *, title_thinking: int = 0, refuse_above: int | None = None,
+                 limit: int | None = None):
         super().__init__(())
         self.rounds = list(rounds)
         self.at = 0
         self.title_thinking = title_thinking
         self.refuse_above = refuse_above
+        self.limit = limit
 
     def answer(self, asked: dict) -> _Reply:
         self.requests.append(asked)
@@ -101,19 +110,20 @@ class _Thinker(_ModelServer):
         if _is_title(asked):
             return _ThinkingModel.reply_for(self.title_thinking, TITLE, cap)
         thinking, reply = self.rounds[min(self.at, len(self.rounds) - 1)]
-        answer = _ThinkingModel.reply_for(thinking, reply, cap)
+        answer = _ThinkingModel.reply_for(thinking, reply, cap or self.limit)
         if answer.finish == "stop":
             self.at += 1
         return answer
 
     @property
     def round_caps(self) -> list:
-        """The cap each call of the chat's rounds and of its delegates carried, in order."""
+        """The limit each call of the chat's rounds and of its delegates
+        carried, in order: None for a call that carried none."""
         return [asked.get("max_tokens") for asked in self.requests if not _is_title(asked)]
 
     @property
     def title_caps(self) -> list:
-        """The cap each title call carried, in order."""
+        """The limit each title call carried, in order."""
         return [asked.get("max_tokens") for asked in self.requests if _is_title(asked)]
 
 
@@ -141,81 +151,83 @@ def _spent(*tokens: int) -> dict:
 # -- a chat turn ----------------------------------------------------------------
 
 @pytest.mark.parametrize("path", PATHS)
-def test_a_model_that_thinks_past_the_cap_gets_its_whole_reply(
+def test_a_model_that_thinks_long_gets_its_whole_reply_in_one_request(
         client, user_and_token, tmp_curio, alice_project, thinker, path):
-    """The model thinks 6,000 tokens, past the cap's 4,096, then writes its
-    reply. The turn ended with the line that it spent its whole limit
-    thinking. Its first request is asked as before; the cap cuts it before a
-    word, so it is asked again with the room, and the whole reply comes. Both
-    requests' tokens are counted, and the record pins the room."""
+    """The model thinks 6,000 tokens, past the 4,096 a turn's request
+    carried, then writes its reply. The turn ended with the line that it
+    spent its whole limit thinking, and later was asked again with room. Its
+    request now carries no limit, so one request gets the whole reply; its
+    tokens are counted, and the record pins neither a limit nor a room."""
     server = thinker((THOUGHT, REPLY))
     _, token = user_and_token
     attachment_id = _attach(client, token, alice_project)
     ended = _ended(client, token, alice_project, attachment_id, path)
     assert ended.get("reply") == REPLY, f"the model that thought {THOUGHT:,} tokens never answered: {ended!r}"
     assert "cutAtOutputLimit" not in ended
-    assert server.round_caps == [CAP, WITH_ROOM]
+    assert server.round_caps == [None]
     saved = _last_turn(client, token, alice_project, attachment_id)
     assert saved["text"] == REPLY
     execution = saved["execution"]
     assert "cutAtOutputLimit" not in execution and "thinkingRoomRefused" not in execution, execution
-    assert execution["usage"] == _spent(CAP, THOUGHT + _ThinkingModel.tokens_of(REPLY))
-    assert execution["pins"]["policy"] == {"maxOutputTokens": CAP, "thinkingTokens": ROOM}
+    assert execution["usage"] == _spent(THOUGHT + _ThinkingModel.tokens_of(REPLY))
+    assert execution["pins"]["policy"] == {
+        "turnDeadlineS": policy.TURN_DEADLINE_S, "unchangedRounds": policy.UNCHANGED_ROUNDS,
+    }, execution["pins"]["policy"]
 
 
 @pytest.mark.parametrize("path", PATHS)
-def test_a_model_seen_thinking_is_asked_with_the_room_from_then_on(
+def test_a_model_seen_thinking_is_still_asked_with_no_limit(
         client, user_and_token, tmp_curio, alice_project, thinker, path):
-    """The model thinks 1,000 tokens, inside the cap, and answers whole: its
-    server streamed the thinking, so its endpoint is seen thinking. Its next
-    turn thinks 6,000 tokens and is asked with the room at once: one request,
-    and the whole reply."""
+    """The model thinks 1,000 tokens and answers whole: its server streamed
+    the thinking, so its endpoint is seen thinking. Its next turn thinks
+    6,000 tokens and is asked as the first was, with no limit, so it needs
+    no room: one request, and the whole reply."""
     server = thinker((1000, "J and K are in."), (THOUGHT, REPLY))
     _, token = user_and_token
     attachment_id = _attach(client, token, alice_project)
     first = _ended(client, token, alice_project, attachment_id, path)
     assert first.get("reply") == "J and K are in.", first
-    assert server.round_caps == [CAP]
+    assert server.round_caps == [None]
     second = _ended(client, token, alice_project, attachment_id, path)
     assert second.get("reply") == REPLY, f"the second turn never answered: {second!r}"
-    assert server.round_caps == [CAP, WITH_ROOM], "the endpoint seen thinking was not asked with the room at once"
+    assert server.round_caps == [None, None], "the endpoint seen thinking was asked with a limit"
 
 
 @pytest.mark.parametrize("path", PATHS)
-def test_a_model_that_thinks_past_the_room_still_says_it_was_cut(
+def test_a_model_that_thinks_past_its_servers_limit_still_says_it_was_cut(
         client, user_and_token, tmp_curio, alice_project, thinker, path):
-    """The model thinks past the cap and the room together. It is asked again
-    with the room and spends that thinking too: the turn ends with #1266's
-    line, which names the whole limit the request carried, and holds nothing
-    of the thinking."""
-    server = thinker((ENDLESS, REPLY))
+    """The model thinks past its server's own limit, 4,096 tokens here. Its
+    request carried no limit, so nothing asks it again with room: the turn
+    ends with #1266's line, which says the model was still thinking and
+    names no limit, and holds nothing of the thinking."""
+    server = thinker((ENDLESS, REPLY), limit=CAP)
     _, token = user_and_token
     attachment_id = _attach(client, token, alice_project)
     ended = _ended(client, token, alice_project, attachment_id, path)
-    assert ended.get("reply") == _message("turn.cut-while-thinking", limit=LIMIT_WITH_ROOM), ended
+    assert ended.get("reply") == _message("turn.cut-while-thinking-by-server"), ended
     assert ended.get("cutAtOutputLimit") is True
-    assert server.round_caps == [CAP, WITH_ROOM]
+    assert server.round_caps == [None]
     execution = _last_turn(client, token, alice_project, attachment_id)["execution"]
     assert execution.get("cutAtOutputLimit") is True
-    assert execution["usage"] == _spent(CAP, WITH_ROOM)
+    assert execution["usage"] == _spent(CAP)
 
 
 @pytest.mark.parametrize("path", PATHS)
-def test_a_model_that_does_not_think_is_asked_as_before(
+def test_a_model_that_does_not_think_is_asked_with_no_limit(
         client, user_and_token, tmp_curio, alice_project, thinker, path):
-    """No thinking: one request a turn, with the cap alone and no new field,
-    the title call with its own 16 tokens, and each reply as it came. Passes
-    without the fix too: a guard."""
+    """No thinking: one request a turn, with no limit and no new field, the
+    title call with its own 16 tokens, and each reply as it came."""
     server = thinker((0, REPLY), (0, "Both bars are drawn."))
     _, token = user_and_token
     attachment_id = _attach(client, token, alice_project)
     first = _ended(client, token, alice_project, attachment_id, path)
     second = _ended(client, token, alice_project, attachment_id, path)
     assert (first.get("reply"), second.get("reply")) == (REPLY, "Both bars are drawn.")
-    assert server.round_caps == [CAP, CAP]
+    assert server.round_caps == [None, None]
     assert server.title_caps == [TITLE_CAP]
     for asked in server.requests:
-        assert set(asked) == {"model", "messages", "stream", "stream_options", "max_tokens"}, sorted(asked)
+        limit = {"max_tokens"} if _is_title(asked) else set()
+        assert set(asked) == {"model", "messages", "stream", "stream_options", *limit}, sorted(asked)
 
 
 # -- a delegate and the title ---------------------------------------------------
@@ -224,8 +236,8 @@ def test_a_delegate_on_a_model_that_thinks_gets_its_whole_reply(client, user_and
     """The Node Builder, attached to node n1, hands n1's code to its content
     mode, whose model thinks 6,000 tokens before the code. The delegate failed
     with the line that it spent its whole limit thinking, and its code was
-    lost. Its request is asked again with the room and its code comes whole;
-    the chat's next round is asked with the room from the start."""
+    lost. Its request now carries no limit, as the chat's rounds do, so its
+    code comes whole in one request and lands in n1."""
     from utk_curio.backend.tests.test_agents import test_delegation as delegation_tests
 
     _, token = user_and_token
@@ -239,16 +251,17 @@ def test_a_delegate_on_a_model_that_thinks_gets_its_whole_reply(client, user_and
     code = "print('fixed')\n"
     server = thinker((0, delegation_tests._delegate_tail()), (THOUGHT, code), (0, "The print is fixed."))
     body = delegation_tests._run(client, token, project_id, attachment_id, message="fix the print").get_json()
-    cut = _message("delegate.cut-while-thinking", coord=delegation_tests.NB, limit=LIMIT)
+    cut = _message("delegate.cut-while-thinking-by-server", coord=delegation_tests.NB)
     entry = next((part for part in body.get("content") or [] if part["type"] == "delegation"), None)
     assert entry is not None and entry["status"] != "failed" and entry["summary"] != cut, (
         f"the delegate that thought {THOUGHT:,} tokens failed: {entry!r}")
+    assert entry["summary"] == "content written into node 'n1'", entry
     assert body.get("reply") == "The print is fixed.", body
     saved = _last_turn(client, token, project_id, attachment_id)
     (child,) = saved["execution"]["delegations"]
     assert (child["status"], child.get("cutAtOutputLimit")) == ("ok", None), child
-    assert child["usage"] == _spent(CAP, THOUGHT + _ThinkingModel.tokens_of(code))
-    assert server.round_caps == [CAP, CAP, WITH_ROOM, WITH_ROOM]
+    assert child["usage"] == _spent(THOUGHT + _ThinkingModel.tokens_of(code))
+    assert server.round_caps == [None, None, None]
 
 
 @pytest.mark.parametrize("turn_thinking, title_caps", [
@@ -276,31 +289,37 @@ def test_a_model_that_thinks_names_its_conversation(
 # -- a server that refuses the room ---------------------------------------------
 
 @pytest.mark.parametrize("protocol", ["fenced", "native"])
-def test_a_server_that_refuses_the_room_is_asked_as_before(
+def test_a_server_that_refuses_the_titles_room_is_asked_without_it(
         client, user_and_token, tmp_curio, alice_project, thinker, monkeypatch, protocol):
-    """The server's context window holds the cap but not the room: it refuses
-    the request that carries the room with a 400, as vLLM refuses one whose
-    prompt and cap pass its window. The turn is asked again as before and
-    says what it said before, that the model spent the cap thinking; its
-    record says the room was refused. The refusal is never read as one of the
+    """The server's context window holds the title's 16 tokens but not the
+    room on top of them: it refuses the title's request that carries the
+    room with a 400, as vLLM refuses one whose prompt and limit pass its
+    window. The title is asked again without the room, and the conversation
+    is named. A turn's request carries no limit, so the server never refuses
+    it and the turn has no room to be refused: its reply comes whole, and its
+    record says nothing of a room. The refusal is never read as one of the
     native tools, which the account would remember and run fenced from then
-    on, and the next turn is asked as before at once."""
+    on, and the next turn is asked as the first was."""
     from utk_curio.backend.app.agents.repositories import model_catalog
 
     if protocol == "native":
         monkeypatch.setattr(providers, "probe_native_tools",
                             lambda config, usage_out=None: (True, "the model called the tool it was offered", "called"))
-    server = thinker((THOUGHT, REPLY), refuse_above=CAP)
+    server = thinker((THOUGHT, REPLY), refuse_above=TITLE_CAP)
     user, token = user_and_token
     attachment_id = _attach(client, token, alice_project)
     ended = _ended(client, token, alice_project, attachment_id, "run")
-    assert ended.get("reply") == _message("turn.cut-while-thinking", limit=LIMIT), ended
+    assert ended.get("reply") == REPLY, ended
     execution = _last_turn(client, token, alice_project, attachment_id)["execution"]
-    assert execution.get("thinkingRoomRefused") is True, f"the record does not say the room was refused: {execution!r}"
+    assert "thinkingRoomRefused" not in execution, f"the record says a turn with no room had it refused: {execution!r}"
     assert (execution["pins"].get("toolProtocol"), execution["pins"].get("nativeToolsRefused")) == (protocol, None)
-    assert server.round_caps == [CAP, WITH_ROOM, CAP]
+    assert server.round_caps == [None]
+    assert server.title_caps == [TITLE_CAP + TITLE_ROOM, TITLE_CAP], "the title was not asked again without the room"
+    listed = client.get(f"/api/agents/projects/{alice_project}/attachments", headers=_auth(token)).get_json()
+    named = [record.get("title") for record in listed["attachments"] if record.get("attachmentId") == attachment_id]
+    assert named == [TITLE], f"the conversation whose title's room was refused is not named: {named!r}"
     _ended(client, token, alice_project, attachment_id, "run")
-    assert server.round_caps == [CAP, WITH_ROOM, CAP, CAP], "the endpoint that refused the room was asked with it again"
+    assert server.round_caps == [None, None], "the turn after the refusal was asked with a limit"
     if protocol == "native":
         endpoint = server.config()
         remembered = model_catalog.remembered_chat_capabilities(
@@ -404,9 +423,10 @@ class _Gemini:
 
 
 def _turn_on(cfg: ProviderConfig, path: str, usage: dict):
-    """The turn *cfg*'s model answers :data:`MESSAGE` with on *path*, offered
-    the room, as ``(text, stop reason, the cap its answer carried)``, or the
-    error it raised as a value."""
+    """The answer *cfg*'s model gives :data:`MESSAGE` on *path*, asked as a
+    small request is, with its own limit (:data:`CAP`) and offered the room,
+    as ``(text, stop reason, the limit its answer carried)``, or the error it
+    raised as a value."""
     asked = [{"role": "user", "content": MESSAGE}]
     if path == "whole":
         turn = _outcome(lambda: providers.run_chat_turn(cfg, asked, CAP, usage, thinking_tokens=ROOM))
@@ -424,9 +444,9 @@ def _turn_on(cfg: ProviderConfig, path: str, usage: dict):
 @pytest.mark.parametrize("path", ["whole", "streamed"])
 def test_claude_that_thinks_past_the_cap_gets_its_whole_reply(monkeypatch, path):
     """Claude 5 and later think by default, and their thinking counts toward
-    ``max_tokens``: past the cap, the reply came back with no text, cut. The
-    reply holds a thinking block and nothing else, so it is asked again with
-    the room, and both requests' tokens are counted."""
+    ``max_tokens``: past a small request's limit, the reply came back with no
+    text, cut. The reply holds a thinking block and nothing else, so it is
+    asked again with the room, and both requests' tokens are counted."""
     claude = _Claude(THOUGHT, REPLY)
     monkeypatch.setitem(sys.modules, "anthropic", claude.module())
     cfg = ProviderConfig(api_key="k", api_type="anthropic", base_url="", model="claude-opus-5-5")
@@ -440,10 +460,11 @@ def test_claude_that_thinks_past_the_cap_gets_its_whole_reply(monkeypatch, path)
 @pytest.mark.parametrize("path", ["whole", "streamed"])
 def test_gemini_that_thinks_past_the_cap_gets_its_whole_reply(monkeypatch, path):
     """Gemini 2.5 and later count their thoughts against
-    ``max_output_tokens``: past the cap, the reply had no part, and with
-    google-generativeai reading its text raised. A reply the cap cut before
-    a word is asked again with the room, and both requests' tokens are
-    counted, their thoughts among them, which Gemini bills as output."""
+    ``max_output_tokens``: past a small request's limit, the reply had no
+    part, and with google-generativeai reading its text raised. A reply the
+    limit cut before a word is asked again with the room, and both requests'
+    tokens are counted, their thoughts among them, which Gemini bills as
+    output."""
     gemini = _Gemini(THOUGHT, REPLY)
     gemini.serve(monkeypatch)
     cfg = ProviderConfig(api_key="k", api_type="gemini", base_url="", model="gemini-2.5-pro")
