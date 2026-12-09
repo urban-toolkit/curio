@@ -54,10 +54,9 @@ FROM, TO, ALSO = "8", "9", "10"
 #: How the words of a copy whose files find no room end.
 NO_ROOM = f" could not be copied: {os.strerror(errno.ENOSPC)}."
 
-#: Why a request that meets an account whose folder the server's start has
-#: not handed to its system account yet is refused, and how the words of
-#: such a copy end.
-HANDED_OVER_AS_IT_STARTS = "the server is handing each account its files as it starts. Try again in a few minutes"
+#: Why a request that meets an account whose folder is not its system
+#: account's yet is refused, and how the words of such a copy end.
+HANDED_OVER_AS_IT_STARTS = "an account's files are not ready yet. The server hands each account its files as it starts"
 NOT_HANDED_OVER = f" could not be copied: {HANDED_OVER_AS_IT_STARTS}."
 
 
@@ -374,9 +373,9 @@ def _an_owners_apply(dir_names, dataset_id, name, **request):
 def test_save_a_copy_from_an_account_not_handed_over_yet_says_so_and_puts_nothing(confined, tmp_path):
     """Save a copy of a dataflow of an account whose folder the server's
     start has not handed to its system account yet, into an account whose
-    folder is its own, refuses with 409, in words that say the server is
-    handing each account its files as it starts: the runs' folders the rows
-    name are never read as nothing to bring, so no row is pointed at a copy
+    folder is its own, refuses with 409, in words that say an account's
+    files are not ready yet: the runs' folders the rows name are never read
+    as nothing to bring, so no row is pointed at a copy
     that was never made, and nothing is put in the account it copies into."""
     from utk_curio.backend.app.datasets.install import carry
 
@@ -460,8 +459,8 @@ def test_an_owners_apply_of_a_collection_into_her_account_not_handed_over_yet_sa
 def test_an_add_into_an_account_not_handed_over_yet_says_so_and_puts_nothing(confined, tmp_path):
     """An add of a published dataset into an account whose folder the
     server's start has not handed to its system account yet refuses with
-    409, in words that say the server is handing each account its files as
-    it starts, and puts no run's folder in it."""
+    409, in words that say an account's files are not ready yet, and puts no
+    run's folder in it."""
     from utk_curio.backend.app.datasets.install import carry
 
     _run(FROM, confined)
@@ -478,9 +477,9 @@ def test_an_add_into_an_account_not_handed_over_yet_says_so_and_puts_nothing(con
 def test_a_publish_from_an_account_not_handed_over_yet_says_so_and_keeps_nothing(confined, tmp_path):
     """A publish of a dataset whose rows name a run's folder of an account
     whose folder the server's start has not handed to its system account yet
-    refuses with 409, in words that say the server is handing each account
-    its files as it starts: the run's folder is never read as nothing to
-    bring, and nothing is kept for the dataset."""
+    refuses with 409, in words that say an account's files are not ready
+    yet: the run's folder is never read as nothing to bring, and nothing is
+    kept for the dataset."""
     from utk_curio.backend.app.datasets.install import carry
 
     _run(FROM, confined)
@@ -496,8 +495,8 @@ def test_a_publish_from_an_account_not_handed_over_yet_says_so_and_keeps_nothing
 def test_a_derived_file_of_an_account_not_handed_over_yet_answers_503_in_words_that_say_so(confined, tmp_path):
     """A file a run derived, looked for in the media folder of an account
     whose folder the server's start has not handed to its system account
-    yet, answers 503 in words that say the server is handing each account
-    its files as it starts, never that the file has not been made; looked
+    yet, answers 503 in words that say an account's files are not ready yet,
+    never that the file has not been made; looked
     for in an account whose folder is its own, a file that is not there has
     not been made."""
     from types import SimpleNamespace
@@ -545,9 +544,8 @@ def test_an_unpublish_that_copies_into_a_publisher_not_handed_over_yet_says_so_w
 ):
     """An unpublish that copies the entry into the store of its publisher,
     whose folder the server's start has not handed to her system account
-    yet, refuses with 409, as an add does, in words that say the server is
-    handing each account its files as it starts, and leaves the entry in
-    the Data Catalog."""
+    yet, refuses with 409, as an add does, in words that say an account's
+    files are not ready yet, and leaves the entry in the Data Catalog."""
     from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
     from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.projects.services import _user_dir_key

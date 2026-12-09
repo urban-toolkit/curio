@@ -194,10 +194,9 @@ def _cached(store: str, dataset_id: str, row: IndexRow, provider) -> Located:
     folder, when one is there (``cache_collection.cached_names``); else as a
     file that is not on this machine, which the bucket *provider* serves.
     Not there while *store*'s folder is not that account's own yet, a file
-    no bucket serves, a service's, answers 503, in words that say the server
-    is handing each account its files as it starts
-    (:class:`FolderBeingHandedOver`), never that it is not on this
-    machine."""
+    no bucket serves, a service's, answers 503, in words that say an
+    account's files are not ready yet (:class:`FolderBeingHandedOver`),
+    never that it is not on this machine."""
     from utk_curio.backend.app.discovery.application import cache_collection
 
     names = cache_collection.cached_names(store, dataset_id, row.file_id, row.ext)
@@ -230,9 +229,9 @@ def _locate_derived(
     link (``media_dirs.media_file_status``): a link where the file belongs,
     or anything else that is not a regular file, is not found. Not found
     where the folder of an account it looked in is not that account's own
-    yet, it answers 503, in words that say the server is handing each
-    account its files as it starts (:class:`FolderBeingHandedOver`), never
-    that the file has not been made."""
+    yet, it answers 503, in words that say an account's files are not ready
+    yet (:class:`FolderBeingHandedOver`), never that the file has not been
+    made."""
     from utk_curio.sandbox.util.collections import derived_id, derived_relpath, derived_type
 
     source = rows.get(source_id)

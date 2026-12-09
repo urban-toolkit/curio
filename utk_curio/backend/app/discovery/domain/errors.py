@@ -85,12 +85,11 @@ class StorageUnavailable(DiscoveryError):
 
 class FolderBeingHandedOver(DiscoveryError):
     """What is read or written in the media folder of an account whose folder
-    the server's start has not handed to its system account yet
-    (``media_dirs.handed_over``), which a few minutes later may be, in words
-    that say so (``media_dirs.HANDING_OVER``).
+    is not its system account's yet (``media_dirs.handed_over``), in words
+    that say its files are not ready yet (``media_dirs.HANDING_OVER``).
 
     503, as for :class:`StorageUnavailable`: nothing the caller sent was
-    wrong, and asking again once the start has handed the folder over
+    wrong, and asking again once a start has handed the folder over
     succeeds.
     """
 

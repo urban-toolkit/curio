@@ -299,8 +299,8 @@ def refusal(exc: Exception) -> str | None:
     """Why an Apply that raised *exc* refused, in the words the owner is told;
     None for a fault that is no refusal. An ``OSError`` is told by its reason
     alone, so the words name no path of the server, and an account's folder
-    that is not its own yet by the server's start handing it over
-    (``media_dirs.HANDING_OVER``)."""
+    that is not its own yet by words that say an account's files are not
+    ready yet (``media_dirs.HANDING_OVER``)."""
     from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.isolation import exec_folders

@@ -1804,9 +1804,11 @@ Five design points worth knowing:
   with why. `exec-scratch/.accounts`, written once every account is done and
   nothing past runs left stays, says no later start needs to. A request that
   meets an account's folder before its hand-over
-  (`exec_folders.NotHandedOver`) says the server is handing each account its
-  files as it starts (`media_dirs.HANDING_OVER`), and never reads the folder
-  as empty: an add, a publish and an owner's Apply are refused with 409
+  (`exec_folders.NotHandedOver`), while a start's pass runs or after one
+  that left the account, says an account's files are not ready yet and that
+  the server hands each account its files as it starts
+  (`media_dirs.HANDING_OVER`), and never reads the folder as empty: an add,
+  a publish and an owner's Apply are refused with 409
   (`carry.FilesNotCopied`), and an unpublish, which copies the dataset into
   its publisher's store, and a dataset's delete, before anything of it goes,
   with 409 too (`DatasetCatalogError`); an open and Save a copy say so for
