@@ -23,8 +23,8 @@ them added to their own copy of a dataflow (``projects/visitor_copies.py``)
 lists for that guest alone, and goes with the copy (:func:`drop_dataflow_outputs`).
 So does a file one of them imported or a dataset they downloaded, whose name
 holds the guest (``imported.<visitor>.x<id>``), and it goes when the server
-starts, with what Curio made from its files, at the first start where the
-account's folder is its own (:func:`drop_uploads`).
+starts, with what Curio made from its files, at the first start whose drop
+finds the shared guest account's folder its own (:func:`drop_uploads`).
 """
 
 from __future__ import annotations
