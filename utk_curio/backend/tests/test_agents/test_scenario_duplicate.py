@@ -284,6 +284,34 @@ class TestScenarioDuplicate:
         )
         assert any(line.endswith("Height factor: 3") for line in card["lines"]), card["lines"]
 
+    def test_values_given_as_an_empty_map_set_none_as_a_call_without_values(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        user, token = user_and_token
+        project, att = _example(client, user, token, SCENARIOS)
+        before = _saved(client, token, project)
+        [twice] = [s for s in before["scenarios"] if s["name"] == "Twice as tall"]
+        held = _by_id(before)[TWICE_SHADOWS]["metadata"]["widgets"]
+
+        body, calls = _ask(client, token, project, att, monkeypatch, [
+            _tail("scenario.duplicate", scenario="Twice as tall", values={}),
+            "Copied it.",
+        ], message="copy the scenario Twice as tall")
+        # The call is not refused: the copy lands in its round.
+        cards = _cards(body)
+        assert len(cards) == 1, _tool_results(calls[-1], "scenario.duplicate")
+        [card] = cards
+        assert (card["tool"], card["kind"], card["status"]) == ("scenario.duplicate", "scenario", "applied")
+        flow = _saved(client, token, project)
+        [twin] = [n for n in flow["nodes"] if _lineage(n)[-1:] == [TWICE_SHADOWS]]
+        # No value is set: the copy holds its original's widget at its
+        # original's value, and the card names no value.
+        assert twin["metadata"]["widgets"] == held
+        [made] = [s for s in flow["scenarios"] if twin["id"] in s["nodes"]]
+        assert len(made["nodes"]) == len(twice["nodes"])
+        assert card["lines"][0] == f"{made['name']} · a copy of Twice as tall"
+        assert len(card["lines"]) == 2, card["lines"]
+
 
 class TestAPlanGrowsTheCopy:
     def test_the_plan_puts_a_height_step_in_the_copy_moves_its_connections_and_its_undo_takes_the_plan_back(

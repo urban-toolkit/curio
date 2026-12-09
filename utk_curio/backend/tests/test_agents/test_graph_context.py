@@ -6,10 +6,11 @@ For the reads that take it (``graphContext``, ``dataflowContext``, and
 ``targetContext`` away from a node), the run route adds the text dataflow.read
 answers with: each node's id, type, title and goal, the length of its code but
 not the code, every connection and the scenarios, fitted to the context's
-bound. A node nobody saved is in it, the whole dataflow an older tab sends is
-left out, and the Dataflow Builder reads a node's code with node.read. A Node
-Builder on a node is still told that node's code, and an evaluation's run is
-told the graph through the same route.
+bound, or left out whole with a line that says so when even its connections
+do not fit beside a long snapshot. A node nobody saved is in it, the whole
+dataflow an older tab sends is left out, and the Dataflow Builder reads a
+node's code with node.read. A Node Builder on a node is still told that node's
+code, and an evaluation's run is told the graph through the same route.
 
 New names are read inside each test, so this module imports on a checkout
 without them and each test fails on its own.
@@ -29,6 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 CROWN_HEIGHTS = REPO_ROOT / "docs" / "examples" / "dataflows" / "crown-heights-1550-bedford-shadow.json"
 BUILDER = "agent.curio.dataflow-builder@1"
 NODE_BUILDER = "agent.curio.node-builder@1"
+RESEARCHER = "agent.curio.researcher@1"
 #: "List the year's sun steps", a Python node of Crown Heights.
 SUN_STEPS = "3c72fe30-65b0-5a65-a3a6-3ee0d55ca00b"
 #: A line of the sun steps' code, and a line of other nodes' code, each found
@@ -268,6 +270,77 @@ def test_a_graph_past_the_contexts_bound_is_fitted_within_it_whole(client, user_
     graph = _graph(calls[0])
     assert graph["elided"], "a graph fitted to the bound says what it left out"
     assert len(graph["edges"]) == len(edges)
+
+
+def _researcher_on_a_long_node(client, user, token, monkeypatch, snapshot_chars: int) -> tuple[str, str, int, str]:
+    """A Researcher's context on the first node of a chain of 401 nodes and
+    400 connections, whose snapshot, which the tab sends with the node's
+    whole code, is *snapshot_chars* long: ``(context, snapshot, room,
+    least)``, *room* what the context's bound leaves the graph after the
+    snapshot and *least* the graph shed of all it can shed."""
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.agents.application.turns import canvas_context, policy
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    nodes = [{"id": f"node-{i:04d}", "type": "curio.builtin/python-computation", "title": f"Step {i}",
+              "goal": "g" * 300, "content": "x = 1", "x": 0, "y": 0} for i in range(401)]
+    edges = [{"id": f"e{i}", "source": f"node-{i:04d}", "target": f"node-{i + 1:04d}",
+              "sourceHandle": "out", "targetHandle": "in"} for i in range(400)]
+    shown = {"id": nodes[0]["id"], "type": nodes[0]["type"], "goal": nodes[0]["goal"], "content": "",
+             "current_input": "no upstream input (declared: DEFAULT)",
+             "current_output": "never-executed (declared: DEFAULT)"}
+    bare = len("Target node: " + json.dumps(shown, separators=(",", ":")))
+    nodes[0]["content"] = shown["content"] = "#" * (snapshot_chars - bare)
+    snapshot = "Target node: " + json.dumps(shown, separators=(",", ":"))
+    assert len(snapshot) == snapshot_chars
+    project_id = _project(client, token, {"dataflow": {"name": "Long", "nodes": nodes, "edges": edges}}, "Long")
+    calls = _model(monkeypatch)
+    att_id = _attached(client, token, project_id, RESEARCHER, {"kind": "node", "targetId": nodes[0]["id"]})
+    _run(client, token, project_id, att_id, message="What does this step compute?", context=snapshot)
+    room = policy.CONTEXT_MAX_CHARS - len(canvas_context.graph_frame()) - 1 - (snapshot_chars + 1)
+    least = tools.dataflow_view(_user_dir_key(user), project_id, bound=0)
+    return _context(calls[0]), snapshot, room, least
+
+
+def test_a_graph_whose_connections_do_not_fit_beside_a_long_snapshot_is_left_out_whole_and_a_line_says_so(
+        client, user_and_token, tmp_curio, monkeypatch):
+    from utk_curio.backend.app.agents.application.turns import canvas_context, policy
+    from utk_curio.backend.app.agents.domain import agent_text
+
+    user, token = user_and_token
+    context, snapshot, room, least = _researcher_on_a_long_node(client, user, token, monkeypatch, 100_000)
+    # The graph shed of all it can shed, its 400 connections and the rest,
+    # still passes the room the snapshot leaves it.
+    assert len(least) > room > 0, (len(least), room)
+    # Nothing is cut: the context is within its bound, and holds neither the
+    # graph nor the line that says the bound cut it.
+    assert len(context) <= policy.CONTEXT_MAX_CHARS, len(context)
+    assert canvas_context.graph_frame() not in context
+    assert agent_text.message("turn.context-truncated") not in context
+    # A line says the graph is left out and that dataflow.read reads it,
+    # then the snapshot follows whole: its JSON parses.
+    line = agent_text.message("turn.graph-left-out")
+    assert "dataflow.read" in line
+    assert context == line + "\n" + snapshot
+    told = json.loads(context.split("\n", 1)[1][len("Target node: "):])
+    assert told == json.loads(snapshot[len("Target node: "):]) and told["id"] == "node-0000"
+
+
+def test_beside_a_snapshot_past_the_bound_the_graph_is_left_out_and_its_line_stays(
+        client, user_and_token, tmp_curio, monkeypatch):
+    from utk_curio.backend.app.agents.application.turns import canvas_context, policy
+    from utk_curio.backend.app.agents.domain import agent_text
+
+    user, token = user_and_token
+    context, snapshot, _room, _least = _researcher_on_a_long_node(client, user, token, monkeypatch, 130_000)
+    # The snapshot alone passes the bound, so no part of the graph is in the
+    # context; a line before the snapshot says it is left out, which the
+    # bound's cut of the snapshot leaves in place.
+    assert canvas_context.graph_frame() not in context
+    assert not context.startswith("Target node: "), context[:200]
+    line = agent_text.message("turn.graph-left-out")
+    cut = agent_text.message("turn.context-truncated")
+    assert context == line + "\n" + snapshot[:policy.CONTEXT_MAX_CHARS - len(line) - 1] + "\n" + cut
 
 
 def test_an_evaluations_run_on_the_canvas_is_told_the_graph_as_a_browsers_run_is(

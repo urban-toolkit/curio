@@ -574,6 +574,16 @@ describe("#662: a plan's widgets, copies and scenarios reach the live canvas", (
     act(() => notifyAgentCanvasMutation({ kind: "graph-created", planId: "plan-none", nodes: [], edges: [] }));
     expect(mockSetScenarios).not.toHaveBeenCalled();
   });
+
+  it("a plan that saves no scenario and takes none away lands on a canvas whose context holds no scenarios", () => {
+    // A canvas whose operations are stood in for, as the bridge's integration
+    // suite stands them in, holds no scenarios list.
+    mockScenarios.current = undefined as never;
+    render(<Host />);
+    act(() => notifyAgentCanvasMutation({ kind: "graph-created", planId: "plan-bare", nodes: [COPY], edges: [] }));
+    expect(mockCreateCodeNode).toHaveBeenCalledTimes(1);
+    expect(mockSetScenarios).not.toHaveBeenCalled();
+  });
 });
 
 describe("graph-created removals (dev/59)", () => {
@@ -649,6 +659,30 @@ describe("plan-removals (a node an agent added, undone)", () => {
     act(() => notifyAgentCanvasMutation(removals("undo:c2")));
     expect(mockApplyReviewedRemovals).toHaveBeenCalledTimes(1);
     expect(mockApplyReviewedRemovals).toHaveBeenCalledWith([], ["edge-1"]);
+  });
+
+  it("an Undo of a scenario's copy takes the copy's scenario off the canvas with its nodes, and leaves the others", () => {
+    const kept = { id: "s-own", name: "Baseline", color: "#2f8f4a", nodes: ["n0"] };
+    const copied = { id: "s-copy", name: "Scenario 1", color: "#3567c7", nodes: ["old-loader"] };
+    mockScenarios.current = [kept, copied];
+    mockGetNodes.mockReturnValue([{ id: "old-loader" }, { id: "n0" }]);
+    render(<Host />);
+    act(() =>
+      notifyAgentCanvasMutation({
+        kind: "plan-removals", planId: "undo:c3", removedNodeIds: ["old-loader"], removedEdgeIds: ["edge-1"],
+        removedScenarioIds: ["s-copy"],
+      }),
+    );
+    expect(mockApplyReviewedRemovals).toHaveBeenCalledWith(["old-loader"], ["edge-1"]);
+    expect(mockSetScenarios).toHaveBeenCalledTimes(1);
+    expect(mockSetScenarios).toHaveBeenCalledWith([kept]);
+  });
+
+  it("an Undo that takes no scenario away leaves the canvas's scenarios alone", () => {
+    mockScenarios.current = [{ id: "s-own", name: "Baseline", color: "#2f8f4a", nodes: ["n0"] }];
+    render(<Host />);
+    act(() => notifyAgentCanvasMutation(removals("undo:c4")));
+    expect(mockSetScenarios).not.toHaveBeenCalled();
   });
 });
 
