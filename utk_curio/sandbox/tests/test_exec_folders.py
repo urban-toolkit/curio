@@ -541,6 +541,34 @@ def test_a_work_folder_at_its_mode_is_not_given_it_again(tmp_path, monkeypatch):
         exec_folders.prepare_account(work)
 
 
+@pytest.mark.parametrize("ends", ["it-returns", "it-raises"])
+def test_a_preparation_keeps_no_lock_of_its_account_once_it_ends(tmp_path, monkeypatch, ends):
+    """A run's preparation of an account's folders holds the account's lock
+    while it lays them out, and once it ends, by its return or by a raise,
+    the sandbox keeps nothing of that lock for the account."""
+    scratch = exec_folders.prepare_holders(tmp_path / "curio" / "data")
+    work = os.path.join(scratch, "users", "75")
+    laid_out = exec_folders.users_folder
+    held = []
+
+    def users_folder(*args, **kwargs):
+        held.append("75" in exec_folders._PREPARING)
+        if ends == "it-raises":
+            raise OSError(errno.EIO, "Input/output error")
+        return laid_out(*args, **kwargs)
+
+    monkeypatch.setattr(exec_folders, "users_folder", users_folder)
+
+    if ends == "it-raises":
+        with pytest.raises(OSError, match="Input/output error"):
+            exec_folders.prepare_account(work)
+    else:
+        assert exec_folders.prepare_account(work) == work
+
+    assert held == [True], "the preparation did not hold its account's lock while it laid out the folders"
+    assert "75" not in exec_folders._PREPARING, "the account's lock is kept after its preparation ended"
+
+
 def test_a_take_removes_a_file_of_several_names_whoever_its_owner(tree):
     """A take makes a file of one name this process's own, with no write
     for group or others, and removes a file of several names, this
