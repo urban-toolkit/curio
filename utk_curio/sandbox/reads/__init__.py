@@ -16,14 +16,21 @@
 Either way the caller gets a :class:`ReadResult`, or :class:`ReadRefused`
 with the status and words to answer, or :class:`ReadFailed` when the read's
 process ended without a result: :class:`ReadStopped` when it was stopped,
-over its memory budget among others. A read that cannot be made now, its
-folder or its process not made, or its process not confined, is refused 503
-``runner-unavailable``, as a read is when the zygote cannot start
-(``api._read_isolation``): it says nothing of the files the read was to read.
+over its memory budget among others. A read that cannot be made now is
+refused 503 ``runner-unavailable``, as a read is when the zygote cannot
+start (``api._read_isolation``): it says nothing of the files the read was
+to read. That is a read whose folder is not made, or one of whose files
+cannot be taken open now (:func:`held_file`; :data:`CANNOT_OPEN_NOW`: out
+of open files or memory, or a bucket's mount gone), with isolation on as
+with it off, and with isolation on, one whose process is not made or not
+confined, or whose result cannot be opened now. A route that sends a file
+a read made answers so too when it cannot open that file now
+(``api._streamed``).
 """
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import shutil
 
@@ -327,9 +334,30 @@ def _open_result(folder, name, most):
     return handle
 
 
+#: The errors of an open that cannot be made now, which asking again later
+#: can make: out of open files (``EMFILE``, ``ENFILE``) or of memory
+#: (``ENOMEM``), or a bucket's mount gone (``ENOTCONN``). A read whose file
+#: it takes open (:func:`open_held`), whose result (:func:`read_result`), or
+#: whose file it made, opened to be sent (``api._streamed``), meets one is
+#: refused 503 ``runner-unavailable``, as one whose folder cannot be made
+#: now is (:func:`_read_in_a_child`): it says nothing of the file.
+CANNOT_OPEN_NOW = frozenset({errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOTCONN})
+
+
+def not_opened_now(name, error) -> ReadRefused:
+    """The refusal of a read whose *name* met *error*, one of
+    :data:`CANNOT_OPEN_NOW`, as it opened: 503 ``runner-unavailable``,
+    saying why."""
+    return ReadRefused(503, "runner-unavailable", f"{name} could not be opened now: {error.strerror or error}")
+
+
 def read_result(folder) -> dict:
     """The manifest a read's child left in *folder*, read and checked as
-    hostile input (``protocol.parse_read_result``)."""
+    hostile input (``protocol.parse_read_result``). Raises
+    :class:`ReadFailed` for one that is not there, that cannot be opened or
+    that does not parse, and :class:`ReadRefused`, 503
+    ``runner-unavailable``, for one that cannot be opened now
+    (:data:`CANNOT_OPEN_NOW`)."""
     from utk_curio.sandbox.isolation import protocol
     from utk_curio.sandbox.isolation.child import RESULT_FILENAME
 
@@ -339,7 +367,11 @@ def read_result(folder) -> dict:
         with _open_result(folder, RESULT_FILENAME, protocol.MAX_MANIFEST_BYTES) as handle:
             raw = handle.read(protocol.MAX_MANIFEST_BYTES + 1)
         return protocol.parse_read_result(raw)
-    except (OSError, protocol.ProtocolError) as exc:
+    except OSError as exc:
+        if exc.errno in CANNOT_OPEN_NOW:
+            raise not_opened_now("This read's result", exc) from exc
+        raise ReadFailed(f"The sandbox refused what this read returned: {exc}") from exc
+    except protocol.ProtocolError as exc:
         raise ReadFailed(f"The sandbox refused what this read returned: {exc}") from exc
 
 
@@ -462,12 +494,17 @@ STAGED_FILE = "staged-file"
 def _read_here(kind, inputs, options) -> ReadResult:
     """:func:`read` with isolation off: the kind's function in this process,
     on the inputs as this process reads them. An input that cannot be read is
-    the read's refusal, as it is in a child (:func:`run_in_a_child`)."""
+    the read's refusal, as it is in a child (:func:`run_in_a_child`), and a
+    read whose folder cannot be made is refused 503 ``runner-unavailable``,
+    as one made in a child is (:func:`_read_in_a_child`)."""
     from utk_curio.sandbox.isolation import supervisor
     from utk_curio.sandbox.util.parsers import _shared_data_dir
     from utk_curio.sandbox.util.rasters import close_datasets
 
-    folder = supervisor.make_scratch_dir(str(_shared_data_dir()))
+    try:
+        folder = supervisor.make_scratch_dir(str(_shared_data_dir()))
+    except OSError as exc:
+        raise ReadRefused(503, "runner-unavailable", f"Could not make a folder for this read: {exc}") from exc
     files = [item["path"] for item in inputs if "path" in item]
     done = False
     try:
@@ -543,10 +580,11 @@ def _read_in_a_child(kind, inputs, options, config, identity) -> ReadResult:
     """:func:`read` with isolation on, its child switched to *identity*
     (:func:`_child_identity`), the system account of the account it is made
     for where each account runs as one of its own, else None. A read whose
-    folder or process cannot be made, or whose process the sandbox could not
-    confine (the death :data:`READ_DEATH_WORDS` calls ``refused``), is
-    refused 503 ``runner-unavailable`` in words that say why: it cannot be
-    made now, and asking again later can make it."""
+    folder or process cannot be made, whose process the sandbox could not
+    confine (the death :data:`READ_DEATH_WORDS` calls ``refused``), or whose
+    result cannot be opened now (:func:`read_result`), is refused 503
+    ``runner-unavailable`` in words that say why: it cannot be made now, and
+    asking again later can make it."""
     from utk_curio.sandbox.isolation import protocol, runner, supervisor
     from utk_curio.sandbox.util.parsers import _shared_data_dir
 
@@ -711,7 +749,9 @@ def open_held(path, beneath, *, account=None) -> int:
     account runs as one of its own (:func:`_child_identity`), else by the
     execution account (``Folder.open_fd``). Raises :class:`ReadRefused`: 403
     for a path that is not below *beneath*, 404 for a file that is not
-    there, 422 ``unreadable`` for anything else."""
+    there, 503 ``runner-unavailable`` for one that cannot be opened now
+    (:data:`CANNOT_OPEN_NOW`: out of open files among the reasons), which
+    says nothing of the file, and 422 ``unreadable`` for anything else."""
     from utk_curio.sandbox.isolation import exec_folders
 
     names = _names_below(str(path), str(beneath))
@@ -732,6 +772,8 @@ def open_held(path, beneath, *, account=None) -> int:
             "or lies in a folder node code may change.",
         ) from None
     except OSError as exc:
+        if exc.errno in CANNOT_OPEN_NOW:
+            raise not_opened_now(names[-1], exc) from None
         raise ReadRefused(422, "unreadable", f"{names[-1]} could not be opened: {exc.strerror or exc}") from None
 
 

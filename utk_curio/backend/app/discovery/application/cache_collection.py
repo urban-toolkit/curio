@@ -604,8 +604,9 @@ def _read_cached_details(user_key: str, dataset: dict[str, Any], describe=None) 
     ``probe_error``, with isolation on as with it off
     (``reads.ended_without_a_result``, ``test_media_reads.py``'s
     ``test_a_cached_file_whose_read_ends_without_a_result_says_why``); one
-    whose read could not be made now (``reads.not_made_now``), the sandbox
-    unable to start or confine it, is left for a later cache too. Each
+    whose read could not be made now (``reads.not_made_now``), not started
+    or not confined, or its file or its result not opened now, is left for
+    a later cache too. Each
     read is made for *user_key*'s account, the hosted guests' for the shared
     guest account's cache (``exec_collections.read_account``).
     *describe* then gets the collection as written and what its block says

@@ -979,6 +979,36 @@ def test_a_reads_file_that_cannot_be_opened_answers_read_failed(tmp_path, made):
     assert not folder.exists(), "the read's folder is still there"
 
 
+@pytest.mark.parametrize("error", ["EMFILE", "ENFILE", "ENOMEM", "ENOTCONN"])
+def test_a_reads_file_that_cannot_be_opened_now_answers_503(monkeypatch, tmp_path, error):
+    """A route's answer of a file its read made that cannot be opened now,
+    out of open files or of memory, or a bucket's mount gone, is 503
+    ``runner-unavailable``, as a read that cannot be made now is, in words
+    that say why, and the read's folder goes at once."""
+    import errno
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.util import output_files
+
+    number = getattr(errno, error)
+    folder = tmp_path / "read"
+    folder.mkdir()
+    (folder / reads.RASTER_FILE).write_bytes(b"cells")
+    result = reads.ReadResult(str(folder), None, [{"name": reads.RASTER_FILE, "size": 5, "media_type": "image/tiff"}])
+
+    def unopened(*_args, **_kwargs):
+        raise OSError(number, os.strerror(number))
+
+    monkeypatch.setattr(output_files, "open_regular_file", unopened)
+    with api.app.test_request_context("/raster"):
+        response, status = api._streamed(result, reads.RASTER_FILE, mimetype="image/tiff")
+
+    assert (status, response.get_json()["error"]) == (503, "runner-unavailable"), response.get_json()
+    assert response.get_json()["message"] == f"What this read made could not be opened now: {os.strerror(number)}"
+    assert not folder.exists(), "the read's folder is still there"
+
+
 def test_a_streamed_reads_folder_is_gone_once_its_response_exists(tmp_path):
     """A route's answer of a file its read made is streamed from that file,
     open, and the read's folder is gone once the response exists, before

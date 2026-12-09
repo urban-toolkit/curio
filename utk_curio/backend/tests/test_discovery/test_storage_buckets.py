@@ -168,6 +168,69 @@ def bucket_corpus(tmp_path, monkeypatch, discovery_dir):
     return root
 
 
+def _a_thumbnails_url(client, auth, thumbnail_of):
+    """The URL of the thumbnail of a file of :func:`bucket_corpus`'s bucket
+    that is not on this machine, as *thumbnail_of* names it:
+    ``a-collections-file``, an image of the collection its pictures are
+    added as, not cached (``media.thumbnail``); ``a-sample``, the raster of
+    its listing's tiles (``media.sample_thumbnail``)."""
+    import pandas as pd
+
+    if thumbnail_of == "a-sample":
+        listing(client, auth, "source.example.bucket@1")
+        return "/api/discovery/sources/source.example.bucket@1/thumbnails/0/tiles"
+    job = add(client, auth, "source.example.bucket@1", "pics")
+    assert job["status"] == "completed", job.get("error")
+    dataset = job["dataset"]
+    file_id = pd.read_parquet(dataset["path"])["file_id"].iloc[0]
+    return f"/api/datasets/{dataset['id']}/media/{file_id}"
+
+
+def _a_fetch_that_meets(met, number, monkeypatch):
+    """The fetch of a thumbnail's file from the bucket meets the error
+    *number* where *met* says: ``in-its-connection``, a connection that
+    cannot be made, raised as requests raises it, the fetch going through
+    the network transport (``S3Storage`` over ``HttpDiscoveryTransport``);
+    ``in-its-read``, the bucket's read of the file (``S3Storage.open``), as
+    of one in its mount; ``in-its-copy-here``, the file its bytes are
+    written to for the read that draws it, in a read inbox folder of its own
+    (``media._fetched``)."""
+    import os
+    import tempfile
+
+    import requests
+
+    from utk_curio.backend.app.agents.infrastructure import egress
+    from utk_curio.backend.app.discovery.infrastructure import transport
+    from utk_curio.backend.app.discovery.providers.s3 import S3Storage
+
+    unopened = OSError(number, os.strerror(number))
+    if met == "in-its-connection":
+        def unreached(url, **_kwargs):
+            try:
+                raise unopened
+            except OSError as dialled:
+                # As requests raises it: while handling the error, which it carries.
+                raise requests.exceptions.ConnectionError(dialled)
+
+        monkeypatch.delenv(transport.ENV_FIXTURES, raising=False)
+        monkeypatch.setattr(egress, "download", unreached)
+    elif met == "in-its-read":
+        def unread(self, relpath, **_kwargs):
+            raise unopened
+
+        monkeypatch.setattr(S3Storage, "open", unread)
+    else:
+        real_named_temporary_file = tempfile.NamedTemporaryFile
+
+        def unwritten(*args, **kwargs):
+            if Path(kwargs.get("dir") or ".").parent.name == "read-inbox":
+                raise unopened
+            return real_named_temporary_file(*args, **kwargs)
+
+        monkeypatch.setattr(tempfile, "NamedTemporaryFile", unwritten)
+
+
 class TestABucket:
     def test_listing_follows_the_continuation_token(self, client, auth, app, bucket_corpus):
         rows = {r["resourceId"]: r for r in listing(client, auth, "source.example.bucket@1")["resources"]}
@@ -236,6 +299,58 @@ class TestABucket:
         assert address not in words, words
         messages = [record.getMessage() for record in caplog.records]
         assert any(host in message and address in message for message in messages), messages
+
+    @pytest.mark.parametrize("error", ["EMFILE", "ENFILE", "ENOMEM", "ENOTCONN"])
+    @pytest.mark.parametrize("met", ["in-its-connection", "in-its-read", "in-its-copy-here"])
+    @pytest.mark.parametrize("thumbnail_of", ["a-collections-file", "a-sample"])
+    def test_a_thumbnail_whose_fetch_cannot_be_made_now_answers_503(
+        self, client, auth, app, bucket_corpus, monkeypatch, thumbnail_of, met, error,
+    ):
+        """The thumbnail of a bucket's file that is not on this machine, of a
+        collection added from the bucket or of a sample of its listing, whose
+        fetch this process cannot make now, out of open files or memory, or
+        a bucket's mount gone, met in the fetch's connection, in the
+        bucket's read of the file or in the copy of its bytes written for
+        the read that draws it, answers 503, as a thumbnail that cannot be
+        drawn now: that says nothing of the file, which can be drawn later."""
+        import errno
+        import os
+
+        number = getattr(errno, error)
+        url = _a_thumbnails_url(client, auth, thumbnail_of)
+        _a_fetch_that_meets(met, number, monkeypatch)
+
+        res = client.get(url, headers=auth)
+
+        assert res.status_code == 503, res.get_data(as_text=True)
+        words = res.get_json()["error"]
+        assert "cannot be drawn now" in words and os.strerror(number) in words, words
+
+    @pytest.mark.parametrize("met, error, status", [
+        ("in-its-connection", "ECONNREFUSED", 404), ("in-its-read", "EACCES", 415), ("in-its-copy-here", "EIO", 415),
+    ])
+    @pytest.mark.parametrize("thumbnail_of", ["a-collections-file", "a-sample"])
+    def test_any_other_failure_of_a_thumbnails_fetch_answers_404_or_415(
+        self, client, auth, app, bucket_corpus, monkeypatch, thumbnail_of, met, error, status,
+    ):
+        """Any other failure of the fetch of a thumbnail's file answers as
+        that failure does: a refused connection, 404, as a file its bucket
+        did not serve; a permission or an input or output error, in the
+        bucket's read of the file or in the copy of its bytes here, 415, as
+        a file that could not be drawn. Only an open that cannot be made now
+        answers 503."""
+        import errno
+        import os
+
+        number = getattr(errno, error)
+        url = _a_thumbnails_url(client, auth, thumbnail_of)
+        _a_fetch_that_meets(met, number, monkeypatch)
+
+        res = client.get(url, headers=auth)
+
+        assert res.status_code == status, res.get_data(as_text=True)
+        words = res.get_json()["error"]
+        assert os.strerror(number) in words, words
 
     def test_its_tables_combine_like_a_folders(self, client, auth, app, bucket_corpus):
         import pandas as pd

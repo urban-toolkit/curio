@@ -986,7 +986,11 @@ def _keys_kept_out(call):
     """*call*, a request of this module's: what it raises holds none of the
     keys it sends (``sink_keys.failure_without``), nor the scope's when it
     asks for that (``scope_keys``), whole, as what it returns holds none
-    (:func:`fetch`, :func:`download`)."""
+    (:func:`fetch`, :func:`download`). Raised without its chain, a failure
+    keeps the number of the error of an open this process could not make
+    now that it met, out of open files or memory, as its
+    ``not_opened_now`` (``reads.cannot_open_now``), which holds no words of
+    it."""
     @functools.wraps(call)
     def request(*args, **kwargs):
         try:
@@ -996,6 +1000,15 @@ def _keys_kept_out(call):
                          scope=bool(kwargs.get("scope_keys")))
             if not sent:
                 raise
+            from utk_curio.backend.app import reads
+
+            unopened = reads.cannot_open_now(exc)
+            if unopened is not None:
+                try:
+                    exc.not_opened_now = unopened.errno
+                except AttributeError:
+                    # A failure that takes no attribute keeps none.
+                    pass
             raise sink_keys.failure_without(exc, sent) from None
 
     return request
