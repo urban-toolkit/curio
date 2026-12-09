@@ -568,10 +568,12 @@ def _egress_cost(tool_id: str, params: dict) -> int:
 
 def _show_the_room_its_skills(project_id: str, loop_ctx: dict) -> None:
     """The agent at work in the room lists the skills it loaded
-    (``in_the_room.uses_skills``), once a skill.read is done and recorded. A
-    failure to show them is logged and leaves the read as it was: its answer
-    and its record stand, and the room's list is shown again at the next
-    read."""
+    (``in_the_room.uses_skills``). It runs after each skill.read that is not
+    refused, an already-loaded answer and a file's read included, though
+    neither loads a skill. A failure to show them is logged and leaves the
+    read as it was: its answer and its record stand. A room it failed to show
+    is shown again only at the next such read, so a failure at the turn's
+    last read is never shown."""
     try:
         agents_room.uses_skills(project_id, loop_ctx.get("attachment_id"), loop_ctx["skills"].loaded)
     except Exception:  # noqa: BLE001 - the read is done; only the room's list waits for the next one
@@ -597,16 +599,20 @@ def _execute_tool_request(
     so nothing lands twice.
 
     A call answered ``error`` leaves on *loop_ctx*, and on what it holds,
-    no record of work it did not do that a later call's answer reads: a
-    skill.read records a skill or a file only once its text is read
-    (``skill_runs.read``), and shows the room the skills it loaded only after
-    that, a failure there logged and the read's answer kept. What it did do
-    stays: the run's budgets it spent (``egressCalls``, the grounding gate's
-    ``_egress_budget`` and ``_page_budget``), and what its probes found
-    (``_probe_cache``, ``_verified_urls``), true of a URL whatever came of
-    the call. This holds for the calls run here (skill.read, the eight mints
-    of ``mint._mint_proposal``, the read tools, handed only its ``target``
-    and ``asker``, which they read) and for a plan's block
+    no record of work it did not do that a later call's answer reads, but
+    for the web budget's charge: a skill.read records a skill or a file only
+    once its text is read (``skill_runs.read``), and shows the room the
+    skills it loaded only after that, a failure there logged and the read's
+    answer kept. What stays is the web budget's charge (``egressCalls``),
+    made as the call is asked, by the requests it would make, and given back
+    only for a parameter refusal, so a web read answered ``error`` keeps it
+    whether or not a request went out; and what the call did do: the
+    grounding gate's budgets it spent (``_egress_budget`` and
+    ``_page_budget``, which count requests sent) and the outcome of each
+    probe it made, whatever came of the call (``_probe_cache``,
+    ``_verified_urls``). This holds for the calls run here (skill.read, the
+    eight mints of ``mint._mint_proposal``, the read tools, handed only its
+    ``target`` and ``asker``, which they read) and for a plan's block
     (:func:`_mint_plan_block`). A mint's other writes to *loop_ctx* follow
     its change's landing, after which a raise ends the turn (``_landed``,
     ``_note_creates``), or name the run's mints rather than the call

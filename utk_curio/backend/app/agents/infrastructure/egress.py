@@ -74,6 +74,7 @@ from utk_curio.backend.app.common.egress_policy import (  # noqa: F401 - re-expo
     MAX_CALLS_PER_RUN,
     MAX_REDIRECTS,
     CallBudget,
+    EgressBudgetSpent,
     EgressRefused,
     EgressTooLarge,
     _address_is_public,

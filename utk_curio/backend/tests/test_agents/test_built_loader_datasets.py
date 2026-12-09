@@ -1194,7 +1194,8 @@ class TestAnEditorsBuildWaitsForTheOwner:
         raise between the two (``loader_datasets._finder_of``) leaves the
         request in her review: the turn ends with "agent run failed", as it
         always did, the model is asked once though every round asks for the
-        write, nothing is written, and her review holds the request once."""
+        write, the loader is not written, and her review holds the request
+        once."""
         from utk_curio.backend.app.projects import access
 
         alice, alice_token = user_and_token

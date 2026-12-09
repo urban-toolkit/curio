@@ -1707,6 +1707,11 @@ def _grounding_context(
                 url, budget=budget, page_budget=pages, headers=headers, params=params,
             )
         result = verify.verify_external_source(url, budget=budget, page_budget=pages)
+        if result.get("budgetSpent"):
+            # The budget cut the probe off: it found nothing of the URL, so
+            # nothing is kept, and a pass with a budget of its own (a Solve's
+            # next loop, which shares this cache) asks the URL again.
+            return result
         cache[url] = result
         if result.get("status") == "verified":
             loop_ctx.setdefault("_verified_urls", {})[url] = result

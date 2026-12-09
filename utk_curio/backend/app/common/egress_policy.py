@@ -84,6 +84,14 @@ class EgressTooLarge(EgressRefused):
     """
 
 
+class EgressBudgetSpent(EgressRefused):
+    """The budget of requests a caller gave is spent (:meth:`CallBudget.spend`),
+    so the request is not sent: nothing is known of its URL, which a caller
+    with a budget left may ask. A subclass, so every ``except EgressRefused``
+    keeps catching it, while a caller that tells "the budget ran out" from
+    "the policy said no" can."""
+
+
 class CallBudget:
     """Counts the HTTP requests a run has actually made.
 
@@ -106,7 +114,7 @@ class CallBudget:
 
     def spend(self) -> None:
         if self.exhausted:
-            raise EgressRefused(
+            raise EgressBudgetSpent(
                 f"the per-run egress budget of {self.limit} requests is spent"
             )
         self.used += 1
