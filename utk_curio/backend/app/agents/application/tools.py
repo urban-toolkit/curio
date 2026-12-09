@@ -331,7 +331,9 @@ def _skill_read(say: Say) -> dict:
 
 
 def _scenario(say: Say) -> dict:
-    """#662: one scenario a plan saves: a selection, or a duplicate of one."""
+    """#662: one scenario a plan saves, a selection or a duplicate of one, or
+    one already in the dataflow that the plan's new nodes join (``scenario``,
+    with ``nodes`` alone, and no ``name``)."""
     return _object(
         {
             "name": _text(say("scenarios.name")),
@@ -343,8 +345,8 @@ def _scenario(say: Say) -> dict:
             "values": _values_map(say("scenarios.values"), depth=2),
             "description": _text(say("scenarios.description")),
             "color": _text(say("scenarios.color")),
+            "scenario": _text(say("scenarios.scenario")),
         },
-        "name",
     )
 
 

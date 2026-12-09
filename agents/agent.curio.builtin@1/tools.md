@@ -160,8 +160,9 @@ Change the dataflow graph: the arguments are the plan, which lands step by step;
 - edges.toHandle: The target's input circle: in, in_1, in_2, ... Data edges only.
 - edges.fromView: Interaction edges only: the id of the map or plot of the from node, an Autark node of several views, whose selection alone the edge carries; leave it out for the whole node.
 - edges.toView: Interaction edges only: the id of the map or plot of the to node, an Autark node of several views, that alone receives the selection; leave it out for the whole node.
-- scenarios.name: The scenario's name.
-- scenarios.nodes: A selection's nodes: refs of this plan or existing node ids.
+- scenarios.name: A new scenario's name.
+- scenarios.nodes: A selection's nodes: refs of this plan or existing node ids. With scenario, the plan's new nodes, by ref, to put in that scenario.
+- scenarios.scenario: A scenario of the dataflow, by its id or its name, whose box takes the nodes this entry lists, the plan's new nodes; give it with nodes alone.
 - scenarios.duplicateOf: A duplicate: the name of a scenario earlier in this list, whose nodes it copies.
 - scenarios.copies: A duplicate: each node of that scenario to the ref its copy takes.
 - scenarios.values: A duplicate: a copy's ref to the widget values it changes, {name: value}, each as JSON.
@@ -209,7 +210,7 @@ Duplicate ONE scenario of the dataflow, as Duplicate scenario on its card does: 
 ### Parameters
 
 - scenario: The scenario to copy: its id, or its name as dataflow.read lists it.
-- name: The copy's name, one no scenario of its set has; "Scenario N" when absent.
+- name: The copy's name, one no scenario of the dataflow has; "Scenario N" when absent.
 - values: The copies' new widget values, {"<original node id>": {"<widget name>": <value>}}: a widget the node has, and a value its type and options take, as JSON.
 
 ## package.draft.apply

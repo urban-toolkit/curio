@@ -29,7 +29,7 @@ from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.proposals import mint as agents_mint
 from utk_curio.backend.app.agents.application.proposals import plan_scenarios
-from utk_curio.backend.app.agents.domain import agent_text, labels, widget_grammar
+from utk_curio.backend.app.agents.domain import agent_text, widget_grammar
 from utk_curio.backend.app.agents.domain.counts import count_label
 from utk_curio.backend.app.agents.domain.plan_scenarios import NAME_MAX_CHARS
 from utk_curio.backend.app.agents.repositories import sessions
@@ -52,27 +52,22 @@ PARAMS = ("scenario", "name", "values")
 _ORIGINAL = "__original"
 
 
-def _listed(scenarios: list) -> str:
-    """The dataflow's scenarios, each by its name and its id."""
-    return ", ".join(f"{s['name']!r} ({s['id']})" for s in scenarios) or "none"
-
-
 def find(scenarios: list, wanted: object) -> tuple[dict | None, str | None]:
     """The scenario of *scenarios* that *wanted* names, by its id, else by its
-    name as the agents read one (``labels.scenario_key``); or why none is."""
+    name, as a plan's addition finds one (``plan_scenarios.find_scenario``);
+    or why none is."""
     if not isinstance(wanted, str) or not wanted.strip():
-        return None, agent_text.message("scenario-duplicate.scenario-missing", scenarios=_listed(scenarios))
+        return None, agent_text.message("scenario-duplicate.scenario-missing",
+                                        scenarios=plan_scenarios.listed(scenarios))
     wanted = wanted.strip()
-    by_id = next((s for s in scenarios if s["id"] == wanted), None)
-    if by_id is not None:
-        return by_id, None
-    named = [s for s in scenarios if labels.scenario_key(s["name"]) == labels.scenario_key(wanted)]
-    if len(named) == 1:
-        return named[0], None
-    if named:
+    found, alike = plan_scenarios.find_scenario(scenarios, wanted)
+    if found is not None:
+        return found, None
+    if alike:
         return None, agent_text.message("scenario-duplicate.name-ambiguous", scenario=repr(wanted),
-                                        scenarios=_listed(named))
-    return None, agent_text.message("scenario-duplicate.unknown", scenario=repr(wanted), scenarios=_listed(scenarios))
+                                        scenarios=plan_scenarios.listed(alike))
+    return None, agent_text.message("scenario-duplicate.unknown", scenario=repr(wanted),
+                                    scenarios=plan_scenarios.listed(scenarios))
 
 
 def _values(user_key: str, project_id: str, raw: object, scenario: dict, members: list,

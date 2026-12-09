@@ -201,4 +201,5 @@ class TestDuplicates:
             {"name": "Copy", "duplicateOf": "Mine", "copies": {"existing-id": "copy"}},
         ]))
         assert errors == ["scenarios[1]: 'Mine' holds 'existing-id', which is not a node this plan adds; "
-                          "a duplicate copies the nodes this plan adds"]
+                          "a duplicate copies the nodes this plan adds, and scenario.duplicate copies a "
+                          "scenario on the canvas"]

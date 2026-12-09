@@ -102,8 +102,10 @@ type AgentCanvasMutationBody =
       removedEdgeIds?: string[];
       /** #662: the scenarios the plan saved, joined to the canvas's: a new
        *  one added, one already there (the plan put nodes in its box, or a
-       *  copy of it) taking the place of the canvas's. */
+       *  copy of it, or its Undo put it back) taking the place of the canvas's. */
       scenarios?: AgentAppliedScenario[];
+      /** On an Undo's mutation, the scenarios the plan saved, which leave. */
+      removedScenarioIds?: string[];
       /** The dataflow's goal: the one the plan gave a dataflow that had
        *  none, which a canvas takes while its own goal is still empty or
        *  only whitespace, or the one its Undo put back. */

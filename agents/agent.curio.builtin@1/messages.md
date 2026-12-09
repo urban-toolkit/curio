@@ -375,6 +375,10 @@ a connection the plan draws would now close a cycle ({cycle}) through one drawn 
 
 the scenario {name} the plan saves takes a name or a node of a scenario saved after you read the dataflow, so nothing changed: read the dataflow again and plan from what it holds now
 
+## change.plan-scenario-gone
+
+the scenario {name} the plan puts nodes in was removed after you read the dataflow, so nothing changed: read the dataflow again and plan from what it holds now
+
 ## change.plan-stopped
 
 someone removed {gone} while the plan landed, so the plan stopped there: {left} did not land, and what landed before stays. Tell the user what was left undone; they can undo the plan from this chat, or ask you again
@@ -570,6 +574,14 @@ scenarios[{index}] {name}: {member} is neither a ref of this plan nor an existin
 ## plan.scenario-member-taken
 
 scenarios[{index}] {name}: {member} is already in the scenario {owner}: a node belongs to one scenario
+
+## plan.scenario-unknown
+
+scenarios[{index}].scenario {scenario} names no one scenario of the dataflow; name one by its id or its name: {scenarios}
+
+## plan.scenario-added-twice
+
+scenarios[{index}].scenario {scenario} names {name}, which an earlier entry adds nodes to: give them all in one entry
 
 ## acquire.source-and-resource-required
 
@@ -849,7 +861,7 @@ toolRequest.params is not JSON-serializable: {exc}
 
 ## scenario.duplicate-outside-plan
 
-{where}: {source_name} holds {outside}, which is not a node this plan adds; a duplicate copies the nodes this plan adds
+{where}: {source_name} holds {outside}, which is not a node this plan adds; a duplicate copies the nodes this plan adds, and scenario.duplicate copies a scenario on the canvas
 
 ## scenario.not-list
 
@@ -882,6 +894,18 @@ scenarios has {count} entries (max {scenarios_max})
 ## scenario.values-need-copies
 
 {where}.values needs copies: the refs the copies take
+
+## scenario.addition-keys
+
+{where} names a scenario on the canvas, so it takes scenario and nodes alone, not {extra}, which a new scenario takes
+
+## scenario.added-twice
+
+{where}.scenario {scenario} names a scenario an earlier entry adds nodes to: give them all in one entry
+
+## scenario.addition-not-a-ref
+
+{here} {member} is not a node this plan adds: an entry that names a scenario on the canvas puts this plan's new nodes in it
 
 ## scenario-duplicate.unknown-params
 
