@@ -9,11 +9,14 @@ a group of the range owns anything they look at. The questions are pure
 (``hardening.accounts_could``) and checked on any platform. The start's own
 checks (``hardening.apply_and_report``) are checked on Linux as the CI image
 starts the sandbox: by the system's first account, with ``curio-exec`` as the
-execution account.
+execution account. Every call of an audit, in every module of the package,
+names the execution group it asks with, or None.
 """
 
+import ast
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -82,19 +85,145 @@ def test_a_path_closed_to_every_uid_and_group_of_the_range_is_not_named():
 
 
 def test_each_audit_asks_the_accounts_question_only_where_accounts_apply():
-    """With no execution group given the audits answer as before; with one,
-    a path a uid of the range owns is a finding of each."""
+    """With no execution group given the audits ask only what the execution
+    user could read or write; with one, a path a uid of the range owns is a
+    finding of each."""
     from utk_curio.sandbox.isolation import hardening
 
     owned = FakeStat(0o700, uid=ACCOUNT_41, gid=ACCOUNT_41)
 
-    assert hardening.describe_exposure("instance", owned, uid=999, gid=None, reason="the user database") is None
+    assert hardening.describe_exposure(
+        "instance", owned, uid=999, gid=None, reason="the user database", account_group=None,
+    ) is None
     named = hardening.describe_exposure(
         "instance", owned, uid=999, gid=None, reason="the user database", account_group=EXECUTION_GID,
     )
     assert named is not None and "instance" in named and "the user database" in named
     assert not hardening._could_write(owned, uid=999, gid=None)
     assert hardening.accounts_could(owned, execution_gid=EXECUTION_GID, write=True) is not None
+
+
+# ---------------------------------------------------------------------------
+# Every call of an audit names its execution group
+# ---------------------------------------------------------------------------
+
+#: The audits each call of which names ``account_group``: the execution
+#: account's group where each account runs as a system account of its own,
+#: None anywhere else (``hardening.accounts_group``). A call that leaves it
+#: out raises TypeError where it runs; the guard finds one no test runs.
+AUDITS = frozenset({"audit", "describe_exposure", "audit_node_overlays", "audit_node_packages", "audit_model_weights"})
+
+#: The module that holds them.
+HARDENING = "utk_curio.sandbox.isolation.hardening"
+
+#: The ``utk_curio`` package.
+PACKAGE = Path(__file__).resolve().parents[2]
+
+#: Each form of a call of an audit the guard finds, on the third line, none
+#: of them naming ``account_group``.
+CALL_FORMS = {
+    "module": "from utk_curio.sandbox.isolation import hardening\n\nhardening.audit('/', uid=1, gid=1)\n",
+    "module-as": (
+        "from utk_curio.sandbox.isolation import hardening as checks\n\n"
+        "checks.describe_exposure('x', status, uid=1, gid=1, reason='r')\n"
+    ),
+    "import-as": "import utk_curio.sandbox.isolation.hardening as checks\n\nchecks.audit_node_packages('/', uid=1, gid=1)\n",
+    "import": (
+        "import utk_curio.sandbox.isolation.hardening\n\n"
+        "utk_curio.sandbox.isolation.hardening.audit_model_weights(None, uid=1, gid=1)\n"
+    ),
+    "from-import": (
+        "from utk_curio.sandbox.isolation.hardening import audit_node_overlays\n\n"
+        "audit_node_overlays('/', uid=1, gid=1)\n"
+    ),
+    "from-import-as": "from utk_curio.sandbox.isolation.hardening import audit as check\n\ncheck('/', uid=1, gid=1)\n",
+    "relative-module": "from . import hardening\n\nhardening.audit('/', uid=1, gid=1)\n",
+    "relative-function": (
+        "from .hardening import describe_exposure\n\ndescribe_exposure('x', status, uid=1, gid=1, reason='r')\n"
+    ),
+}
+
+
+def _hardening_names(tree, *, own):
+    """``(modules, functions)``: the names *tree* binds to the module that
+    holds the audits, and those it binds to one of the audits, by any form
+    of import; with *own*, *tree* is that module, its audits named as they
+    are."""
+    modules, functions = set(), set(AUDITS) if own else set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.asname or alias.name for alias in node.names if alias.name == HARDENING)
+        elif isinstance(node, ast.ImportFrom):
+            where = node.module or ""
+            for alias in node.names:
+                full = f"{where}.{alias.name}" if where else alias.name
+                if alias.name == "hardening" and (full == HARDENING or (node.level and HARDENING.endswith(f".{full}"))):
+                    modules.add(alias.asname or alias.name)
+                elif alias.name in AUDITS and (
+                    where == HARDENING or (node.level and where and HARDENING.endswith(f".{where}"))
+                ):
+                    functions.add(alias.asname or alias.name)
+    return modules, functions
+
+
+def _audit_calls(source, *, own=False):
+    """``[(line, named)]``: each call in *source* of one of :data:`AUDITS`
+    through a name :func:`_hardening_names` binds, with whether it names
+    ``account_group``."""
+    tree = ast.parse(source)
+    modules, functions = _hardening_names(tree, own=own)
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        through_the_module = (
+            isinstance(func, ast.Attribute) and func.attr in AUDITS and ast.unparse(func.value) in modules
+        )
+        by_its_name = isinstance(func, ast.Name) and func.id in functions
+        if through_the_module or by_its_name:
+            found.append((node.lineno, any(keyword.arg == "account_group" for keyword in node.keywords)))
+    return sorted(found)
+
+
+def _package_modules():
+    """Every Python module of the package, its tests among them, by its path
+    in it."""
+    found = []
+    for where, folders, files in os.walk(PACKAGE):
+        folders[:] = sorted(
+            folder for folder in folders
+            if folder not in {"node_modules", "frontend", "__pycache__"} and not folder.startswith(".")
+        )
+        found += [(Path(where) / name).relative_to(PACKAGE).as_posix() for name in sorted(files) if name.endswith(".py")]
+    return found
+
+
+@pytest.mark.parametrize("form", list(CALL_FORMS))
+def test_the_guard_finds_a_call_of_an_audit_in_every_form(form):
+    assert _audit_calls(CALL_FORMS[form]) == [(3, False)]
+
+
+def test_the_guard_finds_the_audits_by_their_own_names_in_their_module_and_nothing_else():
+    assert _audit_calls("audit('/', uid=1, gid=1, account_group=None)\n", own=True) == [(1, True)]
+    assert _audit_calls("import sys\n\nsys.audit('event')\n") == []
+    assert _audit_calls("def audit(found):\n    return found\n\naudit({})\n") == []
+    assert _audit_calls("from utk_curio.sandbox.isolation import accounts\n\naccounts.audit('/')\n") == []
+
+
+def test_every_call_of_an_audit_names_its_account_group():
+    calls = {}
+    for path in _package_modules():
+        found = _audit_calls(
+            (PACKAGE / path).read_text(encoding="utf-8"), own=(path == "sandbox/isolation/hardening.py"),
+        )
+        if found:
+            calls[path] = found
+
+    unnamed = [f"{path}:{line}" for path, found in sorted(calls.items()) for line, named in found if not named]
+    assert not unnamed, f"these calls of an audit name no account_group: {unnamed}"
+    assert len(calls.get("sandbox/isolation/hardening.py", ())) == 5, calls
+    assert len(calls.get("cli/environment.py", ())) == 1, calls
 
 
 # ---------------------------------------------------------------------------

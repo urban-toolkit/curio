@@ -151,12 +151,13 @@ def accounts_could(path_stat, *, execution_gid, write=False):
     return None
 
 
-def describe_exposure(path, path_stat, *, uid, gid, reason, account_group=None):
+def describe_exposure(path, path_stat, *, uid, gid, reason, account_group):
     """Return a warning sentence when *uid* can read *path*, else None.
 
-    With *account_group*, the execution account's group where each account
-    runs as a system account of its own, also when a run of one of Curio's
-    accounts could (:func:`accounts_could`)."""
+    *account_group*, which every caller names, is the execution account's
+    group where each account runs as a system account of its own
+    (:func:`accounts_group`), None anywhere else. With it, also when a run of
+    one of Curio's accounts could (:func:`accounts_could`)."""
     if uid == 0:
         return (
             f"the execution user is root, so it can read {path} ({reason}) "
@@ -191,15 +192,16 @@ def expand(launch_dir, relative):
     )
 
 
-def audit(launch_dir, *, uid, gid, paths=SENSITIVE_PATHS, account_group=None):
+def audit(launch_dir, *, uid, gid, paths=SENSITIVE_PATHS, account_group):
     """Report every sensitive path the execution user can still read.
 
     Returns a list of sentences, empty when nothing is exposed. Missing paths
     are skipped rather than reported: a fresh workspace has no ``instance/``
     yet, and warning about a directory that does not exist would be noise.
-    With *account_group*, where each account runs as a system account of its
-    own, every path one of the accounts' runs could read is reported too
-    (:func:`describe_exposure`).
+    *account_group*, which every caller names, is the execution account's
+    group where each account runs as a system account of its own
+    (:func:`accounts_group`), None anywhere else; with it, every path one of
+    the accounts' runs could read is reported too (:func:`describe_exposure`).
     """
     findings = []
     for pattern, reason in paths:
@@ -288,7 +290,7 @@ def prepare_scratch_root(shared_data_dir, *, exec_uid=None):
     return exec_folders.prepare_holders(shared_data_dir, account=exec_uid, take=take)
 
 
-def audit_node_overlays(shared_data_dir, *, uid, gid, account_group=None):
+def audit_node_overlays(shared_data_dir, *, uid, gid, account_group):
     """Report every user's node-library tree the execution user could WRITE.
 
     The inverse of :func:`audit`, and deliberately so. Those paths are findings
@@ -300,9 +302,8 @@ def audit_node_overlays(shared_data_dir, *, uid, gid, account_group=None):
 
     ``prepare_user_overlay_dir`` creates them 0755 and does not chown, so this
     only fires if something else made one, or an operator changed it by hand.
-    With *account_group*, where each account runs as a system account of its
-    own, a tree one of the accounts' runs could write is reported too
-    (:func:`accounts_could`).
+    *account_group* is as :func:`audit` takes it; with it, a tree one of the
+    accounts' runs could write is reported too (:func:`accounts_could`).
     """
     from utk_curio.sandbox.isolation import supervisor
 
@@ -443,15 +444,15 @@ def open_node_packages(launch_dir):
 MAX_NAMED_WRITABLE = 20
 
 
-def audit_node_packages(launch_dir, *, uid, gid, account_group=None):
+def audit_node_packages(launch_dir, *, uid, gid, account_group):
     """Report every folder and file of Node's packages the execution user
     could WRITE: a folder, where node code would add a module, or a file,
     where it would change one. The inverse of :func:`audit`, as
     :func:`audit_node_overlays` is: these must stay readable. A finding names
     a path under *launch_dir* relative to it, and a tree's findings past
-    :data:`MAX_NAMED_WRITABLE` are one count. With *account_group*, where
-    each account runs as a system account of its own, every one the
-    accounts' runs could write is reported too (:func:`accounts_could`)."""
+    :data:`MAX_NAMED_WRITABLE` are one count. *account_group* is as
+    :func:`audit` takes it; with it, every one the accounts' runs could
+    write is reported too (:func:`accounts_could`)."""
 
     def shown(path):
         relative = os.path.relpath(path, launch_dir)
@@ -507,7 +508,7 @@ def open_model_weights(weights_dir):
     return {"changed": changed, "failed": failed, "skipped": None}
 
 
-def audit_model_weights(weights_dir, *, uid, gid, account_group=None):
+def audit_model_weights(weights_dir, *, uid, gid, account_group):
     """Report every folder and file of *weights_dir*, the folder
     ``--model-weights-dir`` names, the execution user could WRITE.
 
@@ -517,9 +518,8 @@ def audit_model_weights(weights_dir, *, uid, gid, account_group=None):
     model every account's later runs load. The server downloads them there
     (folders 0755, files 0644, its own); a link is neither followed nor
     reported. An execution user that is root is :func:`audit`'s finding.
-    With *account_group*, where each account runs as a system account of its
-    own, every one the accounts' runs could write is reported too
-    (:func:`accounts_could`).
+    *account_group* is as :func:`audit` takes it; with it, every one the
+    accounts' runs could write is reported too (:func:`accounts_could`).
     """
     if not weights_dir or uid is None or uid == 0:
         return []
