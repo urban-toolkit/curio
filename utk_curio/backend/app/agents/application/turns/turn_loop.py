@@ -340,6 +340,9 @@ class AttachmentTurn:
         # had landed once it was made (_made_again); and how the latest
         # delegation ended (_note_made).
         self.made: dict[str, int] = {}
+        # Of those delegations, the checks, whose result is their text alone
+        # (_note_made): one asked again is told its result still holds.
+        self.checks: set[str] = set()
         self.delegated: str | None = None
         # The server refused the latest request as too long for the model's
         # context window, which is asked once more with less (rounds).
@@ -517,8 +520,10 @@ class AttachmentTurn:
         with no change of the turn's landed since. Such a call is not made
         again, so a model that sends the same node, plan, install, package,
         discovery or check round after round adds no copy of it nor runs its
-        delegate again; its result says so (``tool-round.made-again``), a
-        call not run (``tool_rounds.NotRun``), a round that changed nothing.
+        delegate again; its result says so, where what it made is
+        (``tool-round.made-again``) or, for a check, that its result still
+        holds (``tool-round.checked-again``), a call not run
+        (``tool_rounds.NotRun``), a round that changed nothing.
         Once another change landed, the same request is made again, as it
         may change the dataflow back. A delegation that failed is asked again."""
         return self.made.get(agents_tool_rounds._request_key(req)) == len(self.landed)
@@ -529,13 +534,20 @@ class AttachmentTurn:
         succeeded: a mutate tool's call that succeeded, or a delegation that
         ended ``ok`` (:attr:`delegated`), whose work landed, or that added
         to the turn any part but its own ``delegation`` entry (a package
-        draft's proposal, an install's, a card of dataset candidates).
-        *key* is its key as the model wrote it, taken before the round ran
-        (``tool_rounds._request_key``); *landed* and *minted* are the counts
-        of the turn's changes and of its parts before the round."""
+        draft's proposal, an install's, a card of dataset candidates). One
+        that succeeded with neither is a check, whose result is its text
+        alone (:attr:`checks`). *key* is its key as the model wrote it, taken
+        before the round ran (``tool_rounds._request_key``); *landed* and
+        *minted* are the counts of the turn's changes and of its parts before
+        the round."""
         if req.get("type") == "delegateRequest":
-            made = self.delegated == "ok" or len(self.landed) > landed or any(
+            work = len(self.landed) > landed or any(
                 isinstance(part, dict) and part.get("type") != "delegation" for part in self.minted[minted:])
+            made = self.delegated == "ok" or work
+            if made and not work:
+                self.checks.add(key)
+            elif made:
+                self.checks.discard(key)
         else:
             made = (req.get("tool") in agents_tool_rounds.MUTATE_PROPOSAL_TOOLS and bool(self.tool_calls)
                     and self.tool_calls[-1].get("status") in agents_tool_rounds._NATIVE_OK_STATUSES)
@@ -1000,10 +1012,12 @@ class AttachmentTurn:
         anything (:meth:`_changed_by`)."""
         yield from self._emit("delegate_requested", {"capability": req["capability"]})
         if self._made_again(req):
-            # Its work landed or waits for review already, and nothing
-            # landed since: no run.
-            status, text, resolution = "error", agents_tool_rounds.NotRun(
-                agent_text.message("tool-round.made-again")), None
+            # Its work landed or waits for review already, or its check's
+            # result is the turn's, and nothing landed since: no run, and its
+            # line says which.
+            again = ("tool-round.checked-again" if agents_tool_rounds._request_key(req) in self.checks
+                     else "tool-round.made-again")
+            status, text, resolution = "error", agents_tool_rounds.NotRun(agent_text.message(again)), None
         else:
             status, text, resolution = agents_delegates._resolve_delegate_request(
                 self.user_key, self.project_id, self.loop_ctx, req, self.minted
@@ -1319,11 +1333,15 @@ class AttachmentTurn:
                 follow=agents_simulation.follow_the_sources,
             )
         # Title before the done frame: the reply text already streamed via
-        # deltas, and the client's post-send refresh must see the title.
+        # deltas, and the client's post-send refresh must see the title. Its
+        # call is made under the turn's Stop and clock, as its rounds' are: a
+        # turn its clock ended asks for none, and a Stop ends it within
+        # seconds (``providers.bounded``).
         if self.wants_title and not self.stopped:
-            agents_titles._generate_conversation_title(
-                self.user_key, self.project_id, self.attachment_id, self.message, self.config
-            )
+            with agents_providers.bounded(self._stopping):
+                agents_titles._generate_conversation_title(
+                    self.user_key, self.project_id, self.attachment_id, self.message, self.config
+                )
         # The skills the reply's line under it names, as the persisted record
         # holds them: those its system turn held (pins.skills, its catalog
         # left out) and those it loaded (skillsLoaded).
