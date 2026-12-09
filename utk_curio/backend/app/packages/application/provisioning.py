@@ -235,8 +235,15 @@ def provision_user_node_deps(
     A check before the install that cannot run hands pip every library, and
     one that gives no answer for a library hands pip that library
     (:func:`_failures_before_an_install`).
+
+    A tree that cannot be made (``backend_runtime.make_user_node_overlay_dir``)
+    fails the install as pip failing does, ``PipInstallError``, so each
+    caller takes back what it did as it does for one.
     """
-    overlay = packages_backend_runtime.make_user_node_overlay_dir(user_key)
+    try:
+        overlay = packages_backend_runtime.make_user_node_overlay_dir(user_key)
+    except OSError as exc:
+        raise PipInstallError(f"the folder of this account's libraries could not be made: {exc}") from exc
     installed: list[str] = []
     with packages_pip_runner.for_account(user_key):
         with target_lock(user_key, NODE_OVERLAY_LOCK):

@@ -589,6 +589,60 @@ class TestTheLibrariesDialog:
         assert resp.get_json()["importError"] is None
 
 
+def _no_folder_can_be_made_for_an_accounts_libraries() -> None:
+    """A file where the folder that holds every account's library folder
+    belongs (``exec-overlays/users``): no account's library folder can be
+    made (``backend_runtime.make_user_node_overlay_dir``)."""
+    rt.node_overlays_dir().mkdir(parents=True, exist_ok=True)
+    (rt.node_overlays_dir() / "users").write_text("not a folder", encoding="utf-8")
+
+
+class TestALibraryFolderThatCannotBeMade:
+    """Under isolation, an account's library folder that cannot be made fails
+    the request as a failed install does, and its caller takes back what it
+    did as it does for one."""
+
+    def test_a_store_install_takes_back_its_copy(
+        self, isolated, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        """A package from the catalog whose libraries go to the account's
+        folder: its add fails as one whose dependencies failed, and its copy
+        in the store is taken back."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        dir_name = _a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest_dict(
+            "ai.test.no-library-folder", python_deps={"humanize": ""}))
+        _no_folder_can_be_made_for_an_accounts_libraries()
+
+        with pytest.raises(PackageServiceError, match="its dependencies failed"):
+            store_install.install_to_store("7", dir_name)
+
+        assert not package_dir("7", dir_name).exists(), "the package's copy stayed in the store"
+        assert pip_calls == []
+
+    def test_the_libraries_dialog_answers_as_for_a_failed_install(
+        self, client, user_and_token, isolated, pip_calls, launch_tree,
+    ):
+        """``POST /api/packages/libraries``: 502 naming pip, as for a failed
+        install, with nothing installed and the library not on the account's
+        list."""
+        user_key, token = _the_account_of(user_and_token)
+        _no_folder_can_be_made_for_an_accounts_libraries()
+
+        resp = client.post(
+            "/api/packages/libraries",
+            json={"kind": "python", "spec": "humanize"},
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+
+        assert resp.status_code == 502, resp.get_data(as_text=True)
+        assert resp.get_json()["error"].startswith("pip install failed: "), resp.get_json()
+        assert pip_calls == []
+        assert libraries.list_standalone(user_key)["python"] == []
+
+
 @pytest.fixture
 def uninstall_calls(monkeypatch):
     """Record which uninstaller was reached, without removing anything."""
