@@ -1700,19 +1700,14 @@ def _grounding_context(
                 "detail": agent_text.message("grounding.probe-budget-spent"),
             }
         if keyed:
-            # dev/116: a probe carrying a connection key is evidence for ONE
-            # correction — never cached under the bare URL, never a verified
-            # source (the caller redacts the outcome).
+            # dev/116: a probe carrying a connection key is evidence for ONE correction: never
+            # cached under the bare URL, never a verified source (the caller redacts the outcome).
             return verify.verify_external_source(
                 url, budget=budget, page_budget=pages, headers=headers, params=params,
             )
         result = verify.verify_external_source(url, budget=budget, page_budget=pages)
-        if result.get("budgetSpent"):
-            # The budget cut the probe off: it found nothing of the URL, so
-            # nothing is kept, and a pass with a budget of its own (a Solve's
-            # next loop, which shares this cache) asks the URL again.
-            return result
-        cache[url] = result
+        if not result.get("budgetSpent"):  # cut off by its budget, it found nothing of the URL
+            cache[url] = result
         if result.get("status") == "verified":
             loop_ctx.setdefault("_verified_urls", {})[url] = result
             # The context's own map too: a URL the gate verified THIS run is
