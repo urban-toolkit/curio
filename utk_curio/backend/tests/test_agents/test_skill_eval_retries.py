@@ -1,0 +1,227 @@
+"""The skill evaluations' worker asks again only when a model's server failed.
+
+``agent_eval.py skills`` runs each test case on a worker
+(``skill_eval_worker``) whose seams wrap the backend's functions in place,
+and the run route answers 502 for every turn that failed. The worker read
+every 502 as the model's server failing it, and ran the case again after 15 s
+and 45 s: when a seam stopped taking what its function takes (the executor's
+``made_again``), every case failed three times, a minute apart, with a
+TypeError that read as a lost connection. Now a run, and a grade, are asked
+again only when what the run's own model call raised says its server failed
+it in a way a later try may not meet; Curio's own error shows at once. And
+each seam takes the parameters of the function it wraps, which a test here
+checks for every one, so the next change to a function cannot break its seam
+quietly.
+
+Each run is the worker's own (``Worker.run``, its seams installed as a
+worker's are), on the scripted provider (``testing_provider``). New names are
+read inside each test, so this module imports on a checkout without them and
+each test fails on its own.
+"""
+
+from __future__ import annotations
+
+import inspect
+import json
+import types
+
+import pytest
+
+from utk_curio.backend.app.agents.infrastructure import testing_provider
+from utk_curio.backend.tests.test_agents import test_plan_scenario_routes as scenario_routes
+from utk_curio.backend.tests.test_agents.test_skill_eval_calls import (  # noqa: F401 - scripted is a fixture
+    MESSAGE,
+    PLAN_TOOL,
+    _grade,
+    _taken_off_after,
+    _task,
+    _worker,
+    scripted,
+)
+
+#: The modules whose functions a worker's seams take the place of.
+SEAM_MODULES = (
+    "utk_curio.backend.app.agents.application.skill_runs",
+    "utk_curio.backend.app.agents.application.tool_rounds",
+    "utk_curio.backend.app.agents.application.proposals.plans",
+    "utk_curio.backend.app.agents.application.turns.delegates",
+    "utk_curio.backend.app.agents.application.turns.prompts",
+    "utk_curio.backend.app.agents.application.turns.titles",
+    "utk_curio.backend.app.agents.infrastructure.providers",
+)
+#: What a seam that no longer takes its function's parameters raised, as the
+#: one that broke every case did.
+BROKEN_SEAM = "_execute() got an unexpected keyword argument 'made_again'"
+#: Where a model's server is asked, in an error's words.
+URL = "http://127.0.0.1/v1/chat/completions"
+
+
+def _functions() -> dict:
+    """Every function of the seams' modules now, by its module and name."""
+    import importlib
+
+    found = {}
+    for name in SEAM_MODULES:
+        module = importlib.import_module(name)
+        for attribute, value in vars(module).items():
+            if inspect.isfunction(value):
+                found[module.__name__, attribute] = value
+    return found
+
+
+def _parameters(function) -> list:
+    """What *function* takes: each parameter's name, kind and default."""
+    return [(p.name, p.kind.name, p.default) for p in inspect.signature(function).parameters.values()]
+
+
+def test_each_seam_takes_the_parameters_of_the_function_it_wraps(monkeypatch):
+    """The worker installs its seams over the backend's own functions. Each
+    takes what its function takes, by the same names, kinds and defaults, so
+    a call the backend makes reaches the seam as it would the function, and
+    the worker names each function it wraps (``SEAMS``), none more, none
+    left out."""
+    from utk_curio.tools import skill_eval_worker
+
+    _taken_off_after(monkeypatch)
+    before = _functions()
+    skill_eval_worker._Seams().install()
+    after = _functions()
+    wrapped = {key: function for key, function in before.items() if after.get(key) is not function}
+    assert wrapped, "the worker's seams wrapped no function"
+    differ = []
+    for (module, name), function in sorted(wrapped.items()):
+        seam = after[module, name]
+        assert (function.__module__, function.__qualname__) == (module, name), (
+            f"{module}.{name} was wrapped already before the seams were installed")
+        if _parameters(seam) != _parameters(function):
+            differ.append(f"{module}.{name}: the seam takes {inspect.signature(seam)}, "
+                          f"the function {inspect.signature(function)}")
+    assert not differ, "\n".join(differ)
+    named = {(module.__name__, name) for module, name in getattr(skill_eval_worker, "SEAMS", ())}
+    assert named == set(wrapped), (
+        f"the worker's SEAMS name {sorted(named)}, its seams wrap {sorted(wrapped)}")
+
+
+class _Answered(Exception):
+    """What an SDK raises for an answer of *status* from a model's server."""
+
+    def __init__(self, status: int):
+        super().__init__(f"the server answered {status}")
+        self.status_code = status
+
+
+def test_a_run_is_tried_again_only_when_its_model_call_says_its_server_failed():
+    """The run route answers 502 for every turn that failed. The run is tried
+    again when the run's own last model call raised for its server's failure
+    (a 5xx, a 408 or a 429 it answered, a connection lost, refused or timed
+    out), and never for Curio's own error, a call that answered, a request
+    the server refused, a server that stopped sending, a call Stop or the
+    clock ended, or a run Curio failed itself (500)."""
+    import httpx
+    import openai
+
+    from utk_curio.backend.app.agents.infrastructure import providers
+    from utk_curio.tools import skill_eval_worker
+
+    said = "the run answered 502: agent run failed: the model's call failed"
+    request = httpx.Request("POST", URL)
+    retried = [
+        ("a connection lost", 502, openai.APIConnectionError(request=request)),
+        ("a request that timed out", 502, openai.APITimeoutError(request=request)),
+        ("a read its HTTP library timed out", 502, httpx.ReadTimeout("timed out", request=request)),
+        ("a connection reset", 502, ConnectionResetError("reset by peer")),
+        ("a reply its server ended before the model finished", 502, providers.ReplyCutShort("cut short")),
+        ("a 500 its server answered", 502, _Answered(500)),
+        ("a 503 its server answered", 502, _Answered(503)),
+        ("a 429 its server answered", 502, _Answered(429)),
+        ("a 408 its server answered", 502, _Answered(408)),
+    ]
+    not_retried = [
+        ("Curio's own TypeError", 502, TypeError(BROKEN_SEAM)),
+        ("Curio's own error after the call answered", 502, None),
+        ("a request its server refused", 502, _Answered(400)),
+        ("a request its server could not take", 502, _Answered(422)),
+        ("a server that stopped sending", 502, providers.ServerStoppedSending("stopped sending")),
+        ("a call Stop or the clock ended", 502, providers.CallEnded()),
+        ("a run Curio failed itself", 500, openai.APIConnectionError(request=request)),
+        ("a run that answered", 200, None),
+    ]
+    wrong = []
+    for expected, cases in ((True, retried), (False, not_retried)):
+        for what, status, failure in cases:
+            if skill_eval_worker._transient(status, said if status != 200 else None, failure) is not expected:
+                wrong.append(f"{what}: {'not ' if expected else ''}tried again")
+    assert not wrong, "\n".join(wrong)
+
+
+def test_a_run_curios_own_error_failed_is_not_tried_again(
+        client, user_and_token, tmp_path, tmp_curio, monkeypatch, scripted):
+    """A seam that no longer takes what its function takes raises a
+    TypeError inside the turn, after the model's call answered, and the run
+    route answers 502. The run fails at once, on its first try, saying so,
+    and its model is asked once; it was tried twice more, after 15 s and
+    45 s, as if the model's server had failed it."""
+    from utk_curio.backend.app.agents.application import tool_rounds
+    from utk_curio.tools import skill_eval_worker
+
+    monkeypatch.setattr(skill_eval_worker, "RETRY_WAITS_S", (0, 0))
+    worker = _worker(client, user_and_token, tmp_path, monkeypatch)
+
+    def _broken(*args, **kwargs):
+        raise TypeError(BROKEN_SEAM)
+
+    monkeypatch.setattr(tool_rounds, "_execute_tool_request", _broken)
+    task = _task()
+    # The plan's call as a fenced toolRequest, which the executor runs.
+    request = "```curio.v1\n" + json.dumps(
+        {"toolRequest": {"tool": PLAN_TOOL, "params": scenario_routes._plan()}}) + "\n```"
+    testing_provider.push_replies(request, request, request, _grade(task))
+    record = worker.run(task)
+    assert BROKEN_SEAM in str(record.get("error")), record
+    assert (record.get("attempts"), record.get("failedAttempts")) == (1, None), record
+    asked = [messages for messages in testing_provider.captured() if messages]
+    assert len(asked) == 1, f"the model was asked {len(asked)} times"
+
+
+def _grader(monkeypatch, tmp_path, failures: list):
+    """A worker whose grader's calls raise each of *failures* in turn, then
+    answer with a grade; the calls it made, as a list."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+    from utk_curio.tools import skill_eval_worker
+
+    monkeypatch.setattr(skill_eval_worker, "RETRY_WAITS_S", (0, 0))
+    worker = skill_eval_worker.Worker.__new__(skill_eval_worker.Worker)
+    worker.results, worker.user_key = tmp_path, "grader"
+    worker.endpoint = types.SimpleNamespace(model="test-model")
+    asked: list = []
+    left = list(failures)
+
+    def _grade_call(config, messages, max_output_tokens=None, usage_out=None, **kwargs):
+        asked.append(messages)
+        if left:
+            raise left.pop(0)
+        return providers.ChatTurn(text=_grade(_task()), stop_reason="stop")
+
+    monkeypatch.setattr(providers, "run_chat_turn", _grade_call)
+    monkeypatch.setattr(skill_eval_worker.provider_config, "resolve_llm",
+                        lambda *args, **kwargs: providers.ProviderConfig(
+                            api_key="", api_type="testing", base_url="", model="test-model"))
+    return worker, asked
+
+
+@pytest.mark.parametrize("failure, asks, graded", [
+    (TypeError(BROKEN_SEAM), 1, False),
+    (_Answered(503), 2, True),
+], ids=["curios-own-error", "a-503-its-server-answered"])
+def test_the_grader_is_asked_again_only_when_its_server_failed(monkeypatch, tmp_path, failure, asks, graded):
+    """The grader's call raises once. Curio's own error ends the grade at
+    once, saying so; a 503 its server answered is asked again, and the
+    second call grades."""
+    worker, asked = _grader(monkeypatch, tmp_path, [failure])
+    task = _task()
+    grading = worker._grade(task, {"reply": MESSAGE}, {"changed": {}})
+    assert len(asked) == asks, f"the grader was asked {len(asked)} times: {grading}"
+    assert ("assertion_results" in grading) is graded, grading
+    if not graded:
+        assert BROKEN_SEAM in str(grading.get("error")), grading
+        assert grading["grader"]["attempts"] == 1, grading

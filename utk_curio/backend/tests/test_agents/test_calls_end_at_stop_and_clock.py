@@ -1,0 +1,446 @@
+"""Stop and the clock end every model call made for a turn, within seconds.
+
+A turn's Stop and its clock (``policy.TURN_DEADLINE_S``, 15 minutes) were
+read between a stream's pieces and between rounds only. A blocking round's
+call, a delegate's and a Solve's builder each waited for their model's whole
+answer, so a slow model kept a turn going past its Stop, and past its clock,
+for as long as it wrote. Now every model call made for a turn is made under
+its Stop and its clock (``providers.bounded``): it ends within seconds of
+either, whatever it waits for, what landed before it stays, and the turn ends
+with its Stop, or with its clock's line. A Solve's builder ends at the
+Solve's Stop and at its session's deadline, and Solve this node's at the
+node's budget. A turn that Stop or the clock ends right after a plan's
+refusal shows the plan's card, as a turn that answers then does.
+
+The model is Curio's scripted one (``testing_provider``): a held reply
+(``{"hold": name}``) waits as a slow model does, until the test lets it go,
+and the call it answers ends as a real one does. A model server on 127.0.0.1
+shows the same of a real call: it ends as soon, and its connection is shut,
+so its server stops writing. Each wait is bounded (``BOUND_S``), and every
+hold is let go as its test ends, so a checkout whose calls do not end fails
+at its bound and leaves nothing waiting.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import uuid
+
+import pytest
+
+from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.infrastructure import providers, testing_provider
+from utk_curio.backend.tests._support import llm_deployment
+from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests.test_agents import test_agent_changes as agent_changes
+from utk_curio.backend.tests.test_agents import test_delegation as delegation_tests
+from utk_curio.backend.tests.test_agents import test_model_server_stalls as stalls
+from utk_curio.backend.tests.test_agents import test_plan_scenario_routes as scenario_routes
+from utk_curio.backend.tests.test_agents import test_verified_rounds as verified_rounds
+from utk_curio.backend.tests.test_agents.test_editors_drive_agents import _person
+from utk_curio.backend.tests.test_agents.test_map_edits_grounding import _write_tail
+from utk_curio.backend.tests.test_agents.test_model_server_stalls import model_server  # noqa: F401 - a fixture
+from utk_curio.backend.tests.test_agents.test_source_grounding_routes import _attach, _install
+from utk_curio.backend.tests.test_agents.test_turn_jobs import (  # noqa: F401 - flow is a fixture
+    ALICE,
+    NEW_CODE,
+    _ask,
+    _eventually,
+    _session,
+    flow,
+)
+
+#: How long a call may go on past its Stop or its clock: a few seconds, many
+#: times the pace at which a call asks its bound (``providers.CALL_WATCH_S``).
+BOUND_S = 5.0
+#: How long a test waits for a step it needs before it fails.
+WAIT_S = 15.0
+#: The longest a held call waits here: past every bound, so a checkout whose
+#: calls do not end fails at its bound; each test lets its holds go as it ends.
+HOLD_MAX_S = 30.0
+#: The hold a slow model's reply waits on.
+HOLD = "slow-model"
+DFB = "agent.curio.dataflow-builder@1"
+CA = "curio.builtin/python-computation"
+#: What the Node Builder's content mode writes for the sum, which never lands.
+CHILD_CODE = "return input_0.mean()"
+#: The Node Builder's answer once the sum is rewritten, which no turn reaches.
+REWRITTEN = "The sum is rewritten."
+#: A plan of the Dataflow Builder's that the mint refuses: its scenario names
+#: a node that is neither a ref of the plan nor a node of alice's dataflow.
+GHOSTLY = {"goal": "sum twice", "nodes": [
+    {"ref": "again", "nodeType": CA, "title": "Again", "intent": "sum the rows again"}],
+    "edges": [{"from": "sum", "to": "again"}], "scenarios": [{"name": "Twice", "nodes": ["again", "ghost"]}]}
+GHOST = "'ghost' is neither a ref of this plan nor an existing node id"
+#: Curio's scripted model, as a configuration a call is made on.
+SCRIPTED = providers.ProviderConfig(api_key="", api_type="testing", base_url="", model="scripted")
+OWN, DELEGATE = "its own call", "a delegate's call"
+
+
+@pytest.fixture()
+def slow(flow, monkeypatch):
+    """alice's dataflow (``flow``) on Curio's scripted model, the
+    deployment's default, its held calls waiting HOLD_MAX_S at most; nothing
+    queued before the test, and nothing held after it."""
+    testing_provider.reset()
+    llm_deployment.offer(monkeypatch, llm_deployment.endpoint(
+        "Scripted", api_type="testing", base_url="http://scripted.invalid", api_key="", models=("scripted",),
+    ))
+    monkeypatch.setattr(testing_provider, "HOLD_MAX_S", HOLD_MAX_S)
+    try:
+        yield flow
+    finally:
+        testing_provider.reset()
+
+
+class _Clock:
+    """The turns' clock (``policy._turn_clock``), the real one until the test
+    runs it out: from then on every turn is past its deadline."""
+
+    def __init__(self, monkeypatch):
+        from utk_curio.backend.app.agents.application.turns import policy
+
+        self.deadline = policy.TURN_DEADLINE_S
+        self.past = 0.0
+        monkeypatch.setattr(policy, "_turn_clock", self)
+
+    def __call__(self) -> float:
+        return time.monotonic() + self.past
+
+    def run_out(self) -> None:
+        self.past = self.deadline + 60.0
+
+
+class _Asked:
+    """alice's ask of an agent of her dataflow: on the turns route, which
+    answers at once while the turn runs on the server, or on the blocking run
+    route, whose request waits for the turn's end on a thread of its own."""
+
+    def __init__(self, flow, route: str, message: str, *, att=None):
+        self.flow, self.att = flow, att or flow.att
+        self.answer = None
+        self.thread = None
+        if route == "turns":
+            self.ask_id = uuid.uuid4().hex
+            asked = _ask(flow, ALICE, message, att=self.att, ask_id=self.ask_id)
+            assert asked.status_code == 202, asked.get_data(as_text=True)
+            return
+        client = flow.app.test_client()
+
+        def _run() -> None:
+            self.answer = client.post(f"/api/agents/projects/{flow.project}/attachments/{self.att}/run",
+                                      json={"message": message}, headers=_auth(ALICE))
+
+        self.thread = threading.Thread(target=_run, name="blocking-run", daemon=True)
+        self.thread.start()
+        asks = _eventually(lambda: _session(flow, ALICE, att=self.att)["asks"], bool)
+        assert asks, "the run route asked no turn"
+        self.ask_id = asks[0]["askId"]
+
+    def ended_within(self, seconds: float) -> bool:
+        """Whether the turn ended within *seconds*: its request answered, or
+        its ask no longer among the chat's asks."""
+        if self.thread is not None:
+            self.thread.join(seconds)
+            return not self.thread.is_alive()
+        asks = _eventually(lambda: _session(self.flow, ALICE, att=self.att)["asks"],
+                           lambda asks: all(a["askId"] != self.ask_id for a in asks), seconds)
+        return all(a["askId"] != self.ask_id for a in asks)
+
+    def end(self, clock: _Clock | None) -> None:
+        """End the turn: run its clock out, or press its Stop as alice."""
+        if clock is not None:
+            clock.run_out()
+            return
+        path = f"/api/agents/projects/{self.flow.project}/attachments/{self.att}/turns/{self.ask_id}/stop"
+        stopping = self.flow.client.post(path, headers=_auth(ALICE))
+        assert stopping.status_code == 200, stopping.get_data(as_text=True)
+
+
+def _held() -> bool:
+    """Whether a call waits on the slow model: once one does, else after
+    WAIT_S."""
+    return bool(_eventually(testing_provider.held, lambda held: held.get(HOLD)).get(HOLD))
+
+
+def _deadline_line() -> str:
+    from utk_curio.backend.app.agents.application.turns import policy
+
+    return agent_text.message("turn.ended-at-deadline", minutes=policy.TURN_DEADLINE_S // 60)
+
+
+# ---------------------------------------------------------------------------
+# A turn's own call, and a delegate's
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("ended_by", ["stop", "clock"])
+@pytest.mark.parametrize("waiting_on", [OWN, DELEGATE])
+@pytest.mark.parametrize("route", ["turns", "run"])
+def test_a_call_in_flight_ends_within_seconds_of_stop_or_the_clock_and_what_landed_stays(
+        slow, monkeypatch, route, waiting_on, ended_by):
+    """alice asks the Node Builder to rewrite the sum. Its first round lands
+    the new code; its next call, its own or its content mode's as a delegate,
+    waits on a model that writes slowly. alice presses Stop, or the turn's
+    clock runs out: the call ends within BOUND_S, on the streamed route and
+    on the blocking one. The sum keeps the code that landed, nothing of the
+    call that ended lands or shows, and the turn ends saying why."""
+    clock = _Clock(monkeypatch) if ended_by == "clock" else None
+    if waiting_on == DELEGATE:
+        later = [delegation_tests._delegate_tail(), {"hold": HOLD, "text": CHILD_CODE}, REWRITTEN]
+    else:
+        later = [{"hold": HOLD, "text": REWRITTEN}]
+    testing_provider.push_replies(_write_tail("sum", NEW_CODE), *later)
+    asked = _Asked(slow, route, "Rewrite the sum.")
+    try:
+        assert _held(), "the model's call was never made"
+        asked.end(clock)
+        ended = asked.ended_within(BOUND_S)
+    finally:
+        testing_provider.release_holds()
+        asked.ended_within(WAIT_S)
+    assert ended, f"the turn went on {BOUND_S:g} s past its {ended_by}: {waiting_on} did not end"
+    code = agent_changes._by_id(agent_changes._saved(slow.client, ALICE, slow.project))["sum"]["content"]
+    assert code == NEW_CODE, f"the sum does not hold the code that landed: {code!r}"
+    turn = _session(slow, ALICE)["turns"][-1]
+    execution = turn["execution"]
+    assert REWRITTEN not in turn["text"], turn["text"]
+    if ended_by == "stop":
+        assert (execution["status"], execution.get("stoppedBy")) == ("stopped", _person(slow.alice)), execution
+    else:
+        assert execution.get("endedBy") == "clock", execution
+        assert turn["text"].endswith(_deadline_line()), turn["text"]
+    if route == "run":
+        assert asked.answer is not None and asked.answer.status_code == 200, asked.answer
+        body = asked.answer.get_json()
+        assert body.get("stopped") == ({"by": _person(slow.alice)} if ended_by == "stop" else None), body
+        assert [change["tool"] for change in body.get("changes") or []] == ["node.content.write"], body
+
+
+@pytest.mark.parametrize("ended_by", ["stop", "clock"])
+def test_a_turn_stop_or_the_clock_ends_right_after_a_plans_refusal_shows_the_plans_card(
+        slow, monkeypatch, ended_by):
+    """The Dataflow Builder writes a plan the mint refuses, and the refusal
+    asks for it again; its next call waits on a slow model when alice
+    presses Stop, or the turn's clock runs out. The plan was not made, and
+    the turn's card says why, as when the turn answers right after the
+    refusal or ends on rounds that changed nothing."""
+    clock = _Clock(monkeypatch) if ended_by == "clock" else None
+    _install(slow.client, ALICE, slow.project, DFB)
+    att = _attach(slow.client, ALICE, slow.project, DFB)
+    testing_provider.push_replies(scenario_routes._reply(GHOSTLY), {"hold": HOLD, "text": "The plan is in."})
+    asked = _Asked(slow, "turns", "Sum the rows twice.", att=att)
+    try:
+        assert _held(), "the plan's next try was never asked for"
+        asked.end(clock)
+        ended = asked.ended_within(BOUND_S)
+    finally:
+        testing_provider.release_holds()
+        asked.ended_within(WAIT_S)
+    assert ended, f"the turn went on {BOUND_S:g} s past its {ended_by}"
+    turn = _session(slow, ALICE, att=att)["turns"][-1]
+    cards = [part for part in turn.get("content") or [] if part.get("type") == "card"]
+    assert [card.get("title") for card in cards] == ["Plan could not be made"], turn.get("content")
+    assert GHOST in cards[0]["lines"][0], cards
+    execution = turn["execution"]
+    if ended_by == "stop":
+        assert execution["status"] == "stopped", execution
+    else:
+        assert execution.get("endedBy") == "clock" and turn["text"].endswith(_deadline_line()), (
+            execution, turn["text"])
+
+
+# ---------------------------------------------------------------------------
+# A Solve's builder
+# ---------------------------------------------------------------------------
+
+class _HeldBuilder:
+    """A node's builder whose model writes slowly: a call of Curio's scripted
+    model, made through the provider's own function, so whatever bounds the
+    call ends it as it ends a real one. It stands in for the gate
+    ``TestVerifiedSolve._setup`` holds the stats node's builder on
+    (``ca_gate``), and for the whole model of Solve this node (``run``)."""
+
+    def __init__(self):
+        self.real = providers.run_chat_turn
+
+    def wait(self, timeout=None) -> None:
+        self.real(SCRIPTED, [{"role": "user", "content": "Write the node's code."}])
+
+    def run(self, config, messages, max_output_tokens=None, usage_out=None, **kwargs):
+        from utk_curio.backend.app.agents.application.turns import titles
+
+        if messages and messages[0].get("content") == titles.title_prompt():
+            return "Title"
+        return self.real(SCRIPTED, [{"role": "user", "content": "Write the node's code."}])
+
+
+def _solve_job(client, token, ctx, path: str, body: dict):
+    """Start the Solve *path* names and leave its stream: its job, which runs
+    on without it."""
+    from utk_curio.backend.app.agents.infrastructure import agent_jobs
+
+    started = client.post(f"/api/agents/projects/{ctx['pid']}/attachments/{ctx['att']}/{path}",
+                          json=body, headers=_auth(token))
+    assert started.status_code == 200, started.get_data(as_text=True)
+    next(iter(started.response))
+    started.close()
+    job = agent_jobs.live_job(ctx["ukey"], ctx["pid"], ctx["att"])
+    assert job is not None and job.thread is not None, "the Solve runs no job"
+    return job
+
+
+#: The Solve's session, in seconds, when its deadline ends the stats node's builder.
+SESSION_S = 10
+#: What the stats node's builder writes, slowly, on every call.
+STATS_CODE = "df = input_0[0]\nreturn df.describe()"
+
+
+@pytest.mark.parametrize("ended_by", ["stop", "the session's deadline"])
+def test_a_solves_builder_call_in_flight_ends_within_seconds_and_the_code_that_passed_stays(
+        client, user_and_token, tmp_curio, monkeypatch, ended_by):
+    """A Solve of a loader and the stats node it feeds: the loader's code
+    passes and is written, then the stats node's builder waits on a model
+    that writes slowly, on each pass of the session. alice presses the
+    Solve's Stop, or the session's time runs out: the builder's call ends
+    within BOUND_S of either, the Solve ends, the loader keeps its code, and
+    nothing is written into the stats node, nor said of it in the words of
+    a call that failed."""
+    user, token = user_and_token
+    monkeypatch.setattr(testing_provider, "HOLD_MAX_S", HOLD_MAX_S)
+    if ended_by != "stop":
+        monkeypatch.setenv("CURIO_SOLVE_SESSION_DEADLINE", str(SESSION_S))
+    testing_provider.reset()
+    testing_provider.push_replies(*[{"hold": HOLD, "text": STATS_CODE}] * 3)
+    helper = verified_rounds.TestDetachedSolveJobs()
+    ctx = helper._setup(client, user, token, monkeypatch, dl_replies=[helper.LOADER], ca_gate=_HeldBuilder())
+    started = time.monotonic()
+    job = _solve_job(client, token, ctx, "solve/stream", {})
+    try:
+        held = _held()
+        if held and ended_by == "stop":
+            stopping = client.post(f"/api/agents/projects/{ctx['pid']}/attachments/{ctx['att']}/solve/cancel",
+                                   headers=_auth(token))
+            assert stopping.status_code == 200, stopping.get_data(as_text=True)
+            job.thread.join(BOUND_S)
+        elif held:
+            job.thread.join(max(0.0, started + SESSION_S + BOUND_S - time.monotonic()))
+        alive = job.thread.is_alive()
+    finally:
+        testing_provider.reset()
+        job.thread.join(WAIT_S)
+    assert held, "the stats node's builder was never asked"
+    assert not alive, f"the Solve went on {BOUND_S:g} s past its {ended_by}: its builder's call did not end"
+    assert ctx["dataset_id"] in helper._node_content(ctx, ctx["load"]), "the loader lost the code that passed"
+    assert not str(helper._node_content(ctx, ctx["stats"]) or "").strip(), "code was written into the stats node"
+    events = helper._events(client.get(f"/api/agents/projects/{ctx['pid']}/attachments/{ctx['att']}/jobs/stream",
+                                       headers=_auth(token)))
+    name, done = events[-1]
+    assert name == "done", events[-1]
+    assert agent_text.message("call.ended") not in json.dumps(done.get("results")), done.get("results")
+    if ended_by == "stop":
+        assert done.get("cancelled") is True and ctx["stats"] in done.get("notAttempted", []), done
+    else:
+        assert done["results"][ctx["stats"]].get("stoppedBy") == "session", done["results"]
+
+
+#: Solve this node's budget, in seconds, which ends its builder's call.
+NODE_BUDGET_S = 4
+#: The code Solve this node starts from, which fails as it runs.
+FAILING = "rows = missing_rows\nreturn rows"
+
+
+def test_solve_this_nodes_builder_call_in_flight_ends_once_the_nodes_budget_is_spent(
+        client, user_and_token, tmp_curio, monkeypatch):
+    """Solve this node, whose code fails as it runs: its builder's call then
+    waits on a model that writes slowly when the node's budget runs out. The
+    call ends within BOUND_S of the budget, the rounds end on it, and the
+    node keeps its code."""
+    user, token = user_and_token
+    monkeypatch.setattr(testing_provider, "HOLD_MAX_S", HOLD_MAX_S)
+    monkeypatch.setenv("CURIO_SOLVE_NODE_BUDGET", str(NODE_BUDGET_S))
+    testing_provider.reset()
+    builder = _HeldBuilder()
+    helper = verified_rounds.TestSolveNode()
+    ctx = helper._setup(client, user, token, monkeypatch, content=FAILING, node_type=CA, goal="sum the rows",
+                        exec_outcomes={"missing_rows": "NameError: name 'missing_rows' is not defined"})
+    monkeypatch.setattr(providers, "run_chat_turn", builder.run)
+    testing_provider.push_replies({"hold": HOLD, "text": "return 1"})
+    started = time.monotonic()
+    job = _solve_job(client, token, ctx, "solve-node", {"nodeId": "n1"})
+    try:
+        held = _held()
+        job.thread.join(max(0.0, started + NODE_BUDGET_S + BOUND_S - time.monotonic()))
+        alive = job.thread.is_alive()
+    finally:
+        testing_provider.reset()
+        job.thread.join(WAIT_S)
+    assert held, "the node's builder was never asked"
+    assert not alive, f"Solve this node went on {BOUND_S:g} s past its node's budget: its builder's call did not end"
+    assert helper._content(ctx) == FAILING
+
+
+# ---------------------------------------------------------------------------
+# A real call: its connection shut
+# ---------------------------------------------------------------------------
+
+#: How often the stub's dripping answer sends a piece.
+DRIP_S = 0.05
+#: How long after it was asked the call must end: before any limit of the
+#: stub's (``stalls.SILENCE_S``, ``stalls.FIRST_CHUNK_S``) ends it.
+END_AFTER_S = 0.5
+
+
+def _drip(handler, stub):
+    """An answer that sends a piece every DRIP_S, as a model writing a long
+    reply does, until its connection breaks, or for ``stalls.HOLD_S``."""
+    handler.begin()
+    ends_at = time.monotonic() + stalls.HOLD_S
+    try:
+        handler.send(stalls._chunk({"role": "assistant", "content": ""}))
+        while time.monotonic() < ends_at and not stub.released.is_set():
+            time.sleep(DRIP_S)
+            handler.send(stalls._chunk({"content": "more "}))
+    except OSError:
+        stub.cut.set()
+
+
+@pytest.mark.parametrize("asked", ["whole", "streamed"])
+@pytest.mark.parametrize("answer", ["drip", "nothing"])
+def test_a_real_model_call_ends_within_seconds_and_its_server_stops_writing(
+        model_server, monkeypatch, asked, answer):
+    """A model server on 127.0.0.1 writes a reply a piece at a time, or holds
+    the request unanswered. The bound the call is made under says it must
+    end: the call raises CallEnded within BOUND_S, asked whole or streamed,
+    and a server that was writing finds its connection shut, so it stops."""
+    monkeypatch.setitem(stalls._ANSWERS, "drip", _drip)
+    llm_deployment.start_without_deploy(monkeypatch)
+    server = model_server(answer)
+    server.cut = threading.Event()
+    must_end = threading.Event()
+    ended_at: list[float] = []
+
+    def _end() -> None:
+        ended_at.append(time.monotonic())
+        must_end.set()
+
+    def _call():
+        if asked == "whole":
+            return providers.run_chat_turn(server.config(), stalls.MESSAGES)
+        return list(providers.stream_chat_turn(server.config(), stalls.MESSAGES))
+
+    timer = threading.Timer(END_AFTER_S, _end)
+    timer.start()
+    try:
+        with providers.bounded(must_end.is_set):
+            outcome = stalls._outcome(_call)
+        returned = time.monotonic()
+    finally:
+        timer.cancel()
+    assert isinstance(outcome, providers.CallEnded), f"the call ended with {outcome!r}"
+    assert ended_at and returned - ended_at[0] <= BOUND_S, (
+        f"the call went on {returned - ended_at[0]:.1f} s past its end")
+    if answer == "drip":
+        assert server.cut.wait(BOUND_S), "the server went on writing to the call that ended"
+    assert len(server.requests) == 1, f"the model was asked {len(server.requests)} times"

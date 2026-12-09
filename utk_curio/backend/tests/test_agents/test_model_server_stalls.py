@@ -336,14 +336,25 @@ def test_a_turn_whose_model_server_stops_sending_answers_that_it_stopped(
 def test_the_evaluation_runs_no_case_again_whose_model_server_stopped_sending(model_server, monkeypatch):
     """The run route answers 502 for every turn whose model call failed, and
     the evaluation's runner runs such a case again, but not one whose server
-    stopped sending: the new try would wait out the silence too."""
+    stopped sending: the new try would wait out the silence too. The runner
+    reads both what the route answered and what the run's model call raised:
+    either one saying the server stopped sending is enough not to run it again."""
+    import httpx
+    import openai
+
     from utk_curio.tools import skill_eval_worker
 
-    assert skill_eval_worker._transient(502, "the run answered 502: agent run failed: Connection error.")
+    lost = openai.APIConnectionError(request=httpx.Request("POST", "http://127.0.0.1/v1/chat/completions"))
+    dropped = f"the run answered 502: agent run failed: {lost}"
+    assert skill_eval_worker._transient(502, dropped, lost), dropped
     llm_deployment.start_without_deploy(monkeypatch)
     server = model_server("stall")
-    error = f"the run answered 502: agent run failed: {_whole(server)}"
-    assert not skill_eval_worker._transient(502, error), error
+    stalled = _whole(server)
+    assert isinstance(stalled, providers.ServerStoppedSending), f"the call ended with {stalled!r}"
+    error = f"the run answered 502: agent run failed: {stalled}"
+    assert not skill_eval_worker._transient(502, error, stalled), error
+    assert not skill_eval_worker._transient(502, error, lost), "the route's words alone say the server stopped"
+    assert not skill_eval_worker._transient(502, dropped, stalled), "the call's error alone says the server stopped"
 
 
 def test_the_grader_is_not_asked_again_once_its_model_server_stopped_sending(model_server, monkeypatch, tmp_path):
