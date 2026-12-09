@@ -37,7 +37,8 @@ Design choices:
 - **pip runs as the account it installs for.** Where each account's node
   code runs as a system account of its own, pip's runs into an account's
   trees, and the checks of them, run as that account's, in a block for it
-  (:func:`for_account`), with a HOME and TMPDIR of their own.
+  (:func:`for_account`), with a HOME and TMPDIR of their own, under the
+  limit on that account's processes its runs share (:func:`_pip_bounds`).
 - **One run at a time per environment.** A pip run that changes this
   interpreter, or a ``--target`` tree, holds that environment's lock across
   threads and backend processes (:func:`_one_run_into`), and an install
@@ -170,6 +171,17 @@ def _system_account_of(account: Optional[str]) -> Optional[int]:
         return accounts.NO_ACCOUNT
 
 
+def _account_processes() -> int:
+    """How many processes and threads the runs of one account may have at
+    once, together: the ``nproc`` of the sandbox's runs
+    (``runner.IsolationConfig``, ``CURIO_EXEC_NPROC``), the limit an
+    isolated child of the account and its JavaScript run's Node start
+    under too."""
+    from utk_curio.sandbox.isolation import runner as sandbox_runner
+
+    return int(sandbox_runner.IsolationConfig.from_environment().limits["nproc"])
+
+
 def _pip_bounds(account=_THE_BLOCKS) -> dict | None:
     """The limits a pip run starts under, and the account it drops to.
 
@@ -178,8 +190,10 @@ def _pip_bounds(account=_THE_BLOCKS) -> dict | None:
     Where each account runs as a system account of its own
     (:func:`_system_account_of`), a run for *account*, the storage key of the
     account it is for (by default the one of its block, :func:`for_account`),
-    drops to that account's, with no other group. Anywhere else it drops to
-    the execution account where one is configured.
+    drops to that account's, with no other group, under the limit on that
+    account's processes, which its runs share (:func:`_account_processes`),
+    set before the drop as Node's exec wrapper sets it. Anywhere else it
+    drops to the execution account where one is configured.
 
     A local launch configures no execution user, which is not a failure: there
     is no lesser account to become, and refusing to install without one would
@@ -199,6 +213,7 @@ def _pip_bounds(account=_THE_BLOCKS) -> dict | None:
     ]}
     uid = _system_account_of(account)
     if uid is not None:
+        bounds["rlimits"].append([resource.RLIMIT_NPROC, _account_processes()])
         bounds["drop"] = [uid, uid]
         return bounds
     user = (os.environ.get("CURIO_EXEC_USER") or "").strip()
@@ -273,12 +288,15 @@ def _as_node_code(cmd: list[str], *, in_front: str | None = None,
     the import check after it; *in_front* is a tree that goes first on its
     ``PYTHONPATH``.
 
-    Where node code runs confined
-    (``exec_folders.confined_uid``), each starts as node code does: bounded
-    and as the system account of the account it is for (:func:`_bounded`),
-    with node code's environment (:func:`_node_code_env`). Anywhere else each
-    starts as before: pip bounded and the import check not, with this
-    process's environment."""
+    Where node code runs confined (``exec_folders.confined_uid``), each
+    starts as the system account of the account it is for, with no other
+    group, under limits on its CPU time, on the size of a file it writes and
+    on the processes of that account, which the account's runs share
+    (:func:`_pip_bounds`), with node code's environment
+    (:func:`_node_code_env`); no seccomp filter and no memory limit apply to
+    it. Anywhere else pip starts under the limits on CPU time and file size,
+    as the execution account where one is configured, and the import check
+    under none, each with this process's environment."""
     node_env = _node_code_env()
     args = _bounded(cmd) if pip or node_env is not None else list(cmd)
     if in_front is None:

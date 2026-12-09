@@ -261,3 +261,67 @@ class TestPipRunsAsNodeCode:
         assert {k: v for k, v in dry_run["env"].items() if k != "PYTHONPATH"} \
             == {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
         assert install.get("env") is None and build.get("env") is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX limits")
+class TestTheRunsKeepToTheAccountsProcesses:
+    """Where node code runs confined, pip's dry run, its install, the build
+    the install falls back to and the import check after them each start
+    under the limit on the processes of the account they run as, the one
+    that account's runs share (``CURIO_EXEC_NPROC``), as an isolated child
+    of the account and its Node start under it. A setup.py or a library's
+    import-time code then starts no more processes than the account's runs
+    may."""
+
+    INTERPRETER = "/opt/node-code/bin/python"
+
+    def test_where_node_code_runs_confined_each_run_starts_under_the_accounts_process_limit(
+        self, tmp_path, monkeypatch, node_code_runs_as,
+    ):
+        import resource
+
+        monkeypatch.setenv("CURIO_EXEC_NPROC", "1234")
+        _confined_holding_the_backends_own(monkeypatch, node_code_runs_as)
+        commands: list[list[str]] = []
+
+        def _run(cmd, **kwargs):
+            commands.append(list(cmd))
+            if "--dry-run" in cmd:
+                return _Result(stdout='{"install": []}')
+            if "--only-binary=:all:" in cmd:
+                return _Result(returncode=1, stdout=_NO_WHEEL)
+            return _Result()
+
+        monkeypatch.setattr(pip_runner.subprocess, "run", _run)
+
+        pip_runner._resolved_in_front({"obscure-lib": ""}, str(tmp_path))
+        pip_runner._install_to_target({"obscure-lib": ""}, str(tmp_path), None)
+        pip_runner.import_failures_in(["humanize"], str(tmp_path), self.INTERPRETER)
+
+        kinds = sorted({
+            "check" if bounded_exec.command_of(cmd)[:2] == [self.INTERPRETER, "-c"]
+            else "dry run" if "--dry-run" in cmd
+            else "install" if "--only-binary=:all:" in cmd
+            else "build"
+            for cmd in commands
+        })
+        assert kinds == ["build", "check", "dry run", "install"], kinds
+        for cmd in commands:
+            bounds = bounded_exec.bounds_of(cmd)
+            assert bounds is not None, f"started with no bounds: {cmd[:3]}"
+            assert [resource.RLIMIT_NPROC, 1234] in bounds["rlimits"], (
+                f"{bounded_exec.command_of(cmd)[:3]} starts without the limit on its account's processes: {bounds}"
+            )
+
+    def test_with_no_execution_account_no_process_limit_is_set(self, runs, tmp_path, node_code_runs_as):
+        """A launch on a person's own computer: the limit would count every
+        process of that person, so pip starts under none."""
+        import resource
+
+        node_code_runs_as(None)
+
+        pip_runner.install_python_deps_to_target({"humanize": ""}, str(tmp_path))
+
+        bounds = bounded_exec.bounds_of(runs[0][0])
+        assert bounds is not None and bounds["rlimits"], bounds
+        assert [pair for pair in bounds["rlimits"] if pair[0] == resource.RLIMIT_NPROC] == [], bounds
