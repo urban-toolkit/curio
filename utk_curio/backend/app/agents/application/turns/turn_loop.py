@@ -454,13 +454,13 @@ class AttachmentTurn:
             # The turn runs it: a copy of it the words keep is no call that
             # did not run (:meth:`settle_ok`).
             self.ran_calls.append(req)
-            landed = len(self.landed)
+            landed, minted = len(self.landed), len(self.minted)
             if req["type"] == "delegateRequest":
                 changed = yield from self._delegate_round(req, result, native_calls)
             else:
                 changed = yield from self._tool_round(req, result, native_calls)
             yield from self._emit_landed()
-            self._note_made(req, landed)
+            self._note_made(req, landed, minted)
             if self._unchanged(changed or len(self.landed) > landed):
                 self._end_unchanged()
                 break
@@ -488,22 +488,27 @@ class AttachmentTurn:
     def _made_again(self, req: dict) -> bool:
         """Whether *req* asks again for a change or a proposal the turn made
         already: the same request (``tool_rounds._request_key``) as a call
-        or a delegation that landed a change or proposed one, with no change
-        of the turn's landed since. Such a call is not made again, so a
-        model that sends the same node, plan or install round after round
-        adds no copy of it; its result says so (``tool-round.made-again``),
+        or a delegation that landed a change or put one up for review, with
+        no change of the turn's landed since. Such a call is not made again,
+        so a model that sends the same node, plan, install, package or
+        discovery round after round adds no copy of it nor runs its delegate
+        again; its result says so (``tool-round.made-again``),
         a call not run (``tool_rounds.NotRun``), a round that changed
         nothing. Once another change landed, the same request is made again,
         as it may change the dataflow back."""
         return self.made.get(agents_tool_rounds._request_key(req)) == len(self.landed)
 
-    def _note_made(self, req: dict, landed: int) -> None:
+    def _note_made(self, req: dict, landed: int, minted: int) -> None:
         """Keep *req*, the round's call, as made (:meth:`_made_again`) when
-        it landed a change or proposed one for review: a mutate tool's call
-        that succeeded, or a delegation whose work landed. *landed* is the
-        count of the turn's changes before the round."""
+        it landed a change or put one up for review: a mutate tool's call
+        that succeeded, or a delegation whose work landed or that added to
+        the turn any part but its own ``delegation`` entry (a package
+        draft's proposal, an install's, a card of dataset candidates).
+        *landed* and *minted* are the counts of the turn's changes and of
+        its parts before the round."""
         if req.get("type") == "delegateRequest":
-            made = len(self.landed) > landed
+            made = len(self.landed) > landed or any(
+                isinstance(part, dict) and part.get("type") != "delegation" for part in self.minted[minted:])
         else:
             made = (req.get("tool") in agents_tool_rounds.MUTATE_PROPOSAL_TOOLS and bool(self.tool_calls)
                     and self.tool_calls[-1].get("status") in agents_tool_rounds._NATIVE_OK_STATUSES)
@@ -929,7 +934,8 @@ class AttachmentTurn:
         anything (:meth:`_changed_by`)."""
         yield from self._emit("delegate_requested", {"capability": req["capability"]})
         if self._made_again(req):
-            # Its work landed already, and nothing landed since: no run.
+            # Its work landed or waits for review already, and nothing
+            # landed since: no run.
             status, text, resolution = "error", agents_tool_rounds.NotRun(
                 agent_text.message("tool-round.made-again")), None
         else:

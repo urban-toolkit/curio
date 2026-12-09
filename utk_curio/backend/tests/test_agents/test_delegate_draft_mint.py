@@ -863,6 +863,64 @@ class TestDraftCorrectionRounds:
         assert params is not None and why == ""
 
 
+#: The rounds in a row that change nothing and end a turn
+#: (``policy.UNCHANGED_ROUNDS``), written out.
+UNCHANGED_ROUNDS = 4
+
+
+class TestTheSameDraftAskedForAgain:
+    """A package draft the writing mode wrote waits for the user's Apply. A
+    parent that asks for the same delegation again, with nothing landed since,
+    gets no second run of the writing mode and no second draft: the result
+    says it was not made again (``tool-round.made-again``), a round that
+    changes nothing, and four such rounds in a row end the turn
+    (``turn.ended-unchanged``). Before, a delegation counted as made only once
+    a change landed, and a proposal never lands in its turn, so each round ran
+    the writing mode again."""
+
+    def test_the_writing_mode_runs_once_and_the_turn_ends_on_the_rounds_that_changed_nothing(
+            self, client, user_and_token, tmp_curio, monkeypatch):
+        from utk_curio.backend.app.agents.application.turns import titles
+        from utk_curio.backend.app.agents.domain import agent_text
+        from utk_curio.backend.app.agents.infrastructure import providers
+
+        _, token = user_and_token
+        pid = _project(client, token)
+        att_id, calls = _setup(client, token, pid, monkeypatch, replies=[
+            _delegate_tail(),                        # the parent delegates
+            json.dumps({"packageDraft": _draft()}),  # the writing mode's draft
+            *[_delegate_tail()] * UNCHANGED_ROUNDS,  # the same delegation again
+            "Proposed: review it above.",            # never asked for
+        ])
+        # Each request's messages as it was sent: the turn adds to the same
+        # list after each round.
+        scripted, sent = providers.run_chat_turn, []
+
+        def _kept(config, messages, **kwargs):
+            if not (messages and messages[0].get("content") == titles.title_prompt()):
+                sent.append([dict(m) for m in messages])
+            return scripted(config, messages, **kwargs)
+
+        monkeypatch.setattr(providers, "run_chat_turn", _kept)
+        run = _run(client, token, pid, att_id)
+        assert run.status_code == 200, run.get_data(as_text=True)
+        body = run.get_json()
+        parts = body["content"]
+        assert len([p for p in parts if p["type"] == "delegation"]) == 1, (
+            "the writing mode ran again for the same delegation", parts)
+        assert [p["tool"] for p in parts if p["type"] == "proposal"] == ["package.draft.apply"], parts
+        # The parent's five requests and the writing mode's one.
+        assert len(calls) == len(sent) == 2 + UNCHANGED_ROUNDS, (len(calls), len(sent))
+        again = agent_text.message("tool-round.made-again")
+        assert "proposal" in sent[2][-1]["content"] and again not in sent[2][-1]["content"], sent[2][-1]
+        assert [again in c[-1]["content"] for c in sent[3:]] == [True] * (UNCHANGED_ROUNDS - 1), (
+            [c[-1] for c in sent[3:]])
+        assert body["reply"] == agent_text.message("turn.ended-unchanged", rounds=UNCHANGED_ROUNDS), body["reply"]
+        turns = client.get(f"/api/agents/projects/{pid}/attachments/{att_id}/session",
+                           headers=_auth(token)).get_json()["turns"]
+        assert turns[-1]["execution"].get("endedBy") == "unchanged", turns[-1]["execution"]
+
+
 def _retry_sent(calls) -> str:
     """What the re-run writing mode was handed, or a failure if it never ran."""
     retry = next(
