@@ -80,8 +80,6 @@ from .utils import (
     node_locator,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     save_node_closeup,
     stub_login_and_enter_workflow,
@@ -90,6 +88,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DATAFLOW = Path(REPO_ROOT) / "docs" / "examples" / "dataflows" / "lower-manhattan-park-shade.json"
 TEST_NAME = "test_three_scenarios_of_lower_manhattans_park_shade_are_charted_and_mapped"
@@ -219,8 +219,6 @@ def test_three_scenarios_of_lower_manhattans_park_shade_are_charted_and_mapped(
     page,
     record_property,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_KEEP_VEGA_VIEWS_INIT)
     spec = json.loads(DATAFLOW.read_text(encoding="utf-8"))

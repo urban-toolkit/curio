@@ -47,8 +47,6 @@ from .utils import (
     node_locator,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
     wait_for_node_done,
@@ -56,6 +54,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DIST = os.path.join(REPO_ROOT, "utk_curio", "frontend", "urban-workflows", "dist")
 
@@ -146,8 +146,6 @@ def _serve_dashboards(backend_url: str) -> str:
 def test_a_standalone_dashboard_draws_a_pinned_raster_map(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     session = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,
@@ -314,8 +312,6 @@ def test_a_standalone_dashboard_draws_a_pinned_map_of_an_autark_raster_or_tilted
     asking the server for no data: the raster an Autark node hands on travels
     in the output the page carries, and the tilted map stands at its camera's
     pitch and bearing."""
-    require_project_page()
-    require_user_auth()
     session = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,
@@ -414,8 +410,6 @@ def test_a_standalone_dashboard_draws_both_views_of_a_pinned_node_side_by_side(
     """A pinned Autark node of a map and a histogram, laid out side by side and
     linked, draws both in its one tile of the standalone dashboard, side by
     side as on the canvas, asking the server for no data."""
-    require_project_page()
-    require_user_auth()
     session = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,

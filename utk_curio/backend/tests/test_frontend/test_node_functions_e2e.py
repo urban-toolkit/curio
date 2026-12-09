@@ -30,6 +30,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from .test_widget_tags_e2e import _open_tab
 from .utils import (
     CLOSEUP_MAX_DIFF_RATIO,
@@ -42,12 +44,12 @@ from .utils import (
     open_strip_category,
     read_node_code,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
     tooltip_close_up,
 )
+
+pytestmark = pytest.mark.accounts
 
 EXAMPLE =Path(REPO_ROOT) / "docs" / "examples" / "24-scout-shadow-model-chicago-loop.json"
 #: Example 24's Accumulated Shadow and Raster Calculator.
@@ -112,8 +114,6 @@ def test_a_nodes_functions_show_beside_its_inputs_say_what_they_do_and_write_the
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     _open_example(page, app_frontend, current_server)
 
     # 1. Rasterization's node: its own package's modules, then Curio's.

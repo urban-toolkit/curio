@@ -23,8 +23,7 @@ that exactly the picked units' readings light up:
   their six readings in the readings plot. 103 and 105 are not consecutive,
   so a brush sent as a range over unit_id would light 104's too.
 
-The Autark tests skip without a WebGPU adapter unless
-``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job).
+The Autark tests fail without a WebGPU adapter.
 
 Run::
 
@@ -36,6 +35,8 @@ from __future__ import annotations
 import json
 import time
 from typing import TYPE_CHECKING
+
+import pytest
 
 from .test_selection_tags_e2e import _UNSCROLL_JS, _bars_by_tooltip
 from .utils import (
@@ -49,8 +50,6 @@ from .utils import (
     mark_point,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     stub_login_and_enter_workflow,
@@ -58,6 +57,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 UNITS_ID = "keyed-units"
 READINGS_ID = "keyed-readings"
@@ -215,8 +216,6 @@ def _spec(name: str, sender: tuple[str, str], receiver: tuple[str, str]) -> dict
 
 
 def _open(page, app_frontend, current_server, *, username: str, spec: dict, autark: bool) -> None:
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

@@ -19,17 +19,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     settled_viewport,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 NARROW, WIDE = "narrow-chart", "wide-chart"
 TITLE = "Mean accumulated shadow by scenario"
@@ -78,8 +80,6 @@ _HEADERS_JS = """([ids, name]) => {
 def test_a_narrow_node_shows_its_title_and_a_wide_one_its_pills_too(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

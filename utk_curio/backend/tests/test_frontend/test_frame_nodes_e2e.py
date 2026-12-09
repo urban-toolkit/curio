@@ -66,13 +66,13 @@ from .utils import (
     frame_nodes,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 NEAR = "frame-near"
 MIDDLE = "frame-middle"
@@ -316,8 +316,6 @@ def _open_dataflow(page, frontend_url: str, backend_url: str, *, username: str) 
 def test_frame_nodes_brings_a_node_into_view_while_the_page_draws_no_frame(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.context.add_init_script(_HOLD_FRAMES_JS)
     _open_dataflow(page, app_frontend.base_url, current_server, username="frame_nodes_e2e")
     assert page.evaluate("() => typeof window.__curioTestHoldFrames === 'function'"), (
@@ -359,8 +357,6 @@ def test_frame_nodes_brings_a_node_into_view_while_the_page_draws_no_frame(
 def test_the_viewport_wait_frames_the_nodes_before_the_page_draws_its_first_frame(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.context.add_init_script(_NO_FRAME_YET_JS)
     spec = _spec()
     stub_login_and_enter_workflow(
@@ -415,8 +411,6 @@ def test_the_viewport_wait_frames_the_nodes_before_the_page_draws_its_first_fram
 def test_frame_nodes_frames_a_node_after_a_long_task_keeps_the_page_from_reading(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     _open_dataflow(page, app_frontend.base_url, current_server, username="frame_nodes_busy_e2e")
     frame_nodes(page, [NEAR])
     box = _box(page, FAR)
@@ -451,8 +445,6 @@ def test_frame_nodes_frames_a_node_after_a_long_task_keeps_the_page_from_reading
 def test_frame_nodes_draws_a_node_where_its_fit_sets_it_after_a_scroll_into_view(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     _open_dataflow(page, app_frontend.base_url, current_server, username="frame_nodes_scrolled_e2e")
     frame_nodes(page, [NEAR])
     framed = _box(page, NEAR)
@@ -485,8 +477,6 @@ def test_frame_nodes_draws_a_node_where_its_fit_sets_it_after_a_scroll_into_view
 def test_frame_nodes_still_fails_while_the_viewport_keeps_moving(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     _open_dataflow(page, app_frontend.base_url, current_server, username="frame_nodes_moving_e2e")
 
     page.evaluate(_KEEP_MOVING_JS, {"ids": [NEAR, MIDDLE], "ms": 50})

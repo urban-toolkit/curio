@@ -51,8 +51,6 @@ from .utils import (
     _wait_for_reactflow_ready,
     api_json,
     open_tools_palette,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     require_owner_view,
     stub_login_and_enter_workflow,
@@ -60,6 +58,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 NODE_ID = "save-as-source-node"
 # Distinctive enough to find inside the exported archive's sources/.
@@ -226,8 +226,6 @@ def test_save_node_as_package_export_then_load_back(
     """*deferred_renders* ``held`` keeps what React defers back from the click
     that opens the Save-As modal until ``fill`` has selected the name field's
     text (``_HOLD_DEFERRED_RENDERS_JS``)."""
-    require_project_page()
-    require_user_auth()
 
     page.emulate_media(reduced_motion="reduce")
     if deferred_renders == "held":

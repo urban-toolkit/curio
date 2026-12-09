@@ -29,20 +29,22 @@ import json
 import os
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     REPO_ROOT,
     assert_vega_canvas_rendered,
     node_locator,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 EXAMPLE = os.path.join(REPO_ROOT, "docs", "examples", "10-street-vision-cv-analysis.json")
 MAP_NODE = "8aaff248-9894-4ca8-b9a3-3b79216ce592"
@@ -209,9 +211,6 @@ def test_the_street_vision_vega_specs_draw_from_a_spatial_join(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

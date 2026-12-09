@@ -10,8 +10,8 @@
  *   so the pointer can move onto it; and at once on a press on the target
  *   (then it stays off until the pointer leaves), a wheel, a scroll, a drag,
  *   Escape, or the window losing focus. A press inside it keeps it;
- * - focus from the keyboard shows it at once, until blur or Escape; focus from
- *   a click shows nothing;
+ * - focus from the keyboard shows it at once, until blur, Escape or its target
+ *   leaving the page; focus from a click shows nothing;
  * - a touch held 500 ms shows it, and the next touch anywhere hides it; a tap
  *   works as before;
  * - an open tooltip follows its target's `data-tooltip` as it changes (Vega
@@ -236,6 +236,48 @@ describe("the one Curio tooltip", () => {
       await advance(1000);
       expect(shown()).toHaveLength(0);
     });
+
+    test("to the right of a target its list cuts off, it goes beside the part in view", async () => {
+      setup(
+        <div data-testid="list" style={{ overflowY: "auto" }}>
+          <button data-tooltip="View details" data-tooltip-side="right">
+            square
+          </button>
+        </div>,
+      );
+      const list = screen.getByTestId("list");
+      const square = screen.getByText("square");
+      const box = (left: number, top: number, width: number, height: number) =>
+        ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+      // The list shows from y = 100; 36 of the square's 72 px lie above that, under the tabs.
+      jest.spyOn(list, "getBoundingClientRect").mockReturnValue(box(0, 100, 300, 400));
+      jest.spyOn(square, "getBoundingClientRect").mockReturnValue(box(16, 64, 72, 72));
+      moveTo(square);
+      await advance(400 + FRAME);
+      const tip = tooltip() as HTMLElement;
+      expect(tip.dataset.placement).toBe("right");
+      // Centered on the 36 px in view, 100 to 136: not on the whole square, whose middle is at 100.
+      // The test window gives the tooltip no size, so its top is that middle.
+      expect(tip.style.top).toBe("118px");
+      expect(tip.style.left).toBe("94px");
+    });
+
+    test("a target above or beside no list is placed from its whole box", async () => {
+      setup(
+        <div data-testid="plain">
+          <button data-tooltip="View details" data-tooltip-side="right">
+            square
+          </button>
+        </div>,
+      );
+      const square = screen.getByText("square");
+      const box = (left: number, top: number, width: number, height: number) =>
+        ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+      jest.spyOn(square, "getBoundingClientRect").mockReturnValue(box(16, 64, 72, 72));
+      moveTo(square);
+      await advance(400 + FRAME);
+      expect((tooltip() as HTMLElement).style.top).toBe("100px");
+    });
   });
 
   describe("hiding it", () => {
@@ -417,6 +459,30 @@ describe("the one Curio tooltip", () => {
       await advance(0);
       expect(shown()).toHaveLength(0);
     });
+
+    test("a card the pointer opened goes when its element leaves the page", async () => {
+      function Panel() {
+        const [there, setThere] = React.useState(true);
+        return (
+          <>
+            {there ? <button data-tooltip="Run this node">r</button> : null}
+            <button onClick={() => setThere(false)}>off</button>
+          </>
+        );
+      }
+      setup(<Panel />);
+      const button = screen.getByText("r");
+      moveTo(button);
+      await advance(400 + FRAME);
+      expect(said()).toBe("Run this node");
+      // React takes the button off the page on a click elsewhere, which sends
+      // no pointer event, and the layer is not rendered again (it would hide
+      // the card as it places it): only the removal itself can take the card.
+      fireEvent.click(screen.getByText("off"));
+      expect(button.isConnected).toBe(false);
+      await advance(0);
+      expect(shown()).toHaveLength(0);
+    });
   });
 
   describe("the keyboard and touch", () => {
@@ -452,6 +518,32 @@ describe("the one Curio tooltip", () => {
       await advance(FRAME);
       expect(said()).toBe("Unsaved changes");
       act(() => button.removeAttribute("data-tooltip"));
+      await advance(0);
+      expect(shown()).toHaveLength(0);
+    });
+
+    test("one the keyboard opened goes with its target: a dialog a key closed took its X", async () => {
+      function Dialog() {
+        const [open, setOpen] = React.useState(true);
+        return open ? (
+          <div role="dialog" aria-label="Example">
+            <button aria-label="Close" data-tooltip="Close" onClick={() => setOpen(false)}>
+              x
+            </button>
+          </div>
+        ) : null;
+      }
+      setup(<Dialog />);
+      const close = screen.getByRole("button", { name: "Close" });
+      tabTo(close);
+      await advance(FRAME);
+      expect(said()).toBe("Close");
+      // Enter clicks the focused X, with no press of a pointer, and the dialog
+      // goes. jsdom sends no blur for a focused element taken off the page, so
+      // the removal alone has to take the tooltip.
+      fireEvent.keyDown(close, { key: "Enter", code: "Enter" });
+      fireEvent.click(close);
+      expect(close.isConnected).toBe(false);
       await advance(0);
       expect(shown()).toHaveLength(0);
     });

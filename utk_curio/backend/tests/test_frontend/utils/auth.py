@@ -2,9 +2,10 @@
 check the page is the owner's.
 """
 
+import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from .environment import require_user_auth
+from .environment import auth_enabled_env
 
 
 # ---------------------------------------------------------------------------
@@ -30,9 +31,13 @@ def signup_e2e_user(
     """Sign up a fresh user via the ``/auth/signup`` form.
 
     Waits until the sign-up flow has redirected to ``/projects`` so callers
-    can immediately interact with the authenticated UI.
+    can immediately interact with the authenticated UI. On a stack without
+    accounts, which shows no sign-up form, it fails: a test that signs up is
+    marked ``accounts`` (stacks.py), which keeps it off such a stack.
     """
-    require_user_auth()
+    if not auth_enabled_env():
+        pytest.fail("signup_e2e_user signs up through the form, which a stack without accounts "
+                    "does not show: mark the test pytest.mark.accounts (stacks.py)", pytrace=False)
     page.goto(f"{base_url}/auth/signup")
     page.wait_for_load_state("domcontentloaded")
     page.get_by_text("Create an account").wait_for(timeout=30000)

@@ -45,6 +45,8 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     api_json,
     canvas_node_type,
@@ -52,8 +54,6 @@ from .utils import (
     drag_builtin_to_canvas,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     open_tools_palette,
     run_node_and_wait,
     set_node_code,
@@ -62,6 +62,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 ANALYSIS_TILE = "#tile-python-computation"
 ANALYSIS_TYPE = "curio.builtin/python-computation"
@@ -155,9 +157,6 @@ def test_a_saved_scalar_output_stays_in_the_data_catalog(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     # Before navigating: the drawer reads prefers-reduced-motion through
     # useSyncExternalStore, and doing this after login races ProjectLoader into
     # the shared-guest fallback.
@@ -243,8 +242,6 @@ def test_the_row_survives_a_run_watched_from_an_open_drawer(
     dataset that exists -- which is the reported experience even though nothing
     was lost.
     """
-    require_project_page()
-    require_user_auth()
 
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
@@ -324,8 +321,6 @@ def test_the_output_stays_in_the_tools_data_catalog_and_its_pill_reveals_it(
     placeholder's place there and stay, also after a reload. The node's OUTPUT
     pill reveals that same row (#441).
     """
-    require_project_page()
-    require_user_auth()
 
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(

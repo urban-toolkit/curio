@@ -28,6 +28,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+import pytest
+
 from .test_selection_tags_e2e import _UNSCROLL_JS
 from .test_widget_tags_e2e import _open_tab
 from .utils import (
@@ -43,8 +45,6 @@ from .utils import (
     node_locator,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     set_node_code,
     stub_login_and_enter_workflow,
@@ -56,6 +56,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DATA = "follow-data"
 PLOT = "follow-plot"
@@ -163,8 +165,6 @@ _FOLLOWED_JS = "([selector, least]) => {" + _HOST_WIDTH_JS + """
 
 def _open(page, app_frontend, current_server, *, username: str, name: str) -> None:
     """Open the dataflow, run it all, and wait for the first run's plot."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.set_viewport_size(INTERACTION_VIEWPORT)
     spec = _spec(name)

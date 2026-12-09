@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     assert_in_view,
     at_fraction,
@@ -25,14 +27,14 @@ from .utils import (
     frame_nodes,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LOADER_ID = "sel-loader"
 POOL_ID = "sel-pool"
@@ -387,9 +389,6 @@ def test_a_selection_highlights_linked_charts_without_rebuilding_them(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     _open(page, app_frontend, current_server, username="selection_highlights", spec=_spec())
     _assert_highlighted_not_rebuilt(*_hover_bars_and_measure(page))
 
@@ -401,8 +400,6 @@ def test_a_direct_edge_between_two_charts_highlights_the_other(
 ):
     """No pool: the scatterplot matches the bar chart's selection against its
     own rows (both read the loader's rows, so positions line up)."""
-    require_project_page()
-    require_user_auth()
 
     _open(page, app_frontend, current_server, username="direct_selection", spec=_direct_spec())
     _assert_highlighted_not_rebuilt(*_hover_bars_and_measure(page))
@@ -416,8 +413,6 @@ def test_merge_or_in_the_pool_keeps_both_charts_selections(
     """Merge (OR) between charts (#581): the pool keeps each chart's latest
     selection and flags the rows any of them picked. The brushed scatterplot
     keeps its brush while the bar chart's hover adds a row."""
-    require_project_page()
-    require_user_auth()
 
     _open(page, app_frontend, current_server, username="merged_selections", spec=_merge_spec())
 

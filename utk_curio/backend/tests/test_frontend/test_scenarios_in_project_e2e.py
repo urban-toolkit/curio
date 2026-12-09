@@ -35,6 +35,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     SandboxRuns,
     api_json,
@@ -46,8 +48,6 @@ from .utils import (
     open_scenario_details,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_dataflow_and_settle_header,
     save_workflow_test_screenshot,
     scenario_card_button,
@@ -59,6 +59,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LOADER = "inp-load"
 SCALE = "inp-scale"
@@ -248,8 +250,6 @@ def _park_on_the_canvas(page) -> None:
 def test_the_in_project_tab_adds_renames_marks_and_runs_a_scenario(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,

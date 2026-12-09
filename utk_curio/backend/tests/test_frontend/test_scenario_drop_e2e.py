@@ -34,7 +34,6 @@ project, and then brings it, with nothing run by the page. Run scenario then
 runs the lever on the context it brought.
 
 The first runs an Autark node, which needs WebGPU: without an adapter it
-skips, unless ``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job), where it
 fails.
 
 Run::
@@ -51,6 +50,8 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect
 
 from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
 
+import pytest
+
 from .utils import (
     api_json,
     assert_autark_map_drawn,
@@ -63,8 +64,6 @@ from .utils import (
     play_node,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     save_dataflow,
@@ -83,6 +82,8 @@ from .utils.canvas_authoring import CANVAS_DROP_TARGET, _DRAG_TO_CANVAS_JS, conn
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LOADER = "src-load"
 SCALE = "src-scale"
@@ -337,8 +338,6 @@ def _expand(page, scenario_id: str, members: list[str]) -> None:
 def test_a_scenario_dragged_into_another_project_brings_its_results_and_its_own_context(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,
@@ -481,8 +480,6 @@ def test_a_scenario_dragged_into_another_project_brings_its_results_and_its_own_
 def test_a_dropped_scenario_brings_the_packages_its_levers_need(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     session = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,
@@ -620,8 +617,6 @@ def test_a_scenario_dropped_into_an_empty_dataflow_keeps_its_box_in_sight(
     the members are hidden), and left the box past the right edge. The box is
     dropped where it hangs past the edge, so a view that never moves fails too.
     The source has no map, so it runs without WebGPU."""
-    require_project_page()
-    require_user_auth()
     session = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,
@@ -710,8 +705,6 @@ def test_a_scenario_from_a_project_never_run_runs_its_context_there_and_drops(
     brings it with its output; the page runs nothing for the drop. Run
     scenario then runs the lever on that output. The source has no map, so it
     runs without WebGPU."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,
@@ -827,8 +820,6 @@ def test_two_scenarios_of_a_set_dragged_one_after_the_other_form_one_set(
     of which is now in; not ``all``, which would miss the third. A scenario the
     copy holds is refused, saying so. Everything arrives collapsed. Python
     nodes only, so it runs without WebGPU."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,

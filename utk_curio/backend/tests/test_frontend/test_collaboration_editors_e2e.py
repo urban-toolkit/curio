@@ -22,14 +22,14 @@ from .utils import (
     api_json,
     drag_builtin_to_canvas,
     node_locator,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     stub_db_login,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 FRAMES = "collaboration-editors"
 NODE = "collab-node"
@@ -151,8 +151,6 @@ def _wait_for_position(page, expected, *, what: str) -> None:
 def test_an_invited_editors_move_reaches_the_owner_and_a_watcher_only_watches(
     app_frontend: "FrontendPage", current_server: str, browser,
 ):
-    require_project_page()
-    require_user_auth()
     base = app_frontend.base_url
     viewport = {"width": 1280, "height": 768}
     owner_ctx = browser.new_context(viewport=viewport)

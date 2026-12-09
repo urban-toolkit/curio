@@ -20,7 +20,8 @@ would cover the one under it.
 
 The dataflow has three nodes with a Node Builder on each, so the rail shows
 the Node Builder as one entry with a list; with no list there is nothing to
-test, and the tests fail.
+test, and the tests fail. They are marked ``accounts``: a stack without
+accounts leaves them out (stacks.py).
 
 Run::
 
@@ -40,10 +41,10 @@ from .utils import (
     api_json,
     hover_until_tooltip_says,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_db_login,
 )
+
+pytestmark = pytest.mark.accounts
 
 VIEWPORT = {"width": 1280, "height": 720}
 
@@ -227,8 +228,6 @@ def test_a_rail_entrys_tooltip_leaves_the_entry_beside_it_clickable(
 ):
     """Resting on an entry of the rail, then clicking the one beside it, opens
     that one: its agent's chat, or, for the Node Builder's entry, its list."""
-    require_project_page()
-    require_user_auth()
     context, page, attached, _builders = _canvas_with_the_agents(browser, frontend_server, current_server)
     try:
         # The chat of an agent that is neither of the two.
@@ -261,8 +260,6 @@ def test_a_list_rows_tooltip_leaves_the_row_above_it_clickable(
     """With the Node Builder's list open, resting on a row, then clicking the
     row above it, opens that row's chat: the Node Builder's entry then names
     that node as the open one."""
-    require_project_page()
-    require_user_auth()
     context, page, attached, builders = _canvas_with_the_agents(browser, frontend_server, current_server)
     try:
         _open_chat_with(page, "Dataflow Builder", attached)

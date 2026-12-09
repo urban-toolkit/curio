@@ -947,12 +947,18 @@ canvas's viewport, so it is the same size at every zoom and no node clips it.
   `useTooltipContent(node)`, whose props, `data-tooltip-content`, go on the element.
 - `data-tooltip-side` says where it opens: `top`, the default, above the element and
   centered on it, or below when there is no room; `right`, for the tool rail's
-  buttons and its palette rows, and the agent chat's rail and the rows of its
-  group's list, whose entries show none while that list is open; `pointer`, for
-  a chart's marks. `placeTooltip`
+  buttons and its palette rows, the agent chat's rail and the rows of its
+  group's list, whose entries show none while that list is open, and the square
+  of a catalog drawer's card, which opens its details; `pointer`, for a chart's
+  marks. A `right` tooltip goes beside the part of its element that the nearest box
+  scrolling up and down shows, so a card's square half scrolled out of a list gets
+  it beside the half in view. `placeTooltip`
   (`tooltipPlacement.ts`) keeps it in the window, 6 px from its target. An open
   tooltip is placed again whenever its size changes (a preview growing as its read
   comes back), so it never covers its target.
+- `bottom` opens it below the element, and above only when there is no room below:
+  the side of a drawer's close X, `DrawerHeader`'s and a browse page's details
+  drawer's.
 - `tooltipStore.ts` holds the timing: the tooltip shows 400 ms after the pointer
   rests, at once when another closed less than 600 ms before, and hides 100 ms after
   the pointer leaves. The pointer may cross over onto the tooltip, and leaving the
@@ -961,7 +967,9 @@ canvas's viewport, so it is the same size at every zoom and no node clips it.
   keyboard's focus at once. A press hides it, and it stays off while the pointer
   stays on that target (a chart's next mark asks again); a wheel, a drag, Escape or
   the window losing focus hide it, and so does a scroll of what holds the element it
-  is placed beside. A flow hides it when its view moves (`useViewportMotionHint`).
+  is placed beside. It goes when the element that asked for it leaves the page, as a
+  dialog's X does when a key closes the dialog. A flow hides it when its view moves
+  (`useViewportMotionHint`).
   `setTooltipTimings` sets the delays and `resetTooltipStore` starts it afresh, for
   tests.
 - Monaco's own hover is off in every editor (`hover: { enabled: false }`).
@@ -3273,7 +3281,7 @@ Each socket is one participant, with an id `connect` gives it (`room_state.new_p
 
 ### Who is here
 
-The canvas's dock (`components/agents/attach/AgentDock.tsx`), centered at the top of the canvas, holds the canvas agents on the canvas of whoever drives them, the owner's or an editor's, and, on every bound canvas, the other people in the room (`PeopleHere.tsx`). They are read from the doc's awareness (`providers/collab/people.ts`, through `usePeopleHere`): every state the server named but this tab's, one per participant (its freshest state, by awareness's `lastUpdated`), and none of this tab's account's, so another tab of yours is you, but for a state with a guest number (`presence.guestNumberOf`), which is someone of its own. The role is the room's list's where it has the participant, since `roles_changed` reaches the list before a state is renewed. The list changes only when what a chip draws does (`samePeople`), so a pointer that moves draws nothing again. A chip is an agent's avatar (`AgentAvatarBadge.module.css`'s `.avatar`) with the person's initials in their color, from their account or a guest tab's number (`presence.personColor`), the color of their cursor on the canvas and in the code editors; its tooltip names the person (`presence.nameOf`, "Shared Guest 2" for a guest tab), their role and the node their state's `editing` names. A click reads their state's `pointer` then (`cursors.pointerOf`), and moves the view there at its zoom (`setCenter`); no pointer, or one off the canvas, moves nothing, and nor does a click in the notebook view. The **Activity** button ends the row whenever someone else is here: its list is `useCollab().activity`, the room's events the join brought and then each `user_joined`, `user_left` and change of role (`roleChanges`) as it comes, a guest tab's named by the number its event carries (`activityText`). On a watcher's canvas the dock sits under the read-only banner (`dockBelowBanner`).
+The canvas's dock (`components/agents/attach/AgentDock.tsx`), centered at the top of the canvas, holds the canvas agents on the canvas of whoever drives them, the owner's or an editor's, and, on every bound canvas, the other people in the room (`PeopleHere.tsx`). They are read from the doc's awareness (`providers/collab/people.ts`, through `usePeopleHere`): every state the server named but this tab's, one per participant (its freshest state, by awareness's `lastUpdated`), and none of this tab's account's, so another tab of yours is you, but for a state with a guest number (`presence.guestNumberOf`), which is someone of its own. The role is the room's list's where it has the participant, since `roles_changed` reaches the list before a state is renewed. The list changes only when what a chip draws does (`samePeople`), so a pointer that moves draws nothing again. A chip is an agent's avatar (`AgentAvatarBadge.module.css`'s `.avatar`) with the person's letters (`people.lettersOf`: their name's initials, a guest tab's `G` and its number, `G2`) in their color, from their account or a guest tab's number (`presence.personColor`), the color of their cursor on the canvas and in the code editors; its tooltip names the person (`presence.nameOf`, "Shared Guest 2" for a guest tab), their role and the node their state's `editing` names. A click reads their state's `pointer` then (`cursors.pointerOf`), and moves the view there at its zoom (`setCenter`); no pointer, or one off the canvas, moves nothing, and nor does a click in the notebook view. The **Activity** button ends the row whenever someone else is here: its list is `useCollab().activity`, the room's events the join brought and then each `user_joined`, `user_left` and change of role (`roleChanges`) as it comes, a guest tab's named by the number its event carries (`activityText`). On a watcher's canvas the dock sits under the read-only banner (`dockBelowBanner`).
 
 ### Agents in the room
 
@@ -3340,7 +3348,7 @@ An agent at work is a peer of the dataflow's doc, which the server runs (`collab
 - **The nodes agents are writing** are `providers/collab/agentHolds.ts`. `CollaborationProvider` keeps it in step with the doc's awareness (`useAgentsWriting`), read again at each change of a state, in the same task: the agent's state arrives before its write, so the write finds its node held when it lands. A canvas no doc binds has no awareness: each run's `change` event names what the agent wrote (`writing`), and `bridgeLandedChangeEvent` holds those nodes (`holdAgentsOfChange`) before it hands the change to the canvas, for `AGENT_CHANGE_HOLD_MS`, the second the server keeps a node after a write. While a doc's awareness feeds the store, the change events add nothing. The same events play an agent's drags on such a canvas, a change's steps after the changes before it: the drag layer (`AgentDrags`) draws a change event's drag (`playChangeDrag`) as it draws a peer's, under a client id below zero, which no tab holds, and the step lands as its drop ends. A drag's item, a node type, matches a palette's tile in either spelling, with its major or without it, as a dataflow names it.
 - **The tab.** While an agent writes a node, `NodeEditor` shows the pane of what it writes: the code's or the spec's, whichever holds the node's content, or the Widgets tab; a setting turns no tab. `activeTab` stays the tab the node had, which it shows again when the agent is done, and a tab a person picks meanwhile shows at once and stays. A notebook cell is the same `NodeEditor`, so it turns too.
 - **The marks** last `AGENT_MARK_MS`, in the agent's category tint (`components/editing/agentChangeMarks.ts`). `useYMonacoBinding` watches the text it binds, after y-monaco, and marks the lines a change from another tab or the server wrote while an agent writes the node's code or spec, by a line diff of the text before and after: a decorations collection of the editor's own, with a class and no hover, which never reaches the editor's text or the doc. `NodeEditor` marks the widgets whose definition or value changed while an agent writes the node's widgets, on their rows; this tab's own changes are never marked.
-- **The lock chip** (`UniversalNode`) comes from the room's locks. An agent's shows its category glyph in its badge's tint (`AgentAvatarBadge.module.css`) and `Editing: <agent> (asked by <person>)`; a person's, the first letters of their username and their name; a guest tab's, the initials and the name of its chip in the dock, with its number (`S2`, `Editing: Shared Guest 2`). It takes the pointer, so its tooltip shows. A `user_left` drops the locks the server released with it (`released_locks`) that the leaver still held there.
+- **The lock chip** (`UniversalNode`) comes from the room's locks. An agent's shows its category glyph in its badge's tint (`AgentAvatarBadge.module.css`) and `Editing: <agent> (asked by <person>)`; a person's, the letters and the name of their chip in the dock (`AO` and `Editing: Ana Owner`; a guest tab's `G2` and `Editing: Shared Guest 2`). It takes the pointer, so its tooltip shows. A `user_left` drops the locks the server released with it (`released_locks`) that the leaver still held there.
 
 ### Each open dataflow's doc
 

@@ -36,8 +36,6 @@ from .utils import (
     drag_builtin_to_canvas,
     enable_save_output,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     set_node_code,
     stub_login_and_enter_workflow,
@@ -90,12 +88,11 @@ def _fresh(age) -> bool:
     return dot.evaluate(_HAS_FILL_JS, FRESH_FILL)
 
 
+@pytest.mark.accounts
 @pytest.mark.catalog_calendar
 def test_catalog_cards_read_their_age_on_the_calendar(
     app_frontend: "FrontendPage", current_server: str, page
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

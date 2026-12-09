@@ -35,18 +35,20 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
+import pytest
+
 from .test_widget_tags_e2e import _open_tab, _panel
 from .utils import (
     frame_node,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_db_login,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: A Python node whose widgets are more rows than its Widgets tab shows.
 NODE = "scrollbar-widgets"
@@ -134,8 +136,6 @@ def test_the_widgets_tab_scrolls_with_the_data_catalogs_scrollbar(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_db_login(
         page,

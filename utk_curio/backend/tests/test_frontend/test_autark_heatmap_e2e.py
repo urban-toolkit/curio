@@ -26,20 +26,22 @@ import json
 import math
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     assert_autark_map_drawn,
     assert_raster_cells_follow_their_values,
     play_node,
     read_node_output_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
     wait_for_node_done,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 AUTARK_TYPE = "curio.builtin/autk-grammar"
 PYTHON_TYPE = "curio.builtin/python-computation"
@@ -167,8 +169,6 @@ def _spec(name: str, nodes: list[dict], edges: list[dict]) -> dict:
 
 
 def _enter(page, app_frontend, current_server, *, username: str, spec: dict) -> list[str]:
-    require_project_page()
-    require_user_auth()
     errors: list[str] = []
     page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
     stub_login_and_enter_workflow(

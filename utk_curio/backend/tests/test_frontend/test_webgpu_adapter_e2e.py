@@ -45,14 +45,14 @@ import pytest
 
 from .utils import (
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
     webgpu_adapter,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: When the switch comes after the request made while the page drew nothing:
 #: as in #1015's run, where the request made at the end of the 10 s frame wait
@@ -202,8 +202,6 @@ def _assert_asked_before_the_page_drew(log: list[dict]) -> None:
 def test_the_adapter_is_found_when_the_page_draws_its_first_frame_after_the_probe_asked(
     app_frontend: "FrontendPage", current_server: str, page, switch_after_ms: int,
 ):
-    require_project_page()
-    require_user_auth()
     _open_empty_dataflow(
         page, app_frontend.base_url, current_server, username=f"webgpu_adapter_{switch_after_ms}",
     )
@@ -223,8 +221,6 @@ def test_the_adapter_is_found_when_the_page_draws_its_first_frame_after_the_prob
 def test_a_browser_with_no_adapter_still_has_none_once_its_page_draws(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     _open_empty_dataflow(page, app_frontend.base_url, current_server, username="webgpu_adapter_none")
 
     answer, log, took = _ask_while_the_gpu_starts(

@@ -26,13 +26,13 @@ from playwright.sync_api import expect
 
 from .utils import (
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 
 TOASTS = '[aria-label="Notifications"]'
@@ -104,8 +104,6 @@ def _toast_text(page, timeout: float = 10000) -> str:
 
 @pytest.fixture()
 def canvas(app_frontend: "FrontendPage", current_server: str, page, request):
-    require_project_page()
-    require_user_auth()
     # One user per test: ``e2e_clean_db`` is autouse but the stub-login helper
     # reuses an existing row, and a shared account would carry a previous
     # test's canvas into this one.

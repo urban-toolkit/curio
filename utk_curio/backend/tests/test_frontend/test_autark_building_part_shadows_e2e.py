@@ -43,8 +43,6 @@ from .utils import (
     assert_autark_map_drawn,
     dismiss_toasts,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     stub_login_and_enter_workflow,
@@ -52,6 +50,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 AUTARK_TYPE = "curio.builtin/autk-grammar"
 #: Example 07, whose compute step runs the shadow pass this test runs.
@@ -198,8 +198,6 @@ def test_a_shadow_pass_shades_the_road_by_each_polygon_of_a_building_part(
     app_frontend: "FrontendPage", current_server: str, page, record_property, where: str,
 ):
     spec, map_node, table = _dataflow(where)
-    require_project_page()
-    require_user_auth()
     stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,

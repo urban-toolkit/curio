@@ -29,6 +29,8 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     api_json,
     connect_nodes,
@@ -41,8 +43,6 @@ from .utils import (
     read_node_code,
     read_node_output_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_dataflow,
     set_node_code,
@@ -51,6 +51,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 TILE = "#tile-python-computation"
 NODE_TYPE = "curio.builtin/python-computation"
@@ -267,9 +269,6 @@ def test_a_node_reads_several_inputs_through_chips(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,

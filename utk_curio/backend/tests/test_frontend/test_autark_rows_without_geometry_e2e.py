@@ -15,17 +15,19 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
     wait_for_node_done,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DATA_NODE_ID = "rows-without-geometry-data"
 MAP_NODE_ID = "rows-without-geometry-map"
@@ -89,9 +91,6 @@ def test_an_autark_map_draws_the_rows_that_have_a_geometry(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     errors: list[str] = []
     page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
     stub_login_and_enter_workflow(

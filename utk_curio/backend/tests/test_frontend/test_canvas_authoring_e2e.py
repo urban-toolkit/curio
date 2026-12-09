@@ -32,6 +32,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     accept_confirm_dialog,
     REPO_ROOT,
@@ -43,8 +45,6 @@ from .utils import (
     drag_to_canvas,
     drag_builtin_to_canvas,
     open_tools_palette,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_dataflow,
     save_workflow_test_screenshot,
@@ -56,6 +56,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 # The CSV hub dataset: three rows, two numeric columns, and a loader that only
 # needs pandas. The geojson ones would drag geopandas and a geometry parse into
@@ -181,9 +183,6 @@ def test_build_and_run_dataflow_from_scratch(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     # Before navigating: the drawer slides via translate3d, so to_be_visible is
     # not a gate on its own, and the provider reads prefers-reduced-motion
     # through useSyncExternalStore.

@@ -28,13 +28,13 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .test_computed_json_output_e2e import _record_toasts
 from .test_drop_while_opening_e2e import _within
 from .utils import (
     close_after_routes,
     node_locator,
-    require_project_page,
-    require_user_auth,
     save_dataflow,
     stub_db_login,
     upload_workflow,
@@ -45,6 +45,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 USER = "left_while_opening_e2e"
 #: The dataflow the route opens first, and the file loaded while it opens.
@@ -109,8 +111,6 @@ def _run_start(response) -> bool:
 def test_a_file_loaded_while_a_dataflow_opens_runs_on_its_own_dataflow(
     app_frontend: "FrontendPage", current_server: str, browser, tmp_path,
 ):
-    require_project_page()
-    require_user_auth()
     base = app_frontend.base_url
     context = browser.new_context(viewport={"width": 1280, "height": 768}, reduced_motion="reduce")
     held: list = []

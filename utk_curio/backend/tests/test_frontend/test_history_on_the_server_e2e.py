@@ -19,14 +19,14 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .test_widget_tags_e2e import _open_tab
 from .utils import (
     api_json,
     close_after_routes,
     drag_builtin_to_canvas,
     node_locator,
-    require_project_page,
-    require_user_auth,
     save_dataflow,
     stub_db_login,
     wait_for_drawer_closed,
@@ -40,6 +40,8 @@ from .walkthroughs.steps import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 OWNER, OWNER_NAME = "history_owner_e2e", "History Owner"
 EDITOR, EDITOR_NAME = "history_editor_e2e", "History Editor"
@@ -154,8 +156,6 @@ def _invite(backend: str, project_id: str, token: str) -> None:
 def test_two_browsers_list_the_same_versions_and_the_owners_save_reaches_the_editor(
     app_frontend: "FrontendPage", current_server: str, browser,
 ):
-    require_project_page()
-    require_user_auth()
     base = app_frontend.base_url
     viewport = {"width": 1280, "height": 768}
     owner_ctx = browser.new_context(viewport=viewport)
@@ -207,8 +207,6 @@ def test_two_browsers_list_the_same_versions_and_the_owners_save_reaches_the_edi
 def test_an_undo_after_another_persons_edit_is_refused_and_says_who_changed_the_node(
     app_frontend: "FrontendPage", current_server: str, browser,
 ):
-    require_project_page()
-    require_user_auth()
     base = app_frontend.base_url
     viewport = {"width": 1280, "height": 768}
     owner_ctx = browser.new_context(viewport=viewport)

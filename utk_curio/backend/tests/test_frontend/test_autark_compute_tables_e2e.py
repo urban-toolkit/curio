@@ -32,6 +32,8 @@ from __future__ import annotations
 import json
 import time
 
+import pytest
+
 from .utils import (
     api_json,
     assert_autark_map_drawn,
@@ -40,14 +42,14 @@ from .utils import (
     node_execution_timeout_ms,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_dataflow,
     stub_login_and_enter_workflow,
     wait_for_node_done,
     wait_for_run_all_to_end,
     watch_run_all,
 )
+
+pytestmark = pytest.mark.accounts
 
 AUTK = "curio.builtin/autk-grammar"
 DATA = "ct-data"
@@ -172,8 +174,6 @@ MATRIX_FLOW = {"dataflow": {
 
 
 def _enter(page, app_frontend, current_server, username: str, flow: dict = FLOW) -> tuple[str, str]:
-    require_project_page()
-    require_user_auth()
     session = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,

@@ -12,8 +12,9 @@
 #    that asks for fork isolation without an execution user is fatal by design
 #    (isolation/hardening.py::apply_and_report): it refuses to start rather
 #    than claim a filesystem boundary it does not have. See 2 for why the
-#    exec user cannot be set here. Losing auth costs the ~26 owner-gated e2e
-#    tests, which docker-compose.ci.yml already covers on the in-process path.
+#    exec user cannot be set here. Without auth the job leaves out the e2e
+#    tests marked accounts (CURIO_E2E_STACK=isolated, test_frontend/stacks.py),
+#    which the stacks of docker-compose.ci.yml run on the in-process path.
 #
 # 2. NO execution user (CURIO_EXEC_USER is empty). Setting one makes the sandbox chmod ./instance and
 #    ./.curio/data to 0700/0600 root-owned. The e2e harness computes its

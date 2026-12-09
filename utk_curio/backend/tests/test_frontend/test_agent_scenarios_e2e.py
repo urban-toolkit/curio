@@ -42,14 +42,14 @@ from .utils import (
     read_node_code,
     read_node_output_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_dataflow,
     script_agent_replies,
     stub_db_user,
     use_scripted_llm,
     wait_for_node_done,
 )
+
+pytestmark = pytest.mark.accounts
 
 USERNAME = "agent_scenarios_e2e_user"
 DFB_COORD = "agent.curio.dataflow-builder@1"
@@ -185,8 +185,6 @@ def _wait_until(predicate, *, what: str, timeout: float = 240.0, step: float = 1
 
 class TestTheDataflowBuilderBuildsTwoScenarios:
     def test_a_widget_lever_two_scenarios_and_their_comparison(self, scenarios_session):
-        require_project_page()
-        require_user_auth()
         session = scenarios_session
         page = session["page"]
         project_id = _new_project_with_the_builder(session)

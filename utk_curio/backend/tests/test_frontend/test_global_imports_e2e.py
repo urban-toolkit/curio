@@ -27,12 +27,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     connect_nodes,
     dismiss_toasts,
     drag_builtin_to_canvas,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_workflow_test_screenshot,
     set_node_code,
@@ -42,6 +42,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 ANALYSIS_TILE = "#tile-python-computation"
 ANALYSIS_TYPE = "curio.builtin/python-computation"
@@ -59,8 +61,6 @@ def test_a_library_imported_upstream_is_usable_downstream(
     page,
 ):
     """The issue's own reproduction: node A imports numpy, node B uses ``np``."""
-    require_project_page()
-    require_user_auth()
 
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
@@ -120,8 +120,6 @@ def test_numpy_and_shapely_work_with_no_import_line_at_all(
     ``pandas`` kept working because it is pre-seeded; ``numpy`` and ``shapely``
     were not, which is what made the behaviour look arbitrary to users.
     """
-    require_project_page()
-    require_user_auth()
 
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(

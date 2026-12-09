@@ -40,18 +40,20 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     accept_confirm_dialog,
     api_json,
     open_tools_palette,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     signup_and_enter_new_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DRAWER_ROOT = '[data-curio-agent-catalog-drawer="true"]'
 PALETTE_ROW = "#agents-palette [data-agent-coord]"
@@ -90,9 +92,6 @@ def _open_drawer_from_menu(page):
 def test_agent_added_to_an_unsaved_dataflow_reaches_the_palette(
     app_frontend: "FrontendPage", frontend_server: str, current_server: str, page
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     signup_and_enter_new_workflow(
         page,

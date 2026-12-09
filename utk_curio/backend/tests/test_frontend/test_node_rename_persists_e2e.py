@@ -23,18 +23,20 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     activate_header_icon,
     dismiss_toasts,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_dataflow,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 NEW_NAME = "Rainfall by district"
 
@@ -116,9 +118,6 @@ def _node_data_name(page, node_id: str):
 def test_a_renamed_node_survives_save_and_reopen(
     app_frontend: "FrontendPage", current_server, page
 ):
-    require_project_page()
-    require_user_auth()
-
     session = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,
@@ -188,8 +187,6 @@ def test_a_renamed_node_survives_a_dashboard_layout_save(
     nothing can survive in component state: whatever the second canvas shows
     was read from the spec the dashboard wrote.
     """
-    require_project_page()
-    require_user_auth()
 
     session = stub_login_and_enter_workflow(
         page,

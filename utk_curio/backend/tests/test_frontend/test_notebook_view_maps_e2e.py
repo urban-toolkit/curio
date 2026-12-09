@@ -10,8 +10,7 @@ must say why it drew nothing.
 
 Kept apart from ``test_notebook_view_e2e.py``: an Autark node needs WebGPU, so
 this module runs on the GPU runner, and that one stays on the desktop runner
-where its screenshots were made. Without a WebGPU adapter it skips, unless
-``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job), where it fails.
+where its screenshots were made. Without a WebGPU adapter it fails.
 
 Run::
 
@@ -27,6 +26,8 @@ from typing import TYPE_CHECKING
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
 
+import pytest
+
 from .test_workflows import EXPECTED_EMPTY
 from .utils import (
     REPO_ROOT,
@@ -34,8 +35,6 @@ from .utils import (
     dismiss_toasts,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     stub_login_and_enter_workflow,
@@ -43,6 +42,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 EXAMPLE = Path(REPO_ROOT) / "docs" / "examples" / "17-autark-geodataframe-maps.json"
 BAR = "header[data-curio-menu-bar]"
@@ -64,8 +65,6 @@ def _maps(spec: dict) -> list[str]:
 def test_every_autark_map_draws_in_its_cell(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     spec = json.loads(EXAMPLE.read_text(encoding="utf-8"))
     refused = EXPECTED_EMPTY[EXAMPLE.name]

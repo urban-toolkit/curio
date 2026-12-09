@@ -76,8 +76,6 @@ from .utils import (
     open_tools_palette,
     read_node_code,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_dataflow,
     set_canvas_zoom,
@@ -86,6 +84,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 MODEL_DRAWER = '[data-curio-model-catalog-drawer="true"]'
 NOTIFICATIONS = '[aria-label="Notifications"]'
@@ -161,8 +161,6 @@ def _photos_only() -> dict:
 
 
 def _enter(page, app_frontend, current_server, *, spec: dict) -> dict:
-    require_project_page()
-    require_user_auth()
     # Before navigating: the drawers slide in through useSlideDrawerPresentation,
     # which reads prefers-reduced-motion.
     page.emulate_media(reduced_motion="reduce")

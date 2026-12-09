@@ -39,19 +39,21 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .test_widget_panel_scrollbar_e2e import BAR_PX, THUMB
 from .utils import (
     frame_nodes,
     node_locator,
     park_pointer,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_db_login,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 PYTHON_TYPE = "curio.builtin/python-computation"
 VEGA_TYPE = "curio.builtin/vis-vega"
@@ -170,8 +172,6 @@ def test_code_editors_show_the_shared_scrollbar_at_rest_where_their_code_overflo
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_db_login(
         page,

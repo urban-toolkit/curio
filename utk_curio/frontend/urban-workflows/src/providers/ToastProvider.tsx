@@ -187,7 +187,6 @@ export const ToastProvider = ({ children }: { children: ReactNode }) => {
                         // its close button to <body> mid-interaction.
                         key={toast.seq}
                         show
-                        onClose={() => dismiss(toast.ids)}
                         ref={announcedAs(toast.variant)}
                         aria-atomic="true"
                         style={{
@@ -200,6 +199,9 @@ export const ToastProvider = ({ children }: { children: ReactNode }) => {
                         }}
                     >
                         <Toast.Header
+                            // React-Bootstrap's own X takes no tooltip, so it is
+                            // off, and the button that ends the header is the X.
+                            closeButton={false}
                             style={{
                                 backgroundColor: "rgba(0,0,0,0.15)",
                                 color: "white",
@@ -229,6 +231,17 @@ export const ToastProvider = ({ children }: { children: ReactNode }) => {
                                     &times;{toast.ids.length}
                                 </span>
                             )}
+                            <button
+                                type="button"
+                                // The X React-Bootstrap drew, in its place and in
+                                // Bootstrap's look, saying its name on hover. e2e
+                                // tells it from a dialog's X by its data-dismiss.
+                                className="btn-close"
+                                aria-label="Close"
+                                data-tooltip="Close"
+                                data-dismiss="toast"
+                                onClick={() => dismiss(toast.ids)}
+                            />
                         </Toast.Header>
                         <Toast.Body style={{ fontSize: "13px", padding: "8px 12px" }}>
                             {toast.message}

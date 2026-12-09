@@ -42,14 +42,14 @@ from .utils import (
     frame_nodes,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     settled_viewport,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 TARGET, NEAR = "scroll-target", "scroll-near"
 
@@ -225,8 +225,6 @@ def _press(page, selector: str, what: str) -> None:
 def test_tab_onto_a_node_off_the_canvas_brings_it_into_sight_and_keeps_the_canvas_whole(
     app_frontend: "FrontendPage", current_server: str, page, place: str,
 ):
-    require_project_page()
-    require_user_auth()
     stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,

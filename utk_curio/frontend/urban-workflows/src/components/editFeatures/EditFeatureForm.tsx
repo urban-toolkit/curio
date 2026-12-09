@@ -7,7 +7,7 @@
  * its parts at once, or on the one chosen in its parts menu (#1110).
  */
 import React from "react";
-import type { PropertyDef } from "../../utils/editFeatures/editFeatures";
+import { withArticle, type PropertyDef } from "../../utils/editFeatures/editFeatures";
 import type { PartsForm } from "../../utils/editFeatures/featureParts";
 import { formProblems, type EditedFeature } from "../../utils/editFeatures/layerModel";
 import { SelectInput, TextInput } from "./fields";
@@ -73,7 +73,7 @@ export default function EditFeatureForm({
         {back}
         <span className={styles.title}>Edit {nouns.many}</span>
         {pickBy}
-        <span className={styles.lead}>Click a {nouns.one} {onTheMap} to select it. Shift-click adds one.</span>
+        <span className={styles.lead}>Click {withArticle(nouns.one)} {onTheMap} to select it. Shift-click adds one.</span>
         <span className={styles.hint}>With one picked, drag its points to reshape it, or change its values here. With several, change one value of them all.</span>
       </div>
     );

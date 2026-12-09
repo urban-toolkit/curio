@@ -25,10 +25,10 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     dismiss_toasts,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     require_owner_view,
     stub_login_and_enter_workflow,
@@ -36,6 +36,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 PKG_DIR = "ai.utk.uhvi@1"
 PKG_NAME = "Urban Heat Vulnerability Index"
@@ -81,9 +83,6 @@ def test_the_uhvi_package_installs_without_a_geopandas_conflict(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     # Drawers slide via translate3d, so reduced motion is what makes
     # `to_be_visible` a real gate rather than a race.
     page.emulate_media(reduced_motion="reduce")

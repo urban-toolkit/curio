@@ -66,8 +66,6 @@ from .utils import (
     canvas_node_type,
     dismiss_toasts,
     node_locator,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_workflow_test_screenshot,
     set_node_code,
@@ -77,6 +75,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 ANALYSIS_TYPE = "curio.builtin/python-computation"
 #: What the node's header shows, its template's label: the name both computed
@@ -406,9 +406,6 @@ def test_a_dict_and_a_scalar_output_install_without_a_warning(
     page,
     delete_computed_datasets,
 ):
-    require_project_page()
-    require_user_auth()
-
     # Before navigating: the toast/drawer providers read prefers-reduced-motion
     # through useSyncExternalStore, and doing this after login races
     # ProjectLoader into the shared-guest fallback.
@@ -701,8 +698,6 @@ def test_a_reload_restores_the_output_each_run_recorded(
     last kept result (``?results=last``), which hid it there, but a shared
     link, a duplicate and the dashboard read only the saved outputs.
     """
-    require_project_page()
-    require_user_auth()
 
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(

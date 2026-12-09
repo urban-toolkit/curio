@@ -35,19 +35,21 @@ import re
 import time
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     assert_autark_map_drawn,
     assert_autark_plot_drawn,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
     wait_for_node_done,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 AUTARK_TYPE = "curio.builtin/autk-grammar"
 
@@ -175,8 +177,6 @@ def test_a_sql_table_is_drawn_and_plotted_in_the_scheme_titles_ticks_and_selecti
         _node(colored, 820, 560, COLORED_CHART),
         _node(selected, 1520, 560, SELECTED_CHART),
     ], "edges": [_edge(loader, drawer), _edge(loader, colored), _edge(loader, selected)]}}
-    require_project_page()
-    require_user_auth()
     errors: list[str] = []
     page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
     stub_login_and_enter_workflow(

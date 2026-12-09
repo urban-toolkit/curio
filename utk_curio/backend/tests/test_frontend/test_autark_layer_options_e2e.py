@@ -46,8 +46,6 @@ from .utils import (
     node_execution_timeout_ms,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_node_closeup,
     stub_login_and_enter_workflow,
     wait_for_node_done,
@@ -58,6 +56,8 @@ from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS, _MAP_LEGEND_JS
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 MAP_TYPE = "curio.builtin/autk-grammar"
 JS_TYPE = "curio.builtin/js-computation"
@@ -138,8 +138,6 @@ def _flow(name: str, source: tuple[str, str, str], maps: dict[str, dict]) -> dic
 
 
 def _enter(page, app_frontend, current_server, *, username: str, spec: dict) -> None:
-    require_project_page()
-    require_user_auth()
     stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,

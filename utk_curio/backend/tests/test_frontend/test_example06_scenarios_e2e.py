@@ -51,8 +51,7 @@ project, once the seeded example has run: they arrive with their results, read
 one context, and each expands in place; a Vega-Lite chart reading ``inputs``,
 wired to the two dropped Roads nodes, names each one's rows by its dropped box.
 
-They run Autark nodes, which need WebGPU: without an adapter they skip, unless
-``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job), where they fail.
+They run Autark nodes, which need WebGPU: without an adapter they fail.
 
 Run::
 
@@ -103,8 +102,6 @@ from .utils import (
     read_node_error_text,
     REPO_ROOT,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     save_dataflow,
@@ -117,6 +114,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 EXAMPLE = Path(REPO_ROOT) / "docs" / "examples" / "06-back-bay-road-sunlight.json"
 EXAMPLE_NAME = "Back Bay road sunlight when buildings change"
@@ -562,8 +561,6 @@ def _assert_cards(page) -> None:
 def test_example_06_compares_its_three_scenarios_in_the_canvas(
     app_frontend: "FrontendPage", current_server: str, page, record_property,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_KEEP_VEGA_VIEWS_INIT)
     spec = _example()
@@ -783,8 +780,6 @@ def test_both_scenarios_dragged_into_an_empty_project_read_one_context(
     with no run, read one context, and expand in place. A
     Vega-Lite chart reading ``inputs``, wired to the two dropped Roads nodes,
     names each input's rows by the dropped box its node is in."""
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_KEEP_VEGA_VIEWS_INIT)
     empty = {"dataflow": {

@@ -19,6 +19,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     _OUTPUT_ARTIFACT_JS,
     assert_autark_map_drawn,
@@ -30,8 +32,6 @@ from .utils import (
     play_node_and_wait_for_its_run,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
     wait_for_node_done,
     wait_for_node_run_to_end,
@@ -43,6 +43,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 AUTK_TYPE = "curio.builtin/autk-grammar"
 PYTHON_TYPE = "curio.builtin/python-computation"
@@ -122,8 +124,6 @@ def _play(page, node_id: str, node_type: str) -> None:
 def test_a_map_draws_a_table_of_its_workspace_and_hands_it_on_in_it(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     spec = _dataflow()
     stub_login_and_enter_workflow(
         page,

@@ -29,8 +29,6 @@ from .utils import (
     connect_nodes,
     frame_nodes,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
     wait_for_drawer_closed,
@@ -49,6 +47,8 @@ from .walkthroughs.steps import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: Loading it records the empty dataflow, then a version per node and one per
 #: connection: one chain of 12 versions.
@@ -100,9 +100,6 @@ def _ids(locator) -> list[str]:
 def test_a_provenance_branch_folds_under_the_version_it_left_from(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     spec = load_example_spec(EXAMPLE)
     nodes = len(spec["dataflow"]["nodes"])

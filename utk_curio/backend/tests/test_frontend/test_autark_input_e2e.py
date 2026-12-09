@@ -12,9 +12,7 @@ frame, whatever the chip names. A table the document does not draw, loaded
 first, would clip the one it draws, so only the tables it names are loaded (#886).
 
 The first test needs no WebGPU. The others run the Autark node, which does: they
-skip without an adapter unless ``CURIO_REQUIRE_HARDWARE_WEBGPU=1`` (CI's GPU job),
-except the flat polygon, overtaken drawing, several-inputs, layer chip and
-two-city tests, which fail without one.
+fail without an adapter.
 
 The two refusal tests also run ``held``: the map is still drawing the loader's
 rows on its own when its Play is clicked, and the Play's run reaches the map
@@ -47,8 +45,6 @@ from .utils import (
     play_node_and_wait_for_its_run,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     run_node_and_wait,
@@ -61,6 +57,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LOADER_ID = "autk-input-loader"
 AUTK_ID = "autk-input-map"
@@ -223,8 +221,6 @@ def _spec(loader_code: str, autark_content: str) -> dict:
 
 
 def _open(page, app_frontend, current_server, *, username: str, spec: dict) -> None:
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

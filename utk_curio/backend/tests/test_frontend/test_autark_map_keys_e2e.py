@@ -45,13 +45,13 @@ import time
 from io import BytesIO
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     assert_autark_map_drawn,
     frame_nodes,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
     wait_for_node_done,
 )
@@ -59,6 +59,8 @@ from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS, true_up
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 AUTARK_TYPE = "curio.builtin/autk-grammar"
 
@@ -200,8 +202,6 @@ def _edge(source: str, target: str) -> dict:
 def _open(page, app_frontend, current_server: str, name: str, nodes: list, edges: list) -> list[str]:
     """Open a dataflow of *nodes* and *edges* as its owner; return the console's errors as they come."""
     spec = {"dataflow": {"name": name.replace(" ", ""), "task": "", "nodes": nodes, "edges": edges}}
-    require_project_page()
-    require_user_auth()
     errors: list[str] = []
     page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
     stub_login_and_enter_workflow(

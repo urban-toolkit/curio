@@ -30,6 +30,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .test_widget_tags_e2e import _open_tab, _panel
 from .utils import (
     _wait_for_reactflow_ready,
@@ -40,8 +42,6 @@ from .utils import (
     park_pointer,
     read_node_output_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     save_dataflow,
     save_workflow_test_screenshot,
@@ -51,6 +51,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 PYTHON = "curio.builtin/python-computation"
 FRAMES = "auto-run-845"
@@ -162,9 +164,6 @@ def test_a_slider_move_runs_the_stale_nodes_only_when_auto_run_is_on(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,

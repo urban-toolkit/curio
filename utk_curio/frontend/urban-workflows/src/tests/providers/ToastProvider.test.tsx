@@ -1,6 +1,7 @@
 import React from "react";
 import { render, screen, act } from "@testing-library/react";
 import { ToastProvider, useToastContext, ToastVariant } from "../../providers/ToastProvider";
+import { getByTooltip } from "../_support/tooltips";
 
 /**
  * Regression coverage for the toast layering fix: dataset action feedback
@@ -168,6 +169,29 @@ describe("ToastProvider", () => {
       close.click();
     });
     expect(screen.queryByText("Import failed")).not.toBeInTheDocument();
+  });
+
+  it("says Close on hover over its X, as every close X does", () => {
+    // An error stays until its X is clicked, so the X says what it does, in
+    // the one Curio tooltip. React-Bootstrap's own X took no tooltip.
+    render(
+      <ToastProvider>
+        <Trigger message="Import failed" variant="error" />
+      </ToastProvider>,
+    );
+    act(() => {
+      screen.getByText("fire").click();
+      screen.getByText("fire").click();
+    });
+    const close = screen.getByRole("button", { name: "Close" });
+    expect(getByTooltip(document.body, "Close")).toBe(close);
+    // The X e2e knows: dismiss_toasts finds it by Bootstrap's class, which
+    // draws it, and a dialog's X is told from it by its data-dismiss. It ends
+    // the header, after the tally, where React-Bootstrap put its own.
+    expect(close).toHaveClass("btn-close");
+    expect(close).toHaveAttribute("data-dismiss", "toast");
+    expect(close.parentElement).toHaveClass("toast-header");
+    expect(close.parentElement?.lastElementChild).toBe(close);
   });
 
   // A failure that fans out reports itself once per occurrence. Stacking those

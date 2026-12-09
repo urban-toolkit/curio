@@ -19,20 +19,22 @@ import re
 import time
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     api_json,
     drag_builtin_to_canvas,
     end_routes,
     read_node_code,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     set_node_code,
     stub_db_login,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: The node's code when File > Save is clicked, and once typed on while the
 #: create was out.
@@ -64,8 +66,6 @@ def _server_code(server: str, token: str, project_id: str, node_id: str):
 def test_typing_while_the_first_save_is_out_reaches_the_dataflow(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     base = app_frontend.base_url
     page.emulate_media(reduced_motion="reduce")
     session = stub_db_login(

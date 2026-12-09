@@ -37,6 +37,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+import pytest
+
 from .utils import (
     _OUTPUT_ARTIFACT_JS,
     _assert_legend_title,
@@ -49,8 +51,6 @@ from .utils import (
     read_node_code,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     save_dataflow,
     save_node_closeup,
@@ -63,6 +63,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 PYTHON_TYPE = "curio.builtin/python-computation"
 MAP_TYPE = "curio.builtin/autk-grammar"
@@ -203,8 +205,6 @@ def _spec(code: str, name: str) -> dict:
 
 
 def _enter(page, app_frontend, current_server, spec: dict, username: str) -> dict:
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     name = spec["dataflow"]["name"]
     session = stub_login_and_enter_workflow(

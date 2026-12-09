@@ -369,6 +369,7 @@ export function DiscoveryResourceRow({
               type="button"
               className={styles.dismiss}
               aria-label="Dismiss"
+              data-tooltip="Dismiss"
               onClick={() => onDismiss(resource)}
             >
               ×
