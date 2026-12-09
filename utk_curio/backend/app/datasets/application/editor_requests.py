@@ -298,11 +298,17 @@ def apply(flow, request: dict[str, Any]) -> dict[str, Any]:
 def refusal(exc: Exception) -> str | None:
     """Why an Apply that raised *exc* refused, in the words the owner is told;
     None for a fault that is no refusal. An ``OSError`` is told by its reason
-    alone, so the words name no path of the server."""
+    alone, so the words name no path of the server, and an account's folder
+    that is not its own yet by the server's start handing it over
+    (``media_dirs.HANDING_OVER``)."""
     from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation import exec_folders
 
     if isinstance(exc, DatasetCatalogError):
         return str(exc.args[0]) if exc.args else "the dataset could not be added"
+    if isinstance(exc, exec_folders.NotHandedOver):
+        return f"{media_dirs.HANDING_OVER}."
     if isinstance(exc, OSError):
         number = exc.errno
         return os.strerror(number) if isinstance(number, int) and number > 0 else "its files could not be copied"
@@ -371,18 +377,26 @@ def _copy_cached_files(from_key: str, to_key: str, dataset_id: str, dataset_name
 
     Both folders are reached by descriptor, following no link
     (``media_dirs.media_folder``), and only a regular file is copied, from
-    the file that was opened: a link among the files is left out.
+    the file that was opened: a link among the files is left out. Where
+    either account's folder is not its own yet, the server's start not
+    having handed it over (``exec_folders.NotHandedOver``), nothing is
+    copied and it refuses in words that say so (``carry.FilesNotCopied``):
+    the asker's cached files are never read as none.
 
     The copy is the one writer of the collection's files in that cache
     (``cache_collection.writing``), and holds their room until each lands: a
     cache of it waits for the copy, and no cache or add started meanwhile, in
     any backend process, passes the cap with it."""
+    from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.discovery.application import cache_collection
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.isolation import exec_folders
 
+    collection = dataset_name or dataset_id
     try:
         source = media_dirs.media_folder(from_key, "objects", dataset_id)
+    except exec_folders.NotHandedOver as error:
+        raise carry.FilesNotCopied(collection, error) from error
     except (FileNotFoundError, exec_folders.LinkRefused):  # no cached files to copy
         return []
     with source, cache_collection.writing(to_key, dataset_id):
@@ -394,13 +408,17 @@ def _copy_cached_files(from_key: str, to_key: str, dataset_id: str, dataset_name
         if not todo:
             return []
         cache_collection.check_room(to_key, sum(size for _name, size in todo), caching=dataset_id)
-        with media_dirs.media_folder(to_key, "objects", dataset_id, create=True) as target:
+        try:
+            target = media_dirs.media_folder(to_key, "objects", dataset_id, create=True)
+        except exec_folders.NotHandedOver as error:
+            raise carry.FilesNotCopied(collection, error) from error
+        with target:
             copied: list[str] = []
             whole = False
             try:
                 for name, size in todo:
                     part = name + ".part"
-                    if _copy_file(source, name, target, part, dataset_name or dataset_id):
+                    if _copy_file(source, name, target, part, collection):
                         cache_collection.land(functools.partial(target.rename_entry, part, target, name), to_key,
                                               dataset_id, size)
                         copied.append(name)

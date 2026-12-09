@@ -70,6 +70,14 @@ class DrawingUnavailable(DiscoveryError):
     status = 503
 
 
+class FolderBeingHandedOver(DiscoveryError):
+    """A file looked for in the media folder of an account whose folder the
+    server's start has not handed to its system account yet
+    (``media_dirs.handed_over``), which a few minutes later may be read."""
+
+    status = 503
+
+
 @dataclass(frozen=True)
 class IndexRow:
     file_id: str
@@ -220,7 +228,11 @@ def _locate_derived(
     (:func:`_owners_store_through`): the files her saved results name,
     which his canvas shows. Each is looked in by descriptor, following no
     link (``media_dirs.media_file_status``): a link where the file belongs,
-    or anything else that is not a regular file, is not found."""
+    or anything else that is not a regular file, is not found. Not found
+    where the folder of an account it looked in is not that account's own
+    yet, it answers 503, in words that say the server is handing each
+    account its files as it starts (:class:`FolderBeingHandedOver`), never
+    that the file has not been made."""
     from utk_curio.sandbox.util.collections import derived_id, derived_relpath, derived_type
 
     source = rows.get(source_id)
@@ -236,7 +248,9 @@ def _locate_derived(
         raise ResourceNotFound(f"{file_id!r} names no run's folder; run the node that makes it again")
     parts = Path(derived_relpath(folder, dataset_id, source_id, t_ms, ext, tag)).parts
     found = None
+    looked_in = []
     for store, names in _run_folder_candidates(service, kept):
+        looked_in.append(store)
         status = media_dirs.media_file_status(store, *names, *parts)
         if status is not None:
             found = (store, (*names, *parts), status)
@@ -246,9 +260,13 @@ def _locate_derived(
         owner = _owners_store_through(service, kept)
         names = (*media_dirs.derived_names(kept=kept), *parts)
         status = media_dirs.media_file_status(owner, *names) if owner is not None else None
+        if owner is not None:
+            looked_in.append(owner)
         if status is not None:
             found = (owner, names, status)
     if found is None:
+        if not all(media_dirs.handed_over(store) for store in dict.fromkeys(looked_in)):
+            raise FolderBeingHandedOver(f"This file cannot be read now: {media_dirs.HANDING_OVER}.")
         raise ResourceNotFound("this file has not been made; run the node that makes it again")
     store, names, status = found
     row = IndexRow(

@@ -82,6 +82,30 @@ def account_uid_of(user_key: str) -> int | None:
     return accounts.uid_of(user_key)
 
 
+#: Why a request that meets an account whose folder the server's start has
+#: not handed to its system account yet is refused
+#: (``exec_folders.NotHandedOver``), in the words its answer gives: a copy's
+#: (``carry.files_not_copied``) and a media file's.
+HANDING_OVER = "the server is handing each account its files as it starts. Try again in a few minutes"
+
+
+def handed_over(user_key: str) -> bool:
+    """Whether the folder of the account *user_key* is its own, where each
+    account runs as a system account of its own (:func:`account_uid_of`):
+    False while it is still another owner's, until the server's start hands
+    it over (``exec_folders.NotHandedOver``); True anywhere else, and for an
+    account with no folder."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        media_folder(user_key).close()
+    except exec_folders.NotHandedOver:
+        return False
+    except (OSError, ValueError):  # no folder, or none reached without a link: nothing waits for the start
+        return True
+    return True
+
+
 def _dataset_segment(dataset_id: str) -> str:
     return validate_component(dataset_id, field="dataset id")
 
