@@ -21,9 +21,12 @@ Each call of one of them passes ``account=``, or a ``**`` dict that holds an
 ``"account"`` key: one its function assigns, or the one a function of its
 module returns. A literal ``account=None`` names no account; only the
 functions :data:`NAMES_NONE` lists pass it, each with why. A function
-:data:`REQUEST_SERVED` lists may call ``reads.read`` with no account: only a
-request calls it, and its read is made for the account signed in to that
-request (``reads._made_for``). A client's call whose path is no constant is
+:data:`REQUEST_SERVED` lists may call ``reads.read`` with no account, and
+name the request's account, ``reads.FOR_THE_REQUEST``, as one it hands on:
+only a request calls it, and its read is made for the account signed in to
+that request (``reads._made_for``). No other function names that account
+but the two of ``reads`` that keep it (:data:`NAMES_THE_REQUEST`,
+:func:`request_named`). A client's call whose path is no constant is
 made only in a function :data:`OTHER_PATHS` lists, and a read route is read
 by a URL the call writes out (:func:`_reads_by_url`) only in a function
 :data:`BY_URL` lists.
@@ -33,8 +36,9 @@ with ``as`` or not, at the module's top or in a function, or as the module's
 own. A read made by a call of a method through ``self`` or an object is
 not checked: the scan finds a method that hands its account on to a read,
 but checks no such call of it, so no function but ``reads.read`` takes the
-request's account by default (:func:`request_defaults`). The scan does not
-follow ``getattr``, ``importlib`` or a function handed on as a value.
+request's account by default (:func:`request_defaults`), and none but those
+:data:`REQUEST_SERVED` lists names it (:func:`request_named`). The scan does
+not follow ``getattr``, ``importlib`` or a function handed on as a value.
 
 The sandbox makes three reads of its own that name no account, each made
 as a read no account asked for (the sandbox's ``runner.read_identity``):
@@ -82,8 +86,10 @@ BY_URL = {
         "names none: no code of the backend calls it, only the runner's tests",
 }
 
-#: The functions that call ``reads.read`` with no account, each served by a
-#: request alone, with the request.
+#: The functions a request alone calls, each with the request: each may call
+#: ``reads.read`` with no account, and name the request's account
+#: (``reads.FOR_THE_REQUEST``) as one it hands on, and its reads are made for
+#: the account signed in to that request.
 REQUEST_SERVED = {
     "utk_curio.backend.app.datasets.application.bundle_export._zip_target":
         "the Data Catalog's Export of a bundle, a layer group or a live output",
@@ -91,6 +97,8 @@ REQUEST_SERVED = {
         "the Data Catalog's Export of a GeoParquet file as GeoJSON",
     "utk_curio.backend.app.datasets.application.extent.dataset_extent":
         "the Data Catalog's extent of a dataset",
+    "utk_curio.backend.app.datasets.application.preview.DatasetPreviewService.preview":
+        "the Data Catalog's preview of a dataset",
 }
 
 #: The functions that pass ``account=None``, with why the read is no
@@ -121,6 +129,14 @@ FOR_THE_REQUEST = "utk_curio.backend.app.reads.FOR_THE_REQUEST"
 #: The one function whose account is the request's by default: ``reads.read``,
 #: each of whose calls :func:`scan` checks.
 REQUEST_BY_DEFAULT = READS
+
+#: The functions of ``reads`` that name the request's account, each with why:
+#: no other function names it but those :data:`REQUEST_SERVED` lists
+#: (:func:`request_named`).
+NAMES_THE_REQUEST = {
+    REQUEST_BY_DEFAULT: "takes it as its account by default",
+    "utk_curio.backend.app.reads._made_for": "tells it from an account its caller names",
+}
 
 
 def _module_of(path: Path, top: Path) -> str:
@@ -465,11 +481,12 @@ def off_the_rule(modules: list) -> list:
     return findings
 
 
-def _names_the_request(module, function, value) -> bool:
-    """Whether *value*, a default of *function*'s, is ``reads.FOR_THE_REQUEST``:
-    named through an import of it or of its module, or in its own module."""
+def _names_the_request(module, scope, value) -> bool:
+    """Whether *value*, read in the function *scope* (None at the module's
+    top), is ``reads.FOR_THE_REQUEST``: named through an import of it or of
+    its module, or in its own module."""
     own = isinstance(value, ast.Name) and f"{module.name}.{value.id}" == FOR_THE_REQUEST
-    return own or module.resolve(value, function.around) == FOR_THE_REQUEST
+    return own or module.resolve(value, scope) == FOR_THE_REQUEST
 
 
 def request_defaults(modules: list) -> list:
@@ -484,9 +501,34 @@ def request_defaults(modules: list) -> list:
             arguments = function.node.args
             defaults = [*arguments.defaults, *(value for value in arguments.kw_defaults if value is not None)]
             if function.qualified != REQUEST_BY_DEFAULT and any(
-                _names_the_request(module, function, value) for value in defaults
+                # A default is read where its function is defined.
+                _names_the_request(module, function.around, value) for value in defaults
             ):
                 found.append(function.qualified)
+    return found
+
+
+def request_named(modules: list) -> list:
+    """Each function of *modules* that names the request's account
+    (``reads.FOR_THE_REQUEST``), as :func:`_names_the_request` finds it, by
+    its qualified name, a module's top, the bodies of its classes among it,
+    by the module's name, but those :data:`NAMES_THE_REQUEST` lists. A
+    function that names it hands it on, to a method through ``self`` among
+    others, whose call :func:`scan` does not check: called on a thread that
+    serves no request, it would make its read for no account, so only one
+    :data:`REQUEST_SERVED` lists may."""
+    found = []
+    for module in modules:
+        classes = [node for node in ast.walk(module.tree) if isinstance(node, ast.ClassDef)]
+        scopes = [(None, [node for owner in (module.tree, *classes) for node in _own_nodes(owner)])]
+        scopes += [(function, _own_nodes(function.node)) for function in module.functions]
+        for function, nodes in scopes:
+            where = function.qualified if function else module.name
+            if where not in NAMES_THE_REQUEST and any(
+                isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load)
+                and _names_the_request(module, function, node) for node in nodes
+            ):
+                found.append(where)
     return found
 
 
@@ -542,7 +584,10 @@ def test_each_listed_function_is_still_there():
     """A function a table lists that no module defines fails the scan."""
     defined = {function.qualified for module in _the_backend() for function in module.functions}
 
-    gone = [name for table in (BY_URL, REQUEST_SERVED, NAMES_NONE, OTHER_PATHS) for name in table if name not in defined]
+    gone = [
+        name for table in (BY_URL, REQUEST_SERVED, NAMES_NONE, OTHER_PATHS, NAMES_THE_REQUEST) for name in table
+        if name not in defined
+    ]
 
     assert gone == []
 
@@ -670,6 +715,60 @@ def test_the_default_check_finds_the_requests_account_in_each_form():
 
     assert sorted(found) == [
         "app.module.convert", "app.name.Reader.page", "utk_curio.backend.app.reads.converted_layers",
+    ]
+
+
+#: The Data Catalog's preview, which hands the request's account on to its
+#: own ``_dispatch``, a method it calls through ``self``.
+PREVIEW = "utk_curio.backend.app.datasets.application.preview.DatasetPreviewService.preview"
+
+
+def test_only_a_function_a_request_alone_calls_names_the_requests_account():
+    """A function that names the request's account hands it on, to a method
+    through ``self`` among others, whose call the scan does not check: only
+    one a request alone calls names it (:data:`REQUEST_SERVED`), the Data
+    Catalog's preview among them, which the check finds."""
+    named = request_named(_the_backend())
+
+    assert [name for name in named if name not in REQUEST_SERVED] == []
+    assert PREVIEW in named, named
+
+
+def test_the_request_check_finds_the_requests_account_named_in_each_form():
+    """Positive control: the request's account named in a function, handed
+    to a method through ``self`` by a function that imports its module, as
+    the Data Catalog's preview does, imported by its name with ``as`` and
+    handed on in a ``**`` dict, handed on by place, or assigned to a name,
+    or named at a module's top or in a class's body, is found; ``reads``'
+    own, which :data:`NAMES_THE_REQUEST` lists, and an account handed on by
+    its parameter's name, are not."""
+    found = request_named(_of({
+        "app.method": "class Pages:\n"
+                      "    def _page(self, path, *, account):\n"
+                      "        from utk_curio.backend.app import reads\n"
+                      "        return reads.read('json.preview', [path], account=account)\n"
+                      "    def page(self, path):\n"
+                      "        from utk_curio.backend.app import reads\n"
+                      "        return self._page(path, account=reads.FOR_THE_REQUEST)\n",
+        "app.name": "from utk_curio.backend.app.reads import FOR_THE_REQUEST as WHOM\n"
+                    "def page(reader, path):\n    return reader.page(path, **{'account': WHOM})\n",
+        "app.place": "from utk_curio.backend.app import reads\n"
+                     "def page(reader, path):\n    return reader.page(path, reads.FOR_THE_REQUEST)\n",
+        "app.assigned": "from utk_curio.backend.app import reads\n"
+                        "def page(reader, path):\n    whom = reads.FOR_THE_REQUEST\n"
+                        "    return reader.page(path, account=whom)\n",
+        "app.top": "from utk_curio.backend.app import reads\nWHOM = reads.FOR_THE_REQUEST\n",
+        "app.body": "from utk_curio.backend.app import reads\nclass Pages:\n    whom = reads.FOR_THE_REQUEST\n",
+        "app.handed": "def page(reader, path, *, account):\n    return reader.page(path, account=account)\n",
+        "utk_curio.backend.app.reads": "FOR_THE_REQUEST = object()\n"
+                                       "def read(kind, files, *, account=FOR_THE_REQUEST):\n"
+                                       "    return _made_for(kind, account)\n"
+                                       "def _made_for(kind, account):\n"
+                                       "    return None if account is FOR_THE_REQUEST else account\n",
+    }))
+
+    assert sorted(found) == [
+        "app.assigned.page", "app.body", "app.method.Pages.page", "app.name.page", "app.place.page", "app.top",
     ]
 
 
