@@ -379,6 +379,10 @@ the scenario {name} the plan saves takes a name or a node of a scenario saved af
 
 the scenario {name} the plan puts nodes in was removed after you read the dataflow, so nothing changed: read the dataflow again and plan from what it holds now
 
+## change.plan-circle-taken
+
+the circle {handle} of {target} that the plan connects to holds a connection drawn after you read the dataflow, so nothing changed: read the dataflow again and plan from what it holds now
+
 ## change.plan-stopped
 
 someone removed {gone} while the plan landed, so the plan stopped there: {left} did not land, and what landed before stays. Tell the user what was left undone; they can undo the plan from this chat, or ask you again
@@ -438,6 +442,14 @@ target {label} ({node_type}) accepts at most {max_inputs} inputs but the plan wi
 ## plan.handle-invalid
 
 edges[{i}].toHandle {handle}: this node's inputs are {circles}
+
+## plan.circle-taken
+
+edges[{i}].toHandle {handle}: the connection {edge} from {source} holds that circle of {target}, and a circle takes one connection: remove that connection in removeEdges, or name a free circle: {free}
+
+## plan.circle-named-twice
+
+edges[{i}].toHandle {handle}: edges[{j}] names that circle of {target} too, and a circle takes one connection: name a free circle for one of them: {free}
 
 ## plan.no-conversation
 

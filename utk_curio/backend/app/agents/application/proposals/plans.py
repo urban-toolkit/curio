@@ -9,6 +9,7 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import copy
+import json
 import logging
 import hashlib
 import re as _re
@@ -31,6 +32,7 @@ from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.execution import node_names
 from utk_curio.backend.app.execution import run_plan
+from utk_curio.backend.app.execution import code_references
 from utk_curio.backend.app.execution.workflow_spec import slot_handle_id
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.proposals import plan_scenarios
@@ -88,6 +90,56 @@ def _circle_names(max_in: int | None) -> str:
     shown = range(3) if max_in is None else range(max_in)
     names = ", ".join(f'"{slot_handle_id(k)}"' for k in shown)
     return names + (", ..." if max_in is None else "")
+
+
+def _free_circle_names(taken: set, max_in: int | None) -> str:
+    """The circles of a node that no connection holds (*taken*), as the
+    handles an edge may name: each below *max_in*, or, on a node whose
+    circles grow, each up to two past its last held one, then an ellipsis."""
+    held = [_circle_index(h) for h in taken if isinstance(h, str)]
+    end = max_in if max_in is not None else max(held, default=-1) + 3
+    names = ", ".join(f'"{slot_handle_id(k)}"' for k in range(end) if slot_handle_id(k) not in taken)
+    return names + (", ..." if max_in is None else "")
+
+
+def _names_stacked_inputs(data: object) -> bool:
+    """Whether a spec's *data* reads the dataset of every input stacked,
+    named plainly or by its chip, ``[!! inputs !!]``, and brings no rows of
+    its own (``namesDataset`` in ``utils/vegaDatasets.ts``)."""
+    if not isinstance(data, dict) or "url" in data or "values" in data or not isinstance(data.get("name"), str):
+        return False
+    chip = code_references.REFERENCE_RE.fullmatch(data["name"])
+    return (chip.group(1) if chip else data["name"]) == code_references.STACKED_DATASET
+
+
+def _stacks_its_inputs(node: dict | None) -> bool:
+    """Whether *node* is a chart that stacks its inputs, as one comparing
+    scenarios does: its spec names the dataset of every input's rows stacked
+    in its data, a layer's or a concatenated view's, a facet's inner spec or
+    a lookup's (``readsInputs`` in ``utils/vegaDatasets.ts``). It reads each
+    circle alike, so a connection to it takes its next free circle, whichever
+    circle it names. A chip outside a string, such as a scale's, is read as
+    its text (``with_chip_placeholders``)."""
+    try:
+        spec = json.loads(code_references.with_chip_placeholders((node or {}).get("content") or ""))
+    except (TypeError, ValueError):
+        return False
+    views: list[dict] = []
+    stack = [spec]
+    while stack:
+        view = stack.pop()
+        if isinstance(view, list):
+            stack.extend(view)
+        elif isinstance(view, dict):
+            views.append(view)
+            stack.extend(view.get(key) for key in ("layer", "concat", "hconcat", "vconcat", "spec"))
+    return any(
+        _names_stacked_inputs(view.get("data"))
+        or any(isinstance(step, dict) and isinstance(step.get("from"), dict)
+               and _names_stacked_inputs(step["from"].get("data"))
+               for step in (view.get("transform") if isinstance(view.get("transform"), list) else []))
+        for view in views
+    )
 
 
 def _strip_type_version(node_type: str) -> str:
@@ -244,6 +296,112 @@ def _validate_plan_fanin(
             errors.append(
                 agent_text.message("plan.handle-invalid", i=i, handle=repr(handle), circles=_circle_names(max_in))
             )
+    return errors
+
+
+def _circle_conflicts(
+    plan: dict,
+    available: dict,
+    existing_nodes: dict,
+    existing_edges: list,
+    remove_node_set: set,
+    remove_edge_set: set,
+) -> list[dict]:
+    """Each data edge of the plan that names an input circle (``toHandle``)
+    that another connection takes, on a node whose every connection takes a
+    circle of its own (:func:`_takes_circles`): ``{index, target, handle,
+    holder, earlier, taken, max_in}``, *holder* the dataflow's connection on
+    that circle, which the plan keeps, else *earlier* the index of an earlier
+    edge of the plan that names it too, and *taken* every circle of the
+    target that a connection or an edge of the plan names. A connection the
+    plan removes (``removeEdges``), or one of a node it removes, frees its
+    circle. An edge that is the connection on its circle already is none
+    (``_existing_plan_edge``), and neither is one into a chart that stacks its
+    inputs (:func:`_stacks_its_inputs`), which takes its next free circle."""
+    plan_nodes = {n["ref"]: n for n in plan.get("nodes", [])}
+    holders: dict[str, dict[str, dict]] = {}
+    for edge in existing_edges:
+        if not isinstance(edge, dict) or str(edge.get("id")) in remove_edge_set:
+            continue
+        if edge.get("source") in remove_node_set or edge.get("target") in remove_node_set:
+            continue
+        if plan_topology.is_interaction_edge(edge):
+            continue
+        holders.setdefault(edge.get("target"), {}).setdefault(edge.get("targetHandle") or "in", edge)
+    # The plan's edges that name a circle the node has, by target, the first of each circle first.
+    named: dict[str, dict[str, int]] = {}
+    max_ins: dict[int, int | None] = {}
+    for index, edge in enumerate(plan.get("edges", [])):
+        handle = edge.get("toHandle")
+        if plan_topology.is_interaction_edge(edge) or not isinstance(handle, str):
+            continue
+        target = edge["to"]
+        if target in plan_nodes:
+            node_type = plan_nodes[target]["nodeType"]
+        elif _stacks_its_inputs(existing_nodes.get(target)):
+            continue
+        else:
+            node_type = _strip_type_version(str((existing_nodes.get(target) or {}).get("type") or ""))
+        entry = available.get(node_type)
+        if not _takes_circles(entry):
+            continue
+        max_in = entry.get("maxIncomingEdges")
+        slot = _circle_index(handle)
+        if slot < 0 or (max_in is not None and slot >= max_in):
+            continue  # a circle the node does not have: plan.handle-invalid says so
+        named.setdefault(target, {}).setdefault(handle, index)
+        max_ins[index] = max_in
+    conflicts: list[dict] = []
+    edges = plan.get("edges", [])
+    for index, max_in in max_ins.items():
+        edge = edges[index]
+        target, handle = edge["to"], edge["toHandle"]
+        holder = holders.get(target, {}).get(handle)
+        if holder is not None and holder.get("source") == edge["from"]:
+            continue  # the connection on that circle already
+        earlier = named[target][handle]
+        if holder is None and earlier == index:
+            continue
+        conflicts.append({
+            "index": index, "target": target, "handle": handle, "holder": holder,
+            "earlier": None if holder is not None else earlier,
+            "taken": set(holders.get(target, {})) | set(named[target]), "max_in": max_in,
+        })
+    return conflicts
+
+
+def _taken_circle_errors(
+    plan: dict,
+    available: dict,
+    existing_nodes: dict,
+    existing_edges: list,
+    remove_node_set: set,
+    remove_edge_set: set,
+    *,
+    names: dict | None = None,
+) -> list[str]:
+    """What :func:`_circle_conflicts` refuses, each naming the connection or
+    the plan's edge that holds the circle, and the target's free circles."""
+    titles = {n["ref"]: n["title"] for n in plan.get("nodes", [])}
+    templates = node_names.labels_of(available.values())
+
+    def label(node_id) -> str:
+        return (titles.get(node_id) or (names or {}).get(node_id)
+                or node_label(existing_nodes.get(node_id) or {}, templates=templates) or str(node_id))
+
+    errors: list[str] = []
+    for conflict in _circle_conflicts(plan, available, existing_nodes, existing_edges, remove_node_set,
+                                      remove_edge_set):
+        free = _free_circle_names(conflict["taken"], conflict["max_in"])
+        where = {"i": conflict["index"], "handle": repr(conflict["handle"]),
+                 "target": repr(label(conflict["target"])), "free": free}
+        holder = conflict["holder"]
+        if holder is not None:
+            errors.append(agent_text.message(
+                "plan.circle-taken", **where, edge=repr(str(holder.get("id"))), source=repr(label(holder.get("source"))),
+            ))
+        else:
+            errors.append(agent_text.message("plan.circle-named-twice", **where, j=conflict["earlier"]))
     return errors
 
 
@@ -405,7 +563,12 @@ def _mint_dataflow_plan(
     # dev/67-3 (DEC-051): fan-in validates BEFORE anything materializes — an
     # invalid multi-input topology is unmintable, and the corrective error
     # says how to rewire it.
+    # Once each node takes as many connections as it has: an edge that names
+    # a circle another connection holds is refused, never moved to another.
     fanin_errors = _validate_plan_fanin(
+        plan, available, existing_nodes, existing_edges,
+        remove_node_set, set(remove_edges), names=names,
+    ) or _taken_circle_errors(
         plan, available, existing_nodes, existing_edges,
         remove_node_set, set(remove_edges), names=names,
     )
@@ -502,6 +665,33 @@ def _scenarios_taken_now(user_key: str, project_id: str, plan: dict) -> str | No
     return None
 
 
+def _circles_taken_now(user_key: str, project_id: str, plan: dict) -> str | None:
+    """Why the plan cannot land when a circle one of its edges names holds a
+    connection drawn after the mint read the dataflow, as while it waited for
+    a person in a node it removes (:func:`_circle_conflicts`); None when none
+    does."""
+    if not any(edge.get("toHandle") for edge in plan.get("edges", [])):
+        return None
+    from utk_curio.backend.app.packages import service as packages_services
+
+    dataflow = (dataflow_docs.live(user_key, project_id) or {}).get("dataflow") or {}
+    nodes = {n.get("id"): n for n in dataflow.get("nodes") or [] if isinstance(n, dict)}
+    try:
+        available = {t["id"]: t for t in packages_services.available_templates(user_key, project_id)}
+    except Exception:
+        return None  # no arity metadata: the edges take free circles as they land
+    conflicts = _circle_conflicts(
+        plan, available, nodes, [e for e in dataflow.get("edges") or [] if isinstance(e, dict)],
+        set(plan.get("removeNodes", [])), set(plan.get("removeEdges", [])),
+    )
+    if not conflicts:
+        return None
+    titles = {n["ref"]: n["title"] for n in plan.get("nodes", [])}
+    target = conflicts[0]["target"]
+    label = titles.get(target) or node_label(nodes.get(target) or {}, templates={}) or str(target)
+    return agent_text.message("change.plan-circle-taken", handle=repr(conflicts[0]["handle"]), target=repr(label))
+
+
 def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: dict, landing: dict, part: dict, *,
                         peer=None):
     """A dataflow plan (dev/52, dev/59), checked whole, then landed as the
@@ -531,6 +721,7 @@ def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: di
         _victims_changed(user_key, project_id, plan, landing)
         or _closes_a_cycle_now(user_key, project_id, plan)
         or _scenarios_taken_now(user_key, project_id, plan)
+        or _circles_taken_now(user_key, project_id, plan)
     )
     if refusal:
         return "refused", refusal, None
@@ -1907,9 +2098,11 @@ def _create_plan_edges(user_key, project_id, proposal_id, spec: dict, proposal: 
     or one already in the dataflow on its circle (``_existing_plan_edge``), is not drawn again."""
     # dev/67-3 (DEC-051): handles are explicit end-to-end. An edge into a
     # growing node gets a deterministic free circle (a named free toHandle
-    # wins; occupied or unnamed falls to the lowest free); the bridge passes
-    # these through instead of hardcoding "in", which left circles unfilled
-    # until a reload healed them.
+    # wins, before any edge that names none takes one; an occupied one, which
+    # the mint lets through only into a chart that stacks its inputs
+    # (_circle_conflicts), or none falls to the lowest free); the bridge
+    # passes these through instead of hardcoding "in", which left circles
+    # unfilled until a reload healed them.
     from utk_curio.backend.app.packages import service as packages_services
 
     types_by_id = {
@@ -1938,6 +2131,7 @@ def _create_plan_edges(user_key, project_id, proposal_id, spec: dict, proposal: 
     edge_states = proposal.get("edgeStates") or {}
     before = list(edges)
     plan_edges = plan.get("edges", [])
+    drawn = []
     for index, plan_edge in enumerate(plan_edges):
         # dev/59: endpoints resolve through the ref map ∪ existing ids.
         source = ref_to_id.get(plan_edge["from"], plan_edge["from"])
@@ -1946,6 +2140,20 @@ def _create_plan_edges(user_key, project_id, proposal_id, spec: dict, proposal: 
             before, plan_edges, index, source, target,
         ) is not None:
             continue
+        drawn.append((index, plan_edge, source, target))
+    # The circles the edges name first, each while it is free, so an edge
+    # that names none never takes a circle a later edge names; the others
+    # take the first free ones.
+    named: dict[int, str] = {}
+    for index, plan_edge, _source, target in drawn:
+        wanted = plan_edge.get("toHandle")
+        if plan_topology.is_interaction_edge(plan_edge) or not _takes_circles(available.get(types_by_id.get(target))):
+            continue
+        taken = circles_taken.setdefault(target, set())
+        if isinstance(wanted, str) and _CIRCLE_HANDLE_RE.match(wanted) and wanted not in taken:
+            named[index] = wanted
+            taken.add(wanted)
+    for index, plan_edge, source, target in drawn:
         if plan_topology.is_interaction_edge(plan_edge):
             # dev/112: the Trill's feedback edge, interaction handles both
             # ends, type Interaction (what loadTrill/TrillGenerator
@@ -1958,9 +2166,11 @@ def _create_plan_edges(user_key, project_id, proposal_id, spec: dict, proposal: 
         target_handle = plan_edge.get("toHandle") or "in"
         if _takes_circles(available.get(types_by_id.get(target))):
             # Each edge into a growing or several-port node takes a circle of its own.
-            taken = circles_taken.setdefault(target, set())
-            target_handle = _free_circle(taken, plan_edge.get("toHandle"))
-            taken.add(target_handle)
+            target_handle = named.get(index)
+            if target_handle is None:
+                taken = circles_taken.setdefault(target, set())
+                target_handle = _free_circle(taken, None)
+                taken.add(target_handle)
         edge = {
             "id": str(uuid.uuid4()),
             "source": source,

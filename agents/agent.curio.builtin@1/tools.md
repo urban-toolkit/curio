@@ -157,7 +157,7 @@ Change the dataflow graph: the arguments are the plan, which lands step by step;
 - nodes.expects: The input or output this step expects, in one line.
 - edges.from: A ref from this plan, or an existing node's id.
 - edges.to: A ref from this plan, or an existing node's id.
-- edges.toHandle: The target's input circle: in, in_1, in_2, ... Data edges only.
+- edges.toHandle: The target's input circle: in, in_1, in_2, ... Data edges only. A circle takes one connection, so one that holds a connection is named only once removeEdges frees it; an edge that names none takes the next free one.
 - edges.fromView: Interaction edges only: the id of the map or plot of the from node, an Autark node of several views, whose selection alone the edge carries; leave it out for the whole node.
 - edges.toView: Interaction edges only: the id of the map or plot of the to node, an Autark node of several views, that alone receives the selection; leave it out for the whole node.
 - scenarios.name: A new scenario's name.
