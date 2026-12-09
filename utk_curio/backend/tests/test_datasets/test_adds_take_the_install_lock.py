@@ -172,7 +172,7 @@ def test_two_adds_of_one_catalog_dataset_at_once_both_keep_its_whole_copy(
         monkeypatch, importlib.import_module(module), name, "first",
         lambda _source, target, *_args, **_kwargs: his in (Path(target), *Path(target).parents),
     )
-    second_step = _AskOrEnd(monkeypatch, "second", release)
+    second_step = _AskOrEnd(monkeypatch, "second", reached, release)
     threads: list = []
     try:
         first = _start(threads, "first", lambda: _add(file_db_app, flows[0]))
@@ -182,8 +182,8 @@ def test_two_adds_of_one_catalog_dataset_at_once_both_keep_its_whole_copy(
     finally:
         _release_and_join(threads, release)
 
-    assert (reached.is_set(), second_step.while_held, first.get("value"), second.get("value")) == (
-        True, True, (200, ""), (200, ""),
+    assert (second_step.while_held, first.get("value"), second.get("value")) == (
+        True, (200, ""), (200, ""),
     ), (first, second)
     assert (_output_in(his), _notes_in(his), _left_of_it(bob)) == (
         ("data/out.csv", ENTRY_BYTES), NOTES_BYTES, [f"{DATASET}@1"],
@@ -284,7 +284,7 @@ def test_an_add_of_a_collection_another_add_brings_lists_it_only_where_the_store
         return real(path, *args, **kwargs)
 
     monkeypatch.setattr(carry, "_write_over", no_room_for_the_second)
-    alone_step = _AskOrEnd(monkeypatch, "alone", release)
+    alone_step = _AskOrEnd(monkeypatch, "alone", reached, release)
     threads: list = []
     try:
         first = _start(threads, "first", lambda: _add(file_db_app, flows[0], FRAMES))
@@ -294,8 +294,8 @@ def test_an_add_of_a_collection_another_add_brings_lists_it_only_where_the_store
     finally:
         _release_and_join(threads, release)
 
-    assert (reached.is_set(), alone_step.while_held, first.get("value")) == (
-        True, True, (500, f"The files of Street frames could not be copied: {os.strerror(errno.ENOSPC)}."),
+    assert (alone_step.while_held, first.get("value")) == (
+        True, (500, f"The files of Street frames could not be copied: {os.strerror(errno.ENOSPC)}."),
     ), first
     assert (_left_of_it(bob, FRAMES), _lists_it(bob, flows[0], FRAMES)) == ([], False)
     status = (alone.get("value") or (None, ""))[0]

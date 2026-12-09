@@ -1651,7 +1651,7 @@ def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_datafl
     )
 
     held = _a_layer_group_add_to_hold(file_db_app, db, tmp_path, monkeypatch, kind)
-    alone_step = _AskOrEnd(monkeypatch, "alone", held.release)
+    alone_step = _AskOrEnd(monkeypatch, "alone", held.reached, held.release)
     threads: list = []
     try:
         group = _start(threads, "group", lambda: held.add(held.flows[0], LAYER_GROUP))
@@ -1662,8 +1662,8 @@ def test_an_add_of_a_layer_group_that_fails_keeps_a_layers_folder_another_datafl
         _release_and_join(threads, held.release)
 
     status, said = group.get("value") or (None, "")
-    assert (held.reached.is_set(), alone_step.while_held, bool(held.full.failed), alone.get("value"), status,
-            "The files of " in said, said.endswith(NO_ROOM)) == (True, True, True, (200, ""), 500, True, True), (
+    assert (alone_step.while_held, bool(held.full.failed), alone.get("value"), status,
+            "The files of " in said, said.endswith(NO_ROOM)) == (True, True, (200, ""), 500, True, True), (
         alone, group,
     )
     assert _left_of_the_first_layer(held) == _the_first_layer_kept(held)
@@ -1751,7 +1751,7 @@ def test_a_second_add_of_a_layer_group_that_starts_while_one_fails_waits_and_cop
                 held.full.empty()
 
     monkeypatch.setattr(dataset_copy, "forget_placed", forget_then_room)
-    second_step = _AskOrEnd(monkeypatch, "second", held.release)
+    second_step = _AskOrEnd(monkeypatch, "second", held.reached, held.release)
     threads: list = []
     try:
         group = _start(threads, "group", lambda: held.add(held.flows[0], LAYER_GROUP))
@@ -1762,8 +1762,8 @@ def test_a_second_add_of_a_layer_group_that_starts_while_one_fails_waits_and_cop
         _release_and_join(threads, held.release)
 
     status, said = group.get("value") or (None, "")
-    assert (held.reached.is_set(), second_step.while_held, bool(held.full.failed), second.get("value"), status,
-            "The files of " in said, said.endswith(NO_ROOM)) == (True, True, True, (200, ""), 500, True, True), (
+    assert (second_step.while_held, bool(held.full.failed), second.get("value"), status,
+            "The files of " in said, said.endswith(NO_ROOM)) == (True, True, (200, ""), 500, True, True), (
         second, group,
     )
     kept = _the_first_layer_kept(held)
@@ -1844,7 +1844,7 @@ def test_a_hosted_guests_add_of_a_layer_group_that_fails_leaves_the_layer_anothe
         monkeypatch, carry, "copy_folder", "group",
         lambda _source, target, *_args, **_kwargs: Path(target) == far,
     )
-    alone_step = _AskOrEnd(monkeypatch, "alone", release)
+    alone_step = _AskOrEnd(monkeypatch, "alone", reached, release)
     threads: list = []
     try:
         group = _start(threads, "group", lambda: add(GUESTS[0], LAYER_GROUP))
@@ -1855,8 +1855,8 @@ def test_a_hosted_guests_add_of_a_layer_group_that_fails_leaves_the_layer_anothe
         _release_and_join(threads, release)
 
     status, said = group.get("value") or (None, "")
-    assert (reached.is_set(), alone_step.while_held, bool(full.failed), alone.get("value"), status,
-            "The files of " in said, said.endswith(NO_ROOM)) == (True, True, True, (200, ""), 500, True, True), (
+    assert (alone_step.while_held, bool(full.failed), alone.get("value"), status,
+            "The files of " in said, said.endswith(NO_ROOM)) == (True, True, (200, ""), 500, True, True), (
         alone, group,
     )
     data = (catalog / near.name / "data" / "layer.csv").read_bytes()
@@ -1932,7 +1932,7 @@ def test_an_apply_that_fails_keeps_the_folder_another_dataflow_listed_meanwhile(
         ))
         return answer.status, answer.said
 
-    second_step = _AskOrEnd(monkeypatch, "second", release)
+    second_step = _AskOrEnd(monkeypatch, "second", reached, release)
     threads: list = []
     try:
         first = _start(threads, "first", lambda: apply(0))
@@ -1943,8 +1943,8 @@ def test_an_apply_that_fails_keeps_the_folder_another_dataflow_listed_meanwhile(
         _release_and_join(threads, release)
 
     status, said = first.get("value") or (None, "")
-    assert (reached.is_set(), second_step.while_held, status, "The files of " in said, said.endswith(NO_ROOM),
-            second.get("value")) == (True, True, 409, True, True, (200, "")), (first, second)
+    assert (second_step.while_held, status, "The files of " in said, said.endswith(NO_ROOM),
+            second.get("value")) == (True, 409, True, True, (200, "")), (first, second)
     assert [dataset_id in _listed_in(alices, flow) for flow in flows] == [False, True]
     assert (_output_in(hers), index_repo.get_by_dir(alices, hers.name) is not None) == ((data_file, table), True), (
         "her store lost the folder, or the row, of the table her other dataflow lists"

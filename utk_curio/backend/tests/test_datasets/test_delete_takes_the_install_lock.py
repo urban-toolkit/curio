@@ -81,7 +81,7 @@ def test_a_delete_that_starts_while_a_play_installs_the_output_waits_and_removes
     dataset_id = installer.computed_dataset_id("count", "streets")
     user_key = _user_dir_key(alice)
     reached, release = _held_at(monkeypatch, installer, "replace_manifest", "play")
-    delete_step = _AskOrEnd(monkeypatch, "delete", release)
+    delete_step = _AskOrEnd(monkeypatch, "delete", reached, release)
 
     def play():
         with file_db_app.app_context():
@@ -98,8 +98,8 @@ def test_a_delete_that_starts_while_a_play_installs_the_output_waits_and_removes
     finally:
         _release_and_join(threads, release)
 
-    assert (reached.is_set(), delete_step.while_held, played.get("value"), deleted.get("value")) == (
-        True, True, f"{dataset_id}@1", (200, True, ""),
+    assert (delete_step.while_held, played.get("value"), deleted.get("value")) == (
+        True, f"{dataset_id}@1", (200, True, ""),
     ), (played, deleted)
     assert _left_of(alice, dataset_id) == []
 

@@ -161,11 +161,13 @@ def _held_at(monkeypatch, module, name: str, thread_name: str, when=None):
 class _AskOrEnd:
     """The first ask of the thread *thread_name* for a folder's install
     lock, or its end, which :meth:`run` records, whichever comes first:
-    ``came`` is set as it comes there, and ``while_held`` says whether
-    *release* was not set yet then, so whether the action held until
-    *release* still held its locks (None until it came)."""
+    ``came`` is set as it comes there, and ``while_held`` says whether the
+    first action had reached its held step, *reached* set, and *release*
+    was not set yet then, so whether it still held its locks (None until it
+    came)."""
 
-    def __init__(self, monkeypatch, thread_name: str, release: threading.Event):
+    def __init__(self, monkeypatch, thread_name: str, reached: threading.Event, release: threading.Event):
+        self.reached = reached
         self.release = release
         self.came = threading.Event()
         self.while_held: bool | None = None
@@ -182,7 +184,7 @@ class _AskOrEnd:
 
     def _record(self) -> None:
         if not self.came.is_set():
-            self.while_held = not self.release.is_set()
+            self.while_held = self.reached.is_set() and not self.release.is_set()
             self.came.set()
 
     def run(self, work):
@@ -217,7 +219,7 @@ def test_two_unpublishes_of_one_entry_at_once_leave_her_the_entrys_whole_copy(
         monkeypatch, shutil, "copyfile", "first",
         lambda _source, target, *_args, **_kwargs: Path(target).name == "out.csv",
     )
-    second_step = _AskOrEnd(monkeypatch, "second", release)
+    second_step = _AskOrEnd(monkeypatch, "second", reached, release)
     threads: list = []
     try:
         first = _start(threads, "first", lambda: _unpublish(file_db_app, dataset_id))
@@ -227,8 +229,8 @@ def test_two_unpublishes_of_one_entry_at_once_leave_her_the_entrys_whole_copy(
     finally:
         _release_and_join(threads, release)
 
-    assert (reached.is_set(), second_step.while_held, first.get("value"), second.get("value")) == (
-        True, True, (200, ""), (200, ""),
+    assert (second_step.while_held, first.get("value"), second.get("value")) == (
+        True, (200, ""), (200, ""),
     ), (first, second)
     assert (_output_in(_hers(alice, dataset_id)), _left_of(alice, dataset_id)) == (
         ("data/out.csv", ENTRY_BYTES), [f"{dataset_id}@1"],
@@ -249,7 +251,7 @@ def test_an_unpublish_that_starts_while_a_play_installs_the_output_waits_and_kee
     _published(catalog, dataset_id, str(alice))
     user_key = _user_dir_key(alice)
     reached, release = _held_at(monkeypatch, installer, "replace_manifest", "play")
-    unpublish_step = _AskOrEnd(monkeypatch, "unpublish", release)
+    unpublish_step = _AskOrEnd(monkeypatch, "unpublish", reached, release)
 
     def play():
         with file_db_app.app_context():
@@ -266,8 +268,8 @@ def test_an_unpublish_that_starts_while_a_play_installs_the_output_waits_and_kee
     finally:
         _release_and_join(threads, release)
 
-    assert (reached.is_set(), unpublish_step.while_held, played.get("value"), unpublished.get("value")) == (
-        True, True, f"{dataset_id}@1", (200, ""),
+    assert (unpublish_step.while_held, played.get("value"), unpublished.get("value")) == (
+        True, f"{dataset_id}@1", (200, ""),
     ), (played, unpublished)
     assert (_output_in(_hers(alice, dataset_id)), _left_of(alice, dataset_id)) == (
         ("data/play.csv", PLAY_BYTES), [f"{dataset_id}@1"],
