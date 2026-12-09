@@ -80,8 +80,8 @@ def _failure(stderr):
 def _persist_output(descriptor, *, node_type, session_id, exec_uid=None, art_id=None):
     """File the child's output away as *art_id*. Returns its artifact id,
     whose file the Data Catalog links when the output is saved, as in
-    process. With an execution account (*exec_uid*), each file the child
-    wrote becomes the sandbox's own (``staging.persist_output``). A list or
+    process. With an account the child ran as (*exec_uid*), each file the
+    child wrote becomes the sandbox's own (``staging.persist_output``). A list or
     dict that holds more JSON than the sandbox keeps raises
     ``reads.ReadRefused``, in words that name the limit.
 
@@ -251,8 +251,8 @@ def execute_isolated(
     copied into every run, since a link cannot cross the mount they sit on.
 
     *user_key* switches the child into that user's own work directory instead:
-    persistent, writable, owned by the execution user, and the one place an
-    isolated node may write. Isolated mode only -- in-process execution shares
+    persistent, writable, and the one place an isolated node may write.
+    Isolated mode only -- in-process execution shares
     the sandbox's privileges anyway, so confining its cwd would buy nothing and
     would change behaviour for every existing dataflow.
 

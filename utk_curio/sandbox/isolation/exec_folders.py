@@ -20,8 +20,9 @@ moves, removes, reads and serves what is in them only through this module:
 - what the module makes there is made by descriptor, and handed to the
   folder's account before a byte is written in it.
 
-Where node code runs confined as an execution account (:func:`confined_uid`),
-each folder on the way to a base, and the base, must be closed to that
+Where node code runs confined (:func:`confined_uid`: fork isolation with an
+execution account, each run as the system account of its account), each
+folder on the way to a base, and the base, must be closed to the execution
 account and to every account of the range: neither its own, nor writable by
 a group it is in, nor by every account unless it is a sticky folder whose
 entry on the way is not that account's; and the system must give a file a
@@ -77,7 +78,7 @@ class LinkRefused(OSError):
     """A path the module does not take: a link, a name that is not a plain
     name, something that is not a folder where a folder is wanted, another
     filesystem, a walk deeper than :data:`DEPTH`, or a folder on the way to a
-    base that the execution account could change."""
+    base that node code could change (:func:`why_open_to`)."""
 
 
 class NotARegularFile(OSError):
@@ -150,11 +151,14 @@ def account_uid() -> int | None:
 
 
 def confined_uid() -> int | None:
-    """The execution account node code runs as, where it runs confined as
-    one: fork isolation (``CURIO_ISOLATION``) and an account
-    (:func:`account_uid`). None anywhere else: the module then checks no
-    owner on the way to a base, and a file of several names is opened only
-    when it is this process's own."""
+    """The uid of the execution account, where node code runs confined: fork
+    isolation (``CURIO_ISOLATION``) and an execution account
+    (:func:`account_uid`), each run then as the system account of its
+    account, with the execution account's group (``accounts.py``). The
+    folders node code reaches are checked against it and against every
+    account of the range (:func:`why_open_to`). None anywhere else: the
+    module then checks no owner on the way to a base, and a file of several
+    names is opened only when it is this process's own."""
     if (os.environ.get("CURIO_ISOLATION") or "").strip().lower() != "fork":
         return None
     return account_uid()
@@ -819,9 +823,10 @@ def _copy_entries(source: Folder, target: Folder, mode) -> None:
 def open_base(path, *, account=None, create=False, owner=None, group=None) -> Folder:
     """The folder *path*, of this process's own, where a walk starts.
 
-    With *account*, the execution account node code runs as, its real path is
-    walked from the top folder by descriptor, following no link, and each
-    folder on the way, and the folder itself, must be closed to that account
+    With *account*, the execution account's uid where node code runs confined
+    (:func:`confined_uid`), its real path is walked from the top folder by
+    descriptor, following no link, and each folder on the way, and the folder
+    itself, must be closed to that account and to every account of the range
     (:func:`why_open_to`): else :class:`LinkRefused` says which folder and
     why. Without one it is opened as it is named. With *create* it is made
     first when it is not there, with each folder above it that is not there
@@ -1264,8 +1269,9 @@ def pip_folder(shared_data_dir, *, owner=None, group=None) -> tuple[Folder, str]
 
 
 def take_tree(source: Folder, target_path) -> list:
-    """Move each entry of *source*, a folder the execution account wrote,
-    into the folder *target_path*, which only this process writes, by
+    """Move each entry of *source*, a folder pip wrote as the account it ran
+    as (:func:`pip_folder`), into the folder *target_path*, which only this
+    process writes, by
     descriptor, and make what moved this process's own with no write for
     group or others (:meth:`Folder.take`): a file of several names is
     removed. An entry the target holds already stays as it is, and the one

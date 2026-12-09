@@ -13,8 +13,8 @@ runs' folders the rows name into the target's media folder under the same
 names, their regular files only, by descriptor (``exec_folders``), a link in
 a run's folder left out (:func:`_bring_folder`): an add gives a second name
 of each fixed copy publishing kept, and a copy of its own of any other file,
-and Save a copy and Apply a copy of its own of each file, handed to the
-execution account as the folder's other files are. It puts each collection
+and Save a copy and Apply a copy of its own of each file, handed over as the
+folder's other files are (``media_dirs.media_folder``). It puts each collection
 they name that the shared catalog does not hold in the target's store under
 its own id, with only the files they name; and it points each row's ``path``
 at the target's copy of its file (:func:`point_paths_at`). Each collection
@@ -765,8 +765,8 @@ def _bring_in(source, target_key: str, folders: list, held: frozenset, name: str
         put = _Put()
         try:
             if needs.folders:
-                # The folder of its runs' folders, made and handed to the
-                # execution user as a node finds it, reached following no link.
+                # The folder of its runs' folders, made and handed over as a
+                # node finds it (media_dirs.media_folder), reached following no link.
                 with media_dirs.media_folder(target_key, KEPT_MEDIA, create=True) as kept:
                     for run_name in sorted(needs.folders):
                         if _bring_folder(source, run_name, kept):

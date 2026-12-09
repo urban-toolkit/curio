@@ -502,7 +502,7 @@ def build_exec_request(
     the in-process path runs with that cwd, so running elsewhere silently broke
     every such node with "No such file or directory". Writes are still bounded
     by permissions, not by cwd -- the launch tree is root-owned and the child
-    has dropped to the execution user.
+    has dropped to its account's system account.
 
     ``overlay_dir`` is the calling user's node-library directory (#332). It is
     prepended to the child's ``sys.path`` AFTER the fork, so one user's install

@@ -945,9 +945,9 @@ def _take_from_child(path, *, copy_shared=False):
     """Make *path*, a file a child wrote that the store now holds, the
     sandbox's own, at :data:`STORED_FILE_MODE`.
 
-    A move keeps the file's owner, the execution account every child runs as.
+    A move keeps the file's owner, the system account the child ran as.
     Staged for a later run, as a hardlink sharing its inode, it would let that
-    run's node code change an output that other runs and readers take as it
+    account's node code change an output that other runs and readers take as it
     was made. Only the sandbox running as root can take it, and only then does
     a child run as another account. A file that cannot be taken, that is not
     a regular file (``output_files.open_regular_file``), or that has another

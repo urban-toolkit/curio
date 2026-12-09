@@ -665,19 +665,20 @@ def held_file(path, beneath) -> dict:
     """An input: the file at *path*, which the read takes open, opened once
     below the folder *beneath* without following a link (:func:`open_held`)
     and handed to the read's process, which reads it as a file open to read.
-    *beneath* is a folder the execution account cannot change, nor any
-    folder on its way from the top folder: ``exec-scratch`` for a file in an
-    account's media folder, never the account's own folder."""
+    *beneath* is a folder node code cannot change, nor any folder on its way
+    from the top folder (``exec_folders.why_open_to``): ``exec-scratch`` for
+    a file in an account's media folder, never the account's own folder."""
     return {"held": str(path), "beneath": str(beneath)}
 
 
 def open_held(path, beneath) -> int:
     """A descriptor of the file *path*, to read, opened below the folder
-    *beneath* by descriptor (``isolation/exec_folders``): *beneath*'s way
-    from the top folder must be closed to the execution account, where node
-    code runs as one (``exec_folders.open_base``), each folder below it is
-    reached by its plain name without following a link, and the file must be
-    a regular file, of that account or with a single name
+    *beneath* by descriptor (``isolation/exec_folders``): where node code
+    runs confined, *beneath*'s way from the top folder must be closed to the
+    execution account and to every account's system account
+    (``exec_folders.open_base``), each folder below it is reached by its
+    plain name without following a link, and the file must be a regular
+    file, with a single name, of the execution account, or a fixed copy
     (``Folder.open_fd``). Raises :class:`ReadRefused`: 403 for a path that is
     not below *beneath*, 404 for a file that is not there, 422
     ``unreadable`` for anything else."""
@@ -694,7 +695,7 @@ def open_held(path, beneath) -> int:
         raise ReadRefused(
             422, "unreadable",
             f"{names[-1]} was not read: it is a link, is reached through one, is not a regular file, "
-            "or lies in a folder the execution account may change.",
+            "or lies in a folder node code may change.",
         ) from None
     except OSError as exc:
         raise ReadRefused(422, "unreadable", f"{names[-1]} could not be opened: {exc.strerror or exc}") from None

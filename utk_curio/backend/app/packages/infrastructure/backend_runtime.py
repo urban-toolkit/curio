@@ -271,10 +271,11 @@ def user_node_overlay_dir(user_key: str) -> Path:
     follows ``isolation.supervisor.user_work_dir``'s reasoning and its
     location, one directory over.
 
-    Unlike the work directory it is NOT owned by the execution user: pip writes
-    it as the backend and the child only reads it. An import path the child
-    could write to would let node code plant a module that shadows a later
-    import.
+    Unlike the work directory it is never node code's: the backend owns it,
+    makes what pip installed for the account its own as it moves it in
+    (``pip_runner._install_into``), and the child only reads it. An import
+    path the child could write to would let node code put a module there
+    that shadows a later import.
     """
     return node_overlays_dir() / "users" / str(user_key)
 
@@ -283,7 +284,7 @@ def shared_data_dir() -> Path:
     """The sandbox's shared data folder, ``CURIO_SHARED_DATA`` from the
     launch folder, resolved: beside it are the accounts' node libraries
     (:func:`user_node_overlay_dir`) and ``exec-scratch``, where pip installs
-    for the execution account (``pip_runner._install_into``)."""
+    as the account it runs as (``pip_runner._install_into``)."""
     launch_dir = Path(os.environ.get("CURIO_LAUNCH_CWD", os.getcwd())).resolve()
     shared_data = os.environ.get("CURIO_SHARED_DATA", "./.curio/data/")
     return (launch_dir / shared_data).resolve()

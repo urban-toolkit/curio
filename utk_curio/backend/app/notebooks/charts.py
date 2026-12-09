@@ -5,7 +5,7 @@ The import's analysis (``analyzer.py``) reads the cells and runs none of them.
 The cells ``analyzer.chart_cells`` names go to the sandbox's ``/exec`` as one
 node's code (:func:`run_code`), under the sign-in of the person who imports,
 so the run gets what a Play of theirs gets: under isolation a forked child
-with seccomp, no network, the execution account, its memory budget and its
+with seccomp, no network, their account's system account, its memory budget and its
 time limit, in the work directory of their account. A Play has no budget of an
 account's in the backend, and neither has this run; the sandbox bounds both
 alike. The backend holds the run's code as the text it sends, and runs none of

@@ -220,7 +220,7 @@ def _bounded(cmd: list[str]) -> list[str]:
 
 
 def _node_code_env() -> dict[str, str] | None:
-    """Where node code runs confined as an execution account
+    """Where node code runs confined
     (``exec_folders.confined_uid``), node code's environment
     (``node_code_environment.for_node_code``), which pip and the check after
     it start with there; None anywhere else, where they start with this
@@ -273,7 +273,7 @@ def _as_node_code(cmd: list[str], *, in_front: str | None = None,
     the import check after it; *in_front* is a tree that goes first on its
     ``PYTHONPATH``.
 
-    Where node code runs confined as an execution account
+    Where node code runs confined
     (``exec_folders.confined_uid``), each starts as node code does: bounded
     and as the system account of the account it is for (:func:`_bounded`),
     with node code's environment (:func:`_node_code_env`). Anywhere else each
@@ -1079,7 +1079,7 @@ def _run_target_probe(names, search_path,
     :func:`_run_probe`, so the caller can fall back rather than report a clean
     bill of health it did not earn.
 
-    Where node code runs confined as an execution account
+    Where node code runs confined
     (``exec_folders.confined_uid``), the check runs as node code does:
     started as pip is, as the system account of the account it is for
     (:func:`for_account`), with node code's environment
@@ -1459,8 +1459,8 @@ def _install_to_target(
 
     # Wheels first, so no setup.py runs at all in the common case (#309). A
     # dependency with no wheel for this platform still has to install, so a
-    # wheel-only miss falls back to a build - bounded, and unprivileged where an
-    # execution user exists.
+    # wheel-only miss falls back to a build - bounded, and as the account pip
+    # drops to where it drops to one (_pip_bounds).
     cmd = [*base, WHEEL_ONLY_ARG, *specs]
     log.info("Running %s", " ".join(cmd))
     args, env = _as_node_code(cmd)
@@ -1495,7 +1495,7 @@ def _install_to_target(
                 log.warning(
                     "No wheel for %s; rebuilding from source. An sdist's "
                     "setup.py executes, so this runs bounded and as the "
-                    "execution user where one is configured.", sorted(deps),
+                    "account pip drops to, where it drops to one.", sorted(deps),
                 )
                 return _install_to_target_allowing_builds(
                     base, specs, deps, on_line=on_line,
@@ -1518,8 +1518,8 @@ def _install_to_target(
         if _looks_like_no_wheel(tail):
             log.warning(
                 "No wheel for %s; rebuilding from source. An sdist's setup.py "
-                "executes, so this runs bounded and as the execution user "
-                "where one is configured.", sorted(deps),
+                "executes, so this runs bounded and as the account pip drops "
+                "to, where it drops to one.", sorted(deps),
             )
             return _install_to_target_allowing_builds(base, specs, deps)
         raise PipInstallError(
@@ -1538,8 +1538,10 @@ def _install_to_target_allowing_builds(base, specs, deps, *, on_line=None):
     situation, not an attack.
 
     The build runs through :func:`_bounded`, so it is bounded by rlimits
-    and runs as the execution user when one is configured and the backend is
-    root. That is the whole of the containment: it is a uid boundary, not a
+    and, when the backend is root, runs as the account :func:`_pip_bounds`
+    drops to: the system account of the account it is for, where each
+    account runs as one of its own, else the execution user when one is
+    configured. That is the whole of the containment: it is a uid boundary, not a
     sandbox, and it does not stop a malicious setup.py from using the network.
     """
     cmd = [*base, *specs]

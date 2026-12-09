@@ -6,8 +6,10 @@ the user database are world-readable, an isolated child can still open
 socket, no ptrace, no escape. seccomp does not help, because reading a file is
 exactly what a data node legitimately does.
 
-So this module answers one question: **can the execution user read the things it
-must not?** (Three trees are asked the opposite, whether it could write them:
+So this module answers one question: **can node code read the things it must
+not?**, asked of the execution user and, where each account runs as a system
+account of its own, of every one of those accounts (:func:`accounts_could`).
+(Three trees are asked the opposite, whether it could write them:
 users' node libraries, :func:`audit_node_overlays`, Node's packages,
 :func:`audit_node_packages`, and the model weights ``--model-weights-dir``
 names, :func:`audit_model_weights`, which it must read.) It answers it in two
@@ -42,7 +44,7 @@ import sys
 
 from utk_curio.sandbox.isolation import exec_folders
 
-# Paths the execution user must not be able to read, relative to the launch
+# Paths node code must not be able to read, relative to the launch
 # directory. Each is (relative path, "why it matters") so a log line or a test
 # failure explains itself. A ``*`` in a path stands for every folder there
 # (``expand``).
@@ -87,7 +89,8 @@ DIRECTORY_MODE = 0o700
 FILE_MODE = 0o600
 
 # Node's packages, the opposite case: a JavaScript node imports them as the
-# execution user, so it must read them, and must never write them, where a
+# system account of its run's account, so it must read them, and must never
+# write them, where a
 # module it changed or added would run in every later JavaScript run, and in
 # the backend's own Node, which runs as root. A pip install keeps them in
 # ``.curio/nodejs`` (relative to the launch directory); the sandbox's
@@ -262,13 +265,13 @@ def harden_paths(launch_dir, *, paths=SENSITIVE_PATHS, recurse_files=True):
 
 
 def prepare_scratch_root(shared_data_dir, *, exec_uid=None):
-    """Create the scratch root and make it usable by the execution user.
+    """Create the scratch root and make it usable by node code.
 
-    The per-execution directories inside are 0700 and owned by the execution
-    user (see ``supervisor.make_scratch_dir``); this only has to let that user
-    traverse into the root, hence 0711 rather than 0755. Nothing may *list* the
-    root, so one execution cannot enumerate another's scratch directory by
-    reading the parent.
+    The per-execution directories inside are 0700 and owned by the system
+    account the run switches to (see ``supervisor.make_scratch_dir``); this
+    only has to let node code traverse into the root, hence 0711 rather than
+    0755. Nothing may *list* the root, so one execution cannot enumerate
+    another's scratch directory by reading the parent.
 
     The folders that hold every account's work directory
     (``exec-scratch/users``, 0711) and node libraries (``exec-overlays`` and

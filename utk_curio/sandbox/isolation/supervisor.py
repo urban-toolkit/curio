@@ -43,12 +43,13 @@ from utk_curio.sandbox.util import output_files
 #
 # Same filesystem either way, which is what lets input staging use a hardlink
 # and output persistence use a rename instead of a copy. But inside the store,
-# the store itself had to stay traversable by the execution user for a child to
+# the store itself had to stay traversable by node code for a child to
 # reach its own scratch directory -- and a directory the child can traverse is
 # one where an artifact whose name it can guess is one open() away. Beside the
 # store, `.curio/data` can be 0700 with nothing to reach through it.
 #
-# That is also what makes hardlinking safe under an execution user. A hardlink
+# That is also what makes hardlinking safe where a child runs as a system
+# account of its own. A hardlink
 # shares its source's inode, so the staged copy cannot have permissions of its
 # own: whatever the child may read here, it may read at the source. Access is
 # denied by the *path* instead -- the store is unreachable, the scratch
@@ -290,7 +291,8 @@ def user_overlay_dir(shared_data_dir, user_key):
     (``hardening.SENSITIVE_PATHS``).
 
     The difference from the work directory is ownership. That one belongs to
-    the execution user because a node writes into it; this one must NOT, or
+    the system account the account's node code runs as, because a node writes
+    into it; this one must NOT, or
     node code could plant a module into its own import path and shadow a later
     import. The backend writes it as itself and the child only reads.
     """
@@ -328,10 +330,10 @@ def prepare_user_overlay_dir(path, *, exec_uid=None):
     """Create the overlay directory readable by the child and writable only by
     the backend.
 
-    0755, and deliberately NOT chowned to *exec_uid* - the asymmetry with
-    :func:`prepare_user_work_dir` is the point. ``exec_uid`` is accepted so the
-    caller does not have to know that, and so a future per-user-uid model has
-    somewhere to hook.
+    0755, and deliberately never handed to *exec_uid* or to any account's
+    system account - the asymmetry with the work folders is the point: every
+    account's runs read it and none writes it. ``exec_uid`` is accepted so
+    the caller does not have to know that.
     """
     os.makedirs(path, exist_ok=True)
     if sys.platform == "win32":
@@ -342,11 +344,14 @@ def prepare_user_overlay_dir(path, *, exec_uid=None):
 
 
 def prepare_user_work_dir(path, *, exec_uid=None):
-    """Create the user's work directory and make it usable by the child.
+    """Create the user's work directory and make it usable by the child,
+    where accounts do not apply (``runner.accounts_apply``); where each
+    account runs as a system account of its own, its ``work`` folder is
+    :func:`prepare_account_work_dir`'s.
 
-    0700 and owned by the execution user: it is the one place an isolated node
-    may write, and ``confine`` chdirs into it, so relative reads and writes in
-    node code both land here.
+    0700, and handed to *exec_uid* where this process can hand it over: it
+    is the one place an isolated node may write, and ``confine`` chdirs into
+    it, so relative reads and writes in node code both land here.
 
     A ``docs`` link to the ``docs/`` Curio ships (``utk_curio/shipped.py``) is
     dropped in, whatever folder Curio started from. The shipped examples read

@@ -1,8 +1,8 @@
 """Whether this Curio runs a package's server code: the handlers of a
 package's backend part, and the workers that compile and preview a draft.
 
-Where node code runs confined as an execution account
-(``exec_folders.confined_uid``), as on a hosted Curio, it runs none: no
+Where node code runs confined (``exec_folders.confined_uid``), as on a
+hosted Curio, it runs none: no
 worker starts (``workspace.run_worker``), and a package with a backend part
 is refused, saying why, at every install, at Apply, in an agent's draft, at
 a handler's call and at a publish to the shared catalog. Anywhere else, a
@@ -24,7 +24,7 @@ REFUSAL = NOT_HERE + " A package with a backend part can be used in Curio on you
 
 def runs_here() -> bool:
     """Whether this Curio runs a package's server code: False where node code
-    runs confined as an execution account, True anywhere else."""
+    runs confined (``exec_folders.confined_uid``), True anywhere else."""
     return exec_folders.confined_uid() is None
 
 

@@ -28,7 +28,7 @@ The layout, which the sandbox makes as it starts, before it serves
 cgroup v2 hands a cgroup's controllers to its children only while no process
 sits in it, so every process moves to ``curio`` first, and ``docker exec``
 lands there too from then on. Every folder made here is ``0755`` whatever the
-umask, so the execution account can make no cgroup.
+umask, so node code can make no cgroup.
 
 A place is reused run after run (:class:`Places`): a cgroup removed while page
 cache it was charged for lives stays behind, "dying", until that cache goes,

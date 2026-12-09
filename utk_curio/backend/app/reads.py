@@ -196,8 +196,8 @@ def held_file(path, beneath) -> HeldFile:
     """One of a read's files: the file at *path*, which the read takes open
     below the folder *beneath*, reaching it without following a link, and
     reads as a file open to read (``reads.held_file``). *beneath* is a
-    folder the execution account cannot change, nor any folder on its way
-    from the top folder: ``exec-scratch`` for a file in an account's media
+    folder node code cannot change, nor any folder on its way from the top
+    folder (``exec_folders.why_open_to``): ``exec-scratch`` for a file in an account's media
     folder (``media_dirs.media_file_beneath``), the folder of a source's
     file, or a read inbox folder (:func:`inbox_folder`)."""
     return HeldFile(Path(path), Path(beneath))

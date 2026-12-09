@@ -112,7 +112,7 @@ CALL_TIMEOUT = 30
 #: after the backend, asking again every :data:`SERVICE_RETRY_SECONDS`.
 SERVICE_WAIT_SECONDS = 60
 SERVICE_RETRY_SECONDS = 2
-#: The deadline of the read as the execution account, in seconds.
+#: The deadline of the read as node code (:func:`node_code_account`), in seconds.
 READ_TIMEOUT = 30
 #: The most of an answer, and of the test file, read.
 MAX_ANSWER_BYTES = 1 << 20
@@ -354,7 +354,7 @@ def _unmount_quietly(client: RcClient) -> None:
         return
 
 
-#: What the child that reads as the execution account runs: the file's first
+#: What the child that reads as node code (:func:`node_code_account`) runs: the file's first
 #: bytes to its output, or 100 plus the errno that stopped it as its exit code.
 _READ_CODE = (
     "import sys\n"
