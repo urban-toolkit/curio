@@ -72,6 +72,7 @@ export interface TooltipRequest {
   anchorElement?: Element | null;
   /** The box it is placed from, read each time it is placed. */
   anchor: () => TooltipBox | null;
+  /** From *anchor*, the one way every tooltip opens, or at *pointer* for a chart's marks. */
   side: TooltipSide;
   /** Where the pointer is, for a tooltip that goes there. */
   pointer: { x: number; y: number } | null;

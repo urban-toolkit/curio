@@ -2,16 +2,14 @@
  * The one Curio tooltip, for every hover in the app. Mounted once (index.tsx).
  *
  * An element asks for one with `data-tooltip="text"`, or with the content it
- * registered through useTooltipContent (`data-tooltip-content`), and may ask
- * for a side with `data-tooltip-side` ("right" for example for the tool rail's
- * buttons and the square of a catalog drawer's card, "bottom" for example for
- * a drawer's close X and a card's lowest button, "pointer" for a chart's
- * marks). This layer listens on the
- * document, so no element needs a handler of its own, and draws one tooltip at
- * a time in a portal on document.body, placed from its target's box on screen
- * (tooltipPlacement.ts; one to the right from the part its scrolling list
- * shows). So no card clips it and the canvas's zoom never scales it. Editors
- * show theirs through the same store (tooltipStore.ts).
+ * registered through useTooltipContent (`data-tooltip-content`). This layer
+ * listens on the document, so no element needs a handler of its own, and
+ * draws one tooltip at a time in a portal on document.body, placed from its
+ * target's box on screen the one way every tooltip opens (tooltipPlacement.ts).
+ * A chart's marks alone have theirs at the pointer, as the chart element asks
+ * with `data-tooltip-side="pointer"` (vegaTooltip.ts). So no card clips it and
+ * the canvas's zoom never scales it. Editors show theirs through the same
+ * store (tooltipStore.ts).
  *
  * The rules:
  * - no tooltip takes the pointer: it goes through to what lies under it, so
@@ -44,7 +42,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import styles from "./TooltipLayer.module.css";
-import { placeTooltip, tooltipMaxSize, visiblePart, type TooltipSide } from "./tooltipPlacement";
+import { placeTooltip, tooltipMaxSize } from "./tooltipPlacement";
 import {
   tooltipHoldMs,
   tooltipStore,
@@ -54,7 +52,6 @@ import {
 } from "./tooltipStore";
 
 const TARGET = "[data-tooltip], [data-tooltip-content]";
-const SIDES: readonly TooltipSide[] = ["top", "bottom", "right", "pointer"];
 
 /** The element that holds *el*'s tooltip: the nearest one that asks for one. */
 function targetOf(el: EventTarget | null): Element | null {
@@ -72,44 +69,22 @@ function contentOf(target: Element): TooltipContent | null {
   return text ? { kind: "text", text } : null;
 }
 
-/** The side *target* asks for. */
-function sideOf(target: Element): TooltipSide {
-  const asked = target.getAttribute("data-tooltip-side") as TooltipSide | null;
-  return asked && SIDES.includes(asked) ? asked : "top";
-}
-
-/** The nearest box around *el* that scrolls up and down, or null. */
-function scrollerOf(el: Element): Element | null {
-  for (let parent = el.parentElement; parent; parent = parent.parentElement) {
-    const { overflowY } = getComputedStyle(parent);
-    if (overflowY === "auto" || overflowY === "scroll") return parent;
-  }
-  return null;
-}
-
-/**
- * The box a tooltip is placed beside: *target*'s on screen, and for one that
- * opens to the right, only the part its list shows. A card's square half
- * scrolled under the tabs above the list is hovered where it shows, and the
- * tooltip beside its whole box would lie over the tabs.
- */
-function boxOf(target: Element, side: TooltipSide) {
-  const box = target.getBoundingClientRect();
-  const scroller = side === "right" ? scrollerOf(target) : null;
-  return scroller ? visiblePart(box, scroller.getBoundingClientRect()) : box;
+/** Whether *target* has its tooltip at the pointer: a chart, for its marks. */
+function atPointer(target: Element): boolean {
+  return target.getAttribute("data-tooltip-side") === "pointer";
 }
 
 /** The tooltip *target* asks for, or null when it says nothing. */
 function requestFor(target: Element, pointer: { x: number; y: number } | null): TooltipRequest | null {
   const content = contentOf(target);
   if (!content) return null;
-  const side = sideOf(target);
+  const chart = atPointer(target);
   return {
     key: target,
     target,
-    anchor: () => boxOf(target, side),
-    side,
-    pointer: side === "pointer" ? pointer : null,
+    anchor: () => target.getBoundingClientRect(),
+    side: chart ? "pointer" : "top",
+    pointer: chart ? pointer : null,
     content,
   };
 }
@@ -245,7 +220,7 @@ export function TooltipLayer(): React.ReactElement | null {
       }
       // A chart's marks each say their own: a press on one leaves the others on.
       const target = targetOf(el);
-      pressed = target && sideOf(target) !== "pointer" ? target : null;
+      pressed = target && !atPointer(target) ? target : null;
       tooltipStore.hide();
     };
     const onUp = (event: PointerEvent) => {

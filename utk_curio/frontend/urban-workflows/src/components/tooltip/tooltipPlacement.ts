@@ -2,18 +2,10 @@
  * Where the one Curio tooltip goes, and how large it may grow (TooltipLayer).
  *
  * Pure: the target's box on screen, the tooltip's size and the window's in,
- * a place out. Above the target, centered on it, TOOLTIP_GAP px away; below
- * it when there is no room above; shifted to stay TOOLTIP_MARGIN px inside the
- * window. Some targets open it to the right, beside the part of the target a
- * scrolling list shows (visiblePart), and never shifted sideways: for example
- * the tool rail's buttons, the square of a catalog drawer's card and a remove
- * button under another.
- * A chart's data tooltip goes where the pointer is, by the same rules, the
- * pointer standing for a target of no size.
- * Some open it below, and above only when there is no room below: for example
- * a drawer's close X, since under the top bar one above it lay over the bar's
- * Sign out, and a card's lowest button, whose tooltip above lay over the
- * button above it.
+ * a place out. One way for every tooltip: above the target, centered on it,
+ * TOOLTIP_GAP px away; below it when there is no room above; shifted to stay
+ * TOOLTIP_MARGIN px inside the window. A chart's data tooltip goes where the
+ * pointer is, by the same rules, the pointer standing for a target of no size.
  *
  * The tooltip is drawn on document.body from these on-screen boxes, so the
  * canvas's zoom never scales it.
@@ -29,10 +21,10 @@ export const TOOLTIP_TEXT_MAX_WIDTH = 320;
 export const TOOLTIP_PREVIEW_MAX_WIDTH = 480;
 export const TOOLTIP_PREVIEW_MAX_HEIGHT = 360;
 
-/** Which side of its target a tooltip asks for: `data-tooltip-side`. */
-export type TooltipSide = "top" | "bottom" | "right" | "pointer";
+/** What a tooltip is placed from: its target, or the pointer for a chart's marks (`data-tooltip-side="pointer"`). */
+export type TooltipSide = "top" | "pointer";
 /** Where it went. */
-export type TooltipPlacement = "top" | "bottom" | "right";
+export type TooltipPlacement = "top" | "bottom";
 
 /** A box on screen, as getBoundingClientRect gives one. */
 export interface TooltipBox {
@@ -66,33 +58,11 @@ export function placeTooltip({
   side?: TooltipSide;
   pointer?: { x: number; y: number } | null;
 }): { left: number; top: number; placement: TooltipPlacement } {
-  if (side === "right") {
-    return {
-      left: target.left + target.width + TOOLTIP_GAP,
-      top: inside(target.top + target.height / 2 - size.height / 2, size.height, viewport.height),
-      placement: "right",
-    };
-  }
   const anchor = side === "pointer" && pointer ? { left: pointer.x, top: pointer.y, width: 0, height: 0 } : target;
   const left = inside(anchor.left + anchor.width / 2 - size.width / 2, size.width, viewport.width);
   const above = anchor.top - TOOLTIP_GAP - size.height;
-  const below = anchor.top + anchor.height + TOOLTIP_GAP;
-  const roomBelow = below + size.height <= viewport.height - TOOLTIP_MARGIN;
-  if (side === "bottom" && roomBelow) return { left, top: below, placement: "bottom" };
   if (above >= TOOLTIP_MARGIN) return { left, top: above, placement: "top" };
-  return { left, top: below, placement: "bottom" };
-}
-
-/**
- * The part of *target* that *clip*, the scrolling box it is in, shows up and
- * down, or *target* itself when none of it shows. A tooltip beside a square
- * half scrolled out of a list goes beside the half in view, where the pointer
- * is, not beside the half under the tabs above the list.
- */
-export function visiblePart(target: TooltipBox, clip: TooltipBox): TooltipBox {
-  const top = Math.max(target.top, clip.top);
-  const bottom = Math.min(target.top + target.height, clip.top + clip.height);
-  return bottom > top ? { left: target.left, top, width: target.width, height: bottom - top } : target;
+  return { left, top: anchor.top + anchor.height + TOOLTIP_GAP, placement: "bottom" };
 }
 
 /**
