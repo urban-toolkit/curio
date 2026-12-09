@@ -105,7 +105,9 @@ to answer or not, as a model server drops a request only when its client
 disconnects: its client hands the call each connection it opens, as it
 opens it (:func:`_shut_at_its_end`), on an OpenAI-compatible server, on
 Anthropic's API and on Gemini's, whole or streamed. Its clients are closed,
-and nothing is sent again. A call that answered keeps its answer.
+and nothing is sent again. A call that answered keeps its answer, and the
+clients it was sent with are closed as it returns, as they are when it
+raises.
 
 **A Gemini request.** Each is asked through a client of its own
 (:func:`_gemini_client`), made with the key of the configuration it runs on,
@@ -193,7 +195,9 @@ of thinking, calls and finish reasons, with the room a model that thinks
 gets. Only its sizes are its own: a cap of :data:`TRIAL_MAX_TOKENS`, a room
 of :data:`TRIAL_THINKING_TOKENS`, and reads that wait at most
 :data:`TRIAL_WAIT_S`, since it runs before the run's first call. A trial its
-limit still cut before a call answers nothing about the tools.
+limit still cut before a call answers nothing about the tools, nor does one
+its bound ended: a run's preparation asks it in the run's Stop and clock, a
+turn's and a delegate's alike, which end it as they end a turn's call.
 
 **/monitor's check of a model.** :func:`model_reply_outcome` asks one of this
 Curio's own models for one short reply each hour, as a turn is asked, since
@@ -728,14 +732,15 @@ def _sdk(kind: str, **settings):
 
     A client made for a call under a bound is closed when the call ends
     (:meth:`_Call.closes`), so neither its SDK nor Curio sends the request
-    again, and sends through an HTTP client that hands the call each
-    connection it opens, as it opens it (:func:`_shut_at_its_end`): the
-    call's end shuts it, whether its server began to answer or not. That
-    client is its SDK's ``DefaultHttpxClient``, or for Gemini an httpx2
-    client of its own, closed with the call, with no wait of its own, as the
-    SDK names each request's, in its ``HttpOptions``, whose other options,
-    the timeout among them, are kept. A client made outside a bound is made
-    with *settings* as they are."""
+    again, or as the call returns (:meth:`_Call.returned`), and sends through
+    an HTTP client that hands the call each connection it opens, as it opens
+    it (:func:`_shut_at_its_end`): the call's end shuts it, whether its
+    server began to answer or not. That client is its SDK's
+    ``DefaultHttpxClient``, or for Gemini an httpx2 client of its own, with
+    no wait of its own, as the SDK names each request's, in its
+    ``HttpOptions``, whose other options, the timeout among them, are kept;
+    either is closed with the call, as its SDK's client is. A client made
+    outside a bound is made with *settings* as they are."""
     call = _current_call()
     hooks = {"request": [_shut_at_its_end]} if call is not None else None
     if kind == "gemini":
@@ -754,12 +759,14 @@ def _sdk(kind: str, **settings):
 
         if hooks is not None:
             settings["http_client"] = anthropic.DefaultHttpxClient(event_hooks=hooks)
+            call.closes(settings["http_client"].close)
         client = anthropic.Anthropic(**settings)
     else:
         import openai
 
         if hooks is not None:
             settings["http_client"] = openai.DefaultHttpxClient(event_hooks=hooks)
+            call.closes(settings["http_client"].close)
         client = openai.OpenAI(**settings)
     if call is not None:
         call.closes(getattr(client, "close", None))
@@ -1980,6 +1987,8 @@ class _Call:
         self._lock = threading.Lock()
         #: Set once the call ended (:meth:`end`).
         self.over = threading.Event()
+        #: Whether the call returned and closed its clients (:meth:`returned`).
+        self._returned = False
         self._sockets: list = []
         self._closes: list = []
 
@@ -2028,13 +2037,28 @@ class _Call:
                 return
         _shut(sock)
 
+    def returned(self) -> None:
+        """The call returned, whatever it gave, its answer read or a failure
+        raised: close each client it was sent with, as its end does, so none
+        stays open until the garbage collector frees it, but shut no
+        connection, which nothing reads from any more. A call that ended
+        closed them already."""
+        with self._lock:
+            if self.over.is_set() or self._returned:
+                return
+            self._returned = True
+            closes, self._closes = list(self._closes), []
+        for close in closes:
+            _quietly(close)
+
     def closes(self, close) -> None:
         """``close()`` closes a client the call is sent with: at the call's
-        end, or at once once it ended."""
+        end, or as it returns (:meth:`returned`), or at once once it did
+        either."""
         if not callable(close):
             return
         with self._lock:
-            if not self.over.is_set():
+            if not (self.over.is_set() or self._returned):
                 self._closes.append(close)
                 return
         _quietly(close)
@@ -2086,7 +2110,8 @@ def _watched():
     (:func:`bounded`), or None in none, which is the thread's current call
     (:func:`_current_call`) until the block ends, a stream's while it is
     read. A call a bound ends already raises :class:`CallEnded` before
-    anything is sent."""
+    anything is sent. As the block ends, the clients the call was sent with
+    are closed (:meth:`_Call.returned`), whether it answered or raised."""
     ends = tuple(_held("ends"))
     call = _Call(ends) if ends else None
     if call is not None and call.must_end():
@@ -2097,6 +2122,8 @@ def _watched():
         yield call
     finally:
         _let_go(calls, call)
+        if call is not None:
+            call.returned()
 
 
 class _Handoff:
@@ -2529,12 +2556,14 @@ TRIAL_WAIT_S = 60.0
 #: Why a trial answered as it did (``probe_native_tools``): the model called
 #: the tool; the endpoint refused it (a 400 or a 422); the model ended its
 #: reply without calling it; the trial's limit cut the reply before a call,
-#: the room included; or the endpoint could not be asked.
+#: the room included; the endpoint could not be asked; or a bound the trial
+#: was made under ended it before the endpoint answered (:func:`bounded`).
 TRIAL_CALLED = "called"
 TRIAL_REFUSED = "refused"
 TRIAL_IGNORED = "ignored"
 TRIAL_CUT = "cut"
 TRIAL_UNANSWERED = "unanswered"
+TRIAL_ENDED = "ended"
 
 
 def probe_native_tools(config: ProviderConfig, usage_out: dict | None = None) -> tuple[bool | None, str, str]:
@@ -2544,27 +2573,35 @@ def probe_native_tools(config: ProviderConfig, usage_out: dict | None = None) ->
     gets (:func:`_asked_with_room`). A trial the cap cut before a word or a
     call is asked again once with :data:`TRIAL_THINKING_TOKENS` of room, and
     an endpoint seen thinking is asked with it at once. Each read waits at
-    most :data:`TRIAL_WAIT_S`.
+    most :data:`TRIAL_WAIT_S`. A trial made under a bound (:func:`bounded`),
+    as a run's preparation makes it, a turn's or a delegate's, is a call the
+    bound ends as it ends a turn's: within :data:`CALL_WATCH_S` of Stop or
+    the clock, whatever it waits for, its connection shut.
 
     Returns ``(tools, reason, cause)``, the cause one of the ``TRIAL_*``
     values: ``True`` when the reply calls the tool; ``False`` on a 400 or 422
     (the server takes no tools for this model) or a reply that ends without
     calling it; ``None`` when the trial's limit still cut the reply before a
-    call, which says nothing of the tools, or when the endpoint could not
-    answer at all. The requests are charged; their usage, summed, lands in
-    *usage_out*. The trial's words are read before it is asked, so a page
-    that cannot be read raises rather than read as an answer.
+    call, which says nothing of the tools, when the endpoint could not
+    answer at all, or when a bound ended the trial before it answered. The
+    requests are charged; their usage, summed, lands in *usage_out*. The
+    trial's words are read before it is asked, so a page that cannot be read
+    raises rather than read as an answer.
     """
     messages, tool = _trial_messages(), _trial_tool()
     try:
-        turn = _asked_with_room(
-            config, TRIAL_MAX_TOKENS, TRIAL_THINKING_TOKENS, usage_out,
-            lambda limit, sink: _openai_whole_turn(
-                config, list(messages), limit, sink, [tool],
-                # As a run asks: some servers take tools but refuse a stated choice.
-                "auto", None, first_chunk_s=TRIAL_WAIT_S,
-            ),
-        )
+        with _watched():
+            turn = _asked_with_room(
+                config, TRIAL_MAX_TOKENS, TRIAL_THINKING_TOKENS, usage_out,
+                lambda limit, sink: _abortable(lambda: _openai_whole_turn(
+                    config, list(messages), limit, sink, [tool],
+                    # As a run asks: some servers take tools but refuse a stated choice.
+                    "auto", None, first_chunk_s=TRIAL_WAIT_S,
+                )),
+            )
+    except CallEnded as exc:
+        # Stop or the clock: the endpoint said nothing of the tools.
+        return None, str(exc), TRIAL_ENDED
     except Exception as exc:  # noqa: BLE001 - every failure is an answer here
         if _status_code_of(exc) in (400, 422):
             return False, f"the endpoint refused a tool: {_redacted(exc, config)}", TRIAL_REFUSED

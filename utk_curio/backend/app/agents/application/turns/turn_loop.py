@@ -37,7 +37,9 @@ record (``endedBy``, beside the model's replies, ``rounds``):
   step, between two pieces of the reply or before its next round, never in
   the middle of a tool's or a delegate's landing, and a model call it waits
   for, its own or a delegate's, whole or streamed, ends within seconds
-  (``providers.bounded``). Its record names who stopped it (``stoppedBy``).
+  (``providers.bounded``), the native-tools trial its preparation or a
+  delegate's asks among them, which then keeps no answer, so the next turn
+  asks again. Its record names who stopped it (``stoppedBy``).
 - The clock (``policy.TURN_DEADLINE_S``, 15 minutes from the turn's start,
   its delegates' runs counted): the turn ends as at Stop, at its next step
   or within seconds of a call it waits for, with ``turn.ended-at-deadline``.
@@ -288,10 +290,15 @@ class AttachmentTurn:
         self.ended_by = "answer"
         # What the turn settled with (:meth:`settle_ok`), for an ask that waits for it.
         self.result: dict | None = None
-        (self.coord, self.session_id, messages, self.run_policy, self.wants_title,
-         self.pins, self.loop_ctx) = agents_prepare._prepare_run(
-            user_key, project_id, attachment_id, message, config, run_context
-        )
+        # The preparation asks the model, as the native-tools trial does for
+        # a model Curio has no answer for yet, in the turn's Stop and clock,
+        # as its rounds do: either ends the trial within seconds, with no
+        # answer kept, and the rounds then end the turn as they begin.
+        with agents_providers.bounded(self._stopping):
+            (self.coord, self.session_id, messages, self.run_policy, self.wants_title,
+             self.pins, self.loop_ctx) = agents_prepare._prepare_run(
+                user_key, project_id, attachment_id, message, config, run_context
+            )
         # dev/114: the current user text — turns persist AFTER the run, so the
         # grounding gate cannot read it from the session; a path the user typed
         # is the one human-trusted source of a local path.
@@ -498,14 +505,16 @@ class AttachmentTurn:
         self.unchanged = 0 if changed else self.unchanged + 1
         return self.unchanged >= agents_policy.UNCHANGED_ROUNDS
 
-    def _changed_by(self, req: dict, status: str, text) -> bool:
+    def _changed_by(self, req: dict, status: str, text, *, key: str | None = None) -> bool:
         """Whether the call *req*, which ended *status* with *text*, changed
         anything: a result the turn had not had. A call refused, or not run
         (``tool_rounds.NotRun``), changed nothing, nor did a call made again
-        with the result it had before. What landed is its caller's to count."""
+        with the result it had before. *key* is the call's key when its
+        caller took it before the round ran, else it is read from *req*
+        (``tool_rounds._request_key``). What landed is its caller's to count."""
         if status == "refused" or isinstance(text, agents_tool_rounds.NotRun):
             return False
-        result = (agents_tool_rounds._request_key(req), status, str(text))
+        result = (key or agents_tool_rounds._request_key(req), status, str(text))
         if result in self.results_seen:
             return False
         self.results_seen.add(result)
@@ -751,22 +760,25 @@ class AttachmentTurn:
         native call of the plan is (:meth:`_tool_round`): the reply's text
         stays, the plan's result goes into the conversation, and the model is
         asked again, until it answers. A plan made so is kept as made
-        (:meth:`_made_again`), and its tries are over (:meth:`_plan_not_made`).
+        (:meth:`_made_again`) by the key *ran* carries: the plan that landed,
+        whichever block of the reply wrote it, as the model wrote it, taken
+        before the mint wrote into the plan it read, so the same block sent
+        again is not made again. Its tries are over (:meth:`_plan_not_made`).
         Returns CONTINUE, or BREAK when the turn ends on rounds that changed
         nothing."""
-        req, status, text = ran
+        req, key, status, text = ran
         visible = visible_override if visible_override is not None else result["visible"]
         if visible.strip():
             self.folded.append(visible)
         landed = len(self.landed)
         yield from self._emit_landed()
         if status in agents_tool_rounds._NATIVE_OK_STATUSES:
-            self.made[agents_tool_rounds._request_key(req)] = len(self.landed)
+            self.made[key] = len(self.landed)
         self.plan_try = self.plan_corrected = False
         self.conversation.add_text_round(
             result["reply"], agents_tool_rounds._tool_result_message(req["tool"], status, text), req=req,
         )
-        if self._unchanged(self._changed_by(req, status, text) or len(self.landed) > landed):
+        if self._unchanged(self._changed_by(req, status, text, key=key) or len(self.landed) > landed):
             self._end_unchanged()
             return BREAK
         return CONTINUE
@@ -782,12 +794,12 @@ class AttachmentTurn:
         as a correction's are not: the next round's are the truth, unless the
         turn ends on it (:meth:`_end_on_a_correction`). Returns CONTINUE, or
         BREAK when the turn ends on rounds that changed nothing."""
-        req, status, text = ran
+        req, key, status, text = ran
         self.plan_corrected, self.plan_errors = True, [text]
         self.conversation.add_text_round(
             result["reply"], agents_tool_rounds._tool_result_message(req["tool"], status, text), req=req,
         )
-        if not self._unchanged(self._changed_by(req, status, text)):
+        if not self._unchanged(self._changed_by(req, status, text, key=key)):
             return CONTINUE
         # The plan was not made: its card says why (_end_unchanged).
         yield from self._end_on_a_correction(

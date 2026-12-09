@@ -8,6 +8,7 @@ and import order between siblings cannot matter.
 
 from __future__ import annotations
 
+import copy
 import json as _json
 import logging
 import re
@@ -63,17 +64,29 @@ def _plan_request(plan: dict) -> dict:
     return {"type": "toolRequest", "tool": "dataflow.plan.write", "params": plan}
 
 
-def _tail_plan(reply: str, plan_part: dict) -> dict:
-    """The plan of *reply*'s tail block as the model wrote it, or, when the
-    block cannot be read so, *plan_part*, its parse, without its type."""
-    _, tail_body = content.split_tail(reply)
-    try:
-        payload = _json.loads(tail_body or "")
-    except (TypeError, ValueError):
-        payload = None
-    if isinstance(payload, dict) and isinstance(payload.get("dataflowPlan"), dict):
-        return payload["dataflowPlan"]
-    return {key: value for key, value in plan_part.items() if key != "type"}
+def _written_plan(reply: str, plan_part: dict) -> dict:
+    """The plan of the block of *reply* that *plan_part*, a plan part of the
+    reply's (``content.extract_content``), was read from, as the model wrote
+    it: the reply's last block, or one before it, as a plan written before a
+    block of suggested prompts is, or the first of two plans, read in the
+    reply's order, as its parts are. When no block can be read so, a copy of
+    *plan_part* without its type. Either is the plan's own, which nothing
+    that reads or writes *plan_part* reaches, as a mint writes a scenario's
+    id, name and color into the plan it reads."""
+    visible, tail_body = content.split_tail(reply)
+    bodies = [match.group(1) for match in content._ANY_BLOCK_RE.finditer(visible or "")]
+    if tail_body is not None:
+        bodies.append(tail_body)
+    for body in bodies:
+        if plan_part not in (content.parse_parts(body) or []):
+            continue
+        try:
+            payload = _json.loads(body)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(payload, dict) and isinstance(payload.get("dataflowPlan"), dict):
+            return payload["dataflowPlan"]
+    return copy.deepcopy({key: value for key, value in plan_part.items() if key != "type"})
 
 
 def _made_again_result() -> tuple[str, str]:
@@ -226,24 +239,27 @@ def _handle_plan_reply(
     None)``, feed the errors back and re-round, a round that changes
     nothing: a turn that ends on such rounds ends with
     :func:`_plan_cap_card`, failing loudly, never silently. *ran* is
-    ``(req, status, text)``: the plan as its call (:func:`_plan_request`) and
-    the result its turn answers it with, as a native call of the plan is
-    answered."""
+    ``(req, key, status, text)``: the plan as its call (:func:`_plan_request`),
+    with the plan as the model wrote it (:func:`_written_plan`); the key it
+    is kept as made by (:func:`_request_key`), taken before the mint writes
+    into the plan it reads; and the result its turn answers it with, as a
+    native call of the plan is answered."""
     if "dataflow.plan.write" not in loop_ctx.get("granted", []):
         return "none", parts, None, None
     fence_guidance = agent_text.message("tool-round.plan-fence")
     plan_part = next((p for p in parts if p.get("type") == "dataflowPlan"), None)
     if plan_part is not None:
-        req = _plan_request(_tail_plan(reply, plan_part))
+        req = _plan_request(_written_plan(reply, plan_part))
+        key = _request_key(req)
         rest = [p for p in parts if p is not plan_part]
         if made_again is not None and made_again(req):
-            return "again", rest, None, (req, *_made_again_result())
+            return "again", rest, None, (req, key, *_made_again_result())
         status, error_text, part = _mint_plan_block(user_key, project_id, loop_ctx, plan_part)
         if part is not None:
             minted.append(part)
-            return "mint", rest, None, (req, status, error_text)
+            return "mint", rest, None, (req, key, status, error_text)
         if status == "error":
-            return "failed", [error_text], None, (req, status, error_text)
+            return "failed", [error_text], None, (req, key, status, error_text)
         errors = [error_text]
     else:
         _, tail_body = content.split_tail(reply)
@@ -262,14 +278,15 @@ def _handle_plan_reply(
                     # The plan's card is its home: the raw JSON block is
                     # stripped from the persisted text.
                     req = _plan_request(raw)
+                    key = _request_key(req)
                     if made_again is not None and made_again(req):
-                        return "again", parts, stripped, (req, *_made_again_result())
+                        return "again", parts, stripped, (req, key, *_made_again_result())
                     status, error_text, part = _mint_plan_block(user_key, project_id, loop_ctx, plan)
                     if part is not None:
                         minted.append(part)
-                        return "mint", parts, stripped, (req, status, error_text)
+                        return "mint", parts, stripped, (req, key, status, error_text)
                     if status == "error":
-                        return "failed", [error_text], None, (req, status, error_text)
+                        return "failed", [error_text], None, (req, key, status, error_text)
                     errors = [error_text, fence_guidance]
                 else:
                     errors = plan_errors + [fence_guidance]

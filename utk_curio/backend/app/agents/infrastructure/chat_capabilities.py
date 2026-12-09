@@ -29,7 +29,9 @@ support varies per model, so the answer comes from one of:
 An endpoint that cannot be asked right now (offline, a rejected key) gets the
 fenced protocol without a record, so it is asked again next time, and so does
 a trial its limit cut before the model called the tool, the room included: a
-model still thinking says nothing of the tools.
+model still thinking says nothing of the tools. So does a trial the run's
+Stop or clock ended before the endpoint answered
+(``providers.TRIAL_ENDED``).
 
 A record kept before answers kept their cause still answers, but for one: the
 fenced protocol because "the model answered without calling the tool it was

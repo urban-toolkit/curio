@@ -511,32 +511,55 @@ _TRY_AGAIN = (408, 429)
 #: What the run route answers when the turn failed (``run_attachment``), or a
 #: proxy before it did; a 500 is Curio's own failure, which a new try repeats.
 _PROVIDER_FAILED = (502, 503, 504)
-#: The errors, by their class's name or a base's, of a connection to a model's
-#: server that was lost, refused or timed out: the SDKs' and their HTTP
-#: library's, which the provider code raises as they come.
-_CONNECTION_FAILED = frozenset({
-    "APIConnectionError", "APITimeoutError", "TransportError", "TimeoutException", "NetworkError",
-    "ProtocolError",
+#: The errors of the HTTP library the SDKs are built on (httpx2's), by their
+#: class's name or a base's, that say a model's server failed a call: a
+#: connection it refused or dropped, a connection, a read or a write it left
+#: waiting, a reply it broke off. The library's other errors say Curio's own
+#: request was wrong, such as a base URL's scheme it cannot send
+#: (``UnsupportedProtocol``) or a request built wrong on this side
+#: (``LocalProtocolError``).
+_SERVER_FAILED = frozenset({
+    "ConnectError", "ConnectTimeout", "ReadError", "ReadTimeout", "WriteError", "WriteTimeout",
+    "RemoteProtocolError",
 })
+#: The SDKs' own errors for a call that failed as it was sent, which an SDK
+#: raises from the error that failed it, whatever it was.
+_SDK_CONNECTION = frozenset({"APIConnectionError", "APITimeoutError"})
 
 
 def _server_failed(failure: BaseException | None) -> bool:
     """Whether *failure*, what a model call raised, is its model's server
     failing it in a way a later try may not meet: a 5xx, 408 or 429 the
     server answered, or a connection to it lost, refused or timed out, a
-    reply it ended before the model finished among them. A 4xx it answered
-    for a request it refused, such as one too long, is not one, nor is a
-    server that stopped sending (``providers.ServerStoppedSending``), whose
-    new try would only wait out its silence again, a call Stop or the clock
-    ended (``providers.CallEnded``), or any error of Curio's own."""
-    if failure is None or isinstance(failure, (providers.ServerStoppedSending, providers.CallEnded)):
-        return False
-    status = providers._status_code_of(failure)
-    if status is not None:
-        return status >= 500 or status in _TRY_AGAIN
-    if isinstance(failure, (ConnectionError, TimeoutError, providers.ReplyCutShort)):
-        return True
-    return any(klass.__name__ in _CONNECTION_FAILED for klass in type(failure).__mro__)
+    reply it ended before the model finished among them, which the HTTP
+    library says by the kind of its error (:data:`_SERVER_FAILED`). An SDK's
+    own connection error is read by the error it was raised from, which says
+    whose failure it was; one raised from none is a connection the SDK lost.
+    A 4xx it answered for a request it refused, such as one too long, is not
+    one, nor is a server that stopped sending
+    (``providers.ServerStoppedSending``), whose new try would only wait out
+    its silence again, a call Stop or the clock ended
+    (``providers.CallEnded``), or any error of Curio's own, a request the
+    HTTP library would not send as Curio built it among them."""
+    seen: set[int] = set()
+    while failure is not None and id(failure) not in seen:
+        seen.add(id(failure))
+        if isinstance(failure, (providers.ServerStoppedSending, providers.CallEnded)):
+            return False
+        status = providers._status_code_of(failure)
+        if status is not None:
+            return status >= 500 or status in _TRY_AGAIN
+        if isinstance(failure, (ConnectionError, TimeoutError, providers.ReplyCutShort)):
+            return True
+        kinds = {klass.__name__ for klass in type(failure).__mro__}
+        if kinds & _SERVER_FAILED:
+            return True
+        if not kinds & _SDK_CONNECTION:
+            return False
+        if failure.__cause__ is None:
+            return True
+        failure = failure.__cause__
+    return False
 
 
 def _transient(status: int | None, error: str | None, failure: BaseException | None) -> bool:
