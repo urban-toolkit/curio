@@ -702,12 +702,15 @@ class TestAConnectionDialsOnlyWhatTheCheckPassed:
         assert (network.dials, network.made - made) == ([], 0)
 
     @pytest.mark.parametrize("error", ["EMFILE", "ENFILE", "ENOMEM", "ENOTCONN"])
-    def test_a_connection_whose_lookup_cannot_be_made_now_dials_nothing_and_keeps_its_number(self, network, error):
+    @pytest.mark.parametrize("call", ["fetch", "download", "metadata"])
+    def test_a_connection_whose_lookup_cannot_be_made_now_dials_nothing_and_keeps_its_number(
+        self, network, call, error,
+    ):
         """The check's lookup gives a public address, and the connection's
         meets the error of a lookup this process cannot make now, out of
         open files or memory: refused before anything is dialled, in words
         that say the host could not be looked up now, and carrying the
-        number of the error (``not_opened_now``)."""
+        number of the error (``not_opened_now``), through each transport."""
         import errno
         import os
 
@@ -716,9 +719,10 @@ class TestAConnectionDialsOnlyWhatTheCheckPassed:
         network.answer("rebind.example", [_A_PUBLIC_ADDRESS], OSError(number, os.strerror(number)))
         made = network.made
         with pytest.raises(egress.EgressRefused) as refused:
-            egress.fetch(url)
+            _sent_through(call, url)
         assert str(refused.value) == f"the host could not be looked up now: [Errno {number}] {os.strerror(number)}"
         assert getattr(refused.value, "not_opened_now", None) == number
+        assert network.lookups == ["rebind.example", "rebind.example"]
         assert (network.dials, network.made - made) == ([], 0)
 
     @pytest.mark.parametrize("deadline", [None, 30], ids=["no deadline", "a deadline"])
