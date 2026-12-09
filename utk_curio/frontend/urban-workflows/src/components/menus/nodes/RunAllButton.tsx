@@ -4,12 +4,9 @@ import React from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faBolt, faForwardStep, faStop } from "@fortawesome/free-solid-svg-icons";
 import { useFlowContext } from "../../../providers/FlowProvider";
-import type { TooltipSide } from "../../tooltip/tooltipPlacement";
 import styles from "./ToolsMenu.module.css";
 
-/** `tooltipSide`: where its tooltip opens. The rail asks for its right, as for
- *  its other buttons; the notebook view's page leaves it above, the default. */
-export function RunAllButton({ tooltipSide }: { tooltipSide?: TooltipSide } = {}) {
+export function RunAllButton() {
     const {
         playAllNodes, isRunActive: browserRunActive, serverRunActive, cancelRun, autoRun, autoRunAvailable,
     } = useFlowContext();
@@ -34,7 +31,6 @@ export function RunAllButton({ tooltipSide }: { tooltipSide?: TooltipSide } = {}
                             ? "Run all nodes. Stale nodes also run on their own after a widget change."
                             : "Run all nodes"
                 }
-                data-tooltip-side={tooltipSide}
                 aria-label={isRunActive ? "Cancel run" : "Run all nodes"}
             >
                 <FontAwesomeIcon icon={isRunActive ? faStop : faForwardStep} />

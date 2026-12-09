@@ -96,7 +96,6 @@ export const AgentsPaletteDropdown = memo(function AgentsPaletteDropdown({
           aria-expanded={open}
           aria-haspopup="true"
           data-tooltip={open ? "Close agent palette" : "Open agent palette"}
-          data-tooltip-side="right"
         >
           <span className={styles.triggerTop}>
             <FontAwesomeIcon icon={faRobot} className={styles.triggerIcon} />

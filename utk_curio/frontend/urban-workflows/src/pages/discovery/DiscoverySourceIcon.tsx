@@ -4,7 +4,6 @@ import {
   CatalogKindIcon,
   type CatalogKindIconSize,
 } from "../../components/catalog/CatalogKindVisuals";
-import type { TooltipSide } from "../../components/tooltip/tooltipPlacement";
 import { useAuthedObjectUrl } from "../../utils/useAuthedObjectUrl";
 import styles from "./DiscoverySourceIcon.module.css";
 
@@ -14,9 +13,6 @@ export interface DiscoverySourceIconProps {
   iconUrl: string | null;
   name: string;
   size?: CatalogKindIconSize;
-  /** Where the mark's or the glyph's tooltip opens: above, the default, when
-   * not given. */
-  tooltipSide?: TooltipSide;
 }
 
 /**
@@ -46,23 +42,19 @@ export const DiscoverySourceIcon: React.FC<DiscoverySourceIconProps> = ({
   iconUrl,
   name,
   size = "lg",
-  tooltipSide,
 }) => {
   const { url, failed: fetchFailed } = useAuthedObjectUrl(iconUrl);
   const [decodeFailed, setDecodeFailed] = useState(false);
 
   if (!url || fetchFailed || decodeFailed) {
     // Decorative as the mark is: the source's name is always beside it.
-    return (
-      <CatalogKindIcon kind="source" size={size} title={name} decorative tooltipSide={tooltipSide} />
-    );
+    return <CatalogKindIcon kind="source" size={size} title={name} decorative />;
   }
 
   return (
     <span
       className={[styles.frame, styles[`size_${size}`]].filter(Boolean).join(" ")}
       data-tooltip={name}
-      data-tooltip-side={tooltipSide}
     >
       <img
         className={styles.image}

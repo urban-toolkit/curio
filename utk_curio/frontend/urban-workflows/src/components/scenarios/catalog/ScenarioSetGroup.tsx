@@ -86,8 +86,6 @@ function SetName({
           className={styles.rename}
           aria-label={`Rename ${name}`}
           data-tooltip="Rename the scenario set"
-          // Below: above, a scrolled list puts it over the drawer's tabs.
-          data-tooltip-side="bottom"
           onClick={() => setDraft(name)}
         >
           <FontAwesomeIcon icon={faPen} aria-hidden />

@@ -11,7 +11,6 @@ import {
   faObjectGroup,
   faRobot,
 } from "@fortawesome/free-solid-svg-icons";
-import type { TooltipSide } from "../tooltip/tooltipPlacement";
 import styles from "./CatalogKindVisuals.module.css";
 
 export type CatalogItemKind =
@@ -94,14 +93,11 @@ export interface CatalogKindIconProps {
   decorative?: boolean;
   /**
    * Whether it asks for a tooltip of its own. False for an icon inside a
-   * control that asks for one (a card's square): the layer takes the words and
-   * the side from the nearest element that asks, so an icon that asked too
-   * would hold the pointer's tooltip, and the control's would show only to the
-   * keyboard.
+   * control that asks for one (a card's square): the layer takes the words
+   * from the nearest element that asks, so an icon that asked too would hold
+   * the pointer's tooltip, and the control's would show only to the keyboard.
    */
   tooltip?: boolean;
-  /** Where its tooltip opens: above, the default, when not given. */
-  tooltipSide?: TooltipSide;
   children?: React.ReactNode;
 }
 
@@ -112,7 +108,6 @@ export const CatalogKindIcon: React.FC<CatalogKindIconProps> = ({
   title,
   decorative = false,
   tooltip = true,
-  tooltipSide,
   children,
 }) => {
   const named = !!title && !decorative;
@@ -128,7 +123,6 @@ export const CatalogKindIcon: React.FC<CatalogKindIconProps> = ({
         .filter(Boolean)
         .join(" ")}
       data-tooltip={tooltip ? (title ?? meta.label) : undefined}
-      data-tooltip-side={tooltip ? tooltipSide : undefined}
       // Given a title, the icon names what it shows, in the tooltip's words;
       // else it only decorates the words beside it.
       role={named ? "img" : undefined}
@@ -144,8 +138,6 @@ export const CatalogKindIcon: React.FC<CatalogKindIconProps> = ({
 export interface CatalogItemStripHeaderProps {
   kind: CatalogItemKind;
   badge?: React.ReactNode;
-  /** Where the type icon's tooltip opens: above, the default, when not given. */
-  tooltipSide?: TooltipSide;
 }
 
 /**
@@ -158,18 +150,12 @@ export interface CatalogItemStripHeaderProps {
 export const CatalogItemStripHeader: React.FC<CatalogItemStripHeaderProps> = ({
   kind,
   badge,
-  tooltipSide,
 }) => {
   const meta = CATALOG_KIND_META[kind];
   return (
     <div className={styles.stripRoot}>
       <div className={styles.stripLeading}>
-        <span
-          className={styles.stripTypeIcon}
-          data-tooltip={meta.label}
-          data-tooltip-side={tooltipSide}
-          aria-hidden
-        >
+        <span className={styles.stripTypeIcon} data-tooltip={meta.label} aria-hidden>
           <FontAwesomeIcon icon={meta.icon} />
         </span>
         <span className={styles.stripKindLabel}>{meta.label}</span>

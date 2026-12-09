@@ -135,10 +135,8 @@ export const PackageCard: React.FC<PackageCardProps> = ({
               ? `${styles.cardAvatar} ${styles.avatar_model} ${styles.cardAvatarButton}`
               : `${styles.cardIcon} ${styles.cardAvatarButton}`
           }
-          /* Short, and to its right: clear of the tabs above the list and of
-             the card's buttons. The name is in its accessible name. */
+          /* Short: the name is in its accessible name. */
           data-tooltip="View details"
-          data-tooltip-side="right"
           aria-label={`View ${pkg.name} details`}
           disabled={!onOpenDetails}
           onClick={() => onOpenDetails?.(pkg)}
@@ -268,8 +266,6 @@ export const PackageCard: React.FC<PackageCardProps> = ({
                   ? `Remove ${pkg.name} from this project`
                   : `Remove ${pkg.name}; this saves the dataflow first`
               }
-              // Below, so it never covers Update above it.
-              data-tooltip-side="bottom"
               onClick={() => onUninstall(pkg)}
             >
               Remove from project

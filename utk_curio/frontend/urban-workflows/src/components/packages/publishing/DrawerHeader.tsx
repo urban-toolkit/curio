@@ -63,16 +63,12 @@ export const DrawerHeader: React.FC<DrawerHeaderProps> = ({
 
       {actions}
 
-      {/* Its tooltip says its name, below it: a drawer under the top bar
-          (Define scenario) would put one above it over the bar's Sign out,
-          and a tooltip takes the pointer. Over the bar, a drawer has no room
-          above it anyway. */}
+      {/* Its tooltip says its name. */}
       <button
         type="button"
         className={styles.iconBtn}
         aria-label={closeAriaLabel}
         data-tooltip={closeAriaLabel}
-        data-tooltip-side="bottom"
         onClick={onClose}
       >
         <FontAwesomeIcon icon={faXmark} aria-hidden />

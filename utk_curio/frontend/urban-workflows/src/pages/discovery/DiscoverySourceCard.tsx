@@ -1,7 +1,6 @@
 import React from "react";
 
 import { CatalogItemStripHeader } from "../../components/catalog/CatalogKindVisuals";
-import type { TooltipSide } from "../../components/tooltip/tooltipPlacement";
 import {
   DISCOVERY_PROVIDER_LABEL,
   isLinkSource,
@@ -21,10 +20,6 @@ export interface DiscoverySourceCardProps {
   /** Right-click. The grid owns the menu; the card reports and selects, which
    *  is what a left-click does too. Same division as the peer pages. */
   onContextMenu?: (e: React.MouseEvent) => void;
-  /** Where the type icon's and the mark's tooltips open. The Discovery drawer
-   *  asks for their right, clear of the search field over its list; the page
-   *  leaves them above, the default. */
-  tooltipSide?: TooltipSide;
 }
 
 /**
@@ -47,7 +42,6 @@ export function DiscoverySourceCard({
   onBrowse,
   onViewDetails,
   onContextMenu,
-  tooltipSide,
 }: DiscoverySourceCardProps) {
   const { auth, capabilities } = source;
   const tags = [...source.tags].slice(0, 3);
@@ -81,7 +75,6 @@ export function DiscoverySourceCard({
       <div className={`${styles.cardStrip} ${cardStyles.strip_discovery}`}>
         <CatalogItemStripHeader
           kind="source"
-          tooltipSide={tooltipSide}
           badge={
             <span className={styles.cardFormatBadge}>
               {DISCOVERY_PROVIDER_LABEL[source.provider] ?? source.provider}
@@ -92,12 +85,7 @@ export function DiscoverySourceCard({
 
       <div className={styles.cardBody}>
         <div className={cardStyles.identity}>
-          <DiscoverySourceIcon
-            iconUrl={source.iconUrl}
-            name={source.name}
-            size="lg"
-            tooltipSide={tooltipSide}
-          />
+          <DiscoverySourceIcon iconUrl={source.iconUrl} name={source.name} size="lg" />
           <div className={cardStyles.identityText}>
             <h2 className={`${styles.cardTitle} ${cardStyles.cardTitle}`}>{source.name}</h2>
             <p className={styles.publisher}>{source.publisher || "Unknown publisher"}</p>

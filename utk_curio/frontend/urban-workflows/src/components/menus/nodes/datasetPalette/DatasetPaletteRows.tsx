@@ -85,12 +85,10 @@ export const DatasetRow = memo(function DatasetRow({
   );
 
   return (
-    // Its tooltip opens to the right, as every tool rail palette row's does.
     <div
       className={packageStyles.packageKindRow}
       data-dataset-id={dataset.id}
       data-tooltip={tooltipParts.join(" · ")}
-      data-tooltip-side="right"
     >
       <div
         className={`${packageStyles.packageKindRowDrag} ${rowStyles.datasetRowDrag}`}
@@ -201,7 +199,6 @@ export const DatasetGroupRow = memo(function DatasetGroupRow({
         className={rowStyles.groupHeader}
         data-dataset-id={group.groupId}
         data-tooltip={`${group.title} · ${formatLabel} · ${layerCount} layer${layerCount === 1 ? "" : "s"}`}
-        data-tooltip-side="right"
       >
         <div
           className={`${packageStyles.packageKindRowDrag} ${rowStyles.datasetRowDrag} ${rowStyles.groupIconBox}`}
@@ -213,7 +210,6 @@ export const DatasetGroupRow = memo(function DatasetGroupRow({
           onDragEnd={() => endDatasetDrag()}
           aria-label={`Drag to add all ${layerCount} layer${layerCount === 1 ? "" : "s"} as one dataset`}
           data-tooltip={`Drag to add all ${layerCount} layer${layerCount === 1 ? "" : "s"} as one dataset`}
-          data-tooltip-side="right"
         >
           <FontAwesomeIcon
             icon={faDatabase}
@@ -243,9 +239,6 @@ export const DatasetGroupRow = memo(function DatasetGroupRow({
           aria-expanded={open}
           aria-label={caretLabel}
           data-tooltip={caretLabel}
-          // To its right, as its row's: the layer reads the side from the
-          // element that carries the words.
-          data-tooltip-side="right"
         >
           <FontAwesomeIcon
             icon={open ? faChevronUp : faChevronDown}
