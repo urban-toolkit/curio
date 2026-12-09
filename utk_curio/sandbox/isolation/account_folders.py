@@ -528,7 +528,7 @@ def _hand_over_file(folder, name, status, uid, mode) -> int:
     try:
         now = os.fstat(fd)
         if (now.st_dev, now.st_ino) != (status.st_dev, status.st_ino) or not stat.S_ISREG(now.st_mode):
-            return 0  # another file since it was listed: the walk's next start finds it
+            return 0  # another file since it was listed: left as it is
         if (now.st_uid, now.st_gid) != (uid, uid):
             os.fchown(fd, uid, uid)
         if stat.S_IMODE(now.st_mode) != mode:
