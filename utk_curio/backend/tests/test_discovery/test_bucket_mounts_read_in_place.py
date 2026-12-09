@@ -417,9 +417,9 @@ class TestAnAdd:
 
         real = reads.open_held
 
-        def probed(path, beneath):
+        def probed(path, beneath, *, account=None):
             rig.service.calls.append(("probe", {"path": str(path)}))
-            return real(path, beneath)
+            return real(path, beneath, account=account)
 
         monkeypatch.setattr(reads, "open_held", probed)
 

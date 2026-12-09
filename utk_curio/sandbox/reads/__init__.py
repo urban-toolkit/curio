@@ -197,16 +197,32 @@ def read(kind: str, inputs, options=None, *, isolation=None, user_key=None, libr
     The child runs as the system account of the account the read is made
     for, *user_key*, with the group of each account whose files it reads for
     it, *library_keys*, where each account runs as one of its own
-    (``runner.read_identity``)."""
+    (``runner.read_identity``), and each file the read takes open
+    (:func:`held_file`) is checked against that system account
+    (:func:`open_held`)."""
     from utk_curio.sandbox.reads.kinds import KINDS
 
     if kind not in KINDS:
         raise ReadRefused(400, "unknown-read", f"there is no read of the kind {kind!r}")
     options = dict(options or {})
-    with _handed(list(inputs)) as handed:
+    identity = _child_identity(isolation, user_key, library_keys)
+    with _handed(list(inputs), account=identity["uid"] if identity is not None else None) as handed:
         if isolation is None:
             return _read_here(kind, handed, options)
-        return _read_in_a_child(kind, handed, options, isolation, user_key, library_keys)
+        return _read_in_a_child(kind, handed, options, isolation, identity)
+
+
+def _child_identity(isolation, user_key, library_keys):
+    """What the child of a read made under *isolation* switches to
+    (``runner.read_identity``): the system account of the account the read
+    is made for, *user_key*, where each account runs as one of its own. None
+    for a read made in this process (no *isolation*), and where accounts do
+    not apply."""
+    if isolation is None:
+        return None
+    from utk_curio.sandbox.isolation import runner
+
+    return runner.read_identity(isolation, user_key, library_keys)
 
 
 #: What gives the isolation the sandbox server makes its reads with
@@ -523,18 +539,17 @@ def _write_bytes_file(data, folder, slot) -> str:
 # In a child of its own
 # ---------------------------------------------------------------------------
 
-def _read_in_a_child(kind, inputs, options, config, user_key=None, library_keys=None) -> ReadResult:
-    """:func:`read` with isolation on. A read whose folder or process cannot
-    be made, or whose process the sandbox could not confine (the death
-    :data:`READ_DEATH_WORDS` calls ``refused``), is refused 503
-    ``runner-unavailable`` in words that say why: it cannot be made now, and
-    asking again later can make it."""
+def _read_in_a_child(kind, inputs, options, config, identity) -> ReadResult:
+    """:func:`read` with isolation on, its child switched to *identity*
+    (:func:`_child_identity`), the system account of the account it is made
+    for where each account runs as one of its own, else None. A read whose
+    folder or process cannot be made, or whose process the sandbox could not
+    confine (the death :data:`READ_DEATH_WORDS` calls ``refused``), is
+    refused 503 ``runner-unavailable`` in words that say why: it cannot be
+    made now, and asking again later can make it."""
     from utk_curio.sandbox.isolation import protocol, runner, supervisor
     from utk_curio.sandbox.util.parsers import _shared_data_dir
 
-    # Where each account runs as a system account of its own, the read's
-    # child switches to the one of the account it is made for.
-    identity = runner.read_identity(config, user_key, library_keys)
     try:
         folder = supervisor.make_scratch_dir(
             str(_shared_data_dir()),
@@ -684,23 +699,29 @@ def held_file(path, beneath) -> dict:
     return {"held": str(path), "beneath": str(beneath)}
 
 
-def open_held(path, beneath) -> int:
+def open_held(path, beneath, *, account=None) -> int:
     """A descriptor of the file *path*, to read, opened below the folder
     *beneath* by descriptor (``isolation/exec_folders``): where node code
     runs confined, *beneath*'s way from the top folder must be closed to the
     execution account and to every account's system account
     (``exec_folders.open_base``), each folder below it is reached by its
     plain name without following a link, and the file must be a regular
-    file, with a single name, of the execution account, or a fixed copy
-    (``Folder.open_fd``). Raises :class:`ReadRefused`: 403 for a path that is
-    not below *beneath*, 404 for a file that is not there, 422
-    ``unreadable`` for anything else."""
+    file that has a single name, or is a fixed copy, or is owned by
+    *account*, the uid of the system account the read is made for where each
+    account runs as one of its own (:func:`_child_identity`), else by the
+    execution account (``Folder.open_fd``). Raises :class:`ReadRefused`: 403
+    for a path that is not below *beneath*, 404 for a file that is not
+    there, 422 ``unreadable`` for anything else."""
     from utk_curio.sandbox.isolation import exec_folders
 
     names = _names_below(str(path), str(beneath))
     try:
         with exec_folders.open_base(str(beneath), account=exec_folders.confined_uid()) as base:
             with base.reach(names[:-1]) as folder:
+                if account is not None:
+                    # The way there is checked against the execution account
+                    # above; the file, against the account it is read for.
+                    folder.account = account
                 return folder.open_fd(names[-1])
     except FileNotFoundError:
         raise ReadRefused(404, "not-found", f"{names[-1]} is not there.") from None
@@ -732,11 +753,11 @@ def _names_below(path, beneath) -> list:
 
 
 @contextlib.contextmanager
-def _held_open(item):
+def _held_open(item, account=None):
     """The descriptor of the file *item* names (:func:`held_file`), taken
-    open once (:func:`open_held`) and closed when the block ends, however it
-    ends."""
-    fd = open_held(item["held"], item["beneath"])
+    open once (:func:`open_held`), checked against *account*, and closed
+    when the block ends, however it ends."""
+    fd = open_held(item["held"], item["beneath"], account=account)
     try:
         yield fd
     finally:
@@ -745,36 +766,37 @@ def _held_open(item):
 
 
 @contextlib.contextmanager
-def _handed(inputs):
+def _handed(inputs, *, account=None):
     """*inputs*, each file a read takes open (:func:`held_file`) opened once
     here (:func:`_held_open`), for either way of making the read, as
-    ``{"fd", "name"}``. Its descriptor is closed when the read ends, and each
-    one opened before a file that cannot be is closed then
-    (``test_media_reads_in_children.py``'s
+    ``{"fd", "name"}``, each checked against *account*, the uid of the
+    system account the read is made for (:func:`open_held`). Its descriptor
+    is closed when the read ends, and each one opened before a file that
+    cannot be is closed then (``test_media_reads_in_children.py``'s
     ``test_the_files_a_read_takes_open_are_closed_when_it_ends_or_one_is_refused``).
     More than :data:`MAX_HELD_FILES` of them is refused, 400, before any is
     opened."""
     if sum(1 for item in inputs if "held" in item) > MAX_HELD_FILES:
         raise ReadRefused(400, "too-many-files", f"A read takes at most {MAX_HELD_FILES} files open.")
-    with _handed_from(inputs) as handed:
+    with _handed_from(inputs, account) as handed:
         yield handed
 
 
 @contextlib.contextmanager
-def _handed_from(inputs):
+def _handed_from(inputs, account=None):
     """*inputs* as :func:`_handed` gives them, in their order: those before
     the first file a read takes open as they are, then that file's
     descriptor, taken open in a ``with`` block of its own
-    (:func:`_held_open`), and the rest of *inputs* handed the same way inside
-    that block, so each descriptor is closed when its block ends, however it
-    ends. The blocks nest as deep as the files *inputs* take open, at most
-    :data:`MAX_HELD_FILES`."""
+    (:func:`_held_open`) and checked against *account*, and the rest of
+    *inputs* handed the same way inside that block, so each descriptor is
+    closed when its block ends, however it ends. The blocks nest as deep as
+    the files *inputs* take open, at most :data:`MAX_HELD_FILES`."""
     first = next((index for index, item in enumerate(inputs) if "held" in item), len(inputs))
     if first == len(inputs):
         yield list(inputs)
     else:
-        with _held_open(inputs[first]) as fd:
-            with _handed_from(inputs[first + 1:]) as later:
+        with _held_open(inputs[first], account) as fd:
+            with _handed_from(inputs[first + 1:], account) as later:
                 yield [*inputs[:first], {"fd": fd, "name": os.path.basename(inputs[first]["held"])}, *later]
 
 
