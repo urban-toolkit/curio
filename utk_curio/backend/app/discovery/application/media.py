@@ -429,7 +429,9 @@ def thumbnail(service, found: Located, *, variant: str = "thumb") -> Path:
     after its run's, in the media cache of the store whose media folder
     holds that run's (:func:`_locate_derived`): one id names a file in each
     run's folder, and two runs' thumbnails of it never take each other's
-    place. They go with the run's folder (``media_dirs.forget_kept``)."""
+    place. They go with the run's folder (``media_dirs.forget_kept``). The
+    media cache's folders are this server's own
+    (:func:`_made_for_its_picture`)."""
     from utk_curio.sandbox.util.collections import DERIVED_ID_RE
 
     _drawn_kind(found, variant)
@@ -444,10 +446,11 @@ def thumbnail(service, found: Located, *, variant: str = "thumb") -> Path:
         where = ":" + "/".join(names) if DERIVED_ID_RE.match(found.row.file_id) else ""
         stamp = f"{status.st_size}:{status.st_mtime_ns}{where}"
     stamp = hashlib.sha1(stamp.encode()).hexdigest()[:10]
-    cache = media_dirs.media_cache_dir(found.store or service.user_key, found.dataset_id)
-    if found.kept:
-        cache = cache / found.kept
-        cache.mkdir(exist_ok=True)
+    with _made_for_its_picture(found, "its picture could not be kept"):
+        cache = media_dirs.media_cache_dir(found.store or service.user_key, found.dataset_id)
+        if found.kept:
+            cache = cache / found.kept
+            cache.mkdir(exist_ok=True)
     target = cache / f"{found.row.file_id}-{variant}-{stamp}.jpg"
     if target.is_file():
         return target
@@ -479,9 +482,8 @@ def _drawn_for(service, found: Located) -> str | None:
 
 def _render(found: Located, variant: str, target: Path, *, account) -> None:
     """Write at *target* the picture of *found*'s file, drawn by a read made
-    for *account* (:func:`_draw`). The file it is written to is this
-    server's own: one it cannot make or write, for any reason, says nothing
-    of the file, which cannot be drawn now (:class:`DrawingUnavailable`)."""
+    for *account* (:func:`_draw`), in a file of this server's own
+    (:func:`_made_for_its_picture`)."""
     try:
         picture = _draw(found, variant, account=account)
     except (DiscoveryError, EgressRefused):
@@ -491,18 +493,33 @@ def _render(found: Located, variant: str, target: Path, *, account) -> None:
     # A name of its own: two requests can draw the same thumbnail at once.
     part = None
     try:
-        fd, part = tempfile.mkstemp(dir=target.parent, prefix=target.name + ".", suffix=".part")
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(picture)
-        os.replace(part, target)
-    except BaseException as exc:
+        with _made_for_its_picture(found, "its picture could not be kept"):
+            fd, part = tempfile.mkstemp(dir=target.parent, prefix=target.name + ".", suffix=".part")
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(picture)
+            os.replace(part, target)
+    except BaseException:
         if part is not None:
             with contextlib.suppress(OSError):
                 Path(part).unlink(missing_ok=True)
-        if not isinstance(exc, OSError):
-            raise
+        raise
+
+
+@contextlib.contextmanager
+def _made_for_its_picture(found: Located, what: str):
+    """A block that makes a folder or a file of this server's own for the
+    picture of *found*'s file: a read inbox folder (``reads.inbox_folder``),
+    the copy of a bucket's file fetched into one (:func:`_fetched`), or the
+    media cache's folder of the picture and its file (:func:`thumbnail`,
+    :func:`_render`). One it cannot make or write, for any reason, says
+    nothing of the file, which cannot be drawn now, 503
+    (:class:`DrawingUnavailable`), in words that say *what* failed and name
+    no folder."""
+    try:
+        yield
+    except OSError as exc:
         raise DrawingUnavailable(
-            f"{found.row.relpath} cannot be drawn now: its picture could not be kept: {exc.strerror or exc}"[:200]
+            f"{found.row.relpath} cannot be drawn now: {what}: {exc.strerror or exc}"[:200]
         ) from exc
 
 
@@ -529,7 +546,8 @@ def _held_source(found: Located):
         raise MediaUnavailable(
             found.problem or f"{found.row.relpath} is in a bucket; cache the collection's files to preview it"
         )
-    folder = reads.inbox_folder()
+    with _made_for_its_picture(found, "no folder could be made for its read"):
+        folder = reads.inbox_folder()
     try:
         yield reads.held_file(_fetched(found, folder), folder)
     finally:
@@ -548,19 +566,19 @@ def _held_in_media(found: Located):
 
 def _fetched(found: Located, folder: Path) -> Path:
     """*found*'s file of a bucket, fetched whole into the folder *folder*,
-    up to :data:`MAX_REMOTE_THUMB_SOURCE_BYTES`. A fetch, or the copy it
-    writes here, that meets an open that cannot be made now, out of open
-    files or memory or a bucket's mount gone (``reads.cannot_open_now``),
-    says nothing of the file: it cannot be drawn now
-    (:class:`DrawingUnavailable`)."""
+    up to :data:`MAX_REMOTE_THUMB_SOURCE_BYTES`. A fetch that meets an open
+    that cannot be made now, out of open files or memory or a bucket's mount
+    gone (``reads.cannot_open_now``), says nothing of the file: it cannot be
+    drawn now (:class:`DrawingUnavailable`); any other failure of the fetch
+    answers as it does. The copy it writes here is this server's own: one it
+    cannot make or write, for any reason, cannot be drawn now either
+    (:func:`_made_for_its_picture`)."""
     from utk_curio.backend.app import reads
 
     try:
         body = found.provider.open(
             found.row.relpath, max_bytes=MAX_REMOTE_THUMB_SOURCE_BYTES, ceiling=MAX_REMOTE_THUMB_SOURCE_BYTES,
         ).read()
-        with tempfile.NamedTemporaryFile(dir=folder, suffix="." + found.row.ext, delete=False) as handle:
-            handle.write(body)
     except DownloadTooLarge:
         raise MediaUnavailable(f"{found.row.relpath} is too large to preview before it is cached") from None
     except Exception as exc:
@@ -570,6 +588,9 @@ def _fetched(found: Located, folder: Path) -> Path:
         raise DrawingUnavailable(
             f"{found.row.relpath} cannot be drawn now: it could not be fetched now: {unopened.strerror or unopened}"
         ) from exc
+    with _made_for_its_picture(found, "its copy could not be written"):
+        with tempfile.NamedTemporaryFile(dir=folder, suffix="." + found.row.ext, delete=False) as handle:
+            handle.write(body)
     return Path(handle.name)
 
 
@@ -597,18 +618,20 @@ def _draw(found: Located, variant: str, *, account) -> bytes:
     ``media.thumbnail`` draws (``reads.read``) from the file it takes open
     (:func:`_held_source`): an image itself, a raster's bands, a video's
     frame or a recording's spectrogram, in a process of its own while
-    isolation is on, else in this one, made for *account*. A refusal says
-    why in the words a page shows (:func:`_not_drawn`), the refusal of a
-    picture this process cannot open now to read it back among them
-    (``reads.made_file_opened_now``); a picture that is not a JPEG is not
-    kept."""
+    isolation is on, else in this one, made for *account*, and copied into
+    a read inbox folder of this server's own (:func:`_made_for_its_picture`).
+    A refusal says why in the words a page shows (:func:`_not_drawn`), the
+    refusal of a picture this process cannot open now to read it back among
+    them (``reads.made_file_opened_now``); a picture that is not a JPEG is
+    not kept."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
     kind = _drawn_kind(found, variant)
     with _held_source(found) as source:
-        folder = reads.inbox_folder()
+        with _made_for_its_picture(found, "no folder could be made for its read"):
+            folder = reads.inbox_folder()
         try:
             drawn = folder / "thumbnail.jpg"
             reads.read("media.thumbnail", [source], {"kind": kind}, into=drawn, account=account)

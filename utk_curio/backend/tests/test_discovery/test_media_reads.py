@@ -686,10 +686,13 @@ def test_a_thumbnail_of_a_file_that_is_no_picture_answers_415_whatever_its_write
     assert "could not be drawn" in res.get_json()["error"], res.data[:300]
 
 
-#: Where the file the backend keeps a thumbnail's picture in, in its media
-#: cache, meets an error: as it is made, out of open files or an input or
-#: output error, or as it is written, out of room.
-PICTURE_NOT_KEPT = (("its-file-made", "EMFILE"), ("its-file-made", "EIO"), ("its-write", "ENOSPC"))
+#: Where the folder and the file the backend keeps a thumbnail's picture in,
+#: in its media cache, meet an error: the folder as it is made, out of room;
+#: the file as it is made, out of open files or an input or output error, or
+#: as it is written, out of room.
+PICTURE_NOT_KEPT = (
+    ("its-folder", "ENOSPC"), ("its-file-made", "EMFILE"), ("its-file-made", "EIO"), ("its-write", "ENOSPC"),
+)
 
 
 @pytest.mark.parametrize("where, error", PICTURE_NOT_KEPT)
@@ -697,10 +700,11 @@ def test_a_thumbnail_whose_picture_cannot_be_kept_answers_503(
     client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, where, error,
 ):
     """With isolation off, a thumbnail whose picture was drawn and whose
-    file in the backend's media cache cannot be made or written, for any
-    reason, answers 503 in words that say so and name no folder, and leaves
-    no part of the picture there: that file is the server's own, and its
-    failure says nothing of the file drawn, which can be drawn later."""
+    folder or file in the backend's media cache cannot be made or written,
+    for any reason, answers 503 in words that say so and name no folder,
+    and leaves no part of the picture there: that folder and that file are
+    the server's own, and their failure says nothing of the file drawn,
+    which can be drawn later."""
     import errno
     import tempfile
 
@@ -714,7 +718,16 @@ def test_a_thumbnail_whose_picture_cannot_be_kept_answers_503(
         client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
     )
     cache = media_dirs.media_cache_dir(str(user.id), dataset["id"])
-    if where == "its-file-made":
+    if where == "its-folder":
+        real_mkdir = Path.mkdir
+
+        def mkdir(self, *args, **kwargs):
+            if "media-cache" in self.parts:
+                raise OSError(number, os.strerror(number), str(self))
+            return real_mkdir(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "mkdir", mkdir)
+    elif where == "its-file-made":
         real_mkstemp = tempfile.mkstemp
 
         def mkstemp(*args, **kwargs):
@@ -733,6 +746,38 @@ def test_a_thumbnail_whose_picture_cannot_be_kept_answers_503(
     assert "cannot be drawn now: its picture could not be kept" in words, words
     assert os.strerror(number) in words and str(cache) not in words, words
     assert not list(cache.glob("*.part")), "a part of the picture was left in the media cache"
+
+
+@pytest.mark.parametrize("error", ("ENOSPC", "EACCES"))
+def test_a_thumbnail_whose_read_inbox_folder_cannot_be_made_answers_503(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, error,
+):
+    """With isolation off, a thumbnail whose read inbox folder, which the
+    picture its read draws is copied into, cannot be made, for any reason,
+    out of room or a folder it may not write, answers 503 in words that say
+    so: that folder is the server's own, and its failure says nothing of the
+    file, which can be drawn later."""
+    import errno
+
+    from utk_curio.backend.app import reads
+
+    number = getattr(errno, error)
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
+    )
+
+    def no_folder():
+        raise OSError(number, os.strerror(number), "read-inbox")
+
+    monkeypatch.setattr(reads, "inbox_folder", no_folder)
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert res.status_code == 503, res.data[:300]
+    words = res.get_json()["error"]
+    assert "cannot be drawn now: no folder could be made for its read" in words, words
+    assert os.strerror(number) in words, words
 
 
 # ── what a collection's files say of themselves ────────────────────────────

@@ -194,21 +194,28 @@ def _a_fetch_that_meets(met, number, monkeypatch):
     (``S3Storage`` over ``HttpDiscoveryTransport``); ``in-its-connection``,
     a connection that cannot be made, raised as requests raises it, through
     that transport too; ``in-its-read``, the bucket's read of the file
-    (``S3Storage.open``), as of one in its mount; ``in-its-copy-here``, the
-    file its bytes are written to for the read that draws it, in a read
-    inbox folder of its own (``media._fetched``)."""
+    (``S3Storage.open``), as of one in its mount; ``in-its-folder``, the
+    read inbox folder its bytes are written into (``reads.inbox_folder``);
+    ``in-its-copy-here``, the file its bytes are written to for the read
+    that draws it, in that folder (``media._fetched``)."""
     import os
     import tempfile
 
     import requests
 
+    from utk_curio.backend.app import reads
     from utk_curio.backend.app.agents.infrastructure import egress
     from utk_curio.backend.app.common import egress_policy
     from utk_curio.backend.app.discovery.infrastructure import transport
     from utk_curio.backend.app.discovery.providers.s3 import S3Storage
 
     unopened = OSError(number, os.strerror(number))
-    if met == "in-its-lookup":
+    if met == "in-its-folder":
+        def no_folder():
+            raise unopened
+
+        monkeypatch.setattr(reads, "inbox_folder", no_folder)
+    elif met == "in-its-lookup":
         def unlooked(_host):
             # As Python raises a lookup's error of the system: the error's own number.
             raise OSError(number, os.strerror(number))
@@ -372,8 +379,37 @@ class TestABucket:
         words = res.get_json()["error"]
         assert "cannot be drawn now" in words and os.strerror(number) in words, words
 
+    @pytest.mark.parametrize("met, error", [
+        ("in-its-folder", "ENOSPC"), ("in-its-folder", "EACCES"), ("in-its-copy-here", "ENOSPC"),
+        ("in-its-copy-here", "EIO"),
+    ])
+    @pytest.mark.parametrize("thumbnail_of", ["a-collections-file", "a-sample"])
+    def test_a_thumbnail_whose_fetched_copy_cannot_be_made_answers_503(
+        self, client, auth, app, bucket_corpus, monkeypatch, thumbnail_of, met, error,
+    ):
+        """The thumbnail of a bucket's file that is not on this machine, of a
+        collection added from the bucket or of a sample of its listing, whose
+        read inbox folder, or the copy of the file's bytes written there for
+        the read that draws it, this server cannot make or write, for any
+        reason, out of room, a folder it may not write or an input or output
+        error, answers 503, as a thumbnail that cannot be drawn now: that
+        folder and that copy are the server's own, and their failure says
+        nothing of the file, which can be drawn later."""
+        import errno
+        import os
+
+        number = getattr(errno, error)
+        url = _a_thumbnails_url(client, auth, thumbnail_of)
+        _a_fetch_that_meets(met, number, monkeypatch)
+
+        res = client.get(url, headers=auth)
+
+        assert res.status_code == 503, res.get_data(as_text=True)
+        words = res.get_json()["error"]
+        assert "cannot be drawn now" in words and os.strerror(number) in words, words
+
     @pytest.mark.parametrize("met, error, status", [
-        ("in-its-connection", "ECONNREFUSED", 404), ("in-its-read", "EACCES", 415), ("in-its-copy-here", "EIO", 415),
+        ("in-its-connection", "ECONNREFUSED", 404), ("in-its-read", "EACCES", 415),
     ])
     @pytest.mark.parametrize("thumbnail_of", ["a-collections-file", "a-sample"])
     def test_any_other_failure_of_a_thumbnails_fetch_answers_404_or_415(
@@ -381,10 +417,10 @@ class TestABucket:
     ):
         """Any other failure of the fetch of a thumbnail's file answers as
         that failure does: a refused connection, 404, as a file its bucket
-        did not serve; a permission or an input or output error, in the
-        bucket's read of the file or in the copy of its bytes here, 415, as
-        a file that could not be drawn. Only an open that cannot be made now
-        answers 503."""
+        did not serve; a permission error in the bucket's read of the file,
+        415, as a file that could not be drawn. Only an open that cannot be
+        made now answers 503, and so does a failure of the folder or the
+        copy this server writes the file's bytes into."""
         import errno
         import os
 
