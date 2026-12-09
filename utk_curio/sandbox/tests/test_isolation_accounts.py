@@ -7,6 +7,7 @@ switches to the account it serves.
 """
 
 import contextlib
+import importlib
 import os
 import stat
 import sys
@@ -20,7 +21,7 @@ import pytest
 EXEC_USER = "curio-exec"
 
 try:  # pragma: no cover - probe
-    import pyseccomp  # noqa: F401
+    importlib.import_module("pyseccomp")
 
     HAS_PYSECCOMP = True
 except Exception:  # pragma: no cover - probe
