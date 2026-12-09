@@ -726,6 +726,30 @@ def test_the_start_says_how_far_it_has_come_through_each_stretch_of_its_pass(old
     assert within and all(within) and sum(within) >= least, (stretch, within)
 
 
+def test_the_start_says_how_far_it_has_come_between_the_lines_that_name_the_accounts_it_left(
+    old_folders, monkeypatch,
+):
+    """The start's pass looks whether to say how far it has come before each
+    line that names an account it left, and names every one: with a line
+    said at each look, one comes before each of those lines. So a pass that
+    leaves many accounts still changes the line the deploy's wait reads
+    while it names them."""
+    from utk_curio.sandbox.isolation import account_folders
+
+    monkeypatch.setattr(account_folders, "PROGRESS_EVERY", 0)
+    for key in ("41", "42", "43"):
+        os.chown(old_folders.file(key, "notes.txt").parent, 4242, 4242)
+    marks = _marks_of_the_pass(monkeypatch, old_folders)
+
+    _start(old_folders)
+
+    told = marks[marks.index(("in", "_tell")):marks.index(("out", "_tell"))]
+    lines = [said for kind, said in told if kind == "said"]
+    named = [at for at, line in enumerate(lines) if line.startswith("the folder of the account ")]
+    assert [lines[at].split()[5] for at in named] == ["41", "42", "43"], lines
+    assert all(at > 0 and lines[at - 1].startswith(PROGRESS_LINE) for at in named), lines
+
+
 def test_a_copy_a_stopped_start_was_writing_goes(old_folders):
     """A copy an earlier start was writing when it stopped, the server's own
     under a name that starts with ``.curio-copy-``, goes as the next start

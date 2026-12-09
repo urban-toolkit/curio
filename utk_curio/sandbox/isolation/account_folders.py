@@ -113,9 +113,10 @@ LOG = ".accounts.log"
 
 #: How long, in seconds, the pass goes before it writes :data:`PROGRESS`
 #: again and says how far it has come: it looks between the entries it
-#: reads, walks, moves, removes, copies or hands over, and between the parts
-#: of a copy (:meth:`_Pass.tick`), and writes once this long has gone by
-#: since it last did.
+#: reads, walks, moves, removes, copies or hands over, between the parts of
+#: a copy, and between the lines that name the accounts it left
+#: (:meth:`_Pass.tick`), and writes once this long has gone by since it last
+#: did.
 PROGRESS_EVERY = 30.0
 
 #: How the name a copy is written under, beside the name it replaces,
@@ -188,7 +189,8 @@ class _Pass:
         when :data:`PROGRESS_EVERY` seconds have gone by since it last did,
         or *now*. The pass calls it before each entry and each account's
         folder it reads, walks, moves, removes, copies or hands over, every
-        level down, and between the parts of a copy."""
+        level down, between the parts of a copy, and before each line that
+        names an account it left."""
         at = self._clock()
         if not now and self._ticked is not None and at - self._ticked < PROGRESS_EVERY:
             return
@@ -699,8 +701,11 @@ def _tell(scratch, done: _Pass) -> None:
     """Tell what the pass *done* in ``exec-scratch``, at the path *scratch*,
     did and left (:meth:`_Pass.tell`): each account it left and each entry
     of past runs it could not remove, with why, at most :data:`NAMED` of
-    those, and what keeps :data:`MARK` from being written."""
+    those, and what keeps :data:`MARK` from being written. It tells how far
+    it has come (:meth:`_Pass.tick`) before each line that names an account
+    it left."""
     for key, why in sorted(done.left.items()):
+        done.tick()
         done.tell(
             f"the folder of the account {key} in {scratch} was not handed to its system account ({why}); "
             "its runs are refused until a start hands it over, unless it is the server's own and holds "
