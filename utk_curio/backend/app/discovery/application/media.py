@@ -505,15 +505,28 @@ def _held_in_media(found: Located):
 
 def _fetched(found: Located, folder: Path) -> Path:
     """*found*'s file of a bucket, fetched whole into the folder *folder*,
-    up to :data:`MAX_REMOTE_THUMB_SOURCE_BYTES`."""
+    up to :data:`MAX_REMOTE_THUMB_SOURCE_BYTES`. A fetch, or the copy it
+    writes here, that meets an open that cannot be made now, out of open
+    files or memory or a bucket's mount gone (``reads.cannot_open_now``),
+    says nothing of the file: it cannot be drawn now
+    (:class:`DrawingUnavailable`)."""
+    from utk_curio.backend.app import reads
+
     try:
         body = found.provider.open(
             found.row.relpath, max_bytes=MAX_REMOTE_THUMB_SOURCE_BYTES, ceiling=MAX_REMOTE_THUMB_SOURCE_BYTES,
         ).read()
+        with tempfile.NamedTemporaryFile(dir=folder, suffix="." + found.row.ext, delete=False) as handle:
+            handle.write(body)
     except DownloadTooLarge:
         raise MediaUnavailable(f"{found.row.relpath} is too large to preview before it is cached") from None
-    with tempfile.NamedTemporaryFile(dir=folder, suffix="." + found.row.ext, delete=False) as handle:
-        handle.write(body)
+    except Exception as exc:
+        unopened = reads.cannot_open_now(exc)
+        if unopened is None:
+            raise
+        raise DrawingUnavailable(
+            f"{found.row.relpath} cannot be drawn now: it could not be fetched now: {unopened.strerror or unopened}"
+        ) from exc
     return Path(handle.name)
 
 

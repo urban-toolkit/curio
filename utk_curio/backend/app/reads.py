@@ -138,6 +138,29 @@ def not_made_now(failed) -> bool:
     return isinstance(failed, ReadRefused) and failed.status >= 500 and not ended_without_a_result(failed)
 
 
+def cannot_open_now(exc: BaseException) -> OSError | None:
+    """The error of an open that cannot be made now
+    (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files or memory, or a
+    bucket's mount gone) that *exc* is, or that it was raised from, during,
+    or with among its arguments, as a bucket raises its transport's error
+    and the transport its connection's (the walk egress's ``_in_chain``
+    makes); None when there is none. This process's fetch of a file that
+    meets one says nothing of the file: an add fails on it
+    (``index_collection._probed``), and a thumbnail answers 503
+    (``media._fetched``)."""
+    from utk_curio.sandbox.reads import CANNOT_OPEN_NOW
+
+    seen: set[int] = set()
+    link: BaseException | None = exc
+    while link is not None and id(link) not in seen:
+        if isinstance(link, OSError) and link.errno in CANNOT_OPEN_NOW:
+            return link
+        seen.add(id(link))
+        links = [link.__cause__, link.__context__, *(arg for arg in link.args if isinstance(arg, BaseException))]
+        link = next((found for found in links if found is not None), None)
+    return None
+
+
 def _made_for(kind, account, owners=()) -> tuple:
     """``(key, owners)``: the account the read *kind* is made for, and the
     accounts whose files it reads for it. *account* and *owners* as its
