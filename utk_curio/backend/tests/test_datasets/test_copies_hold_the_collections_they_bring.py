@@ -100,6 +100,9 @@ SHARED = "imported.x0123456789bb"
 #: How the words of an add of a dataset neither her store nor the shared
 #: catalog holds end.
 NOT_IN_HER_STORE = " could not be added: it is not in your store."
+#: How the words of an add of a dataset whose folder in her store is not
+#: whole end.
+NOT_WHOLE = " could not be added: your store's copy of it is not whole."
 
 
 def _signed_in(username: str):
@@ -1003,3 +1006,49 @@ def test_an_add_of_her_own_dataset_her_store_no_longer_holds_answers_404_in_word
 
     held = os.path.lexists(_folder(people.alice, case.gone))
     assert (status, said.endswith(NOT_IN_HER_STORE), held) == (404, True, False), (status, said, held)
+
+
+def _her_upload_cut_short(people) -> SimpleNamespace:
+    """alice's own table :data:`PLAIN`, whose folder in her store no longer
+    holds its data file. She adds it to a dataflow of hers, given the item
+    the Data Catalog lists for it."""
+    _table(_folder(people.alice, PLAIN), PLAIN, "Street trees", publisher="alice")
+    (_folder(people.alice, PLAIN) / "data" / "rows.json").unlink()
+    (flow,) = _dataflows(people, "Street trees")
+    given = _listed_item(people, flow, PLAIN)
+    return SimpleNamespace(act=lambda: _add(people, flow, PLAIN, given), flow=flow, own=[PLAIN])
+
+
+def _her_upload_layer_cut_short(people) -> SimpleNamespace:
+    """The first layer of :data:`LAYER_GROUP` alice's own, whose folder in
+    her store no longer holds its data file, and its second the shared
+    catalog's. She adds the group to a dataflow of hers."""
+    _layer(_folder(people.alice, LAYERS[0]), LAYERS[0], newer=True)
+    (_folder(people.alice, LAYERS[0]) / "data" / "rows.json").unlink()
+    _layer(people.catalog / f"{LAYERS[1]}@1", LAYERS[1], newer=False)
+    (flow,) = _dataflows(people, "Street layers")
+    return SimpleNamespace(act=lambda: _add(people, flow, LAYER_GROUP), flow=flow, own=list(LAYERS))
+
+
+#: Each add of a dataset whose folder in her store is not whole, by its id.
+CUT_SHORT = {
+    "add": _her_upload_cut_short,
+    "add-layer-group": _her_upload_layer_cut_short,
+}
+
+
+@pytest.mark.parametrize("add", list(CUT_SHORT))
+def test_an_add_whose_folder_in_her_store_is_not_whole_refuses_in_words_that_say_so_and_lists_nothing(add, people):
+    """Each add of :data:`CUT_SHORT` answers 409, in words that say her
+    store's copy of the dataset is not whole; her dataflow lists nothing,
+    and her store holds none of the datasets whole: the add copied
+    nothing."""
+    case = CUT_SHORT[add](people)
+
+    status, said = case.act()
+
+    listed = sorted(_listed(people.alice, case.flow))
+    whole = [_whole(_folder(people.alice, dataset_id)) for dataset_id in case.own]
+    assert (status, said.endswith(NOT_WHOLE), listed, whole) == (409, True, [], [False] * len(case.own)), (
+        status, said, listed, whole,
+    )
