@@ -13,8 +13,10 @@ Two mitigations, cheapest first:
   and costs one flag. The fallback stays, because a dependency with no wheel for
   the platform must still install.
 * **Drop privileges for the build that remains.** When an execution user is
-  configured, the sdist build runs as that account under resource limits rather
-  than as the backend.
+  configured and the backend can switch accounts, the sdist build runs under
+  resource limits as another account than the backend's: where node code runs
+  confined, the system account of the account it is for, or for none the one a
+  build no account asked for runs as; anywhere else, the execution account.
 
 No seccomp: pip legitimately needs network and fork. This is a uid and rlimit
 boundary, not a syscall one, and it is worth being precise about that.
@@ -122,9 +124,10 @@ class TestTheBuildDropsPrivileges:
 
 
 def _confined_holding_the_backends_own(monkeypatch, node_code_runs_as) -> tuple[str, ...]:
-    """From then on, node code runs confined as the execution account 4242,
-    and this process holds every variable node code's environment leaves
-    out, whose names it returns."""
+    """From then on, node code runs confined with the execution account
+    4242, each account's as a system account of its own, and this process
+    holds every variable node code's environment leaves out, whose names it
+    returns."""
     monkeypatch.setenv("CURIO_EXEC_USER", "curio-exec")
     monkeypatch.setattr(pip_runner, "_resolve_exec_uid", lambda user: 4242)
     monkeypatch.setattr(pip_runner, "_resolve_exec_gid", lambda user: 4242)

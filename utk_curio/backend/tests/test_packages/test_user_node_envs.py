@@ -168,9 +168,9 @@ class TestWhereTheDepsLand:
     def test_where_node_code_runs_confined_no_handler_libraries_are_installed_or_checked(
         self, isolated, pip_calls, launch_tree, monkeypatch, node_code_runs_as,
     ):
-        """Where node code runs confined as an execution account, a package's
-        handlers never run, so the libraries only they import are neither
-        installed nor checked."""
+        """Where node code runs confined, each account's as a system account
+        of its own, a package's handlers never run, so the libraries only
+        they import are neither installed nor checked."""
         built = []
         monkeypatch.setattr(
             rt, "build_overlay", lambda *a, **kw: built.append(a) or {"libs": [], "bytes": 0},

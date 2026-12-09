@@ -1,6 +1,9 @@
-"""What pip installs for the execution account is placed without following a link.
+"""What pip installs as an account that is not the server's is placed without following a link.
 
-Where pip runs as the execution account (``pip_runner._pip_account``), it
+Where pip runs as an account that is not the server's
+(``pip_runner._pip_account``), as a hosted deployment runs it, each
+account's as a system account of its own, and here, for no account, as the
+one a pip build no account asked for runs as (``accounts.NO_ACCOUNT``), it
 installs into a folder that account owns, and what it put there is then
 placed in the libraries folder as the server's own
 (``pip_runner._install_into``). Each test writes a tree in place of pip's run
@@ -46,10 +49,13 @@ class Scene:
 
 @pytest.fixture
 def placing(monkeypatch, tmp_path):
-    """pip as the execution account (``folder_links.confined``), an account's
-    libraries folder beside the shared data folder, the folder the tests'
-    links lead to, its files writable by group and others, and the system's
-    temporary folder, the test's own."""
+    """pip confined as a hosted deployment runs it (``folder_links.confined``),
+    each account's as a system account of its own, here for no account as
+    the one a pip build no account asked for runs as
+    (``accounts.NO_ACCOUNT``), an account's libraries folder beside the
+    shared data folder, the folder the tests' links lead to, its files
+    writable by group and others, and the system's temporary folder, the
+    test's own."""
     shared = Path(os.environ["CURIO_SHARED_DATA"])
     shared.mkdir(parents=True, exist_ok=True)
     temporary = tmp_path / "temporary"
