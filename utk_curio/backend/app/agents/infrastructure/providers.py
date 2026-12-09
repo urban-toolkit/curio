@@ -759,14 +759,14 @@ def _sdk(kind: str, **settings):
 
         if hooks is not None:
             settings["http_client"] = anthropic.DefaultHttpxClient(event_hooks=hooks)
-            call.closes(settings["http_client"].close)
+            call.closes(getattr(settings["http_client"], "close", None))
         client = anthropic.Anthropic(**settings)
     else:
         import openai
 
         if hooks is not None:
             settings["http_client"] = openai.DefaultHttpxClient(event_hooks=hooks)
-            call.closes(settings["http_client"].close)
+            call.closes(getattr(settings["http_client"], "close", None))
         client = openai.OpenAI(**settings)
     if call is not None:
         call.closes(getattr(client, "close", None))
