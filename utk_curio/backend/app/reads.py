@@ -149,11 +149,11 @@ def _made_for(kind, account) -> tuple:
         logger.warning("The read %s serves a request no account is signed in to: it is made for none.", kind)
         return None, ()
     from utk_curio.backend.app.common.sink_keys import named_dataflow
-    from utk_curio.backend.app.discovery.application.exec_collections import read_account
-    from utk_curio.backend.app.execution.node_exec import exec_user_key, library_keys_of, owners_packages_for
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account_for
+    from utk_curio.backend.app.execution.node_exec import library_keys_of, owners_packages_for
 
     owners = library_keys_of(owners_packages_for(user, named_dataflow())).get("library_keys", [])
-    return read_account(exec_user_key(user)), owners
+    return read_account_for(user), owners
 
 
 def _read_here(kind, files, options, into):

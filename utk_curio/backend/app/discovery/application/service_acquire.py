@@ -131,13 +131,10 @@ class ServiceAcquire:
 
     def _read_account(self) -> str | None:
         """The account the reads of an add are made for: the one it adds
-        for, as its node runs name it (``node_exec.exec_user_key``), the
-        hosted guests' for a hosted guest (``exec_collections.read_account``);
-        None with no account, a read of no account's."""
-        from utk_curio.backend.app.discovery.application.exec_collections import read_account
-        from utk_curio.backend.app.execution.node_exec import exec_user_key
+        for (``exec_collections.read_account_for``)."""
+        from utk_curio.backend.app.discovery.application.exec_collections import read_account_for
 
-        return read_account(exec_user_key(self.user))
+        return read_account_for(self.user)
 
     def acquire(
         self,
