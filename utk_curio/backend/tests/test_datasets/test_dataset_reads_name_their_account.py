@@ -218,15 +218,20 @@ def test_an_import_is_read_for_the_account_that_imports_it(client, user_and_toke
 def test_a_read_outside_a_request_that_names_no_account_is_made_for_none_and_said_so(
     app, tmp_path, monkeypatch, caplog,
 ):
+    """The read is made on a thread of its own, under the app's context and
+    no request, as a run that outlives its tab makes one: pytest-flask pushes
+    a request for every test that asks for ``app``, so a read on the test's
+    own thread would serve that request, signed in to no account."""
     from utk_curio.backend.app import reads
+    from utk_curio.backend.tests.test_execution.test_node_exec import _on_thread
 
     tif = _geotiff(tmp_path / "datasets" / "heights.tif")
     heard = heard_by_this_sandbox(monkeypatch)
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
 
     with caplog.at_level(logging.WARNING, logger=reads.__name__):
-        box = reads.read("dataset.extent", [tif], {"format": "geotiff"})
+        box = _on_thread(app, lambda: reads.read("dataset.extent", [tif], {"format": "geotiff"}))
 
     assert box is not None
     assert heard == [None]
-    assert "names no account" in caplog.text, caplog.text
+    assert "serves no request and names no account" in caplog.text, caplog.text
