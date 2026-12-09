@@ -1,6 +1,8 @@
-"""Every read the backend asks the sandbox for names the account it is made
-for (``X-Curio-Account``), so that the sandbox makes it as that account's
-system account, or names none where a table here says why.
+"""Every read the backend asks of the sandbox's read routes names the
+account it is made for (``X-Curio-Account``), so that the sandbox makes it
+as that account's system account, or names none where a table here says
+why. The reads the sandbox makes of its own, for which no read route is
+asked, name no account, and the scan does not see them (see below).
 
 The sandbox's read routes are the routes of ``sandbox/app/api.py`` whose
 handler reads the account a request names (``_read_for``), itself or through
@@ -27,18 +29,32 @@ by its URL only in a function :data:`BY_URL` lists.
 
 A function is found by its name: through an import of it or of its module,
 with ``as`` or not, at the module's top or in a function, or as the module's
-own; a method of a class is found by its name alone. The scan does not
-follow ``getattr``, ``importlib`` or a function handed on as a value.
+own. A call of a method through ``self`` or an object is not resolved: the
+scan finds a method that hands its account on to a read, but checks no such
+call of it, so no function but ``reads.read`` takes the request's account
+by default (:func:`request_defaults`). The scan does not follow
+``getattr``, ``importlib`` or a function handed on as a value.
+
+The sandbox makes three reads of its own that name no account, each made
+as a read no account asked for (the sandbox's ``runner.read_identity``):
+the read ``json.wrapper`` of a stored ``outputs`` wrapper of more than
+1 MiB, which the backend's ask of ``/artifacts/wraps``
+(``datasets/infrastructure/sandbox_artifacts.py``) and the staging of a
+node's input make (``sandbox/util/staging.py``), and a JavaScript run's
+reads ``js.result``, of a result line of more than 1 MiB in another layout
+than its wrapper writes, and ``js.dataset``, of the table its list or dict
+saves (``sandbox/app/worker.py``).
 
 Which account each read names is decided by one rule, :data:`RULE`
 (``exec_collections.read_account``), which names the hosted guests' own
 account for a read of what a hosted guest's run made, as their runs run as it
 (:func:`off_the_rule`). The account each read passes comes from a call of the
-rule; from a call of a function or a method of its class whose every return
-(the first item of a tuple it returns) does, or hands back a parameter of its
-own, which is followed to what its caller passes; from a name assigned only
-from one of these; from a parameter of a function that hands it on to a read,
-whose callers are checked in turn; or is none.
+rule; from a call of a function, or of a method through ``self``, found by
+its name alone, whose every return (the first item of a tuple it returns)
+does, or hands back a parameter of its own, which is followed to what its
+caller passes; from a name assigned only from one of these; from a parameter
+of a function that hands it on to a read, whose callers are checked in turn;
+or is none.
 """
 from __future__ import annotations
 
