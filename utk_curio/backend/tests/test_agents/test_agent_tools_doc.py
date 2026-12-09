@@ -31,7 +31,7 @@ KINDS = ("Reads", "Changes", "Proposes")
 #: (id, label, kind, used by), one line each, as the page's table has them.
 AGENT_TOOLS = (
     ("dataflow.read", "Read the dataflow", "Reads", "Researcher, Node Builder, Dataset Finder, Dataflow Builder"),
-    ("node.read", "Read a node", "Reads", "Researcher, Node Builder"),
+    ("node.read", "Read a node", "Reads", "Researcher, Node Builder, Dataflow Builder"),
     ("node.runtime.read", "Read a node's last run", "Reads", "Researcher, Node Builder, Dataflow Builder"),
     ("node.history.read", "Read a node's history", "Reads", "Node Builder, Dataflow Builder"),
     ("catalog.search", "Search the Data Catalog", "Reads", "Node Builder, Dataset Finder"),
@@ -49,6 +49,7 @@ AGENT_TOOLS = (
     ("node.settings.write", "Change a node's settings", "Changes", "Node Builder, Dataflow Builder"),
     ("node.create", "Add a node", "Changes", "Researcher, Node Builder, Dataflow Builder"),
     ("dataflow.plan.write", "Write a plan", "Changes", "Dataflow Builder"),
+    ("scenario.duplicate", "Duplicate a scenario", "Changes", "Dataflow Builder"),
     ("dataset.install", "Propose adding a dataset", "Proposes", "Dataset Finder"),
     ("package.install", "Propose a package install", "Proposes", "Researcher, Node Builder"),
     ("package.draft.apply", "Propose a package draft", "Proposes", "Researcher, Node Builder, Dataflow Builder"),
