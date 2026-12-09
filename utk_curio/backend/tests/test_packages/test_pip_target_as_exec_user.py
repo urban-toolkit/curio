@@ -54,6 +54,7 @@ CLOSED_LIB = _library("closed-tree")
 KEPT_LIB = _library("kept-item")
 CLOSED_CURIO_LIB = _library("closed-curio")
 ASKED_LIB = _library("account-asked")
+REFUSED_LIB = _library("way-refused")
 
 #: The system account of the account whose key is ``"41"``
 #: (``accounts.uid_of``), and the name its runs go by in USER and LOGNAME.
@@ -282,6 +283,31 @@ def test_pip_runs_as_the_account_that_asked(
     assert (tmpdir, user, logname) == (home, ACCOUNT_41_NAME, ACCOUNT_41_NAME)
     assert os.path.dirname(home) == scratch and (home_owner, home_mode) == (ACCOUNT_41, 0o700)
     assert not os.path.exists(home), "the check's folder was left behind"
+
+
+def test_an_install_whose_way_to_pips_folders_is_refused_fails_saying_why(
+    monkeypatch, pip_as_the_execution_account, world_traversable_dir,
+):
+    """A .curio every account may write, on the way to exec-scratch: the
+    check before the install cannot make its folder there, so pip is handed
+    the library, and pip, which cannot make its own either, fails the
+    install saying why, and nothing lands in the account's tree. Read as no
+    failure, the check's refusal left an install that installed nothing and
+    reported nothing."""
+    if not sys.platform.startswith("linux") or os.getuid() != 0:
+        pytest.fail("this run needs Linux and a start by the system's first account, as in the CI image")
+    launch = world_traversable_dir()
+    (launch / ".curio").mkdir()
+    os.chmod(launch / ".curio", 0o777)
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(launch))
+    monkeypatch.setenv("CURIO_SHARED_DATA", "./.curio/data/")
+    pip_as_the_execution_account(REFUSED_LIB)
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+
+    with pytest.raises(pip_runner.PipInstallError, match="can be written by every account"):
+        provisioning.provision_user_node_deps("41", {REFUSED_LIB.dist: ""}, {})
+
+    assert os.listdir(backend_runtime.user_node_overlay_dir("41")) == [], "pip installed into the account's tree"
 
 
 def test_an_item_the_tree_already_holds_stays_as_pips_target_leaves_it(

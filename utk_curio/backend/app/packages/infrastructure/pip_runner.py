@@ -257,13 +257,24 @@ def _home_of_the_block() -> Optional[tuple[int, str]]:
     if drop is None:
         return None
     if block.home is None:
-        from utk_curio.sandbox.isolation import exec_folders
-
-        from .backend_runtime import shared_data_dir
-
-        folder, block.home = exec_folders.pip_folder(shared_data_dir(), owner=drop[0], group=drop[1])
+        folder, block.home = _pip_folder(drop[0], drop[1])
         folder.close()
     return drop[0], block.home
+
+
+def _pip_folder(owner: int, group: int):
+    """``(folder, path)``: a new folder of pip's for the account *owner* and
+    *group* (``exec_folders.pip_folder``). One that cannot be made, as where
+    a folder on the way to it is one node code could change, is a pip that
+    cannot run: :class:`PipInstallError`, which says why."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    from .backend_runtime import shared_data_dir
+
+    try:
+        return exec_folders.pip_folder(shared_data_dir(), owner=owner, group=group)
+    except OSError as exc:
+        raise PipInstallError(f"pip's own folder could not be made: {exc}") from exc
 
 
 def _as_node_code(cmd: list[str], *, in_front: str | None = None,
@@ -1346,9 +1357,7 @@ def _install_into(
         return _install_to_target(deps, target_dir, on_line, no_deps=no_deps)
     from utk_curio.sandbox.isolation import exec_folders
 
-    from .backend_runtime import shared_data_dir
-
-    folder, staging = exec_folders.pip_folder(shared_data_dir(), owner=account[0], group=account[1])
+    folder, staging = _pip_folder(account[0], account[1])
     try:
         with folder:
             report = _install_to_target(deps, staging, on_line, no_deps=no_deps)

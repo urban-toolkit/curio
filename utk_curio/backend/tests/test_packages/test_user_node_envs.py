@@ -196,6 +196,29 @@ class TestIncremental:
 
         assert pip_calls == []
 
+    def test_a_check_that_cannot_run_hands_pip_every_library(
+        self, isolated, pip_calls, launch_tree, monkeypatch,
+    ):
+        """The check before the install cannot run, as when the way to its
+        folder is refused: pip is handed every library, and leaves out itself
+        what the tree or the image holds. Read as no failure, the install
+        installed nothing and reported nothing."""
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        def _refused(deps, path, interpreter=None):
+            raise pip_runner.PipInstallError(
+                "pip's own folder could not be made: the folder .curio can be written by every account",
+            )
+
+        monkeypatch.setattr(pip_runner, "import_failures_in", _refused)
+        outcome = provisioning.provision_python_deps(
+            "7", "ai.test.demo@1", _Manifest({"humanize": "", "titlecase": ""}),
+        )
+
+        assert [c[0] for c in pip_calls] == ["target"]
+        assert sorted(pip_calls[0][1]) == ["humanize", "titlecase"]
+        assert outcome.installed == ["humanize", "titlecase"]
+
 
 class TestTheImagesLibrariesWinInAnAccountsTree:
     """The account's tree is in front of the image's libraries, which win
