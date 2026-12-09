@@ -288,11 +288,12 @@ def user_node_overlay_dir(user_key: str) -> Path:
 def make_user_node_overlay_dir(user_key: str) -> Path:
     """:func:`user_node_overlay_dir`, made where it is not there, with each
     folder above it that is not there either, ``0755`` whatever the creation
-    mask: every account's runs read the libraries, and only the server writes
-    them or the folders that hold them. A folder that is there keeps its
-    mode. Each folder it made is given its mode through a descriptor of that
-    folder, opened without following a link: a link put in its place raises
-    ``OSError``, and what it leads to keeps its mode."""
+    mask, where it leaves the server the read of the folders it makes: every
+    account's runs read the libraries, and only the server writes them or the
+    folders that hold them. A folder that is there keeps its mode. Each
+    folder it made is given its mode through a descriptor of that folder,
+    opened without following a link: a link put in its place before its mode
+    is set raises ``OSError``, and what it leads to keeps its mode."""
     overlay = user_node_overlay_dir(user_key)
     missing = []
     folder = overlay

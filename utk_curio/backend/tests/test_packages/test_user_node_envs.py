@@ -152,7 +152,9 @@ class TestWhereTheDepsLand:
         }
         assert set(modes.values()) == {oct(0o755)}, modes
 
-    def test_a_link_put_in_place_of_a_folder_it_made_is_not_followed(self, launch_tree, tmp_path, monkeypatch):
+    def test_a_link_put_in_place_of_a_folder_it_made_before_its_mode_is_set_is_not_followed(
+        self, launch_tree, tmp_path, monkeypatch,
+    ):
         """A link put in place of the account's library folder once it is
         made, before its mode is set, is not followed: what the link leads to
         keeps its mode, and the folder is not handed back."""

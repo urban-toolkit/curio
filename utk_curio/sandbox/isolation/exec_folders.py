@@ -1012,7 +1012,7 @@ def account_folder(shared_data_dir, key, *, owner=None, create=False, account=_S
 
 #: For each account whose folders a run's preparation lays out, by its
 #: storage key: the lock its preparations take in turn, and how many of them
-#: hold it or wait on it. An account's entry is here only while one does
+#: are under way. An account's entry is here only while one is
 #: (:func:`_preparing`).
 _PREPARING: dict = {}
 _PREPARING_GUARD = threading.Lock()
@@ -1026,8 +1026,8 @@ def _preparing(key):
     account's): one preparation at a time for each account, so none removes
     a folder that another has just made for its run, on a check made before
     that folder was there. The sandbox prepares every run's folders, in its
-    one process. The last preparation of an account to let its lock go, as
-    it returns or raises, takes the account's entry out of
+    one process. The last of an account's preparations to end, as it
+    returns or raises, takes the account's entry out of
     :data:`_PREPARING`."""
     with _PREPARING_GUARD:
         entry = _PREPARING.get(key)

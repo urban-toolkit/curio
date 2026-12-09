@@ -216,9 +216,10 @@ def provision_user_node_deps(
     with nothing at all if that run failed offline.
 
     So the probe and the versions decide the work: only names that cannot
-    already be imported from the tree, and names imported at a version their
-    range does not accept, are handed to pip, which installs into the tree
-    only what neither the tree nor the image holds at an accepted version
+    already be imported from the tree, names imported at a version their
+    range does not accept, and every name whose check could not run or gave
+    no answer, are handed to pip, which installs into the tree only what
+    neither the tree nor the image holds at an accepted version
     (``pip_runner.install_python_deps_to_target`` *in_front*). That is also
     what keeps a re-install of an already-satisfied package from making pip
     rewrite a tree it is happy with.
