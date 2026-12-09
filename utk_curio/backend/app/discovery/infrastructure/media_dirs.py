@@ -9,15 +9,15 @@ Two places, for two readers:
 - ``media_work_root``: files a node must read or write as well as the
   backend, a bucket collection's cached objects and the files a node derives
   from a collection's files (frames, videos, audio windows, overlays). Under
-  fork isolation a node runs as the execution user, or, where each account
-  runs as a system account of its own, as its account's
-  (``isolation/accounts.py``), and ``.curio/users`` is closed to it, so
-  these sit in the account's folder of the execution scratch,
+  fork isolation these sit in the account's folder of the execution scratch,
   ``.curio/exec-scratch/users/<key>/media/``, beside the ``work`` folder its
-  runs work in: its own, which the runs of an editor it invited read by name
-  through its group. With isolation off they sit in the user's store. The
-  server reaches what is in it by descriptor, following no link
-  (:func:`media_folder`).
+  runs work in. Where each account runs as a system account of its own
+  (``isolation/accounts.py``), a node runs as its account's, or as the hosted
+  guests' for a hosted guest's run, ``.curio/users`` is closed to it, and the
+  folder is the account's own, which the runs of an editor it invited read
+  by name through its group; anywhere else a node runs as the sandbox's own
+  user. With isolation off they sit in the user's store. The server reaches
+  what is in it by descriptor, following no link (:func:`media_folder`).
 
 Every run derives in a folder of its own, ``<media>/kept/<name>/``
 (:func:`derived_root`), named after its kept session or a fresh one
@@ -52,8 +52,9 @@ from utk_curio.backend.app.common.user_storage import user_key_segment, users_ba
 
 
 def isolation_on() -> bool:
-    """Whether node code runs forked, as the execution user or as its
-    account's own (:func:`account_uid_of`)."""
+    """Whether node code runs forked: as its account's own system account
+    where it has one (:func:`account_uid_of`), else as the sandbox's own
+    user."""
     return (os.environ.get("CURIO_ISOLATION") or "").strip().lower() == "fork"
 
 
@@ -247,10 +248,11 @@ def media_folder(user_key: str, *parts: str, create: bool = False):
     folder *parts* in it, open by descriptor (``isolation/exec_folders``):
     reached from the account's work folder, or its store with isolation off,
     one plain name at a time, following no link. With *create* each folder
-    that is not there is made and handed to the execution user, as a node
-    finds it; where each account runs as a system account of its own
-    (:func:`account_uid_of`), to that account, with what is made in it, at
-    ``exec_folders.MEDIA_MODES``. A link on the way raises
+    that is not there is made: where each account runs as a system account
+    of its own (:func:`account_uid_of`), handed to that account, with what
+    is made in it, at ``exec_folders.MEDIA_MODES``; anywhere else handed to
+    the execution user where this server can hand files to it, else left
+    this process's own. A link on the way raises
     ``exec_folders.LinkRefused``, a folder that is not there
     ``FileNotFoundError``."""
     from utk_curio.sandbox.isolation import exec_folders
@@ -296,8 +298,8 @@ def open_media_file(user_key: str, *names: str):
     """The file *names*, its folders then its name, below *user_key*'s
     media folder, open to read as a binary file: reached by descriptor,
     following no link, and only a regular file of the account the folder is
-    checked against (the execution user, or the account's own where it has
-    one) or one with a single name (``exec_folders.Folder.open_fd``).
+    checked against (the account's own where it has one, else this
+    process's own) or one with a single name (``exec_folders.Folder.open_fd``).
     Anything else raises FileNotFoundError, as a file that is not there
     does."""
     from utk_curio.sandbox.isolation import exec_folders
@@ -359,8 +361,9 @@ def derived_root(user_key: str, visitor: str | None = None, *, kept: str) -> Pat
     ``<media>/visitors/<visitor>/kept/<kept>/``, for a run that serves a
     hosted guest, named as ``visitor_copies.visitor_of`` names them, never by
     the sign-in (:func:`derived_names`). A node makes the folder as it writes
-    there, so under isolation it is the execution user's, or the account's
-    own where it has one."""
+    there, so under isolation it is the system account's the node runs as:
+    the account's own where it has one, the hosted guests' for a hosted
+    guest's folder, and the sandbox's own user's anywhere else."""
     names = derived_names(visitor, kept=kept)
     return media_work_root(user_key).joinpath(*names)
 
