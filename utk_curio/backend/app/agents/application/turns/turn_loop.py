@@ -73,7 +73,9 @@ leave it out from its header to the reply's end (:func:`_without_call_markup`),
 a stream shows no piece of it (:func:`_stream_without_call_markup`), and
 nothing runs it: a run that may call tools is asked to make it as a call, a
 correction round, and a run that may not answers with the text before it. A
-reply with no call is the turn's answer, one that holds no text among them.
+reply with no call is the turn's answer, one that holds no text among them;
+an answer right after a plan's refusal comes with the plan's card, which says
+why the plan was not made.
 """
 
 from __future__ import annotations
@@ -563,7 +565,9 @@ class AttachmentTurn:
         request or a plan the parser could not take is a correction round,
         which asks for it again, and so is a call written as text in a run
         that may call tools. A reply with none of them is the turn's answer,
-        one with no text and no part among them. Returns CONTINUE for a
+        one with no text and no part among them, and an answer right after a
+        plan's refusal gets the plan's card (:meth:`_plan_not_made`), as a
+        turn that ends on such refusals does. Returns CONTINUE for a
         correction round, BREAK when the reply is final or the turn ends on
         rounds that changed nothing (:meth:`_end_on_a_correction`), or the
         recovered request."""
@@ -601,12 +605,13 @@ class AttachmentTurn:
                     and (self.loop_ctx.get("granted") or self.loop_ctx.get("delegable"))):
                 # A call written as text is asked for as a call. Should the
                 # turn end on it, a change it named gets the card a request
-                # block the parser could not take gets.
+                # block the parser could not take gets, which names the tool.
                 kind, payload = "correct", [
                     agent_text.message("tool-round.call-as-text"), agent_text.message("tool-round.tool-fence"),
                 ]
-                extra = (agents_tool_rounds._tool_cap_card(payload)
-                         if _called_tool(result["callMarkup"]) in agents_tool_rounds.MUTATE_PROPOSAL_TOOLS
+                called = _called_tool(result["callMarkup"])
+                extra = (agents_tool_rounds._tool_cap_card([f"{called}: {payload[0]}"])
+                         if called in agents_tool_rounds.MUTATE_PROPOSAL_TOOLS
                          else None)
             if kind == "correct":
                 self.corrections += 1
@@ -640,6 +645,10 @@ class AttachmentTurn:
         if effective_visible.strip():
             self.folded.append(effective_visible)
         self.final_parts = payload
+        if kind != "mint":
+            # An answer right after a plan's refusal: the plan was not made,
+            # and its card says why, never a silent drop under the answer.
+            self._plan_not_made()
         return BREAK
 
     def _asks_for_the_block(self, result: dict, parts) -> bool:

@@ -316,9 +316,9 @@ class NotRun(str):
 
 # The mutate tools _mint_proposal dispatches (dev/73). A streamed round holds
 # back a request block that names one and fails to parse, never showing it
-# (#245: the params of a write are a whole source file), and a request for
-# one the turn never ran gets a card, never a silent drop under the reply's
-# confident prose.
+# (#245: the params of a write are a whole source file), and a turn that ends
+# on a request for one it could not make shows a card, never a silent drop
+# under the reply's confident prose.
 MUTATE_PROPOSAL_TOOLS = frozenset({
     "node.content.write",
     "node.settings.write",
