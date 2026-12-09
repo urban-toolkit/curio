@@ -508,20 +508,32 @@ def request_defaults(modules: list) -> list:
     return found
 
 
+def _with_its_classes(node) -> list:
+    """The nodes of *node*'s own (:func:`_own_nodes`), with those of each
+    class among them, and of each class in those: all that runs where
+    *node* runs, but a function's."""
+    found = list(_own_nodes(node))
+    classes = [child for child in found if isinstance(child, ast.ClassDef)]
+    while classes:
+        body = list(_own_nodes(classes.pop()))
+        found += body
+        classes += [child for child in body if isinstance(child, ast.ClassDef)]
+    return found
+
+
 def request_named(modules: list) -> list:
     """Each function of *modules* that names the request's account
     (``reads.FOR_THE_REQUEST``), as :func:`_names_the_request` finds it, by
-    its qualified name, a module's top, the bodies of its classes among it,
-    by the module's name, but those :data:`NAMES_THE_REQUEST` lists. A
-    function that names it hands it on, to a method through ``self`` among
-    others, whose call :func:`scan` does not check: called on a thread that
-    serves no request, it would make its read for no account, so only one
-    :data:`REQUEST_SERVED` lists may."""
+    its qualified name, a module's top by the module's name, the body of a
+    class counted where the class is, but those :data:`NAMES_THE_REQUEST`
+    lists. A function that names it hands it on, to a method through
+    ``self`` among others, whose call :func:`scan` does not check: called
+    on a thread that serves no request, it would make its read for no
+    account, so only one :data:`REQUEST_SERVED` lists may."""
     found = []
     for module in modules:
-        classes = [node for node in ast.walk(module.tree) if isinstance(node, ast.ClassDef)]
-        scopes = [(None, [node for owner in (module.tree, *classes) for node in _own_nodes(owner)])]
-        scopes += [(function, _own_nodes(function.node)) for function in module.functions]
+        scopes = [(None, _with_its_classes(module.tree))]
+        scopes += [(function, _with_its_classes(function.node)) for function in module.functions]
         for function, nodes in scopes:
             where = function.qualified if function else module.name
             if where not in NAMES_THE_REQUEST and any(
@@ -739,9 +751,10 @@ def test_the_request_check_finds_the_requests_account_named_in_each_form():
     to a method through ``self`` by a function that imports its module, as
     the Data Catalog's preview does, imported by its name with ``as`` and
     handed on in a ``**`` dict, handed on by place, or assigned to a name,
-    or named at a module's top or in a class's body, is found; ``reads``'
-    own, which :data:`NAMES_THE_REQUEST` lists, and an account handed on by
-    its parameter's name, are not."""
+    or named at a module's top, in a class's body there, or in the body of
+    a class a function holds, counted as the function's, is found;
+    ``reads``' own, which :data:`NAMES_THE_REQUEST` lists, and an account
+    handed on by its parameter's name, are not."""
     found = request_named(_of({
         "app.method": "class Pages:\n"
                       "    def _page(self, path, *, account):\n"
@@ -759,6 +772,11 @@ def test_the_request_check_finds_the_requests_account_named_in_each_form():
                         "    return reader.page(path, account=whom)\n",
         "app.top": "from utk_curio.backend.app import reads\nWHOM = reads.FOR_THE_REQUEST\n",
         "app.body": "from utk_curio.backend.app import reads\nclass Pages:\n    whom = reads.FOR_THE_REQUEST\n",
+        "app.nested": "def pages():\n"
+                      "    from utk_curio.backend.app import reads\n"
+                      "    class Pages:\n"
+                      "        whom = reads.FOR_THE_REQUEST\n"
+                      "    return Pages\n",
         "app.handed": "def page(reader, path, *, account):\n    return reader.page(path, account=account)\n",
         "utk_curio.backend.app.reads": "FOR_THE_REQUEST = object()\n"
                                        "def read(kind, files, *, account=FOR_THE_REQUEST):\n"
@@ -768,7 +786,8 @@ def test_the_request_check_finds_the_requests_account_named_in_each_form():
     }))
 
     assert sorted(found) == [
-        "app.assigned.page", "app.body", "app.method.Pages.page", "app.name.page", "app.place.page", "app.top",
+        "app.assigned.page", "app.body", "app.method.Pages.page", "app.name.page", "app.nested.pages",
+        "app.place.page", "app.top",
     ]
 
 
