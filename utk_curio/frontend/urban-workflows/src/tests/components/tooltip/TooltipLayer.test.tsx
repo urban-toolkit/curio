@@ -25,8 +25,11 @@
  * with the events a browser sends for a mouse: pointer events, then their
  * mouse twins.
  */
+import fs from "fs";
+import path from "path";
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { declaredValue } from "../../_support/cssRules";
 import { TooltipLayer } from "../../../components/tooltip/TooltipLayer";
 import { resetTooltipStore } from "../../../components/tooltip/tooltipStore";
 import { useTooltipContent } from "../../../components/tooltip/useTooltipContent";
@@ -289,6 +292,30 @@ describe("the one Curio tooltip", () => {
       moveTo(document.body);
       await advance(99);
       expect(said()).toBe("Pin to dashboard");
+      await advance(1);
+      expect(shown()).toHaveLength(0);
+      expect(describedBy(button)).toEqual([]);
+    });
+
+    test("it lets the pointer through: from its target to the tooltip's box, it hides 100 ms after", async () => {
+      setup(<button data-tooltip="From Summarize: 2 values, a tuple">i</button>);
+      const button = screen.getByText("i");
+      moveTo(button);
+      await advance(400 + FRAME);
+      const tip = tooltip() as HTMLElement;
+      // Jest maps the stylesheet's classes to their names, so its rules are
+      // read from the stylesheet: of the classes the tooltip carries, the one
+      // that says lets the pointer through, and no inline style takes it back.
+      const css = fs.readFileSync(path.resolve(__dirname, "../../../components/tooltip/TooltipLayer.module.css"), "utf8");
+      const declared = Array.from(tip.classList)
+        .map((name) => declaredValue(css, `.${name}`, "pointer-events"))
+        .filter((value) => value !== undefined);
+      expect(declared).toEqual(["none"]);
+      expect(["", "none"]).toContain(tip.style.pointerEvents);
+      // Where the tooltip lies, the pointer is off its target: it goes as from anywhere else.
+      moveTo(tip);
+      await advance(99);
+      expect(said()).toBe("From Summarize: 2 values, a tuple");
       await advance(1);
       expect(shown()).toHaveLength(0);
       expect(describedBy(button)).toEqual([]);
