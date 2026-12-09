@@ -13,6 +13,7 @@ the CI image runs them, started as the system's first account with
 """
 
 import contextlib
+import importlib
 import json
 import os
 import stat
@@ -27,7 +28,7 @@ import pytest
 EXEC_USER = "curio-exec"
 
 try:  # pragma: no cover - probe
-    import pyseccomp  # noqa: F401
+    importlib.import_module("pyseccomp")
 
     HAS_PYSECCOMP = True
 except Exception:  # pragma: no cover - probe
