@@ -474,6 +474,24 @@ def test_an_add_into_an_account_not_handed_over_yet_says_so_and_puts_nothing(con
     assert _runs_held(TO) == [], f"a refused add left runs' folders: {_runs_held(TO)}"
 
 
+def test_a_publish_from_an_account_not_handed_over_yet_says_so_and_keeps_nothing(confined, tmp_path):
+    """A publish of a dataset whose rows name a run's folder of an account
+    whose folder the server's start has not handed to its system account yet
+    refuses with 409, in words that say the server is handing each account
+    its files as it starts: the run's folder is never read as nothing to
+    bring, and nothing is kept for the dataset."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    _run(FROM, confined)
+    _not_handed_over_yet(FROM, confined)
+    entry = _rows(tmp_path / "catalog")
+
+    refused = _refusal(lambda: carry.publish(FROM, entry))
+
+    assert refused == ("FilesNotCopied", 409, f"The files of Rows{NOT_HANDED_OVER}"), refused
+    assert _held_whole(carry.companion(entry.name)) is None, "a refused publish kept files for the dataset"
+
+
 def test_a_derived_file_of_an_account_not_handed_over_yet_answers_503_in_words_that_say_so(confined, tmp_path):
     """A file a run derived, looked for in the media folder of an account
     whose folder the server's start has not handed to its system account
