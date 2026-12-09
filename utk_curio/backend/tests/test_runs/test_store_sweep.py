@@ -39,6 +39,8 @@ def test_the_store_is_asked_to_forget_what_it_made_before_the_kept_days(app, mon
 
 
 def test_the_six_hour_sweep_sweeps_the_store_after_the_kept_outputs(app, monkeypatch):
+    from utk_curio.backend.app.datasets.install import media_grants
+
     done = []
     timers = []
 
@@ -52,16 +54,22 @@ def test_the_six_hour_sweep_sweeps_the_store_after_the_kept_outputs(app, monkeyp
 
     monkeypatch.setattr(kept, "prune_quietly", lambda: done.append("kept outputs"))
     monkeypatch.setattr(kept, "sweep_store_quietly", lambda: done.append("store"))
-    monkeypatch.setattr("utk_curio.backend.config._is_testing", lambda: False)
+    monkeypatch.setattr(kept, "sweep_kept_media_quietly", lambda: done.append("runs' folders"))
+    monkeypatch.setattr(media_grants, "open_saved_outputs_quietly", lambda: done.append("saved outputs"))
     monkeypatch.setattr(kept, "_prune_timer", None)
     monkeypatch.setattr(kept.threading, "Timer", Timer)
 
-    kept.start_prune_scheduler(app)
+    # The scheduler starts only outside the test rig. The flag also picks the
+    # state folder (``curio_root``), so it is off only while the scheduler
+    # starts.
+    with monkeypatch.context() as starting:
+        starting.setattr("utk_curio.backend.config._is_testing", lambda: False)
+        kept.start_prune_scheduler(app)
     first_after, sweep = timers[0]
     sweep()
 
     assert first_after == 60
-    assert done == ["kept outputs", "store"]
+    assert done == ["kept outputs", "store", "runs' folders", "saved outputs"]
     assert timers[1][0] == kept.PRUNE_INTERVAL_HOURS * 3600
 
 
