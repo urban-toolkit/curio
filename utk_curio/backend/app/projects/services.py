@@ -2267,6 +2267,7 @@ def build_standalone_dashboard(
     the process the copy belongs to. ``None`` for anyone else and for a new
     dataflow.
     """
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.backend.app.projects.dashboard_payload import (
         DEFAULT_PAYLOAD_LIMIT_BYTES,
         build_dashboard_payload,
@@ -2278,11 +2279,13 @@ def build_standalone_dashboard(
     )
     detail = loaded["project"]
     # The dataflow's nodes are what the owner's packages declare, and its
-    # outputs are read for her account. A dataflow of no row names no owner:
-    # its outputs are read for no account, as its viewer's outputs are then
-    # (``runs/viewer_routes._owner_of``).
+    # outputs are read for her account, as the dashboard's own steps run
+    # (``runs/viewer_routes._reader_of``). A dataflow of no row names no
+    # owner: its outputs are read for no account, as its viewer's outputs
+    # are then (``runs/viewer_routes._owner_of``).
     project = _dashboard_row(project_id)
     owner_key = _owner_user_dir_key(project) if project is not None else None
+    reader = read_account(owner_key, dataflow_id=project_id, viewers_step=True)
 
     def saved_path_of(filename: str):
         saved = saved_output_of(project_id, filename)
@@ -2292,8 +2295,8 @@ def build_standalone_dashboard(
         spec=loaded["spec"],
         output_refs=loaded["outputs"],
         missing_refs=loaded.get("missing_outputs", ()),
-        fetch_envelope=fetch_envelope or _dashboard_envelope_reader(saved_path_of, account=owner_key),
-        fetch_raster=fetch_raster or _dashboard_raster_reader(saved_path_of, account=owner_key),
+        fetch_envelope=fetch_envelope or _dashboard_envelope_reader(saved_path_of, account=reader),
+        fetch_raster=fetch_raster or _dashboard_raster_reader(saved_path_of, account=reader),
         meta={
             "projectId": project_id,
             "name": getattr(detail, "name", None),
@@ -2347,7 +2350,7 @@ def dashboard_media_links(project_id: str, file_name: str, files, *, visitor: Op
     )
     owner_key = _owner_user_dir_key(project)
     tiles_read = dashboard_source_node_ids(loaded["spec"], TemplateGrammars.for_account(owner_key))
-    named = media_refs(_a_tiles_output(project_id, file_name, loaded, tiles_read, account=owner_key))
+    named = media_refs(_a_tiles_output(project_id, file_name, loaded, tiles_read, owner=owner_key))
     links = []
     for asked in files:
         ref = (asked["datasetId"], asked["fileId"], asked.get("kept") or None)
@@ -2357,14 +2360,18 @@ def dashboard_media_links(project_id: str, file_name: str, files, *, visitor: Op
     return links
 
 
-def _a_tiles_output(project_id: str, file_name: str, loaded: dict, tiles_read, *, account) -> dict:
+def _a_tiles_output(project_id: str, file_name: str, loaded: dict, tiles_read, *, owner) -> dict:
     """*file_name* as ``/get`` sends it, when a pinned tile reads it: a saved
     output of a node in *tiles_read* that *loaded*, the dataflow as its
-    dashboard shows it, lists, or what a run of the dashboard kept for one,
-    shared with every page, read for *account*, the dataflow's owner's.
-    :class:`NotFoundError` for anything else."""
+    dashboard shows it, lists, read for *owner*, the dataflow's owner's
+    key, as the dashboard's own steps run; or what a run of the dashboard
+    kept for one, shared with every page, read for the account its step ran
+    as (``runs/viewer_routes._reader_of``). :class:`NotFoundError` for
+    anything else."""
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.backend.app.runs import viewer
     from utk_curio.backend.app.runs.service import RunError
+    from utk_curio.backend.app.runs.viewer_routes import _reader_of
 
     saved = next((ref for ref in loaded["outputs"] if ref.get("filename") == file_name), None)
     if saved is not None:
@@ -2375,8 +2382,9 @@ def _a_tiles_output(project_id: str, file_name: str, loaded: dict, tiles_read, *
             found = saved_output_of(project_id, filename)
             return found.path if found is not None else None
 
+        reader = read_account(owner, dataflow_id=project_id, viewers_step=True)
         try:
-            return _dashboard_envelope_reader(saved_path_of, account=account)(file_name)
+            return _dashboard_envelope_reader(saved_path_of, account=reader)(file_name)
         except Exception as exc:  # noqa: BLE001 - the page asks again
             raise ProjectError("This output could not be read; try again in a moment.", 503) from exc
     try:
@@ -2385,13 +2393,13 @@ def _a_tiles_output(project_id: str, file_name: str, loaded: dict, tiles_read, *
         raise repo.NotFoundError("No such output on this dashboard.") from exc
     if entry.private_to is not None or entry.node_id not in tiles_read:
         raise repo.NotFoundError("No tile of this dashboard reads that output.")
-    return _kept_output_envelope(file_name, entry.session_id, account=account)
+    return _kept_output_envelope(file_name, entry.session_id, account=_reader_of(project_id, entry))
 
 
 def _kept_output_envelope(file_name: str, session_id: str, *, account) -> dict:
     """The kept output *file_name* as ``/get`` sends it, read in the session
-    that made it for *account*, the dataflow's owner's, as the dashboard's
-    output routes read it (``runs/viewer_routes._owner_of``)."""
+    that made it for *account*, the account its step ran as, as the
+    dashboard's output routes read it (``runs/viewer_routes._reader_of``)."""
     from utk_curio.backend.app.api.routes import SANDBOX_GET_TIMEOUT, _sandbox_call
 
     resp = _sandbox_call(

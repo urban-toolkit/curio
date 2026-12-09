@@ -1063,12 +1063,13 @@ def _joined(threads, seconds):
     return not any(thread.is_alive() for thread in threads)
 
 
-def _node_account(user_key=None, library_keys=None):
+def _node_account(user_key=None, library_keys=None, visitor=False):
     """What a JavaScript run's Node switches to, ``{"uid", "gid", "groups",
     "nproc"}``, or None where Node runs as the sandbox does: the system
     account of the account the run is for, *user_key*, with the execution
     account's group and the group of each account whose files the run reads,
-    *library_keys*, as an isolated Python run of that account switches
+    *library_keys*, or for a hosted guest's run, which *visitor* marks, the
+    hosted guests' own, as an isolated Python run switches
     (``runner.run_identity``), and the limit on that account's processes
     such a run has (``nproc``, ``CURIO_EXEC_NPROC``).
 
@@ -1093,7 +1094,7 @@ def _node_account(user_key=None, library_keys=None):
     # has for no execution account at all.
     pwd.getpwnam(name)
     config = runner.IsolationConfig.from_environment()
-    identity = runner.run_identity(config, user_key, library_keys)
+    identity = runner.run_identity(config, user_key, library_keys, visitor=visitor)
     return None if identity is None else {**identity, "nproc": config.limits["nproc"]}
 
 
@@ -1202,7 +1203,7 @@ def _end_node_run(proc, threads, stop, node_type, mark, since):
 
 
 def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, inputs_json=None,
-                  user_key=None, library_keys=None):
+                  user_key=None, library_keys=None, visitor=False):
     """Run JavaScript in one Node.js subprocess, the way a JS node runs.
 
     The code is wrapped by ``util/js_wrapper.mjs`` with each of *inputs*,
@@ -1227,7 +1228,8 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
 
     Where an isolated Python run of the account *user_key* would switch to
     that account's system account, Node runs as it, with the groups of the
-    accounts whose files the run reads, *library_keys*
+    accounts whose files the run reads, *library_keys*, or as the hosted
+    guests' own for a hosted guest's run, which *visitor* marks
     (:func:`_node_account`), with a HOME and TMPDIR of its own
     (:func:`_node_home`), the account's USER and LOGNAME, its mask and its
     limit on processes. There a run that names no account does not start
@@ -1253,7 +1255,7 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
     # zygote: Node never runs as the sandbox in the account's place. Nor
     # does a run that names no account, where each runs as its own.
     try:
-        account = _node_account(user_key, library_keys)
+        account = _node_account(user_key, library_keys, visitor)
     except KeyError:
         refused = (
             f"Curio did not start Node.js: the execution account {os.environ.get('CURIO_EXEC_USER')!r} "
@@ -1811,14 +1813,18 @@ def _js_dataset(art_id, node_type, session_id, read_isolation):
 
 
 def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, session_id=None, save_dataset=True,
-                    input_slots=None, saved_paths=None, read_isolation=None, user_key=None, library_keys=None):
+                    input_slots=None, saved_paths=None, read_isolation=None, user_key=None, library_keys=None,
+                    visitor=False):
     """
     Execute user JavaScript code in an isolated Node.js subprocess.
 
     user_key, library_keys: the account the run is for and those whose files
     it reads for it, as ``/exec`` takes them: the process that prepares its
     inputs runs as that account's system account (``reads.read``), and so
-    does Node (:func:`run_js_script`).
+    does Node (:func:`run_js_script`). visitor: a hosted guest's run of the
+    shared guest account (``accounts.hosted_guests_run``), whose inputs are
+    read for the hosted guests' account (``accounts.VISITORS_KEY``) and whose
+    Node runs as it, in the launch folder as every account's does.
 
     file_path: the node's input, as :func:`execute_code` takes it.
 
@@ -1858,6 +1864,7 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     import traceback
 
     from utk_curio.sandbox import reads
+    from utk_curio.sandbox.isolation import accounts
     from utk_curio.sandbox.reads.geo_open import ReadInAChild, in_a_child_only
     from utk_curio.sandbox.util.parsers import (
         load_artifact, save_to_duckdb, detect_kind,
@@ -1912,7 +1919,8 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                 return None
             return _js_inputs_in_a_child(
                 file_path, data_type, input_slots, session_id, saved_paths, isolation,
-                user_key=user_key, library_keys=library_keys,
+                user_key=accounts.VISITORS_KEY if accounts.hosted_guests_run(visitor, user_key) else user_key,
+                library_keys=library_keys,
             )
 
         # A read's KeyError, or a read refused in words, fails the run as
@@ -1958,7 +1966,7 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
 
         result_json, user_log_lines, stderr_lines = run_js_script(
             code, inputs, cwd=cwd, node_type=node_type, t0=t0, user_key=user_key, library_keys=library_keys,
-            **({'inputs_json': prepared[1]} if prepared else {}),
+            visitor=visitor, **({'inputs_json': prepared[1]} if prepared else {}),
         )
 
         stderr_text = '\n'.join(stderr_lines)

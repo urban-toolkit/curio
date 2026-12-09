@@ -326,11 +326,14 @@ def run_account(user_key: str | None, project_id: str | None, acting_user) -> tu
     dataflow *project_id*, whose owner's key *user_key* is, is made for,
     *acting_user*'s when one acts, else *user_key*, and the owners whose files
     it reads for it, as :func:`run_through_node` names them to the sandbox
-    (:func:`_acting_store`). What a read of that run's outputs is made for."""
+    (:func:`_acting_store`). What a read of that run's outputs is made for:
+    for a hosted guest's run, the hosted guests' account, which it runs as
+    (``exec_collections.read_account``)."""
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.backend.app.execution.node_exec import library_keys_of
 
     acting_key, owners = _acting_store(user_key, project_id, acting_user)
-    return acting_key or user_key, library_keys_of(owners).get("library_keys", [])
+    return read_account(acting_key or user_key), library_keys_of(owners).get("library_keys", [])
 
 
 @contextlib.contextmanager
@@ -528,6 +531,7 @@ def run_through_node(
     # For an editor the owner invited: the packages and models the dataflow
     # uses, read from the owner's store as the editor's Play reads them.
     acting_key, owners = _acting_store(user_key, project_id, acting_user)
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account, visitor_field
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.execution import run_text
     from utk_curio.backend.app.execution.node_exec import library_keys_of
@@ -543,9 +547,10 @@ def run_through_node(
     # nothing of what it read, is not known.
     ran_by = acting_key or exec_user_key or user_key
     # What each picked value is read for: the account each node's run below
-    # is for (its ``sandbox_key``), and for an editor the owner invited, hers
-    # after his (``node_exec.library_keys_of``).
-    read_key = acting_key or exec_user_key
+    # is for (its ``sandbox_key``), the hosted guests' for a hosted guest's,
+    # as it is marked, and for an editor the owner invited, hers after his
+    # (``node_exec.library_keys_of``).
+    read_key = read_account(acting_key or exec_user_key)
     read_owners = library_keys_of(owners).get("library_keys", [])
     slice_reads = None if secrets else run_text.reads(
         list(dataset_paths or {}), list(collections or {}),
@@ -632,6 +637,10 @@ def run_through_node(
         sandbox_key = acting_key or exec_user_key
         if sandbox_key:
             payload["user_key"] = sandbox_key
+        # A hosted guest's run, in either language, on whatever thread it
+        # runs, is marked theirs, for the sandbox to run as the hosted guests'
+        # own system account.
+        payload.update(visitor_field(sandbox_key))
         payload.update(library_keys_of(owners))
         if secrets:
             # dev/116: the connection keys the candidate names, resolved by the

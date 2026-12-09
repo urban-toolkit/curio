@@ -26,7 +26,8 @@ request for a run already going joins it. The files a step derives from a
 collection's files (an overlay, a video's frame) are kept with its output, in
 a folder of the step's own in the owner's media folder, as every run's are
 (``media_dirs.derived_root``), whose name the URLs of its rows carry, and
-whoever the step serves: its kept output serves every visitor. Their bytes
+on a hosted guest's own copy's or new dataflow's dashboard, which serves them
+alone, in their own folder there. Their bytes
 count in the output's size, toward the dashboard's budget. A step that reads
 an earlier step's output keeps naming that step's folder
 (``kept.folders_named_by``), since its rows may hand on the files there.
@@ -39,7 +40,8 @@ their own copy's once they have one (``projects/visitor_copies.py``,
 ``dashboard_copy``): a run of it plans the copy, the dataflow's saved outputs
 standing in only for the nodes the copy makes as the dataflow does
 (:func:`made_as_saved`); its steps read the guest's own datasets, as the
-guest's plays do, the request's sign-in served on their threads; and what it
+guest's plays do, the request's sign-in served on their threads, and run as
+hosted guests' runs do (``exec_collections.visitors_run``); and what it
 keeps is kept on the copy, which no other visitor's dashboard reads. Its page
 names the copy, made or not yet, as the guest's canvas does
 (``dashboard_copy_id``), and from the guest's first visit its runs are a
@@ -581,6 +583,7 @@ def _run_events(
     ``failed``, or as it stops on an error, failed."""
     from contextlib import nullcontext
 
+    from utk_curio.backend.app.discovery.application.exec_collections import run_visitor
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.execution import node_exec
     from utk_curio.backend.app.execution.run_engine import run_events
@@ -625,7 +628,7 @@ def _run_events(
             # journal (``record_runtime_outcome``) and installs nothing.
             node_id=None, input=call.input, dataflow_id=project_id, node_name=step.label,
             save_output_dataset=False, input_slots=call.slots,
-            kept_on=kept_on if kept_on != project_id else None, kept_media=kept_media,
+            kept_on=kept_on if kept_on != project_id else None, kept_media=kept_media, viewers_step=True,
         )
         run_node = node_exec.execute_js_node if call.engine == "javascript" else node_exec.execute_python_node
         try:
@@ -646,8 +649,11 @@ def _run_events(
                 kept_on, step.node_id, key, session_id, output, private,
                 media_folders=folders,
                 # A viewer's step derives in the account's own folder of
-                # runs, whoever it serves (exec_collections.media_dir_for).
-                media_bytes=media_dirs.kept_bytes(user_key, media_dirs.derived_names(kept=kept_media)),
+                # runs, or in that of the hosted guest it serves, on their own
+                # copy's or new dataflow's dashboard (exec_collections.media_dir_for).
+                media_bytes=media_dirs.kept_bytes(
+                    user_key, media_dirs.derived_names(run_visitor(user_key), kept=kept_media),
+                ),
             )
             if ids is None:
                 with unkept_lock:
@@ -661,13 +667,14 @@ def _run_events(
     def read(step, input_ref, slot):
         # The value on one of the step's circles, for a dataset widget it
         # picks, read as the step's own run reads that input: as the
-        # dataflow's own, in a kept session of the step's (execute above).
+        # dataflow's own, in a kept session of the step's, for the account
+        # the step runs as (execute above).
         owner = db.session.get(User, owner_id)
         node_run = node_exec.NodeRun(
             code="", node_type=step.node_type, node_id=None, input=input_ref, dataflow_id=project_id,
             node_name=step.label, save_output_dataset=False,
             input_slots=tuple(plan.spec.input_slots(step.node_id)) or None,
-            kept_on=kept_on if kept_on != project_id else None,
+            kept_on=kept_on if kept_on != project_id else None, viewers_step=True,
         )
         return node_exec.input_value(owner, new_session_id(), node_run, slot)
 

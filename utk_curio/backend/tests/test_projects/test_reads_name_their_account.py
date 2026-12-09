@@ -106,7 +106,9 @@ def test_a_dashboards_read_names_the_dataflows_owner(client, user_and_token, mon
 
     owner, owner_token = user_and_token
     dataflow = _dataflow(client, owner_token)
-    monkeypatch.setattr(viewer, "dashboard_output", lambda *args: types.SimpleNamespace(session_id="kept-1"))
+    monkeypatch.setattr(
+        viewer, "dashboard_output", lambda *args: types.SimpleNamespace(session_id="kept-1", project_id=dataflow),
+    )
     sent = _sent(monkeypatch)
 
     resp = client.get(f"/api/projects/{dataflow}/dashboard/outputs/raster", query_string={"fileName": "a1"})

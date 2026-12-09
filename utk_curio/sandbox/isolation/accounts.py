@@ -12,8 +12,17 @@ uid, and gid                    whose
 2,000,000                       the shared guest account (key ``guest``)
 2,000,000 + n                   the account whose user id is n (key ``"n"``)
 18,777,215 (:data:`NO_ACCOUNT`)  a build or a read no account asked for
-18,777,216 to 35,554,431        kept for hosted guests' runs
+18,777,216 (:data:`VISITORS`)    every hosted guest's runs and reads (:func:`visitors`)
+18,777,217 to 35,554,431        kept for hosted guests' runs
 ==============================  =============================================
+
+Every hosted guest, a guest of a Curio started with ``--deploy``, signs in to
+the shared guest account. Their runs run as :data:`VISITORS`, all of them,
+apart from the account's own runs, an example's dashboard's steps, which run
+as the account; the backend says which run is a hosted guest's
+(``exec_collections.visitors_run``). So do the reads made for them, which
+name the hosted guests' account by :data:`VISITORS_KEY`, so they open what
+those runs wrote.
 
 Accounts apply where node code runs forked with an execution account
 (``CURIO_EXEC_USER``, looked up by name) and the server can switch accounts.
@@ -42,6 +51,9 @@ LAST_USER_ID = 16_777_214
 
 #: The uid of a pip build or a read that no account asked for.
 NO_ACCOUNT = BASE + LAST_USER_ID + 1
+
+#: The uid every hosted guest's run switches to (:func:`visitors`).
+VISITORS = NO_ACCOUNT + 1
 
 #: The last uid of the range, the hosted guests' part included.
 LAST = 35_554_431
@@ -129,6 +141,23 @@ def no_account(*, execution_gid) -> dict:
     return {"uid": NO_ACCOUNT, "gid": NO_ACCOUNT, "groups": [execution_gid]}
 
 
+def visitors(*, execution_gid) -> dict:
+    """What a hosted guest's run, or a read made for one, switches to:
+    :data:`VISITORS`, with the execution account's group and the shared
+    guest account's, whose files it reads by name as an invited editor's run
+    reads its owner's (:func:`groups_for`)."""
+    return {"uid": VISITORS, "gid": VISITORS, "groups": [execution_gid, BASE]}
+
+
+def hosted_guests_run(mark, key) -> bool:
+    """Whether a run is a hosted guest's, which runs as :data:`VISITORS`
+    (:func:`visitors`): the backend marks it so (*mark*, the ``visitor`` of
+    the body ``/exec`` or ``/execJs`` is sent, which counts only when it is
+    exactly ``True``), and it is a run of the shared guest account
+    (:data:`GUEST_KEY`, *key*). Any other run is its own account's."""
+    return mark is True and key == GUEST_KEY
+
+
 def refusal(given, *, execution) -> str | None:
     """Why a run may not switch to *given*, an identity as :func:`identity`
     makes one, in words; None when it may. *execution* is ``(uid, gid)`` of
@@ -167,6 +196,12 @@ def run_environment(uid, folder) -> dict:
 #: for in: its key, then the key of each account whose files it reads for
 #: it, as a node run of the same request names them, separated by commas.
 ACCOUNT_HEADER = "X-Curio-Account"
+
+#: The key a read the backend makes for a hosted guest names in
+#: :data:`ACCOUNT_HEADER`: the hosted guests' own account, whose runs made
+#: what it reads (:func:`visitors`, ``exec_collections.read_account``). It
+#: names no account's folder, and no run names it.
+VISITORS_KEY = "visitors"
 
 
 def header_of(key, owners=()) -> str:

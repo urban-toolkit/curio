@@ -374,13 +374,14 @@ def _output_read(project_id: str):
 
 def _output_reader(project_id: str) -> dict:
     """Whom a read on this dataflow's canvas is made for, as a run of the
-    caller's on it is: the caller's account, and for an editor its owner
+    caller's on it is: the caller's account, the hosted guests' own for a
+    hosted guest (``routes.signed_in_reader``), and for an editor its owner
     invited, the owner's after it (``node_exec.library_keys_of``)."""
-    from utk_curio.backend.app.api.routes import signed_in_key
+    from utk_curio.backend.app.api.routes import signed_in_reader
     from utk_curio.backend.app.execution.node_exec import library_keys_of, owners_packages_for
 
     owners = library_keys_of(owners_packages_for(g.user, project_id)).get("library_keys", [])
-    return {"account": signed_in_key(), "owners": owners}
+    return {"account": signed_in_reader(), "owners": owners}
 
 
 @projects_bp.route("/<project_id>/outputs/get", methods=["GET"])

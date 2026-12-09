@@ -317,6 +317,16 @@ def signed_in_key():
     return exec_user_key(getattr(g, "user", None))
 
 
+def signed_in_reader():
+    """The account a read the request in hand asks for is made for: the
+    account signed in (:func:`signed_in_key`), or, for a hosted guest, the
+    hosted guests' own, whose runs made what they read
+    (``exec_collections.read_account``)."""
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
+
+    return read_account(signed_in_key())
+
+
 @bp.route('/get', methods=['GET'])
 @require_auth
 def get_file():
@@ -324,7 +334,7 @@ def get_file():
 
     if not file_name:
         return 'No artifact id specified', 400
-    return relay_artifact(file_name, _read_session(file_name), account=signed_in_key())
+    return relay_artifact(file_name, _read_session(file_name), account=signed_in_reader())
 
 
 def _sandbox_read_params(file_name, session_id, saved_path):
@@ -390,7 +400,7 @@ def get_file_preview():
 
     if not file_name:
         return 'No artifact id specified', 400
-    return relay_preview(file_name, _read_session(file_name), account=signed_in_key())
+    return relay_preview(file_name, _read_session(file_name), account=signed_in_reader())
 
 
 def relay_preview(file_name, session_id, saved_path=None, *, account=None, owners=()):
@@ -426,7 +436,7 @@ def get_raster():
 
     if not file_name:
         return 'No artifact id specified', 400
-    return relay_raster(file_name, _read_session(file_name), account=signed_in_key())
+    return relay_raster(file_name, _read_session(file_name), account=signed_in_reader())
 
 
 def relay_raster(file_name, session_id, saved_path=None, *, account=None, owners=()):

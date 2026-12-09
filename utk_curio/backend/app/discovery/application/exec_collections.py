@@ -15,7 +15,7 @@ from utk_curio.backend.app.datasets.domain.code_refs import (
 
 def resolve_exec_collections(
     code: str, user_key: str | None, *, user=None, dataflow_id: str | None = None,
-    kept: str | None = None, viewers_step: bool = False,
+    kept: str | None = None,
 ) -> tuple[dict, str | None]:
     """Where the files of each collection *code* reads are, for this execution.
 
@@ -38,13 +38,12 @@ def resolve_exec_collections(
     that names no dataflow reads.
 
     *kept* names the run's folder (``media_dirs.kept_media_name``), a fresh
-    one when it is not given; *viewers_step* says the run is a dashboard
-    viewer's step (:func:`media_dir_for`).
+    one when it is not given (:func:`media_dir_for`).
     """
     if not user_key:
         return {}, None
     try:
-        media_dir = media_dir_for(user_key, kept=kept, viewers_step=viewers_step)
+        media_dir = media_dir_for(user_key, kept=kept)
         ids = collection_ids_in_code(code, limit=MAX_DATASET_IDS)
         if not ids:
             return {}, media_dir
@@ -54,7 +53,7 @@ def resolve_exec_collections(
         return {}, None
 
 
-def media_dir_for(user_key: str | None, *, kept: str | None = None, viewers_step: bool = False) -> str | None:
+def media_dir_for(user_key: str | None, *, kept: str | None = None) -> str | None:
     """The run's own folder, where a node run under *user_key* writes the
     frames, clips and overlays it derives (``media_dirs.derived_root``),
     named *kept* (``media_dirs.kept_media_name``), or afresh, after a session
@@ -65,26 +64,67 @@ def media_dir_for(user_key: str | None, *, kept: str | None = None, viewers_step
     never names the collection itself. A run that serves a hosted guest, in
     their request or on a thread of its own (``visitor_copies.media_visitor``),
     has its folder in that guest's own, which the media route reads for that
-    guest alone. A dashboard viewer's step (*viewers_step*) has its folder in
-    the account's, whoever it serves: its kept output serves every visitor."""
+    guest alone: a step of their own copy's or own new dataflow's dashboard
+    among them. An example's dashboard's step serves none: its folder is the
+    account's, and its kept output serves every visitor."""
     if not user_key:
         return None
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.common.kept_sessions import new_session_id
 
     name = kept if kept is not None else media_dirs.kept_media_name(new_session_id())
-    return str(media_dirs.derived_root(user_key, run_visitor(user_key, viewers_step=viewers_step), kept=name))
+    return str(media_dirs.derived_root(user_key, run_visitor(user_key), kept=name))
 
 
-def run_visitor(user_key: str, *, viewers_step: bool = False) -> str | None:
+def run_visitor(user_key: str) -> str | None:
     """The hosted guest in whose own folder a run under *user_key* has its
     folder (:func:`media_dir_for`): the guest it serves, in their request or
-    on a thread of its own (``visitor_copies.media_visitor``); none for a
-    dashboard viewer's step (*viewers_step*), whose folder is the account's
-    whoever it serves."""
+    on a thread of its own (``visitor_copies.media_visitor``)."""
     from utk_curio.backend.app.projects import visitor_copies
 
-    return None if viewers_step else visitor_copies.media_visitor(user_key)
+    return visitor_copies.media_visitor(user_key)
+
+
+def visitors_run(user_key: str | None, *, dataflow_id: str | None = None, viewers_step: bool = False) -> bool:
+    """Whether a run under *user_key* is a hosted guest's, marked for the
+    sandbox to run as the hosted guests' own system account
+    (``isolation/accounts.py``'s ``VISITORS``), apart from the shared guest
+    account (:func:`visitor_field`): every run under that
+    account on a Curio started with ``--deploy``, whoever it serves, but the
+    steps of an example's own dashboard (*viewers_step*, of a dataflow
+    *dataflow_id* that is neither a hosted guest's copy nor their own new
+    dataflow, ``visitor_copies.is_copy``), which run the example's code for
+    every visitor as the account. A run of any other account is its own."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.common.user_storage import GUEST_KEY
+
+    if user_key != GUEST_KEY or config.CURIO_NO_AUTH:
+        return False
+    if not viewers_step:
+        return True
+    from utk_curio.backend.app.projects import visitor_copies
+
+    return visitor_copies.is_copy(dataflow_id)
+
+
+def visitor_field(user_key: str | None, *, dataflow_id: str | None = None, viewers_step: bool = False) -> dict:
+    """What the body of a run under *user_key* sent to the sandbox's
+    ``/exec`` or ``/execJs`` holds to say it is a hosted guest's
+    (:func:`visitors_run`): ``{"visitor": True}``, else nothing."""
+    return {"visitor": True} if visitors_run(user_key, dataflow_id=dataflow_id, viewers_step=viewers_step) else {}
+
+
+def read_account(user_key: str | None, *, dataflow_id: str | None = None, viewers_step: bool = False) -> str | None:
+    """The account a read of what a run under *user_key* made is made for,
+    as ``sandbox_client.sandbox_request`` names it: the hosted guests' own
+    (``accounts.VISITORS_KEY``) for a hosted guest's run (:func:`visitors_run`,
+    *dataflow_id* and *viewers_step* as for that run), so the read opens
+    what their runs wrote, as their runs do; else *user_key*."""
+    from utk_curio.sandbox.isolation import accounts
+
+    if visitors_run(user_key, dataflow_id=dataflow_id, viewers_step=viewers_step):
+        return accounts.VISITORS_KEY
+    return user_key
 
 
 def resolve_collections(

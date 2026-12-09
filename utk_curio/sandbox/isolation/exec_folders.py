@@ -1085,17 +1085,23 @@ def prepare_account_work(path, uid, *, docs=None) -> str:
     """Make the folder of an account, *path* (``exec-scratch/users/<key>``),
     ready for a run of its system account *uid*: the account's, at
     :data:`ACCOUNT_FOLDER_MODE` (:func:`_account_folder_in`), holding its
-    :data:`WORK` folder, its own alone at ``0700``, with a ``docs`` link to
-    *docs* as :func:`prepare_account` lays one, all by descriptor. A link,
-    or anything else that is not a folder, where ``work`` belongs is removed
-    and a folder made in its place. Returns the path of ``work``, where the
-    run works."""
+    :data:`MEDIA` folder, settled as the account's before the run, whoever
+    made it (:func:`_account_media`), so the runs of the editors it invited
+    pass through it to what the server keeps there, and its :data:`WORK`
+    folder, its own alone at ``0700``, with a ``docs`` link to *docs* as
+    :func:`prepare_account` lays one, all by descriptor. A link, or anything
+    else that is not a folder, where ``media`` or ``work`` belongs is removed
+    and a folder made in its place; a ``media`` or ``work`` folder of
+    another owner stops the run (:class:`LinkRefused`). Returns the path of
+    ``work``, where the run works."""
     path = os.fspath(path)
     users_path, key = os.path.split(os.path.abspath(path))
     if os.path.basename(users_path) != USERS:
         raise ValueError(f"not an account's folder: {path}")
     with users_folder(os.path.dirname(users_path)) as users, \
             _account_folder_in(users, key, uid, create=True) as account:
+        with _account_media(account, uid):
+            pass
         try:
             work = account.child(WORK, create=True, mode=0o700, owner=uid, group=uid)
         except LinkRefused:
@@ -1129,6 +1135,39 @@ def _account_folder_in(users: Folder, key, uid, *, create) -> Folder:
     return folder
 
 
+#: The folder of an account's folder that holds what the server keeps for
+#: it, at :data:`MEDIA_MODES` (``media_dirs``).
+MEDIA = "media"
+
+
+def _account_media(account: Folder, uid) -> Folder:
+    """:data:`MEDIA` in *account*, the folder of the account whose system
+    account is *uid*, settled as the account's at ``MEDIA_MODES[0]``
+    (:func:`_settled_folder`), whoever made it, the server or a run of the
+    account under its own mask, so that its group passes through it by
+    name. One of another owner raises :class:`LinkRefused`."""
+    return _settled_folder(account, MEDIA, uid, MEDIA_MODES[0])
+
+
+def _settled_folder(parent: Folder, name, uid, mode) -> Folder:
+    """The folder *name* in *parent*: made when it is not there, a link or
+    anything else that is not a folder there removed and a folder made in
+    its place, and settled as the account *uid*'s at *mode*
+    (:func:`settle_account_folder`), whoever made it. One of another owner
+    raises :class:`LinkRefused`, and is left closed."""
+    try:
+        folder = parent.child(name, create=True, mode=mode, owner=uid, group=uid)
+    except LinkRefused:
+        parent.remove(name)
+        folder = parent.child(name, create=True, mode=mode, owner=uid, group=uid)
+    try:
+        settle_account_folder(folder, uid, mode)
+    except OSError:
+        folder.close()
+        raise
+    return folder
+
+
 def settle_account_folder(folder: Folder, uid, mode) -> None:
     """Make *folder* the account *uid*'s, its group *uid*'s, at *mode*, by
     descriptor: one of this process's own is handed over, and one of any
@@ -1147,6 +1186,41 @@ def settle_account_folder(folder: Folder, uid, mode) -> None:
         os.fchown(folder.fd, uid, uid)
     if stat.S_IMODE(status.st_mode) != mode:
         os.fchmod(folder.fd, mode)
+
+
+#: The folder of the shared guest account's media folder that every hosted
+#: guest's run works in, and that holds each hosted guest's own folder
+#: (``media_dirs.VISITORS``, ``media_dirs.derived_names``).
+VISITORS = "visitors"
+
+
+def prepare_visitors_work(shared_data_dir, uid, *, docs=None) -> str:
+    """Make the hosted guests' folder ready for a run of their system
+    account *uid* (``accounts.VISITORS``): :data:`VISITORS` in the shared
+    guest account's media folder, ``users/guest/media/``, which is settled
+    first as the account's (:func:`_account_media`), so their account passes
+    through it by the account's group, whoever made it; the hosted guests'
+    account's alone at ``0700`` (:func:`_settled_folder`), with a ``docs``
+    link to *docs* as :func:`prepare_account` lays one, all by descriptor.
+    A link, anything else that is not a folder, or a folder of another
+    owner, such as one a run of the shared guest account made, where it
+    belongs is removed with what it holds, and a folder made in its place
+    and settled as theirs; one of another owner there still raises
+    :class:`LinkRefused`, so their run stops. Returns its path, where the
+    run works and makes its run's folder."""
+    from utk_curio.sandbox.isolation import accounts
+
+    with account_own_folder(shared_data_dir, accounts.GUEST_KEY, accounts.BASE, create=True) as guest, \
+            _account_media(guest, accounts.BASE) as media:
+        try:
+            work = _settled_folder(media, VISITORS, uid, 0o700)
+        except LinkRefused:
+            media.remove(VISITORS)
+            work = _settled_folder(media, VISITORS, uid, 0o700)
+        with work:
+            if docs is not None:
+                _link_docs(work, os.fspath(docs))
+            return work.path
 
 
 def new_folder(base_path, prefix, *, owner=None, group=None) -> tuple[Folder, str]:
