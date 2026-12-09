@@ -56,8 +56,9 @@ def _reads_named(monkeypatch, *, details=None) -> list:
 
     named = []
     real = reads.read
-    # What a call that passes no account names: the read's own default.
-    unnamed = getattr(reads, "FOR_THE_REQUEST", None)
+    # What a call that passes no account names: a value of its own, which
+    # no account a test expects equals, whatever the read's default is.
+    unnamed = object()
 
     def read(kind, files, options=None, *, into=None, **made_for):
         account = made_for.get("account", unnamed)
