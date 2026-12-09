@@ -497,31 +497,67 @@ def a_bucket(discovery_dir):
     return load_source_manifest(discovery_dir / BUCKET_SOURCE)
 
 
-#: A key of the bucket's, with characters a URL escapes, and how the service
-#: binds it to the bucket's transport (``CredentialedTransport``): sent in a
-#: header, or as a query key, which the URL a request asks holds.
+#: A key of the bucket's, with characters a URL percent-encodes, and how the
+#: service binds it to the bucket's transport (``CredentialedTransport``):
+#: sent in a header, or as a query key, which the URL a request asks holds.
 KEY_VALUE = "k3y+value/0123=="
 SOURCE_KEYS = {"header-key": f"X-App-Key:{KEY_VALUE}", "query-key": f"?key={KEY_VALUE}"}
 
 
 def _holds_the_key(text: str) -> bool:
     """Whether *text* holds :data:`KEY_VALUE`, as written or as a URL
-    escapes it."""
+    percent-encodes it."""
     return KEY_VALUE in text or quote(KEY_VALUE, safe="") in text
+
+
+def _a_bucket_looked_up_by(manifest, resolver, key, monkeypatch):
+    """A provider of *manifest*'s bucket over the network transport
+    (``S3Storage`` over ``HttpDiscoveryTransport``), whose host the address
+    check looks up with *resolver* (the policy's own lookup), sending the
+    bucket's key as *key* names it, ``header-key`` or ``query-key``
+    (:data:`SOURCE_KEYS`), else none."""
+    from utk_curio.backend.app.common import egress_policy
+    from utk_curio.backend.app.discovery.infrastructure.transport import CredentialedTransport, HttpDiscoveryTransport
+    from utk_curio.backend.app.discovery.providers.s3 import S3Storage
+
+    monkeypatch.setattr(egress_policy, "_default_resolver", resolver)
+    transport = HttpDiscoveryTransport()
+    if key in SOURCE_KEYS:
+        transport = CredentialedTransport.for_source(transport, SOURCE_KEYS[key], manifest)
+    return S3Storage(manifest, transport)
+
+
+def _a_lookup_that_answers(answer):
+    """The lookup of a host that answers as *answer* says:
+    ``a-name-error``, a name that does not resolve, as Python raises it
+    (``socket.gaierror``); ``a-non-public-address``, a private address."""
+    import socket
+
+    def looked_up(_host):
+        if answer == "a-name-error":
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        return ["10.0.0.5"]
+
+    return looked_up
 
 
 def _fetching(manifest, met, number, monkeypatch):
     """A provider of *manifest*'s bucket, which holds ``a.jpg``, whose fetch
     of a file's first bytes meets the error *number* where *met* says:
-    ``in-its-connection``, a connection that cannot be made, raised as
-    requests raises it, and from it as the bucket's transport and the
-    bucket raise theirs (``S3Storage`` over ``HttpDiscoveryTransport``);
+    ``in-its-lookup``, the lookup of the bucket's host, raised as Python
+    raises a lookup's error of the system, through the address check, the
+    bucket's transport and the bucket (``S3Storage`` over
+    ``HttpDiscoveryTransport``), and ``in-its-lookup-with-a-header-key`` and
+    ``in-its-lookup-with-a-query-key``, of a fetch that sends the bucket's
+    key (:data:`SOURCE_KEYS`); ``in-its-connection``, a connection that
+    cannot be made, raised as requests raises it, and from it as the
+    bucket's transport and the bucket raise theirs;
     ``in-its-dial-with-a-header-key`` and ``in-its-dial-with-a-query-key``,
-    the dial of a connection of a fetch that sends the bucket's key
-    (:data:`SOURCE_KEYS`), its host's lookup answering a public address,
-    raised as urllib3 and requests raise it, the URL asked in its words;
-    ``in-its-read``, a read of the file in place, as in a bucket's mount;
-    ``in-its-copy-here``, the file its bytes are written to for the read."""
+    the dial of a connection of a fetch that sends the bucket's key, its
+    host's lookup answering a public address, raised as urllib3 and
+    requests raise it, the URL asked in its words; ``in-its-read``, a read
+    of the file in place, as in a bucket's mount; ``in-its-copy-here``, the
+    file its bytes are written to for the read."""
     import requests
 
     from utk_curio.backend.app.agents.infrastructure import egress
@@ -530,6 +566,12 @@ def _fetching(manifest, met, number, monkeypatch):
     from utk_curio.backend.app.discovery.providers.s3 import S3Storage
 
     unopened = OSError(number, os.strerror(number))
+    if met.startswith("in-its-lookup"):
+        def unlooked(_host):
+            # As Python raises a lookup's error of the system: the error's own number.
+            raise OSError(number, os.strerror(number))
+
+        return _a_bucket_looked_up_by(manifest, unlooked, met.partition("-with-a-")[2], monkeypatch)
     if met in ("in-its-dial-with-a-header-key", "in-its-dial-with-a-query-key"):
         from urllib3.exceptions import MaxRetryError, NewConnectionError
 
@@ -579,6 +621,7 @@ def _fetching(manifest, met, number, monkeypatch):
 class TestIndexingOneFileAtATime:
     @pytest.mark.parametrize("error", ["EMFILE", "ENFILE", "ENOMEM", "ENOTCONN"])
     @pytest.mark.parametrize("met", [
+        "in-its-lookup", "in-its-lookup-with-a-header-key", "in-its-lookup-with-a-query-key",
         "in-its-connection", "in-its-dial-with-a-header-key", "in-its-dial-with-a-query-key", "in-its-read",
         "in-its-copy-here",
     ])
@@ -587,12 +630,12 @@ class TestIndexingOneFileAtATime:
     ):
         """An add of a bucket's image whose first bytes this process cannot
         fetch now, out of open files or memory, or a bucket's mount gone,
-        met in the fetch's connection, a fetch that sends the bucket's key
-        in a header or as a query key among them, in a read of the file in
-        place, or in the copy of those bytes written for the read, fails as
-        an add whose read cannot be made now does, 503
-        ``runner-unavailable``, and writes no row: that says nothing of the
-        file, and adding again reads it."""
+        met in the lookup of the bucket's host or in the fetch's connection,
+        a fetch that sends the bucket's key in a header or as a query key
+        among them, in a read of the file in place, or in the copy of those
+        bytes written for the read, fails as an add whose read cannot be
+        made now does, 503 ``runner-unavailable``, and writes no row: that
+        says nothing of the file, and adding again reads it."""
         import errno
 
         from utk_curio.backend.app.discovery.application import index_collection
@@ -659,6 +702,33 @@ class TestIndexingOneFileAtATime:
         assert error.startswith("a.jpg: could not download from bucket.example: "), error
         assert not _holds_the_key(error), error
 
+    @pytest.mark.parametrize("answer", ["a-name-error", "a-non-public-address"])
+    @pytest.mark.parametrize("key", ["no-key", "header-key", "query-key"])
+    def test_a_buckets_host_that_does_not_resolve_or_is_not_public_is_the_files_probe_error(
+        self, app, discovery_dir, monkeypatch, key, answer,
+    ):
+        """A fetch of a file's first bytes, sending the bucket's key or not,
+        whose lookup of the bucket's host answers, a name that does not
+        resolve or an address that is not public, is that file's
+        ``probe_error``, the address check's refusal in its own words, and
+        the add goes on: only a lookup that cannot be made now fails it."""
+        from utk_curio.backend.app.discovery.application import index_collection
+        from utk_curio.backend.app.discovery.application.scan import MatchedFile
+
+        manifest = a_bucket(discovery_dir)
+        provider = _a_bucket_looked_up_by(manifest, _a_lookup_that_answers(answer), key, monkeypatch)
+        files = [MatchedFile(relpath="a.jpg", size=len(JPEG), mtime=1.0, values={})]
+
+        rows = index_collection.build_rows(manifest, provider, manifest.resources[0], files, account=None)
+
+        assert len(rows) == 1, rows
+        error = rows[0]["probe_error"]
+        if answer == "a-name-error":
+            assert error.startswith("the host does not resolve: "), error
+        else:
+            assert error == "host 'bucket.example' resolves to a non-public address - refused", error
+        assert not _holds_the_key(error), error
+
     def test_a_file_gone_before_it_is_read_keeps_its_row(self, app, discovery_dir, tmp_path):
         from utk_curio.backend.app.discovery.application import index_collection
         from utk_curio.backend.app.discovery.application.scan import MatchedFile
@@ -688,14 +758,17 @@ class TestIndexingOneFileAtATime:
 
 class TestAThumbnailFetchedWithTheBucketsKey:
     @pytest.mark.parametrize("error", ["EMFILE", "ENFILE", "ENOMEM", "ENOTCONN"])
-    @pytest.mark.parametrize("met", ["in-its-dial-with-a-header-key", "in-its-dial-with-a-query-key"])
+    @pytest.mark.parametrize("met", [
+        "in-its-lookup-with-a-header-key", "in-its-lookup-with-a-query-key",
+        "in-its-dial-with-a-header-key", "in-its-dial-with-a-query-key",
+    ])
     def test_one_whose_fetch_cannot_be_made_now_answers_503(self, app, discovery_dir, monkeypatch, met, error):
         """A sample's thumbnail of a bucket whose fetch sends the bucket's
-        key, in a header or as a query key, and meets in its connection an
-        open this process cannot make now, out of open files or memory or a
-        bucket's mount gone, answers 503, as a thumbnail that cannot be drawn
-        now, and does not hold the key: what the fetch met outlasts the key
-        taken out of its failure."""
+        key, in a header or as a query key, and meets in the lookup of the
+        bucket's host or in its connection an open this process cannot make
+        now, out of open files or memory or a bucket's mount gone, answers
+        503, as a thumbnail that cannot be drawn now, and does not hold the
+        key: what the fetch met outlasts the key taken out of its failure."""
         import errno
         from types import SimpleNamespace
 
@@ -737,6 +810,35 @@ class TestAThumbnailFetchedWithTheBucketsKey:
         words = str(raised.value)
         assert raised.value.status == 404, words
         assert os.strerror(errno.ECONNREFUSED) in words and not _holds_the_key(words), words
+
+    @pytest.mark.parametrize("answer", ["a-name-error", "a-non-public-address"])
+    @pytest.mark.parametrize("key", ["header-key", "query-key"])
+    def test_one_whose_buckets_host_does_not_resolve_or_is_not_public_is_refused_in_the_checks_words(
+        self, app, discovery_dir, monkeypatch, key, answer,
+    ):
+        """A sample's thumbnail of a bucket whose fetch sends the bucket's
+        key and whose lookup of the bucket's host answers, a name that does
+        not resolve or an address that is not public, is refused in the
+        address check's words, which its route answers 502, and which do not
+        hold the key: only a lookup that cannot be made now answers 503."""
+        from types import SimpleNamespace
+
+        from utk_curio.backend.app.common.egress_policy import EgressRefused
+        from utk_curio.backend.app.discovery.application import media
+
+        manifest = a_bucket(discovery_dir)
+        provider = _a_bucket_looked_up_by(manifest, _a_lookup_that_answers(answer), key, monkeypatch)
+        sample = SimpleNamespace(relpath="a.jpg", kind="image", bytes=len(JPEG), mtime=1.0, etag="e1")
+
+        with pytest.raises(EgressRefused) as raised:
+            media.sample_thumbnail(manifest, provider, sample)
+
+        words = str(raised.value)
+        if answer == "a-name-error":
+            assert words.startswith("the host does not resolve: "), words
+        else:
+            assert words == "host 'bucket.example' resolves to a non-public address - refused", words
+        assert getattr(raised.value, "not_opened_now", None) is None and not _holds_the_key(words), words
 
 
 class TestTheCollectionBlock:
