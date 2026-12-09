@@ -41,6 +41,7 @@ from utk_curio.backend.app.discovery.domain.errors import (
     CapabilityUnsupported,
     DiscoveryError,
     DownloadTooLarge,
+    FolderBeingHandedOver,
     ResourceNotFound,
 )
 from utk_curio.backend.app.discovery.infrastructure import media_dirs
@@ -66,14 +67,6 @@ class MediaUnavailable(DiscoveryError):
 class DrawingUnavailable(DiscoveryError):
     """A picture that cannot be drawn now: the read that draws it could not
     be asked for, or could not be made."""
-
-    status = 503
-
-
-class FolderBeingHandedOver(DiscoveryError):
-    """A file looked for in the media folder of an account whose folder the
-    server's start has not handed to its system account yet
-    (``media_dirs.handed_over``), which a few minutes later may be read."""
 
     status = 503
 
@@ -199,10 +192,17 @@ def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None) -
 def _cached(store: str, dataset_id: str, row: IndexRow, provider) -> Located:
     """The collection's file *row* as its cached copy in *store*'s media
     folder, when one is there (``cache_collection.cached_names``); else as a
-    file that is not on this machine."""
+    file that is not on this machine, which the bucket *provider* serves.
+    Not there while *store*'s folder is not that account's own yet, a file
+    no bucket serves, a service's, answers 503, in words that say the server
+    is handing each account its files as it starts
+    (:class:`FolderBeingHandedOver`), never that it is not on this
+    machine."""
     from utk_curio.backend.app.discovery.application import cache_collection
 
     names = cache_collection.cached_names(store, dataset_id, row.file_id, row.ext)
+    if names is None and provider is None and not media_dirs.handed_over(store):
+        raise FolderBeingHandedOver(f"This file cannot be read now: {media_dirs.HANDING_OVER}.")
     return Located(dataset_id=dataset_id, row=row, local=None, provider=provider,
                    held=None if names is None else (store, names))
 

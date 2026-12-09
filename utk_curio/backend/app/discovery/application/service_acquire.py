@@ -24,7 +24,7 @@ from typing import Any, Callable
 
 from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
 from utk_curio.backend.app.discovery.domain import parameters as P
-from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, ResourceNotFound
+from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, FolderBeingHandedOver, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest
 from utk_curio.backend.app.discovery.domain.osm_values import with_numbers
 from utk_curio.backend.app.discovery.infrastructure import ratelimit
@@ -153,8 +153,15 @@ class ServiceAcquire:
         """Ask the service and register. Returns ``{dataset, alreadyPresent, unchanged}``.
 
         *parameters* are answers already checked against the manifest
-        (``service.start_acquire``).
+        (``service.start_acquire``). A collection's images move into the
+        account's media folder: while that folder is not the account's own
+        yet, the server's start not having handed it over
+        (``media_dirs.handed_over``), the service is not asked and nothing
+        is added, and it raises :class:`FolderBeingHandedOver`, in words
+        that say so.
         """
+        from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
         spec = manifest.resource(resource_id)
         if spec is None:
             raise ResourceNotFound(f"{resource_id!r} is not a resource of {manifest.name}")
@@ -163,6 +170,8 @@ class ServiceAcquire:
         held = self._find_held(manifest.dir_name, resource_id, spec.dataset_format, values_hash)
         if held is not None and not refresh:
             return {"dataset": held, "alreadyPresent": True, "unchanged": True}
+        if spec.is_collection and not media_dirs.handed_over(self.user_key):
+            raise FolderBeingHandedOver(f"{spec.name} cannot be added now: {media_dirs.HANDING_OVER}.")
 
         # One token per download: a service request is one ask, however many
         # requests the service makes to answer it.
