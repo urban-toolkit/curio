@@ -103,6 +103,9 @@ NOT_IN_HER_STORE = " could not be added: it is not in your store."
 #: How the words of an add of a dataset whose folder in her store is not
 #: whole end.
 NOT_WHOLE = " could not be added: your store's copy of it is not whole."
+#: How the words of an add whose folder another action changed each time it
+#: looked at it end.
+CHANGING = " could not be added: another action was changing it. Try again."
 
 
 def _signed_in(username: str):
@@ -1052,3 +1055,85 @@ def test_an_add_whose_folder_in_her_store_is_not_whole_refuses_in_words_that_say
     assert (status, said.endswith(NOT_WHOLE), listed, whole) == (409, True, [], [False] * len(case.own)), (
         status, said, listed, whole,
     )
+
+
+def _gone_at_each_look(monkeypatch, folder: Path, dataset_id: str) -> list:
+    """Move the store folder *folder* aside as an action asks for its install
+    lock, and back as the action looks *dataset_id* up again, as another
+    action could each time: each look at the folder finds it gone, after a
+    look-up found it. Returns the looks, each recorded as it comes."""
+    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+    from utk_curio.backend.app.datasets.install import installer
+
+    target = folder.resolve()
+    moved = target.with_name(f"{target.name}.moved")
+    looks: list = []
+    real_lock = installer.output_install_lock
+    real_get = DatasetCatalogService.get_dataset
+
+    @contextlib.contextmanager
+    def moving_aside(dest):
+        if Path(dest).resolve() == target and target.exists():
+            looks.append(target.name)
+            os.rename(target, moved)
+        with real_lock(dest):
+            yield
+
+    def moving_back(self, wanted, *args, **kwargs):
+        if wanted == dataset_id and moved.exists():
+            os.rename(moved, target)
+        return real_get(self, wanted, *args, **kwargs)
+
+    monkeypatch.setattr(installer, "output_install_lock", moving_aside)
+    monkeypatch.setattr(DatasetCatalogService, "get_dataset", moving_back)
+    return looks
+
+
+def _her_upload_moved(people, monkeypatch) -> SimpleNamespace:
+    """alice's own table :data:`PLAIN`, which her store holds whole and
+    another action moves aside each time her add of it looks at its folder,
+    and back each time the add looks it up again. She adds it to a dataflow
+    of hers."""
+    _table(_folder(people.alice, PLAIN), PLAIN, "Street trees", publisher="alice")
+    (flow,) = _dataflows(people, "Street trees")
+    looks = _gone_at_each_look(monkeypatch, _folder(people.alice, PLAIN), PLAIN)
+    return SimpleNamespace(act=lambda: _add(people, flow, PLAIN), flow=flow, looks=looks, copies=[])
+
+
+def _her_upload_layer_moved(people, monkeypatch) -> SimpleNamespace:
+    """The first layer of :data:`LAYER_GROUP` alice's own, which her store
+    holds whole and another action moves aside each time her add of the
+    group looks at its folder, and back each time the add looks it up again,
+    and its second the shared catalog's. She adds the group to a dataflow of
+    hers."""
+    _layer(_folder(people.alice, LAYERS[0]), LAYERS[0], newer=True)
+    _layer(people.catalog / f"{LAYERS[1]}@1", LAYERS[1], newer=False)
+    (flow,) = _dataflows(people, "Street layers")
+    looks = _gone_at_each_look(monkeypatch, _folder(people.alice, LAYERS[0]), LAYERS[0])
+    return SimpleNamespace(act=lambda: _add(people, flow, LAYER_GROUP), flow=flow, looks=looks, copies=[LAYERS[1]])
+
+
+#: Each add whose folder in her store another action moves aside at each
+#: look, by its id.
+GONE_AT_EACH_LOOK = {
+    "add": _her_upload_moved,
+    "add-layer-group": _her_upload_layer_moved,
+}
+
+
+@pytest.mark.parametrize("add", list(GONE_AT_EACH_LOOK))
+def test_an_add_whose_folder_is_gone_at_each_look_answers_409_and_lists_nothing(add, people, monkeypatch):
+    """Each add of :data:`GONE_AT_EACH_LOOK` looks at the folder
+    :data:`TRIES` times, each look finding it gone after a look-up found it
+    in her store, then answers 409 in words that say to try again; her
+    dataflow lists nothing, and her store holds no copy of the shared
+    catalog's layer: the add copied nothing."""
+    case = GONE_AT_EACH_LOOK[add](people, monkeypatch)
+
+    status, said = case.act()
+
+    listed = sorted(_listed(people.alice, case.flow))
+    copied = [os.path.lexists(_folder(people.alice, dataset_id)) for dataset_id in case.copies]
+    assert (status, said.endswith(CHANGING), len(case.looks), listed, copied) == (
+        409, True, TRIES, [], [False] * len(case.copies),
+    ), (status, said, case.looks, listed, copied)
