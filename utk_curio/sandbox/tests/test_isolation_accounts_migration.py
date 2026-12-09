@@ -615,6 +615,12 @@ STRETCHES = {
     "walking-each-accounts-folder": (("in", "walk"), ("out", "walk"), 3),
     "listing-the-accounts": (("in", "_accounts_to_hand_over"), ("out", "_accounts_to_hand_over"), 3),
     "moving-what-each-accounts-runs-left-into-work": (("in", "_move_into_work"), ("out", "_move_into_work"), 5),
+    "looking-for-a-work-folder-an-earlier-start-began": (
+        ("in", "_work_being_made"), ("out", "_work_being_made"), 6,
+    ),
+    "going-on-to-the-first-accounts-folder-to-move": (
+        ("out", "_accounts_to_hand_over"), ("in", "_move_into_work"), 1,
+    ),
     "removing-a-past-runs-folder": (("in", f"remove {PAST_RUN}"), ("out", f"remove {PAST_RUN}"), 4),
     "removing-the-hosted-guests-folder": (("in", "remove visitors"), ("out", "remove visitors"), 4),
     "reading-a-temporary-folder": (("in", "temporary"), ("out", "temporary"), 2),
@@ -656,6 +662,7 @@ def _marks_of_the_pass(monkeypatch, old) -> list:
     named = {
         (account_folders, "_accounts_to_hand_over"): lambda *_args: "_accounts_to_hand_over",
         (account_folders, "_move_into_work"): lambda *_args: "_move_into_work",
+        (account_folders, "_work_being_made"): lambda *_args: "_work_being_made",
         (account_folders, "_settle_shared_files"): lambda *_args: "_settle_shared_files",
         (account_folders, "_tell"): lambda *_args: "_tell",
         (account_folders, "_hand_over_tree"): lambda _folder, names, *_rest: "walk" if names == () else None,
