@@ -1413,61 +1413,68 @@ class TestWebReads:
 
 
 class TestAnEmptyReply:
-    """A reply with no text and no call is the turn's answer, as every reply
-    with no call is, and nothing is asked after it. Such replies came when a
-    round offered the tools with no call (``tool_choice`` none): DeepSeek,
+    """A reply with no text and no call is no answer: it is a round that
+    changes nothing, and the model is asked again with the same tools, after
+    a line that says its reply was empty (``tool-round.empty-reply``); four
+    rounds in a row that change nothing end the turn. Such replies came when
+    a round offered the tools with no call (``tool_choice`` none): DeepSeek,
     Curio's default model on dev and stable, in 28 of 486 replies on 11-24
     (run 45341666171), 26 of 486 on 11-25 (45523145703) and 8 of 36 in the
     SearXNG proving run (45671908088), nearly every one two newlines, its
     thinking apart from them; gemma4 in 19 of 486 on 11-24, each with no text
     at all. Every call offers the calls now (``tool_choice`` auto), so a
     model that would call does. A call beside no text runs, as a request
-    block with no text before it does, and an empty answer right after a
-    plan's refusal comes with the plan's card."""
+    block with no text before it does, and a turn that ends on empty replies
+    right after a plan's refusal comes with the plan's card."""
 
     @pytest.mark.parametrize("empty", ["", "\n\n"], ids=["no-text", "two-newlines"])
     @pytest.mark.parametrize("path", ["run", "run/stream"])
-    def test_an_empty_reply_is_the_answer_and_nothing_is_asked_after_it(
+    def test_an_empty_reply_is_asked_again_with_the_same_tools_and_the_prose_after_it_answers(
             self, client, headers, project, path, empty):
         att = _attach(client, headers, project, CHAT)
         testing_provider.push_replies(READ, empty, PROSE, attachment=att)
         kind, ended, streamed = _ask(client, headers, project, att, path)
         offered = _offered()
-        assert [o["toolChoice"] for o in offered] == ["auto"] * 2, offered
+        assert [o["toolChoice"] for o in offered] == ["auto"] * 3, offered
         assert all(o["tools"] == offered[0]["tools"] for o in offered), offered
-        assert (len(_run_calls()), testing_provider.pending()) == (2, 1), "a call was asked after the empty reply"
-        assert (kind, ended.get("reply")) == ("done", ""), ended
-        assert streamed is None or streamed.strip() == "", streamed
+        assert (len(_run_calls()), testing_provider.pending()) == (3, 0), "the empty reply was not asked again"
+        # The request after the empty reply ends with the line that says so.
+        line = _message("tool-round.empty-reply")
+        assert line is not None and _run_calls()[2][-1] == {"role": "user", "content": line}, _run_calls()[2][-1]
+        assert (kind, ended.get("reply")) == ("done", PROSE), ended
+        assert streamed is None or streamed.strip() == PROSE, streamed
         saved = _last_turn(client, headers, project, att)
-        assert saved["text"] == ""
-        assert (saved["execution"].get("endedBy"), ASKED_AGAIN in saved["execution"]["pins"]) == ("answer", False), (
-            saved["execution"])
+        assert saved["text"] == PROSE
+        assert (saved["execution"].get("endedBy"), saved["execution"].get("rounds"),
+                ASKED_AGAIN in saved["execution"]["pins"]) == ("answer", 3, False), saved["execution"]
 
     @pytest.mark.parametrize("path", ["run", "run/stream"])
-    def test_an_empty_reply_after_a_call_written_as_text_is_the_answer_with_no_card(
+    def test_empty_replies_after_a_call_written_as_text_change_nothing_and_end_the_turn_with_no_card(
             self, client, headers, project, path):
         att = _attach(client, headers, project, CHAT)
-        testing_provider.push_replies(READ, CALL_AS_TEXT, "\n\n", "", attachment=att)
+        testing_provider.push_replies(READ, CALL_AS_TEXT, "\n\n", "", "", PROSE, attachment=att)
         kind, ended, _ = _ask(client, headers, project, att, path)
-        assert [o["toolChoice"] for o in _offered()] == ["auto"] * 3
-        assert (kind, ended.get("reply")) == ("done", ""), ended
+        assert [o["toolChoice"] for o in _offered()] == ["auto"] * (1 + policy.UNCHANGED_ROUNDS)
+        assert (kind, ended.get("reply")) == ("done", _ended_unchanged()), ended
         assert not [p for p in ended.get("content") or [] if p["type"] == "card"], ended["content"]
         saved = _last_turn(client, headers, project, att)
         assert saved["text"] == ended["reply"]
-        assert (saved["execution"].get("endedBy"), testing_provider.pending()) == ("answer", 1), saved["execution"]
+        assert (saved["execution"].get("endedBy"), testing_provider.pending()) == ("unchanged", 1), saved["execution"]
 
     @pytest.mark.parametrize("path", ["run", "run/stream"])
-    def test_nothing_is_asked_after_an_empty_reply_so_a_refusal_queued_after_it_never_comes(
+    def test_the_request_after_an_empty_reply_offers_the_tools_so_a_refusal_queued_after_its_answer_never_comes(
             self, client, headers, project, path):
         att = _attach(client, headers, project, CHAT)
         testing_provider.push_replies(
-            READ, "\n\n",
+            READ, "\n\n", PROSE,
             {"error": "the conversation holds tool calls but the request offers no tools", "status": 400},
             attachment=att,
         )
         kind, ended, _ = _ask(client, headers, project, att, path)
-        assert [o["toolChoice"] for o in _offered()] == ["auto"] * 2
-        assert (kind, ended.get("reply")) == ("done", ""), ended
+        offered = _offered()
+        assert [o["toolChoice"] for o in offered] == ["auto"] * 3
+        assert NOTHING_OFFERED not in offered and all(o["tools"] == offered[0]["tools"] for o in offered), offered
+        assert (kind, ended.get("reply")) == ("done", PROSE), ended
         saved = _last_turn(client, headers, project, att)
         assert saved["execution"]["status"] == "ok", saved["execution"]
         assert (ASKED_AGAIN in saved["execution"]["pins"], testing_provider.pending()) == (False, 1), (
@@ -1504,45 +1511,57 @@ class TestAnEmptyReply:
         assert (kind, ended.get("reply")) == ("done", f"{PROSE}\n\nIt returns 1."), ended
         assert ASKED_AGAIN not in _last_turn(client, headers, project, att)["execution"]["pins"]
 
-    @pytest.mark.parametrize("last, again, asked", [
-        (CALL_AS_TEXT, "\n\n", 3),
-        ("\n\n", CALL_AS_TEXT, 2),
+    @pytest.mark.parametrize("last, again", [
+        (CALL_AS_TEXT, "\n\n"),
+        ("\n\n", CALL_AS_TEXT),
     ], ids=["call-as-text-then-empty", "empty-then-call-as-text"])
-    def test_the_first_empty_reply_ends_the_turn(self, client, headers, project, last, again, asked):
+    def test_an_empty_reply_and_a_call_written_as_text_are_each_asked_again_and_the_prose_after_them_answers(
+            self, client, headers, project, last, again):
         att = _attach(client, headers, project, CHAT)
         # The attachment's own replies: the conversation's title, asked after
         # the turn, takes none of them.
         testing_provider.push_replies(READ, last, again, PROSE, attachment=att)
         kind, ended, _ = _ask(client, headers, project, att, "run")
-        assert [o["toolChoice"] for o in _offered()] == ["auto"] * asked
-        assert (kind, ended.get("reply")) == ("done", ""), ended
-        assert len(_run_calls()) == asked, "a call was asked after the empty reply"
-        assert testing_provider.pending() == 4 - asked, "a call was asked after the empty reply"
-        assert _last_turn(client, headers, project, att)["execution"].get("endedBy") == "answer"
+        assert [o["toolChoice"] for o in _offered()] == ["auto"] * 4
+        assert (kind, ended.get("reply")) == ("done", PROSE), ended
+        assert (len(_run_calls()), testing_provider.pending()) == (4, 0), "a reply was not asked again"
+        # Each request after one of them ends with its own correction.
+        empty, as_text = _message("tool-round.empty-reply"), _message("tool-round.call-as-text")
+        assert empty is not None and as_text is not None
+        for reply, request in ((last, _run_calls()[2]), (again, _run_calls()[3])):
+            said = str(request[-1].get("content"))
+            assert (said == empty) if reply != CALL_AS_TEXT else (as_text in said and said != empty), (reply, said)
+        execution = _last_turn(client, headers, project, att)["execution"]
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("answer", 4), execution
 
-    def test_a_fenced_run_whose_reply_is_empty_ends_with_it(self, client, headers, project):
+    def test_a_fenced_run_whose_reply_is_empty_is_asked_again_and_the_prose_after_it_answers(
+            self, client, headers, project):
         testing_provider.script_chat_capabilities(tools=False)
         att = _attach(client, headers, project, CHAT)
         testing_provider.push_replies(*[_block("dataflow.read", {})] * 3, "\n\n", PROSE, attachment=att)
         kind, ended, _ = _ask(client, headers, project, att, "run")
-        assert _offered() == [NOTHING_OFFERED] * 4
-        assert (kind, ended.get("reply")) == ("done", ""), ended
-        assert ASKED_AGAIN not in _last_turn(client, headers, project, att)["execution"]["pins"]
-        assert testing_provider.pending() == 1, "a call was asked after the empty reply"
+        assert _offered() == [NOTHING_OFFERED] * 5
+        assert (kind, ended.get("reply")) == ("done", PROSE), ended
+        assert _run_calls()[4][-1] == {"role": "user", "content": _message("tool-round.empty-reply")}
+        execution = _last_turn(client, headers, project, att)["execution"]
+        assert ASKED_AGAIN not in execution["pins"]
+        assert (execution.get("endedBy"), testing_provider.pending()) == ("answer", 0), "the empty reply was not asked again"
 
-    def test_an_empty_reply_after_a_plans_refusals_says_the_plan_could_not_be_made(self, client, headers, project):
-        """The empty reply is the answer, and the plan its round before
-        refused was not made: its card says why."""
+    def test_an_empty_reply_after_a_plans_refusals_ends_the_turn_with_the_plans_card(self, client, headers, project):
+        """The empty reply changes nothing, as the plan's three refusals
+        before it did: the fourth such round ends the turn, and the plan its
+        rounds asked for was not made, so its card says why."""
         tries = TestAPlansTries()
         resp, offered, calls = tries._native(
             client, headers, project, [RECOUNT_BROKEN] * (tries.LAST - 1), then=["\n\n", PROSE],
         )
         assert [o["toolChoice"] for o in offered] == ["auto"] * tries.LAST, resp.get_data(as_text=True)
         body = resp.get_json()
-        assert body["reply"] == "", body["reply"]
+        assert body["reply"] == _ended_unchanged(), body["reply"]
         (card,) = [p for p in body["content"] if p["type"] == "card"]
         assert card["title"] == "Plan could not be made" and GHOST in card["lines"][0], card
-        assert len(calls) == tries.LAST, "a round followed the empty reply"
+        assert len(calls) == tries.LAST, "a round followed the turn's end"
+        assert testing_provider.pending() == 1
 
 
 #: A number widget a Python node declares, with its default and its options.

@@ -436,7 +436,8 @@ class TestARefusedRequest:
         assert set(self.resolver.asked) == {ANTHROPIC_HOST}
         assert (self.dialled, self.clock.slept) == ([], [])
         if limit is None:
-            assert (self.resolver.asked, providers._anthropic_maxima) == ([ANTHROPIC_HOST], {})
+            assert (self.resolver.asked, providers._anthropic_maxima, providers._anthropic_failed_at) == (
+                [ANTHROPIC_HOST], {}, {})
 
     @pytest.mark.parametrize("limit", [None, 16], ids=["its-models-longest-reply", "a-limit-of-its-own"])
     def test_an_anthropic_turn(self, monkeypatch, limit):

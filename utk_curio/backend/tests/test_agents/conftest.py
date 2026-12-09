@@ -126,19 +126,19 @@ def _endpoint_not_asked_about_tools(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_endpoint_seen_thinking():
     """Every test starts as a fresh process does: no endpoint seen thinking,
-    and no Anthropic model's longest reply read yet.
+    and no Anthropic model's longest reply read, or its listing failed, yet.
 
     The provider port remembers, for the process, the endpoints whose model
     it saw thinking and those whose server refused room for it (``providers``,
     its "A model that thinks"), by base URL, and each Anthropic model's
-    longest reply as the Models API listed it (its "An Anthropic turn's
-    limit"). A stub server's port can come back in a later test, whose model
-    may not think, and a test's listing is its own. A checkout without that
-    memory has nothing to forget.
+    longest reply as the Models API listed it, or when its listing failed
+    (its "An Anthropic turn's limit"). A stub server's port can come back in
+    a later test, whose model may not think, and a test's listing is its own.
+    A checkout without that memory has nothing to forget.
     """
     from utk_curio.backend.app.agents.infrastructure import providers
 
-    for name in ("_thinking_endpoints", "_room_refused", "_anthropic_maxima"):
+    for name in ("_thinking_endpoints", "_room_refused", "_anthropic_maxima", "_anthropic_failed_at"):
         seen = getattr(providers, name, None)
         if seen is not None:
             seen.clear()

@@ -229,8 +229,12 @@ class TestWhatElseEndsATurn:
             line, requests = _message("turn.ended-unchanged", rounds=UNCHANGED), 1 + UNCHANGED
             tools = ["node.create"] * (1 + UNCHANGED)
         else:
-            script = [CREATE, {"toolCalls": [_call("node.read", {"nodeId": "n1"})]}, TOO_LONG, TOO_LONG]
-            line, requests, tools = _message("turn.ended-context-full"), 4, ["node.create", "node.read"]
+            # A change's result is never left out: two reads follow it, and
+            # the first read's is the one the refusal leaves out.
+            script = [CREATE, *[{"toolCalls": [_call("node.read", {"nodeId": f"n{i}"})]} for i in (1, 2)],
+                      TOO_LONG, TOO_LONG]
+            line, requests = _message("turn.ended-context-full"), 5
+            tools = ["node.create", "node.read", "node.read"]
         testing_provider.push_replies(*script)
         ended = _ask(client, headers, project, att, path)
         assert line is not None and str(ended.get("reply")).endswith(line), ended
@@ -242,6 +246,15 @@ class TestWhatElseEndsATurn:
         execution = _last_turn(client, headers, project, att)["execution"]
         assert [c["tool"] for c in execution["toolCalls"]] == tools, execution["toolCalls"]
         assert (execution["status"], execution.get("endedBy")) == ("ok", end), execution
+        if end == "context":
+            *_, refused, again = _run_calls()
+            # The create's call, then the two reads', in the order made.
+            created, first_read, _ = [c["id"] for m in again if m.get("role") == "assistant"
+                                      for c in m.get("tool_calls") or ()]
+            # The node's result stays whole, and the first read's is one line.
+            assert _tool_message(again, created) == _tool_message(refused, created) is not None
+            left_out = _message("tool-round.result-left-out", call='node.read {"nodeId":"n1"}')
+            assert left_out is not None and _tool_message(again, first_read)["content"] == left_out
 
     @pytest.mark.parametrize("path", PATHS)
     def test_a_request_too_long_is_asked_once_more_with_the_older_results_left_out(

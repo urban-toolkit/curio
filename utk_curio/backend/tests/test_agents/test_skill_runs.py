@@ -474,7 +474,9 @@ def test_a_loaded_skill_is_kept_when_its_turn_is_trimmed_from_the_context(
 def test_a_turn_loads_every_skill_it_asks_for_then_answers(client, user_and_token, tmp_curio, scripted):
     """A load is a call as any other, and no count of them ends a turn: a
     model that loads eight skills in a row has each one loaded, each result
-    holding its skill, and its answer ends the turn."""
+    holding its skill, and its answer ends the turn. The reply holds the
+    words the model wrote beside each load, then its answer, as a reply
+    holds the words beside any call."""
     pid = _project(client, scripted)
     att = _attach(client, scripted, pid, NB)
     asked = FEATURE_SKILLS[:8]
@@ -483,7 +485,8 @@ def test_a_turn_loads_every_skill_it_asks_for_then_answers(client, user_and_toke
     calls = _run_calls()
     assert len(calls) == len(asked) + 1, len(calls)
     record = _turns(client, scripted, pid, att)[-1]["execution"]
-    assert (body["reply"], record.get("endedBy"), record.get("rounds")) == ("Done.", "answer", len(asked) + 1)
+    reply = "\n\n".join(["Reading it."] * len(asked) + ["Done."])
+    assert (body["reply"], record.get("endedBy"), record.get("rounds")) == (reply, "answer", len(asked) + 1)
     assert record["skillsLoaded"] == asked
     assert [c["tool"] for c in record["toolCalls"]] == ["skill.read"] * len(asked)
     # The eighth load's result is its skill, and so is every load's before it.
