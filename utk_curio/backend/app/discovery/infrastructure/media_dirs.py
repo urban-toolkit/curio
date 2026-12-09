@@ -458,8 +458,10 @@ def forget_gone_runs_thumbnails() -> int:
     ``media.thumbnail``), however it went: the start's drop of the hosted
     guests' folders, a dataflow's delete, a sweep. Each run's folder is
     looked up by its name in the account's media folder (:func:`_runs_there`),
-    and no folder that holds runs' folders is listed. Returns how many
-    folders of thumbnails went."""
+    and no folder that holds runs' folders is listed. Every thumbnail of an
+    account whose media folder is refused, not reached without following a
+    link or not the account's own yet, stays: its runs' folders are not
+    known to be gone. Returns how many folders of thumbnails went."""
     import shutil
 
     from utk_curio.sandbox.util.collections import KEPT_NAME_RE
@@ -483,6 +485,8 @@ def forget_gone_runs_thumbnails() -> int:
                     if folder.is_dir() and KEPT_NAME_RE.match(folder.name):
                         thumbnails.setdefault(folder.name, []).append(folder)
         there = _runs_there(account.name, set(thumbnails))
+        if there is None:
+            continue  # its media folder is refused: every thumbnail stays
         for name, folders in thumbnails.items():
             if name not in there:
                 for folder in folders:
@@ -491,19 +495,28 @@ def forget_gone_runs_thumbnails() -> int:
     return gone
 
 
-def _runs_there(account: str, names: set) -> set:
+def _runs_there(account: str, names: set) -> set | None:
     """Those of the runs' folders *names* (:func:`kept_media_name`) that are
     in the media folder of the account whose storage key is *account*, the
     account's own or a hosted guest's (:func:`derived_root`): each looked up
     by its name (``exec_folders.Folder.stat_entry``), by descriptor,
     following no link (:func:`media_folder`). The guests' folders are read
-    one entry at a time, and only while a name is not found."""
+    one entry at a time, and only while a name is not found. None when the
+    media folder is refused, not reached without following a link or not
+    the account's own yet (``exec_folders.LinkRefused``): which are there is
+    not known."""
+    from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
     found: set = set()
-    media = _open_media(account) if names else None
-    if media is None:
+    if not names:
         return found
+    try:
+        media = media_folder(account)
+    except FileNotFoundError:
+        return found  # no media folder: none of them is there
+    except exec_folders.LinkRefused:
+        return None
     with media, contextlib.closing(_open_homes(media)) as homes:
         for home in homes:
             runs = _folder_of(media, [*home, KEPT_MEDIA])

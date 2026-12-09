@@ -4,7 +4,8 @@ media folder only, and a named pipe where a folder belongs holds up none.
 Its runs' folders are listed, and a dataset's files removed from them, one
 entry at a time; a run's folder is dated within a budget of entries, one
 deeper than a walk goes counting as one that holds more, and sized from the
-one folder its names lead to; a gone run's thumbnails are found by its name."""
+one folder its names lead to; a gone run's thumbnails are found by its name,
+and none goes while the account's folder is not its own yet."""
 
 from __future__ import annotations
 
@@ -24,6 +25,10 @@ RUN = "k" + "0" * 31 + "2"
 
 #: A collection.
 COLLECTION = "imported.x0123456789ab"
+
+#: Whether this process hands files to another account, read before the
+#: ``confined`` fixture makes it think it does.
+HANDS_OVER = hasattr(os, "geteuid") and os.geteuid() == 0
 
 
 @pytest.fixture()
@@ -381,3 +386,27 @@ def test_the_thumbnails_of_gone_runs_go_and_no_runs_folder_is_listed(confined, m
     assert (cache / RUN).is_dir() and (cache / guests).is_dir(), "the thumbnails of a run's folder still there went"
     read = pulled.of(others)
     assert read == 0, f"the cleanup listed {read} of the {MANY} runs' folders"
+
+
+def test_every_thumbnail_stays_while_the_accounts_folder_is_not_its_own_yet(confined):
+    """The thumbnails of the runs of an account whose folder the server's
+    start has not handed to its system account yet all stay, those of a run
+    whose folder is gone among them: its runs' folders are not read as gone
+    while its media folder is refused."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    gone = "k" + "0" * 31 + "4"
+    (_media() / "kept" / RUN).mkdir(parents=True)
+    cache = media_dirs.media_cache_dir(KEY, COLLECTION)
+    for name in (RUN, gone):
+        (cache / name).mkdir()
+        (cache / name / "0.jpg").write_bytes(b"thumbnail")
+    if HANDS_OVER:
+        # The execution account's, as an earlier start left it; elsewhere it
+        # stays this process's, which ``confined`` makes another owner too.
+        os.chown(_media().parent, confined, -1)
+
+    media_dirs.forget_gone_runs_thumbnails()
+
+    kept = sorted(name for name in (RUN, gone) if (cache / name / "0.jpg").is_file())
+    assert kept == sorted([RUN, gone]), f"the thumbnails left of an account not handed over yet: {kept}"
