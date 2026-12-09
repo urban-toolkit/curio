@@ -350,8 +350,8 @@ def prepare_user_work_dir(path, *, exec_uid=None):
     :func:`prepare_account_work_dir`'s.
 
     0700, and handed to *exec_uid* where this process can hand it over: it
-    is the one place an isolated node may write, and ``confine`` chdirs into
-    it, so relative reads and writes in node code both land here.
+    is where an isolated node works, and ``confine`` chdirs into it, so
+    relative reads and writes in node code both land here.
 
     A ``docs`` link to the ``docs/`` Curio ships (``utk_curio/shipped.py``) is
     dropped in, whatever folder Curio started from. The shipped examples read

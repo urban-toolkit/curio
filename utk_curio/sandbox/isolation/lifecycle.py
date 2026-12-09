@@ -1,7 +1,5 @@
 """Starting, watching, and stopping the execution zygote.
 
-NOT VERIFIED. Needs Linux; never executed.
-
 The zygote is a child process of the sandbox, started lazily on the first
 isolated execution rather than at import time. Lazy matters for two reasons:
 

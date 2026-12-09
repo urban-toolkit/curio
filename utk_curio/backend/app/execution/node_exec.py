@@ -632,8 +632,9 @@ def exec_user_key(user):
     Matches the key ``auto_install_node_output`` files a node's output under,
     so a user's work directory and their computed datasets agree about who they
     belong to. Returns None rather than raising: an unauthenticated launch
-    (``CURIO_NO_AUTH=1``) has no user, and the sandbox then falls back to the
-    launch directory exactly as it did before.
+    (``CURIO_NO_AUTH=1``) has no user. A run with no key works in the launch
+    directory, and does not run where each account's node code runs as a
+    system account of its own (the sandbox's ``runner.NO_ACCOUNT_WORDS``).
     """
     try:
         from utk_curio.backend.app.projects.services import _user_dir_key

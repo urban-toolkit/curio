@@ -43,6 +43,7 @@ import errno
 import os
 import stat
 import tempfile
+import threading
 import uuid
 
 #: The most folders a walk passes through below its base.
@@ -991,20 +992,42 @@ def account_folder(shared_data_dir, key, *, owner=None, create=False, account=_S
                            group=None)
 
 
+#: A lock for each account whose folders a run's preparation lays out, by
+#: its storage key (:func:`_preparing`).
+_PREPARING: dict = {}
+_PREPARING_GUARD = threading.Lock()
+
+
+@contextlib.contextmanager
+def _preparing(key):
+    """Held while the folders of a run of the account *key* are laid out
+    (:func:`prepare_account`, :func:`prepare_account_work`, and
+    :func:`prepare_visitors_work`, whose folder is the shared guest
+    account's): one preparation at a time for each account, so none removes
+    a folder that another has just made for its run, on a check made before
+    that folder was there. The sandbox prepares every run's folders, in its
+    one process."""
+    with _PREPARING_GUARD:
+        lock = _PREPARING.setdefault(key, threading.Lock())
+    with lock:
+        yield
+
+
 def prepare_account(path, *, owner=None, docs=None) -> str:
     """Make the work folder *path* (``exec-scratch/users/<key>``) ready for a
     run: made when it is not there, ``0700``, handed to *owner*, and holding a
     ``docs`` link to *docs*, all by descriptor. A link, or anything else that
     is not a folder, where the folder belongs is removed and a folder made in
-    its place. A ``docs`` of the account's own that is not a link is left as
-    it is. The folder is given its mode only when it has another: where an
-    execution account is set, a mode that cannot be set then raises an
-    ``OSError`` that names the folder. Returns *path*."""
+    its place, one preparation of the account's folders at a time
+    (:func:`_preparing`). A ``docs`` of the account's own that is not a link
+    is left as it is. The folder is given its mode only when it has another:
+    where an execution account is set, a mode that cannot be set then raises
+    an ``OSError`` that names the folder. Returns *path*."""
     path = os.fspath(path)
     users_path, key = os.path.split(os.path.abspath(path))
     if os.path.basename(users_path) != USERS:
         raise ValueError(f"not an account's work folder: {path}")
-    with users_folder(os.path.dirname(users_path)) as users:
+    with _preparing(key), users_folder(os.path.dirname(users_path)) as users:
         try:
             work = users.child(key, create=True, mode=0o700, owner=owner)
         except LinkRefused:
@@ -1096,14 +1119,16 @@ def prepare_account_work(path, uid, *, docs=None) -> str:
     folder, its own alone at ``0700``, with a ``docs`` link to *docs* as
     :func:`prepare_account` lays one, all by descriptor. A link, or anything
     else that is not a folder, where ``media`` or ``work`` belongs is removed
-    and a folder made in its place; a ``media`` or ``work`` folder of
-    another owner stops the run (:class:`LinkRefused`). Returns the path of
-    ``work``, where the run works."""
+    and a folder made in its place, one preparation of the account's folders
+    at a time (:func:`_preparing`), so a folder another run of the account
+    has just made is not removed; a ``media`` or ``work`` folder of another
+    owner stops the run (:class:`LinkRefused`). Returns the path of ``work``,
+    where the run works."""
     path = os.fspath(path)
     users_path, key = os.path.split(os.path.abspath(path))
     if os.path.basename(users_path) != USERS:
         raise ValueError(f"not an account's folder: {path}")
-    with users_folder(os.path.dirname(users_path)) as users, \
+    with _preparing(key), users_folder(os.path.dirname(users_path)) as users, \
             _account_folder_in(users, key, uid, create=True) as account:
         with _account_media(account, uid):
             pass
@@ -1211,11 +1236,14 @@ def prepare_visitors_work(shared_data_dir, uid, *, docs=None) -> str:
     owner, such as one a run of the shared guest account made, where it
     belongs is removed with what it holds, and a folder made in its place
     and settled as theirs; one of another owner there still raises
-    :class:`LinkRefused`, so their run stops. Returns its path, where the
-    run works and makes its run's folder."""
+    :class:`LinkRefused`, so their run stops. One preparation of the shared
+    guest account's folders at a time (:func:`_preparing`), so the folder
+    one hosted guest's run has just made is never removed for another's.
+    Returns its path, where the run works and makes its run's folder."""
     from utk_curio.sandbox.isolation import accounts
 
-    with account_own_folder(shared_data_dir, accounts.GUEST_KEY, accounts.BASE, create=True) as guest, \
+    with _preparing(accounts.GUEST_KEY), \
+            account_own_folder(shared_data_dir, accounts.GUEST_KEY, accounts.BASE, create=True) as guest, \
             _account_media(guest, accounts.BASE) as media:
         try:
             work = _settled_folder(media, VISITORS, uid, 0o700)

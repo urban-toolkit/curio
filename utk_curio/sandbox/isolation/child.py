@@ -1,11 +1,5 @@
 """What runs inside a forked child, before and around the user's node code.
 
-NOT VERIFIED ON ANY MACHINE. This module needs Linux (fork, setrlimit, prctl,
-seccomp) and has never been executed: it was written on a Windows host with no
-container runtime available. Treat every claim below as intent, not as tested
-behaviour, until it has run under `pytest utk_curio/sandbox/tests/test_isolation_*`
-on Linux.
-
 Order is the whole game here. Each step gives up a capability, and once given
 up it cannot be taken back, so anything that needs a capability must happen
 before the step that drops it:
@@ -902,8 +896,8 @@ def run_node(request, namespace_factory):
             argument = rebuild_input(request.get("input") or {"kind": "none"},
                                      scratch_dir)
             # A raster an Autark node handed on arrives as a rasterio dataset,
-            # written into the scratch directory, the one place this child
-            # writes and where a raster it returns is collected from.
+            # written into the scratch directory, where a raster it returns
+            # is collected from too.
             from utk_curio.sandbox.util.rasters import rasters_for_python
 
             argument = rasters_for_python(argument, scratch_dir)

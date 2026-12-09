@@ -11,7 +11,7 @@ uid, and gid                    whose
 ==============================  =============================================
 2,000,000                       the shared guest account (key ``guest``)
 2,000,000 + n                   the account whose user id is n (key ``"n"``)
-18,777,215 (:data:`NO_ACCOUNT`)  a build or a read no account asked for
+18,777,215 (:data:`NO_ACCOUNT`)  a pip build or a read no account asked for
 18,777,216 (:data:`VISITORS`)    every hosted guest's runs and reads (:func:`visitors`)
 18,777,217 to 35,554,431        kept for hosted guests' runs
 ==============================  =============================================
@@ -27,8 +27,12 @@ those runs wrote.
 Accounts apply where node code runs forked with an execution account
 (``CURIO_EXEC_USER``, looked up by name) and the server can switch accounts.
 The execution account stays what turns them on, and its group stays on
-every run (:func:`groups_for`), so what an operator opened to that group
-stays open to node code; no process runs as the execution account itself.
+every run of node code and every read (:func:`groups_for`,
+:func:`no_account`), so what an operator opened to that group stays open to
+node code; no process runs as the execution account itself. A pip build and
+the import check after it carry no group at all: each runs as the uid of the
+account it is for, or as :data:`NO_ACCOUNT` for one no account asked for
+(``pip_runner._pip_bounds``).
 
 A process with no entry in the list of users is given HOME, TMPDIR, USER and
 LOGNAME (:func:`run_environment`): libraries ask for them.
@@ -136,8 +140,9 @@ def identity(key, owners=(), *, execution_gid) -> dict:
 
 
 def no_account(*, execution_gid) -> dict:
-    """What a pip build or a read no account asked for switches to:
-    :data:`NO_ACCOUNT`, with the execution account's group."""
+    """What a read no account asked for switches to: :data:`NO_ACCOUNT`,
+    with the execution account's group. A pip build no account asked for
+    runs as :data:`NO_ACCOUNT` too, with no group (``pip_runner._pip_bounds``)."""
     return {"uid": NO_ACCOUNT, "gid": NO_ACCOUNT, "groups": [execution_gid]}
 
 

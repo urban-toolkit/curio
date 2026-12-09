@@ -310,7 +310,8 @@ class APythonNodeReceivesTheRasterTest(StoreTestCase):
                 result["output"],
                 {"kind": "str", "value": f"32616|4x3|{tuple(transform_of(case['grid']))[:6]}|1.5"},
             )
-            # Written into the scratch directory, the one place the child writes.
+            # Written into the scratch directory, where the child collects a
+            # raster it returns.
             self.assertEqual(len(list(Path(scratch).glob("autark-raster-*.tif"))), 1)
 
 

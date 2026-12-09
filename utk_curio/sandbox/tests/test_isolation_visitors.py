@@ -438,6 +438,121 @@ def test_a_hosted_guests_run_never_works_in_a_folder_another_account_made(hosted
     assert os.listdir(work) == []
 
 
+#: How long the first of two preparations at once waits, in seconds, for the
+#: second to come to the removal it is about to make: where one preparation
+#: holds the next back, the second never comes, and the first goes on.
+PAUSE = 2
+
+
+def _prepared_twice_at_once(monkeypatch, prepare, parent, name) -> tuple[list, list]:
+    """``(paths, errors)`` of two runs' preparations at once of the folder
+    *name* in the folder *parent*, each by *prepare*, which makes it ready
+    and returns its path. The first, once its check has found there what it
+    does not take and it comes to remove it, waits up to :data:`PAUSE`
+    seconds for the second to come to that removal too; the second, if it
+    does, removes only once the first has made the folder again and its run
+    has written ``first.txt`` in it."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    removing = exec_folders.Folder.remove
+    first_removes, second_removes, first_wrote = threading.Event(), threading.Event(), threading.Event()
+    arrivals, arrived = [], threading.Lock()
+    paths, errors = [None, None], []
+
+    def removed_in_turn(folder, entry):
+        if entry == name and os.path.realpath(folder.path) == os.path.realpath(parent):
+            with arrived:
+                arrivals.append(entry)
+                second = len(arrivals) > 1
+            if second:
+                second_removes.set()
+                first_wrote.wait(WAIT)
+            else:
+                first_removes.set()
+                second_removes.wait(PAUSE)
+        return removing(folder, entry)
+
+    def first():
+        try:
+            paths[0] = prepare()
+            with open(os.path.join(paths[0], "first.txt"), "w", encoding="utf-8") as handle:
+                handle.write("the first run's")
+        except Exception as error:  # noqa: BLE001 - the test reports it
+            errors.append(error)
+        finally:
+            first_wrote.set()
+
+    def second():
+        try:
+            paths[1] = prepare()
+        except Exception as error:  # noqa: BLE001 - the test reports it
+            errors.append(error)
+
+    monkeypatch.setattr(exec_folders.Folder, "remove", removed_in_turn)
+    one = threading.Thread(target=first, daemon=True)
+    one.start()
+    assert first_removes.wait(WAIT), f"the first preparation never came to remove {name}: {errors}"
+    two = threading.Thread(target=second, daemon=True)
+    two.start()
+    one.join(WAIT + PAUSE)
+    two.join(WAIT + PAUSE)
+    assert not one.is_alive() and not two.is_alive(), "a preparation has not ended"
+    return paths, errors
+
+
+def test_the_hosted_guests_folder_one_run_made_again_is_not_removed_for_anothers_at_once(hosted, monkeypatch):
+    """Two hosted guests' runs prepare their folder at once, where a run of
+    the shared guest account made ``media/visitors``: the first removes it
+    and makes it again, theirs, and its run writes there; the second, held
+    back until the first's preparation is done, works in that folder and
+    leaves what the first's run wrote."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    work = exec_folders.prepare_visitors_work(hosted.shared, HOSTED_GUESTS)
+    os.chown(work, GUEST_ACCOUNT, GUEST_ACCOUNT)
+
+    paths, errors = _prepared_twice_at_once(
+        monkeypatch, lambda: exec_folders.prepare_visitors_work(hosted.shared, HOSTED_GUESTS),
+        os.path.dirname(work), "visitors",
+    )
+
+    assert errors == [], errors
+    assert paths == [work, work], paths
+    assert os.path.exists(os.path.join(work, "first.txt")), (
+        "the second preparation removed the folder the first had just made for its run"
+    )
+    status = os.lstat(work)
+    assert (status.st_uid, status.st_gid, stat.S_IMODE(status.st_mode)) == (HOSTED_GUESTS, HOSTED_GUESTS, 0o700)
+
+
+def test_an_accounts_work_folder_one_run_made_again_is_not_removed_for_anothers_at_once(hosted, monkeypatch):
+    """Two runs of one account prepare its folder at once, where ``work`` is
+    a link, as the account's own node code may leave one in the account's
+    folder: the first removes the link and makes the folder, and its run
+    writes there; the second, held back until the first's preparation is
+    done, works in that folder and leaves what the first's run wrote."""
+    import shutil
+
+    from utk_curio.sandbox.isolation import exec_folders, supervisor
+
+    account = supervisor.user_work_dir(hosted.shared, "41")
+    work = exec_folders.prepare_account_work(account, 2_000_041)
+    shutil.rmtree(work)
+    os.symlink(str(hosted.drop), work)
+
+    paths, errors = _prepared_twice_at_once(
+        monkeypatch, lambda: exec_folders.prepare_account_work(account, 2_000_041), account, "work",
+    )
+
+    assert errors == [], errors
+    assert paths == [work, work], paths
+    assert os.path.exists(os.path.join(work, "first.txt")), (
+        "the second preparation removed the folder the first had just made for its run"
+    )
+    status = os.lstat(work)
+    assert (stat.S_ISDIR(status.st_mode), status.st_uid, stat.S_IMODE(status.st_mode)) == (True, 2_000_041, 0o700)
+
+
 def test_what_a_hosted_guests_run_derives_is_their_accounts_in_their_own_folder(hosted):
     media_dir = _run_folder(VISITOR, KEPT)
 
@@ -636,6 +751,33 @@ def test_a_hosted_guests_javascript_node_reads_what_their_python_node_made_in_th
     assert read_by == [HOSTED_GUESTS]
     theirs = os.path.realpath(os.path.join(hosted.guest_folder(), "media", "visitors"))
     assert os.path.realpath(made["path"]).startswith(theirs + os.sep), made
+
+
+def test_a_javascript_run_that_names_no_account_reads_none_of_its_input(hosted, monkeypatch):
+    """A JavaScript run whose request names no account starts no Node, as a
+    Python node's run of no account starts nothing, and the process of its
+    own that would read its input, a raster, never starts either: the run is
+    refused first, in the words ``/exec`` answers it with."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.isolation import runner
+
+    stored = _stored_raster(_geotiff(hosted.drop / "cells.tif"))
+    asked = []
+    real_read = reads.read
+
+    def noted(kind, *args, **kwargs):
+        asked.append(kind)
+        return real_read(kind, *args, **kwargs)
+
+    monkeypatch.setattr(reads, "read", noted)
+    read_by = _read_by(monkeypatch)
+
+    reply = _sent("/execJs", "return 1;", user_key=None, input_path=stored, data_type="raster")
+
+    assert asked == [] and read_by == [], (
+        f"the input of a run that names no account was read ({asked}), as the system accounts {read_by}"
+    )
+    assert reply.get("stderr") == runner.NO_ACCOUNT_WORDS, reply
 
 
 def test_a_hosted_guests_javascript_node_cannot_change_the_guest_accounts_files_or_signal_its_processes(hosted):

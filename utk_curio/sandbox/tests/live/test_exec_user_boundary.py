@@ -388,11 +388,11 @@ def test_a_staged_input_cannot_be_written_by_the_child():
 
 
 def test_the_work_directory_is_writable_and_owned_by_the_exec_user():
-    """The one place an isolated node may write, and it must actually own it.
+    """The folder an isolated node works in, which its run must own.
 
-    Root-owned would make every relative write in node code fail; anything
-    looser than 0700 would put one user's work in reach of the next, which the
-    shared uid already makes delicate enough.
+    Owned by any other uid, every relative write in node code would fail;
+    anything looser than 0700 would put one account's work in reach of the
+    next account's runs.
     """
     result = assert_ran(run_node("""
         import os, stat
@@ -406,7 +406,7 @@ def test_the_work_directory_is_writable_and_owned_by_the_exec_user():
     content, mode, owned = printed(result).splitlines()
     assert content == "ok"
     assert mode == "0o700", "the work directory is %s, not 0o700" % mode
-    assert owned == "True", "the work directory is not owned by the execution user"
+    assert owned == "True", "the work directory is not owned by the run's uid"
 
 
 def test_the_bundled_examples_are_still_readable():
