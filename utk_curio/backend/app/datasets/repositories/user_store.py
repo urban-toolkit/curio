@@ -315,10 +315,14 @@ def drop_uploads(user_key: str) -> list[str]:
     store of *user_key*, whose name holds the guest
     (``visitor_copies.added_by``), with its index row and what Curio made
     from its files; the folders that could not be deleted, and those kept
-    whole. While the account's folder is not its own yet
-    (``media_dirs.handed_over``), what Curio made from those files in its
-    media folder cannot be removed, so each such dataset is kept whole, its
-    folder, its row and those files, for a later start to delete together."""
+    whole. What Curio made from a dataset's files goes first
+    (``media_dirs.forget_media``), then its folder and its row. While the
+    account's folder is not its own yet (``media_dirs.handed_over``), what
+    Curio made from those files in its media folder cannot be removed, so
+    each such dataset is kept whole, its folder, its row and those files,
+    for a later start to delete together; so is one whose removal of those
+    files fails partway, with what of them stays, and a later start's
+    removal takes what is gone already as removed."""
     from utk_curio.backend.app.datasets.infrastructure.storage import list_user_datasets
     from utk_curio.backend.app.discovery.infrastructure.media_dirs import forget_media, handed_over
     from utk_curio.backend.app.projects import visitor_copies
@@ -332,15 +336,17 @@ def drop_uploads(user_key: str) -> list[str]:
         if not ready:
             left.append(dataset_root.name)  # its media cannot go yet: it goes with them at a later start
             continue
+        try:
+            forget_media(user_key, dataset_root.name.split("@", 1)[0])
+        except Exception:  # noqa: BLE001 - kept whole, named in what is left: a later start removes the rest
+            logger.warning("Could not remove media made from %s", dataset_root.name, exc_info=True)
+            left.append(dataset_root.name)
+            continue
         shutil.rmtree(dataset_root, ignore_errors=True)
         if dataset_root.exists():
             left.append(dataset_root.name)
             continue
         index_repo.safe_forget(user_key, dataset_root.name)
-        try:
-            forget_media(user_key, dataset_root.name.split("@", 1)[0])
-        except Exception:  # noqa: BLE001 - the dataset itself is gone
-            logger.warning("Could not remove media made from %s", dataset_root.name, exc_info=True)
     return left
 
 

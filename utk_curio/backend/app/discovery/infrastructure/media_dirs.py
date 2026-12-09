@@ -150,6 +150,8 @@ def forget_media(user_key: str, dataset_id: str) -> None:
 
     Never the files themselves, which are the source's. What is in the media
     folder goes by descriptor, following no link (:func:`media_folder`).
+    What is not there is taken as removed, so a removal that failed partway
+    can be made again (``user_store.drop_uploads``).
     """
     import shutil
 
