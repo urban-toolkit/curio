@@ -945,31 +945,25 @@ canvas's viewport, so it is the same size at every zoom and no node clips it.
   MUI component), on an `OverlayTrigger` or on a Monaco `hoverMessage` in `src/`.
 - A tooltip with more than words (a list, a preview) comes from
   `useTooltipContent(node)`, whose props, `data-tooltip-content`, go on the element.
-- `data-tooltip-side` says where it opens: `top`, the default, above the element and
-  centered on it, or below when there is no room; `right`, for the tool rail's
-  buttons and its palette rows, the agent chat's rail and the rows of its
-  group's list, whose entries show none while that list is open, and the square
-  of a catalog drawer's card, which opens its details; `pointer`, for a chart's
-  marks. A `right` tooltip goes beside the part of its element that the nearest box
-  scrolling up and down shows, so a card's square half scrolled out of a list gets
-  it beside the half in view. `placeTooltip`
-  (`tooltipPlacement.ts`) keeps it in the window, 6 px from its target. An open
-  tooltip is placed again whenever its size changes (a preview growing as its read
-  comes back), so it never covers its target.
-- `bottom` opens it below the element, and above only when there is no room below:
-  the side of a drawer's close X, `DrawerHeader`'s and a browse page's details
-  drawer's.
+- Every tooltip opens the one way: above its element and centered on it, or below
+  when there is no room above. `placeTooltip` (`tooltipPlacement.ts`) keeps it in the
+  window, 6 px from its target. A chart's marks alone have theirs at the pointer,
+  which the chart element asks for with `data-tooltip-side="pointer"`; no other
+  element asks for a side, which `noOtherTooltips.test.ts` checks. An open tooltip
+  is placed again whenever its size changes (a preview growing as its read comes
+  back), so it never covers its target. The agent chat's rail shows no entry's
+  tooltip while a group's list is open beside it.
+- No tooltip takes the pointer (`pointer-events: none`): a click where one lies
+  reaches the control under it.
 - `tooltipStore.ts` holds the timing: the tooltip shows 400 ms after the pointer
   rests, at once when another closed less than 600 ms before, and hides 100 ms after
-  the pointer leaves. The pointer may cross over onto the tooltip, and leaving the
-  tooltip hides it the same way, whoever opened it; one at the pointer (a chart's)
-  lets the pointer through instead. A held touch shows it after 500 ms, the
-  keyboard's focus at once. A press hides it, and it stays off while the pointer
-  stays on that target (a chart's next mark asks again); a wheel, a drag, Escape or
-  the window losing focus hide it, and so does a scroll of what holds the element it
-  is placed beside. It goes when the element that asked for it leaves the page, as a
-  dialog's X does when a key closes the dialog. A flow hides it when its view moves
-  (`useViewportMotionHint`).
+  the pointer leaves its element, wherever it goes. A held touch shows it after
+  500 ms, the keyboard's focus at once. A press hides it, and it stays off while
+  the pointer stays on that target (a chart's next mark asks again); a wheel, a
+  drag, Escape or the window losing focus hide it, and so does a scroll of what
+  holds the element it is placed beside. It goes when the element that asked for it
+  leaves the page, as a dialog's X does when a key closes the dialog. A flow hides it
+  when its view moves (`useViewportMotionHint`).
   `setTooltipTimings` sets the delays and `resetTooltipStore` starts it afresh, for
   tests.
 - Monaco's own hover is off in every editor (`hover: { enabled: false }`).

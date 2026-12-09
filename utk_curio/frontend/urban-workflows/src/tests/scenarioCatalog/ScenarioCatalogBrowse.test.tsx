@@ -10,6 +10,7 @@ import { scenarioCatalogApi } from "../../services/scenarioCatalog/scenarioCatal
 import type { ScenarioRow } from "../../services/scenarioCatalog";
 import { declaredValue } from "../_support/cssRules";
 import { exampleScenario, heatDetails, heatScenario } from "../_support/scenarioRows";
+import { getByTooltip } from "../_support/tooltips";
 
 jest.mock("../../services/scenarioCatalog/scenarioCatalogApi", () => ({
   scenarioCatalogApi: { listCatalog: jest.fn(), getScenario: jest.fn() },
@@ -96,6 +97,9 @@ describe("ScenarioCatalogBrowse", () => {
     api.getScenario.mockResolvedValue(heatDetails());
     renderPage();
     expect(await screen.findByText("backend is down")).toBeInTheDocument();
+    // Its face is only ↻: hovering it says Retry, as the Node and Model
+    // Catalog pages' Retry does.
+    expect(getByTooltip(document.body, "Retry")).toBe(screen.getByRole("button", { name: "Retry" }));
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(card("p-heat/s-cool")).toBeInTheDocument());
     expect(screen.queryByText("backend is down")).toBeNull();

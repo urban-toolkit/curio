@@ -97,11 +97,10 @@ describe("PackageCard - primary action", () => {
 });
 
 describe("PackageCard - the square", () => {
-  it("says View details in a tooltip to its right, clear of the drawer's tabs above the list", () => {
+  it("says View details in a tooltip", () => {
     renderCard({ onOpenDetails: jest.fn() });
     const square = button("View Demo details")!;
     expect(square).toHaveAttribute("data-tooltip", "View details");
-    expect(square).toHaveAttribute("data-tooltip-side", "right");
   });
 });
 
@@ -117,21 +116,19 @@ describe("PackageCard - the square under the pointer", () => {
     jest.useRealTimers();
   });
 
-  // The layer takes a tooltip's words and side from the nearest element that
-  // asks, and the icon fills the square: an icon that asked too would hold the
-  // pointer's tooltip, above the square, and the square's would show only to
-  // the keyboard.
+  // The layer takes a tooltip's words from the nearest element that asks, and
+  // the icon fills the square: an icon that asked too would hold the pointer's
+  // tooltip, and the square's would show only to the keyboard.
   it.each<[string, PackagePayload]>([
     ["a node package", pkg()],
     ["a model package", ddrnetPackage()],
-  ])("%s: the pointer on the icon in its square reads View details, to its right", async (_kind, card) => {
+  ])("%s: the pointer on the icon in its square reads View details", async (_kind, card) => {
     render(<TooltipLayer />);
     renderCard({ pkg: card, onOpenDetails: jest.fn() });
     const square = button(`View ${card.name} details`)!;
     expect(square.querySelector("[data-tooltip], [data-tooltip-content]")).toBeNull();
     await restOn(square.firstElementChild!);
     expect(tooltipOnScreen()?.textContent).toBe("View details");
-    expect(tooltipOnScreen()?.dataset.placement).toBe("right");
   });
 });
 

@@ -127,11 +127,8 @@ function railNamesOf(
  * nodes; each row opens that node's chat. A group shows each dot when any of
  * its members has it, and its list says which.
  *
- * An entry's tooltip and a row's open to the right, as the tool rail's do:
- * above, the card lay over the entry or row above, and took the click meant
- * for it, since the pointer may cross onto a tooltip. While a group's list is
- * open, beside the rail, no entry shows one: a card to an entry's right would
- * lie over the list's rows, and a press on it would close the list.
+ * While a group's list is open, beside the rail, no entry shows a tooltip:
+ * an entry's card could lie over the list's rows.
  */
 export const AgentRail: React.FC<{
   attachments: AgentAttachment[];
@@ -199,7 +196,6 @@ export const AgentRail: React.FC<{
                 aria-current={open ? "true" : undefined}
                 aria-label={[named, waitingWords, working ? "at work" : null].filter(Boolean).join(", ")}
                 data-tooltip={entryTooltip(waitingWords ? `${named}, ${waitingWords}` : named)}
-                data-tooltip-side="right"
                 data-curio-rail-entry={first.attachmentId}
                 onClick={() => onOpen(first.attachmentId)}
               >
@@ -232,7 +228,6 @@ export const AgentRail: React.FC<{
               aria-expanded={popup.open === entry.key}
               aria-label={label}
               data-tooltip={entryTooltip(`${first.name} on ${places}`)}
-              data-tooltip-side="right"
               data-curio-rail-group={first.coord}
               onClick={(event) => {
                 popup.anchorRef.current = event.currentTarget;
@@ -277,7 +272,6 @@ export const AgentRail: React.FC<{
                 aria-current={current ? "true" : undefined}
                 aria-label={waiting ? [row, waitingWords, working ? "at work" : null].filter(Boolean).join(", ") : undefined}
                 data-tooltip={`${name} ${phrase.header}${waiting ? `, ${waitingWords}` : ""}`}
-                data-tooltip-side="right"
                 data-curio-rail-entry={member.attachmentId}
                 onClick={() => {
                   // The focus goes back to the group's entry, as Escape hands

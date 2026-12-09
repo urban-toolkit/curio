@@ -70,12 +70,42 @@ export interface OwnParticipant {
     userId: number | null;
 }
 
-/** The first letters of a name's first and last words, or of its one word. */
+/** A part of a name in round or square brackets with no bracket inside it. */
+const BRACKETED_PART = /\([^()[\]]*\)|\[[^()[\]]*\]/g;
+/** A round or square bracket. */
+const BRACKET = /[()[\]]/g;
+/** A letter or a digit, in any script. */
+const LETTER_OR_DIGIT = /[\p{L}\p{Nd}]/u;
+
+/** The first letter or digit of each word of *text*; a word with neither,
+ *  such as an emoji, gives none. */
+function wordInitials(text: string): string[] {
+    const initials: string[] = [];
+    for (const word of text.split(/\s+/)) {
+        const initial = word.match(LETTER_OR_DIGIT)?.[0];
+        if (initial) initials.push(initial);
+    }
+    return initials;
+}
+
+/** *name* without its parts in brackets, a part inside another's with it. */
+function withoutBracketedParts(name: string): string {
+    let rest = name;
+    while (rest.search(BRACKETED_PART) >= 0) rest = rest.replace(BRACKETED_PART, " ");
+    return rest;
+}
+
+/** The first letters of a name's first and last words, or of its one word.
+ *  A part in round or square brackets is left out ("Ana López (UIC)" reads
+ *  AL), and each word gives its first letter or digit ("'Quoted' Name" reads
+ *  QN). A name all in brackets reads without them ("(alice)" reads A), and one
+ *  with no letter or digit reads "?". */
 export function initialsOf(name: string): string {
-    const words = name.trim().split(/\s+/).filter(Boolean);
-    if (words.length === 0) return "?";
-    const first = Array.from(words[0])[0] ?? "";
-    const last = words.length > 1 ? Array.from(words[words.length - 1])[0] ?? "" : "";
+    let initials = wordInitials(withoutBracketedParts(name));
+    if (initials.length === 0) initials = wordInitials(name.replace(BRACKET, " "));
+    if (initials.length === 0) return "?";
+    const first = initials[0];
+    const last = initials.length > 1 ? initials[initials.length - 1] : "";
     return (first + last).toUpperCase();
 }
 

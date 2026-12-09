@@ -27,11 +27,9 @@ const DraggableTool = memo(function DraggableTool({
         <div
             id={paletteTileId(nodeType)}
             // The tile is an icon and a drag source: nothing in it is text, so
-            // the aria-label is its name, the same words as its tooltip, which
-            // opens to the right as every tool rail palette row's does.
+            // the aria-label is its name, the same words as its tooltip.
             aria-label={tooltip}
             data-tooltip={tooltip}
-            data-tooltip-side="right"
             {...paletteItemAttrs("builtin", nodeType)}
             className={styles.optionStyle}
             draggable
@@ -122,7 +120,6 @@ export const BuiltinPaletteDropdown = memo(function BuiltinPaletteDropdown({
                     aria-expanded={open}
                     aria-haspopup="true"
                     data-tooltip={open ? "Close built-in palette" : "Open built-in palette"}
-                    data-tooltip-side="right"
                 >
                     <span className={styles.triggerTop}>
                         <FontAwesomeIcon icon={faShapes} className={styles.triggerIcon} />

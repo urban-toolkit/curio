@@ -7,6 +7,7 @@ import { DiscoverySourceDetail } from '../../pages/discovery/DiscoverySourceDeta
 import { invalidateDiscoveryCatalogCache, notifyDiscoveryCatalogRefresh } from '../../services/discoveryCatalog';
 import type { DiscoveryCatalogResponse, DiscoverySourceRow } from '../../services/discoveryCatalog';
 import { SEARCH_WAIT, answerSearchesLate } from '../_support/discoverySearch';
+import { getAllByTooltip, getByTooltip } from '../_support/tooltips';
 
 jest.mock('../../utils/authApi', () => ({
   apiFetch: jest.fn(),
@@ -238,6 +239,52 @@ describe('DiscoveryCatalogBrowse', () => {
     expect(tile.getByText('Token needed')).toBeInTheDocument();
   });
 
+  test("a card's glyph and mark say what they show in their tooltips, and ask for no side", async () => {
+    // Beta's mark is fetched with the token and shown through an object URL,
+    // neither of which jsdom has: both stand in for this test alone.
+    const globals = global as any;
+    const real = { fetch: globals.fetch, create: globals.URL.createObjectURL, revoke: globals.URL.revokeObjectURL };
+    globals.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      blob: () => Promise.resolve(new Blob(['png'], { type: 'image/png' })),
+    });
+    globals.URL.createObjectURL = jest.fn(() => 'blob:mark');
+    globals.URL.revokeObjectURL = jest.fn();
+    try {
+      apiFetch.mockResolvedValue(
+        response([
+          source(),
+          source({
+            sourceId: 'source.b.portal',
+            dirName: 'source.b.portal@1',
+            name: 'Beta Portal',
+            iconUrl: '/api/discovery/sources/source.b.portal@1/icon',
+          }),
+        ])
+      );
+      const { unmount } = renderPage();
+      // Alpha ships no mark, so the source glyph stands in for it; Beta's mark
+      // is its image, once the fetch lands.
+      await waitFor(() => expect(card('source.b.portal@1').querySelector('img')).not.toBeNull());
+      const pictures: [string, string][] = [
+        ['source.a.portal@1', 'Alpha Portal'],
+        ['source.b.portal@1', 'Beta Portal'],
+      ];
+      for (const [dirName, name] of pictures) {
+        expect(getByTooltip(card(dirName), 'Source')).not.toHaveAttribute('data-tooltip-side');
+        expect(getByTooltip(card(dirName), name)).not.toHaveAttribute('data-tooltip-side');
+      }
+      // Beta's is the loaded mark's frame, not the glyph that stood in for it.
+      expect(getByTooltip(card('source.b.portal@1'), 'Beta Portal').querySelector('img')).not.toBeNull();
+      // Gone while the stand-ins are in place, as the mark lets its URL go.
+      unmount();
+    } finally {
+      globals.fetch = real.fetch;
+      globals.URL.createObjectURL = real.create;
+      globals.URL.revokeObjectURL = real.revoke;
+    }
+  });
+
   test('an empty roster explains itself rather than showing a blank grid', async () => {
     apiFetch.mockResolvedValue(response([]));
     renderPage();
@@ -251,6 +298,9 @@ describe('DiscoveryCatalogBrowse', () => {
     renderPage();
     expect(await screen.findByText('backend is down')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    // Its face is only ↻: hovering it says Retry, as the Node and Model
+    // Catalog pages' Retry does.
+    expect(getByTooltip(document.body, 'Retry')).toBe(screen.getByRole('button', { name: 'Retry' }));
   });
 
   test('a failed load does not say the deployment has no sources', async () => {
@@ -302,6 +352,10 @@ describe('DiscoveryCatalogBrowse: federated search mode', () => {
     const row = document.querySelector('[data-discovery-resource]') as HTMLElement;
     expect(row).not.toBeNull();
     expect(within(row).getByText('Alpha Portal')).toBeInTheDocument();
+    // The tag and the icon in it name the portal, and ask for no side.
+    const named = getAllByTooltip(row, 'Alpha Portal');
+    expect(named).toHaveLength(2);
+    named.forEach((el) => expect(el).not.toHaveAttribute('data-tooltip-side'));
   });
 
   test('a portal that did not answer is named, and the rest still render', async () => {

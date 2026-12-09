@@ -3,6 +3,7 @@ import clsx from "clsx";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import logo from "assets/curio-2.png";
 import { useUserContext } from "../../providers/UserProvider";
+import { initialsOf } from "../../providers/collab/people";
 import { useApiSettingsDrawerOptional } from "../../providers/ApiSettingsDrawerProvider";
 import { useMonitorDrawerOptional } from "../../providers/MonitorDrawerProvider";
 import { ApiSettingsRequestHost } from "../apiSettings/ApiSettingsRequestHost";
@@ -112,17 +113,13 @@ function AccountBlock() {
   const { user, signout, enableUserAuth } = useUserContext();
   const navigate = useNavigate();
 
-  const initials = useMemo(() => {
-    const source = user?.name || user?.username || "";
-    if (!source) return "?";
-    return source
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((part) => part[0])
-      .join("")
-      .slice(0, 2)
-      .toUpperCase();
-  }, [user?.name, user?.username]);
+  // The letters a teammate's dock and a node's lock chip show of a person by
+  // name (initialsOf). A tab of the shared guest account shows G and its
+  // number there, which this bar does not know; "?" for no name.
+  const initials = useMemo(
+    () => initialsOf(user?.name || user?.username || ""),
+    [user?.name, user?.username],
+  );
 
   if (!user) {
     return (

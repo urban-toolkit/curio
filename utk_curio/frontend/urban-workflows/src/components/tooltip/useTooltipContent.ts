@@ -1,12 +1,10 @@
 import type React from "react";
 import { useEffect, useId, useLayoutEffect } from "react";
-import type { TooltipSide } from "./tooltipPlacement";
 import { tooltipStore } from "./tooltipStore";
 
 /** What a target spreads to ask for registered content. */
 export interface TooltipTargetProps {
   "data-tooltip-content"?: string;
-  "data-tooltip-side"?: TooltipSide;
 }
 
 /**
@@ -18,10 +16,7 @@ export interface TooltipTargetProps {
  * and the same card. The latest content is what shows, and an open tooltip
  * follows it as it changes. Nothing to show (null) asks for no tooltip.
  */
-export function useTooltipContent(
-  content: React.ReactNode,
-  options: { side?: TooltipSide } = {},
-): TooltipTargetProps {
+export function useTooltipContent(content: React.ReactNode): TooltipTargetProps {
   const id = `curio-tooltip-content-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   // Each render, so the tooltip shows what the target shows now.
   useLayoutEffect(() => {
@@ -29,7 +24,7 @@ export function useTooltipContent(
   });
   useEffect(() => () => tooltipStore.unregister(id), [id]);
   if (content === null || content === undefined || content === false) return {};
-  return { "data-tooltip-content": id, ...(options.side ? { "data-tooltip-side": options.side } : {}) };
+  return { "data-tooltip-content": id };
 }
 
 export default useTooltipContent;

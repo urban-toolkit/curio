@@ -58,7 +58,6 @@ export const AgentPaletteRow = memo(function AgentPaletteRow({
         onDragStart={onDragStart}
         aria-label="Drag onto a node or the canvas to attach"
         data-tooltip="Drag onto a node or the canvas to attach"
-        data-tooltip-side="right"
       >
         <FontAwesomeIcon icon={agentCategoryIcon(agent.category)} className={rowStyles.avatarIcon} />
       </div>
@@ -67,7 +66,6 @@ export const AgentPaletteRow = memo(function AgentPaletteRow({
         className={packageStyles.packageKindRowMeta}
         onClick={onOpen}
         data-tooltip={tooltip}
-        data-tooltip-side="right"
       >
         <span className={packageStyles.packageKindRowLabel}>{agent.name}</span>
         <span className={rowStyles.coord} data-curio-code="true">{agent.dirName}</span>
