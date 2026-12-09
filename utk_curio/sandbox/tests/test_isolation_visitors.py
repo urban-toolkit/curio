@@ -780,6 +780,53 @@ def test_a_javascript_run_that_names_no_account_reads_none_of_its_input(hosted, 
     assert reply.get("stderr") == runner.NO_ACCOUNT_WORDS, reply
 
 
+#: An execution account no host has.
+MISSING_EXEC_USER = "curio-exec-no-such-account"
+
+
+@pytest.mark.parametrize("refused", [
+    pytest.param("missing", id="no-execution-account"),
+    pytest.param("ids", id="ids-the-zygote-refuses"),
+])
+def test_a_javascript_run_whose_account_cannot_be_run_as_reads_none_of_its_input(hosted, monkeypatch, refused):
+    """A JavaScript run whose execution account does not exist, or whose
+    ids the zygote would refuse a run (``accounts.refusal``: here a uid
+    outside the accounts' range, which ``accounts.uid_of`` is made to give
+    for the account), starts no Node, and the process of its own that would
+    read its input, a raster, never starts either: the run is refused
+    first, in one line that says Curio did not start Node.js and names the
+    account or the uid."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.isolation import accounts
+
+    stored = _stored_raster(_geotiff(hosted.drop / "cells.tif"))
+    asked = []
+    real_read = reads.read
+
+    def noted(kind, *args, **kwargs):
+        asked.append(kind)
+        return real_read(kind, *args, **kwargs)
+
+    monkeypatch.setattr(reads, "read", noted)
+    read_by = _read_by(monkeypatch)
+
+    with monkeypatch.context() as refusing:
+        if refused == "missing":
+            refusing.setenv("CURIO_EXEC_USER", MISSING_EXEC_USER)
+            named = repr(MISSING_EXEC_USER)
+        else:
+            real_uid_of = accounts.uid_of
+            refusing.setattr(accounts, "uid_of", lambda key: 4242 if key == "41" else real_uid_of(key))
+            named = "4242"
+        reply = _sent("/execJs", "return 1;", user_key="41", input_path=stored, data_type="raster")
+
+    assert asked == [] and read_by == [], (
+        f"the input of a run that starts no Node was read ({asked}), as the system accounts {read_by}"
+    )
+    said = reply.get("stderr") or ""
+    assert said.startswith("Curio did not start Node.js: ") and named in said and "\n" not in said, reply
+
+
 def test_a_hosted_guests_javascript_node_cannot_change_the_guest_accounts_files_or_signal_its_processes(hosted):
     cached = _cached_object()
     code = (
