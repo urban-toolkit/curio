@@ -434,6 +434,45 @@ class TestABucket:
         words = res.get_json()["error"]
         assert os.strerror(number) in words, words
 
+    @pytest.mark.parametrize("error", ["ENOSPC", "EDQUOT", "EIO"])
+    @pytest.mark.parametrize("made", ["its-folder", "its-copy"])
+    def test_an_add_whose_copy_of_a_files_first_bytes_cannot_be_made_fails_and_adds_nothing(
+        self, client, auth, app, bucket_corpus, monkeypatch, made, error,
+    ):
+        """An add of a bucket's images whose read inbox folder, or the copy
+        of a file's first bytes written there for the read of its details,
+        this server cannot make or write, for any reason, out of room or of
+        its quota or an input or output error, fails as an add whose read
+        cannot be made now does, in words that say so, and adds no dataset:
+        that folder and that copy are the server's own, their failure says
+        nothing of the files, and adding again reads them."""
+        import errno
+        import os
+
+        from utk_curio.backend.app import reads
+        from utk_curio.backend.app.discovery.application import index_collection
+
+        number = getattr(errno, error)
+
+        def unmade(*_args):
+            raise OSError(number, os.strerror(number))
+
+        if made == "its-folder":
+            monkeypatch.setattr(reads, "inbox_folder", unmade)
+        else:
+            monkeypatch.setattr(index_collection, "_written", unmade)
+
+        job = add(client, auth, "source.example.bucket@1", "pics")
+
+        assert job["status"] == "failed", job
+        assert "Could not make a copy of" in job["error"] and os.strerror(number) in job["error"], job["error"]
+        listed = client.get("/api/datasets/catalog", headers=auth).get_json()["items"]
+        added = [
+            item for item in listed
+            if (item.get("discoverySource") or {}).get("sourceId") == "source.example.bucket@1"
+        ]
+        assert added == [], f"a failed add added {added}"
+
     def test_its_tables_combine_like_a_folders(self, client, auth, app, bucket_corpus):
         import pandas as pd
 
