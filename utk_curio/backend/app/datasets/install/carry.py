@@ -95,12 +95,15 @@ class FilesNotCopied(DatasetCatalogError):
     ``OSError`` it is raised from, in the words a route answers with
     (:func:`files_not_copied`), once the copy took back all it put
     (:func:`into_account`, :func:`publish`, :func:`copy_folder`,
-    :func:`copy_file`, :func:`copy_open_file`). *reason* is that reason
-    alone, for words of a caller's own, or None where the error gives
-    none."""
+    :func:`copy_file`, :func:`copy_open_file`), with status 500; with 409
+    where the folder of an account it copies from or into is not that
+    account's own yet (``exec_folders.NotHandedOver``), whose words say the
+    server is handing each account its files as it starts and to try again
+    in a few minutes. *reason* is that reason alone, for words of a
+    caller's own, or None where the error gives none."""
 
     def __init__(self, name: str, error: BaseException | None = None):
-        super().__init__(files_not_copied(name, error), 500)
+        super().__init__(files_not_copied(name, error), 409 if _not_handed_over(error) else 500)
         self.reason = _reason(error)
 
 
@@ -128,14 +131,28 @@ class TryAgain(FilesNotCopied):
         self.status = 409
 
 
+def _not_handed_over(error: BaseException | None) -> bool:
+    """Whether *error* is an account's folder that is not its own yet
+    (``exec_folders.NotHandedOver``)."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    return isinstance(error, exec_folders.NotHandedOver)
+
+
 def _reason(error: BaseException | None) -> str | None:
     """The reason an ``OSError`` *error* gives by its number, or, for a
     ``shutil.Error``, the first error it gathered that gives one; for a
     :class:`NotHeld`, that another action was changing the files, and to try
-    again; None for any other error, so the words name no path of the
-    server."""
+    again; for an account's folder that is not its own yet, that the server
+    is handing each account its files as it starts, and to try again in a
+    few minutes (``media_dirs.HANDING_OVER``); None for any other error, so
+    the words name no path of the server."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
     if isinstance(error, NotHeld):
         return _CHANGING
+    if _not_handed_over(error):
+        return media_dirs.HANDING_OVER
     number = error.errno if isinstance(error, OSError) else None
     if number is None and isinstance(error, shutil.Error):
         number = _gathered_number(error)
@@ -178,10 +195,13 @@ def not_copied_words(error: BaseException) -> str | None:
     """The words of *error* when it is a copy of a dataset's files that could
     not be made: :class:`FilesNotCopied`, an error raised from one, or an
     error in :func:`files_not_copied`'s words with status 500, or 409 where
-    they say to try again (:class:`TryAgain`), as the installer raises for
-    any other failure of its copy and as another backend process's answer
-    comes back (``owner_calls``). None for any other error, such as a
-    dataset the shared catalog no longer holds."""
+    they say to try again (:class:`TryAgain`, or an account's folder not its
+    own yet), as the installer raises for any other failure of its copy and
+    as another backend process's answer comes back (``owner_calls``). None
+    for any other error, such as a dataset the shared catalog no longer
+    holds."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
     cause: BaseException | None = error
     while cause is not None:
         if isinstance(cause, FilesNotCopied):
@@ -189,7 +209,8 @@ def not_copied_words(error: BaseException) -> str | None:
         cause = cause.__cause__
     words = str(error)
     status = getattr(error, "status", None)
-    if (status == 500 or (status == 409 and words.endswith(f": {_CHANGING}."))) and _NOT_COPIED_RE.fullmatch(words):
+    again = words.endswith((f": {_CHANGING}.", f": {media_dirs.HANDING_OVER}."))
+    if (status == 500 or (status == 409 and again)) and _NOT_COPIED_RE.fullmatch(words):
         return words
     return None
 
@@ -430,11 +451,16 @@ def _bring_folder(source, name: str, into, *, mode=None) -> bool:
     else left out, and it is built under a temporary name and then renamed,
     so a copy stopped partway leaves none. Whether it put one: not when
     *into* holds it already, or *source* has no such folder it reaches
-    without a link."""
+    without a link. An account whose folder the server's start has not
+    handed to it yet raises ``exec_folders.NotHandedOver``, for the copy to
+    take back what it put and refuse: what that folder holds is never read
+    as nothing to bring."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
         folder = source.open_run_folder(name)
+    except exec_folders.NotHandedOver:
+        raise
     except (FileNotFoundError, exec_folders.LinkRefused):  # nothing to bring
         return False
     with folder:
@@ -720,7 +746,9 @@ def into_account(
     first takes back all it put (:func:`_take_back`), then raises
     :class:`FilesNotCopied`, naming the dataset *name*, by default the first
     folder's (:func:`_name_of`), with the reason of an ``OSError`` that
-    stopped it, a full disk among the reasons.
+    stopped it, a full disk among the reasons, or, with status 409, the
+    folder of the account it copies from or into not being that account's
+    own yet (``exec_folders.NotHandedOver``).
 
     Its caller holds the install lock of each collection of the store the
     copy relies on, extends or puts (:func:`to_hold`), *held* the folders of

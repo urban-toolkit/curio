@@ -2048,7 +2048,9 @@ class CatalogMutations:
         output among them. Else the entry is copied into her store first:
         her folder, when she has one, is set aside in her store, and goes
         once the copy is whole. A copy that is not whole afterwards, whatever
-        stopped it, refuses the unpublish in words that say why, and leaves
+        stopped it, refuses the unpublish in words that say why, with 409
+        where her folder of the accounts' folders is not hers yet, until the
+        server's start hands it over (``carry.FilesNotCopied``), and leaves
         the entry, and her folder, as they were. Once her folder is whole, as
         found or as copied, what an earlier unpublish set aside of it and
         could not put back goes too.
@@ -2113,7 +2115,10 @@ class CatalogMutations:
                                  else carry.files_not_copied(name))
                         logger.warning("The publisher's copy of %s could not be made whole", dir_name,
                                        exc_info=True)
-                        raise DatasetCatalogError(words, 500) from exc
+                        # 409 where her folder is not hers yet: asked again once
+                        # the server's start hands it over, the copy is made.
+                        status = 409 if getattr(exc, "status", None) == 409 else 500
+                        raise DatasetCatalogError(words, status) from exc
                 # Her folder is whole: what this unpublish set aside of it goes,
                 # and what an earlier one could not put back (:func:`_her_folder_back`).
                 _drop_beside(own.parent, f".{dir_name}.", _ASIDE)
@@ -2126,7 +2131,12 @@ class CatalogMutations:
         The single path that deletes the account asset (uninstall keeps it).
         Cascades: unpublish from the hub if published → remove the dataset's ref
         from every dataflow that references it → delete the account-store folder.
-        A hosted guest is refused (:meth:`_refuse_hosted_guest`).
+        A hosted guest is refused (:meth:`_refuse_hosted_guest`). So is an
+        account whose folder the server's start has not handed to its system
+        account yet (``media_dirs.handed_over``), with 409, in words that say
+        so, before anything goes: what Curio made of a collection's files in
+        that folder goes with the dataset (``media_dirs.forget_media``), and
+        no sweep removes it once the dataset is gone.
         """
         if self.user is None:
             raise DatasetCatalogError("Authorization required", 401)
@@ -2135,8 +2145,11 @@ class CatalogMutations:
             list_user_datasets,
             user_datasets_dir,
         )
+        from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
         user_key = self._paths._user_key()
+        if not media_dirs.handed_over(user_key):
+            raise DatasetCatalogError(f"This dataset cannot be deleted now: {media_dirs.HANDING_OVER}.", 409)
         # The nodes whose saved output it holds, read before its folder goes.
         producers = _computed_producers(user_key, dataset_id)
 

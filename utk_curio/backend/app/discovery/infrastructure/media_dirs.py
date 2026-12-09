@@ -9,15 +9,15 @@ Two places, for two readers:
 - ``media_work_root``: files a node must read or write as well as the
   backend, a bucket collection's cached objects and the files a node derives
   from a collection's files (frames, videos, audio windows, overlays). Under
-  fork isolation a node runs as the execution user, or, where each account
-  runs as a system account of its own, as its account's
-  (``isolation/accounts.py``), and ``.curio/users`` is closed to it, so
-  these sit in the account's folder of the execution scratch,
+  fork isolation these sit in the account's folder of the execution scratch,
   ``.curio/exec-scratch/users/<key>/media/``, beside the ``work`` folder its
-  runs work in: its own, which the runs of an editor it invited read by name
-  through its group. With isolation off they sit in the user's store. The
-  server reaches what is in it by descriptor, following no link
-  (:func:`media_folder`).
+  runs work in. Where each account runs as a system account of its own
+  (``isolation/accounts.py``), a node runs as its account's, or as the hosted
+  guests' for a hosted guest's run, ``.curio/users`` is closed to it, and the
+  folder is the account's own, which the runs of an editor it invited read
+  by name through its group; anywhere else a node runs as the sandbox's own
+  user. With isolation off they sit in the user's store. The server reaches
+  what is in it by descriptor, following no link (:func:`media_folder`).
 
 Every run derives in a folder of its own, ``<media>/kept/<name>/``
 (:func:`derived_root`), named after its kept session or a fresh one
@@ -52,8 +52,9 @@ from utk_curio.backend.app.common.user_storage import user_key_segment, users_ba
 
 
 def isolation_on() -> bool:
-    """Whether node code runs forked, as the execution user or as its
-    account's own (:func:`account_uid_of`)."""
+    """Whether node code runs forked: as its account's own system account
+    where it has one (:func:`account_uid_of`), else as the sandbox's own
+    user."""
     return (os.environ.get("CURIO_ISOLATION") or "").strip().lower() == "fork"
 
 
@@ -80,6 +81,30 @@ def account_uid_of(user_key: str) -> int | None:
     if exec_folders.confined_uid() is None:
         return None
     return accounts.uid_of(user_key)
+
+
+#: Why a request that meets an account whose folder the server's start has
+#: not handed to its system account yet is refused
+#: (``exec_folders.NotHandedOver``), in the words its answer gives: a copy's
+#: (``carry.files_not_copied``) and a media file's.
+HANDING_OVER = "the server is handing each account its files as it starts. Try again in a few minutes"
+
+
+def handed_over(user_key: str) -> bool:
+    """Whether the folder of the account *user_key* is its own, where each
+    account runs as a system account of its own (:func:`account_uid_of`):
+    False while it is still another owner's, until the server's start hands
+    it over (``exec_folders.NotHandedOver``); True anywhere else, and for an
+    account with no folder."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        media_folder(user_key).close()
+    except exec_folders.NotHandedOver:
+        return False
+    except (OSError, ValueError):  # no folder, or none reached without a link: nothing waits for the start
+        return True
+    return True
 
 
 def _dataset_segment(dataset_id: str) -> str:
@@ -223,13 +248,18 @@ def media_folder(user_key: str, *parts: str, create: bool = False):
     folder *parts* in it, open by descriptor (``isolation/exec_folders``):
     reached from the account's work folder, or its store with isolation off,
     one plain name at a time, following no link. With *create* each folder
-    that is not there is made and handed to the execution user, as a node
-    finds it; where each account runs as a system account of its own
-    (:func:`account_uid_of`), to that account, with what is made in it, at
-    ``exec_folders.MEDIA_MODES``. A link on the way raises
+    that is not there is made: where each account runs as a system account
+    of its own (:func:`account_uid_of`), handed to that account, with what
+    is made in it, at ``exec_folders.MEDIA_MODES``; anywhere else handed to
+    the execution user where this server can hand files to it, else left
+    this process's own. A file of several names is opened there only when it
+    is the account's (``exec_folders.Folder.open_fd``): in the shared guest
+    account's :data:`VISITORS` folder, where each account runs as a system
+    account of its own, the hosted guests' (``accounts.VISITORS``), whose
+    runs write there. A link on the way raises
     ``exec_folders.LinkRefused``, a folder that is not there
     ``FileNotFoundError``."""
-    from utk_curio.sandbox.isolation import exec_folders
+    from utk_curio.sandbox.isolation import accounts, exec_folders
 
     key = user_key_segment(user_key)
     names = ["media", *(validate_component(part, field="media folder") for part in parts)]
@@ -249,7 +279,10 @@ def media_folder(user_key: str, *parts: str, create: bool = False):
         # folder is handed over, as in a work folder.
         account.owner = owner
     with account:
-        return account.reach(names, create=create)
+        reached = account.reach(names, create=create)
+    if uid is not None and key == accounts.GUEST_KEY and names[1:2] == [VISITORS]:
+        reached.account = accounts.VISITORS
+    return reached
 
 
 def media_file_status(user_key: str, *names: str) -> os.stat_result | None:
@@ -272,8 +305,9 @@ def open_media_file(user_key: str, *names: str):
     """The file *names*, its folders then its name, below *user_key*'s
     media folder, open to read as a binary file: reached by descriptor,
     following no link, and only a regular file of the account the folder is
-    checked against (the execution user, or the account's own where it has
-    one) or one with a single name (``exec_folders.Folder.open_fd``).
+    checked against (the account's own where it has one, the hosted guests'
+    in their folder, else this process's own) or one with a single name
+    (``exec_folders.Folder.open_fd``, :func:`media_folder`).
     Anything else raises FileNotFoundError, as a file that is not there
     does."""
     from utk_curio.sandbox.isolation import exec_folders
@@ -335,8 +369,9 @@ def derived_root(user_key: str, visitor: str | None = None, *, kept: str) -> Pat
     ``<media>/visitors/<visitor>/kept/<kept>/``, for a run that serves a
     hosted guest, named as ``visitor_copies.visitor_of`` names them, never by
     the sign-in (:func:`derived_names`). A node makes the folder as it writes
-    there, so under isolation it is the execution user's, or the account's
-    own where it has one."""
+    there, so under isolation it is the system account's the node runs as:
+    the account's own where it has one, the hosted guests' for a hosted
+    guest's folder, and the sandbox's own user's anywhere else."""
     names = derived_names(visitor, kept=kept)
     return media_work_root(user_key).joinpath(*names)
 
@@ -434,8 +469,10 @@ def forget_gone_runs_thumbnails() -> int:
     ``media.thumbnail``), however it went: the start's drop of the hosted
     guests' folders, a dataflow's delete, a sweep. Each run's folder is
     looked up by its name in the account's media folder (:func:`_runs_there`),
-    and no folder that holds runs' folders is listed. Returns how many
-    folders of thumbnails went."""
+    and no folder that holds runs' folders is listed. Every thumbnail of an
+    account whose media folder is refused, not reached without following a
+    link or not the account's own yet, stays: its runs' folders are not
+    known to be gone. Returns how many folders of thumbnails went."""
     import shutil
 
     from utk_curio.sandbox.util.collections import KEPT_NAME_RE
@@ -459,6 +496,8 @@ def forget_gone_runs_thumbnails() -> int:
                     if folder.is_dir() and KEPT_NAME_RE.match(folder.name):
                         thumbnails.setdefault(folder.name, []).append(folder)
         there = _runs_there(account.name, set(thumbnails))
+        if there is None:
+            continue  # its media folder is refused: every thumbnail stays
         for name, folders in thumbnails.items():
             if name not in there:
                 for folder in folders:
@@ -467,19 +506,28 @@ def forget_gone_runs_thumbnails() -> int:
     return gone
 
 
-def _runs_there(account: str, names: set) -> set:
+def _runs_there(account: str, names: set) -> set | None:
     """Those of the runs' folders *names* (:func:`kept_media_name`) that are
     in the media folder of the account whose storage key is *account*, the
     account's own or a hosted guest's (:func:`derived_root`): each looked up
     by its name (``exec_folders.Folder.stat_entry``), by descriptor,
     following no link (:func:`media_folder`). The guests' folders are read
-    one entry at a time, and only while a name is not found."""
+    one entry at a time, and only while a name is not found. None when the
+    media folder is refused, not reached without following a link or not
+    the account's own yet (``exec_folders.LinkRefused``): which are there is
+    not known."""
+    from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
     found: set = set()
-    media = _open_media(account) if names else None
-    if media is None:
+    if not names:
         return found
+    try:
+        media = media_folder(account)
+    except FileNotFoundError:
+        return found  # no media folder: none of them is there
+    except exec_folders.LinkRefused:
+        return None
     with media, contextlib.closing(_open_homes(media)) as homes:
         for home in homes:
             runs = _folder_of(media, [*home, KEPT_MEDIA])

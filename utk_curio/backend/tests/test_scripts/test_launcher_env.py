@@ -867,6 +867,29 @@ def _exec_account(monkeypatch, path):
     monkeypatch.setattr(pwd, "getpwnam", lambda name: account)
 
 
+def _owned_by_the_account_41(monkeypatch, path):
+    """``os.stat`` answering for *path* as a file the system account of the
+    account whose user id is 41 owns, with its group (``accounts.uid_of``):
+    a uid of the range Curio runs its accounts' node code with. Returns that
+    uid."""
+    from utk_curio.sandbox.isolation import accounts
+
+    uid = accounts.uid_of("41")
+    target = str(path.resolve())
+    real_stat = os.stat
+
+    def stat(where, *args, **kwargs):
+        status = real_stat(where, *args, **kwargs)
+        if os.fspath(where) != target:
+            return status
+        fields = list(status)
+        fields[4] = fields[5] = uid
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(os, "stat", stat)
+    return uid
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX accounts and modes")
 class TestTheEndpointFileUnderDeploy:
     def test_a_file_the_execution_user_can_read_stops_the_start(
@@ -890,6 +913,26 @@ class TestTheEndpointFileUnderDeploy:
         set_environment_variables(**BASE, deploy=True, llm_endpoint_file=str(path))
 
         assert os.environ[ENDPOINT_FILE] == str(path.resolve())
+
+    def test_a_file_the_system_account_of_one_of_the_accounts_owns_stops_the_start(
+        self, tmp_path, linux_host, has_exec_account, monkeypatch,
+    ):
+        """Where each account's node code runs as a system account of its own,
+        a run of the account whose system account owns the file could read
+        it, owner only as it is."""
+        path = _endpoint_file(tmp_path, mode=0o600)
+        _exec_account(monkeypatch, path)
+        uid = _owned_by_the_account_41(monkeypatch, path)
+
+        with pytest.raises(SystemExit) as stopped:
+            set_environment_variables(**BASE, deploy=True, llm_endpoint_file=str(path))
+
+        assert os.environ["CURIO_ISOLATION"] == "fork"
+        message = str(stopped.value)
+        assert f"is owned by uid {uid}" in message and str(path.resolve()) in message, message
+        assert "outside the range of ids Curio runs its accounts' node code with" in message, message
+        assert FAKE_KEY not in message
+        assert ENDPOINT_FILE not in os.environ
 
 
 class _Started:

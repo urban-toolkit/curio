@@ -82,6 +82,18 @@ class LinkRefused(OSError):
     base that node code could change (:func:`why_open_to`)."""
 
 
+class NotHandedOver(LinkRefused):
+    """An account's folder that is not its system account's yet, but another
+    owner's, the execution account's among them, until the server's start
+    hands it over (``account_folders.hand_over_at_start``): what
+    :func:`settle_account_folder` raises. A request that meets it refuses
+    what it was asked for, a dataset's delete among them, in words that say
+    the server is handing each account its files as it starts, and never
+    reads the folder as empty; a sweep and the backend's start leave the
+    folder as it is, and so does the removal of a run's folder, which a
+    later sweep makes."""
+
+
 class NotARegularFile(OSError):
     """What :func:`open_regular_file` and :meth:`Folder.open_fd` raise for a
     path that is not a regular file, or not one the module opens."""
@@ -1201,13 +1213,13 @@ def _settled_folder(parent: Folder, name, uid, mode) -> Folder:
 def settle_account_folder(folder: Folder, uid, mode) -> None:
     """Make *folder* the account *uid*'s, its group *uid*'s, at *mode*, by
     descriptor: one of this process's own is handed over, and one of any
-    other owner raises :class:`LinkRefused`, so nothing of the account's is
-    made or run there until the server's start hands it over."""
+    other owner raises :class:`NotHandedOver`, so nothing of the account's
+    is made, run or read there until the server's start hands it over."""
     if folder.fd is None:
         return
     status = os.fstat(folder.fd)
     if status.st_uid not in (uid, os.geteuid()):
-        raise LinkRefused(
+        raise NotHandedOver(
             errno.EPERM,
             f"the folder {folder.path} belongs to uid {status.st_uid}, not to its account's system "
             "account; the server hands it over as it starts",

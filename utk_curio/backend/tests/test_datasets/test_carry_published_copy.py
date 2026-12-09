@@ -54,6 +54,12 @@ FROM, TO, ALSO = "8", "9", "10"
 #: How the words of a copy whose files find no room end.
 NO_ROOM = f" could not be copied: {os.strerror(errno.ENOSPC)}."
 
+#: Why a request that meets an account whose folder the server's start has
+#: not handed to its system account yet is refused, and how the words of
+#: such a copy end.
+HANDED_OVER_AS_IT_STARTS = "the server is handing each account its files as it starts. Try again in a few minutes"
+NOT_HANDED_OVER = f" could not be copied: {HANDED_OVER_AS_IT_STARTS}."
+
 
 @pytest.fixture()
 def confined(app, monkeypatch):
@@ -334,6 +340,259 @@ def test_an_owners_apply_gives_her_a_copy_of_her_own(confined, tmp_path):
     assert stat.S_IMODE(os.lstat(hers).st_mode) == file_mode, oct(os.lstat(hers).st_mode)
     if HANDS_OVER:
         assert os.lstat(hers).st_uid == accounts.uid_of(TO), os.lstat(hers).st_uid
+
+
+def _not_handed_over_yet(key, uid):
+    """The folder of the account *key* as an earlier start left it, before
+    the server's start hands it to the account's system account: the
+    execution account's, *uid*. Where this process hands no file over, the
+    folder stays this process's, which ``confined`` makes an owner other
+    than the server's too."""
+    folder = _media(key).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    if HANDS_OVER:
+        os.chown(folder, uid, -1)
+    return folder
+
+
+def _an_owners_apply(dir_names, dataset_id, name, **request):
+    """The owner's Apply, on her dataflow, of the request of the invited
+    editor FROM that TO, the owner, add the folders *dir_names* of his store,
+    the dataset *dataset_id* named *name* (the kind's Apply,
+    ``datasets/application/editor_requests.apply``): what it raised, as a
+    route reads it (:func:`_refusal`)."""
+    from types import SimpleNamespace
+
+    from utk_curio.backend.app.datasets.application import editor_requests
+
+    flow = SimpleNamespace(owner_key=TO, user=None, project_id="flow")
+    asked = {"store": FROM, "dirNames": list(dir_names), "datasetId": dataset_id, "datasetName": name, **request}
+    return _refusal(lambda: editor_requests.apply(flow, asked))
+
+
+def test_save_a_copy_from_an_account_not_handed_over_yet_says_so_and_puts_nothing(confined, tmp_path):
+    """Save a copy of a dataflow of an account whose folder the server's
+    start has not handed to its system account yet, into an account whose
+    folder is its own, refuses with 409, in words that say the server is
+    handing each account its files as it starts: the runs' folders the rows
+    name are never read as nothing to bring, so no row is pointed at a copy
+    that was never made, and nothing is put in the account it copies into."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    _run(FROM, confined)
+    _not_handed_over_yet(FROM, confined)
+    rows = _rows(tmp_path / "copy")
+    written = (rows / "data" / "rows.json").read_bytes()
+
+    refused = _refusal(lambda: _into(carry.Account(FROM), TO, [rows]))
+
+    assert refused == ("FilesNotCopied", 409, f"The files of Rows{NOT_HANDED_OVER}"), refused
+    assert _runs_held(TO) == [], f"a refused copy left runs' folders: {_runs_held(TO)}"
+    assert (rows / "data" / "rows.json").read_bytes() == written, "a refused copy pointed its rows at copies"
+
+
+def test_an_owners_apply_from_an_editor_not_handed_over_yet_says_so_and_keeps_nothing(confined, tmp_path):
+    """An owner's Apply of a dataset of an invited editor whose folder the
+    server's start has not handed to his system account yet refuses with
+    409, in words that say so, and takes back the folder it copied into her
+    store: she holds neither the dataset nor a run's folder of his."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+
+    _run(FROM, confined)
+    _not_handed_over_yet(FROM, confined)
+    _rows(user_datasets_dir(FROM))
+
+    refused = _an_owners_apply([ENTRY], ENTRY.split("@", 1)[0], "Rows")
+
+    assert refused == ("FilesNotCopied", 409, f"The files of Rows{NOT_HANDED_OVER}"), refused
+    assert not dataset_dir(TO, ENTRY).exists(), "a refused Apply left the dataset in her store"
+    assert _runs_held(TO) == [], f"a refused Apply left runs' folders: {_runs_held(TO)}"
+
+
+def test_an_owners_apply_of_a_collection_from_an_editor_not_handed_over_yet_says_so_and_keeps_nothing(
+    confined, tmp_path,
+):
+    """An owner's Apply of a collection of an invited editor whose folder the
+    server's start has not handed to his system account yet refuses with
+    409, in words that say so: his cached files are never read as none, and
+    she holds neither the collection's folder nor a cached file of it."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+    cached = _media(FROM) / "objects" / COLLECTION
+    cached.mkdir(parents=True)
+    (cached / f"{FILE_ID}.jpg").write_bytes(FRAME)
+    _not_handed_over_yet(FROM, confined)
+    _collection(FROM)
+
+    refused = _an_owners_apply([f"{COLLECTION}@1"], COLLECTION, "Survey", format="collection")
+
+    assert refused == ("FilesNotCopied", 409, f"The files of Survey{NOT_HANDED_OVER}"), refused
+    assert not dataset_dir(TO, f"{COLLECTION}@1").exists(), "a refused Apply left the collection in her store"
+    assert not (_media(TO) / "objects" / COLLECTION).exists(), "a refused Apply left cached files in her store"
+
+
+def test_an_owners_apply_of_a_collection_into_her_account_not_handed_over_yet_says_so_and_keeps_nothing(
+    confined, monkeypatch,
+):
+    """An owner's Apply of a collection of an invited editor, into her
+    account whose folder the server's start has not handed to her system
+    account yet, refuses with 409, in words that say so: what her cache
+    holds of it is never read as none, so no other check answers first, the
+    room of her cache, which holds no more, among them, and she holds
+    neither the collection's folder nor a cached file of it."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+    cached = _media(FROM) / "objects" / COLLECTION
+    cached.mkdir(parents=True)
+    (cached / f"{FILE_ID}.jpg").write_bytes(FRAME)
+    _collection(FROM)
+    _not_handed_over_yet(TO, confined)
+    monkeypatch.setenv("CURIO_MEDIA_CACHE_MAX_GB", "0")
+
+    refused = _an_owners_apply([f"{COLLECTION}@1"], COLLECTION, "Survey", format="collection")
+
+    assert refused == ("FilesNotCopied", 409, f"The files of Survey{NOT_HANDED_OVER}"), refused
+    assert not dataset_dir(TO, f"{COLLECTION}@1").exists(), "a refused Apply left the collection in her store"
+    assert not (_media(TO) / "objects" / COLLECTION).exists(), "a refused Apply left cached files in her store"
+
+
+def test_an_add_into_an_account_not_handed_over_yet_says_so_and_puts_nothing(confined, tmp_path):
+    """An add of a published dataset into an account whose folder the
+    server's start has not handed to its system account yet refuses with
+    409, in words that say the server is handing each account its files as
+    it starts, and puts no run's folder in it."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    _run(FROM, confined)
+    entry = _rows(tmp_path / "catalog")
+    carry.publish(FROM, entry)
+    _not_handed_over_yet(TO, confined)
+
+    refused = _refusal(lambda: _from_catalog(entry.name, TO, _rows(tmp_path / TO)))
+
+    assert refused == ("FilesNotCopied", 409, f"The files of Rows{NOT_HANDED_OVER}"), refused
+    assert _runs_held(TO) == [], f"a refused add left runs' folders: {_runs_held(TO)}"
+
+
+def test_a_publish_from_an_account_not_handed_over_yet_says_so_and_keeps_nothing(confined, tmp_path):
+    """A publish of a dataset whose rows name a run's folder of an account
+    whose folder the server's start has not handed to its system account yet
+    refuses with 409, in words that say the server is handing each account
+    its files as it starts: the run's folder is never read as nothing to
+    bring, and nothing is kept for the dataset."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    _run(FROM, confined)
+    _not_handed_over_yet(FROM, confined)
+    entry = _rows(tmp_path / "catalog")
+
+    refused = _refusal(lambda: carry.publish(FROM, entry))
+
+    assert refused == ("FilesNotCopied", 409, f"The files of Rows{NOT_HANDED_OVER}"), refused
+    assert _held_whole(carry.companion(entry.name)) is None, "a refused publish kept files for the dataset"
+
+
+def test_a_derived_file_of_an_account_not_handed_over_yet_answers_503_in_words_that_say_so(confined, tmp_path):
+    """A file a run derived, looked for in the media folder of an account
+    whose folder the server's start has not handed to its system account
+    yet, answers 503 in words that say the server is handing each account
+    its files as it starts, never that the file has not been made; looked
+    for in an account whose folder is its own, a file that is not there has
+    not been made."""
+    from types import SimpleNamespace
+
+    from utk_curio.backend.app.discovery.application import media
+    from utk_curio.sandbox.util.collections import derived_id, derived_type
+
+    _run(FROM, confined)
+    _not_handed_over_yet(FROM, confined)
+    *_, suffix = derived_type("video")
+    file_id = derived_id(FILE_ID, "1000", None, suffix)
+    rows = {FILE_ID: media.IndexRow(file_id=FILE_ID, relpath="walk.mp4", ext="mp4", kind="video", bytes=4,
+                                    mtime="0")}
+
+    def looked_up(key):
+        service = SimpleNamespace(user_key=key, dataflow_id=None, user=None)
+        return _refusal(lambda: media._locate_derived(
+            service, COLLECTION, rows, file_id, FILE_ID, "1000", None, None, kept=RUN,
+        ))
+
+    assert looked_up(FROM) == (
+        "FolderBeingHandedOver", 503, f"This file cannot be read now: {HANDED_OVER_AS_IT_STARTS}.",
+    ), looked_up(FROM)
+    assert looked_up(TO) == (
+        "ResourceNotFound", 404, "this file has not been made; run the node that makes it again",
+    ), looked_up(TO)
+
+
+def test_a_copy_another_backend_process_refused_for_an_account_not_handed_over_yet_keeps_its_words():
+    """A copy another backend process of the start refused with 409, for an
+    account whose folder the server's start has not handed to its system
+    account yet, comes back as that process answered it, its words and its
+    status alone (``owner_calls``): those words are said as the copy's, as
+    an open's answer says them, never dropped."""
+    from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+    from utk_curio.backend.app.datasets.install import carry
+
+    words = f"The files of Rows{NOT_HANDED_OVER}"
+
+    assert carry.not_copied_words(DatasetCatalogError(words, 409)) == words
+
+
+def test_an_unpublish_that_copies_into_a_publisher_not_handed_over_yet_says_so_with_409(
+    confined, db, tmp_path, monkeypatch,
+):
+    """An unpublish that copies the entry into the store of its publisher,
+    whose folder the server's start has not handed to her system account
+    yet, refuses with 409, as an add does, in words that say the server is
+    handing each account its files as it starts, and leaves the entry in
+    the Data Catalog."""
+    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    publisher = _account(db, "publisher")
+    key = _user_dir_key(publisher)
+    catalog = tmp_path / "catalog"
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
+    _run(key, confined)
+    entry = _rows(catalog, publisher=str(publisher))
+    carry.publish(key, entry)
+    _not_handed_over_yet(key, confined)
+
+    refused = _refusal(lambda: DatasetCatalogService(publisher).unpublish_dataset(ENTRY.split("@", 1)[0]))
+
+    assert refused == ("DatasetCatalogError", 409, f"The files of Rows{NOT_HANDED_OVER}"), refused
+    assert (entry / "manifest.json").is_file(), "a refused unpublish took the entry out of the Data Catalog"
+
+
+def test_a_delete_in_an_account_not_handed_over_yet_says_so_and_removes_nothing(
+    confined, db, tmp_path, monkeypatch,
+):
+    """A delete of a collection of an account whose folder the server's
+    start has not handed to its system account yet refuses with 409, in
+    words that say so, before it removes anything: the collection stays in
+    its store, and its cached file in its media folder, which no sweep
+    would remove once the collection is gone."""
+    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(tmp_path / "catalog"))
+    owner = _account(db, "owner")
+    key = _user_dir_key(owner)
+    cached = _media(key) / "objects" / COLLECTION / f"{FILE_ID}.jpg"
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(FRAME)
+    _not_handed_over_yet(key, confined)
+    folder = _collection(key)
+
+    refused = _refusal(lambda: DatasetCatalogService(owner).delete_dataset(COLLECTION))
+
+    assert refused == (
+        "DatasetCatalogError", 409, f"This dataset cannot be deleted now: {HANDED_OVER_AS_IT_STARTS}.",
+    ), refused
+    assert (folder / "manifest.json").is_file(), "a refused delete removed the collection"
+    assert cached.read_bytes() == FRAME, "a refused delete removed its cached file"
 
 
 def test_boot_makes_each_published_file_a_fixed_copy(as_deployed, db, tmp_path, monkeypatch):

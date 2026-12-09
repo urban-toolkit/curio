@@ -78,7 +78,7 @@ class TestDescribeExposure(unittest.TestCase):
     def test_a_readable_path_is_reported_with_its_mode(self):
         finding = hardening.describe_exposure(
             "instance", FakeStat(0o644, uid=0, gid=0),
-            uid=1000, gid=1000, reason="the user database",
+            uid=1000, gid=1000, reason="the user database", account_group=None,
         )
         self.assertIsNotNone(finding)
         self.assertIn("instance", finding)
@@ -89,7 +89,7 @@ class TestDescribeExposure(unittest.TestCase):
         self.assertIsNone(
             hardening.describe_exposure(
                 "instance", FakeStat(0o600, uid=0, gid=0),
-                uid=1000, gid=1000, reason="x",
+                uid=1000, gid=1000, reason="x", account_group=None,
             )
         )
 
@@ -97,7 +97,7 @@ class TestDescribeExposure(unittest.TestCase):
         """Mode bits are irrelevant to root, and pretending otherwise would lie."""
         finding = hardening.describe_exposure(
             "instance", FakeStat(0o600, uid=0, gid=0),
-            uid=0, gid=0, reason="x",
+            uid=0, gid=0, reason="x", account_group=None,
         )
         self.assertIsNotNone(finding)
         self.assertIn("root", finding)
@@ -111,7 +111,7 @@ class TestAudit(unittest.TestCase):
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(hardening.audit(tmp, uid=1000, gid=1000), [])
+            self.assertEqual(hardening.audit(tmp, uid=1000, gid=1000, account_group=None), [])
 
     def test_an_exposed_path_is_reported(self):
         import tempfile
@@ -121,7 +121,7 @@ class TestAudit(unittest.TestCase):
             with unittest.mock.patch.object(
                 hardening, "can_access", return_value=True
             ):
-                findings = hardening.audit(tmp, uid=1000, gid=1000)
+                findings = hardening.audit(tmp, uid=1000, gid=1000, account_group=None)
         self.assertEqual(len(findings), 1)
         self.assertIn("instance", findings[0])
 
@@ -292,14 +292,16 @@ class TestTheModelWeightsAreNeverWritableByNodeCode(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_folders_0755_and_files_0644_of_another_account_are_not_reported(self):
-        self.assertEqual(hardening.audit_model_weights(self.weights, uid=self.exec_uid, gid=None), [])
+        self.assertEqual(
+            hardening.audit_model_weights(self.weights, uid=self.exec_uid, gid=None, account_group=None), [],
+        )
 
     def test_a_file_or_a_folder_the_execution_user_could_write_is_reported(self):
         weights_file = os.path.join(self.entry, "model.safetensors")
         os.chmod(weights_file, 0o666)
         os.chmod(self.entry, 0o777)
 
-        findings = hardening.audit_model_weights(self.weights, uid=self.exec_uid, gid=None)
+        findings = hardening.audit_model_weights(self.weights, uid=self.exec_uid, gid=None, account_group=None)
 
         self.assertEqual(len(findings), 2, findings)
         self.assertTrue(any(weights_file in finding and "-rw-rw-rw-" in finding for finding in findings), findings)
@@ -310,7 +312,7 @@ class TestTheModelWeightsAreNeverWritableByNodeCode(unittest.TestCase):
         os.chmod(self.entry, 0o775)
         group = os.stat(self.entry).st_gid
 
-        findings = hardening.audit_model_weights(self.weights, uid=self.exec_uid, gid=group)
+        findings = hardening.audit_model_weights(self.weights, uid=self.exec_uid, gid=group, account_group=None)
 
         self.assertEqual(len(findings), 1, findings)
         self.assertIn(self.entry, findings[0])
@@ -321,12 +323,14 @@ class TestTheModelWeightsAreNeverWritableByNodeCode(unittest.TestCase):
         os.chmod(outside, 0o777)
         os.symlink(outside, os.path.join(self.entry, "elsewhere"))
 
-        self.assertEqual(hardening.audit_model_weights(self.weights, uid=self.exec_uid, gid=None), [])
+        self.assertEqual(
+            hardening.audit_model_weights(self.weights, uid=self.exec_uid, gid=None, account_group=None), [],
+        )
 
     def test_without_the_folder_or_an_execution_user_there_is_nothing_to_ask(self):
         os.chmod(self.entry, 0o777)
-        self.assertEqual(hardening.audit_model_weights(None, uid=self.exec_uid, gid=None), [])
-        self.assertEqual(hardening.audit_model_weights(self.weights, uid=None, gid=None), [])
+        self.assertEqual(hardening.audit_model_weights(None, uid=self.exec_uid, gid=None, account_group=None), [])
+        self.assertEqual(hardening.audit_model_weights(self.weights, uid=None, gid=None, account_group=None), [])
 
     def _boot(self, uid):
         """``apply_and_report`` as a hosted sandbox's start runs it with
@@ -430,7 +434,7 @@ class TestHardenPaths(unittest.TestCase):
 
             hardening.harden_paths(tmp)
             findings = hardening.audit(tmp, uid=os.getuid() + 1,
-                                       gid=os.getgid() + 1)
+                                       gid=os.getgid() + 1, account_group=None)
         self.assertEqual(findings, [], findings)
 
     def test_a_missing_path_is_skipped_not_failed(self):
@@ -615,10 +619,10 @@ class TestTheChildCanReachItsScratchDirectory(unittest.TestCase):
             with open(source, "wb") as handle:
                 handle.write(b"graph")
             os.chmod(source, 0o644)
-            exposed = hardening.audit(tmp, uid=1001, gid=1001)
+            readable = hardening.audit(tmp, uid=1001, gid=1001, account_group=None)
             self.assertTrue(
-                any("packages/model.example.local-relief@1/models" in finding for finding in exposed),
-                exposed,
+                any("packages/model.example.local-relief@1/models" in finding for finding in readable),
+                readable,
             )
 
             scratch = os.path.join(tmp, "scratch")
@@ -634,7 +638,7 @@ class TestTheChildCanReachItsScratchDirectory(unittest.TestCase):
             self.assertFalse(self._traversable(mode, 0, 1001))
             self.assertTrue(stat.S_IMODE(os.stat(staged).st_mode) & stat.S_IROTH)
             self.assertEqual(stat.S_IMODE(os.stat(sources).st_mode), 0o755)
-            self.assertEqual(hardening.audit(tmp, uid=1001, gid=1001), [])
+            self.assertEqual(hardening.audit(tmp, uid=1001, gid=1001, account_group=None), [])
 
     @posix_only
     def test_the_sandboxs_nodejs_packages_are_readable_and_never_writable(self):
@@ -735,20 +739,22 @@ class TestTheChildCanReachItsScratchDirectory(unittest.TestCase):
 
             opened()
             self.assertEqual(
-                naming(hardening.audit_node_packages(tmp, uid=4242, gid=4242), nodejs), [],
+                naming(hardening.audit_node_packages(tmp, uid=4242, gid=4242, account_group=None), nodejs), [],
                 "the audit reports a tree the execution account cannot write",
             )
             for writable, mode in ((package, 0o777), (entry, 0o646)):
                 opened()
                 os.chmod(writable, mode)
-                findings = hardening.audit_node_packages(tmp, uid=4242, gid=4242)
+                findings = hardening.audit_node_packages(tmp, uid=4242, gid=4242, account_group=None)
                 self.assertTrue(
                     naming(findings, writable),
                     f"the audit does not report {os.path.relpath(writable, tmp)} at 0o{mode:03o}, "
                     f"which node code could change a module through: {findings}",
                 )
                 hardening.apply_and_report(tmp, data, uid=4242, gid=4242, hosted=False)
-                self.assertEqual(naming(hardening.audit_node_packages(tmp, uid=4242, gid=4242), nodejs), [])
+                self.assertEqual(
+                    naming(hardening.audit_node_packages(tmp, uid=4242, gid=4242, account_group=None), nodejs), [],
+                )
 
             if os.getuid() == 0:
                 opened()
@@ -797,7 +803,7 @@ class TestTheChildCanReachItsScratchDirectory(unittest.TestCase):
         store = FakeStat(stat.S_IFDIR | hardening.DIRECTORY_MODE, 0, 0)
         self.assertIsNone(
             hardening.describe_exposure(
-                ".curio/data", store, uid=1001, gid=1001, reason="the artifact store"
+                ".curio/data", store, uid=1001, gid=1001, reason="the artifact store", account_group=None,
             )
         )
 

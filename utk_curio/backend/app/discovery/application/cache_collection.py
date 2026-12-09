@@ -47,6 +47,7 @@ from utk_curio.backend.app.discovery.domain.errors import (
     CapabilityUnsupported,
     DiscoveryError,
     DownloadTooLarge,
+    FolderBeingHandedOver,
 )
 from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
@@ -92,9 +93,18 @@ def cached_name(file_id: str, ext: str) -> str:
 def objects_dir(user_key: str, dataset_id: str, *, create: bool = True) -> Path:
     """The folder of a collection's cached files, by path, as a node's run
     names it; with *create* made first, by descriptor
-    (``media_dirs.media_folder``)."""
+    (``media_dirs.media_folder``), but in the folder of an account the
+    server's start has not handed to its system account yet
+    (``exec_folders.NotHandedOver``), where nothing is made: no run of the
+    account runs until the start hands it over
+    (``exec_folders.settle_account_folder``)."""
+    from utk_curio.sandbox.isolation import exec_folders
+
     if create:
-        media_dirs.media_folder(user_key, "objects", dataset_id, create=True).close()
+        try:
+            media_dirs.media_folder(user_key, "objects", dataset_id, create=True).close()
+        except exec_folders.NotHandedOver:
+            pass  # its runs are refused until the start hands its folder over
     return media_dirs.media_work_root(user_key) / "objects" / dataset_id
 
 
@@ -122,11 +132,18 @@ def cached_count(user_key: str, dataset_id: str) -> tuple[int, int]:
     left out. Both are 0 when the folder is not there, or is not reached
     without following a link. Of a folder that holds more than
     :data:`CACHED_ENTRIES` entries, the files among the first
-    :data:`CACHED_ENTRIES` entries read count."""
+    :data:`CACHED_ENTRIES` entries read count. While the account's folder is
+    not its own yet, the server's start not having handed it over, it
+    raises :class:`FolderBeingHandedOver` (503), in words that say so: its
+    files are never counted as none."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
         folder = media_dirs.media_folder(user_key, "objects", dataset_id)
+    except exec_folders.NotHandedOver:
+        raise FolderBeingHandedOver(
+            f"This collection's files cannot be read now: {media_dirs.HANDING_OVER}."
+        ) from None
     except (OSError, ValueError):  # no folder of its cached files
         return 0, 0
     count = total = 0
@@ -243,7 +260,10 @@ def cache(
     for recordings), for the Data Catalog to keep.
 
     A bucket this deployment mounts is read in place, so nothing of it is
-    cached, also while its mount is down (``bucket_mount_sources``).
+    cached, also while its mount is down (``bucket_mount_sources``). While
+    the account's folder is not its own yet, the server's start not having
+    handed it over, nothing is fetched, and it raises
+    :class:`FolderBeingHandedOver`, in words that say so.
     """
     from utk_curio.backend.app.discovery.application import bucket_mount_sources
 
@@ -268,6 +288,7 @@ def cache(
 
 def _cache(user_key, dataset, provider, *, items, progress, cancelled, describe) -> dict[str, Any]:
     from utk_curio.backend.app.discovery.application.storage_acquire import Cancelled
+    from utk_curio.sandbox.isolation import exec_folders
 
     if provider.local_path is None or getattr(provider, "type", "") == "folder":
         raise CapabilityUnsupported("this collection's files are already on this machine")
@@ -277,7 +298,11 @@ def _cache(user_key, dataset, provider, *, items, progress, cancelled, describe)
     # The collection's folder, open while the cache runs: each file is made
     # in it, handed to the node that reads it before a byte is written, and
     # put in place, by descriptor, following no link.
-    with media_dirs.media_folder(user_key, "objects", dataset["id"], create=True) as target:
+    try:
+        target = media_dirs.media_folder(user_key, "objects", dataset["id"], create=True)
+    except exec_folders.NotHandedOver:
+        raise FolderBeingHandedOver(f"These files cannot be cached now: {media_dirs.HANDING_OVER}.") from None
+    with target:
         _drop_parts(target)
         todo = []
         for row in index[["file_id", "relpath", "ext", "bytes"]].itertuples(index=False):

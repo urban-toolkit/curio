@@ -423,3 +423,87 @@ def test_an_account_whose_folder_cannot_be_handed_over_is_left_and_the_others_go
     assert _owner_and_mode(blocked) == (ACCOUNT_41, ACCOUNT_41, 0o710)
     assert _owner_and_mode(old_folders.path("41", "work", "notes.txt")) == (ACCOUNT_41, ACCOUNT_41, 0o600)
     assert old_folders.mark().is_file()
+
+
+def test_what_past_runs_left_that_stays_is_named_with_why_and_the_accounts_go_on(old_folders, capsys):
+    """A past run's folder deeper than any removal goes stays, and keeps
+    the mark from being written: the start's log names it and why, and says
+    what keeps the hand-over from being over, while each account's folder is
+    handed over all the same."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    past = old_folders.own(old_folders.scratch / "exec-1a2b3c4d", 0o700, folder=True)
+    inner = past
+    for _ in range(exec_folders.DEPTH + 2):
+        inner = old_folders.own(inner / "d", 0o700, folder=True)
+    old_folders.file("41", "notes.txt")
+
+    _start(old_folders)
+
+    said = capsys.readouterr().err
+    assert f"{past}, left by a past run, could not be removed" in said, said
+    assert f"a removal goes no deeper than {exec_folders.DEPTH} folders" in said, said
+    assert "the hand-over is not over: 1 entr(ies) left by past runs not removed;" in said, said
+    assert past.is_dir()
+    assert _owner_and_mode(old_folders.path("41")) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    assert not old_folders.mark().exists()
+
+
+def test_the_start_writes_how_far_it_has_come_while_it_runs_and_keeps_every_line(old_folders, monkeypatch):
+    """While the start's pass runs, a line in ``exec-scratch`` says how far
+    it has come, the accounts walked of how many among it, for the deploy's
+    wait to read, and it goes as the pass ends. Every line the pass says is
+    added to its log, the server's own alone, after those of an earlier
+    start, which no start empties."""
+    from utk_curio.sandbox.isolation import account_folders
+
+    monkeypatch.setattr(account_folders, "PROGRESS_EVERY", 0)
+    blocked = old_folders.file("41", "notes.txt").parent
+    os.chown(blocked, 4242, 4242)
+    for key in ("42", "43"):
+        old_folders.file(key, "notes.txt")
+    progress = old_folders.scratch / ".accounts-progress"
+    log = old_folders.scratch / ".accounts.log"
+    seen = []
+    settle = account_folders._settle_shared_files
+
+    def settling(*args):
+        seen.append(progress.read_text())
+        return settle(*args)
+
+    monkeypatch.setattr(account_folders, "_settle_shared_files", settling)
+
+    _start(old_folders)
+
+    assert len(seen) == 1 and "2 of 2 account(s) walked, " in seen[0], seen
+    assert not os.path.lexists(progress)
+    first = log.read_text()
+    assert "2 of 2 account(s) walked, " in first and "the folder of the account 41 " in first, first
+    assert _owner_and_mode(log) == (0, 0, 0o600)
+
+    os.chown(blocked, old_folders.execution.pw_uid, old_folders.execution.pw_gid)
+    _start(old_folders)
+
+    assert old_folders.mark().is_file()
+    later = log.read_text()
+    assert later.startswith(first), later
+    assert "1 of 1 account(s) walked, " in later[len(first):], later
+
+
+def test_a_copy_a_stopped_start_was_writing_goes(old_folders):
+    """A copy an earlier start was writing when it stopped, the server's own
+    under a name that starts with ``.curio-copy-``, goes as the next start
+    walks the account's folder, while a file of such a name the account's
+    runs made is handed over as any other."""
+    table = old_folders.file("41", "results", "table.csv")
+    stopped = table.parent / (".curio-copy-" + "0" * 32)
+    stopped.write_text(CANARY)
+    os.chmod(stopped, 0o600)
+    made = old_folders.file("41", "results", ".curio-copy-" + "1" * 32)
+
+    _start(old_folders)
+
+    assert not os.path.lexists(old_folders.path("41", "work", "results", stopped.name))
+    assert _owner_and_mode(old_folders.path("41", "work", "results", made.name)) == (ACCOUNT_41, ACCOUNT_41, 0o600)
+    assert _owner_and_mode(old_folders.path("41", "work", "results", "table.csv")) == (ACCOUNT_41, ACCOUNT_41, 0o600)
+    assert old_folders.mark().is_file()
