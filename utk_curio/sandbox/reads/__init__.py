@@ -742,12 +742,26 @@ def _handed(inputs):
     opened."""
     if sum(1 for item in inputs if "held" in item) > MAX_HELD_FILES:
         raise ReadRefused(400, "too-many-files", f"A read takes at most {MAX_HELD_FILES} files open.")
-    with contextlib.ExitStack() as held:
-        yield [
-            {"fd": held.enter_context(_held_open(item)), "name": os.path.basename(item["held"])}
-            if "held" in item else item
-            for item in inputs
-        ]
+    with _handed_from(inputs) as handed:
+        yield handed
+
+
+@contextlib.contextmanager
+def _handed_from(inputs):
+    """*inputs* as :func:`_handed` gives them, in their order: those before
+    the first file a read takes open as they are, then that file's
+    descriptor, taken open in a ``with`` block of its own
+    (:func:`_held_open`), and the rest of *inputs* handed the same way inside
+    that block, so each descriptor is closed when its block ends, however it
+    ends. The blocks nest as deep as the files *inputs* take open, at most
+    :data:`MAX_HELD_FILES`."""
+    first = next((index for index, item in enumerate(inputs) if "held" in item), len(inputs))
+    if first == len(inputs):
+        yield list(inputs)
+    else:
+        with _held_open(inputs[first]) as fd:
+            with _handed_from(inputs[first + 1:]) as later:
+                yield [*inputs[:first], {"fd": fd, "name": os.path.basename(inputs[first]["held"])}, *later]
 
 
 def _held_value(fd):
