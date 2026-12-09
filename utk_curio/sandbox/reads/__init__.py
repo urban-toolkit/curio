@@ -23,7 +23,9 @@ to read. That is a read one of whose files cannot be taken open now
 (:func:`held_file`; :data:`CANNOT_OPEN_NOW`: out of open files or memory,
 or a bucket's mount gone), with isolation on as with it off, and with
 isolation on, one whose folder or process is not made, whose process is
-not confined, or whose result cannot be opened now.
+not confined, or whose result cannot be opened now. A route that sends a
+file a read made answers so too when it cannot open that file now
+(``api._streamed``).
 """
 from __future__ import annotations
 
@@ -335,14 +337,14 @@ def _open_result(folder, name, most):
 #: The errors of an open that cannot be made now, which asking again later
 #: can make: out of open files (``EMFILE``, ``ENFILE``) or of memory
 #: (``ENOMEM``), or a bucket's mount gone (``ENOTCONN``). A read whose file
-#: it takes open (:func:`open_held`), or whose result (:func:`read_result`),
-#: meets one is refused 503 ``runner-unavailable``, as one whose folder
-#: cannot be made now is (:func:`_read_in_a_child`): it says nothing of the
-#: file.
+#: it takes open (:func:`open_held`), whose result (:func:`read_result`), or
+#: whose file it made, opened to be sent (``api._streamed``), meets one is
+#: refused 503 ``runner-unavailable``, as one whose folder cannot be made
+#: now is (:func:`_read_in_a_child`): it says nothing of the file.
 CANNOT_OPEN_NOW = frozenset({errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOTCONN})
 
 
-def _not_opened_now(name, error) -> ReadRefused:
+def not_opened_now(name, error) -> ReadRefused:
     """The refusal of a read whose *name* met *error*, one of
     :data:`CANNOT_OPEN_NOW`, as it opened: 503 ``runner-unavailable``,
     saying why."""
@@ -367,7 +369,7 @@ def read_result(folder) -> dict:
         return protocol.parse_read_result(raw)
     except OSError as exc:
         if exc.errno in CANNOT_OPEN_NOW:
-            raise _not_opened_now("This read's result", exc) from exc
+            raise not_opened_now("This read's result", exc) from exc
         raise ReadFailed(f"The sandbox refused what this read returned: {exc}") from exc
     except protocol.ProtocolError as exc:
         raise ReadFailed(f"The sandbox refused what this read returned: {exc}") from exc
@@ -766,7 +768,7 @@ def open_held(path, beneath, *, account=None) -> int:
         ) from None
     except OSError as exc:
         if exc.errno in CANNOT_OPEN_NOW:
-            raise _not_opened_now(names[-1], exc) from None
+            raise not_opened_now(names[-1], exc) from None
         raise ReadRefused(422, "unreadable", f"{names[-1]} could not be opened: {exc.strerror or exc}") from None
 
 

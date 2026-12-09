@@ -476,8 +476,11 @@ def _streamed(result, name, *, mimetype, headers=None):
     read's folder goes as soon as its file is open, and the file is closed
     when its response ends, read to its end or not
     (``sent_files.folder_removed_once_open``). A file the read did not make,
-    or that cannot be opened, is answered 500 ``read-failed``, and the folder
-    goes at once."""
+    or that cannot be opened, is answered 500 ``read-failed``, and one that
+    cannot be opened now (``reads.CANNOT_OPEN_NOW``: out of open files among
+    the reasons), 503 ``runner-unavailable``, as a read that cannot be made
+    now is: it says nothing of the file. Either way the folder goes at
+    once."""
     from utk_curio.common.sent_files import folder_removed_once_open
     from utk_curio.sandbox import reads
 
@@ -489,6 +492,9 @@ def _streamed(result, name, *, mimetype, headers=None):
         except reads.ReadFailed as failed:
             return jsonify({'error': 'read-failed', 'message': str(failed), 'meta': None}), 500
         except OSError as unopened:
+            if unopened.errno in reads.CANNOT_OPEN_NOW:
+                refused = reads.not_opened_now("What this read made", unopened)
+                return jsonify({'error': refused.code, 'message': str(refused), 'meta': refused.meta}), refused.status
             return jsonify({
                 'error': 'read-failed',
                 'message': f"Could not open what this read made: {unopened.strerror or unopened}",

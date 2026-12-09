@@ -122,11 +122,11 @@ def not_made_now(failed) -> bool:
     now (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files among the
     reasons), with isolation on as with it off, and with isolation on, of
     one whose folder or process the sandbox could not make, whose process
-    it could not confine, or whose result it could not open now. It says
-    nothing of the files the read was to read: a thumbnail answers 503 for it
-    (``media._not_drawn``), an add fails on it (``index_collection._probed``),
-    and a cache leaves the files' details for a later cache
-    (``cache_collection._read_cached_details``)."""
+    it could not confine, or whose result or the file it made it could not
+    open now. It says nothing of the files the read was to read: a
+    thumbnail answers 503 for it (``media._not_drawn``), an add fails on it
+    (``index_collection._probed``), and a cache leaves the files' details
+    for a later cache (``cache_collection._read_cached_details``)."""
     from utk_curio.sandbox.reads import ReadRefused
 
     return isinstance(failed, ReadRefused) and failed.status >= 500 and not ended_without_a_result(failed)

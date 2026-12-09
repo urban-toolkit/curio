@@ -149,9 +149,11 @@ NOT_NOW = ("no-folder", "no-process", "not-confined", "no-descriptor", "no-descr
 
 def _reads_not_made_now(patched, tmp_path, how) -> None:
     """The sandbox makes its reads with its isolation on, and none can be
-    made now, as *how* names it (:data:`NOT_NOW`); *patched* is the
-    monkeypatch that takes this back. Its ``/read`` is answered in this
-    process (``sandbox_reads.answered_here``)."""
+    made now, as *how* names it (:data:`NOT_NOW`, or for a thumbnail
+    ``no-descriptor-for-the-picture``: out of open files, the picture its
+    read drew is not opened to be sent); *patched* is the monkeypatch that
+    takes this back. Its ``/read`` is answered in this process
+    (``sandbox_reads.answered_here``)."""
     import errno
 
     from utk_curio.sandbox.app import api
@@ -177,6 +179,8 @@ def _reads_not_made_now(patched, tmp_path, how) -> None:
         _held_files_not_opened_now(patched)
     elif how == "no-descriptor-for-the-result":
         _results_not_opened_now(patched)
+    elif how == "no-descriptor-for-the-picture":
+        _pictures_not_opened_now(patched)
     else:
         patched.setattr(supervisor.ZygoteClient, "run", no_process if how == "no-process" else not_confined)
 
@@ -236,6 +240,46 @@ def _results_not_opened_now(patched) -> None:
         return real_open_regular_file(path, *args, **kwargs)
 
     patched.setattr(supervisor.ZygoteClient, "run", a_result_left)
+    patched.setattr(output_files, "open_regular_file", open_regular_file)
+
+
+def _pictures_not_opened_now(patched) -> None:
+    """Each read's process ends as it should, leaving in its folder the
+    picture a thumbnail's read draws, a JPEG, and its manifest, which names
+    that picture; the open of the picture to send it meets the error of a
+    process out of open files, ``EMFILE``, and every other file is opened
+    as it was. *patched* takes this back."""
+    import errno
+    import json
+
+    from PIL import Image
+
+    from utk_curio.sandbox.isolation import supervisor
+    from utk_curio.sandbox.isolation.child import RESULT_FILENAME
+    from utk_curio.sandbox.reads import media
+    from utk_curio.sandbox.util import output_files
+
+    drawn = io.BytesIO()
+    Image.new("RGB", (8, 8), GREEN).save(drawn, "JPEG")
+    picture = drawn.getvalue()
+    real_open_regular_file = output_files.open_regular_file
+
+    def a_picture_left(_client, request, **_kwargs):
+        folder = request["scratch_dir"]
+        with open(os.path.join(folder, media.THUMBNAIL_FILE), "wb") as made:
+            made.write(picture)
+        with open(os.path.join(folder, RESULT_FILENAME), "w", encoding="utf-8") as manifest:
+            json.dump({"ok": True, "json": {}, "files": [
+                {"name": media.THUMBNAIL_FILE, "size": len(picture), "media_type": "image/jpeg"},
+            ]}, manifest)
+        return 0, None, False
+
+    def open_regular_file(path, *args, **kwargs):
+        if os.path.basename(os.fspath(path)) == media.THUMBNAIL_FILE:
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real_open_regular_file(path, *args, **kwargs)
+
+    patched.setattr(supervisor.ZygoteClient, "run", a_picture_left)
     patched.setattr(output_files, "open_regular_file", open_regular_file)
 
 
@@ -370,14 +414,15 @@ def test_a_thumbnail_whose_read_ends_without_a_result_is_not_asked_for_again(
     assert words in res.get_data(as_text=True), res.data[:300]
 
 
-@pytest.mark.parametrize("how", NOT_NOW)
+@pytest.mark.parametrize("how", (*NOT_NOW, "no-descriptor-for-the-picture"))
 def test_a_thumbnail_whose_read_cannot_be_made_now_answers_503(
     client, auth, app, discovery_dir, tmp_path, monkeypatch, how,
 ):
     """With isolation on, a thumbnail whose read the sandbox cannot make
     now, its folder or its process not made, its process not confined, or,
-    out of open files, its file or its result not opened, answers 503, as
-    one the sandbox cannot be asked for: it can be drawn later."""
+    out of open files, its file or its result not opened, or the picture it
+    drew not opened to be sent, answers 503, as one the sandbox cannot be
+    asked for: it can be drawn later."""
     dataset, row = _a_collection(
         client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
     )
