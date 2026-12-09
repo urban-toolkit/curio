@@ -1223,7 +1223,11 @@ class TestResearcher:
         # "Datasets in this dataflow", since no tool of its reads the Data
         # Catalog; of a loader naming an id this dataflow does not list it
         # cannot tell, so candidates may come (the plan's step 5.24).
-        "67b95d2534e2b5862bbb1d4e629eccbdada66c772ac33638d6898ddeb837279c"
+        # 2026-12-08: a scenario on the canvas is copied with
+        # scenario.duplicate, and a plan puts its new step in the copy's box,
+        # moves connections with removeEdges and connects the copy to the
+        # set's shared outcomes (stage 2 of the Builder plan, owner 12-08).
+        "9ddcab68a527754d3d7142e7528d585cfa9734f41aa01e9c76b08e0d5ad4c957"
     )
 
     def test_manifest_surface(self):
