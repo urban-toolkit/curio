@@ -144,8 +144,12 @@ def cannot_open_now(exc: BaseException) -> OSError | None:
     bucket's mount gone) that *exc* is, or that it was raised from, during,
     or with among its arguments, as a bucket raises its transport's error
     and the transport its connection's (the walk egress's ``_in_chain``
-    makes); None when there is none. This process's fetch of a file that
-    meets one says nothing of the file: an add fails on it
+    makes); or, made again of its number, one that a failure of that chain
+    keeps as its ``not_opened_now``, as a failure made without the words
+    and the chain of what a request that sent a source's key met keeps it
+    (egress's ``_keys_kept_out``, ``transport.DiscoveryTransportError``);
+    None when there is none. This process's fetch of a file that meets one
+    says nothing of the file: an add fails on it
     (``index_collection._probed``), and a thumbnail answers 503
     (``media._fetched``)."""
     from utk_curio.sandbox.reads import CANNOT_OPEN_NOW
@@ -155,6 +159,9 @@ def cannot_open_now(exc: BaseException) -> OSError | None:
     while link is not None and id(link) not in seen:
         if isinstance(link, OSError) and link.errno in CANNOT_OPEN_NOW:
             return link
+        kept = getattr(link, "not_opened_now", None)
+        if isinstance(kept, int) and kept in CANNOT_OPEN_NOW:
+            return OSError(kept, os.strerror(kept))
         seen.add(id(link))
         links = [link.__cause__, link.__context__, *(arg for arg in link.args if isinstance(arg, BaseException))]
         link = next((found for found in links if found is not None), None)

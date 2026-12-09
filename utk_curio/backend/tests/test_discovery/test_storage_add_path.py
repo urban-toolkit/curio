@@ -1,7 +1,8 @@
 """Adding a storage row, at its edges: the file limit, adding again, a
 shapefile's parts, how a CSV is read, the columns a combined table adds, row
-ids that carry odd names, frames, metadata tables, one file's failure, and a
-row its add would refuse."""
+ids that carry odd names, frames, metadata tables, one file's failure, a
+fetch that sends the bucket's key, for an add and for a sample's thumbnail,
+and a row its add would refuse."""
 
 from __future__ import annotations
 
@@ -496,12 +497,29 @@ def a_bucket(discovery_dir):
     return load_source_manifest(discovery_dir / BUCKET_SOURCE)
 
 
+#: A key of the bucket's, with characters a URL escapes, and how the service
+#: binds it to the bucket's transport (``CredentialedTransport``): sent in a
+#: header, or as a query key, which the URL a request asks holds.
+KEY_VALUE = "k3y+value/0123=="
+SOURCE_KEYS = {"header-key": f"X-App-Key:{KEY_VALUE}", "query-key": f"?key={KEY_VALUE}"}
+
+
+def _holds_the_key(text: str) -> bool:
+    """Whether *text* holds :data:`KEY_VALUE`, as written or as a URL
+    escapes it."""
+    return KEY_VALUE in text or quote(KEY_VALUE, safe="") in text
+
+
 def _fetching(manifest, met, number, monkeypatch):
     """A provider of *manifest*'s bucket, which holds ``a.jpg``, whose fetch
     of a file's first bytes meets the error *number* where *met* says:
     ``in-its-connection``, a connection that cannot be made, raised as
     requests raises it, and from it as the bucket's transport and the
     bucket raise theirs (``S3Storage`` over ``HttpDiscoveryTransport``);
+    ``in-its-dial-with-a-header-key`` and ``in-its-dial-with-a-query-key``,
+    the dial of a connection of a fetch that sends the bucket's key
+    (:data:`SOURCE_KEYS`), its host's lookup answering a public address,
+    raised as urllib3 and requests raise it, the URL asked in its words;
     ``in-its-read``, a read of the file in place, as in a bucket's mount;
     ``in-its-copy-here``, the file its bytes are written to for the read."""
     import requests
@@ -512,6 +530,28 @@ def _fetching(manifest, met, number, monkeypatch):
     from utk_curio.backend.app.discovery.providers.s3 import S3Storage
 
     unopened = OSError(number, os.strerror(number))
+    if met in ("in-its-dial-with-a-header-key", "in-its-dial-with-a-query-key"):
+        from urllib3.exceptions import MaxRetryError, NewConnectionError
+
+        from utk_curio.backend.app.common import egress_policy
+        from utk_curio.backend.app.discovery.infrastructure.transport import CredentialedTransport
+
+        def undialled(method, url, **_kwargs):
+            try:
+                raise unopened
+            except OSError as dialled:
+                try:
+                    raise NewConnectionError(None, f"Failed to establish a new connection: {dialled}") from dialled
+                except NewConnectionError as failed:
+                    try:
+                        raise MaxRetryError(None, url, failed) from failed
+                    except MaxRetryError as retried:
+                        raise requests.exceptions.ConnectionError(retried)
+
+        monkeypatch.setattr(egress_policy, "_default_resolver", lambda host: ["93.184.216.34"])
+        monkeypatch.setattr(egress, "_session_request", undialled)
+        key = SOURCE_KEYS[met.rsplit("-with-a-", 1)[1]]
+        return S3Storage(manifest, CredentialedTransport.for_source(HttpDiscoveryTransport(), key, manifest))
     if met == "in-its-connection":
         def unreached(url, **_kwargs):
             try:
@@ -538,16 +578,21 @@ def _fetching(manifest, met, number, monkeypatch):
 
 class TestIndexingOneFileAtATime:
     @pytest.mark.parametrize("error", ["EMFILE", "ENFILE", "ENOMEM", "ENOTCONN"])
-    @pytest.mark.parametrize("met", ["in-its-connection", "in-its-read", "in-its-copy-here"])
+    @pytest.mark.parametrize("met", [
+        "in-its-connection", "in-its-dial-with-a-header-key", "in-its-dial-with-a-query-key", "in-its-read",
+        "in-its-copy-here",
+    ])
     def test_an_add_whose_files_first_bytes_cannot_be_fetched_now_fails(
         self, app, discovery_dir, monkeypatch, met, error,
     ):
         """An add of a bucket's image whose first bytes this process cannot
         fetch now, out of open files or memory, or a bucket's mount gone,
-        met in the fetch's connection, in a read of the file in place, or in
-        the copy of those bytes written for the read, fails as an add whose
-        read cannot be made now does, 503 ``runner-unavailable``, and writes
-        no row: that says nothing of the file, and adding again reads it."""
+        met in the fetch's connection, a fetch that sends the bucket's key
+        in a header or as a query key among them, in a read of the file in
+        place, or in the copy of those bytes written for the read, fails as
+        an add whose read cannot be made now does, 503
+        ``runner-unavailable``, and writes no row: that says nothing of the
+        file, and adding again reads it."""
         import errno
 
         from utk_curio.backend.app.discovery.application import index_collection
@@ -589,6 +634,31 @@ class TestIndexingOneFileAtATime:
 
         assert len(rows) == 1 and os.strerror(number) in rows[0]["probe_error"], rows
 
+    @pytest.mark.parametrize("met", ["in-its-dial-with-a-header-key", "in-its-dial-with-a-query-key"])
+    def test_a_refused_connection_of_a_fetch_with_the_buckets_key_is_its_probe_error(
+        self, app, discovery_dir, monkeypatch, met,
+    ):
+        """A fetch of a file's first bytes that sends the bucket's key, in a
+        header or as a query key, and whose connection is refused, is that
+        file's ``probe_error``, the transport's failure in words that do not
+        hold the key, and the add goes on: only an open that cannot be made
+        now fails it."""
+        import errno
+
+        from utk_curio.backend.app.discovery.application import index_collection
+        from utk_curio.backend.app.discovery.application.scan import MatchedFile
+
+        manifest = a_bucket(discovery_dir)
+        provider = _fetching(manifest, met, errno.ECONNREFUSED, monkeypatch)
+        files = [MatchedFile(relpath="a.jpg", size=len(JPEG), mtime=1.0, values={})]
+
+        rows = index_collection.build_rows(manifest, provider, manifest.resources[0], files, account=None)
+
+        assert len(rows) == 1, rows
+        error = rows[0]["probe_error"]
+        assert error.startswith("a.jpg: could not download from bucket.example: "), error
+        assert not _holds_the_key(error), error
+
     def test_a_file_gone_before_it_is_read_keeps_its_row(self, app, discovery_dir, tmp_path):
         from utk_curio.backend.app.discovery.application import index_collection
         from utk_curio.backend.app.discovery.application.scan import MatchedFile
@@ -614,6 +684,59 @@ class TestIndexingOneFileAtATime:
             manifest, MemoryBucket({"c.mp4": b"x" * 10}), manifest.resources[0], files, account=None,
         )
         assert rows[0].get("probe_error") is None
+
+
+class TestAThumbnailFetchedWithTheBucketsKey:
+    @pytest.mark.parametrize("error", ["EMFILE", "ENFILE", "ENOMEM", "ENOTCONN"])
+    @pytest.mark.parametrize("met", ["in-its-dial-with-a-header-key", "in-its-dial-with-a-query-key"])
+    def test_one_whose_fetch_cannot_be_made_now_answers_503(self, app, discovery_dir, monkeypatch, met, error):
+        """A sample's thumbnail of a bucket whose fetch sends the bucket's
+        key, in a header or as a query key, and meets in its connection an
+        open this process cannot make now, out of open files or memory or a
+        bucket's mount gone, answers 503, as a thumbnail that cannot be drawn
+        now, and does not hold the key: what the fetch met outlasts the key
+        taken out of its failure."""
+        import errno
+        from types import SimpleNamespace
+
+        from utk_curio.backend.app.discovery.application import media
+        from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
+
+        number = getattr(errno, error)
+        manifest = a_bucket(discovery_dir)
+        provider = _fetching(manifest, met, number, monkeypatch)
+        sample = SimpleNamespace(relpath="a.jpg", kind="image", bytes=len(JPEG), mtime=1.0, etag="e1")
+
+        with pytest.raises(DiscoveryError) as raised:
+            media.sample_thumbnail(manifest, provider, sample)
+
+        words = str(raised.value)
+        assert raised.value.status == 503, words
+        assert "cannot be drawn now" in words and os.strerror(number) in words, words
+        assert not _holds_the_key(words), words
+
+    @pytest.mark.parametrize("met", ["in-its-dial-with-a-header-key", "in-its-dial-with-a-query-key"])
+    def test_one_whose_connection_is_refused_answers_404(self, app, discovery_dir, monkeypatch, met):
+        """A sample's thumbnail of a bucket whose fetch sends the bucket's
+        key and whose connection is refused answers 404, as a file its
+        bucket did not serve, in words that do not hold the key: only an open
+        that cannot be made now answers 503."""
+        import errno
+        from types import SimpleNamespace
+
+        from utk_curio.backend.app.discovery.application import media
+        from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
+
+        manifest = a_bucket(discovery_dir)
+        provider = _fetching(manifest, met, errno.ECONNREFUSED, monkeypatch)
+        sample = SimpleNamespace(relpath="a.jpg", kind="image", bytes=len(JPEG), mtime=1.0, etag="e1")
+
+        with pytest.raises(DiscoveryError) as raised:
+            media.sample_thumbnail(manifest, provider, sample)
+
+        words = str(raised.value)
+        assert raised.value.status == 404, words
+        assert os.strerror(errno.ECONNREFUSED) in words and not _holds_the_key(words), words
 
 
 class TestTheCollectionBlock:
