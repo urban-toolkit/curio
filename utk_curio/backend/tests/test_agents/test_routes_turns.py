@@ -11,6 +11,7 @@ import pytest
 
 from utk_curio.backend.app.packages import service as packages_service
 from utk_curio.backend.app.agents.application import tools as agent_tools
+from utk_curio.backend.app.agents.application.proposals import changes as agent_changes
 from utk_curio.backend.app.agents.repositories import ledger
 from utk_curio.backend.app.agents.repositories import storage
 from utk_curio.backend.app.projects.services import _user_dir_key
@@ -865,6 +866,11 @@ class TestRunContext:
 #: Every tool of the registry that changes something, read from it, so a new
 #: one is tested too.
 MUTATE_TOOLS = sorted(tool for tool, contract in agent_tools.REGISTRY.items() if contract.effect == "mutate")
+#: Of them, those whose work lands at once as the agent's change
+#: (``changes.CHANGE_TOOLS``), and the others, whose work is a proposal the
+#: owner reviews, stored beside the chat's earlier ones (``store._store_proposal``).
+LANDING_TOOLS = [tool for tool in MUTATE_TOOLS if tool in agent_changes.CHANGE_TOOLS]
+PROPOSING_TOOLS = [tool for tool in MUTATE_TOOLS if tool not in agent_changes.CHANGE_TOOLS]
 #: The address an egress refusal carries as its data, a private one: never in
 #: its words.
 REFUSED_ADDRESS = "10.0.0.7"
@@ -1702,6 +1708,85 @@ class TestToolLoop:
         )
         monkeypatch.setattr("utk_curio.backend.app.agents.application.proposals.mint._mint_proposal", _mint)
         tool = MUTATE_TOOLS[0]
+        tool_calls = []
+        with pytest.raises(RuntimeError, match="the mint met a bug"):
+            tool_rounds._execute_tool_request(
+                "1", "p1", {"granted": [tool], "session_id": "s1", "attachment_id": "a1"},
+                {"tool": tool, "params": {}}, tool_calls, [],
+            )
+        assert tool_calls == []
+
+    @staticmethod
+    def _transcript_unreadable(monkeypatch):
+        """Every read of a chat's transcript raises, as on a disk that fails it."""
+
+        def _read_turns(*args, **kwargs):
+            raise OSError("the chat's transcript could not be read")
+
+        monkeypatch.setattr("utk_curio.backend.app.agents.repositories.sessions.read_turns", _read_turns)
+
+    @pytest.mark.parametrize("tool", LANDING_TOOLS)
+    def test_a_change_whose_mint_raises_answers_with_its_failure_while_the_transcript_cannot_be_read(
+        self, tool, monkeypatch,
+    ):
+        """A tool whose work lands as the agent's change stores no proposal,
+        so what its mint can change is read without the chat's transcript: its
+        mint raising with nothing changed answers ``error`` with
+        ``tools.tool-failed``'s words though no read of the transcript works,
+        and is recorded so."""
+        from utk_curio.backend.app.agents.application import tool_rounds
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        failure = RuntimeError("the mint met a bug")
+
+        def _mint(user_key, project_id, loop_ctx, req):
+            raise failure
+
+        monkeypatch.setattr("utk_curio.backend.app.agents.application.proposals.mint._mint_proposal", _mint)
+        self._transcript_unreadable(monkeypatch)
+        tool_calls = []
+        status, text = tool_rounds._execute_tool_request(
+            "1", "p1", {"granted": [tool], "session_id": "s1", "attachment_id": "a1"},
+            {"tool": tool, "params": {}}, tool_calls, [],
+        )
+        assert (status, text) == ("error", agent_text.message("tools.tool-failed", exc=failure))
+        assert [(call["tool"], call["status"]) for call in tool_calls] == [(tool, "error")]
+
+    def test_a_plan_block_whose_mint_raises_answers_with_its_failure_while_the_transcript_cannot_be_read(
+        self, monkeypatch,
+    ):
+        """A plan written as a block lands as the agent's change too: its mint
+        raising with nothing changed answers ``error`` with
+        ``tools.tool-failed``'s words though no read of the chat's transcript
+        works."""
+        from utk_curio.backend.app.agents.application import tool_rounds
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        failure = RuntimeError("the plan's mint met a bug")
+
+        def _mint(user_key, project_id, loop_ctx, plan):
+            raise failure
+
+        monkeypatch.setattr("utk_curio.backend.app.agents.application.proposals.plans._mint_dataflow_plan", _mint)
+        self._transcript_unreadable(monkeypatch)
+        loop_ctx = {"granted": ["dataflow.plan.write"], "session_id": "s1", "attachment_id": "a1"}
+        assert tool_rounds._mint_plan_block("1", "p1", loop_ctx, {"nodes": []}) == (
+            "error", agent_text.message("tools.tool-failed", exc=failure), None,
+        )
+
+    @pytest.mark.parametrize("tool", PROPOSING_TOOLS)
+    def test_an_install_whose_mint_raises_while_the_transcript_cannot_be_read_ends_the_turn(self, tool, monkeypatch):
+        """A tool whose work is a proposal may supersede one the chat's
+        transcript holds, so while no read of the transcript works nothing
+        rules its change out: its mint raising raises, as it always did, and
+        the turn ends with nothing recorded."""
+        from utk_curio.backend.app.agents.application import tool_rounds
+
+        def _mint(user_key, project_id, loop_ctx, req):
+            raise RuntimeError("the mint met a bug")
+
+        monkeypatch.setattr("utk_curio.backend.app.agents.application.proposals.mint._mint_proposal", _mint)
+        self._transcript_unreadable(monkeypatch)
         tool_calls = []
         with pytest.raises(RuntimeError, match="the mint met a bug"):
             tool_rounds._execute_tool_request(

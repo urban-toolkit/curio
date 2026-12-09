@@ -1186,6 +1186,40 @@ class TestAnEditorsBuildWaitsForTheOwner:
         assert [(c["tool"], c["status"]) for c in execution["toolCalls"]] == [("node.content.write", "proposed")]
         assert len(calls) == 2, len(calls)
 
+    def test_his_chats_write_that_raises_once_her_request_is_filed_ends_the_turn_and_asks_her_once(
+        self, client, db, user_and_token, tmp_curio, monkeypatch
+    ):
+        """His chat's write files her request (``editor_requests.ask``)
+        before the loader's wait is written on its Dataset Finder's record. A
+        raise between the two (``loader_datasets._finder_of``) leaves the
+        request in her review: the turn ends with "agent run failed", as it
+        always did, the model is asked once though every round asks for the
+        write, nothing is written, and her review holds the request once."""
+        from utk_curio.backend.app.projects import access
+
+        alice, alice_token = user_and_token
+        bob = _account(db, "bob", "Bob", BOB_TOKEN)
+        dataset_id = _a_dataset(bob, "Library branches")
+        h = _Harness(client, alice, alice_token, monkeypatch)
+        access.add_editor(alice, h.pid, "bob")
+        builder = h.node_builder_attachment_id()
+        calls = _scripted(monkeypatch, [_a_write(h.load, _reads(dataset_id))])
+
+        def _finder_of(*args, **kwargs):
+            raise RuntimeError("the loader's Dataset Finder met a bug")
+
+        monkeypatch.setattr("utk_curio.backend.app.agents.application.loader_datasets._finder_of", _finder_of)
+        ran = h.client.post(
+            f"/api/agents/projects/{h.pid}/attachments/{builder}/run",
+            json={"message": f"Load the library branches, {dataset_id}."}, headers=_auth(BOB_TOKEN),
+        )
+        assert ran.status_code == 502, ran.get_data(as_text=True)
+        assert ran.get_json()["error"].startswith("agent run failed"), ran.get_json()
+        assert len(calls) == 1, len(calls)
+        assert h.node_content(h.load) == ""
+        [request] = _requests_of(client, h, alice_token)
+        assert (request["datasetId"], request["nodeIds"]) == (dataset_id, [h.load]), request
+
     def test_his_chats_create_of_a_loader_asks_her_and_creates_nothing(
         self, client, db, user_and_token, tmp_curio, monkeypatch
     ):
