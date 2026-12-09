@@ -636,7 +636,8 @@ def accounts_group(uid):
     account of its own (``accounts.py``): the start names as its execution
     user *uid* the account ``CURIO_EXEC_USER`` names, looked up by name, and
     this server can switch accounts, as ``runner.accounts_apply`` decides for
-    its runs. None anywhere else, where the audits ask as before."""
+    its runs. None anywhere else, where the audits ask only what the
+    execution user could read, or write."""
     from utk_curio.sandbox.isolation import accounts
 
     if uid is None or not hasattr(os, "geteuid") or os.geteuid() != 0:

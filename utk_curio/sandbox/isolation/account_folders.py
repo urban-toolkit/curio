@@ -294,7 +294,8 @@ def _remove_leftovers(base, execution_uid, temporary_folders, done: _Pass) -> No
     """Remove the folders of past runs and pip builds of the execution
     account in ``exec-scratch``, *base*, and its entries at the top of each
     of *temporary_folders*, by descriptor: no run is held as the sandbox
-    starts, and no process runs as that account any more."""
+    starts, and where each account runs as a system account of its own no
+    process runs as the execution account itself (``accounts.py``)."""
     _remove_entries_of(base, execution_uid, done, prefixes=PAST_RUNS)
     for path in temporary_folders:
         try:
