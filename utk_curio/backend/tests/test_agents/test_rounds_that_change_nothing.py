@@ -7,14 +7,19 @@ asked again with the same tools, after a line that says its reply was empty
 change or a proposal the turn made already, asked for again with no other
 change landed since, is not made again (``tool-round.made-again``): a model
 that sends the same node round after round adds one node, not one a round.
-Each such round changes nothing, and four in a row end the turn
-(``turn.ended-unchanged``).
+A plan written as a block is kept as made by the key of the native call it
+stands for, so a model that sends its block again after its result came back
+lands the plan once; and a delegation that succeeded, whose result is its
+text alone (``research.verify``), is not run again either. A delegation that
+failed is asked again. Each such round changes nothing, and four in a row end
+the turn (``turn.ended-unchanged``).
 
 An empty reply was the turn's answer before, and the chat showed an empty
 message: DeepSeek, Curio's default model on dev and stable, wrote one in 28
 of 486 replies on 11-24 (run 45341666171). Runs go through the scripted
-provider, scripted to call tools natively. What a test checks is read as a
-value, so a checkout without these rules fails at an assertion.
+provider, scripted to call tools natively, or for a plan's block and a
+delegation on the fenced protocol. What a test checks is read as a value, so
+a checkout without these rules fails at an assertion.
 """
 
 from __future__ import annotations
@@ -27,12 +32,17 @@ from utk_curio.backend.app.agents.application.turns import titles
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.infrastructure import testing_provider
 from utk_curio.backend.tests._support.agent_routes import READER, _auth, _write_reader
+from utk_curio.backend.tests.test_agents import test_plan_scenario_routes as scenario_routes
 from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_proposals
 
 #: An agent that only chats and reads: the three read tools, no delegates.
 CHAT = READER
 #: The Node Builder, whose chat adds a node with node.create.
 NB = "agent.curio.node-builder@1"
+#: The Dataflow Builder, whose chat writes a plan.
+DFB = "agent.curio.dataflow-builder@1"
+#: The Researcher, which checks a fact for the Node Builder (research.verify).
+RS = "agent.curio.researcher@1"
 CA = "curio.builtin/python-computation"
 TEMPLATES = [
     {
@@ -58,6 +68,18 @@ def _call(name, arguments=None) -> dict:
 READ = {"toolCalls": [_call("dataflow.read")]}
 #: The same node, asked for in every reply.
 CREATE = {"toolCalls": [_call("node.create", {"nodeType": CA, "content": "return 2", "title": "Two"})]}
+#: A plan that adds one node after n1, and what the model answers once it landed.
+RECOUNT = {"goal": "count twice", "nodes": [
+    {"ref": "a", "nodeType": CA, "title": "Count", "intent": "count the rows again"}],
+    "edges": [{"from": "n1", "to": "a"}], "scenarios": [{"name": "Recount", "nodes": ["a"]}]}
+LANDED = "The plan is in."
+#: The Node Builder's ask of the Researcher to check a fact, as a fenced
+#: block, and the Researcher's answer.
+CHECK = ('```curio.v1\n{"delegateRequest": {"capability": "research.verify", '
+         '"inputs": {"intent": "check the column"}}}\n```')
+CHECKED = "VERIFIED: the column exists."
+#: What the turn's request frames each of the Researcher's tasks with.
+DELEGATED = "[delegated task"
 
 
 @pytest.fixture()
@@ -218,3 +240,107 @@ def test_a_node_asked_for_again_is_added_once_and_the_turn_ends_on_the_rounds_th
     execution = _last_turn(client, headers, project, att)["execution"]
     assert [c["status"] for c in execution["toolCalls"]][1:] == ["error"] * UNCHANGED_ROUNDS, execution["toolCalls"]
     assert execution.get("endedBy") == "unchanged", execution
+
+
+def _results(messages: list, prefix: str) -> list[str]:
+    """What each result framed by *prefix* told the model, in the order the
+    request *messages* holds them."""
+    return [m["content"] for m in messages
+            if m.get("role") == "user" and str(m.get("content") or "").startswith(prefix)]
+
+
+def _by_whom(calls: list) -> tuple[list, list]:
+    """*calls* split into the turn's own requests and its delegates' (each
+    of whose tasks is framed ``[delegated task ...]``)."""
+    delegated = [c for c in calls if DELEGATED in str(c[-1].get("content") or "")]
+    return [c for c in calls if c not in delegated], delegated
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_a_plan_block_sent_again_after_its_result_came_back_lands_the_plan_once(
+        client, headers, project, user_and_token, path):
+    """The Dataflow Builder, on the fenced protocol, writes its plan as a
+    block. The plan lands and its result goes back to the model, which sends
+    the same block again: it is not made again, its result says why, and the
+    model's answer after it ends the turn. The plan's node is on the canvas
+    once, and the turn holds one plan."""
+    user, _ = user_and_token
+    testing_provider.script_chat_capabilities(tools=False)
+    att = _attach(client, headers, project, DFB)
+    block = scenario_routes._reply(RECOUNT)
+    testing_provider.push_replies(block, block, LANDED, attachment=att)
+    kind, ended, _ = _ask(client, headers, project, att, path)
+    calls = _run_calls()
+    assert (len(calls), testing_provider.pending()) == (3, 0), f"{len(calls)} requests: {ended!r}"
+    again = _message("tool-round.made-again")
+    assert again is not None
+    results = _results(calls[-1], "[tool result] dataflow.plan.write:")
+    assert len(results) == 2 and results[0].startswith("[tool result] dataflow.plan.write: applied\n"), results
+    assert results[1] == f"[tool result] dataflow.plan.write: error\n{again}", results[1]
+    added = [n for n in _saved_nodes(user, project).values() if n["id"] != "n1"]
+    assert [n.get("title") for n in added] == ["Count"], added
+    assert [p.get("kind") for p in routes_proposals._changes(ended)] == ["plan"], ended
+    assert kind == "done" and str(ended.get("reply")).endswith(LANDED), ended
+    execution = _last_turn(client, headers, project, att)["execution"]
+    assert execution.get("endedBy") == "answer", execution
+
+
+def test_a_plan_block_is_kept_as_made_by_the_key_of_the_native_call_it_stands_for():
+    """The key a plan written as a block is kept as made by is the key of
+    the native call of the plan with the same plan, so the made-again guard
+    reads both alike."""
+    from utk_curio.backend.app.agents.application import tool_rounds
+    from utk_curio.backend.app.agents.domain import tool_names
+    from utk_curio.backend.app.agents.infrastructure.providers import ToolCall
+
+    block = tool_rounds._plan_request(tool_rounds._tail_plan(scenario_routes._reply(RECOUNT), {}))
+    native, errors = tool_rounds._native_request(
+        ToolCall(id="call-1", name=tool_names.wire_name("dataflow.plan.write"), arguments=RECOUNT))
+    assert native is not None and not errors, errors
+    assert tool_rounds._request_key(block) == tool_rounds._request_key(native), (block, native)
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_a_check_asked_for_again_runs_its_delegate_once_and_the_turn_ends_on_the_rounds_that_changed_nothing(
+        client, headers, project, path):
+    """The Node Builder asks the Researcher to check the same fact in every
+    reply. The first ask runs the Researcher, whose answer is the result;
+    each ask after it, the second and the third among them, is not made
+    again and its result says why. The fourth such round ends the turn, and
+    the answer queued after them is never asked for."""
+    testing_provider.script_chat_capabilities(tools=False)
+    client.post(f"/api/agents/projects/{project}/install", json={"coord": RS}, headers=headers)
+    att = _attach(client, headers, project, NB)
+    testing_provider.route_by_intent({"check the column": CHECKED})
+    testing_provider.push_replies(*[CHECK] * (1 + UNCHANGED_ROUNDS), "Checked.", attachment=att)
+    kind, ended, _ = _ask(client, headers, project, att, path)
+    asked, delegated = _by_whom(_run_calls())
+    assert (len(asked), len(delegated), testing_provider.pending()) == (1 + UNCHANGED_ROUNDS, 1, 1), (
+        f"{len(asked)} requests of the turn, {len(delegated)} of the Researcher: {ended!r}")
+    again = _message("tool-round.made-again")
+    assert again is not None
+    results = _results(asked[-1], "[delegate result]")
+    assert results[0].endswith(f": ok\n{CHECKED}"), results
+    assert results[1:] == [f"[delegate result] research.verify: error\n{again}"] * (UNCHANGED_ROUNDS - 1), results
+    line = _message("turn.ended-unchanged", rounds=UNCHANGED_ROUNDS)
+    assert line is not None and (kind, ended.get("reply")) == ("done", line), ended
+    execution = _last_turn(client, headers, project, att)["execution"]
+    assert (execution.get("endedBy"), len(execution.get("delegations") or [])) == ("unchanged", 1), execution
+
+
+def test_a_check_whose_delegate_failed_is_asked_again(client, headers, project):
+    """The Researcher's model fails the first check the Node Builder asks
+    for: the same ask in the next reply runs the Researcher again, whose
+    answer is its result, and the Node Builder's answer ends the turn."""
+    testing_provider.script_chat_capabilities(tools=False)
+    client.post(f"/api/agents/projects/{project}/install", json={"coord": RS}, headers=headers)
+    att = _attach(client, headers, project, NB)
+    testing_provider.push_replies({"error": "the model's server is busy", "status": 503}, CHECKED)
+    testing_provider.push_replies(CHECK, CHECK, "Checked.", attachment=att)
+    kind, ended, _ = _ask(client, headers, project, att, "run")
+    asked, delegated = _by_whom(_run_calls())
+    assert (len(asked), len(delegated), testing_provider.pending()) == (3, 2, 0), (
+        f"{len(asked)} requests of the turn, {len(delegated)} of the Researcher: {ended!r}")
+    results = _results(asked[-1], "[delegate result]")
+    assert len(results) == 2 and ": error\n" in results[0] and results[1].endswith(f": ok\n{CHECKED}"), results
+    assert (kind, ended.get("reply")) == ("done", "Checked."), ended

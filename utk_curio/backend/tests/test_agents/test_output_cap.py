@@ -16,7 +16,9 @@ request carried one.
 The stub here is an OpenAI-compatible server on 127.0.0.1. It streams each
 turn's scripted pieces, then ends the stream with a finish reason, or with none,
 as a cut connection does. A delegate's call and the skill evaluations' grader
-are scripted turns; Anthropic's calls go to a fake of its SDK, and Gemini's
+are scripted turns, as is a turn whose request carried a limit, as an
+Anthropic turn carries its model's longest reply, scripted as the provider
+port reports it; Anthropic's calls go to a fake of its SDK, and Gemini's
 through its own SDK over a mock transport. The grader also meets a model that
 thinks before it answers, on a stub that counts the thinking against the
 request's limit, or its own when the request carries none, as vLLM does
@@ -406,6 +408,59 @@ def test_a_whole_reply_stays_as_it_is(client, user_and_token, tmp_curio, alice_p
     assert "cutAtOutputLimit" not in saved["execution"]
 
 
+class _CutAtItsLimit:
+    """The provider port as it reports a turn whose request carried a limit,
+    as an Anthropic turn carries its model's longest reply (LISTED), and
+    whose server stopped the model there: after *pieces* of its reply, or,
+    with *thinking* and no piece, while it still thought, before any reply."""
+
+    def __init__(self, monkeypatch, pieces, *, thinking: bool):
+        self.pieces, self.thinking = list(pieces), thinking
+        monkeypatch.setattr(providers, "run_chat_turn", self.run)
+        monkeypatch.setattr(providers, "stream_chat_turn", self.stream)
+
+    @staticmethod
+    def _titled(messages) -> bool:
+        from utk_curio.backend.app.agents.application.turns import titles
+
+        return bool(messages) and messages[0].get("content") == titles.title_prompt()
+
+    def run(self, config, messages, max_output_tokens=None, usage_out=None, **kwargs):
+        if self._titled(messages):
+            return "Title"
+        return ChatTurn(text="".join(self.pieces), stop_reason="max_tokens", thinking=self.thinking,
+                        output_limit=LISTED)
+
+    def stream(self, config, messages, max_output_tokens=None, usage_out=None, *, finish=None, **kwargs):
+        yield from self.pieces
+        if finish is not None:
+            finish.update({"reason": "max_tokens", "thinking": self.thinking, "limit": LISTED})
+
+
+@pytest.mark.parametrize("thought", [False, True], ids=["as-it-wrote", "as-it-thought"])
+@pytest.mark.parametrize("path", PATHS)
+def test_a_turn_cut_at_the_limit_its_request_carried_names_that_limit(
+        client, user_and_token, tmp_curio, alice_project, monkeypatch, path, thought):
+    """A turn whose request carried a limit, as an Anthropic turn carries
+    its model's longest reply, and whose server stopped the model there:
+    after part of a sentence, or while it still thought, before any reply.
+    The reply ends with the line that names that limit, on both paths, and
+    the saved turn says the same."""
+    _CutAtItsLimit(monkeypatch, [] if thought else SO_FAR, thinking=thought)
+    _, token = user_and_token
+    attachment_id = _attach(client, token, alice_project)
+    ended = _ended(client, token, alice_project, attachment_id, path)
+    limit = f"{LISTED:,}"
+    if thought:
+        expected = _message("turn.cut-while-thinking", limit=limit)
+    else:
+        expected = f"{''.join(SO_FAR)}\n\n{_message('turn.cut-at-output-limit', limit=limit)}"
+    assert expected is not None and ended.get("reply") == expected, ended
+    assert ended.get("cutAtOutputLimit") is True, ended
+    saved = _last_turn(client, token, alice_project, attachment_id)
+    assert (saved["text"], saved["execution"].get("endedBy")) == (expected, "cut"), saved
+
+
 @pytest.mark.parametrize("path", PATHS)
 def test_a_reply_whose_stream_ends_with_no_finish_reason_is_an_error_on_both_paths(
         client, user_and_token, tmp_curio, alice_project, model_server, path):
@@ -564,6 +619,41 @@ def test_a_delegate_its_server_cut_fails_and_lands_none_of_its_code(
     cut = (_message("delegate.cut-by-server", coord=delegation_tests.NB) if limit is None
            else _message("delegate.cut-at-output-limit", coord=delegation_tests.NB, limit=f"{limit:,}"))
     assert (entry["status"], entry["summary"]) == ("failed", cut), entry
+    assert cut in calls[2][-1]["content"]
+    assert body["reply"] == "The code was cut off."
+    saved = _last_turn(client, token, project_id, attachment_id)
+    (child,) = saved["execution"]["delegations"]
+    assert (child["status"], child.get("cutAtOutputLimit")) == ("error", True)
+
+
+def test_a_delegate_its_server_cut_while_it_still_thought_names_the_limit_its_request_carried(
+        client, user_and_token, tmp_curio, monkeypatch):
+    """The Node Builder hands n1's code to its content mode, whose request
+    carried a limit, as an Anthropic request carries its model's longest
+    reply, and whose server stopped the model there while it still thought,
+    before any code. The delegate fails saying so, with that limit, n1 keeps
+    its code, and the run carries on to its answer."""
+    from utk_curio.backend.app.projects import storage as projects_storage
+    from utk_curio.backend.tests.test_agents import test_delegation as delegation_tests
+
+    user, token = user_and_token
+    project_id = delegation_tests._project(client, token)
+    _, calls = delegation_tests._setup(client, token, project_id, monkeypatch, replies=[
+        delegation_tests._delegate_tail(),
+        ChatTurn(text="", stop_reason="max_tokens", thinking=True, output_limit=LISTED),
+        "The code was cut off.",
+    ])
+    attachment_id = client.post(
+        f"/api/agents/projects/{project_id}/attachments",
+        json={"coord": delegation_tests.NB, "target": {"kind": "node", "targetId": "n1"}}, headers=_auth(token),
+    ).get_json()["attachmentId"]
+    body = delegation_tests._run(client, token, project_id, attachment_id, message="fix the print").get_json()
+    spec = projects_storage.read_spec(_user_dir_key(user), project_id)
+    code = next(node for node in spec["dataflow"]["nodes"] if node["id"] == "n1")["content"]
+    assert code == "print(1)", f"n1 lost its code: {code!r}"
+    entry = next(part for part in body["content"] if part["type"] == "delegation")
+    cut = _message("delegate.cut-while-thinking", coord=delegation_tests.NB, limit=f"{LISTED:,}")
+    assert cut is not None and (entry["status"], entry["summary"]) == ("failed", cut), entry
     assert cut in calls[2][-1]["content"]
     assert body["reply"] == "The code was cut off."
     saved = _last_turn(client, token, project_id, attachment_id)
