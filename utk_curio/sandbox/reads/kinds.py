@@ -506,11 +506,15 @@ def media_thumbnail(values, options, folder):
     pixels on a side, written as a JPEG. A file with no such picture is
     refused, 415 ``no-picture``, and one that cannot be drawn, whose bytes
     are not a format its kind may be among them, 415 ``undrawable``, each in
-    words a page shows."""
+    words a page shows. A picture drawn that cannot be written is refused as
+    a read that cannot be made now, 503 ``runner-unavailable``
+    (``media.write_thumbnail``)."""
     from utk_curio.sandbox.reads import ReadRefused, media
 
     try:
         media.write_thumbnail(str(options.get("kind") or ""), values[0], os.path.join(folder, media.THUMBNAIL_FILE))
+    except ReadRefused:
+        raise
     except media.Unavailable as exc:
         raise ReadRefused(415, "no-picture", str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 - a file that cannot be decoded is the read's answer

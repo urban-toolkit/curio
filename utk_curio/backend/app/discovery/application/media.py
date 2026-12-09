@@ -135,7 +135,7 @@ class Located:
     held: tuple[str, tuple[str, ...]] | None = None
 
 
-def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None) -> Located:
+def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None, to_draw: bool = False) -> Located:
     """Find one file of this account's collection, by id.
 
     ``<file_id>@<t_ms>``, or ``<file_id>@<t_ms>-<tag>``, names a file a node
@@ -155,7 +155,9 @@ def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None) -
     mounts is read in place (``S3Storage.local_path``), and its copies cached
     before are not read, also while its mount is down. A file in a media
     folder is found there by descriptor, following no link: one that is a
-    link, or anything else that is not a regular file, is not found.
+    link, or anything else that is not a regular file, is not found. With
+    *to_draw*, for its thumbnail or its poster, a look-up there that cannot
+    be made now answers 503 (:func:`_looked_up_now`).
     """
     from utk_curio.backend.app.discovery.application import bucket_mount_sources
     from utk_curio.sandbox.util.collections import DERIVED_ID_RE
@@ -167,14 +169,14 @@ def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None) -
     rows = index_cache.rows(path)
     derived = DERIVED_ID_RE.match(file_id)
     if derived:
-        return _locate_derived(service, dataset_id, rows, file_id, *derived.groups(), kept=kept)
+        return _locate_derived(service, dataset_id, rows, file_id, *derived.groups(), kept=kept, to_draw=to_draw)
     row = rows.get(file_id)
     if row is None:
         raise ResourceNotFound(f"{file_id!r} is not a file of {dataset_id!r}")
     if manifest.is_service:
         # A service's files came down with its collection, into the objects
         # folder a bucket's cached files use; there is no source to read.
-        return _cached(service.collection_store(item), dataset_id, row, None)
+        return _cached(service.collection_store(item), dataset_id, row, None, to_draw=to_draw)
     provider = service._storage_for(manifest)
     local = provider.local_path(row.relpath)
     if local is not None:
@@ -186,29 +188,56 @@ def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None) -
             else f"{row.relpath} was not found in its bucket"
         )
         return Located(dataset_id=dataset_id, row=row, local=None, provider=provider, problem=problem)
-    return _cached(service.collection_store(item), dataset_id, row, provider)
+    return _cached(service.collection_store(item), dataset_id, row, provider, to_draw=to_draw)
 
 
-def _cached(store: str, dataset_id: str, row: IndexRow, provider) -> Located:
+def _cached(store: str, dataset_id: str, row: IndexRow, provider, *, to_draw: bool = False) -> Located:
     """The collection's file *row* as its cached copy in *store*'s media
     folder, when one is there (``cache_collection.cached_names``); else as a
     file that is not on this machine, which the bucket *provider* serves.
     Not there while *store*'s folder is not that account's own yet, a file
     no bucket serves, a service's, answers 503, in words that say an
     account's files are not ready yet (:class:`FolderBeingHandedOver`),
-    never that it is not on this machine."""
+    never that it is not on this machine. With *to_draw*, a look-up that
+    cannot be made now answers 503 (:func:`_looked_up_now`)."""
     from utk_curio.backend.app.discovery.application import cache_collection
 
-    names = cache_collection.cached_names(store, dataset_id, row.file_id, row.ext)
+    with _looked_up_now([store], to_draw):
+        names = cache_collection.cached_names(store, dataset_id, row.file_id, row.ext)
     if names is None and provider is None and not media_dirs.handed_over(store):
         raise FolderBeingHandedOver(f"This file cannot be read now: {media_dirs.HANDING_OVER}.")
     return Located(dataset_id=dataset_id, row=row, local=None, provider=provider,
                    held=None if names is None else (store, names))
 
 
+@contextlib.contextmanager
+def _looked_up_now(stores, to_draw: bool = True):
+    """A block that looks a file up by descriptor in the media folders of
+    *stores* (``media_dirs.media_file_status``). For a picture (*to_draw*),
+    an error of an open that cannot be made now (``reads.cannot_open_now``),
+    out of open files or memory among them, says nothing of the file: while
+    the folder of one of *stores* is not that account's own yet, the file
+    cannot be read now, in the words that say so
+    (:class:`FolderBeingHandedOver`); else it cannot be drawn now, 503
+    (:class:`DrawingUnavailable`). Any other error is raised as it is."""
+    from utk_curio.backend.app import reads
+
+    try:
+        yield
+    except OSError as exc:
+        unopened = reads.cannot_open_now(exc) if to_draw else None
+        if unopened is None:
+            raise
+        if not all(media_dirs.handed_over(store) for store in dict.fromkeys(stores)):
+            raise FolderBeingHandedOver(f"This file cannot be read now: {media_dirs.HANDING_OVER}.") from exc
+        raise DrawingUnavailable(
+            f"This file cannot be drawn now: {unopened.strerror or os.strerror(unopened.errno)}"
+        ) from exc
+
+
 def _locate_derived(
     service, dataset_id: str, rows, file_id: str, source_id: str, t_ms: str, tag: str | None, ext: str | None,
-    *, kept: str | None = None,
+    *, kept: str | None = None, to_draw: bool = False,
 ) -> Located:
     """The file *file_id* names, which ``curio_derived_file`` wrote from the
     collection's file *source_id*, of any kind: the image, video or recording
@@ -231,7 +260,8 @@ def _locate_derived(
     where the folder of an account it looked in is not that account's own
     yet, it answers 503, in words that say an account's files are not ready
     yet (:class:`FolderBeingHandedOver`), never that the file has not been
-    made."""
+    made. With *to_draw*, a look-up that cannot be made now answers 503
+    (:func:`_looked_up_now`)."""
     from utk_curio.sandbox.util.collections import derived_id, derived_relpath, derived_type
 
     source = rows.get(source_id)
@@ -250,7 +280,8 @@ def _locate_derived(
     looked_in = []
     for store, names in _run_folder_candidates(service, kept):
         looked_in.append(store)
-        status = media_dirs.media_file_status(store, *names, *parts)
+        with _looked_up_now(looked_in, to_draw):
+            status = media_dirs.media_file_status(store, *names, *parts)
         if status is not None:
             found = (store, (*names, *parts), status)
             break
@@ -258,9 +289,11 @@ def _locate_derived(
         # Asked only on a miss: the canvas names its dataflow on every read.
         owner = _owners_store_through(service, kept)
         names = (*media_dirs.derived_names(kept=kept), *parts)
-        status = media_dirs.media_file_status(owner, *names) if owner is not None else None
+        status = None
         if owner is not None:
             looked_in.append(owner)
+            with _looked_up_now(looked_in, to_draw):
+                status = media_dirs.media_file_status(owner, *names)
         if status is not None:
             found = (owner, names, status)
     if found is None:
@@ -390,7 +423,8 @@ def thumbnail(service, found: Located, *, variant: str = "thumb") -> Path:
     """A cached JPEG for the file, drawn on first request, keyed by the
     file's size and time: for a file in a media folder, those of its entry
     there, read by descriptor without following a link before the read that
-    draws it opens it (:func:`_draw`). A file a run derived is keyed by where
+    draws it opens it (:func:`_draw`), a look-up that cannot be made now
+    answering 503 (:func:`_looked_up_now`). A file a run derived is keyed by where
     it is in its store's media folder too, and cached in a folder named
     after its run's, in the media cache of the store whose media folder
     holds that run's (:func:`_locate_derived`): one id names a file in each
@@ -403,7 +437,8 @@ def thumbnail(service, found: Located, *, variant: str = "thumb") -> Path:
         stamp = f"{found.row.bytes}:{found.row.mtime}"
     else:
         store, names = found.held
-        status = media_dirs.media_file_status(store, *names)
+        with _looked_up_now([store]):
+            status = media_dirs.media_file_status(store, *names)
         if status is None:
             raise ResourceNotFound(f"{found.row.relpath} is not there now")
         where = ":" + "/".join(names) if DERIVED_ID_RE.match(found.row.file_id) else ""
@@ -444,7 +479,9 @@ def _drawn_for(service, found: Located) -> str | None:
 
 def _render(found: Located, variant: str, target: Path, *, account) -> None:
     """Write at *target* the picture of *found*'s file, drawn by a read made
-    for *account* (:func:`_draw`)."""
+    for *account* (:func:`_draw`). The file it is written to is this
+    server's own: one it cannot make or write, for any reason, says nothing
+    of the file, which cannot be drawn now (:class:`DrawingUnavailable`)."""
     try:
         picture = _draw(found, variant, account=account)
     except (DiscoveryError, EgressRefused):
@@ -452,14 +489,21 @@ def _render(found: Located, variant: str, target: Path, *, account) -> None:
     except Exception as exc:  # noqa: BLE001 - a file that cannot be drawn
         raise MediaUnavailable(f"{found.row.relpath} could not be drawn: {exc}"[:200]) from exc
     # A name of its own: two requests can draw the same thumbnail at once.
-    fd, part = tempfile.mkstemp(dir=target.parent, prefix=target.name + ".", suffix=".part")
+    part = None
     try:
+        fd, part = tempfile.mkstemp(dir=target.parent, prefix=target.name + ".", suffix=".part")
         with os.fdopen(fd, "wb") as handle:
             handle.write(picture)
         os.replace(part, target)
-    except BaseException:
-        Path(part).unlink(missing_ok=True)
-        raise
+    except BaseException as exc:
+        if part is not None:
+            with contextlib.suppress(OSError):
+                Path(part).unlink(missing_ok=True)
+        if not isinstance(exc, OSError):
+            raise
+        raise DrawingUnavailable(
+            f"{found.row.relpath} cannot be drawn now: its picture could not be kept: {exc.strerror or exc}"[:200]
+        ) from exc
 
 
 @contextlib.contextmanager

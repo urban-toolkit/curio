@@ -519,11 +519,23 @@ def _finite(value):
 def write_thumbnail(kind: str, source, path) -> None:
     """Write at *path* the picture of the *kind* file *source*, a path or a
     file open to read (:func:`drawn`), as a JPEG at most :data:`THUMB_EDGE`
-    pixels on a side."""
+    pixels on a side. The picture is drawn first, then written: a file the
+    read makes and cannot open or write, for any reason, says nothing of the
+    file, and refuses the read as one that cannot be made now, 503
+    ``runner-unavailable`` (``reads.ReadRefused``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
     picture = drawn(kind, source)
     picture.thumbnail((THUMB_EDGE, THUMB_EDGE))
-    with open(path, "wb") as target:
-        picture.convert("RGB").save(target, "JPEG", quality=JPEG_QUALITY)
+    made = io.BytesIO()
+    picture.convert("RGB").save(made, "JPEG", quality=JPEG_QUALITY)
+    try:
+        with open(path, "wb") as target:
+            target.write(made.getbuffer())
+    except OSError as exc:
+        raise ReadRefused(
+            503, "runner-unavailable", f"The picture this read drew could not be written now: {exc.strerror or exc}",
+        ) from exc
 
 
 def drawn(kind: str, source):
