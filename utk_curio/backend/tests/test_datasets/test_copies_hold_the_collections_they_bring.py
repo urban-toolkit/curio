@@ -95,6 +95,8 @@ TRIES = 3
 NO_ROOM = f" could not be copied: {os.strerror(errno.ENOSPC)}."
 #: How the words of a copy whose collections changed each time it tried end.
 TRY_AGAIN = " could not be copied: another action was changing them. Try again."
+#: A table the shared catalog holds, whose rows name no file.
+SHARED = "imported.x0123456789bb"
 
 
 def _signed_in(username: str):
@@ -238,6 +240,27 @@ def _add(people, flow: str, dataset_id: str, given: dict | None = None, *, by: s
     body = {"datasetId": dataset_id, **({"sourceItem": given} if given else {})}
     return _answer(people.app.test_client().post(f"/api/dataflows/{flow}/datasets/install", json=body,
                                                  headers=auth_headers(SIGN_INS[by])))
+
+
+def _listed_item(people, flow: str, dataset_id: str) -> dict:
+    """The item of *dataset_id* the Data Catalog lists for alice's dataflow
+    *flow*, which her Add to project gives the add."""
+    got = people.app.test_client().get(f"/api/datasets/{dataset_id}?dataflowId={flow}",
+                                       headers=auth_headers(SIGN_INS["alice"]))
+    assert got.status_code == 200, got.get_data(as_text=True)
+    return got.get_json()
+
+
+def _in_all_projects(people, dataset_id: str) -> tuple:
+    """alice's Add to all projects of *dataset_id*: its status, and the words
+    of its error and of each project it did not add it to."""
+    resp = people.app.test_client().post("/api/datasets/defaults", json={"datasetId": dataset_id},
+                                         headers=auth_headers(SIGN_INS["alice"]))
+    body = resp.get_json(silent=True) or {}
+    said = [str(body.get("error") or "")] + [
+        str(project.get("error") or "not added") for project in body.get("projects") or [] if not project.get("ok")
+    ]
+    return resp.status_code, " ".join(words for words in said if words)
 
 
 def _delete(people, dataset_id: str) -> tuple:
@@ -849,3 +872,62 @@ def test_an_action_lists_each_folder_of_her_store_only_where_it_found_it_whole_u
     assert (answer, forced, bool(listed), sorted(listed - found)) == (
         (200, ""), [case.gone] if case.gone else [], True, [],
     ), (answer, listed, found)
+
+
+# -- An add of what her store no longer holds whole ----------------------------------
+
+def _her_shared_dataset(people) -> SimpleNamespace:
+    """alice's dataflow lists :data:`SHARED`, which the shared catalog holds
+    and her add copied into her store; her copy is then removed. She adds it
+    again, given the item the Data Catalog lists for that dataflow."""
+    _table(people.catalog / f"{SHARED}@1", SHARED, "Street benches")
+    (flow,) = _dataflows(people, "Street benches")
+    assert _add(people, flow, SHARED) == (200, "")
+    shutil.rmtree(_folder(people.alice, SHARED))
+    given = _listed_item(people, flow, SHARED)
+    return SimpleNamespace(act=lambda: _add(people, flow, SHARED, given), flow=flow, own=[SHARED])
+
+
+def _her_shared_layers(people) -> SimpleNamespace:
+    """alice's dataflow lists both layers of :data:`LAYER_GROUP`, which the
+    shared catalog holds and her add of the group copied into her store; her
+    copy of the first is then removed. She adds the group again."""
+    for at, layer in enumerate(LAYERS):
+        _layer(people.catalog / f"{layer}@1", layer, newer=at == 0)
+    (flow,) = _dataflows(people, "Street layers")
+    assert _add(people, flow, LAYER_GROUP) == (200, "")
+    shutil.rmtree(_folder(people.alice, LAYERS[0]))
+    return SimpleNamespace(act=lambda: _add(people, flow, LAYER_GROUP), flow=flow, own=list(LAYERS))
+
+
+def _her_shared_dataset_in_all_projects(people) -> SimpleNamespace:
+    """alice's one dataflow lists :data:`SHARED`, which the shared catalog
+    holds and her add copied into her store; her copy is then removed. She
+    adds it to all her projects."""
+    _table(people.catalog / f"{SHARED}@1", SHARED, "Street benches")
+    (flow,) = _dataflows(people, "Street benches")
+    assert _add(people, flow, SHARED) == (200, "")
+    shutil.rmtree(_folder(people.alice, SHARED))
+    return SimpleNamespace(act=lambda: _in_all_projects(people, SHARED), flow=flow, own=[SHARED])
+
+
+#: Each add of a dataset the shared catalog holds that her dataflow lists
+#: and her store no longer holds, by its id.
+SHARED_GONE = {
+    "add": _her_shared_dataset,
+    "add-layer-group": _her_shared_layers,
+    "add-to-all-projects": _her_shared_dataset_in_all_projects,
+}
+
+
+@pytest.mark.parametrize("add", list(SHARED_GONE))
+def test_an_add_of_a_shared_dataset_her_store_no_longer_holds_copies_it_again_and_lists_it(add, people):
+    """Each add of :data:`SHARED_GONE` answers 200, her store holds each
+    dataset it adds whole, and her dataflow lists each."""
+    case = SHARED_GONE[add](people)
+
+    answer = case.act()
+
+    whole = [_whole(_folder(people.alice, dataset_id)) for dataset_id in case.own]
+    unlisted = sorted(set(case.own) - _listed(people.alice, case.flow))
+    assert (answer, whole, unlisted) == ((200, ""), [True] * len(case.own), []), (answer, whole, unlisted)
