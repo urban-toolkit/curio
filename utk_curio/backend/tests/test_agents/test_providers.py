@@ -59,7 +59,9 @@ def _fake_anthropic_client(answer, sent: list | None = None):
     (``messages.create``) or streamed (``messages.stream``, as a request
     with no limit of its own is sent), ``answer(**request)`` answers, each
     kept in *sent* as ``(how, max_tokens)``. Its Models API lists
-    :data:`LISTED` as each model's longest reply (``models.retrieve``)."""
+    :data:`LISTED` as each model's longest reply (``models.retrieve``), on a
+    copy of the client with other settings (``with_options``), which is the
+    client itself."""
     sent = [] if sent is None else sent
 
     def _create(**request):
@@ -70,11 +72,13 @@ def _fake_anthropic_client(answer, sent: list | None = None):
         sent.append(("stream", request.get("max_tokens")))
         return _AnthropicStream(answer(**request))
 
-    return types.SimpleNamespace(
+    client = types.SimpleNamespace(
         messages=types.SimpleNamespace(create=_create, stream=_stream),
         models=types.SimpleNamespace(
             retrieve=lambda model, **settings: types.SimpleNamespace(id=model, max_tokens=LISTED)),
     )
+    client.with_options = lambda **settings: client
+    return client
 
 
 def _openai_answer(asked: dict, *, content=None, tool_calls=None, finish_reason="stop", usage=None):
@@ -2030,21 +2034,21 @@ class TestTheRealSDKs:
         sent = [_json.loads(request.content) for request in requests if request.method == "POST"]
         assert [(body.get("stream", False), body["max_tokens"]) for body in sent] == [
             (True, LISTED), (True, LISTED), (False, 32)]
+        # The lookup of the model's longest reply, made once for the first
+        # turn, goes on that turn's own client, within 20 s.
+        assert requests[0].extensions["timeout"] == dict.fromkeys(("connect", "read", "write", "pool"), 20.0)
         # A user's own configuration on a hosted stack, as the suite runs, is
         # given its SDK's HTTP client, through the address check, and its
-        # listing is asked once; a section of the endpoint file is not. The
-        # lookup of the model's longest reply, made once for the first turn
-        # after its client, is asked once either way.
+        # listing is asked once; a section of the endpoint file is not.
         guarded = not on_deployment
         assert [{key: value for key, value in kwargs.items() if key != "http_client"} for kwargs in made] == [
             {"api_key": "k", "base_url": made_at},
-            {"api_key": "k", "base_url": made_at, "timeout": 20.0, "max_retries": 0},
             {"api_key": "k", "base_url": made_at},
             {"api_key": "k", "base_url": made_at, "timeout": 15, "max_retries": 0},
             {"api_key": "k", "base_url": made_at, "timeout": 20.0, **({"max_retries": 0} if guarded else {})},
         ]
         assert [isinstance(kwargs.get("http_client"), anthropic.DefaultHttpxClient) for kwargs in made] == (
-            [guarded] * 5)
+            [guarded] * 4)
 
     @pytest.mark.parametrize("on_deployment, base_url, host, prefix", _GEMINI_PLACES, ids=_PLACE_IDS)
     def test_gemini_requests_go_to_a_sections_base_url_and_nowhere_else(

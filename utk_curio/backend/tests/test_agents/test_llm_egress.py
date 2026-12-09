@@ -423,29 +423,36 @@ class TestARefusedRequest:
             providers.run_chat_turn(_config("gemini"), MESSAGES)
         self._asked_once(GEMINI_HOST)
 
-    def _looked_up_at_each_try(self, made: list) -> None:
+    def _looked_up_at_each_try(self, made: list, limit: int | None) -> None:
         """The one Anthropic client the turn made keeps the SDK's retries:
         the host is looked up at most once a try, ``max_retries`` and one,
         each try refused, and nothing is sent. The waits between tries are
-        the SDK's own, none of ``providers``'."""
+        the SDK's own, none of ``providers``'. A turn with no limit of its
+        own is refused at its first request, the lookup of its model's
+        longest reply, asked once on a copy of that client with no retry:
+        the turn itself is never asked, and nothing of the lookup is kept."""
         (client,) = made
         assert 1 <= len(self.resolver.asked) <= client.max_retries + 1
         assert set(self.resolver.asked) == {ANTHROPIC_HOST}
         assert (self.dialled, self.clock.slept) == ([], [])
+        if limit is None:
+            assert (self.resolver.asked, providers._anthropic_maxima) == ([ANTHROPIC_HOST], {})
 
-    def test_an_anthropic_turn(self, monkeypatch):
+    @pytest.mark.parametrize("limit", [None, 16], ids=["its-models-longest-reply", "a-limit-of-its-own"])
+    def test_an_anthropic_turn(self, monkeypatch, limit):
         made = _sdk_clients(monkeypatch)
         with pytest.raises(llm_egress.LlmAddressRefused) as caught:
-            providers.run_chat_turn(_config("anthropic"), MESSAGES)
+            providers.run_chat_turn(_config("anthropic"), MESSAGES, limit)
         assert str(caught.value) == llm_egress.refusal()
-        self._looked_up_at_each_try(made)
+        self._looked_up_at_each_try(made, limit)
 
-    def test_an_anthropic_streamed_turn(self, monkeypatch):
+    @pytest.mark.parametrize("limit", [None, 16], ids=["its-models-longest-reply", "a-limit-of-its-own"])
+    def test_an_anthropic_streamed_turn(self, monkeypatch, limit):
         made = _sdk_clients(monkeypatch)
         with pytest.raises(llm_egress.LlmAddressRefused) as caught:
-            list(providers.stream_chat_turn(_config("anthropic"), MESSAGES))
+            list(providers.stream_chat_turn(_config("anthropic"), MESSAGES, limit))
         assert str(caught.value) == llm_egress.refusal()
-        self._looked_up_at_each_try(made)
+        self._looked_up_at_each_try(made, limit)
 
     def test_the_native_tools_trial_answers_nothing_and_keeps_nothing(self, tmp_curio, monkeypatch):
         monkeypatch.setattr(providers, "probe_native_tools", _REAL_PROBE)

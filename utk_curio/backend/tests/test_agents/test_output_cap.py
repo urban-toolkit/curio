@@ -478,10 +478,16 @@ def test_anthropic_names_the_cut_and_its_limit_on_both_paths(monkeypatch, limit)
 
     messages = types.SimpleNamespace(create=_create, stream=_Stream)
     models = types.SimpleNamespace(retrieve=lambda model, **kwargs: types.SimpleNamespace(id=model, max_tokens=LISTED))
+
+    def _client(**kwargs):
+        client = types.SimpleNamespace(messages=messages, models=models)
+        # The model's longest reply is looked up on a copy of the turn's client.
+        client.with_options = lambda **settings: client
+        return client
+
     # A user's own configuration on a hosted stack, as the suite runs, is given
     # its SDK's HTTP client; the fake client sends nothing through it.
-    fake = types.SimpleNamespace(Anthropic=lambda **kwargs: types.SimpleNamespace(messages=messages, models=models),
-                                 DefaultHttpxClient=lambda **kwargs: None, NOT_GIVEN="NG")
+    fake = types.SimpleNamespace(Anthropic=_client, DefaultHttpxClient=lambda **kwargs: None, NOT_GIVEN="NG")
     monkeypatch.setitem(sys.modules, "anthropic", fake)
     cfg = ProviderConfig(api_key="k", api_type="anthropic", base_url="", model="m")
     asked = [{"role": "user", "content": MESSAGE}]

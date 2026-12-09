@@ -61,14 +61,17 @@ class _Stream:
 
 class _Anthropic:
     """Anthropic's SDK as Curio reaches it, with no socket: the Models API
-    lists *listed* as the model's longest reply (``models.retrieve``), and
-    every request, whole (``messages.create``) or streamed
-    (``messages.stream``), is answered "Done." and kept with how it was sent."""
+    lists *listed* as the model's longest reply (``models.retrieve``, on a
+    copy of the client with settings of its own, ``with_options``, each kept
+    in :attr:`copies`), and every request, whole (``messages.create``) or
+    streamed (``messages.stream``), is answered "Done." and kept with how it
+    was sent."""
 
     def __init__(self, listed: int):
         self.listed = listed
         self.asked: list[tuple[str, dict]] = []
         self.listings: list[str] = []
+        self.copies: list[dict] = []
         self.final = types.SimpleNamespace(
             content=[types.SimpleNamespace(type="text", text="Done.")], usage=None, stop_reason="end_turn",
         )
@@ -76,6 +79,7 @@ class _Anthropic:
             messages=types.SimpleNamespace(create=self._create, stream=self._stream),
             models=types.SimpleNamespace(retrieve=self._retrieve),
         )
+        client.with_options = lambda **settings: self.copies.append(settings) or client
         self.module = types.SimpleNamespace(
             Anthropic=lambda **settings: client, DefaultHttpxClient=lambda **settings: None, NOT_GIVEN=object(),
         )
@@ -125,8 +129,9 @@ def test_an_openai_compatible_turn_asks_with_no_output_limit(
 def test_an_anthropic_turn_asks_for_its_models_longest_reply_and_streams_it(
         client, user_and_token, tmp_curio, alice_project, monkeypatch, path):
     """Two turns on Anthropic: each request is streamed with the longest
-    reply the Models API lists for the model, which is asked once. The
-    title, a small request, is sent whole with its own limit."""
+    reply the Models API lists for the model, which is asked once, on the
+    turn's client, within 20 s and with no retry. The title, a small
+    request, is sent whole with its own limit."""
     fake = _Anthropic(LISTED)
     monkeypatch.setitem(sys.modules, "anthropic", fake.module)
     getattr(providers, "_anthropic_maxima", {}).clear()
@@ -138,4 +143,5 @@ def test_an_anthropic_turn_asks_for_its_models_longest_reply_and_streams_it(
         assert ended.get("reply") == "Done.", ended
     assert fake.sent(_is_turn) == [("stream", LISTED)] * 2, fake.asked
     assert fake.listings == [ANTHROPIC_MODEL], fake.listings
+    assert fake.copies == [{"timeout": 20.0, "max_retries": 0}], fake.copies
     assert fake.sent(_is_title) == [("create", titles.TITLE_MAX_OUTPUT_TOKENS)], fake.asked

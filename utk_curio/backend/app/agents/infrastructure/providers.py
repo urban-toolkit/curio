@@ -712,8 +712,10 @@ def _sdk(kind: str, config: ProviderConfig, **settings):
 def _anthropic_client(config: ProviderConfig, **settings):
     """A client of Anthropic's SDK on *config*'s key, made with *settings*
     (a limit, retries), for each request on Anthropic: a turn, whole or
-    streamed, /monitor's check of a model and a listing of the models, each
-    sent to :func:`_provider_base_url`.
+    streamed, with the lookup of its model's longest reply on a copy of the
+    turn's client (:func:`_anthropic_max_tokens`), /monitor's check of a
+    model and a listing of the models, each sent to
+    :func:`_provider_base_url`.
 
     A turn's client, whole or streamed, keeps the SDK's own retries, for an
     overloaded server or a 5xx. The SDK tries a request again after any
@@ -724,13 +726,18 @@ def _anthropic_client(config: ProviderConfig, **settings):
     return _sdk("anthropic", config, api_key=config.api_key, base_url=_provider_base_url(config), **settings)
 
 
-def _anthropic_max_tokens(config: ProviderConfig) -> int:
+def _anthropic_max_tokens(config: ProviderConfig, client) -> int:
     """The ``max_tokens`` of an Anthropic turn on *config* that asks for no
     limit: its model's longest reply, as Anthropic's Models API lists it
     (``models.retrieve``, its ``max_tokens``), read once per model and base
-    URL in this process. A model the listing gives no number for, or a
-    listing that fails, gets :data:`ANTHROPIC_FALLBACK_MAX_TOKENS`: whatever
-    the listing raises stays here, so the turn is asked all the same."""
+    URL in this process. It is asked on the turn's own *client*, so on its
+    key, its base URL and its HTTP client, through the address check when
+    the turn goes through it (``llm_egress``), with no retry and within
+    :data:`_ANTHROPIC_LISTING_S`. A model the listing gives no number for,
+    or a listing that fails, gets :data:`ANTHROPIC_FALLBACK_MAX_TOKENS`:
+    whatever the listing raises stays here, so the turn is asked all the
+    same, but a refusal of the address check, which the turn's own request
+    would meet too. That is raised, and nothing is kept."""
     key = (config.model, _provider_base_url(config))
     with _anthropic_maxima_lock:
         known = _anthropic_maxima.get(key)
@@ -738,10 +745,12 @@ def _anthropic_max_tokens(config: ProviderConfig) -> int:
         return known
     try:
         listed = getattr(
-            _anthropic_client(config, timeout=_ANTHROPIC_LISTING_S, max_retries=0).models.retrieve(config.model),
+            client.with_options(timeout=_ANTHROPIC_LISTING_S, max_retries=0).models.retrieve(config.model),
             "max_tokens", None,
         )
-    except Exception:  # noqa: BLE001 - a listing that fails gives the fallback
+    except Exception as exc:  # noqa: BLE001 - a listing that fails gives the fallback
+        if llm_egress.refused(exc):
+            raise
         listed = None
     if not isinstance(listed, int) or isinstance(listed, bool) or listed <= 0:
         listed = ANTHROPIC_FALLBACK_MAX_TOKENS
@@ -1484,7 +1493,7 @@ def _one_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice
             "messages": _anthropic_messages(messages),
             **create_kwargs,
         }
-        limit = max_output_tokens or _anthropic_max_tokens(config)
+        limit = max_output_tokens or _anthropic_max_tokens(config, client)
         if max_output_tokens:
             # A small request's own limit, which the SDK sends whole.
             resp = client.messages.create(max_tokens=limit, **asked)
@@ -1910,7 +1919,7 @@ def _one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choi
         create_kwargs = {}
         if tools:
             create_kwargs = {"tools": _anthropic_tools(tools), "tool_choice": {"type": tool_choice}}
-        limit = max_output_tokens or _anthropic_max_tokens(config)
+        limit = max_output_tokens or _anthropic_max_tokens(config, client)
         if not max_output_tokens:
             finish["limit"] = limit
         with client.messages.stream(
