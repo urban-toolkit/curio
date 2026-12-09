@@ -375,6 +375,14 @@ a connection the plan draws would now close a cycle ({cycle}) through one drawn 
 
 the scenario {name} the plan saves takes a name or a node of a scenario saved after you read the dataflow, so nothing changed: read the dataflow again and plan from what it holds now
 
+## change.plan-scenario-gone
+
+the scenario {name} the plan puts nodes in was removed after you read the dataflow, so nothing changed: read the dataflow again and plan from what it holds now
+
+## change.plan-circle-taken
+
+the circle {handle} of {target} that the plan connects to holds a connection drawn after you read the dataflow, so nothing changed: read the dataflow again and plan from what it holds now
+
 ## change.plan-stopped
 
 someone removed {gone} while the plan landed, so the plan stopped there: {left} did not land, and what landed before stays. Tell the user what was left undone; they can undo the plan from this chat, or ask you again
@@ -382,6 +390,14 @@ someone removed {gone} while the plan landed, so the plan stopped there: {left} 
 ## change.plan-target-removed
 
 someone removed {gone} before the plan could join it, so nothing changed: read the dataflow again and plan from what it holds now
+
+## change.scenario-duplicated
+
+the scenario {original} is copied as {name} ({scenario_id}), for everyone in the dataflow; the user can undo it from this chat. Its nodes, each copy's id by its original's: {nodes}. Its connections, each copy's id by its original's: {edges}. Plan the changes in the copy with these ids
+
+## change.scenario-gone
+
+the scenario {name}, or a node of it, went after you read the dataflow, so nothing changed: read the dataflow again and copy what it holds now
 
 ## mint.widgets-not-placeable
 
@@ -426,6 +442,14 @@ target {label} ({node_type}) accepts at most {max_inputs} inputs but the plan wi
 ## plan.handle-invalid
 
 edges[{i}].toHandle {handle}: this node's inputs are {circles}
+
+## plan.circle-taken
+
+edges[{i}].toHandle {handle}: the connection {edge} from {source} holds that circle of {target}, and a circle takes one connection: remove that connection in removeEdges, or name a free circle: {free}
+
+## plan.circle-named-twice
+
+edges[{i}].toHandle {handle}: edges[{j}] names that circle of {target} too, and a circle takes one connection: name a free circle for one of them: {free}
 
 ## plan.no-conversation
 
@@ -562,6 +586,14 @@ scenarios[{index}] {name}: {member} is neither a ref of this plan nor an existin
 ## plan.scenario-member-taken
 
 scenarios[{index}] {name}: {member} is already in the scenario {owner}: a node belongs to one scenario
+
+## plan.scenario-unknown
+
+scenarios[{index}].scenario {scenario} names no one scenario of the dataflow; name one by its id or its name: {scenarios}
+
+## plan.scenario-added-twice
+
+scenarios[{index}].scenario {scenario} names {name}, which an earlier entry adds nodes to: give them all in one entry
 
 ## acquire.source-and-resource-required
 
@@ -841,7 +873,7 @@ toolRequest.params is not JSON-serializable: {exc}
 
 ## scenario.duplicate-outside-plan
 
-{where}: {source_name} holds {outside}, which is not a node this plan adds; a duplicate copies the nodes this plan adds
+{where}: {source_name} holds {outside}, which is not a node this plan adds; a duplicate copies the nodes this plan adds, and scenario.duplicate copies a scenario on the canvas
 
 ## scenario.not-list
 
@@ -874,6 +906,54 @@ scenarios has {count} entries (max {scenarios_max})
 ## scenario.values-need-copies
 
 {where}.values needs copies: the refs the copies take
+
+## scenario.addition-keys
+
+{where} names a scenario on the canvas, so it takes scenario and nodes alone, not {extra}, which a new scenario takes
+
+## scenario.added-twice
+
+{where}.scenario {scenario} names a scenario an earlier entry adds nodes to: give them all in one entry
+
+## scenario.addition-not-a-ref
+
+{here} {member} is not a node this plan adds: an entry that names a scenario on the canvas puts this plan's new nodes in it
+
+## scenario-duplicate.unknown-params
+
+scenario.duplicate takes no {unknown}: it takes {keys}
+
+## scenario-duplicate.scenario-missing
+
+scenario must name the scenario to copy, by its id or its name; the dataflow's scenarios: {scenarios}
+
+## scenario-duplicate.unknown
+
+{scenario} names no scenario of the dataflow; its scenarios: {scenarios}
+
+## scenario-duplicate.name-ambiguous
+
+{scenario} is the name of several scenarios ({scenarios}): name the one to copy by its id
+
+## scenario-duplicate.no-nodes
+
+the scenario {name} holds no node on the canvas, so there is nothing to copy
+
+## scenario-duplicate.name-invalid
+
+name must be 1 to {name_max} characters, or left out for "Scenario N"
+
+## scenario-duplicate.name-taken
+
+the dataflow already has a scenario named {held}, so the copy cannot be named {name}: give it a name of its own, or leave name out
+
+## scenario-duplicate.values-not-map
+
+values must map a node of the scenario, by its id, to its widget values: {"<node id>": {"<widget name>": <value>}}
+
+## scenario-duplicate.values-not-a-member
+
+{where}: {node_id} is not a node of the scenario {name}, whose nodes are {members}
 
 ## widget.value-not-json
 

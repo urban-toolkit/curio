@@ -1,0 +1,215 @@
+{
+  "description": "Duplicate scenario (#662): where a copy of a scenario's nodes goes, and the scenario it makes. Read by src/tests/utils/duplicateScenario.cases.test.ts through duplicateScenario.ts, which the In project card's Duplicate scenario runs, and by utk_curio/backend/tests/test_scenario_catalog/test_duplicate_scenario.py through duplicate_scenario.py, which the Dataflow Builder's scenario.duplicate runs. Each case copies the scenario `scenario` of `scenarios`: `placed` is where the dataflow's nodes are, `ids` each original node's copy, `id` the new scenario's id and `given` the name a call gives. `offset` is how far the copies move, computed over the scenario's nodes in `placed`.",
+  "cases": [
+    {
+      "name": "an open scenario: its copy below its nodes, in its set with its shared context and no outcomes",
+      "scenarios": [
+        { "id": "low", "name": "Real heights", "color": "#3567c7", "nodes": ["a1", "a2"], "set": "heights", "context": ["load"], "outcomes": ["chart"] },
+        { "id": "high", "name": "Twice as tall", "color": "#e86a3c", "nodes": ["b1"], "set": "heights", "context": ["load"], "outcomes": ["chart"] }
+      ],
+      "scenario": "low",
+      "placed": [
+        { "id": "load", "x": 0, "y": 0, "height": 350 },
+        { "id": "a1", "x": 600, "y": 200, "height": 350 },
+        { "id": "a2", "x": 1200, "y": 300, "height": 500 },
+        { "id": "b1", "x": 600, "y": 900, "height": 350 },
+        { "id": "chart", "x": 1800, "y": 200, "height": 400 }
+      ],
+      "ids": [["a1", "copy-1"], ["a2", "copy-2"]],
+      "id": "copy-scenario",
+      "expected": {
+        "offset": { "x": 0, "y": 680 },
+        "scenario": {
+          "id": "copy-scenario",
+          "name": "Scenario 1",
+          "color": "#2f8f4a",
+          "nodes": ["copy-1", "copy-2"],
+          "set": "heights",
+          "context": ["load"],
+          "outcomes": []
+        }
+      }
+    },
+    {
+      "name": "a collapsed scenario: its copy collapsed, its box below the original's box",
+      "scenarios": [
+        { "id": "low", "name": "Real heights", "color": "#3567c7", "nodes": ["a1", "a2", "a3"], "set": "heights", "context": ["load"], "outcomes": ["chart"], "collapsed": true, "box": { "x": 40, "y": 60 } }
+      ],
+      "scenario": "low",
+      "placed": [
+        { "id": "a1", "x": 600, "y": 200, "height": 350 },
+        { "id": "a2", "x": 600, "y": 650, "height": 350 },
+        { "id": "a3", "x": 1200, "y": 200, "height": 150 }
+      ],
+      "ids": [["a1", "copy-1"], ["a2", "copy-2"], ["a3", "copy-3"]],
+      "id": "copy-scenario",
+      "expected": {
+        "offset": { "x": 0, "y": 880 },
+        "scenario": {
+          "id": "copy-scenario",
+          "name": "Scenario 1",
+          "color": "#e86a3c",
+          "nodes": ["copy-1", "copy-2", "copy-3"],
+          "set": "heights",
+          "context": ["load"],
+          "outcomes": [],
+          "collapsed": true,
+          "box": { "x": 40, "y": 398 }
+        }
+      }
+    },
+    {
+      "name": "a collapsed scenario with no box of its own: the copy's box below its nodes' corner, an empty context kept",
+      "scenarios": [
+        { "id": "low", "name": "Real heights", "color": "#3567c7", "nodes": ["a1", "a2"], "set": "heights", "context": [], "outcomes": [], "collapsed": true }
+      ],
+      "scenario": "low",
+      "placed": [
+        { "id": "other", "x": 0, "y": 0, "height": 350 },
+        { "id": "a1", "x": 640, "y": 240, "height": 350 },
+        { "id": "a2", "x": 520, "y": 900, "height": 350 }
+      ],
+      "ids": [["a1", "copy-1"], ["a2", "copy-2"]],
+      "id": "copy-scenario",
+      "expected": {
+        "offset": { "x": 0, "y": 1090 },
+        "scenario": {
+          "id": "copy-scenario",
+          "name": "Scenario 1",
+          "color": "#e86a3c",
+          "nodes": ["copy-1", "copy-2"],
+          "set": "heights",
+          "context": [],
+          "outcomes": [],
+          "collapsed": true,
+          "box": { "x": 520, "y": 512 }
+        }
+      }
+    },
+    {
+      "name": "a name given: the copy takes it, and the next color",
+      "scenarios": [
+        { "id": "low", "name": "Real heights", "color": "#3567c7", "nodes": ["a1"], "set": "heights", "context": [], "outcomes": [] },
+        { "id": "high", "name": "Twice as tall", "color": "#e86a3c", "nodes": ["b1"], "set": "heights", "context": [], "outcomes": [] }
+      ],
+      "scenario": "high",
+      "placed": [
+        { "id": "a1", "x": 0, "y": 0, "height": 350 },
+        { "id": "b1", "x": 0, "y": 500, "height": 350 }
+      ],
+      "ids": [["b1", "copy-1"]],
+      "id": "copy-scenario",
+      "given": "Three times as tall",
+      "expected": {
+        "offset": { "x": 0, "y": 430 },
+        "scenario": {
+          "id": "copy-scenario",
+          "name": "Three times as tall",
+          "color": "#2f8f4a",
+          "nodes": ["copy-1"],
+          "set": "heights",
+          "context": [],
+          "outcomes": []
+        }
+      }
+    },
+    {
+      "name": "names and colors taken: the smallest free number, and the first color no scenario wears, in any case",
+      "scenarios": [
+        { "id": "s1", "name": "Scenario 1", "color": "#3567C7", "nodes": ["a"], "set": "x", "context": [], "outcomes": [] },
+        { "id": "s2", "name": "Scenario 2", "color": "#E86A3C", "nodes": ["b"], "set": "x", "context": [], "outcomes": [] },
+        { "id": "s4", "name": "Scenario 4", "color": "#7a4bd1", "nodes": ["c"], "set": "x", "context": [], "outcomes": [] }
+      ],
+      "scenario": "s1",
+      "placed": [
+        { "id": "a", "x": 10, "y": 20, "height": 150 },
+        { "id": "b", "x": 10, "y": 400, "height": 150 },
+        { "id": "c", "x": 10, "y": 800, "height": 150 }
+      ],
+      "ids": [["a", "copy-1"]],
+      "id": "copy-scenario",
+      "expected": {
+        "offset": { "x": 0, "y": 230 },
+        "scenario": {
+          "id": "copy-scenario",
+          "name": "Scenario 3",
+          "color": "#2f8f4a",
+          "nodes": ["copy-1"],
+          "set": "x",
+          "context": [],
+          "outcomes": []
+        }
+      }
+    },
+    {
+      "name": "a scenario in no set and with no shared nodes: the copy has neither, and no outcomes",
+      "scenarios": [
+        { "id": "solo", "name": "Alone", "color": "#3567c7", "nodes": ["a"] }
+      ],
+      "scenario": "solo",
+      "placed": [{ "id": "a", "x": 0, "y": 100, "height": 400 }],
+      "ids": [["a", "copy-1"]],
+      "id": "copy-scenario",
+      "expected": {
+        "offset": { "x": 0, "y": 480 },
+        "scenario": {
+          "id": "copy-scenario",
+          "name": "Scenario 1",
+          "color": "#e86a3c",
+          "nodes": ["copy-1"],
+          "outcomes": []
+        }
+      }
+    },
+    {
+      "name": "a node of the scenario with no copy is not in the copy's scenario",
+      "scenarios": [
+        { "id": "low", "name": "Real heights", "color": "#3567c7", "nodes": ["a1", "gone"], "set": "heights", "context": ["load"], "outcomes": [] }
+      ],
+      "scenario": "low",
+      "placed": [{ "id": "a1", "x": 0, "y": 0, "height": 350 }],
+      "ids": [["a1", "copy-1"]],
+      "id": "copy-scenario",
+      "expected": {
+        "offset": { "x": 0, "y": 430 },
+        "scenario": {
+          "id": "copy-scenario",
+          "name": "Scenario 1",
+          "color": "#e86a3c",
+          "nodes": ["copy-1"],
+          "set": "heights",
+          "context": ["load"],
+          "outcomes": []
+        }
+      }
+    },
+    {
+      "name": "every color worn: the color after as many as there are scenarios, round",
+      "scenarios": [
+        { "id": "c0", "name": "A", "color": "#3567c7", "nodes": ["n0"] },
+        { "id": "c1", "name": "B", "color": "#e86a3c", "nodes": ["n1"] },
+        { "id": "c2", "name": "C", "color": "#2f8f4a", "nodes": ["n2"] },
+        { "id": "c3", "name": "D", "color": "#7a4bd1", "nodes": ["n3"] },
+        { "id": "c4", "name": "E", "color": "#c0392b", "nodes": ["n4"] },
+        { "id": "c5", "name": "F", "color": "#2e6874", "nodes": ["n5"] },
+        { "id": "c6", "name": "G", "color": "#996300", "nodes": ["n6"] },
+        { "id": "c7", "name": "H", "color": "#a3417a", "nodes": ["n7"] },
+        { "id": "c8", "name": "I", "color": "#3567c7", "nodes": ["n8"] }
+      ],
+      "scenario": "c0",
+      "placed": [{ "id": "n0", "x": 0, "y": 0, "height": 350 }],
+      "ids": [["n0", "copy-1"]],
+      "id": "copy-scenario",
+      "expected": {
+        "offset": { "x": 0, "y": 430 },
+        "scenario": {
+          "id": "copy-scenario",
+          "name": "Scenario 1",
+          "color": "#e86a3c",
+          "nodes": ["copy-1"],
+          "outcomes": []
+        }
+      }
+    }
+  ]
+}

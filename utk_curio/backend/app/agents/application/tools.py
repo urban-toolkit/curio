@@ -331,7 +331,9 @@ def _skill_read(say: Say) -> dict:
 
 
 def _scenario(say: Say) -> dict:
-    """#662: one scenario a plan saves: a selection, or a duplicate of one."""
+    """#662: one scenario a plan saves, a selection or a duplicate of one, or
+    one already in the dataflow that the plan's new nodes join (``scenario``,
+    with ``nodes`` alone, and no ``name``)."""
     return _object(
         {
             "name": _text(say("scenarios.name")),
@@ -343,8 +345,8 @@ def _scenario(say: Say) -> dict:
             "values": _values_map(say("scenarios.values"), depth=2),
             "description": _text(say("scenarios.description")),
             "color": _text(say("scenarios.color")),
+            "scenario": _text(say("scenarios.scenario")),
         },
-        "name",
     )
 
 
@@ -477,6 +479,26 @@ REGISTRY: dict[str, ToolContract] = {
             "simpleVis": _simple_vis(say),
             "widgets": _values_map(say("widgets")),
         }),
+    ),
+    # Consumer: the Dataflow Builder. The In project card's Duplicate
+    # scenario, on the server: a scenario's nodes copied below them, with
+    # their code, widgets and settings, as a new scenario of its set
+    # (``scenario_catalog.domain.duplicate_scenario``); the change lands at
+    # once (``proposals/duplicates.py``).
+    "scenario.duplicate": ToolContract(
+        id="scenario.duplicate",
+        contract_version="1",
+        effect="mutate",
+        label="Duplicate a scenario",
+        parameter_schema=lambda say: _object(
+            {
+                "scenario": _text(say("scenario")),
+                "name": _text(say("name")),
+                # An original node's id to its copy's widget values by name.
+                "values": _values_map(say("values"), depth=2),
+            },
+            "scenario",
+        ),
     ),
     # dev/50, consumer: the Dataset Finder. Grounds the "From your Data
     # Catalog" lane in the real catalog (the datasets domain owns the data;

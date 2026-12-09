@@ -989,15 +989,20 @@ def selection_scenarios(raw: object) -> dict[str, str]:
     it, a duplicate names no nodes, and its copies come later; on a parsed
     plan, a duplicate's entry names its copies, which the title checks pass
     over (each copy takes its original's title, and its original answers for
-    it). An entry that is no selection, or not one that reads, names nothing
-    here, and the scenarios' own check says why."""
+    it). An addition's nodes are named by the scenario on the canvas it puts
+    them in: by its name once the mint found it, else as the plan names it.
+    An entry that is no selection, or not one that reads, names nothing here,
+    and the scenarios' own check says why."""
     named: dict[str, str] = {}
     for entry in raw if isinstance(raw, list) else []:
-        if not (isinstance(entry, dict) and isinstance(entry.get("name"), str) and isinstance(entry.get("nodes"), list)):
+        if not isinstance(entry, dict) or not isinstance(entry.get("nodes"), list):
+            continue
+        name = entry.get("name") if isinstance(entry.get("name"), str) else entry.get("scenario")
+        if not isinstance(name, str):
             continue
         for member in entry["nodes"]:
             if isinstance(member, str) and member.strip():
-                named.setdefault(member.strip(), entry["name"].strip())
+                named.setdefault(member.strip(), name.strip())
     return named
 
 

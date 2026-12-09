@@ -82,6 +82,9 @@
       "id": "node.settings.write"
     },
     {
+      "id": "scenario.duplicate"
+    },
+    {
       "id": "examples.read"
     },
     {

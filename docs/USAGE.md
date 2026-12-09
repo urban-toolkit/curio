@@ -1003,6 +1003,15 @@ scenario.
 Then change the copy's nodes: a widget value, a line of code. Each copy remembers
 the node it was copied from.
 
+The **Dataflow Builder** builds an alternative the same way when you ask it, as in
+*add a scenario where the proposed building is twice as tall*: it copies the
+scenario as **Duplicate scenario** does, with the widget values you ask for, then
+plans the changes in the copy, such as a step in the copy's box with a widget for
+the value, and connects the copy to the set's shared outcomes. A chart that stacks
+its inputs draws the new scenario beside the others; for a node whose code reads
+its inputs by position, the Builder names it and offers to rewrite it. **Undo** in
+its chat takes back the copy, and the plan, each on its own.
+
 The dataflow's scenarios are in the Scenario Catalog drawer's **In project** tab:
 click **Scenario** in the top bar, then **In project**, which shows how many the
 dataflow has. The tab lists them in a panel per scenario set, headed by the set's

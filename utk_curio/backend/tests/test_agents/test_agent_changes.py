@@ -1287,6 +1287,7 @@ SAVED_REVIEWS = {
     "node.settings.write": {"nodeId": "sum", "settings": {"widgets": {}}},
     "dataflow.plan.write": {"plan": {"goal": "replace the loader", "removeNodes": ["load"], "edges": [],
                                      "nodes": [{"ref": "a", "nodeType": CA, "title": "API Fetch"}]}},
+    "scenario.duplicate": {"scenario": "Scenario 1"},
 }
 
 

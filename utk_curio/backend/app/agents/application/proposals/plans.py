@@ -9,6 +9,7 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import copy
+import json
 import logging
 import hashlib
 import re as _re
@@ -31,6 +32,7 @@ from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.execution import node_names
 from utk_curio.backend.app.execution import run_plan
+from utk_curio.backend.app.execution import code_references
 from utk_curio.backend.app.execution.workflow_spec import slot_handle_id
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.proposals import plan_scenarios
@@ -39,6 +41,7 @@ from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.collaboration import doc_mapping
 from utk_curio.backend.app.collaboration import history
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.scenario_catalog.domain.duplicate_scenario import placed_nodes
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +90,56 @@ def _circle_names(max_in: int | None) -> str:
     shown = range(3) if max_in is None else range(max_in)
     names = ", ".join(f'"{slot_handle_id(k)}"' for k in shown)
     return names + (", ..." if max_in is None else "")
+
+
+def _free_circle_names(taken: set, max_in: int | None) -> str:
+    """The circles of a node that no connection holds (*taken*), as the
+    handles an edge may name: each below *max_in*, or, on a node whose
+    circles grow, each up to two past its last held one, then an ellipsis."""
+    held = [_circle_index(h) for h in taken if isinstance(h, str)]
+    end = max_in if max_in is not None else max(held, default=-1) + 3
+    names = ", ".join(f'"{slot_handle_id(k)}"' for k in range(end) if slot_handle_id(k) not in taken)
+    return names + (", ..." if max_in is None else "")
+
+
+def _names_stacked_inputs(data: object) -> bool:
+    """Whether a spec's *data* reads the dataset of every input stacked,
+    named plainly or by its chip, ``[!! inputs !!]``, and brings no rows of
+    its own (``namesDataset`` in ``utils/vegaDatasets.ts``)."""
+    if not isinstance(data, dict) or "url" in data or "values" in data or not isinstance(data.get("name"), str):
+        return False
+    chip = code_references.REFERENCE_RE.fullmatch(data["name"])
+    return (chip.group(1) if chip else data["name"]) == code_references.STACKED_DATASET
+
+
+def _stacks_its_inputs(node: dict | None) -> bool:
+    """Whether *node* is a chart that stacks its inputs, as one comparing
+    scenarios does: its spec names the dataset of every input's rows stacked
+    in its data, a layer's or a concatenated view's, a facet's inner spec or
+    a lookup's (``readsInputs`` in ``utils/vegaDatasets.ts``). It reads each
+    circle alike, so a connection to it takes its next free circle, whichever
+    circle it names. A chip outside a string, such as a scale's, is read as
+    its text (``with_chip_placeholders``)."""
+    try:
+        spec = json.loads(code_references.with_chip_placeholders((node or {}).get("content") or ""))
+    except (TypeError, ValueError):
+        return False
+    views: list[dict] = []
+    stack = [spec]
+    while stack:
+        view = stack.pop()
+        if isinstance(view, list):
+            stack.extend(view)
+        elif isinstance(view, dict):
+            views.append(view)
+            stack.extend(view.get(key) for key in ("layer", "concat", "hconcat", "vconcat", "spec"))
+    return any(
+        _names_stacked_inputs(view.get("data"))
+        or any(isinstance(step, dict) and isinstance(step.get("from"), dict)
+               and _names_stacked_inputs(step["from"].get("data"))
+               for step in (view.get("transform") if isinstance(view.get("transform"), list) else []))
+        for view in views
+    )
 
 
 def _strip_type_version(node_type: str) -> str:
@@ -246,6 +299,112 @@ def _validate_plan_fanin(
     return errors
 
 
+def _circle_conflicts(
+    plan: dict,
+    available: dict,
+    existing_nodes: dict,
+    existing_edges: list,
+    remove_node_set: set,
+    remove_edge_set: set,
+) -> list[dict]:
+    """Each data edge of the plan that names an input circle (``toHandle``)
+    that another connection takes, on a node whose every connection takes a
+    circle of its own (:func:`_takes_circles`): ``{index, target, handle,
+    holder, earlier, taken, max_in}``, *holder* the dataflow's connection on
+    that circle, which the plan keeps, else *earlier* the index of an earlier
+    edge of the plan that names it too, and *taken* every circle of the
+    target that a connection or an edge of the plan names. A connection the
+    plan removes (``removeEdges``), or one of a node it removes, frees its
+    circle. An edge that is the connection on its circle already is none
+    (``_existing_plan_edge``), and neither is one into a chart that stacks its
+    inputs (:func:`_stacks_its_inputs`), which takes its next free circle."""
+    plan_nodes = {n["ref"]: n for n in plan.get("nodes", [])}
+    holders: dict[str, dict[str, dict]] = {}
+    for edge in existing_edges:
+        if not isinstance(edge, dict) or str(edge.get("id")) in remove_edge_set:
+            continue
+        if edge.get("source") in remove_node_set or edge.get("target") in remove_node_set:
+            continue
+        if plan_topology.is_interaction_edge(edge):
+            continue
+        holders.setdefault(edge.get("target"), {}).setdefault(edge.get("targetHandle") or "in", edge)
+    # The plan's edges that name a circle the node has, by target, the first of each circle first.
+    named: dict[str, dict[str, int]] = {}
+    max_ins: dict[int, int | None] = {}
+    for index, edge in enumerate(plan.get("edges", [])):
+        handle = edge.get("toHandle")
+        if plan_topology.is_interaction_edge(edge) or not isinstance(handle, str):
+            continue
+        target = edge["to"]
+        if target in plan_nodes:
+            node_type = plan_nodes[target]["nodeType"]
+        elif _stacks_its_inputs(existing_nodes.get(target)):
+            continue
+        else:
+            node_type = _strip_type_version(str((existing_nodes.get(target) or {}).get("type") or ""))
+        entry = available.get(node_type)
+        if not _takes_circles(entry):
+            continue
+        max_in = entry.get("maxIncomingEdges")
+        slot = _circle_index(handle)
+        if slot < 0 or (max_in is not None and slot >= max_in):
+            continue  # a circle the node does not have: plan.handle-invalid says so
+        named.setdefault(target, {}).setdefault(handle, index)
+        max_ins[index] = max_in
+    conflicts: list[dict] = []
+    edges = plan.get("edges", [])
+    for index, max_in in max_ins.items():
+        edge = edges[index]
+        target, handle = edge["to"], edge["toHandle"]
+        holder = holders.get(target, {}).get(handle)
+        if holder is not None and holder.get("source") == edge["from"]:
+            continue  # the connection on that circle already
+        earlier = named[target][handle]
+        if holder is None and earlier == index:
+            continue
+        conflicts.append({
+            "index": index, "target": target, "handle": handle, "holder": holder,
+            "earlier": None if holder is not None else earlier,
+            "taken": set(holders.get(target, {})) | set(named[target]), "max_in": max_in,
+        })
+    return conflicts
+
+
+def _taken_circle_errors(
+    plan: dict,
+    available: dict,
+    existing_nodes: dict,
+    existing_edges: list,
+    remove_node_set: set,
+    remove_edge_set: set,
+    *,
+    names: dict | None = None,
+) -> list[str]:
+    """What :func:`_circle_conflicts` refuses, each naming the connection or
+    the plan's edge that holds the circle, and the target's free circles."""
+    titles = {n["ref"]: n["title"] for n in plan.get("nodes", [])}
+    templates = node_names.labels_of(available.values())
+
+    def label(node_id) -> str:
+        return (titles.get(node_id) or (names or {}).get(node_id)
+                or node_label(existing_nodes.get(node_id) or {}, templates=templates) or str(node_id))
+
+    errors: list[str] = []
+    for conflict in _circle_conflicts(plan, available, existing_nodes, existing_edges, remove_node_set,
+                                      remove_edge_set):
+        free = _free_circle_names(conflict["taken"], conflict["max_in"])
+        where = {"i": conflict["index"], "handle": repr(conflict["handle"]),
+                 "target": repr(label(conflict["target"])), "free": free}
+        holder = conflict["holder"]
+        if holder is not None:
+            errors.append(agent_text.message(
+                "plan.circle-taken", **where, edge=repr(str(holder.get("id"))), source=repr(label(holder.get("source"))),
+            ))
+        else:
+            errors.append(agent_text.message("plan.circle-named-twice", **where, j=conflict["earlier"]))
+    return errors
+
+
 def _interaction_spec_edge(source: str, target: str, from_view: str | None = None, to_view: str | None = None) -> dict:
     """dev/112: the spec shape of a Trill Interaction edge — what
     ``TrillGenerator`` writes and ``loadTrill`` reads (an interaction handle
@@ -368,6 +527,13 @@ def _mint_dataflow_plan(
     revision_errors = _plan_revision_errors(plan, existing_nodes, existing_edges)
     if revision_errors:
         return "refused", "\n- ".join([agent_text.message("plan.revision-targets-invalid")] + revision_errors), None
+    # Each addition finds the scenario it puts the plan's nodes in, by its id
+    # or its name, before anything reads the scenario's name: the titles'
+    # check reads a node it adds in that scenario, as the canvas will.
+    scenarios = plan_scenarios.existing_scenarios(spec)
+    unknown_scenarios = plan_scenarios.resolve(plan, scenarios)
+    if unknown_scenarios:
+        return "refused", "\n- ".join([agent_text.message("plan.widgets-scenarios-invalid")] + unknown_scenarios), None
     remove_node_set = set(remove_nodes)
     # A new node titled as the card names a node the dataflow keeps reads
     # alike on the card and the canvas; one the plan removes leaves its name
@@ -381,7 +547,6 @@ def _mint_dataflow_plan(
         return "refused", "\n- ".join([agent_text.message("plan.titles-taken")] + taken), None
     # #662: widgets and scenarios against the saved dataflow; each scenario
     # takes its color here, so the plan's card shows it.
-    scenarios = plan_scenarios.existing_scenarios(spec)
     scenario_errors = plan_scenarios.mint_errors(
         plan, available, existing_nodes, scenarios,
         starters=_content_starters(user_key, project_id, plan["nodes"]),
@@ -398,7 +563,12 @@ def _mint_dataflow_plan(
     # dev/67-3 (DEC-051): fan-in validates BEFORE anything materializes — an
     # invalid multi-input topology is unmintable, and the corrective error
     # says how to rewire it.
+    # Once each node takes as many connections as it has: an edge that names
+    # a circle another connection holds is refused, never moved to another.
     fanin_errors = _validate_plan_fanin(
+        plan, available, existing_nodes, existing_edges,
+        remove_node_set, set(remove_edges), names=names,
+    ) or _taken_circle_errors(
         plan, available, existing_nodes, existing_edges,
         remove_node_set, set(remove_edges), names=names,
     )
@@ -410,7 +580,7 @@ def _mint_dataflow_plan(
     if refusal:
         return "refused", refusal, None
     cascade_edge_ids = _plan_cascade_edge_ids(existing_edges, remove_node_set, remove_edges)
-    positions = _plan_positions(plan, existing_nodes)
+    positions = _plan_positions(plan, existing_nodes, scenarios)
     _digest, pins = _plan_pins(spec, plan, existing_nodes)
     plan_id = uuid.uuid4().hex
     summary = _plan_summary(plan)
@@ -476,7 +646,8 @@ def _closes_a_cycle_now(user_key: str, project_id: str, plan: dict) -> str | Non
 def _scenarios_taken_now(user_key: str, project_id: str, plan: dict) -> str | None:
     """Why the plan cannot land when a scenario it saves would take a name,
     or a node, that a scenario saved after the mint read the dataflow has, as
-    while it waited for a person in a node it removes (#662); None when none
+    while it waited for a person in a node it removes (#662), or when the
+    scenario an addition puts its nodes in was removed since; None when none
     would."""
     planned = plan.get("scenarios") or []
     if not planned:
@@ -484,10 +655,41 @@ def _scenarios_taken_now(user_key: str, project_id: str, plan: dict) -> str | No
     current = plan_scenarios.existing_scenarios(dataflow_docs.live(user_key, project_id) or {})
     owner = {m for s in current for m in s["nodes"]}
     for scenario in planned:
+        if plan_scenarios.is_addition(scenario):
+            if not any(s["id"] == scenario["scenario"] for s in current):
+                return agent_text.message("change.plan-scenario-gone", name=repr(scenario["name"]))
+            continue
         named = plan_scenarios.name_taken(scenario["name"], current) is not None
         if named or any(m in owner for m in scenario.get("nodes") or []):
             return agent_text.message("change.plan-scenario-taken", name=scenario["name"])
     return None
+
+
+def _circles_taken_now(user_key: str, project_id: str, plan: dict) -> str | None:
+    """Why the plan cannot land when a circle one of its edges names holds a
+    connection drawn after the mint read the dataflow, as while it waited for
+    a person in a node it removes (:func:`_circle_conflicts`); None when none
+    does."""
+    if not any(edge.get("toHandle") for edge in plan.get("edges", [])):
+        return None
+    from utk_curio.backend.app.packages import service as packages_services
+
+    dataflow = (dataflow_docs.live(user_key, project_id) or {}).get("dataflow") or {}
+    nodes = {n.get("id"): n for n in dataflow.get("nodes") or [] if isinstance(n, dict)}
+    try:
+        available = {t["id"]: t for t in packages_services.available_templates(user_key, project_id)}
+    except Exception:
+        return None  # no arity metadata: the edges take free circles as they land
+    conflicts = _circle_conflicts(
+        plan, available, nodes, [e for e in dataflow.get("edges") or [] if isinstance(e, dict)],
+        set(plan.get("removeNodes", [])), set(plan.get("removeEdges", [])),
+    )
+    if not conflicts:
+        return None
+    titles = {n["ref"]: n["title"] for n in plan.get("nodes", [])}
+    target = conflicts[0]["target"]
+    label = titles.get(target) or node_label(nodes.get(target) or {}, templates={}) or str(target)
+    return agent_text.message("change.plan-circle-taken", handle=repr(conflicts[0]["handle"]), target=repr(label))
 
 
 def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: dict, landing: dict, part: dict, *,
@@ -519,6 +721,7 @@ def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: di
         _victims_changed(user_key, project_id, plan, landing)
         or _closes_a_cycle_now(user_key, project_id, plan)
         or _scenarios_taken_now(user_key, project_id, plan)
+        or _circles_taken_now(user_key, project_id, plan)
     )
     if refusal:
         return "refused", refusal, None
@@ -530,7 +733,8 @@ def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: di
     agents_changes.landed(loop_ctx, steps.change, steps.canvas(), steps=steps.landed)
     templates = node_names.template_labels(user_key, project_id)
     text, lines = _plan_landed_lines(steps.spec, steps.created, steps.edges, steps.removed_nodes, steps.removed_edges,
-                                     steps.node_runs, steps.attached, steps.scenarios, templates=templates)
+                                     steps.node_runs, steps.attached, steps.scenarios, steps.joined,
+                                     templates=templates)
     left_undone = None
     if left is not None:
         what, gone = steps.left_undone(), steps.named(left.gone)
@@ -606,6 +810,8 @@ class _PlanSteps:
         self.attached: list[dict] = []
         self.edges: list[dict] = []
         self.scenarios: list[dict] = []
+        #: The scenarios already in the dataflow that its additions put nodes in, as the write left them.
+        self.joined: list[dict] = []
         self.removed_nodes: set = set()
         self.removed_edges: set = set()
         self.started: set = set()
@@ -774,10 +980,14 @@ class _PlanSteps:
         # The scenarios as the write left them, each in its set.
         made = {s.get("id") for s in self.scenarios if isinstance(s, dict)}
         self.scenarios = [s for s in flow.get("scenarios") or [] if isinstance(s, dict) and s.get("id") in made]
+        joined = set(plan_scenarios.joined_ids(self.landing))
+        self.joined = [s for s in flow.get("scenarios") or [] if isinstance(s, dict) and s.get("id") in joined]
         did = [("added", "connection", str(e["id"])) for e in self.edges]
         did += [("added", "scenario", s["id"]) for s in self.scenarios if isinstance(s, dict) and s.get("id")]
+        did += [("changed", "scenario", s["id"]) for s in self.joined]
+        shown = [*self.scenarios, *self.joined]
         step = self._step({"nodes": [], "edges": copy.deepcopy(self.edges),
-                           **({"scenarios": copy.deepcopy(self.scenarios)} if self.scenarios else {})})
+                           **({"scenarios": copy.deepcopy(shown)} if shown else {})})
         filled = [{"kind": "node-content-applied", "nodeId": node_id, "content": content}
                   for node_id, content in started.items()]
         return ([step, *filled] if filled else step), did
@@ -802,6 +1012,11 @@ class _PlanSteps:
         change["removedNodeIds"] = sorted(self.removed_nodes)
         change["removedEdgeIds"] = sorted(self.removed_edges)
         change["scenarioIds"] = [s.get("id") for s in self.scenarios if isinstance(s, dict) and s.get("id")]
+        joined = plan_scenarios.joined_ids(self.landing)
+        if joined:
+            # The scenarios already there it put nodes in: its Undo puts each
+            # back as it was, on a canvas no doc binds too.
+            change["joinedScenarioIds"] = joined
         agents_changes.keep(spec, self.attachment_id, change)
         record = attachments.get_attachment(spec, self.attachment_id)
         if record is None:
@@ -821,11 +1036,12 @@ class _PlanSteps:
     def canvas(self) -> dict:
         """The plan as it landed, as one canvas mutation, for a canvas the
         dataflow's doc binds, which has it already and frames it."""
+        shown = [*self.scenarios, *self.joined]
         return {
             "kind": "graph-created", "planId": self.plan_id, "nodes": copy.deepcopy(self.created),
             "edges": copy.deepcopy(self.edges), "removedNodeIds": sorted(self.removed_nodes),
             "removedEdgeIds": sorted(self.removed_edges),
-            **({"scenarios": copy.deepcopy(self.scenarios)} if self.scenarios else {}),
+            **({"scenarios": copy.deepcopy(shown)} if shown else {}),
             **({"task": self.change["goalSet"]} if "goalSet" in self.change else {}),
         }
 
@@ -1057,12 +1273,18 @@ def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict,
     removed_edges = set(change.get("removedEdgeIds") or [])
     before = read.before
     goal_before = before.get("task") if isinstance(before.get("task"), str) else ""
+    joined = set(change.get("joinedScenarioIds") or [])
+    put_back = [s for s in before.get("scenarios") or [] if isinstance(s, dict) and s.get("id") in joined]
     return [{
         "kind": "graph-created", "planId": f"undo:{change['changeId']}",
         "nodes": [n for n in before.get("nodes") or [] if isinstance(n, dict) and n.get("id") in removed],
         "edges": [e for e in before.get("edges") or [] if isinstance(e, dict) and str(e.get("id")) in removed_edges],
         "removedNodeIds": list(change.get("nodeIds") or []),
         "removedEdgeIds": list(change.get("edgeIds") or []),
+        # The scenarios it saved go, and those it put nodes in are as they
+        # were, for a canvas no doc binds.
+        **({"removedScenarioIds": list(change["scenarioIds"])} if change.get("scenarioIds") else {}),
+        **({"scenarios": put_back} if put_back else {}),
         # The goal it took back, for a canvas no doc binds, which takes it
         # while its own goal still reads the plan's.
         **({"task": goal_before, "goalSet": change["goalSet"]} if goal_back else {}),
@@ -1264,26 +1486,47 @@ def _plan_cascade_edge_ids(existing_edges: list, remove_node_set: set, remove_ed
     ]
 
 
-def _plan_positions(plan: dict, existing_nodes: dict) -> dict[str, dict]:
+def _plan_positions(plan: dict, existing_nodes: dict, scenarios: list = ()) -> dict[str, dict]:
     """dev/67-5: positions computed ONCE at mint, so per-node applies land exactly where the whole-plan
     apply would have put them (both read the same map). Extent from the pre-removal spec — victims
-    may inflate it slightly; a stable layout beats a perfectly tight one."""
+    may inflate it slightly; a stable layout beats a perfectly tight one. The nodes an addition puts
+    in a scenario on the canvas (*scenarios*, the dataflow's) go in its box: in rows under its nodes,
+    from its left edge."""
+    layout_depths = _plan_depths(plan["nodes"], plan["edges"])
+    positions: dict[str, dict] = {}
+    for entry in plan.get("scenarios") or []:
+        if not plan_scenarios.is_addition(entry):
+            continue
+        target = next((s for s in scenarios if s["id"] == entry["scenario"]), None)
+        placed = placed_nodes([existing_nodes[m] for m in (target or {}).get("nodes") or [] if m in existing_nodes])
+        if not placed:
+            continue
+        left = min(p["x"] for p in placed)
+        below = max(p["y"] + p["height"] for p in placed) + _NODE_V_GUTTER
+        positions.update(_laid_out([n for n in plan["nodes"] if n["ref"] in entry["nodes"]], layout_depths,
+                                   left, below))
     right = _right_edge(existing_nodes.values())
     ys = [n.get("y") for n in existing_nodes.values() if isinstance(n.get("y"), (int, float))]
     layout_base_x = (right + _NODE_H_GUTTER) if right is not None else 80.0
     layout_base_y = min(ys) if ys else 80.0
-    layout_depths = _plan_depths(plan["nodes"], plan["edges"])
-    layout_rows: dict[int, int] = {}
-    positions: dict[str, dict] = {}
-    for node in plan["nodes"]:
-        depth = layout_depths.get(node["ref"], 0)
-        row = layout_rows.get(depth, 0)
-        layout_rows[depth] = row + 1
-        positions[node["ref"]] = {
-            "x": float(layout_base_x + depth * _PLAN_COLUMN_OFFSET),
-            "y": float(layout_base_y + row * _PLAN_ROW_OFFSET),
-        }
+    positions.update(_laid_out([n for n in plan["nodes"] if n["ref"] not in positions], layout_depths,
+                               layout_base_x, layout_base_y, shift=False))
     return positions
+
+
+def _laid_out(nodes: list, depths: dict, left: float, top: float, *, shift: bool = True) -> dict[str, dict]:
+    """*nodes* in columns by their depths in the plan (*depths*), from *left*,
+    and rows from *top*; with *shift*, the first column is the shallowest of
+    them."""
+    low = min((depths.get(n["ref"], 0) for n in nodes), default=0) if shift else 0
+    rows: dict[int, int] = {}
+    out: dict[str, dict] = {}
+    for node in nodes:
+        depth = depths.get(node["ref"], 0) - low
+        row = rows.get(depth, 0)
+        rows[depth] = row + 1
+        out[node["ref"]] = {"x": float(left + depth * _PLAN_COLUMN_OFFSET), "y": float(top + row * _PLAN_ROW_OFFSET)}
+    return out
 
 
 def _plan_pins(spec: dict, plan: dict, existing_nodes: dict) -> tuple[str, dict]:
@@ -1310,8 +1553,10 @@ def _plan_summary(plan: dict) -> str:
     remove_edges = plan.get("removeEdges", [])
     n_nodes, n_edges = len(plan["nodes"]), len(plan["edges"])
     summary = f"Plan · {count_label(n_nodes, 'node')}, {count_label(n_edges, 'edge')}"
-    if plan.get("scenarios"):
-        summary += f", {count_label(len(plan['scenarios']), 'scenario')}"
+    # The scenarios it saves; one it adds nodes to is on the canvas already.
+    saved = [s for s in plan.get("scenarios") or [] if not plan_scenarios.is_addition(s)]
+    if saved:
+        summary += f", {count_label(len(saved), 'scenario')}"
     if remove_nodes or remove_edges:
         # dev/112: removed connections counted too — the user approved edge
         # removals five times without seeing them named.
@@ -1853,9 +2098,11 @@ def _create_plan_edges(user_key, project_id, proposal_id, spec: dict, proposal: 
     or one already in the dataflow on its circle (``_existing_plan_edge``), is not drawn again."""
     # dev/67-3 (DEC-051): handles are explicit end-to-end. An edge into a
     # growing node gets a deterministic free circle (a named free toHandle
-    # wins; occupied or unnamed falls to the lowest free); the bridge passes
-    # these through instead of hardcoding "in", which left circles unfilled
-    # until a reload healed them.
+    # wins, before any edge that names none takes one; an occupied one, which
+    # the mint lets through only into a chart that stacks its inputs
+    # (_circle_conflicts), or none falls to the lowest free); the bridge
+    # passes these through instead of hardcoding "in", which left circles
+    # unfilled until a reload healed them.
     from utk_curio.backend.app.packages import service as packages_services
 
     types_by_id = {
@@ -1884,6 +2131,7 @@ def _create_plan_edges(user_key, project_id, proposal_id, spec: dict, proposal: 
     edge_states = proposal.get("edgeStates") or {}
     before = list(edges)
     plan_edges = plan.get("edges", [])
+    drawn = []
     for index, plan_edge in enumerate(plan_edges):
         # dev/59: endpoints resolve through the ref map ∪ existing ids.
         source = ref_to_id.get(plan_edge["from"], plan_edge["from"])
@@ -1892,6 +2140,20 @@ def _create_plan_edges(user_key, project_id, proposal_id, spec: dict, proposal: 
             before, plan_edges, index, source, target,
         ) is not None:
             continue
+        drawn.append((index, plan_edge, source, target))
+    # The circles the edges name first, each while it is free, so an edge
+    # that names none never takes a circle a later edge names; the others
+    # take the first free ones.
+    named: dict[int, str] = {}
+    for index, plan_edge, _source, target in drawn:
+        wanted = plan_edge.get("toHandle")
+        if plan_topology.is_interaction_edge(plan_edge) or not _takes_circles(available.get(types_by_id.get(target))):
+            continue
+        taken = circles_taken.setdefault(target, set())
+        if isinstance(wanted, str) and _CIRCLE_HANDLE_RE.match(wanted) and wanted not in taken:
+            named[index] = wanted
+            taken.add(wanted)
+    for index, plan_edge, source, target in drawn:
         if plan_topology.is_interaction_edge(plan_edge):
             # dev/112: the Trill's feedback edge, interaction handles both
             # ends, type Interaction (what loadTrill/TrillGenerator
@@ -1904,9 +2166,11 @@ def _create_plan_edges(user_key, project_id, proposal_id, spec: dict, proposal: 
         target_handle = plan_edge.get("toHandle") or "in"
         if _takes_circles(available.get(types_by_id.get(target))):
             # Each edge into a growing or several-port node takes a circle of its own.
-            taken = circles_taken.setdefault(target, set())
-            target_handle = _free_circle(taken, plan_edge.get("toHandle"))
-            taken.add(target_handle)
+            target_handle = named.get(index)
+            if target_handle is None:
+                taken = circles_taken.setdefault(target, set())
+                target_handle = _free_circle(taken, None)
+                taken.add(target_handle)
         edge = {
             "id": str(uuid.uuid4()),
             "source": source,
@@ -1951,10 +2215,12 @@ def _plan_apply_session(spec: dict, attachment_id: str, proposal_id: str, create
 
 def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, remove_node_set: set,
                        removed_edge_ids: set, node_runs: dict, attached_results: list,
-                       created_scenarios: list = (), *, templates: dict | None = None) -> tuple[str, list[str]]:
+                       created_scenarios: list = (), joined_scenarios: list = (), *,
+                       templates: dict | None = None) -> tuple[str, list[str]]:
     """What a landed plan did, for the model and for its card: truthful for
     connections (dev/112), the topology verdict the agent needs to confirm a
-    fix instead of asserting one, and the scenarios it saved (#662)."""
+    fix instead of asserting one, the scenarios it saved (#662), and those on
+    the canvas it put nodes in."""
     removed_summary = _removal_phrase(len(remove_node_set), len(removed_edge_ids))
     topology = _topology_clause(spec, templates=templates)
     scenario_summary = (
@@ -1962,6 +2228,9 @@ def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, rem
         + ", ".join(s["name"] for s in created_scenarios) + "."
         if created_scenarios else ""
     )
+    if joined_scenarios:
+        scenario_summary += (" It put nodes in " + ", ".join(repr(s["name"]) for s in joined_scenarios)
+                             + ", on the canvas already.")
     text = (
         f"the plan added {count_label(len(created_nodes), 'node')} and "
         f"{count_label(len(created_edges), 'connection')}{removed_summary}.{scenario_summary} {topology}"

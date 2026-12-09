@@ -11,21 +11,13 @@ import { isDrawnHidden } from "../../utils/hiddenNodes";
 import type { Scenario, SharedKind } from "../../utils/scenarios/scenarioModel";
 import { updateSharedLook } from "../../utils/scenarios/scenarioSets";
 import { duplicateSelection } from "../../utils/scenarios/duplicateSelection";
-import {
-  deleteScenario,
-  nextScenarioColor,
-  nextScenarioName,
-  updateScenario,
-} from "../../utils/scenarios/scenarioEdits";
+import { duplicateOffset, scenarioCopy } from "../../utils/scenarios/duplicateScenario";
+import { deleteScenario, updateScenario } from "../../utils/scenarios/scenarioEdits";
 import { liveScenarios, scenarioParts } from "../../utils/scenarios/scenarioParts";
 // The context's own module, not the provider's: the provider mounts the
 // drawer, whose In project tab runs these commands.
 import { useScenarioCatalogDrawer } from "../../providers/scenarioCatalog/scenarioCatalogDrawerContext";
-import { scenarioBoxHeight } from "./ScenarioLayers";
 import { useScenarioUi } from "./scenarioUi";
-
-/** Room left between a selection and its duplicate, below it. */
-const DUPLICATE_GAP = 80;
 
 /**
  * The canvas's scenario commands (#662): Define scenario, Duplicate scenario,
@@ -103,12 +95,10 @@ export function useScenarioActions() {
       const chosen = new Set(ids);
       const nodes = reactFlow.getNodes();
       const picked = nodes.filter((n) => chosen.has(n.id));
-      const top = Math.min(...picked.map((n) => n.position.y));
-      const bottom = Math.max(...picked.map((n) => n.position.y + (n.height ?? 0)));
       const spec = TrillGenerator.generateTrill(nodes, reactFlow.getEdges(), workflowNameRef.current, workflowGoal);
       const copy = duplicateSelection(spec.dataflow, ids, {
         newId: uuid,
-        offset: { x: 0, y: bottom - top + DUPLICATE_GAP },
+        offset: duplicateOffset(picked.map((n) => ({ y: n.position.y, height: n.height ?? 0 }))),
       });
       // Built by the loader every dataflow goes through, merged into the
       // canvas as ordinary nodes ("none" is a node that is not a suggestion).
@@ -144,26 +134,9 @@ export function useScenarioActions() {
     (id: string) => {
       const scenario = scenarios.find((s) => s.id === id);
       if (!scenario || scenario.nodes.length === 0) return;
-      let box: { x: number; y: number } | undefined;
-      if (scenario.collapsed) {
-        const members = reactFlow.getNodes().filter((n) => scenario.nodes.includes(n.id));
-        const at = scenario.box ?? {
-          x: Math.min(...members.map((n) => n.position.x)),
-          y: Math.min(...members.map((n) => n.position.y)),
-        };
-        box = { x: at.x, y: at.y + scenarioBoxHeight(scenario.nodes) + DUPLICATE_GAP };
-      }
+      const placed = reactFlow.getNodes().map((n) => ({ id: n.id, x: n.position.x, y: n.position.y }));
       const ids = copyBelow(scenario.nodes);
-      const twin: Scenario = {
-        id: uuid(),
-        name: nextScenarioName(scenarios),
-        color: nextScenarioColor(scenarios),
-        nodes: scenario.nodes.map((n) => ids.get(n)).filter((n): n is string => Boolean(n)),
-        ...(scenario.set ? { set: scenario.set } : {}),
-        ...(scenario.context ? { context: [...scenario.context] } : {}),
-        outcomes: [],
-        ...(box ? { collapsed: true, box } : {}),
-      };
+      const twin: Scenario = scenarioCopy(scenarios, scenario, { id: uuid(), ids, placed });
       setScenarios([...scenarios, twin]);
       closeScenarioCatalogDrawer();
       setDefine({ mode: "edit", scenarioId: twin.id, step: 3 });

@@ -894,6 +894,7 @@ class TestDataflowBuilderComposite:
             "node.history.read",  # what changed in a node: its runs and edits
             "node.create",
             "node.settings.write",
+            "scenario.duplicate",  # a scenario on the canvas copied, its nodes with it
             "examples.read",  # any worked example, beside the ones a run is given
             "scenarios.search",  # a scenario of another project, for the user to drag in
             "package.draft.apply",
@@ -1227,7 +1228,12 @@ class TestResearcher:
         # and corrected by the next plan until the change is in, then its
         # answer; its context shows the graph without code, which it reads
         # with node.read (rules 2 and 9, the plan's Stage 1, item 4).
-        "56bd8f89caab7a4d4e5fde724fe4efc4c3dd49eeee729c4b009152f9094f0825"
+        # 2026-12-08: a scenario on the canvas is copied with
+        # scenario.duplicate, and a plan puts its new step in the copy's box,
+        # moves connections with removeEdges and connects the copy to the
+        # set's shared outcomes (rule 4, stage 2 of the Builder plan, owner
+        # 12-08). Pinned again over both changes as they land together.
+        "180e4fe67933d96eeedb07614233437b876ec4f5157e77e09e0d3fe84f34dfaf"
     )
 
     def test_manifest_surface(self):

@@ -143,9 +143,13 @@ export function useAgentCanvasMutations(): void {
     }
   };
 
-  // #662: scenarios the apply saved join the canvas's, which a save writes.
-  const joinSaved = (saved: Scenario[] | undefined) => {
-    if (saved?.length) setScenarios(joinScenarios(scenarios, saved));
+  // #662: scenarios the apply saved join the canvas's, which a save writes;
+  // one the canvas holds already takes the saved one's place. An Undo's
+  // scenarios leave (*removed*), in the same write.
+  const joinSaved = (saved: Scenario[] | undefined, removed?: string[]) => {
+    const gone = new Set(removed ?? []);
+    if (!saved?.length && !scenarios.some((s) => gone.has(s.id))) return;
+    setScenarios(joinScenarios(scenarios, saved ?? []).filter((s) => !gone.has(s.id)));
   };
 
   // The goal the plan gave a dataflow that had none, or the one its Undo put
@@ -205,12 +209,13 @@ export function useAgentCanvasMutations(): void {
       return;
     }
     if (mutation.kind === "plan-removals") {
-      // A node an agent added, undone: it leaves with its connections.
-      // Nothing to insert, no fit.
+      // A node an agent added, undone: it leaves with its connections. A
+      // scenario it copied leaves with its nodes. Nothing to insert, no fit.
       const key = `removals:${mutation.planId}`;
       if (processedRef.current.has(key)) return;
       processedRef.current.add(key);
       removeReviewed(new Set(getNodes().map((n) => n.id)), mutation.removedNodeIds, mutation.removedEdgeIds);
+      joinSaved(undefined, mutation.removedScenarioIds);
       return;
     }
     if (mutation.kind === "graph-created") {
@@ -237,7 +242,7 @@ export function useAgentCanvasMutations(): void {
       // canvas the doc binds connects the doc's new edges through onConnect,
       // which hands it over there.)
       handOverAlongEdges(added as never);
-      joinSaved(mutation.scenarios);
+      joinSaved(mutation.scenarios, mutation.removedScenarioIds);
       takeGoal(mutation.task, mutation.goalSet);
       window.setTimeout(
         () => fitViewWithMenuOffset(reactFlow, { duration: 400 }),
