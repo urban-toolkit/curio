@@ -40,9 +40,10 @@ runs, :data:`PROGRESS` in ``exec-scratch`` says how far it has come, which
 the deploy's wait for the stack to serve reads, and each line it says is
 added to :data:`LOG` there, which no start empties.
 
-An account the pass cannot finish keeps its folder as it was: its runs are
-refused (``exec_folders.settle_account_folder``) until a later start finishes
-it, and the others go on. The backend opens to each account's invited
+The folder of an account the pass cannot finish stays its earlier owner's,
+the execution account's or another's: its runs are refused
+(``exec_folders.settle_account_folder``) until a later start finishes it, and
+the others go on. The backend opens to each account's invited
 editors the runs' folders its saved outputs record as soon as that account's
 folder is its own (:func:`handed_over`, ``media_grants.open_saved_outputs``),
 whatever another account's. A folder of ``users`` whose name is no account's

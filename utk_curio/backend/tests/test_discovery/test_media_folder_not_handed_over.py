@@ -7,10 +7,10 @@ meanwhile. The folder of a collection's cached files a run names is named,
 never made, there: none of the account's runs runs until the start hands its
 folder over.
 
-Node code runs confined as the execution account here, as a hosted
-deployment runs it (``folder_links.confined``), each account as a system
-account of its own. Names main lacks are looked up inside the tests, so the
-module imports there and each test fails on its own.
+Node code runs confined here as a hosted deployment runs it
+(``folder_links.confined``): each account's as a system account of its own.
+Names main lacks are looked up inside the tests, so the module imports there
+and each test fails on its own.
 """
 
 from __future__ import annotations
