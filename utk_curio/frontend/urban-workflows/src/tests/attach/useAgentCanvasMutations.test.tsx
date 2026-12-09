@@ -723,6 +723,32 @@ describe("the Undo of a plan that only filled a scenario's outcomes, on a canvas
   });
 });
 
+describe("a plan that only fills a scenario's outcomes, landing on a canvas no doc binds", () => {
+  // The plan's step connects the copy to "plot", which fills the copy's
+  // empty outcomes: the step hands that list alone, by the copy's id.
+  const own = { id: "s-own", name: "Baseline", color: "#2f8f4a", nodes: ["n0"], outcomes: ["plot"] };
+  const copied = { id: "s-copy", name: "Scenario 1", color: "#3567c7", nodes: ["n1"], outcomes: [] as string[] };
+
+  it("fills the copy's outcomes and keeps the name given to the copy here, which no save wrote yet", () => {
+    const renamed = { ...copied, name: "Taller tower" };
+    mockScenarios.current = [own, renamed];
+    render(<Host />);
+    act(() => {
+      notifyAgentChangesLanded({
+        kind: "graph-created",
+        planId: "plan-fill",
+        step: 0,
+        nodes: [],
+        edges: [{ id: "e-plot", source: "n1", target: "plot" }],
+        scenarioOutcomes: { "s-copy": ["plot"] },
+      });
+    });
+    expect(mockOnEdgesChange.mock.calls[0][0][0].item).toMatchObject({ id: "e-plot", source: "n1", target: "plot" });
+    expect(mockSetScenarios).toHaveBeenCalledTimes(1);
+    expect(mockSetScenarios).toHaveBeenCalledWith([own, { ...renamed, outcomes: ["plot"] }]);
+  });
+});
+
 describe("package-nodes-created (dev/90 A11 — the live Apply crash)", () => {
   const PKG_NODE = {
     id: "note-1",

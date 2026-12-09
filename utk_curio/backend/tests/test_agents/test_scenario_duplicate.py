@@ -179,6 +179,32 @@ def _played_scenarios(body: dict, change_id: str) -> list[dict]:
     return out
 
 
+def _played_on(held: list[dict], body: dict, change_id: str) -> list[dict]:
+    """The scenarios a tab no doc binds holds once the change *change_id*
+    landed, from *held*, the ones it held: each step's mutation in turn, as
+    the tab takes it (``joinSaved`` in ``useAgentCanvasMutations.ts``). A
+    scenario a step hands whole takes the place of the tab's of its id, or
+    comes after them; one it takes away leaves; and a list it hands by
+    scenario id (``scenarioOutcomes``) becomes that scenario's outcomes, the
+    rest of the scenario as the tab holds it."""
+    [landed] = [c for c in body["changes"] if c["changeId"] == change_id]
+    scenarios = copy.deepcopy(held)
+    for step in landed["steps"]:
+        mutations = step["canvas"] if isinstance(step["canvas"], list) else [step["canvas"]]
+        for mutation in mutations:
+            for whole in mutation.get("scenarios") or []:
+                at = [i for i, s in enumerate(scenarios) if s["id"] == whole["id"]]
+                if at:
+                    scenarios[at[0]] = copy.deepcopy(whole)
+                else:
+                    scenarios.append(copy.deepcopy(whole))
+            gone = set(mutation.get("removedScenarioIds") or [])
+            scenarios = [s for s in scenarios if s["id"] not in gone]
+            lists = mutation.get("scenarioOutcomes") or {}
+            scenarios = [{**s, "outcomes": list(lists[s["id"]])} if s["id"] in lists else s for s in scenarios]
+    return scenarios
+
+
 def _height_step(**extra) -> dict:
     """The plan's one new node: a step that sets the proposed tower's height
     from its widget."""
@@ -475,10 +501,13 @@ class TestAPlanGrowsTheCopy:
             s for s in read["flow"]["scenarios"] if s["id"] != read["scenario"]
         ]
         assert flow["scenarioSets"] == read["flow"]["scenarioSets"]
-        # A tab no doc binds takes the filled list with the connection, and so
-        # does the change a bound one takes at once.
-        assert _played_scenarios(body, card["changeId"]) == [copy_after]
-        assert card["canvas"]["scenarios"] == [copy_after]
+        # A tab no doc binds takes the filled list with the connection, alone,
+        # by the copy's id, and so does the change a bound one takes at once:
+        # the tab then holds the scenarios as the dataflow does.
+        assert _played_scenarios(body, card["changeId"]) == []
+        assert _played_on(read["flow"]["scenarios"], body, card["changeId"]) == flow["scenarios"]
+        assert "scenarios" not in card["canvas"]
+        assert card["canvas"]["scenarioOutcomes"] == {read["scenario"]: [STEPS_PLOT]}
 
         # The plan's Undo takes the connection and the filled list back: the
         # dataflow is the one the plan read, the copy still there with no
@@ -535,12 +564,13 @@ class TestAPlanGrowsTheCopy:
         assert "changed this dataflow after; nothing was undone." in refused.get_json()["error"]
         assert _graph(_saved(client, token, project)) == _graph(picked)
 
-    def _a_plan_fills_the_copys_list(self, client, user, token, monkeypatch) -> tuple[str, str, dict, dict]:
+    def _a_plan_fills_the_copys_list(self, client, user, token, monkeypatch) -> tuple[str, str, dict, dict, dict]:
         """A copy of "With the proposed building", then a plan with no
         scenario entry that connects the copy's shadow per step to the plot
         through the day, which fills the copy's empty outcomes with that plot.
         The project, the attachment, what the plan read (the copy's ids by
-        their originals', and the dataflow as it found it) and its card."""
+        their originals', and the dataflow as it found it), its card and the
+        turn's answer."""
         project, att = _example(client, user, token, CROWN_HEIGHTS)
         read: dict = {}
 
@@ -561,7 +591,35 @@ class TestAPlanGrowsTheCopy:
         card = _landed_plan(body)
         [filled] = [s for s in _live(user, project)["scenarios"] if s["id"] == read["scenario"]]
         assert filled["outcomes"] == [STEPS_PLOT]
-        return project, att, read, card
+        return project, att, read, card, body
+
+    def test_a_plan_that_only_fills_the_copys_list_keeps_a_name_given_on_a_canvas_no_doc_binds(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A canvas no doc binds holds the copy under a name given there, which
+        no save has written yet, when the plan that fills the copy's outcomes
+        lands on it. The canvas takes the filled list alone, by the copy's id:
+        the copy keeps that name while it lists the plot, and every other
+        scenario stays as the canvas held it. Before the fix each step handed
+        the copy whole, as the dataflow holds it, and the name was lost."""
+        user, token = user_and_token
+        project, att, read, card, body = self._a_plan_fills_the_copys_list(client, user, token, monkeypatch)
+        [copy_before] = [s for s in read["flow"]["scenarios"] if s["id"] == read["scenario"]]
+        # The canvas's scenarios as the plan lands: those the plan read, the
+        # copy renamed on the canvas alone.
+        held = [{**s, "name": "Taller tower"} if s["id"] == read["scenario"] else s
+                for s in read["flow"]["scenarios"]]
+        landed = _played_on(held, body, card["changeId"])
+        [copy_landed] = [s for s in landed if s["id"] == read["scenario"]]
+        assert copy_landed == {**copy_before, "name": "Taller tower", "outcomes": [STEPS_PLOT]}
+        assert [s for s in landed if s["id"] != read["scenario"]] == [
+            s for s in held if s["id"] != read["scenario"]
+        ]
+        # No step hands the copy whole, and nor does the change a bound canvas
+        # takes at once: each hands the filled list alone, by the copy's id.
+        assert _played_scenarios(body, card["changeId"]) == []
+        assert "scenarios" not in card["canvas"]
+        assert card["canvas"]["scenarioOutcomes"] == {read["scenario"]: [STEPS_PLOT]}
 
     def test_the_undo_of_a_plan_that_only_filled_the_copys_list_keeps_a_rename_of_another_scenario(
         self, client, user_and_token, tmp_curio, monkeypatch,
@@ -575,7 +633,7 @@ class TestAPlanGrowsTheCopy:
         from utk_curio.backend.tests.test_agents.test_agent_changes import _renamed
 
         user, token = user_and_token
-        project, att, read, card = self._a_plan_fills_the_copys_list(client, user, token, monkeypatch)
+        project, att, read, card, _ = self._a_plan_fills_the_copys_list(client, user, token, monkeypatch)
         [copy_before] = [s for s in read["flow"]["scenarios"] if s["id"] == read["scenario"]]
         [edge] = card["canvas"]["edges"]
         renamed = _renamed(WITH, "With the 1550 Bedford tower")
@@ -605,7 +663,7 @@ class TestAPlanGrowsTheCopy:
         from utk_curio.backend.tests.test_agents.test_agent_changes import _renamed
 
         user, token = user_and_token
-        project, att, read, card = self._a_plan_fills_the_copys_list(client, user, token, monkeypatch)
+        project, att, read, card, _ = self._a_plan_fills_the_copys_list(client, user, token, monkeypatch)
         [copy_before] = [s for s in read["flow"]["scenarios"] if s["id"] == read["scenario"]]
         [edge] = card["canvas"]["edges"]
         renamed = _renamed(read["scenario"], "Taller tower")
@@ -693,7 +751,7 @@ class TestAPlanGrowsTheCopy:
         assert flow["scenarios"] == start["scenarios"]
         assert flow["scenarioSets"] == start["scenarioSets"]
         assert _played_scenarios(body, card["changeId"]) == []
-        assert "scenarios" not in card["canvas"]
+        assert "scenarios" not in card["canvas"] and "scenarioOutcomes" not in card["canvas"]
         undone = _undo(client, token, project, att, card["changeId"])
         assert undone.status_code == 200, undone.get_json()
         assert _graph(_saved(client, token, project)) == _graph(start)
