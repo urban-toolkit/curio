@@ -230,7 +230,7 @@ def test_a_long_title_stops_before_the_agents_dock_and_shows_whole_on_hover(
     tip = hover_until_tooltip_says(page, TITLE, "the canvas title", [LONG_NAME])
     _frame(page, "long-title-tooltip", frames_failed, keep_tooltip=True, clip_rect=tooltip_close_up(page, tip))
     # Opened for renaming, the title is a field, which stays clear of the dock.
-    # The tooltip goes first, so the click reaches the title.
+    # The tooltip goes first.
     page.mouse.move(2, 2)
     no_tooltip(page, "the pointer left the canvas title", timeout=5000)
     page.locator(TITLE).click()

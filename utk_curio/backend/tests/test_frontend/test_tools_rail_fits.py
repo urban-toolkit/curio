@@ -515,17 +515,15 @@ def test_a_rail_tooltip_leaves_the_button_beside_it_clickable(
 ):
     """Resting on a rail button, then clicking the one beside it, opens that one.
 
-    A rail button's tooltip opened above it, 6px away, and the rail's buttons
-    are 6px apart, so the card lay over the lower half of the button above.
-    The card takes the pointer, since the pointer may cross onto a tooltip
-    without it closing, so a click there landed on the card and nothing opened.
-    Found by the guide recorder's canvas scene.
+    The rail's buttons are 6px apart, so a button's tooltip, 6px from it, can
+    lie over part of the button beside it. When a tooltip took the pointer, a
+    click there landed on the card and nothing opened. Found by the guide
+    recorder's canvas scene. No tooltip takes the pointer now, so the click
+    reaches the button.
 
     Each case rests on one control until its tooltip shows, checks what lies
     under the half of its neighbor nearest it (75% down going up, 25% going
-    down), then glides the real pointer there and clicks. The case going down
-    is a guard: a tooltip that opened below a button would cover the one under
-    it.
+    down), then glides the real pointer there and clicks.
     """
     rest_selector, rest_says, _ = RAIL_CONTROLS[rest]
     neighbor_selector, _, palette = RAIL_CONTROLS[neighbor]
