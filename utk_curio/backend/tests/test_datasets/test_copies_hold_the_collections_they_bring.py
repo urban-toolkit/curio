@@ -9,7 +9,7 @@ only the files the rows name, or adds the rows it lacks to the index of the
 collection the store holds. Each action that makes, replaces or removes a
 folder of a store holds the folder's install lock
 (``installer.output_install_lock``), and a copy that brings a collection
-holds the collection's too, taken with its own.
+holds the collection's too, in one set with those of its own folders.
 
 - bob, invited to edit two dataflows of alice's, asks her to add his
   collection to one and a table whose rows name a file of it to the other.
