@@ -105,6 +105,43 @@ def test_a_cached_file_of_an_account_not_handed_over_yet_answers_503_in_words_th
     assert (found.held, found.local) == (None, None), found
 
 
+def test_a_pictures_look_up_not_made_now_in_an_account_not_handed_over_yet_says_so_first(confined, monkeypatch):
+    """A thumbnail's look-up of a cached file in the media folder of an
+    account whose folder the server's start has not handed to its system
+    account yet, and the look-up that finds that file for a picture, each
+    meeting an open that cannot be made now, out of open files, as they
+    start, answer 503 in words that say an account's files are not ready
+    yet: the hand-over is told before an open that cannot be made now."""
+    import errno
+    from types import SimpleNamespace
+
+    from utk_curio.backend.app.discovery.application import media
+    from utk_curio.sandbox.isolation import exec_folders
+
+    _cached_file(KEY)
+    _not_handed_over_yet(KEY, confined)
+    row = media.IndexRow(file_id=FILE_ID, relpath="walks/a.jpg", ext="jpg", kind="image", bytes=6, mtime="0")
+    found = media.Located(
+        dataset_id=COLLECTION, row=row, local=None, provider=None,
+        held=(KEY, ("objects", COLLECTION, f"{FILE_ID}.jpg")),
+    )
+    failing, real_open_base = [], exec_folders.open_base
+
+    def open_base(*args, **kwargs):
+        if failing:
+            number = failing.pop()
+            raise OSError(number, os.strerror(number))
+        return real_open_base(*args, **kwargs)
+
+    monkeypatch.setattr(exec_folders, "open_base", open_base)
+    said = ("FolderBeingHandedOver", 503, f"This file cannot be read now: {HANDED_OVER_AS_IT_STARTS}.")
+
+    failing.append(errno.EMFILE)
+    assert _refusal(lambda: media.thumbnail(SimpleNamespace(user_key=KEY), found)) == said
+    failing.append(errno.EMFILE)
+    assert _refusal(lambda: media._cached(KEY, COLLECTION, row, None, to_draw=True)) == said
+
+
 def test_a_bucket_file_of_an_account_not_handed_over_yet_is_served_from_its_bucket(confined):
     """A bucket collection's file, looked for in the media folder of an
     account whose folder the server's start has not handed to its system
