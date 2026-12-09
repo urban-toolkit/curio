@@ -8,7 +8,10 @@ that names the copy), the copy's connections moved onto that step with
 charts that stack their inputs. The copy's outcomes, empty while it feeds
 nothing, are filled with what it feeds once a plan connects it, as every save
 fills an empty list; a list someone picked is kept. The chat's Undo takes back
-each change, the fill among them. A
+each change, the fill among them: the Undo of a plan that only filled that
+list puts back the list alone, so a rename made after the plan, of the copy or
+of another scenario, stays, while a plan that puts a node in the copy wrote
+the scenarios, and a change to another one after it refuses its Undo. A
 plan's connection to an input circle another connection holds is refused,
 naming that connection and the free circles, and lands once the plan removes
 that connection.
@@ -488,7 +491,10 @@ class TestAPlanGrowsTheCopy:
         [canvas] = undone.get_json()["canvas"]
         assert (canvas["removedNodeIds"], canvas["removedEdgeIds"]) == ([], [edge["id"]])
         assert "removedScenarioIds" not in canvas
-        assert canvas["scenarios"] == [copy_before]
+        # It hands the tab the copy's outcomes alone, by the copy's id, so the
+        # tab keeps the rest of its scenarios as they are.
+        assert "scenarios" not in canvas
+        assert canvas["scenarioOutcomes"] == {read["scenario"]: []}
 
     def test_the_undo_of_a_plan_whose_filled_list_someone_picked_again_is_refused_and_keeps_the_pick(
         self, client, user_and_token, tmp_curio, monkeypatch,
@@ -528,6 +534,136 @@ class TestAPlanGrowsTheCopy:
         assert refused.status_code == 409, refused.get_json()
         assert "changed this dataflow after; nothing was undone." in refused.get_json()["error"]
         assert _graph(_saved(client, token, project)) == _graph(picked)
+
+    def _a_plan_fills_the_copys_list(self, client, user, token, monkeypatch) -> tuple[str, str, dict, dict]:
+        """A copy of "With the proposed building", then a plan with no
+        scenario entry that connects the copy's shadow per step to the plot
+        through the day, which fills the copy's empty outcomes with that plot.
+        The project, the attachment, what the plan read (the copy's ids by
+        their originals', and the dataflow as it found it) and its card."""
+        project, att = _example(client, user, token, CROWN_HEIGHTS)
+        read: dict = {}
+
+        def the_plan(calls) -> str:
+            read.update(_answered(_tool_results(calls[-1], "scenario.duplicate")[-1]))
+            read["flow"] = _live(user, project)
+            return "Here is the plan.\n" + _plan_tail({
+                "goal": "compare the shade through the day of a copy of the proposed tower",
+                "edges": [{"from": read["nodes"][PER_STEP], "to": STEPS_PLOT}],
+            })
+
+        body, calls = _ask(client, token, project, att, monkeypatch,
+                           [_tail("scenario.duplicate", scenario="With the proposed building"), the_plan, "Done."],
+                           message="copy With the proposed building and plot its shadow through the day")
+        assert "flow" in read, _tool_results(calls[-1], "scenario.duplicate")
+        # The plan landed as written, with no round to correct it.
+        assert len(calls) == 2, calls[-1][-1]["content"]
+        card = _landed_plan(body)
+        [filled] = [s for s in _live(user, project)["scenarios"] if s["id"] == read["scenario"]]
+        assert filled["outcomes"] == [STEPS_PLOT]
+        return project, att, read, card
+
+    def test_the_undo_of_a_plan_that_only_filled_the_copys_list_keeps_a_rename_of_another_scenario(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A plan that only filled the copy's outcomes wrote no other
+        scenario: "With the proposed building" renamed after it never refuses
+        its Undo and keeps its new name, and the Undo empties the copy's
+        outcomes again. A tab no doc binds gets those outcomes alone, by the
+        copy's id, so it keeps the rename too. Before the fix the Undo was
+        refused (409), as after a plan that saves a scenario."""
+        from utk_curio.backend.tests.test_agents.test_agent_changes import _renamed
+
+        user, token = user_and_token
+        project, att, read, card = self._a_plan_fills_the_copys_list(client, user, token, monkeypatch)
+        [copy_before] = [s for s in read["flow"]["scenarios"] if s["id"] == read["scenario"]]
+        [edge] = card["canvas"]["edges"]
+        renamed = _renamed(WITH, "With the 1550 Bedford tower")
+        _person_writes(user, project, renamed)
+        undone = _undo(client, token, project, att, card["changeId"])
+        assert undone.status_code == 200, undone.get_json()
+        # The dataflow the plan read, with the rename kept.
+        expected = copy.deepcopy(read["flow"])
+        renamed(expected)
+        flow = _live(user, project)
+        assert [s["name"] for s in flow["scenarios"] if s["id"] == WITH] == ["With the 1550 Bedford tower"]
+        assert _graph(flow) == _graph(expected)
+        [copy_undone] = [s for s in flow["scenarios"] if s["id"] == read["scenario"]]
+        assert copy_undone == copy_before
+        [canvas] = undone.get_json()["canvas"]
+        assert (canvas["removedNodeIds"], canvas["removedEdgeIds"]) == ([], [edge["id"]])
+        assert "scenarios" not in canvas and "removedScenarioIds" not in canvas
+        assert canvas["scenarioOutcomes"] == {read["scenario"]: []}
+
+    def test_the_undo_of_a_plan_that_only_filled_the_copys_list_keeps_a_rename_of_the_copy(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The copy renamed after the plan that filled its outcomes: the
+        Undo puts back only those outcomes, empty again, and the copy keeps
+        its new name, on a tab no doc binds too. Before the fix the Undo was
+        refused (409)."""
+        from utk_curio.backend.tests.test_agents.test_agent_changes import _renamed
+
+        user, token = user_and_token
+        project, att, read, card = self._a_plan_fills_the_copys_list(client, user, token, monkeypatch)
+        [copy_before] = [s for s in read["flow"]["scenarios"] if s["id"] == read["scenario"]]
+        [edge] = card["canvas"]["edges"]
+        renamed = _renamed(read["scenario"], "Taller tower")
+        _person_writes(user, project, renamed)
+        undone = _undo(client, token, project, att, card["changeId"])
+        assert undone.status_code == 200, undone.get_json()
+        flow = _live(user, project)
+        [copy_undone] = [s for s in flow["scenarios"] if s["id"] == read["scenario"]]
+        assert copy_undone == {**copy_before, "name": "Taller tower"}
+        # The rest is the dataflow the plan read.
+        expected = copy.deepcopy(read["flow"])
+        renamed(expected)
+        assert _graph(flow) == _graph(expected)
+        [canvas] = undone.get_json()["canvas"]
+        assert (canvas["removedNodeIds"], canvas["removedEdgeIds"]) == ([], [edge["id"]])
+        assert "scenarios" not in canvas and "removedScenarioIds" not in canvas
+        assert canvas["scenarioOutcomes"] == {read["scenario"]: []}
+
+    def test_the_undo_of_a_plan_that_put_a_node_in_the_copy_is_refused_after_a_rename_of_another_scenario(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A plan that puts a node in the copy writes the scenarios, as a
+        plan that saves one does: a rename of another scenario after it
+        refuses its Undo, with nothing undone, and the new name stays. The
+        same before the fix and after it."""
+        from utk_curio.backend.tests.test_agents.test_agent_changes import _renamed
+
+        user, token = user_and_token
+        project, att = _example(client, user, token, CROWN_HEIGHTS)
+        read: dict = {}
+
+        def the_plan(calls) -> str:
+            read.update(_answered(_tool_results(calls[-1], "scenario.duplicate")[-1]))
+            read["flow"] = _live(user, project)
+            return "Here is the plan.\n" + _plan_tail({
+                "goal": "set the copied tower's height from a widget",
+                "nodes": [_height_step()],
+                "edges": [{"from": read["nodes"][EDITOR], "to": "height"}],
+                "scenarios": [{"scenario": read["scenario"], "nodes": ["height"]}],
+            })
+
+        body, calls = _ask(client, token, project, att, monkeypatch,
+                           [_tail("scenario.duplicate", scenario="With the proposed building"), the_plan, "Done."],
+                           message=REQUEST)
+        assert "flow" in read, _tool_results(calls[-1], "scenario.duplicate")
+        # The plan landed as written, with no round to correct it.
+        assert len(calls) == 2, calls[-1][-1]["content"]
+        card = _landed_plan(body)
+        # The plan's step joined the copy.
+        [copy_before] = [s for s in read["flow"]["scenarios"] if s["id"] == read["scenario"]]
+        [joined] = [s for s in _saved(client, token, project)["scenarios"] if s["id"] == read["scenario"]]
+        assert joined["nodes"][:-1] == copy_before["nodes"] and len(joined["nodes"]) == len(copy_before["nodes"]) + 1
+        _person_writes(user, project, _renamed(WITH, "With the 1550 Bedford tower"))
+        renamed = _saved(client, token, project)
+        refused = _undo(client, token, project, att, card["changeId"])
+        assert refused.status_code == 409, refused.get_json()
+        assert "changed this dataflow after; nothing was undone." in refused.get_json()["error"]
+        assert _graph(_saved(client, token, project)) == _graph(renamed)
 
     def test_a_plan_that_connects_a_scenario_to_another_chart_keeps_the_outcomes_someone_picked(
         self, client, user_and_token, tmp_curio, monkeypatch,

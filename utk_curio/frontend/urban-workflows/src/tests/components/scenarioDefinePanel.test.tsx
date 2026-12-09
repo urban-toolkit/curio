@@ -213,6 +213,21 @@ describe("defining a scenario", () => {
     );
   });
 
+  test("what the set has reads a scenario's outcomes no save has filled yet as what it feeds", () => {
+    // Existing's outcomes were left empty, on a dataflow no save has filled
+    // them in yet: the In project card lists chart and change for it.
+    mockFlow.scenarios = [{ ...EXISTING, outcomes: [] }];
+    mockFlow.scenarioSets = [{ id: "park", name: "Park shade" }];
+    renderPanel({ mode: "new" });
+    select("towers");
+    addTo("Scenario-specific nodes");
+    click("Next: shared context & outcomes");
+    const outcomes = screen.getByRole("region", { name: "Shared outcomes" });
+    expect(within(outcomes).getByText("Already in the set").parentElement).toHaveTextContent("chart");
+    expect(within(outcomes).getByText("Already in the set").parentElement).toHaveTextContent("change");
+    expect(within(outcomes).queryByText("New to the set")).toBeNull();
+  });
+
   test("a name another scenario of the chosen set has cannot be saved; a new set takes it", () => {
     mockFlow.scenarios = [EXISTING];
     mockFlow.scenarioSets = [{ id: "park", name: "Park shade" }];
@@ -349,6 +364,25 @@ describe("Edit scenario", () => {
     const [, sets] = mockFlow.setScenarios.mock.calls[0];
     // The set it left, with no scenario now, goes.
     expect(sets.map((s: { name: string }) => s.name)).toEqual(["Roads", "Park shade at noon"]);
+  });
+
+  test("an outcomes list no save has filled yet lists what the scenario feeds, as the In project card does", () => {
+    // Left empty, on a dataflow no save has filled it in yet: the card lists
+    // chart and change, the nodes Existing feeds.
+    const unfilled = { ...EXISTING, outcomes: [] as string[] };
+    mockFlow.scenarios = [unfilled];
+    mockFlow.scenarioSets = [{ id: "park", name: "Park shade" }];
+    renderPanel({ mode: "edit", scenarioId: "e" });
+    click("Next: shared context & outcomes");
+    const outcomes = part("Shared outcomes");
+    expect(outcomes.queryByText("None")).toBeNull();
+    expect(outcomes.getAllByRole("listitem").map((li) => li.getAttribute("data-node"))).toEqual(["chart", "change"]);
+    // Saved from step 2, the list it showed is the one it keeps.
+    fireEvent.click(screen.getByTestId("scenario-define-save"));
+    expect(mockFlow.setScenarios).toHaveBeenCalledWith(
+      [{ ...unfilled, outcomes: ["chart", "change"] }],
+      [{ id: "park", name: "Park shade" }],
+    );
   });
 
   test("its own name is fine; a sibling's is not", () => {

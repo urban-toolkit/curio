@@ -23,6 +23,7 @@ import {
   SCENARIO_OUTCOME_CLASS,
   scenarioCanvasView,
 } from "../../utils/scenarios/scenarioCanvasView";
+import { scenarioParts } from "../../utils/scenarios/scenarioParts";
 
 function node(id: string, x: number, y: number, extra: Record<string, unknown> = {}) {
   return {
@@ -180,6 +181,22 @@ describe("a set's shared context and shared outcomes", () => {
       { key: "group:park:outcomes", set: "park", kind: "outcomes", nodes: ["chart"], collapsed: false, x: 1600, y: 0 },
     ]);
     expect(view.sets).toEqual([{ set: "park", frames: ["tall", "other"], boxes: [], groups: view.groups!.map((g) => g.key) }]);
+  });
+
+  test("read a scenario's outcomes no save has filled yet as what it feeds, as the In project card does", () => {
+    // {b} feeds a table now, which no save has put in its empty outcomes yet.
+    const nodes = [...NODES, node("table", 1200, 500)];
+    const edges = [...EDGES, edge("b", "table")];
+    const unfilled: Scenario = { ...other, outcomes: [] };
+    const view = scenarioCanvasView(nodes, edges, [tall, unfilled], { sets: sets() });
+    expect(view.groups!.find((g) => g.kind === "outcomes")!.nodes).toEqual(["chart", "table"]);
+    // Under the table, the circle of the scenario that feeds it is filled.
+    expect(view.dots.find((d) => d.node === "table")!.dots.map((d) => [d.scenario, d.member])).toEqual([
+      ["tall", false],
+      ["other", true],
+    ]);
+    // The list the card reads.
+    expect(scenarioParts(unfilled, nodes, edges, [tall, unfilled]).outcomes).toEqual(["table"]);
   });
 
   test("collapsed, a group's nodes are hidden, and the edges crossing it drawn from its box's cards", () => {

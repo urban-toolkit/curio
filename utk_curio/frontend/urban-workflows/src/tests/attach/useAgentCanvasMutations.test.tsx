@@ -13,7 +13,9 @@ const mockHandOverAlongEdges = jest.fn();
 const mockApplyReviewedRemovals = jest.fn();
 // #662: the canvas's scenarios, which an applied plan's join.
 const mockSetScenarios = jest.fn();
-const mockScenarios = { current: [] as Array<{ id: string; name: string; color: string; nodes: string[] }> };
+const mockScenarios = {
+  current: [] as Array<{ id: string; name: string; color: string; nodes: string[]; outcomes?: string[] }>,
+};
 // Whether the dataflow's doc binds the canvas.
 const mockBound = { current: false };
 jest.mock("../../providers/FlowProvider", () => ({
@@ -683,6 +685,41 @@ describe("plan-removals (a node an agent added, undone)", () => {
     render(<Host />);
     act(() => notifyAgentCanvasMutation(removals("undo:c4")));
     expect(mockSetScenarios).not.toHaveBeenCalled();
+  });
+});
+
+describe("the Undo of a plan that only filled a scenario's outcomes, on a canvas no doc binds", () => {
+  // The plan's connection to "plot" filled the copy's empty outcomes; its
+  // Undo takes the connection away and hands back the copy's outcomes alone.
+  const own = { id: "s-own", name: "Baseline", color: "#2f8f4a", nodes: ["n0"], outcomes: ["plot"] };
+  const copied = { id: "s-copy", name: "Scenario 1", color: "#3567c7", nodes: ["n1"], outcomes: ["plot"] };
+  const undo = (planId: string): AgentCanvasMutation => ({
+    kind: "graph-created",
+    planId,
+    nodes: [],
+    edges: [],
+    removedNodeIds: [],
+    removedEdgeIds: ["e-plot"],
+    scenarioOutcomes: { "s-copy": [] },
+  });
+
+  it("empties the copy's outcomes and keeps another scenario renamed after the plan", () => {
+    const renamed = { ...own, name: "Baseline at noon" };
+    mockScenarios.current = [renamed, copied];
+    render(<Host />);
+    act(() => notifyAgentCanvasMutation(undo("undo:c5")));
+    expect(mockApplyReviewedRemovals).toHaveBeenCalledWith([], ["e-plot"]);
+    expect(mockSetScenarios).toHaveBeenCalledTimes(1);
+    expect(mockSetScenarios).toHaveBeenCalledWith([renamed, { ...copied, outcomes: [] }]);
+  });
+
+  it("empties the copy's outcomes and keeps the copy's own name, given after the plan", () => {
+    const renamed = { ...copied, name: "Taller tower" };
+    mockScenarios.current = [own, renamed];
+    render(<Host />);
+    act(() => notifyAgentCanvasMutation(undo("undo:c6")));
+    expect(mockSetScenarios).toHaveBeenCalledTimes(1);
+    expect(mockSetScenarios).toHaveBeenCalledWith([own, { ...renamed, outcomes: [] }]);
   });
 });
 
