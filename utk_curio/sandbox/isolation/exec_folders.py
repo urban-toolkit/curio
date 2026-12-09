@@ -84,14 +84,15 @@ class LinkRefused(OSError):
 
 class NotHandedOver(LinkRefused):
     """An account's folder that is not its system account's yet, but another
-    owner's, the execution account's among them, until the server's start
+    owner's, the execution account's among them, or the server's own holding
+    anything while the start's pass is not over, until the server's start
     hands it over (``account_folders.hand_over_at_start``): what
-    :func:`settle_account_folder` raises. A request that meets it refuses
-    what it was asked for, a dataset's delete among them, in words that say
-    an account's files are not ready yet (``media_dirs.HANDING_OVER``), and
-    never reads the folder as empty; a sweep and the backend's start leave the
-    folder as it is, and so does the removal of a run's folder, which a
-    later sweep makes."""
+    :func:`settle_account_folder` and :func:`_account_folder_in` raise. A
+    request that meets it refuses what it was asked for, a dataset's delete
+    among them, in words that say an account's files are not ready yet
+    (``media_dirs.HANDING_OVER``), and never reads the folder as empty; a
+    sweep and the backend's start leave the folder as it is, and so does the
+    removal of a run's folder, which a later sweep makes."""
 
 
 class NotARegularFile(OSError):
@@ -1133,8 +1134,9 @@ def account_own_folder(shared_data_dir, key, uid, *, create=False) -> Folder:
     below it reached from it, is handed to *uid* and its group at
     :data:`MEDIA_MODES`, and a file there is opened as one of *uid*'s
     (:meth:`Folder.open_fd`)."""
-    with users_folder(scratch_base(shared_data_dir)) as users:
-        folder = _account_folder_in(users, key, uid, create=create)
+    scratch = scratch_base(shared_data_dir)
+    with users_folder(scratch) as users:
+        folder = _account_folder_in(users, key, uid, create=create, scratch=scratch)
     folder.owner = folder.group = folder.account = uid
     folder.modes = MEDIA_MODES
     return folder
@@ -1159,8 +1161,9 @@ def prepare_account_work(path, uid, *, docs=None) -> str:
     users_path, key = os.path.split(os.path.abspath(path))
     if os.path.basename(users_path) != USERS:
         raise ValueError(f"not an account's folder: {path}")
-    with _preparing(key), users_folder(os.path.dirname(users_path)) as users, \
-            _account_folder_in(users, key, uid, create=True) as account:
+    scratch = os.path.dirname(users_path)
+    with _preparing(key), users_folder(scratch) as users, \
+            _account_folder_in(users, key, uid, create=True, scratch=scratch) as account:
         with _account_media(account, uid):
             pass
         try:
@@ -1175,11 +1178,15 @@ def prepare_account_work(path, uid, *, docs=None) -> str:
     return os.path.join(path, WORK)
 
 
-def _account_folder_in(users: Folder, key, uid, *, create) -> Folder:
+def _account_folder_in(users: Folder, key, uid, *, create, scratch) -> Folder:
     """``<key>/`` in *users*, the folder of the account whose system account
-    is *uid*: with *create*, made when it is not there, and a link or
-    anything else that is not a folder there removed and a folder made in
-    its place; then settled as the account's (:func:`settle_account_folder`)."""
+    is *uid*, in the base *scratch* (``exec-scratch``): with *create*, made
+    when it is not there, and a link or anything else that is not a folder
+    there removed and a folder made in its place; then settled as the
+    account's (:func:`settle_account_folder`). One of this process's own
+    that holds anything, while the start's pass is not over, raises
+    :class:`NotHandedOver` (:func:`_left_to_the_pass`): the pass alone hands
+    it over, once it has walked it."""
     name = plain_name(key)
     try:
         folder = users.child(name, create=create, mode=ACCOUNT_FOLDER_MODE, owner=uid, group=uid)
@@ -1189,11 +1196,39 @@ def _account_folder_in(users: Folder, key, uid, *, create) -> Folder:
         users.remove(name)
         folder = users.child(name, create=True, mode=ACCOUNT_FOLDER_MODE, owner=uid, group=uid)
     try:
+        if _left_to_the_pass(folder, uid, scratch):
+            raise NotHandedOver(
+                errno.EPERM,
+                f"the folder {folder.path} is the server's own and holds what the server's start has not "
+                "handed to its account's system account yet; the server hands it over as it starts",
+            )
         settle_account_folder(folder, uid, ACCOUNT_FOLDER_MODE)
     except OSError:
         folder.close()
         raise
     return folder
+
+
+def _left_to_the_pass(folder: Folder, uid, scratch) -> bool:
+    """Whether *folder*, the folder of the account whose system account is
+    *uid*, is the start's pass's alone to hand over
+    (``account_folders.hand_over_at_start``): this process's own, not the
+    account's, holding anything, while the pass's mark
+    (``account_folders.MARK``) is not in the base *scratch*, reached as
+    *folder* was. One that holds nothing is not: the pass has nothing in it
+    to walk."""
+    from utk_curio.sandbox.isolation import account_folders
+
+    if folder.fd is None:
+        return False
+    owner = os.fstat(folder.fd).st_uid
+    if owner == uid or owner != os.geteuid():
+        return False
+    with contextlib.closing(folder.scan()) as listing:
+        if next(listing, None) is None:
+            return False
+    with open_base(scratch, account=folder.account) as base:
+        return base.stat_entry(account_folders.MARK) is None
 
 
 #: The folder of an account's folder that holds what the server keeps for

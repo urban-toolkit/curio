@@ -1791,11 +1791,16 @@ Five design points worth knowing:
   copy of its own; one with a name outside them, a published file
   `carry.fixed_copies_at_start` has not made a fixed copy yet, stays as it is
   for that pass, and each account's name becomes a copy. A folder of `users`
-  whose name names no account is left and logged, and an account whose
-  folder cannot be handed over keeps it, its runs refused, until a later
-  start finishes it; the rest go on. A copy a stopped start was writing
-  (`.curio-copy-*`) goes as the next start walks its folder. No run starts
-  before the pass ends, since the sandbox serves only then: meanwhile
+  whose name names no account is left and logged, and the folder of an
+  account that cannot be handed over stays its earlier owner's, the
+  execution account's, the server's or another's, its runs refused until a
+  later start finishes it; the rest go on. While `exec-scratch/.accounts`
+  (below) is not written, only the pass hands over a folder of the server's
+  own that holds anything (`exec_folders._account_folder_in`): a run or a
+  request that opens one is refused, and one that holds nothing is handed
+  over by the first run or request that opens it. A copy a stopped start was
+  writing (`.curio-copy-*`) goes as the next start walks its folder. No run
+  starts before the pass ends, since the sandbox serves only then: meanwhile
   `exec-scratch/.accounts-progress` says how far it has come, written again
   about every 30 seconds and removed at its end, which the deploy workflow's
   wait for a healthy stack reads, and each line it says is added to

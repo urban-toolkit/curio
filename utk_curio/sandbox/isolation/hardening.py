@@ -616,7 +616,9 @@ def _hand_over_the_accounts_folders(shared_data_dir, uid, group):
     run (``account_folders.hand_over_at_start``), as the start whose
     execution account is *uid*, of the group *group*. Never raises: its
     lines go to the log, never to the findings, and an account it could not
-    finish has its runs refused until a later start finishes it."""
+    finish has its runs refused until a later start finishes it, unless its
+    folder is the server's own and holds nothing, which the first run or
+    request that opens it hands over."""
     from utk_curio.sandbox.isolation import account_folders
 
     try:

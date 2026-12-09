@@ -274,6 +274,7 @@ MODULE_CALLS = {
     "Folder.take": {"os.fchmod": 2, "os.fchown": 2, "os.fstat": 2},
     "_copy_entries": {".is_dir": 1, ".is_file": 1},
     "_empty": {".is_dir": 1},
+    "_left_to_the_pass": {"os.fstat": 1},
     "_link_docs": {"os.readlink": 2, "os.remove": 1, "os.replace": 1, "os.symlink": 4, "os.unlink": 1},
     "_link_entries": {".is_dir": 1, ".is_file": 1},
     "_link_fixed_copy": {"os.fstat": 1},

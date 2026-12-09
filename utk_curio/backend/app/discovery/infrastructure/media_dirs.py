@@ -94,9 +94,10 @@ HANDING_OVER = "an account's files are not ready yet. The server hands each acco
 def handed_over(user_key: str) -> bool:
     """Whether the folder of the account *user_key* is its own, where each
     account runs as a system account of its own (:func:`account_uid_of`):
-    False while it is still another owner's, until the server's start hands
-    it over (``exec_folders.NotHandedOver``); True anywhere else, and for an
-    account with no folder."""
+    False while it is still another owner's, or the server's own holding
+    anything while the start's pass is not over, until the server's start
+    hands it over (``exec_folders.NotHandedOver``); True anywhere else, and
+    for an account with no folder."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:

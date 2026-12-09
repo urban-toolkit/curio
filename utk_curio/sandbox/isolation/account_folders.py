@@ -41,9 +41,13 @@ the deploy's wait for the stack to serve reads, and each line it says is
 added to :data:`LOG` there, which no start empties.
 
 The folder of an account the pass cannot finish stays its earlier owner's,
-the execution account's or another's: its runs are refused
-(``exec_folders.settle_account_folder``) until a later start finishes it, and
-the others go on. The backend opens to each account's invited
+the execution account's, the server's or another's, and the others go on.
+Its runs, and the requests that need its files, are refused until a later
+start finishes it: by ``exec_folders.settle_account_folder`` for another
+owner's, and by ``exec_folders._account_folder_in`` for the server's own,
+which only the pass hands over while :data:`MARK` is not written, unless it
+holds nothing: the first run or request that opens such a folder hands it
+over. The backend opens to each account's invited
 editors the runs' folders its saved outputs record as soon as that account's
 folder is its own (:func:`handed_over`, ``media_grants.open_saved_outputs``),
 whatever another account's. A folder of ``users`` whose name is no account's
@@ -699,7 +703,8 @@ def _tell(scratch, done: _Pass) -> None:
     for key, why in sorted(done.left.items()):
         done.tell(
             f"the folder of the account {key} in {scratch} was not handed to its system account ({why}); "
-            "its runs are refused until a start hands it over"
+            "its runs are refused until a start hands it over, unless it is the server's own and holds "
+            "nothing, when the first run or request that opens it hands it over"
         )
     if done.other_names:
         shown = ", ".join(done.other_names[:20])

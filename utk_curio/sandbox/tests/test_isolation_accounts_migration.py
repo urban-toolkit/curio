@@ -11,6 +11,7 @@ start as the CI image starts the sandbox: by the system's first account, with
 ``curio-exec`` as the execution account.
 """
 
+import errno
 import os
 import stat
 import sys
@@ -422,6 +423,113 @@ def test_an_account_whose_folder_cannot_be_handed_over_is_left_and_the_others_go
 
     assert _owner_and_mode(blocked) == (ACCOUNT_41, ACCOUNT_41, 0o710)
     assert _owner_and_mode(old_folders.path("41", "work", "notes.txt")) == (ACCOUNT_41, ACCOUNT_41, 0o600)
+    assert old_folders.mark().is_file()
+
+
+def _made_the_servers(old, key) -> Path:
+    """The folder of the account *key* in *old* made the server's own,
+    ``0700``, as a backend made one while no account ran as a system account
+    of its own; what it holds stays as it is. Its path."""
+    folder = old.path(key)
+    folder.mkdir(exist_ok=True)
+    os.chown(folder, 0, 0)
+    os.chmod(folder, 0o700)
+    return folder
+
+
+def test_a_runs_preparation_is_refused_a_folder_of_the_servers_own_that_holds_anything_before_the_pass_is_over(
+    old_folders,
+):
+    """While the start's pass is not over, its mark not written, the folder
+    of an account that is the server's own and holds anything is the pass's
+    alone to hand over: a run's preparation is refused, in words that say
+    the server hands it over as it starts, and leaves the folder as it
+    was."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    old_folders.file("41", "notes.txt")
+    folder = _made_the_servers(old_folders, "41")
+    was = _every_status(folder)
+
+    with pytest.raises(exec_folders.NotHandedOver, match="the server hands it over as it starts"):
+        exec_folders.prepare_account_work(str(folder), ACCOUNT_41)
+
+    assert _owner_and_mode(folder) == (0, 0, 0o700)
+    assert _every_status(folder) == was
+
+
+@pytest.mark.parametrize("found", ["the-pass-over", "nothing-in-it"])
+def test_a_runs_preparation_hands_over_a_folder_of_the_servers_own_once_the_pass_is_over_or_when_it_holds_nothing(
+    old_folders, found,
+):
+    """A run's preparation hands the folder of an account that is the
+    server's own to the account's system account once the start's pass is
+    over, its mark written, and before that when the folder holds nothing,
+    nothing in it waiting for the pass; the run's ``work`` folder is made
+    there."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    if found == "the-pass-over":
+        old_folders.file("41", "notes.txt")
+        old_folders.mark().write_text("{}\n")
+    folder = _made_the_servers(old_folders, "41")
+
+    work = exec_folders.prepare_account_work(str(folder), ACCOUNT_41)
+
+    assert _owner_and_mode(folder) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    assert _owner_and_mode(work) == (ACCOUNT_41, ACCOUNT_41, 0o700)
+
+
+def test_the_start_after_a_pass_that_left_a_folder_of_the_servers_own_walks_it_and_hands_it_over(
+    old_folders, monkeypatch,
+):
+    """A pass that leaves the folder of an account that is the server's own
+    leaves it as it was, and a run's preparation is refused there until a
+    later start finishes it, while the other account's folder is handed
+    over. The next start walks it as any other: what the account's runs
+    left at its top moves into its ``work`` folder, its name of a file with
+    a name outside the accounts' folders becomes a copy of its own, and the
+    folder is handed over last."""
+    from utk_curio.sandbox.isolation import account_folders, exec_folders
+
+    old_folders.file("41", "notes.txt")
+    publisher = old_folders.file("41", "media", "kept", RUN, "frame.txt")
+    published = old_folders.launch / ".curio" / "published" / "ds-1@1" / "kept" / RUN
+    published.mkdir(parents=True)
+    os.link(publisher, published / "frame.txt")
+    was = os.lstat(publisher)
+    folder = _made_the_servers(old_folders, "41")
+    old_folders.file("42", "notes.txt")
+    moving = account_folders._move_into_work
+
+    def failing_for_41(account, uid, done):
+        if uid == ACCOUNT_41:
+            raise OSError(errno.EIO, "Input/output error")
+        return moving(account, uid, done)
+
+    with monkeypatch.context() as stopped:
+        stopped.setattr(account_folders, "_move_into_work", failing_for_41)
+        _start(old_folders)
+
+    assert _owner_and_mode(folder) == (0, 0, 0o700)
+    assert sorted(os.listdir(folder)) == ["media", "notes.txt"]
+    assert _owner_and_mode(old_folders.path("42")) == (ACCOUNT_42, ACCOUNT_42, 0o710)
+    assert not old_folders.mark().exists()
+    with pytest.raises(exec_folders.NotHandedOver):
+        exec_folders.prepare_account_work(str(folder), ACCOUNT_41)
+    assert _owner_and_mode(folder) == (0, 0, 0o700)
+
+    _start(old_folders)
+
+    assert sorted(os.listdir(folder)) == ["media", "work"]
+    assert _owner_and_mode(old_folders.path("41", "work", "notes.txt")) == (ACCOUNT_41, ACCOUNT_41, 0o600)
+    copied = os.lstat(publisher)
+    assert (copied.st_uid, copied.st_nlink) == (ACCOUNT_41, 1)
+    assert copied.st_ino != was.st_ino
+    assert publisher.read_text() == CANARY
+    kept = os.lstat(published / "frame.txt")
+    assert (kept.st_ino, kept.st_nlink) == (was.st_ino, 1)
+    assert _owner_and_mode(folder) == (ACCOUNT_41, ACCOUNT_41, 0o710)
     assert old_folders.mark().is_file()
 
 
