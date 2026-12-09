@@ -239,12 +239,18 @@ describe("collapsing changes nothing but the drawing", () => {
     return rest;
   }
 
-  function agentView(nodes: any[], edges: any[], scenarios: Scenario[]) {
-    const context = composeAgentRunContext(reader, { nodes, edges, workflowName: "06", workflowGoal: "", scenarios });
-    const trill = JSON.parse(String(context).replace(/^Current Trill: /, ""));
-    delete trill.dataflow.scenarios;
-    delete trill.dataflow.scenarioSets;
-    return trill;
+  /** What a tab tells an agent attached to each node of it. The dataflow's
+   *  graph an agent reads is the server's, read from what a save writes
+   *  (test_graph_context.py), so a tab composes none of it. */
+  function agentView(nodes: any[], edges: any[]) {
+    const canvas = { nodes, edges, workflowName: "06", workflowGoal: "" };
+    expect(composeAgentRunContext(reader, canvas)).toBeNull();
+    return NODES.map(({ id }) => {
+      const onTheNode = { ...reader, target: { kind: "node" as const, targetId: id }, reads: ["targetContext", "nodeContext"] };
+      const context = composeAgentRunContext(onTheNode, canvas);
+      expect(context).toContain(`"id":"${id}"`);
+      return context;
+    });
   }
 
   const collapsed = [branch({ collapsed: true })];
@@ -259,7 +265,7 @@ describe("collapsing changes nothing but the drawing", () => {
     const view = scenarioCanvasView(NODES, EDGES, scenarios);
     expect(saved(view.nodes, view.edges, scenarios)).toEqual(saved(NODES, EDGES, []));
     expect(computeTopologicalLevels(view.nodes, view.edges)).toEqual(computeTopologicalLevels(NODES, EDGES));
-    expect(agentView(view.nodes, view.edges, scenarios)).toEqual(agentView(NODES, EDGES, []));
+    expect(agentView(view.nodes, view.edges)).toEqual(agentView(NODES, EDGES));
   });
 
   test("the saved scenario says whether it is collapsed, and that is all that differs", () => {

@@ -8,7 +8,7 @@ is the `ref` of each entry of `nodes`, and `widgets[]` an entry of `widgets`). T
 
 ## dataflow.read
 
-Read the project's saved dataflow, structure-first: every node (id, type, goal, content length, widgets, selection tags, what a Data Pool or a Simple View is set to when it is not its default, and "pinned": true for a tile of the dataflow's dashboard) and ALL edges, plus each node's last runtime status and the dataflow's scenarios, each with its scenario set, its scenario-specific nodes, its shared context and its shared outcomes. A scenario the user dragged in from another project names its source: that project's and that scenario's names, or the status "project-gone" or "scenario-gone" when that project, or that scenario in it, no longer exists. Node content is elided: use node.read for one node's content, or params {"include": ["content"]} for the full spec (large).
+Read the dataflow as it is now, structure-first: every node (id, type, title, goal, content length, widgets, selection tags, what a Data Pool or a Simple View is set to when it is not its default, and "pinned": true for a tile of the dataflow's dashboard) and ALL edges, plus each node's last runtime status and the dataflow's scenarios, each with its scenario set, its scenario-specific nodes, its shared context and its shared outcomes. A scenario the user dragged in from another project names its source: that project's and that scenario's names, or the status "project-gone" or "scenario-gone" when that project, or that scenario in it, no longer exists. Node content is elided: use node.read for one node's content, or params {"include": ["content"]} for the full spec (large).
 
 ### Parameters
 
@@ -36,7 +36,7 @@ Read one node's LAST execution outcome: status, error traceback tail, stdout tai
 
 ## node.read
 
-Read one node from the saved spec. Params: {"nodeId": "..."} (defaults to the node this agent is attached to).
+Read one node whole, its code included, from the dataflow as it is now. Params: {"nodeId": "..."} (defaults to the node this agent is attached to).
 
 ## node.history.read
 

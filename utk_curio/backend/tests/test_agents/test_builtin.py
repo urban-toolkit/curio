@@ -887,9 +887,10 @@ class TestDataflowBuilderComposite:
         # #917: package.draft.apply is the one a package the Node Builder's
         # writing mode drafts for it mints on, grant-gated the same way.
         # node.settings.write changes a setting of a node already on the
-        # canvas, which a plan only places.
+        # canvas, which a plan only places. Its context holds the dataflow's
+        # graph without the code, which node.read gives a node at a time.
         assert [t.id for t in m.tools] == [
-            "dataflow.read", "dataflow.plan.write", "node.runtime.read",
+            "dataflow.read", "node.read", "dataflow.plan.write", "node.runtime.read",
             "node.history.read",  # what changed in a node: its runs and edits
             "node.create",
             "node.settings.write",
@@ -1222,7 +1223,11 @@ class TestResearcher:
         # "Datasets in this dataflow", since no tool of its reads the Data
         # Catalog; of a loader naming an id this dataflow does not list it
         # cannot tell, so candidates may come (the plan's step 5.24).
-        "67b95d2534e2b5862bbb1d4e629eccbdada66c772ac33638d6898ddeb837279c"
+        # 2026-12-08: it works in steps: one plan at a time, its result read
+        # and corrected by the next plan until the change is in, then its
+        # answer; its context shows the graph without code, which it reads
+        # with node.read (rules 2 and 9, the plan's Stage 1, item 4).
+        "56bd8f89caab7a4d4e5fde724fe4efc4c3dd49eeee729c4b009152f9094f0825"
     )
 
     def test_manifest_surface(self):

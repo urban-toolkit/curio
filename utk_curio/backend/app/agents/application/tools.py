@@ -1161,9 +1161,14 @@ def _node_row(node: dict, goal_cap: int | None, *, lineage: bool = True, values:
         normalize_selections,
         normalize_widgets,
     )
+    from utk_curio.backend.app.execution.node_names import saved_node_title
 
     content = str(node.get("content") or "")
     row: dict = {"id": node.get("id"), "type": node.get("type")}
+    # The name the canvas shows it by, only when it has one.
+    title = saved_node_title(node)
+    if title:
+        row["title"] = title
     if goal_cap is not None:
         row["goal"] = labels.fit(node.get("goal"), goal_cap)
     row["hasContent"] = bool(content.strip())
@@ -1278,15 +1283,42 @@ def _scenario_sources(sources: list[dict]) -> dict[tuple[str, str], dict]:
     return named
 
 
-def _dataflow_projection(stripped: dict, user_key: str, project_id: str) -> dict:
+def dataflow_view(user_key: str, project_id: str, *, bound: int = TOOL_RESULT_MAX_CHARS) -> str | None:
+    """The dataflow's graph as dataflow.read answers with it, as JSON text
+    within *bound* characters, or None when the dataflow has no spec.
+
+    It reads the dataflow as it is now (``dataflow_docs.read``): an open
+    doc's changes, saved or not, over the spec file, which alone is read
+    when no doc of it is open and its log holds nothing the file lacks. A
+    chat's context takes its graph from here (``turns/canvas_context.py``),
+    with the bound left in the run context, so the two read the same."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    spec = dataflow_docs.read(user_key, project_id)
+    if spec is None:
+        return None
+    return _graph_text(spec, user_key, project_id, bound)
+
+
+def _graph_text(spec: dict, user_key: str, project_id: str, bound: int) -> str:
+    """*spec*'s projection (:func:`_dataflow_projection`) as JSON text, its
+    agent sections left out first."""
+    from utk_curio.backend.app.agents.repositories import project_agents
+
+    stripped = project_agents.strip_agent_state(spec)
+    return json.dumps(_dataflow_projection(stripped, user_key, project_id, bound=bound), ensure_ascii=False)
+
+
+def _dataflow_projection(stripped: dict, user_key: str, project_id: str, *,
+                         bound: int = TOOL_RESULT_MAX_CHARS) -> dict:
     """Structure-first dataflow.read payload (dev/67-2).
 
     Edges are NEVER the truncation casualty: node content is elided to lengths
     (node.read serves any one node's content), goals are bounded, and the
     runtime journal's status map rides along so one call answers "what exists,
-    how it is wired, what ran, what failed". A projection past the tool
-    output bound sheds parts in a stated order (:func:`_fit_projection`),
-    never its edges or its scenarios, so it is never cut mid-JSON.
+    how it is wired, what ran, what failed". A projection past *bound*
+    sheds parts in a stated order (:func:`_fit_projection`), never its edges
+    or its scenarios, so it is never cut mid-JSON.
     """
     from utk_curio.backend.app.execution import runtime_journal
 
@@ -1321,12 +1353,13 @@ def _dataflow_projection(stripped: dict, user_key: str, project_id: str) -> dict
     scenarios = _scenario_rows(stripped)
     if scenarios:
         projection["scenarios"] = scenarios
-    return _fit_projection(projection, nodes_raw)
+    return _fit_projection(projection, nodes_raw, bound)
 
 
-def _fit_projection(projection: dict, nodes_raw: list[dict]) -> dict:
-    """*projection* within the tool output bound, its parts shed in this
-    order, each only while it is still past the bound:
+def _fit_projection(projection: dict, nodes_raw: list[dict], bound: int = TOOL_RESULT_MAX_CHARS) -> dict:
+    """*projection* within *bound* characters, the tool output bound unless
+    a caller names another (a chat's context names its own), its parts shed
+    in this order, each only while it is still past the bound:
 
     1. node goals cut to 40 characters;
     2. the nodes a copy was copied from;
@@ -1344,7 +1377,7 @@ def _fit_projection(projection: dict, nodes_raw: list[dict]) -> dict:
 
     def over() -> bool:
         shown = {**projection, "elided": elided} if elided else projection
-        return len(json.dumps(shown, ensure_ascii=False)) > TOOL_RESULT_MAX_CHARS
+        return len(json.dumps(shown, ensure_ascii=False)) > bound
 
     if over():
         elided.append(agent_text.message("tools.goals-shortened"))
@@ -1651,10 +1684,11 @@ def execute_read_tool(
     raises (a tool failure is data the model recovers from, not a run error).
 
     Implementations stay domain-owned (`ADR-AG-007`): these are thin wrappers
-    over ``projects.storage`` reads (+ the dev/67-2 runtime journal). Output
-    is untrusted context data — bounded, and the dataflow read passes
-    ``strip_agent_state`` so agent-private sections never enter model context
-    (the rule-9 posture applies to tool output too).
+    over the dataflow as it is now (``dataflow_docs.read``: a change nobody
+    saved yet is in it, as in a chat's context) and the dev/67-2 runtime
+    journal. Output is untrusted context data: bounded, and the dataflow
+    read passes ``strip_agent_state`` so agent-private sections never enter
+    model context (the rule-9 posture applies to tool output too).
 
     *reader* is the account the run asks for, which a job's thread names
     (its asker); else the request's account; with neither, no one, who reads
@@ -1662,7 +1696,7 @@ def execute_read_tool(
     it may read every dataset the run read (``execution/run_text.py``).
     """
     from utk_curio.backend.app.agents.repositories import project_agents
-    from utk_curio.backend.app.projects import storage as projects_storage
+    from utk_curio.backend.app.collaboration import dataflow_docs
 
     try:
         # dev/67-4: the web tools need no project spec — handled first.
@@ -1700,17 +1734,16 @@ def execute_read_tool(
             return _execute_packages_resolve(user_key, params)
         if tool_id == "scenarios.search":
             return _execute_scenarios_search(project_id, params)
-        spec = projects_storage.read_spec(user_key, project_id)
+        spec = dataflow_docs.read(user_key, project_id)
         if spec is None:
             return "error", agent_text.message("mint.no-saved-spec")
         if tool_id == "dataflow.read":
-            stripped = project_agents.strip_agent_state(spec)
             include = params.get("include")
             if isinstance(include, list) and "content" in include:
                 # The pre-dev/67-2 full dump, on request (large; may truncate).
-                return "ok", _truncate(json.dumps(stripped, ensure_ascii=False))
+                return "ok", _truncate(json.dumps(project_agents.strip_agent_state(spec), ensure_ascii=False))
             # Fit to the bound by the parts it sheds, never cut.
-            return "ok", json.dumps(_dataflow_projection(stripped, user_key, project_id), ensure_ascii=False)
+            return "ok", _graph_text(spec, user_key, project_id, TOOL_RESULT_MAX_CHARS)
         if tool_id == "node.read":
             node_id = _resolve_node_id(target, params)
             if not node_id:
