@@ -26,7 +26,9 @@ seam quietly.
 Each run is the worker's own (``Worker.run``, its seams installed as a
 worker's are), on the scripted provider (``testing_provider``), but for the
 calls that send a key: those go through ``providers.run_chat_turn`` and its
-stream to the OpenAI SDK itself, on a transport that fails every request.
+stream to the OpenAI SDK itself, on a transport that fails every request,
+but for an error that is not the HTTP library's, which the SDK lets through
+as it was raised: the call itself raises that one.
 New names are read inside each test, so this module imports on a checkout
 without them and each test fails on its own.
 """
@@ -225,14 +227,13 @@ def _a_key() -> str:
     return "sk-" + "".join(pick.choice(string.ascii_letters + string.digits) for _ in range(48))
 
 
-def _every_request_fails(monkeypatch, name):
+def _every_request_fails(monkeypatch, name: str):
     """The OpenAI SDK's client sends each request through a transport of its
-    own HTTP library (httpx2) that raises that library's error *name*, or,
-    for a class, an error of that class, so the SDK raises its own
-    connection error from it, as it does for a real one. A request the turn
-    sends again goes again at once. The requests sent, as a list, and an
-    OpenAI-compatible endpoint's configuration with a key of a provider's
-    length (:func:`_a_key`)."""
+    own HTTP library (httpx2) that raises that library's error *name*, so the
+    SDK raises its own connection error from it, as it does for a real one.
+    A request the turn sends again goes again at once. The requests sent, as
+    a list, and an OpenAI-compatible endpoint's configuration with a key of a
+    provider's length (:func:`_a_key`)."""
     import importlib
 
     import openai
@@ -244,9 +245,7 @@ def _every_request_fails(monkeypatch, name):
 
     def handler(request):
         sent.append(request)
-        if isinstance(name, str):
-            raise getattr(http, name)(CAUSE_WORDS, request=request)
-        raise name(CAUSE_WORDS)
+        raise getattr(http, name)(CAUSE_WORDS, request=request)
 
     real = openai.OpenAI
 
@@ -358,6 +357,37 @@ def _named_as_pythons(name: str, base: type, module: str) -> type:
     return type(name, (base,), {"__module__": module, "__qualname__": name})
 
 
+def _sdks_error_from(error: BaseException) -> BaseException:
+    """The SDK's own connection error raised from *error*, as the SDK raises
+    it from what failed its request."""
+    import httpx2
+    import openai
+
+    sdks = openai.APIConnectionError(request=httpx2.Request("POST", URL))
+    sdks.__cause__ = error
+    return sdks
+
+
+def _a_keyed_call_raises(monkeypatch, made):
+    """A model call through ``providers.run_chat_turn`` that sends a key of a
+    provider's length (:func:`_a_key`) to an OpenAI-compatible endpoint, and
+    whose own call (``providers._run_chat_turn``) raises the error *made*
+    makes of that key, so the turn scrubs it as it scrubs whatever such a
+    call raises. The SDK lets an error its transport raises that is not its
+    HTTP library's through as it was raised, so the call raises it here,
+    bare or as the SDK's cause. The endpoint's configuration."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    config = providers.ProviderConfig(api_key=_a_key(), api_type="openai_compatible",
+                                      base_url="http://endpoint.invalid/v1", model="test-model")
+
+    def _raises(*args, **kwargs):
+        raise made(config.api_key)
+
+    monkeypatch.setattr(providers, "_run_chat_turn", _raises)
+    return config
+
+
 @pytest.mark.parametrize("keyed", [False, True], ids=["no-key", "keyed"])
 @pytest.mark.parametrize("raised", ["bare", "sdk-cause"])
 @pytest.mark.parametrize("name, base, module", NAMED_AS_PYTHONS, ids=[name for name, _, _ in NAMED_AS_PYTHONS])
@@ -374,28 +404,20 @@ def test_another_librarys_error_named_as_a_lost_connection_is_not_tried_again(
     name. A bare error keeps its own class through the scrub. Before the fix
     the worker read every such error by its class's name alone, the error
     itself and the kinds a keyed call kept, and tried each run again."""
-    import httpx2
-    import openai
-
     from utk_curio.backend.app.agents.infrastructure import providers
     from utk_curio.tools import skill_eval_worker
 
     alike = _named_as_pythons(name, base, module)
     assert not issubclass(alike, (ConnectionError, TimeoutError)), alike.__mro__
-    if not keyed:
-        failure = alike(CAUSE_WORDS)
-        if raised == "sdk-cause":
-            sdks = openai.APIConnectionError(request=httpx2.Request("POST", URL))
-            sdks.__cause__ = failure
-            failure = sdks
-    else:
-        sent, config = _every_request_fails(monkeypatch, alike)
-        if raised == "bare":
-            def _raises_it_bare(*args, **kwargs):
-                raise alike(f"{CAUSE_WORDS} with {config.api_key}")
 
-            # The call raises the error itself, not the SDK's error from it.
-            monkeypatch.setattr(providers, "_run_chat_turn", _raises_it_bare)
+    def made(key: str) -> BaseException:
+        error = alike(f"{CAUSE_WORDS} with {key}" if key else CAUSE_WORDS)
+        return error if raised == "bare" else _sdks_error_from(error)
+
+    if not keyed:
+        failure = made("")
+    else:
+        config = _a_keyed_call_raises(monkeypatch, made)
         with pytest.raises(Exception) as caught:
             providers.run_chat_turn(config, [{"role": "user", "content": MESSAGE}])
         failure = caught.value
@@ -403,7 +425,6 @@ def test_another_librarys_error_named_as_a_lost_connection_is_not_tried_again(
             assert type(failure) is alike, repr(failure)
             assert config.api_key not in str(failure), str(failure)
         else:
-            assert sent, "the SDK sent no request"
             assert type(failure).__name__ == "APIConnectionError", repr(failure)
             _holds_no_key_and_no_cause(failure, config.api_key)
     said = "the run answered 502: agent run failed: the model's call failed"
@@ -411,25 +432,33 @@ def test_another_librarys_error_named_as_a_lost_connection_is_not_tried_again(
     assert skill_eval_worker._transient(502, said, failure) is False, f"{name}, {raised}: tried again"
 
 
+@pytest.mark.parametrize("raised", ["bare", "sdk-cause"])
 @pytest.mark.parametrize("error", [ConnectionResetError, TimeoutError], ids=["ConnectionResetError", "TimeoutError"])
-def test_pythons_own_lost_connection_from_a_keyed_call_is_tried_again(monkeypatch, error):
-    """Python's own errors for a connection reset or timed out, raised in
-    the transport, so the SDK raises its connection error from them, on a
-    call that sent a key: the key's scrub takes them off and keeps their
-    kinds, by module and name, which say Python's own, and the run is tried
-    again, as it is for the same error bare or still the cause."""
+def test_pythons_own_lost_connection_from_a_keyed_call_is_tried_again(monkeypatch, error, raised):
+    """Python's own errors for a connection reset or timed out, raised by a
+    call that sent a key, bare or as the cause of the SDK's connection
+    error: the key's scrub keeps a bare error's own class, and takes a cause
+    off keeping its kinds, by module and name, which say Python's own. The
+    run is tried again either way, as it is when the call sent no key."""
     from utk_curio.backend.app.agents.infrastructure import providers
     from utk_curio.tools import skill_eval_worker
 
-    sent, config = _every_request_fails(monkeypatch, error)
+    def made(key: str) -> BaseException:
+        own = error(f"{CAUSE_WORDS} with {key}")
+        return own if raised == "bare" else _sdks_error_from(own)
+
+    config = _a_keyed_call_raises(monkeypatch, made)
     with pytest.raises(Exception) as caught:
         providers.run_chat_turn(config, [{"role": "user", "content": MESSAGE}])
-    assert sent, "the SDK sent no request"
     failure = caught.value
-    assert type(failure).__name__ == "APIConnectionError", repr(failure)
-    _holds_no_key_and_no_cause(failure, config.api_key)
+    if raised == "bare":
+        assert type(failure) is error, repr(failure)
+        assert config.api_key not in str(failure), str(failure)
+    else:
+        assert type(failure).__name__ == "APIConnectionError", repr(failure)
+        _holds_no_key_and_no_cause(failure, config.api_key)
     said = "the run answered 502: agent run failed: the model's call failed"
-    assert skill_eval_worker._transient(502, said, failure) is True, f"{error.__name__}: not tried again"
+    assert skill_eval_worker._transient(502, said, failure) is True, f"{error.__name__}, {raised}: not tried again"
 
 
 def test_a_run_curios_own_error_failed_is_not_tried_again(
