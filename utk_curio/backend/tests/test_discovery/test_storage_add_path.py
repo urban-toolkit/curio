@@ -497,16 +497,16 @@ def a_bucket(discovery_dir):
     return load_source_manifest(discovery_dir / BUCKET_SOURCE)
 
 
-#: A key of the bucket's, with characters a URL escapes, and how the service
-#: binds it to the bucket's transport (``CredentialedTransport``): sent in a
-#: header, or as a query key, which the URL a request asks holds.
+#: A key of the bucket's, with characters a URL percent-encodes, and how the
+#: service binds it to the bucket's transport (``CredentialedTransport``):
+#: sent in a header, or as a query key, which the URL a request asks holds.
 KEY_VALUE = "k3y+value/0123=="
 SOURCE_KEYS = {"header-key": f"X-App-Key:{KEY_VALUE}", "query-key": f"?key={KEY_VALUE}"}
 
 
 def _holds_the_key(text: str) -> bool:
     """Whether *text* holds :data:`KEY_VALUE`, as written or as a URL
-    escapes it."""
+    percent-encodes it."""
     return KEY_VALUE in text or quote(KEY_VALUE, safe="") in text
 
 
