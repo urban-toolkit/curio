@@ -1,23 +1,29 @@
-"""A JavaScript node's Node runs as the execution account, as an isolated Python child does.
+"""A JavaScript node's Node runs as the system account of the account its run is for, as an isolated Python child does.
 
 ``worker.run_js_script`` starts Node through the exec wrapper of
-``isolation/seccomp_filter.py``. Node drops exactly when an isolated Python
-child does: under ``CURIO_ISOLATION=fork``, with ``CURIO_EXEC_USER`` naming an
-account and the sandbox running as root. The wrapper drops it in the child's
-order before its exec (no new privileges, the filter, then groups, gid and
-uid) and execs Node only once all three ids are the account's and it holds no
-group; where that fails, Node never starts. Its HOME and TMPDIR are a folder
-of the run's own, 0700 and the account's, which holds DuckDB's extensions as
-links into Curio's copy and ends with the run.
+``isolation/seccomp_filter.py``. Node switches exactly when an isolated
+Python child does: under ``CURIO_ISOLATION=fork``, with ``CURIO_EXEC_USER``
+naming an account and a sandbox that can switch accounts. ``/execJs`` names
+the account a run is for, and the wrapper drops Node to that account's
+system account (``isolation/accounts.py``) in the child's order before its
+exec (``PR_SET_NO_NEW_PRIVS``, the filter, then groups, gid and uid), and execs
+Node only once all three ids are that account's and its groups are the
+execution account's and those of the accounts whose files the run reads;
+where that fails, or the run names no account, Node never starts. Its HOME
+and TMPDIR are a folder of the run's own, 0700 and the account's, which
+holds DuckDB's extensions as links into Curio's copy and ends with the run.
 
-These run in the unit (sandbox) job, as root in the CI image, which carries
-``curio-exec``. A fixture sets the two variables and gives each run a folder
-the account owns, under folders it can traverse, as ``test_isolation_linux.py``'s
-``isolated_dropped`` does. The kill-at-return scenarios of
-``test_js_run_kills_at_return.py`` run again here, with Node as the account:
-the owner rule holds whoever Node runs as. That file stays as it is.
+These run in the unit (sandbox) job, started by the system's first account
+in the CI image, which carries ``curio-exec``. A fixture sets the two
+variables, runs Node for the account ``41``, and gives each run a folder
+that account's system account owns, under folders it can traverse, as
+``test_isolation_linux.py``'s ``isolated_dropped`` does. The kill-at-return
+scenarios of ``test_js_run_kills_at_return.py`` run again here, with Node as
+that system account: the owner rule holds whoever Node runs as. That file
+stays as it is.
 """
 
+import functools
 import inspect
 import json
 import os
@@ -32,12 +38,20 @@ from utk_curio.sandbox.tests import test_js_run_kills_at_return as kills
 #: Created by the Dockerfile. Only exists inside the image.
 EXEC_USER = "curio-exec"
 
+#: The account the runs here are for, by its storage key, and its system
+#: account (``accounts.uid_of``), whose group is the same number.
+ACCOUNT_KEY = "41"
+ACCOUNT_UID = 2_000_041
+
+#: An account that invited :data:`ACCOUNT_KEY` to edit, and her system account.
+EDITOR_KEY = "42"
+EDITOR_UID = 2_000_042
+
 #: An account no host has.
 MISSING_ACCOUNT = "curio-exec-no-such-account"
 
-#: An account whose ids are ``(uid_t) -1``, which names no one: the kernel
-#: refuses setgid and setuid to it with EINVAL.
-REFUSED_ACCOUNT = "curio-exec-refused-ids"
+#: ``(uid_t) -1``, which names no one: the kernel refuses setgid and setuid
+#: to it with EINVAL.
 REFUSED_ID = 4294967295
 
 #: Node code that returns the lines of its ``/proc/self/status``, by name.
@@ -79,13 +93,49 @@ return {
 """
 
 
+#: Node code that writes the lines of its ``/proc/self/status``, by name, as
+#: JSON, to the file ``__AT__`` names.
+_WRITES_ITS_STATUS = r"""
+const fs = await import('node:fs');
+const status = {};
+for (const line of fs.readFileSync('/proc/self/status', 'utf8').split('\n')) {
+  const at = line.indexOf(':');
+  if (at > 0) status[line.slice(0, at)] = line.slice(at + 1).trim();
+}
+fs.writeFileSync(__AT__, JSON.stringify(status));
+return 1;
+"""
+
+#: Node code that writes, as JSON, to the file ``__AT__`` names: its USER and
+#: LOGNAME, the modes of a folder and of a file it makes in its TMPDIR, and
+#: the limit on its processes, soft and hard, from ``/proc/self/limits``.
+_WRITES_HOW_IT_LIVES = r"""
+const fs = await import('node:fs');
+const os = await import('node:os');
+const path = await import('node:path');
+const folder = path.join(os.tmpdir(), 'made-by-the-node');
+fs.mkdirSync(folder);
+const file = path.join(folder, 'made.txt');
+fs.writeFileSync(file, 'made');
+const limit = fs.readFileSync('/proc/self/limits', 'utf8').split('\n').find((line) => line.startsWith('Max processes'));
+fs.writeFileSync(__AT__, JSON.stringify({
+  USER: process.env.USER ?? null, LOGNAME: process.env.LOGNAME ?? null,
+  folder: fs.statSync(folder).mode & 0o777, file: fs.statSync(file).mode & 0o777,
+  processes: limit ? limit.trim().split(/\s+/).slice(2, 4) : null,
+}));
+return 1;
+"""
+
+
 @pytest.fixture
 def as_the_account(tmp_path_factory, monkeypatch):
     """Node run as the sandbox runs it under fork isolation with an execution
-    user, and a folder the account owns for its working directory, where the
-    scenarios write their records. The folders above it gain execute for
-    everyone where they lack it, so the account reaches its own without
-    listing any of them."""
+    user, for the account :data:`ACCOUNT_KEY` (``worker.run_js_script`` is
+    given its key; *real_run* is the function itself), with a folder that
+    account's system account owns for its working directory, where the
+    scenarios write their records, and *drop*, a folder every account may
+    write in. The folders above them gain execute for everyone where they
+    lack it, so the account reaches its own without listing any of them."""
     import pwd
 
     if not sys.platform.startswith("linux"):
@@ -106,14 +156,36 @@ def as_the_account(tmp_path_factory, monkeypatch):
         current = current.parent
     work = root / "work"
     work.mkdir()
-    os.chown(work, account.pw_uid, account.pw_gid)
+    os.chown(work, ACCOUNT_UID, ACCOUNT_UID)
     os.chmod(work, 0o700)
+    drop = root / "drop"
+    drop.mkdir()
+    os.chmod(drop, 0o1777)
 
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
     monkeypatch.setenv("CURIO_EXEC_USER", EXEC_USER)
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(root))
     monkeypatch.setenv("CURIO_SHARED_DATA", str(root / "data"))
-    return types.SimpleNamespace(account=account, work=work)
+    from utk_curio.sandbox.app import worker
+
+    real_run = worker.run_js_script
+    monkeypatch.setattr(worker, "run_js_script", functools.partial(real_run, user_key=ACCOUNT_KEY))
+    return types.SimpleNamespace(account=account, work=work, drop=drop, real_run=real_run)
+
+
+def _posted(code, node_type, **account):
+    """The sandbox's reply to *code* posted to ``/execJs`` as the backend
+    posts a JavaScript node's run, with *account*'s ``user_key`` and
+    ``library_keys``."""
+    from utk_curio.sandbox.app import app
+
+    response = app.test_client().post("/execJs", json={
+        "code": code, "file_path": "", "nodeType": node_type, "dataType": "", "save_dataset": False, **account,
+    })
+    try:
+        return response.get_json()
+    finally:
+        response.close()
 
 
 def _ran(code, cwd, node_type):
@@ -140,33 +212,94 @@ def _writes_then_returns(marker):
     )
 
 
-def test_node_runs_as_the_execution_account(as_the_account):
-    """All four of Node's uids are the account's and all four gids its group's,
-    it holds no supplementary group and no effective, permitted or ambient
+def test_node_runs_as_its_accounts_own_system_account(as_the_account):
+    """All four of Node's uids are the system account's of the account the
+    run is for and all four gids its group's, its one supplementary group is
+    the execution account's, it holds no effective, permitted or ambient
     capability, and nothing it runs can gain privileges. Node's
     ``process.getgroups()`` always adds the effective gid, so the groups are
     read from ``/proc/self/status``."""
     status, stderr = _ran(_READS_ITS_STATUS, as_the_account.work, "READS_ITS_IDS")
     assert status is not None, "\n".join(stderr)
-    account = as_the_account.account
-    assert status["Uid"].split() == [str(account.pw_uid)] * 4, (
-        f"Node ran with the uids {status['Uid'].split()}, not {EXEC_USER}'s {account.pw_uid}"
+    assert status["Uid"].split() == [str(ACCOUNT_UID)] * 4, (
+        f"Node ran with the uids {status['Uid'].split()}, not the system account {ACCOUNT_UID} of {ACCOUNT_KEY}"
     )
-    assert status["Gid"].split() == [str(account.pw_gid)] * 4, (
-        f"Node ran with the gids {status['Gid'].split()}, not {EXEC_USER}'s {account.pw_gid}"
+    assert status["Gid"].split() == [str(ACCOUNT_UID)] * 4, (
+        f"Node ran with the gids {status['Gid'].split()}, not the system account {ACCOUNT_UID} of {ACCOUNT_KEY}"
     )
-    assert status["Groups"] == "", f"Node kept supplementary groups: {status['Groups']!r}"
+    assert status["Groups"].split() == [str(as_the_account.account.pw_gid)], (
+        f"Node's supplementary groups are {status['Groups']!r}, not {EXEC_USER}'s group alone"
+    )
     for name in ("CapEff", "CapPrm", "CapAmb"):
         assert int(status[name], 16) == 0, f"Node holds capabilities: {name} {status[name]}"
     assert status["NoNewPrivs"] == "1", "nothing Node runs is kept from gaining privileges"
 
 
+def test_a_javascript_node_runs_as_the_system_account_its_request_names(as_the_account, monkeypatch):
+    """``/execJs`` takes the account a run is for as ``/exec`` takes it: Node
+    runs as that account's own system account, all four uids and gids, with
+    the execution account's group and the group of each account whose files
+    the run reads by name (``library_keys``: here an invited editor's run of
+    the owner's dataflow), and no other group."""
+    from utk_curio.sandbox.app import worker
+
+    monkeypatch.setattr(worker, "run_js_script", as_the_account.real_run)
+    seen = as_the_account.drop / "status.json"
+    reply = _posted(_WRITES_ITS_STATUS.replace("__AT__", json.dumps(str(seen))), "READS_ITS_IDS_FROM_ITS_REQUEST",
+                    user_key=EDITOR_KEY, library_keys=[ACCOUNT_KEY])
+    assert seen.exists(), f"Node did not run: {reply}"
+    status = json.loads(seen.read_text())
+    assert status["Uid"].split() == [str(EDITOR_UID)] * 4, (
+        f"Node ran with the uids {status['Uid'].split()}, not the system account {EDITOR_UID} of {EDITOR_KEY}"
+    )
+    assert status["Gid"].split() == [str(EDITOR_UID)] * 4, f"Node ran with the gids {status['Gid'].split()}"
+    assert sorted(status["Groups"].split(), key=int) == sorted(
+        [str(as_the_account.account.pw_gid), str(ACCOUNT_UID)], key=int,
+    ), f"Node's groups are {status['Groups']!r}"
+
+
+def test_a_javascript_run_that_names_no_account_is_refused_before_node_starts(as_the_account, monkeypatch):
+    """Where each account runs as a system account of its own, a JavaScript
+    run whose request names no account does not start Node, and says so in
+    the words a Python node's run says it: Node never runs for no account."""
+    from utk_curio.sandbox.app import worker
+
+    monkeypatch.setattr(worker, "run_js_script", as_the_account.real_run)
+    marker = as_the_account.drop / "node-started"
+    reply = _posted(_writes_then_returns(marker), "WITH_NO_ACCOUNT")
+    assert not marker.exists(), f"Node started, as uid {marker.read_text()}, for a run that names no account"
+    from utk_curio.sandbox.isolation import runner
+
+    assert reply["stderr"] == runner.NO_ACCOUNT_WORDS, reply
+
+
+def test_node_lives_as_an_isolated_child_of_its_account_does(as_the_account, monkeypatch):
+    """Node is given the USER and LOGNAME of the system account it runs as,
+    makes its folders and files under the mask an isolated child of that
+    account makes them under, 0700 and 0600, and may start as many
+    processes as that account's runs share, ``CURIO_EXEC_NPROC``, the limit
+    an isolated child of it runs under."""
+    from utk_curio.sandbox.app import worker
+
+    monkeypatch.setattr(worker, "run_js_script", as_the_account.real_run)
+    monkeypatch.setenv("CURIO_EXEC_NPROC", "1234")
+    seen = as_the_account.drop / "lives.json"
+    reply = _posted(_WRITES_HOW_IT_LIVES.replace("__AT__", json.dumps(str(seen))), "SAYS_HOW_IT_LIVES",
+                    user_key=ACCOUNT_KEY)
+    assert seen.exists(), f"Node did not run: {reply}"
+    assert json.loads(seen.read_text()) == {
+        "USER": f"curio-{ACCOUNT_UID}", "LOGNAME": f"curio-{ACCOUNT_UID}", "folder": 0o700, "file": 0o600,
+        "processes": ["1234", "1234"],
+    }
+
+
 def test_home_and_tmpdir_are_a_folder_of_the_runs_own_that_ends_with_it(as_the_account):
-    """HOME and TMPDIR name one folder, the run's own: 0700, the account's, and
-    gone once the run has ended, so no other run's files are in it and nothing
-    of it outlives the run. It holds, where duckdb-wasm's Node worker looks, a
-    link to each of Curio's DuckDB extensions, so a node finds them as the
-    sandbox's own Node does and downloads nothing."""
+    """HOME and TMPDIR name one folder, the run's own: 0700, the system
+    account's of the account the run is for, and gone once the run has
+    ended, so no other run's files are in it and nothing of it outlives the
+    run. It holds, where duckdb-wasm's Node worker looks, a link to each of
+    Curio's DuckDB extensions, so a node finds them as the sandbox's own
+    Node does and downloads nothing."""
     from utk_curio.sandbox.util import node_runtime
 
     copy = node_runtime.duckdb_extensions_dir()
@@ -181,9 +314,9 @@ def test_home_and_tmpdir_are_a_folder_of_the_runs_own_that_ends_with_it(as_the_a
         assert seen["home"] == seen["tmp"] == seen["HOME"] == seen["TMPDIR"], (
             f"HOME and TMPDIR are not one folder of the run's own: {seen}"
         )
-        assert (seen["mode"], seen["uid"]) == (0o700, as_the_account.account.pw_uid), (
+        assert (seen["mode"], seen["uid"]) == (0o700, ACCOUNT_UID), (
             f"the run's folder {seen['home']} is 0o{seen['mode']:03o}, owned by uid {seen['uid']}, "
-            f"not 0o700 and {EXEC_USER}'s"
+            f"not 0o700 and the system account {ACCOUNT_UID}'s"
         )
         assert seen["extensions"] == vendored, (
             f"where duckdb-wasm looks, the run's folder holds {seen['extensions']}, "
@@ -209,19 +342,16 @@ def test_a_missing_account_stops_the_run_before_node_starts(as_the_account, monk
 
 
 def test_a_uid_the_kernel_refuses_stops_the_run_before_node_starts(as_the_account, monkeypatch):
-    """Where the kernel refuses the drop, here to an account whose ids are
-    ``(uid_t) -1``, the wrapper exits before its exec with one line that names
-    the id: Node never starts, so it never runs as root in the account's
-    place. The sandbox resolves the account by its name, the wrapper takes its
-    numbers."""
-    import pwd
+    """Where the kernel refuses the drop, here to a system account whose ids
+    are ``(uid_t) -1``, the wrapper exits before its exec with one line that
+    names the id: Node never starts, so it never runs as the sandbox's
+    account in the account's place. The sandbox gives the wrapper the
+    numbers of the account the run is for (``accounts.uid_of``, made here to
+    give that id); the wrapper looks no account up."""
+    from utk_curio.sandbox.isolation import accounts
 
-    real = pwd.getpwnam
-    refused = pwd.struct_passwd(
-        (REFUSED_ACCOUNT, "x", REFUSED_ID, REFUSED_ID, "", "/nonexistent", "/usr/sbin/nologin")
-    )
-    monkeypatch.setattr(pwd, "getpwnam", lambda name: refused if name == REFUSED_ACCOUNT else real(name))
-    monkeypatch.setenv("CURIO_EXEC_USER", REFUSED_ACCOUNT)
+    real = accounts.uid_of
+    monkeypatch.setattr(accounts, "uid_of", lambda key: REFUSED_ID if key == ACCOUNT_KEY else real(key))
     marker = as_the_account.work / "node-started"
     value, stderr = _ran(_writes_then_returns(marker), as_the_account.work, "WITH_A_REFUSED_UID")
     assert not marker.exists(), (
@@ -252,11 +382,12 @@ def test_node_stays_the_sandboxs_account_where_an_isolated_child_would(isolation
 
 
 def test_the_shared_thread_budget_counts_the_node_slots(monkeypatch):
-    """Each isolated child's ``RLIMIT_NPROC`` counts every thread of the
-    execution account, and Node runs as that account, so Node's threads count
-    against it too, as do those of each read's child. The budget the children
-    share is 256 for each isolated slot, for each Node slot and for each read
-    slot: each child keeps its 256, and no thread count changes."""
+    """Each isolated child's ``RLIMIT_NPROC`` counts every thread of its
+    account's system account, and Node runs as that account under the same
+    limit, so Node's threads count against it too, as do those of each
+    read's child. The budget an account's runs share is 256 for each
+    isolated slot, for each Node slot and for each read slot: each child
+    keeps its 256, and no thread count changes."""
     from utk_curio.sandbox.isolation import runner, supervisor
 
     monkeypatch.delenv("CURIO_EXEC_NPROC", raising=False)
@@ -272,7 +403,7 @@ def test_the_shared_thread_budget_counts_the_node_slots(monkeypatch):
 
 
 #: The scenarios of ``test_js_run_kills_at_return.py``, run here with Node as
-#: the execution account, each by its own code.
+#: the system account of the account the run is for, each by its own code.
 KILL_SCENARIOS = (
     "test_every_process_a_javascript_node_starts_ends_when_it_returns",
     "test_a_process_holding_a_javascript_nodes_output_ends_when_the_node_returns",
@@ -285,13 +416,13 @@ KILL_SCENARIOS = (
 
 
 @pytest.mark.parametrize("scenario", KILL_SCENARIOS)
-def test_every_process_a_javascript_node_starts_ends_with_it_as_the_execution_account(scenario, as_the_account,
-                                                                                     monkeypatch):
+def test_every_process_a_javascript_node_starts_ends_with_it_as_its_accounts_system_account(scenario, as_the_account,
+                                                                                           monkeypatch):
     # Owner rule, 11-07: every process a node starts ends when the node returns. Never weaken, skip or remove these tests.
     """Each scenario of ``test_js_run_kills_at_return.py``, run by its own code
-    with Node as the execution account: what Node starts is the account's
-    too, none can leave Node's process group, and the run still kills it all
-    when Node ends."""
+    with Node as the system account of the account the run is for: what Node
+    starts is that account's too, none can leave Node's process group, and
+    the run still kills it all when Node ends."""
     record = kills._Record(as_the_account.work / "started.json")
     given = {"record": record, "tmp_path": as_the_account.work, "monkeypatch": monkeypatch}
     scenario_test = getattr(kills, scenario)

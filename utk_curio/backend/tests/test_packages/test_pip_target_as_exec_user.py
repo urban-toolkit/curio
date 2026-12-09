@@ -14,9 +14,14 @@ The unit job runs these as root in the CI image, which carries ``curio-exec``,
 so pip really runs as that account there; elsewhere pip runs as the test's own
 account, the ordinary local case. pip reads one wheel from a wheelhouse of the
 test's own (``PIP_NO_INDEX``, ``PIP_FIND_LINKS``) and reaches no index.
+
+Where each account runs as a system account of its own (fork isolation, an
+execution account, a backend that can switch), pip runs for an account as
+that account's own system account (``isolation/accounts.py``).
 """
 from __future__ import annotations
 
+import ast
 import os
 import shutil
 import stat
@@ -48,6 +53,24 @@ ACCOUNT_LIB = _library("account-tree")
 CLOSED_LIB = _library("closed-tree")
 KEPT_LIB = _library("kept-item")
 CLOSED_CURIO_LIB = _library("closed-curio")
+ASKED_LIB = _library("account-asked")
+
+#: The system account of the account whose key is ``"41"``
+#: (``accounts.uid_of``), and the name its runs go by in USER and LOGNAME.
+ACCOUNT_41 = 2_000_041
+ACCOUNT_41_NAME = "curio-2000041"
+
+#: A module whose import fails, saying who imported it: its uid, gid and
+#: groups, its HOME, TMPDIR, USER and LOGNAME, and the owner and mode of
+#: its HOME.
+WHO_IMPORTS = (
+    "import os, stat\n"
+    "home = os.environ.get('HOME') or ''\n"
+    "status = os.stat(home) if home else None\n"
+    "raise RuntimeError(repr([os.getuid(), os.getgid(), sorted(os.getgroups()), home,\n"
+    "    os.environ.get('TMPDIR'), os.environ.get('USER'), os.environ.get('LOGNAME'),\n"
+    "    status.st_uid if status else None, stat.S_IMODE(status.st_mode) if status else None]))\n"
+)
 
 
 @pytest.fixture
@@ -201,6 +224,59 @@ def test_a_package_overlay_lands_with_isolation_off_where_curio_is_closed_to_the
     _assert_the_backends(sorted(target.iterdir()))
     assert os.listdir(temporary) == [], "pip's folder was left behind"
     assert not (curio / "exec-scratch").exists(), "pip's folder was made in exec-scratch"
+
+
+def test_pip_runs_as_the_account_that_asked(
+    monkeypatch, pip_as_the_execution_account, world_traversable_dir,
+):
+    """Where each account runs as a system account of its own, pip's runs
+    for an account's node libraries, its dry run and its install, and the
+    check after them run as that account's own system account with no other
+    group, with HOME and TMPDIR a folder of theirs in ``exec-scratch`` that
+    goes when they end, and USER and LOGNAME naming them."""
+    if not sys.platform.startswith("linux") or os.getuid() != 0:
+        pytest.fail("this run needs Linux and a start by the system's first account, as in the CI image")
+    from utk_curio.sandbox.isolation import exec_folders
+
+    launch = world_traversable_dir()
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(launch))
+    monkeypatch.setenv("CURIO_SHARED_DATA", "./.curio/data/")
+    pip_as_the_execution_account(ASKED_LIB)
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    scratch = exec_folders.scratch_base(str(backend_runtime.shared_data_dir()))
+    started: list[tuple[list[str], dict]] = []
+    run = subprocess.run
+
+    def _recorded(cmd, **kwargs):
+        started.append((list(cmd), kwargs))
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(pip_runner.subprocess, "run", _recorded)
+
+    failures: dict[str, str] = {}
+    installed = provisioning.provision_user_node_deps("41", {ASKED_LIB.dist: ""}, failures)
+
+    assert installed == [ASKED_LIB.dist] and failures == {}, failures
+    assert len(started) >= 4, "a check, a dry run, an install and a check after it"
+    for cmd, kwargs in started:
+        bounds = bounded_exec.bounds_of(cmd)
+        assert bounds is not None, cmd[:3]
+        assert bounds.get("drop") == [ACCOUNT_41, ACCOUNT_41], (bounded_exec.command_of(cmd)[:3], bounds)
+        env = kwargs.get("env") or {}
+        assert env.get("USER") == env.get("LOGNAME") == ACCOUNT_41_NAME, bounded_exec.command_of(cmd)[:3]
+        assert env.get("TMPDIR") == env.get("HOME") and os.path.dirname(env["HOME"]) == scratch, env.get("HOME")
+        assert not os.path.exists(env["HOME"]), "a folder of pip's runs was left behind"
+
+    overlay = backend_runtime.user_node_overlay_dir("41")
+    (overlay / f"{ASKED_LIB.module}.py").write_text(WHO_IMPORTS, encoding="utf-8")
+    said = provisioning.node_overlay_import_failures("41", [ASKED_LIB.dist]).get(ASKED_LIB.dist, "")
+    kind, _, shown = said.partition(": ")
+    assert kind == "RuntimeError", said
+    uid, gid, groups, home, tmpdir, user, logname, home_owner, home_mode = ast.literal_eval(shown)
+    assert (uid, gid, groups) == (ACCOUNT_41, ACCOUNT_41, [])
+    assert (tmpdir, user, logname) == (home, ACCOUNT_41_NAME, ACCOUNT_41_NAME)
+    assert os.path.dirname(home) == scratch and (home_owner, home_mode) == (ACCOUNT_41, 0o700)
+    assert not os.path.exists(home), "the check's folder was left behind"
 
 
 def test_an_item_the_tree_already_holds_stays_as_pips_target_leaves_it(

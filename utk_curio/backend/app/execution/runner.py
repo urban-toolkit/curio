@@ -626,12 +626,13 @@ def run_through_node(
             payload["dataset_formats"] = dict(dataset_formats)
         # The account the run is for, as a play names it: under fork isolation
         # the run reads that account's node libraries, and for an editor the
-        # owner invited, hers after his (``node_exec.library_keys_of``).
+        # owner invited, hers after his (``node_exec.library_keys_of``); a
+        # JavaScript node's Node runs as that account's system account, with
+        # her group too.
         sandbox_key = acting_key or exec_user_key
         if sandbox_key:
             payload["user_key"] = sandbox_key
-        if is_py:
-            payload.update(library_keys_of(owners))
+        payload.update(library_keys_of(owners))
         if secrets:
             # dev/116: the connection keys the candidate names, resolved by the
             # caller in the request thread; the sandbox injects curio_secret().

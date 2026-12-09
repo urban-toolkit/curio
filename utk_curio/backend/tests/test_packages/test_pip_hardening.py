@@ -144,16 +144,17 @@ class TestTheImportCheckRunsAsNodeCode:
     def test_where_node_code_runs_confined_it_runs_as_node_code_does(
         self, runs, tmp_path, monkeypatch, node_code_runs_as,
     ):
-        """Started as pip is, as the execution account, with node code's
-        environment, as node code starts."""
+        """Started as pip is, as the system account of the account it is
+        for, with node code's environment, as node code starts."""
         withheld = _confined_holding_the_backends_own(monkeypatch, node_code_runs_as)
 
-        pip_runner.import_failures_in(["humanize"], str(tmp_path), self.INTERPRETER)
+        with pip_runner.for_account("41"):
+            pip_runner.import_failures_in(["humanize"], str(tmp_path), self.INTERPRETER)
 
         assert runs, "the check never ran"
         for cmd, kwargs in runs:
             bounds = bounded_exec.bounds_of(cmd)
-            assert bounds is not None and bounds.get("drop") == [4242, 4242], cmd[:2]
+            assert bounds is not None and bounds.get("drop") == [2_000_041, 2_000_041], cmd[:2]
             assert bounded_exec.command_of(cmd)[:2] == [self.INTERPRETER, "-c"]
             env = kwargs["env"]
             assert [name for name in withheld if name in env] == []

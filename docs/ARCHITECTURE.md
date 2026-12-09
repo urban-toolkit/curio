@@ -1828,27 +1828,41 @@ be installed fails with the reason and Node does not start; otherwise Node runs
 without it. macOS and Windows have no such filter: on macOS the mark finds a
 process that left the group, and on Windows the kill reaches Node alone.
 
-Node drops to the execution account exactly when an isolated child does:
-under `CURIO_ISOLATION=fork`, with `CURIO_EXEC_USER` naming an account, and with
-the sandbox running as root (`worker._node_account`, read on each run). The
-sandbox looks the account up and hands the wrapper its ids (`--user UID:GID`),
-so the wrapper looks nothing up and starts no process. After the filter it
-drops with the child's own code, `seccomp_filter.drop_privileges`: groups, then
-gid, then uid, then all three uids, all three gids and the empty group list
-checked. A drop that fails ends the wrapper with one line, whatever
-`--required` says, and an account that does not exist stops the run before
-Node starts, as it stops the zygote: Node never runs as root in the account's
-place. Node keeps its network. Its working directory stays the launch folder,
-which it reads and cannot write, and its HOME and TMPDIR are a folder of that
-Node process's own (`worker._node_home`: `exec_folders.new_folder`, `0700`
-and the account's), removed once the run has killed Node and what it started.
-That folder holds a link to each of Curio's DuckDB extensions where
-duckdb-wasm looks ([below](#duckdb-extensions-come-from-this-instance)). Each
-isolated child's `RLIMIT_NPROC` counts every thread of the account, Node's and
-each read's child's too, so the budget the children share holds 256 for each
-Node slot and each read slot as well as for each isolated one
-(`runner.IsolationConfig.from_environment`, `common/exec_pool.js_parallelism`,
-`common/exec_pool.read_parallelism`).
+Node drops exactly when an isolated child does, to the account the child would
+drop to: under `CURIO_ISOLATION=fork`, with `CURIO_EXEC_USER` naming an
+account, and with a sandbox that can switch accounts (`worker._node_account`,
+read on each run). `/execJs` names the account a run is for, and the accounts
+whose files it reads for it, as `/exec` does (`user_key`, `library_keys`), and
+the backend's Play, server runs and dashboard runs send them for a JavaScript
+node as for a Python one (`execution/node_exec.py`). The sandbox takes the
+run's ids from `runner.run_identity` (`isolation/accounts.py`) and hands the
+wrapper its uid and gid, its groups and the limit on its processes
+(`--user UID:GID`, `--groups`, `--nproc`), so the wrapper looks nothing up and
+starts no process. After the filter it sets the child's umask, `077`, and
+`RLIMIT_NPROC`, then drops with the child's own code,
+`seccomp_filter.drop_privileges`: groups, then gid, then uid, then all three
+uids, all three gids and the group list checked. A drop that fails ends the
+wrapper with one line, whatever `--required` says. An execution account that
+does not exist stops the run before Node starts, as it stops the zygote, and
+so does a run that names no account, in `/exec`'s words: Node never runs as
+the sandbox's own account in the account's place. Node keeps its network. Its
+working directory stays the launch folder, which it reads and cannot write.
+Its HOME and TMPDIR are a folder of that Node process's own
+(`worker._node_home`: `exec_folders.new_folder`, `0700` and the account's),
+removed once the run has killed Node and what it started, and its USER and
+LOGNAME are `curio-<uid>`, for a uid with no entry in the system's list of
+users (`accounts.run_environment`). That folder holds a link to each of
+Curio's DuckDB extensions where duckdb-wasm looks
+([below](#duckdb-extensions-come-from-this-instance)). `RLIMIT_NPROC` counts
+every process and thread of a uid, so an account's isolated children, Node
+runs and read children share one budget: 256 for each isolated slot, each
+Node slot and each read slot (`runner.IsolationConfig.from_environment`,
+`common/exec_pool.js_parallelism`, `common/exec_pool.read_parallelism`), or
+`CURIO_EXEC_NPROC`. The zygote's runs of every account keep to that same count
+together: where the sandbox arranges cgroups, it is the `pids.max` of the
+zygote's own cgroup, `nodes/<pid>/` (`node_cgroups.Places`,
+`--cgroup-pids-max`), and
+`docker-compose.deploy.yml` holds the whole stack to 32768 (`pids_limit`).
 
 > [!IMPORTANT]
 > **Implementation status.** The confinement code runs in CI. Three jobs cover
@@ -1994,7 +2008,7 @@ The repository's `package.json` installs autk-db and autk-grammar from npm, each
 
 On every start, `cli/dependencies.py::_ensure_root_node_modules` runs `npm install --prefix <folder>` there, only in a folder that holds Curio's `package.json` and is not a link; otherwise it logs an error and runs no npm.
 
-A JavaScript node imports these packages as the execution account, and the backend's OpenStreetMap loader runs them as root, so they are readable by node code and never writable by it. Under isolation with an execution account, the sandbox's boot opens `.curio/nodejs` and the `node_modules` it reads (`hardening.open_node_packages`): everyone reads them, everyone executes a folder and a file that had execute, group and other lose write, and a mode already right is left alone, so the image's layer is never copied up. Links are skipped. Then `hardening.audit_node_packages` reports what the account could still write, and a hosted instance refuses to start with it.
+A JavaScript node imports these packages as the system account of its run's account, and the backend's OpenStreetMap loader runs them as root, so they are readable by node code and never writable by it. Under isolation with an execution account, the sandbox's boot opens `.curio/nodejs` and the `node_modules` it reads (`hardening.open_node_packages`): everyone reads them, everyone executes a folder and a file that had execute, group and other lose write, and a mode already right is left alone, so the image's layer is never copied up. Links are skipped. Then `hardening.audit_node_packages` reports what the account could still write, and a hosted instance refuses to start with it.
 
 ### DuckDB extensions come from this instance
 
@@ -2018,9 +2032,9 @@ runtimes read that copy:
   `cli/dependencies.py::seed_duckdb_extensions`, which copies them into
   `~/.duckdb/extensions/extensions.duckdb.org/`, where duckdb-wasm looks before
   downloading. Nothing is intercepted there. A JavaScript node whose Node runs
-  as the execution account has a HOME of its own, which
+  as the system account of its run's account has a HOME of its own, which
   `node_runtime.link_duckdb_extensions` gives a link to each file of Curio's
-  copy at the same place; its folders are the account's, so a file the copy
+  copy at the same place; its folders are that account's, so a file the copy
   lacks downloads into them.
 
 Both fall back to the CDN for a file this checkout does not carry, so a newer

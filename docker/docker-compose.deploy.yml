@@ -31,6 +31,12 @@ services:
     cgroup: private
     security_opt:
       - writable-cgroups=true
+    # At most 32768 processes and threads in the stack, its servers' and all
+    # node code's together, whatever the number of accounts: each account's
+    # node code keeps to its own count (RLIMIT_NPROC, which counts each
+    # account's own), and a zygote's runs of every account keep to that same
+    # count together (the pids.max of the cgroups above).
+    pids_limit: 32768
     # The host's GPU, asked for as test-gpu's docker-compose.ci-shards.yml
     # asks: the host's NVIDIA Container Toolkit hands the container the GPU
     # and the driver's libcuda.so.1, which the image's torch runs node code

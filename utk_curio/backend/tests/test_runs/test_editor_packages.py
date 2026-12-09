@@ -568,6 +568,58 @@ def test_an_editors_runs_of_her_dataflow_name_her_node_libraries_after_his_own(c
     }
 
 
+def test_a_javascript_nodes_runs_name_their_account_as_a_python_nodes_do(client, flow, sandbox):
+    """A JavaScript node's runs name the account they are for, and for an
+    editor the owner invited her key after his (``library_keys``), as a
+    Python node's runs do: under fork isolation its Node runs as his system
+    account, and its input is read for him. bob's play and his run on the
+    server of a JavaScript node of alice's dataflow name his key, then hers;
+    alice's and carol's plays name their own key alone. A Solve's or a
+    validation's run of it for bob names his key, then hers."""
+    from utk_curio.backend.app.execution import runner
+    from utk_curio.backend.app.packages import service as packages_services
+    from utk_curio.backend.app.projects import storage as projects_storage
+
+    code = "// # node lines\nreturn 1;\n"
+    spec = projects_storage.read_spec(flow.key, flow.pid)
+    spec["dataflow"]["nodes"].append({
+        "id": "lines", "type": "curio.builtin/js-computation", "content": code, "in": "DEFAULT", "out": "DEFAULT",
+        "goal": "", "x": 0, "y": 0, "metadata": {},
+    })
+    projects_storage.write_spec(flow.key, flow.pid, spec)
+
+    def play(who):
+        resp = client.post("/processJavaScriptCode", json={
+            "code": code, "nodeType": "curio.builtin/js-computation", "dataflowId": flow.pid,
+            "input": {"path": "", "dataType": "str"}, "saveOutputDataset": False,
+        }, headers=_auth(flow.tokens[who]))
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        body = [sent for sent in sandbox.sent if "# node lines" in sent["code"]][-1]
+        return body.get("user_key"), body.get("library_keys")
+
+    assert {who: play(who) for who in ("alice", "bob", "carol")} == {
+        "alice": (flow.key, None), "bob": (_key(flow.people.bob), [flow.key]),
+        "carol": (_key(flow.people.carol), None),
+    }
+
+    sandbox.bodies.clear()
+    body = _server_run(client, flow, sandbox, "bob", "lines")["lines"]
+    assert (body.get("user_key"), body.get("library_keys")) == (_key(flow.people.bob), [flow.key])
+
+    sent: list = []
+
+    def _exec(_endpoint, payload):
+        sent.append(payload)
+        return {"stdout": [], "stderr": "", "output": {"path": f"art-{len(sent)}", "dataType": "str"}}
+
+    runner.run_through_node(flow.key, flow.pid, spec, "lines", exec_fn=_exec,
+                            templates=packages_services.roster_templates(flow.key, flow.pid),
+                            exec_user_key=flow.key, acting_user=flow.people.bob)
+    assert [(payload.get("user_key"), payload.get("library_keys")) for payload in sent] == [
+        (_key(flow.people.bob), [flow.key]),
+    ]
+
+
 def test_an_editors_agent_runs_name_his_node_libraries_then_hers(client, flow, monkeypatch):
     """A Solve's or a validation's run for bob of the node of alice's
     package, whose runner is handed her key as the dataflow's, names his

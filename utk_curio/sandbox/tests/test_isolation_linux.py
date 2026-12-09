@@ -1608,6 +1608,20 @@ def test_a_nodes_place_holds_its_budget_in_place_of_the_address_space_cap(isolat
     assert seen["core"] == 0, seen
 
 
+def test_a_zygotes_places_together_hold_the_process_count_one_accounts_runs_share(isolated_in_places):
+    """The folder of a zygote's places, ``nodes/<its pid>/``, holds the
+    processes and threads of all its runs together to the number each
+    account's runs share (``RLIMIT_NPROC``, ``limits["nproc"]``), whatever
+    the number of accounts whose runs it holds."""
+    from utk_curio.sandbox.isolation import lifecycle
+
+    with open(os.path.join(CGROUP_ROOT, "nodes", str(lifecycle._process.pid), "pids.max")) as handle:
+        held = handle.read().strip()
+    assert held == str(isolated_in_places.limits["nproc"]), (
+        f"the zygote's places together may hold {held} processes, not {isolated_in_places.limits['nproc']}"
+    )
+
+
 #: A node that starts a process of its own, says where it runs, then allocates
 #: ASK_MB and touches every page of it.
 _OVER_ITS_BUDGET = r'''

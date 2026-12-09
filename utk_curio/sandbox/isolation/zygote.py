@@ -839,14 +839,15 @@ def _resolve_execution_identity(user):
     return entry.pw_uid, entry.pw_gid
 
 
-def _make_places(memory_mb):
-    """This zygote's places at *memory_mb* each, or None when it cannot make
+def _make_places(memory_mb, pids_max=None):
+    """This zygote's places at *memory_mb* each, all of them together at
+    *pids_max* processes when it is given, or None when it cannot make
     them; its stdout says which (``node_cgroups.MEMORY_LINE``), and its log
     why not."""
     from utk_curio.sandbox.isolation import node_cgroups
 
     try:
-        places = node_cgroups.Places(memory_mb)
+        places = node_cgroups.Places(memory_mb, pids_max=pids_max)
     except OSError as exc:
         print(f"[zygote] could not make its nodes' cgroups: {exc}", file=sys.stderr, flush=True)
         said = {"limit": node_cgroups.ADDRESS_SPACE, "reason": "places"}
@@ -864,6 +865,8 @@ def main(argv=None):
     parser.add_argument("--require-seccomp", action="store_true")
     parser.add_argument("--cgroup-memory-mb", type=int, default=None,
                         help="give each run a cgroup of its own at this many MB")
+    parser.add_argument("--cgroup-pids-max", type=int, default=None,
+                        help="hold all runs' cgroups together at this many processes")
     args = parser.parse_args(argv)
 
     if not hasattr(os, "fork"):
@@ -871,7 +874,7 @@ def main(argv=None):
 
     uid, gid = _resolve_execution_identity(args.exec_user)
 
-    places = _make_places(args.cgroup_memory_mb) if args.cgroup_memory_mb else None
+    places = _make_places(args.cgroup_memory_mb, args.cgroup_pids_max) if args.cgroup_memory_mb else None
 
     zygote = Zygote(
         args.socket, uid=uid, gid=gid, require_seccomp=args.require_seccomp,

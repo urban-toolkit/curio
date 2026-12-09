@@ -1340,6 +1340,12 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         })
     else:
         endpoint = '/execJs'
+        # The account the run is for, and for an editor the owner invited
+        # hers after it, as a Python node's run names them: under fork
+        # isolation Node runs as that account's system account, and the
+        # node's input is read for it.
+        user_key = exec_user_key(user)
+        body.update({"user_key": user_key, **library_keys_of(owners)})
     t1 = time.perf_counter()
     # The gauge wraps only the sandbox round trip, which is where a node
     # actually spends its time. Counting the surrounding parse and JSON work

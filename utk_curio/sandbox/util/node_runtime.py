@@ -114,8 +114,9 @@ def link_duckdb_extensions(home, *, uid=None, gid=None):
     under the folder *home*, open by descriptor (``exec_folders.Folder``,
     :data:`DUCKDB_EXTENSIONS_HOME`), and return the links' paths.
 
-    For a JavaScript run whose Node runs as the execution account, in a HOME
-    of the run's own (``worker._node_home``): its node loads them as the
+    For a JavaScript run whose Node runs as the system account of the account
+    it is for, in a HOME of the run's own (``worker._node_home``), *uid* and
+    *gid* that account's: its node loads them as the
     sandbox's own Node loads the launcher's copies, and downloads nothing.
     The worker reads a file there with ``readFileSync``, which follows a link.
     The folders made are ``0700`` and *uid*'s and *gid*'s when given, so an
