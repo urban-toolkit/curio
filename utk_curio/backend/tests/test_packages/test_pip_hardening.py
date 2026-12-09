@@ -91,8 +91,14 @@ class TestWheelsArePreferred:
         assert len(calls) <= 2
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX privilege model")
 class TestTheBuildDropsPrivileges:
+    @pytest.fixture(autouse=True)
+    def runs_on_posix(self):
+        """Each test here runs on POSIX, where a build can switch accounts:
+        anywhere else it fails, never skips."""
+        if sys.platform == "win32":
+            pytest.fail("POSIX privilege model")
+
     def test_it_runs_as_the_execution_user_when_one_is_configured(
         self, runs, tmp_path, monkeypatch,
     ):
