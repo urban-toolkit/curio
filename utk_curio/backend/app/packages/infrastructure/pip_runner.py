@@ -1045,9 +1045,16 @@ def import_failures(deps: Iterable[str]) -> dict[str, str]:
 #: ``installed_version`` would answer "not installed" for every one of them and
 #: invent a failure that isn't there. The module-name rule mirrors
 #: :func:`_module_for_distribution`; the one constant they share is passed in
-#: rather than restated.
+#: rather than restated. Its answer goes to a copy of its stdout taken before
+#: it imports any library, and its stdout, the descriptor and ``sys.stdout``,
+#: goes to its stderr: what a library writes as it imports, a banner or a
+#: native library's printf, neither spoils the answer nor hides a failure.
 _TARGET_PROBE_SRC = """
-import importlib, json, re, sys
+import os, sys
+answer = os.fdopen(os.dup(1), "w")
+os.dup2(2, 1)
+sys.stdout = sys.stderr
+import importlib, json, re
 from importlib.metadata import PackageNotFoundError, packages_distributions, version
 
 payload = json.load(sys.stdin)
@@ -1083,7 +1090,8 @@ for name in names:
         importlib.import_module(module)
     except BaseException as exc:
         out[name] = "{}: {}".format(type(exc).__name__, exc)
-print(json.dumps(out))
+answer.write(json.dumps(out))
+answer.close()
 """
 
 
@@ -1107,8 +1115,10 @@ def import_failures_in(deps: Iterable[str], search_path: str,
     not end in its time raises ``PipInstallError`` instead, and a library
     whose own probe gives no answer fails, "its check gave no answer". A
     probe that runs to its end answers whatever it finds, ``{}`` when every
-    library imports (:data:`_TARGET_PROBE_SRC`), so nothing failing never
-    reads as no answer.
+    library imports, whatever a library writes to its stdout as it imports,
+    which goes to the probe's stderr (:data:`_TARGET_PROBE_SRC`): nothing
+    failing never reads as no answer, and a library that writes, then fails
+    to import, is named.
     """
     names = sorted({d for d in deps})
     if not names or not search_path:
@@ -1145,9 +1155,10 @@ def _run_target_probe(names, search_path,
     account it is for is refused before it runs (``bounded_exec``, exit
     126), prints nothing, or prints what is not JSON. A probe that runs to
     its end prints its verdicts whatever they are, ``{}`` when every library
-    imports. In the block of :func:`checks_must_answer`, a probe that cannot
-    start or does not end in its time raises ``PipInstallError`` instead,
-    and :func:`import_failures_in` counts a library whose own probe gave no
+    imports, and nothing else on its stdout. In the block of
+    :func:`checks_must_answer`, a probe that cannot start or does not end in
+    its time raises ``PipInstallError`` instead, and
+    :func:`import_failures_in` counts a library whose own probe gave no
     answer as one that fails.
 
     Where node code runs confined

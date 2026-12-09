@@ -93,6 +93,25 @@ def launch_tree(monkeypatch, tmp_path):
     return tmp_path
 
 
+#: How a library writes to its stdout as it imports: a banner it prints, or
+#: a native part's printf, which writes to the descriptor itself.
+_WRITING_AS_IT_IMPORTS = [
+    pytest.param("print('a banner of the library')", id="it-prints"),
+    pytest.param("import os; os.write(1, b'a banner of its native part')", id="it-writes-to-its-descriptor"),
+]
+
+
+def _a_library_in_the_tree(user_key: str, name: str, code: str) -> None:
+    """The library *name* 1.0 in the account *user_key*'s tree, as pip puts
+    one there, its module *code*."""
+    tree = rt.make_user_node_overlay_dir(user_key)
+    info = tree / f"{name}-1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n", encoding="utf-8")
+    (info / "top_level.txt").write_text(f"{name}\n", encoding="utf-8")
+    (tree / f"{name}.py").write_text(f"{code}\n", encoding="utf-8")
+
+
 class TestWhereTheDepsLand:
 
     def test_without_isolation_they_go_to_the_shared_interpreter(
@@ -304,6 +323,63 @@ class TestIncremental:
         assert [c[0] for c in pip_calls] == ["target"]
         assert sorted(pip_calls[0][1]) == ["humanize", "titlecase"]
         assert outcome.installed == ["humanize", "titlecase"]
+
+    def test_a_check_whose_probe_answers_that_every_library_imports_runs_no_pip(
+        self, isolated, pip_calls, launch_tree, monkeypatch,
+    ):
+        """The probe of the check before an install, where the check must
+        answer (``pip_runner.checks_must_answer``), runs to its end and
+        answers ``{}``: every library imports from the tree or the image, so
+        pip is never asked, and the check after it names nothing."""
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        monkeypatch.setattr(
+            pip_runner.subprocess, "run", lambda args, **kwargs: subprocess.CompletedProcess(args, 0, "{}", ""),
+        )
+        outcome = provisioning.provision_python_deps(
+            "7", "ai.test.demo@1", _Manifest({"humanize": "", "titlecase": ""}),
+        )
+
+        assert pip_calls == [], f"libraries that import were handed to pip: {pip_calls}"
+        assert outcome.import_errors == {}
+
+    @pytest.mark.parametrize("writes", _WRITING_AS_IT_IMPORTS)
+    def test_a_library_that_writes_as_it_imports_and_imports_is_not_handed_to_pip(
+        self, isolated, pip_calls, launch_tree, writes,
+    ):
+        """A library in the account's tree that writes to its stdout as it
+        imports, and imports: the real probe of the check before an install
+        answers that nothing is missing, so pip is never asked, and the check
+        after it names nothing. Read as no answer, it was handed to pip."""
+        _a_library_in_the_tree("7", "printlib", writes)
+
+        outcome = provisioning.provision_python_deps("7", "ai.test.demo@1", _Manifest({"printlib": ""}))
+
+        assert pip_calls == [], f"a library that imports was handed to pip: {pip_calls}"
+        assert outcome.import_errors == {}
+
+    @pytest.mark.parametrize("writes", _WRITING_AS_IT_IMPORTS)
+    def test_a_library_that_writes_as_it_imports_then_fails_is_named_after_an_install(
+        self, isolated, launch_tree, monkeypatch, writes,
+    ):
+        """A library in the account's tree that writes to its stdout as it
+        imports, then fails to import: the real probe of the check after the
+        install names its import error. pip, which installs nothing here,
+        leaves the tree's copy as pip does where its metadata meets the
+        range. Read as no answer, the install read as fine."""
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+        from utk_curio.backend.app.packages.infrastructure.pip_runner import InstallReport
+
+        monkeypatch.setattr(
+            pip_runner, "install_python_deps_to_target",
+            lambda deps, target_dir, **kwargs: InstallReport(installed=[], skipped=sorted(deps)),
+        )
+        _a_library_in_the_tree("7", "brokenprint", f"{writes}; raise ImportError('its native part did not load')")
+
+        outcome = provisioning.provision_python_deps("7", "ai.test.demo@1", _Manifest({"brokenprint": ""}))
+
+        assert outcome.import_errors == {"brokenprint": "ImportError: its native part did not load"}, (
+            f"the install read as fine for a library that does not import: {outcome.import_errors}")
 
 
 class TestTheImagesLibrariesWinInAnAccountsTree:
