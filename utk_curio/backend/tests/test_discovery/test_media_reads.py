@@ -146,14 +146,21 @@ def _the_sandbox_cannot_be_asked(monkeypatch) -> None:
 #: manifest its process left once it ended as it should.
 NOT_NOW = ("no-folder", "no-process", "not-confined", "no-descriptor", "no-descriptor-for-the-result")
 
+#: How, out of open files, the picture a thumbnail's read drew is not
+#: opened: to be sent, or with isolation off to be copied here; the file
+#: this process copies it into; or that copy, read back to be kept.
+PICTURE_NOT_OPENED = ("no-descriptor-for-the-picture", "no-descriptor-for-its-copy", "no-descriptor-to-read-it-back")
+
 
 def _reads_not_made_now(patched, tmp_path, how) -> None:
     """The sandbox makes its reads with its isolation on, and none can be
     made now, as *how* names it (:data:`NOT_NOW`, or for a thumbnail
-    ``no-descriptor-for-the-picture``: out of open files, the picture its
-    read drew is not opened to be sent); *patched* is the monkeypatch that
-    takes this back. Its ``/read`` is answered in this process
-    (``sandbox_reads.answered_here``)."""
+    :data:`PICTURE_NOT_OPENED`); *patched* is the monkeypatch that takes
+    this back. Its ``/read`` is answered in this process
+    (``sandbox_reads.answered_here``). With this process's isolation off,
+    a read it makes itself cannot be made now the same way: its folder not
+    made, or its file, the picture it drew or the copy of that picture not
+    opened."""
     import errno
 
     from utk_curio.sandbox.app import api
@@ -179,8 +186,8 @@ def _reads_not_made_now(patched, tmp_path, how) -> None:
         _held_files_not_opened_now(patched)
     elif how == "no-descriptor-for-the-result":
         _results_not_opened_now(patched)
-    elif how == "no-descriptor-for-the-picture":
-        _pictures_not_opened_now(patched)
+    elif how in PICTURE_NOT_OPENED:
+        _the_picture_not_opened(patched, how, errno.EMFILE)
     else:
         patched.setattr(supervisor.ZygoteClient, "run", no_process if how == "no-process" else not_confined)
 
@@ -243,17 +250,26 @@ def _results_not_opened_now(patched) -> None:
     patched.setattr(output_files, "open_regular_file", open_regular_file)
 
 
-def _pictures_not_opened_now(patched) -> None:
-    """Each read's process ends as it should, leaving in its folder the
-    picture a thumbnail's read draws, a JPEG, and its manifest, which names
-    that picture; the open of the picture to send it meets the error of a
-    process out of open files, ``EMFILE``, and every other file is opened
-    as it was. *patched* takes this back."""
-    import errno
+#: The name of the copy the backend keeps of the picture a thumbnail's read
+#: drew, in a read inbox folder of its own (``media._draw``).
+KEPT_PICTURE = "thumbnail.jpg"
+
+
+def _the_picture_not_opened(patched, how, number) -> None:
+    """A thumbnail's read draws its picture, a JPEG: with isolation on, its
+    process ends as it should, leaving in its folder that picture and its
+    manifest, which names it; with isolation off, the read here draws it.
+    Then, as *how* names it (:data:`PICTURE_NOT_OPENED`), the open of that
+    picture, to send it or to copy it here, the open of the file this
+    process copies it into (``reads.read``'s *into*), or the read of that
+    copy back meets the error *number*; every other file is opened as it
+    was. *patched* takes this back."""
+    import builtins
     import json
 
     from PIL import Image
 
+    from utk_curio.backend.app import reads as backend_reads
     from utk_curio.sandbox.isolation import supervisor
     from utk_curio.sandbox.isolation.child import RESULT_FILENAME
     from utk_curio.sandbox.reads import media
@@ -262,7 +278,6 @@ def _pictures_not_opened_now(patched) -> None:
     drawn = io.BytesIO()
     Image.new("RGB", (8, 8), GREEN).save(drawn, "JPEG")
     picture = drawn.getvalue()
-    real_open_regular_file = output_files.open_regular_file
 
     def a_picture_left(_client, request, **_kwargs):
         folder = request["scratch_dir"]
@@ -274,13 +289,33 @@ def _pictures_not_opened_now(patched) -> None:
             ]}, manifest)
         return 0, None, False
 
-    def open_regular_file(path, *args, **kwargs):
-        if os.path.basename(os.fspath(path)) == media.THUMBNAIL_FILE:
-            raise OSError(errno.EMFILE, "Too many open files")
-        return real_open_regular_file(path, *args, **kwargs)
-
     patched.setattr(supervisor.ZygoteClient, "run", a_picture_left)
-    patched.setattr(output_files, "open_regular_file", open_regular_file)
+    if how == "no-descriptor-for-the-picture":
+        real_open_regular_file = output_files.open_regular_file
+
+        def open_regular_file(path, *args, **kwargs):
+            if os.path.basename(os.fspath(path)) == media.THUMBNAIL_FILE:
+                raise OSError(number, os.strerror(number))
+            return real_open_regular_file(path, *args, **kwargs)
+
+        patched.setattr(output_files, "open_regular_file", open_regular_file)
+    elif how == "no-descriptor-for-its-copy":
+        def opened(path, *args, **kwargs):
+            if os.path.basename(os.fspath(path)) == KEPT_PICTURE:
+                raise OSError(number, os.strerror(number))
+            return builtins.open(path, *args, **kwargs)
+
+        # The module's own name is looked up before the builtin.
+        patched.setattr(backend_reads, "open", opened, raising=False)
+    else:
+        real_read_bytes = Path.read_bytes
+
+        def read_bytes(self):
+            if self.name == KEPT_PICTURE and self.parent.parent.name == "read-inbox":
+                raise OSError(number, os.strerror(number))
+            return real_read_bytes(self)
+
+        patched.setattr(Path, "read_bytes", read_bytes)
 
 
 # ── thumbnails ─────────────────────────────────────────────────────────────
@@ -414,15 +449,16 @@ def test_a_thumbnail_whose_read_ends_without_a_result_is_not_asked_for_again(
     assert words in res.get_data(as_text=True), res.data[:300]
 
 
-@pytest.mark.parametrize("how", (*NOT_NOW, "no-descriptor-for-the-picture"))
+@pytest.mark.parametrize("how", (*NOT_NOW, *PICTURE_NOT_OPENED))
 def test_a_thumbnail_whose_read_cannot_be_made_now_answers_503(
     client, auth, app, discovery_dir, tmp_path, monkeypatch, how,
 ):
     """With isolation on, a thumbnail whose read the sandbox cannot make
     now, its folder or its process not made, its process not confined, or,
     out of open files, its file or its result not opened, or the picture it
-    drew not opened to be sent, answers 503, as one the sandbox cannot be
-    asked for: it can be drawn later."""
+    drew not opened to be sent, nor the copy this process keeps of it to be
+    written or read back, answers 503, as one the sandbox cannot be asked
+    for: it can be drawn later."""
     dataset, row = _a_collection(
         client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
     )
@@ -434,6 +470,49 @@ def test_a_thumbnail_whose_read_cannot_be_made_now_answers_503(
 
     assert res.status_code == 503, res.data[:300]
     assert asked == ["media.thumbnail"], f"the reads the sandbox was asked for: {asked}"
+
+
+@pytest.mark.parametrize("how", ("no-folder", "no-descriptor", *PICTURE_NOT_OPENED))
+def test_a_thumbnail_whose_read_cannot_be_made_here_now_answers_503(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, how,
+):
+    """With isolation off, a thumbnail whose read this process cannot make
+    now, its folder not made, or, out of open files, its file or the
+    picture it drew not opened, nor the copy it keeps of that picture to be
+    written or read back, answers 503, as with isolation on: it can be
+    drawn later."""
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
+    )
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    _reads_not_made_now(monkeypatch, tmp_path, how)
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert res.status_code == 503, res.data[:300]
+    assert "cannot be drawn now" in res.get_data(as_text=True), res.data[:300]
+
+
+@pytest.mark.parametrize("how", PICTURE_NOT_OPENED)
+def test_a_thumbnail_whose_picture_cannot_be_opened_for_a_reason_of_its_own_answers_415(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, how,
+):
+    """With isolation off, a thumbnail whose picture, or the copy this
+    process keeps of it, cannot be opened for a reason of its own, an input
+    or output error, answers 415, as a picture that could not be drawn: only
+    an open that cannot be made now answers 503."""
+    import errno
+
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
+    )
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    _the_picture_not_opened(monkeypatch, how, errno.EIO)
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert res.status_code == 415, res.data[:300]
+    assert os.strerror(errno.EIO) in res.get_data(as_text=True), res.data[:300]
 
 
 # ── what a collection's files say of themselves ────────────────────────────

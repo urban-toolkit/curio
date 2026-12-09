@@ -29,6 +29,7 @@ files it reads for it, or None on purpose.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -76,7 +77,9 @@ def read(kind, files, options=None, *, into=None, account=FOR_THE_REQUEST, owner
 
     Raises ``reads.ReadRefused`` with the status and words a read answered
     with, 503 ``runner-unavailable`` for one that could not be made now
-    (:func:`not_made_now`); for one that ended without a result,
+    (:func:`not_made_now`), among them one whose file this process could
+    not open now to copy it to *into* (:func:`made_file_opened_now`); for
+    one that ended without a result,
     ``reads.ReadFailed`` when this process made it, and
     ``reads.ReadRefused``, 500 ``read-stopped`` or ``read-failed``, when the
     sandbox did (:func:`ended_without_a_result` tells either); and
@@ -118,12 +121,15 @@ def not_made_now(failed) -> bool:
     be made now, which asking again later can make: the sandbox's refusal
     with a 5xx status but for a read that ended without a result
     (:func:`ended_without_a_result`), so 503 ``runner-unavailable`` among
-    them, the answer of a read one of whose files could not be taken open
-    now (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files among the
-    reasons), with isolation on as with it off, and with isolation on, of
-    one whose folder or process the sandbox could not make, whose process
-    it could not confine, or whose result or the file it made it could not
-    open now. It says nothing of the files the read was to read: a
+    them, the answer of a read whose folder could not be made, or one of
+    whose files could not be taken open now
+    (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files among the
+    reasons), and the refusal of one whose file, or the copy of it, this
+    process could not open now (:func:`made_file_opened_now`), with
+    isolation on as with it off, and with isolation on, of one whose process
+    the sandbox could not make or confine, or whose result or the file it
+    made it could not open now. It says nothing of the files the read was
+    to read: a
     thumbnail answers 503 for it (``media._not_drawn``), an add fails on it
     (``index_collection._probed``), and a cache leaves the files' details
     for a later cache (``cache_collection._read_cached_details``)."""
@@ -164,22 +170,44 @@ def _made_for(kind, account, owners=()) -> tuple:
 
 def _read_here(kind, files, options, into):
     """:func:`read` with isolation off: the sandbox's own read, made in this
-    process (``sandbox/reads``)."""
+    process (``sandbox/reads``), the file it made copied to *into*
+    (:func:`made_file_opened_now`)."""
     from utk_curio.sandbox import reads
 
     result = reads.read(kind, [_input_of(entry) for entry in files], options)
     try:
         if into is not None and result.files:
-            with result.open(result.files[0]) as source, open(into, "wb") as target:
+            with made_file_opened_now(), result.open(result.files[0]) as source, open(into, "wb") as target:
                 shutil.copyfileobj(source, target, CHUNK_BYTES)
         return result.json
     finally:
         result.close()
 
 
+@contextlib.contextmanager
+def made_file_opened_now():
+    """A block that opens the file a read made, or this process's copy of
+    it, and reads or writes it: an error of an open that cannot be made now
+    (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files or memory) is
+    raised as a read that cannot be made now is, 503 ``runner-unavailable``
+    (``reads.not_opened_now``), as the sandbox answers for a file a read
+    made that it cannot open now to send (``api._streamed``): it says
+    nothing of the files the read was to read. Any other error is raised as
+    it is."""
+    from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, not_opened_now
+
+    try:
+        yield
+    except OSError as unopened:
+        if unopened.errno not in CANNOT_OPEN_NOW:
+            raise
+        raise not_opened_now("What this read made", unopened) from unopened
+
+
 def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
     """:func:`read` with isolation on: the sandbox's ``/read``, made for
-    *account* and *owners* (:func:`_made_for`)."""
+    *account* and *owners* (:func:`_made_for`), the file it sends written to
+    *into* (:func:`made_file_opened_now`)."""
     from utk_curio.backend.app.execution import sandbox_client
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
@@ -201,7 +229,7 @@ def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
             return _json_of(response).get("json")
         if into is None:
             raise ReadFailed("This read wrote a file that nothing asked for.")
-        with open(into, "wb") as target:
+        with made_file_opened_now(), open(into, "wb") as target:
             for chunk in response.iter_content(CHUNK_BYTES):
                 target.write(chunk)
         return json.loads(response.headers[ANSWER_HEADER] or "null")

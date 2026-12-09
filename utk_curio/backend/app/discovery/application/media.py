@@ -542,8 +542,10 @@ def _draw(found: Located, variant: str, *, account) -> bytes:
     (:func:`_held_source`): an image itself, a raster's bands, a video's
     frame or a recording's spectrogram, in a process of its own while
     isolation is on, else in this one, made for *account*. A refusal says
-    why in the words a page shows (:func:`_not_drawn`); a picture that is
-    not a JPEG is not kept."""
+    why in the words a page shows (:func:`_not_drawn`), the refusal of a
+    picture this process cannot open now to read it back among them
+    (``reads.made_file_opened_now``); a picture that is not a JPEG is not
+    kept."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
@@ -554,7 +556,8 @@ def _draw(found: Located, variant: str, *, account) -> bytes:
         try:
             drawn = folder / "thumbnail.jpg"
             reads.read("media.thumbnail", [source], {"kind": kind}, into=drawn, account=account)
-            picture = drawn.read_bytes()
+            with reads.made_file_opened_now():
+                picture = drawn.read_bytes()
         except ReadRefused as refused:
             raise _not_drawn(found, refused) from None
         except ReadFailed as failed:

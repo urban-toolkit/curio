@@ -19,12 +19,12 @@ process ended without a result: :class:`ReadStopped` when it was stopped,
 over its memory budget among others. A read that cannot be made now is
 refused 503 ``runner-unavailable``, as a read is when the zygote cannot
 start (``api._read_isolation``): it says nothing of the files the read was
-to read. That is a read one of whose files cannot be taken open now
-(:func:`held_file`; :data:`CANNOT_OPEN_NOW`: out of open files or memory,
-or a bucket's mount gone), with isolation on as with it off, and with
-isolation on, one whose folder or process is not made, whose process is
-not confined, or whose result cannot be opened now. A route that sends a
-file a read made answers so too when it cannot open that file now
+to read. That is a read whose folder is not made, or one of whose files
+cannot be taken open now (:func:`held_file`; :data:`CANNOT_OPEN_NOW`: out
+of open files or memory, or a bucket's mount gone), with isolation on as
+with it off, and with isolation on, one whose process is not made or not
+confined, or whose result cannot be opened now. A route that sends a file
+a read made answers so too when it cannot open that file now
 (``api._streamed``).
 """
 from __future__ import annotations
@@ -494,12 +494,17 @@ STAGED_FILE = "staged-file"
 def _read_here(kind, inputs, options) -> ReadResult:
     """:func:`read` with isolation off: the kind's function in this process,
     on the inputs as this process reads them. An input that cannot be read is
-    the read's refusal, as it is in a child (:func:`run_in_a_child`)."""
+    the read's refusal, as it is in a child (:func:`run_in_a_child`), and a
+    read whose folder cannot be made is refused 503 ``runner-unavailable``,
+    as one made in a child is (:func:`_read_in_a_child`)."""
     from utk_curio.sandbox.isolation import supervisor
     from utk_curio.sandbox.util.parsers import _shared_data_dir
     from utk_curio.sandbox.util.rasters import close_datasets
 
-    folder = supervisor.make_scratch_dir(str(_shared_data_dir()))
+    try:
+        folder = supervisor.make_scratch_dir(str(_shared_data_dir()))
+    except OSError as exc:
+        raise ReadRefused(503, "runner-unavailable", f"Could not make a folder for this read: {exc}") from exc
     files = [item["path"] for item in inputs if "path" in item]
     done = False
     try:
