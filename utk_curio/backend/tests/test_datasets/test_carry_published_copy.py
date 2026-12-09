@@ -431,6 +431,31 @@ def test_an_owners_apply_of_a_collection_from_an_editor_not_handed_over_yet_says
     assert not (_media(TO) / "objects" / COLLECTION).exists(), "a refused Apply left cached files in her store"
 
 
+def test_an_owners_apply_of_a_collection_into_her_account_not_handed_over_yet_says_so_and_keeps_nothing(
+    confined, monkeypatch,
+):
+    """An owner's Apply of a collection of an invited editor, into her
+    account whose folder the server's start has not handed to her system
+    account yet, refuses with 409, in words that say so: what her cache
+    holds of it is never read as none, so no other check answers first, the
+    room of her cache, which holds no more, among them, and she holds
+    neither the collection's folder nor a cached file of it."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+    cached = _media(FROM) / "objects" / COLLECTION
+    cached.mkdir(parents=True)
+    (cached / f"{FILE_ID}.jpg").write_bytes(FRAME)
+    _collection(FROM)
+    _not_handed_over_yet(TO, confined)
+    monkeypatch.setenv("CURIO_MEDIA_CACHE_MAX_GB", "0")
+
+    refused = _an_owners_apply([f"{COLLECTION}@1"], COLLECTION, "Survey", format="collection")
+
+    assert refused == ("FilesNotCopied", 409, f"The files of Survey{NOT_HANDED_OVER}"), refused
+    assert not dataset_dir(TO, f"{COLLECTION}@1").exists(), "a refused Apply left the collection in her store"
+    assert not (_media(TO) / "objects" / COLLECTION).exists(), "a refused Apply left cached files in her store"
+
+
 def test_an_add_into_an_account_not_handed_over_yet_says_so_and_puts_nothing(confined, tmp_path):
     """An add of a published dataset into an account whose folder the
     server's start has not handed to its system account yet refuses with
