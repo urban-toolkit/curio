@@ -119,7 +119,8 @@ export const DatasetCard: React.FC<DatasetCardProps> = ({
         <button
           type="button"
           className={`${styles.cardAvatar} ${formatAvatarClass(dataset.format)} ${styles.cardAvatarButton}`}
-          data-tooltip={detailsLabel}
+          /* Short: the name is in its accessible name. */
+          data-tooltip="View details"
           aria-label={detailsLabel}
           onClick={() => onOpenDetails?.(dataset)}
         >
@@ -129,6 +130,7 @@ export const DatasetCard: React.FC<DatasetCardProps> = ({
             size="md"
             title={detailsLabel}
             decorative
+            tooltip={false}
           />
         </button>
         {onOpenDetails ? (

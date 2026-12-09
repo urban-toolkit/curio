@@ -2,12 +2,10 @@
  * Where the one Curio tooltip goes, and how large it may grow (TooltipLayer).
  *
  * Pure: the target's box on screen, the tooltip's size and the window's in,
- * a place out. Above the target, centered on it, TOOLTIP_GAP px away; below
- * it when there is no room above; shifted to stay TOOLTIP_MARGIN px inside the
- * window. The tool rail's buttons and its palette rows, and the agent chat's
- * rail and the rows of its group's list, open it to the right.
- * A chart's data tooltip goes where the pointer is, by the same rules, the
- * pointer standing for a target of no size.
+ * a place out. One way for every tooltip: above the target, centered on it,
+ * TOOLTIP_GAP px away; below it when there is no room above; shifted to stay
+ * TOOLTIP_MARGIN px inside the window. A chart's data tooltip goes where the
+ * pointer is, by the same rules, the pointer standing for a target of no size.
  *
  * The tooltip is drawn on document.body from these on-screen boxes, so the
  * canvas's zoom never scales it.
@@ -23,10 +21,10 @@ export const TOOLTIP_TEXT_MAX_WIDTH = 320;
 export const TOOLTIP_PREVIEW_MAX_WIDTH = 480;
 export const TOOLTIP_PREVIEW_MAX_HEIGHT = 360;
 
-/** Which side of its target a tooltip asks for: `data-tooltip-side`. */
-export type TooltipSide = "top" | "right" | "pointer";
+/** What a tooltip is placed from: its target, or the pointer for a chart's marks (`data-tooltip-side="pointer"`). */
+export type TooltipSide = "top" | "pointer";
 /** Where it went. */
-export type TooltipPlacement = "top" | "bottom" | "right";
+export type TooltipPlacement = "top" | "bottom";
 
 /** A box on screen, as getBoundingClientRect gives one. */
 export interface TooltipBox {
@@ -60,13 +58,6 @@ export function placeTooltip({
   side?: TooltipSide;
   pointer?: { x: number; y: number } | null;
 }): { left: number; top: number; placement: TooltipPlacement } {
-  if (side === "right") {
-    return {
-      left: target.left + target.width + TOOLTIP_GAP,
-      top: inside(target.top + target.height / 2 - size.height / 2, size.height, viewport.height),
-      placement: "right",
-    };
-  }
   const anchor = side === "pointer" && pointer ? { left: pointer.x, top: pointer.y, width: 0, height: 0 } : target;
   const left = inside(anchor.left + anchor.width / 2 - size.width / 2, size.width, viewport.width);
   const above = anchor.top - TOOLTIP_GAP - size.height;

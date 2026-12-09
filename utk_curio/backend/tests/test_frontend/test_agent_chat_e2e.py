@@ -65,14 +65,14 @@ from .utils import (
     install_session_cookie,
     leave_agent_badge,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     script_agent_replies,
     show_run_details,
     stub_db_user,
     use_scripted_llm,
 )
+
+pytestmark = pytest.mark.accounts
 
 SCREENSHOT_STEM = "agent-run"
 CHANGE_STEM = "agent-change-card"
@@ -288,8 +288,6 @@ class TestAgentChatGallery:
         "spec", [m for m in builtin.list_builtin_manifests() if m.catalog.listed], ids=_spec_id,
     )
     def test_agent_chat_panel_baseline(self, spec, agent_chat_session):
-        require_project_page()
-        require_user_auth()
         page = agent_chat_session["page"]
         backend, token = agent_chat_session["backend"], agent_chat_session["token"]
 
@@ -441,8 +439,6 @@ class TestAgentChangeCard:
     def test_a_change_lands_with_the_reply_and_its_undo_puts_the_code_back(
         self, page, frontend_server, current_server,
     ):
-        require_project_page()
-        require_user_auth()
         spec = next(
             s for s in builtin.list_builtin_manifests()
             if s.agent_id == "agent.curio.node-builder"
@@ -572,8 +568,6 @@ class TestNodeAttachedChatHeader:
     def test_the_header_names_the_node_and_keeps_the_ids_on_the_tooltip(
         self, agent_chat_session,
     ):
-        require_project_page()
-        require_user_auth()
         assert "canvas" not in _kinds(self.SPEC), (
             f"{self.SPEC.agent_id} attaches to the canvas; this test needs an "
             "agent that never does"
@@ -630,8 +624,6 @@ class TestEscapeOnMoreLeavesTheChatOpen:
     COORD = "agent.curio.dataflow-builder@1"
 
     def test_escape_closes_more_and_the_chat_stays_open(self, agent_chat_session):
-        require_project_page()
-        require_user_auth()
         spec = next((m for m in builtin.list_builtin_manifests() if m.dir_name == self.COORD), None)
         assert spec is not None, f"no built-in agent {self.COORD}"
         page = agent_chat_session["page"]
@@ -676,8 +668,6 @@ class TestNativeToolCall:
     ):
         from utk_curio.backend.app.agents.application import tools
 
-        require_project_page()
-        require_user_auth()
         spec = next(s for s in builtin.list_builtin_manifests() if s.agent_id == "agent.curio.node-builder")
         leg, tool, replies = _native_replies(spec)
         assert (leg, tool) == ("mint", "node.create"), (

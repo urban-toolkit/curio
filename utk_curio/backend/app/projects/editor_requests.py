@@ -491,7 +491,10 @@ def apply(user, project_id: str, kind_name: str, request_id: str) -> dict[str, A
     (:data:`ASKER_LEFT`): a node whose source waited for it waits no longer,
     as no one can answer it now. One the kind cannot apply
     (``kind.refusal`` names why) comes back to her review with a 409 that says
-    why, and the kind takes back what this Apply did."""
+    why, and what this Apply did stays or goes as the kind's Apply says
+    (``packages/application/editor_requests.apply``,
+    ``datasets/application/editor_requests.apply``): a dataset's keeps the
+    folders it copied whole where only its add to the dataflow failed."""
     kind = kind_of(kind_name)
     flow = Dataflow(user, project_id, kind.ITEMS)
     _owners_alone(flow)

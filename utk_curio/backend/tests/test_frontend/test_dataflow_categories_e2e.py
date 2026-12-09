@@ -18,8 +18,6 @@ from playwright.sync_api import expect
 
 from .utils import (
     project_card,
-    require_project_page,
-    require_user_auth,
     save_dataflow,
     signup_e2e_user,
     wait_for_projects_page,
@@ -30,7 +28,7 @@ if TYPE_CHECKING:
 
 
 #: Needs the shipped dataflows, which ``--with-examples`` seeds.
-pytestmark = pytest.mark.examples
+pytestmark = [pytest.mark.examples, pytest.mark.accounts]
 
 FIXTURE = "interaction-vega-autark"
 
@@ -47,8 +45,6 @@ def _rail_entry(page, label: str, count: int):
 
 
 def _sign_up(page, frontend_server: str) -> None:
-    require_user_auth()
-    require_project_page()
     username = f"categories_{uuid.uuid4().hex[:10]}"
     signup_e2e_user(page, frontend_server, name="Categories User", username=username)
     wait_for_projects_page(page, timeout=30000)

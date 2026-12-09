@@ -27,19 +27,21 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     REPO_ROOT,
     api_json,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_dataflow,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: The Spatial Join's code, its template's source.
 JOIN_SOURCE = os.path.join(REPO_ROOT, "packages", "curio.builtin@1", "sources", "spatial-join.py")
@@ -93,8 +95,6 @@ def test_the_spatial_join_settings_are_live_after_the_load(
 ):
     """#576: the operation and the output, as the spec saved them before the
     join had code, in its two widgets, and the template's code beside them."""
-    require_project_page()
-    require_user_auth()
 
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
@@ -195,9 +195,6 @@ def test_the_node_settings_config_is_live_after_the_load_and_survives_a_save(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,

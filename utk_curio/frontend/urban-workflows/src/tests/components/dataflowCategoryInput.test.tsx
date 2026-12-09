@@ -5,6 +5,7 @@ import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import DataflowCategoryInput from "../../components/projects/DataflowCategoryInput";
 import { TrillGenerator } from "../../TrillGenerator";
+import { getByTooltip } from "../_support/tooltips";
 
 const CATEGORIES = {
   source: "example" as const,
@@ -22,6 +23,10 @@ describe("DataflowCategoryInput", () => {
     expect(screen.queryByRole("button", { name: "Remove Autark" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove Geometries" })).toBeNull();
 
+    // The × says on hover what it removes, not the chip's own words around it.
+    expect(getByTooltip(document.body, "Remove Greenery")).toBe(
+      screen.getByRole("button", { name: "Remove Greenery" }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Remove Greenery" }));
     expect(onChange).toHaveBeenCalledWith({});
   });

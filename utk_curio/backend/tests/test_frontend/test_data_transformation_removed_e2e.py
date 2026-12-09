@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .test_compare_scenarios_removed_e2e import _node, _opened_as
 from .utils import (
     dismiss_toasts,
@@ -29,8 +31,6 @@ from .utils import (
     open_tools_palette,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     stub_login_and_enter_workflow,
     wait_for_node_settled,
@@ -38,6 +38,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: The types a saved Data Transformation node carries: a node made in code
 #: wrote the first, one dropped from the palette the second.
@@ -77,8 +79,6 @@ def _spec() -> dict:
 def _enter(page, app_frontend, current_server, *, prefix: str, spec: dict | None = None) -> None:
     """Sign in as a fresh owner, on the canvas of a fresh dataflow saved as
     *spec* (an empty one by default)."""
-    require_project_page()
-    require_user_auth()
     stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,

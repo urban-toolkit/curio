@@ -69,7 +69,6 @@ export const ModelPaletteRow = memo(function ModelPaletteRow({
         onDragEnd={() => endModelCardDrag()}
         aria-label="Drag onto a node that runs a model"
         data-tooltip="Drag onto a node that runs a model"
-        data-tooltip-side="right"
       >
         <FontAwesomeIcon icon={faBrain} className={rowStyles.avatarIcon} />
       </div>
@@ -78,7 +77,6 @@ export const ModelPaletteRow = memo(function ModelPaletteRow({
         className={packageStyles.packageKindRowMeta}
         onClick={selectOnCanvas}
         data-tooltip={model.description || model.name}
-        data-tooltip-side="right"
       >
         <span className={packageStyles.packageKindRowLabel}>{model.name}</span>
         <span className={rowStyles.modelId} data-curio-code="true">{model.dirName}</span>

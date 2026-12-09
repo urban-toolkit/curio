@@ -2,7 +2,8 @@
  * Who is here, in the canvas's dock (`AgentDock`, `PeopleHere`,
  * `providers/collab/people.ts`): each other person in the dataflow's room,
  * read from its doc's awareness, as a chip of an agent's shape with their
- * initials in their color, then the Activity button at the row's end. A chip's
+ * initials in their color (a guest tab's reads G and its number), then the
+ * Activity button at the row's end. A chip's
  * tooltip names the person, their role and the node they are editing, and a
  * click moves the view to where they point (`pointer`, in flow coordinates).
  * Your own chip is not shown, so with nobody else and no canvas agent the dock
@@ -37,7 +38,7 @@ import { DataflowDocContext } from "../../providers/collab/docContext";
 import { NotebookViewContext } from "../../providers/flow/notebookViewContext";
 import { PARTICIPANT_COLORS, othersOf, participantColor, remoteCursorStyle } from "../../providers/collab/presence";
 import { CursorTracker, pointerOf } from "../../providers/collab/cursors";
-import { initialsOf, peopleOf, samePeople } from "../../providers/collab/people";
+import { initialsOf, lettersOf, peopleOf, samePeople } from "../../providers/collab/people";
 
 // The room: Ana, this tab's account, owns the dataflow; Ben edits; Cal watches.
 const ANA = { user_id: 7, username: "ana", name: "Ana Owner", participant_id: "p-ana", role: "owner" };
@@ -344,7 +345,7 @@ describe("every tab of the shared guest account is someone in the dock", () => {
 
     expect(namesAndColors({ participantId: "p-guest-1", userId: 3 })).toEqual([["Shared Guest 2", PARTICIPANT_COLORS[1]]]);
     const first = dock();
-    expect(labelsAndInitials()).toEqual([["Shared Guest 2 (watcher)", "S2"]]);
+    expect(labelsAndInitials()).toEqual([["Shared Guest 2 (watcher)", "G2"]]);
     expect(chips()[0]).toHaveStyle({ color: PARTICIPANT_COLORS[1] });
     // Its cursor on the canvas and in the code editors says the same.
     const cursors = new CursorTracker().read(othersOf(mine), 0);
@@ -359,7 +360,7 @@ describe("every tab of the shared guest account is someone in the dock", () => {
 
     expect(namesAndColors({ participantId: "p-guest-2", userId: 3 })).toEqual([["Shared Guest 1", PARTICIPANT_COLORS[0]]]);
     dock();
-    expect(labelsAndInitials()).toEqual([["Shared Guest 1 (watcher)", "S1"]]);
+    expect(labelsAndInitials()).toEqual([["Shared Guest 1 (watcher)", "G1"]]);
     expect(chips()[0]).toHaveStyle({ color: PARTICIPANT_COLORS[0] });
   });
 
@@ -375,8 +376,8 @@ describe("every tab of the shared guest account is someone in the dock", () => {
     ]);
     dock();
     expect(labelsAndInitials()).toEqual([
-      ["Shared Guest 1 (watcher)", "S1"],
-      ["Shared Guest 2 (watcher)", "S2"],
+      ["Shared Guest 1 (watcher)", "G1"],
+      ["Shared Guest 2 (watcher)", "G2"],
     ]);
   });
 
@@ -410,6 +411,39 @@ describe("who is who, read from awareness", () => {
     expect(["Ana Owner", "Ana María López", "alice", "  ", "Émile zola"].map(initialsOf)).toEqual([
       "AO", "AL", "A", "?", "ÉZ",
     ]);
+  });
+
+  test("a part of a name in brackets is left out, and each word gives its first letter or digit", () => {
+    expect([
+      "Workflow Tester (alice)",
+      "Ana López (UIC)",
+      "Ana López [UIC]",
+      "'Quoted' Name",
+      "Team 7",
+      // A word with no letter or digit, such as an emoji, gives none.
+      "Ana López 😀",
+      "Ana María López",
+      "José",
+      "Élodie",
+    ].map(initialsOf)).toEqual(["WT", "AL", "AL", "QN", "T7", "AL", "AL", "J", "É"]);
+    // A name all in brackets reads without them; one with no letter or digit
+    // reads "?".
+    expect(["(alice)", "😀", "", "   "].map(initialsOf)).toEqual(["A", "?", "?", "?"]);
+  });
+
+  test("a chip's letters are G and its number for a guest tab, whatever the guest account is named, and the name's initials for anyone else", () => {
+    expect([
+      lettersOf("Shared Guest 2", { guest_number: 2 }),
+      lettersOf("Lab Visitor 12", { guest_number: 12 }),
+      lettersOf("Ana Owner", { guest_number: null }),
+      lettersOf("Ana Owner", {}),
+      lettersOf("Ana Owner", null),
+      // Only a whole number above zero is a guest tab's number.
+      lettersOf("Shared Guest", { guest_number: 0 }),
+      lettersOf("Shared Guest", { guest_number: -1 }),
+      lettersOf("Shared Guest", { guest_number: 1.5 }),
+      lettersOf("Shared Guest", { guest_number: "2" }),
+    ]).toEqual(["G2", "G12", "AO", "AO", "AO", "SG", "SG", "SG", "SG"]);
   });
 
   test("a pointer is two numbers; anything else is none", () => {

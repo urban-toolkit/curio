@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 
 // DatasetConnectionBadge pulls in FlowProvider and, through it, the registry
 // and vega/vega-lite (ESM jest's transform does not handle). The badge is not
@@ -9,7 +9,10 @@ jest.mock("../../components/datasets/catalog/DatasetConnectionBadge", () => ({
 }));
 import { DatasetCard } from "../../components/datasets/catalog/DatasetCard";
 import type { DatasetCardProps } from "../../components/datasets/catalog/DatasetCard";
+import { TooltipLayer } from "../../components/tooltip/TooltipLayer";
+import { resetTooltipStore } from "../../components/tooltip/tooltipStore";
 import type { DatasetCatalogItem } from "../../services/datasetCatalog/datasetCatalogTypes";
+import { restOn, tooltipOnScreen } from "../_support/tooltipHover";
 
 /**
  * Covers which actions a dataset card offers.
@@ -101,5 +104,38 @@ describe("DatasetCard primary action copy", () => {
       screen.getByRole("button", { name: "Remove from project" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Uninstall" })).toBeNull();
+  });
+});
+
+describe("DatasetCard square", () => {
+  test("says View details in a tooltip", () => {
+    renderCard(card(), { onOpenDetails: jest.fn() });
+    const square = screen.getByRole("button", { name: "View Trips (CSV) details" });
+    expect(square).toHaveAttribute("data-tooltip", "View details");
+  });
+
+  describe("under the pointer", () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+      resetTooltipStore();
+    });
+
+    afterEach(() => {
+      act(() => resetTooltipStore());
+      cleanup();
+      jest.useRealTimers();
+    });
+
+    // The layer takes a tooltip's words from the nearest element that asks,
+    // and the icon fills the square: an icon that asked too would hold the
+    // pointer's tooltip, and the square's would show only to the keyboard.
+    test("the pointer on the icon in the square reads View details", async () => {
+      render(<TooltipLayer />);
+      renderCard(card(), { onOpenDetails: jest.fn() });
+      const square = screen.getByRole("button", { name: "View Trips (CSV) details" });
+      expect(square.querySelector("[data-tooltip], [data-tooltip-content]")).toBeNull();
+      await restOn(square.firstElementChild!);
+      expect(tooltipOnScreen()?.textContent).toBe("View details");
+    });
   });
 });

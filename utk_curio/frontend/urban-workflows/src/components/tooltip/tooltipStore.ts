@@ -7,9 +7,9 @@
  * One tooltip at a time. It shows TOOLTIP_SHOW_DELAY_MS after the pointer
  * rests on what it describes, each move starting the wait again, and at once
  * while another is open or within TOOLTIP_WARM_MS of one closing. It hides
- * TOOLTIP_HIDE_DELAY_MS after the pointer leaves, so the pointer can move onto
- * it, and at once on hide(). A tooltip the keyboard's focus or a held touch
- * opened is not the pointer's to close.
+ * TOOLTIP_HIDE_DELAY_MS after the pointer leaves what it describes, and at
+ * once on hide(). A tooltip the keyboard's focus or a held touch opened is
+ * not the pointer's to close.
  */
 import type React from "react";
 import type { TooltipBox, TooltipSide } from "./tooltipPlacement";
@@ -72,6 +72,7 @@ export interface TooltipRequest {
   anchorElement?: Element | null;
   /** The box it is placed from, read each time it is placed. */
   anchor: () => TooltipBox | null;
+  /** From *anchor*, the one way every tooltip opens, or at *pointer* for a chart's marks. */
   side: TooltipSide;
   /** Where the pointer is, for a tooltip that goes there. */
   pointer: { x: number; y: number } | null;
@@ -200,26 +201,21 @@ export const tooltipStore = {
     }, timings.show);
   },
 
-  /** The pointer left what *key* names, or everything when no key is given. */
-  leave(key?: unknown): void {
-    if (pending && (key === undefined || pending.key === key)) stopShowing();
-    if (reading && (key === undefined || reading.key === key)) {
+  /** The pointer left what *key* names. */
+  leave(key: unknown): void {
+    if (pending && pending.key === key) stopShowing();
+    if (reading && reading.key === key) {
       generation += 1;
       reading = null;
     }
     const shown = state.shown;
-    if (!shown || shown.via !== "pointer" || (key !== undefined && shown.request.key !== key)) return;
+    if (!shown || shown.via !== "pointer" || shown.request.key !== key) return;
     if (hideTimer === null) {
       hideTimer = setTimeout(() => {
         hideTimer = null;
         conceal();
       }, timings.hide);
     }
-  },
-
-  /** The pointer is on the tooltip itself: it stays. */
-  keep(): void {
-    stopHiding();
   },
 
   /** Show *request* now: the keyboard's focus or a held touch asked for it. */

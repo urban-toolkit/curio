@@ -6,6 +6,7 @@
  * property (a new column with a value for every feature).
  */
 import React from "react";
+import { withArticle } from "../../utils/editFeatures/editFeatures";
 import { KIND_LABEL, KIND_NOUN, type GeometryKind } from "../../utils/editFeatures/layerModel";
 import type { Action, WorkbenchLayer } from "./LayerWorkbench";
 import { KindIcon, type Nouns } from "./workbenchParts";
@@ -39,7 +40,7 @@ export default function LayerActions({
 }) {
   const cards: { action: Action; title: string; text: string }[] = [
     { action: "add", title: `+ Add ${nouns.many}`, text: kind === "points" ? "Click the map to place them, then fill in their properties." : `Draw new ${KIND_NOUN[kind]}s, then fill in their properties.` },
-    { action: "edit", title: `Edit ${nouns.many}`, text: `Change a${kind === "areas" ? "n" : ""} ${KIND_NOUN[kind]}'s shape or its values.` },
+    { action: "edit", title: `Edit ${nouns.many}`, text: `Change ${withArticle(KIND_NOUN[kind])}'s shape or its values.` },
     { action: "remove", title: `Remove ${nouns.many}`, text: "Click them on the map, or pick them by a rule." },
     { action: "property", title: "Add a property", text: `A new column on every ${nouns.one}, with a default value.` },
   ];

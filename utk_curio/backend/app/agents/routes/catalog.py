@@ -24,6 +24,7 @@ from utk_curio.backend.app.agents.infrastructure import llm_configs as agents_ll
 from utk_curio.backend.app.agents.repositories import model_catalog as agents_model_catalog
 from utk_curio.backend.app.packages.routes import common as packages_routes_common
 from utk_curio.backend.app.projects.services import _user_dir_key
+from utk_curio.backend.app.users.capabilities import llm_config_refusal
 from utk_curio.backend.app.users.capabilities import settings_refusal
 from utk_curio.backend.app.users.dependencies import require_auth
 
@@ -132,8 +133,18 @@ def list_provider_models():
     This Curio's own endpoints are never asked: their models are the ones the
     endpoint file lists, which the listing (``GET /api/agents/llm``) names,
     and their keys are never lent. ``endpoint: "deployment"`` is refused.
+
+    A hosted guest is refused first, before the body is read, with the words
+    and the 403 of API Settings' other LLM routes (``llm_config_refusal``):
+    a hosted guest has no LLM configurations of its own. On a hosted stack
+    the listing goes out as every request of a user's own configuration does,
+    through the address check of ``llm_egress``, and a refused one answers
+    its words.
     """
 
+    refusal = llm_config_refusal(g.user)
+    if refusal:
+        return _error(refusal, 403)
     data = request.get_json(silent=True) or {}
     if data.get("endpoint") == agents_llm_configs.ENDPOINT_DEPLOYMENT:
         return _error(agents_llm_configs.DEPLOYMENT_REFUSAL, 400)

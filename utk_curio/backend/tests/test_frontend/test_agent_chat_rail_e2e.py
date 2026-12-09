@@ -3,24 +3,22 @@ it, opens that one; and the same for the rows of a group's list.
 
 The chat panel lists the dataflow's agents down its left side, an agent
 attached three times or more as one entry whose list of nodes opens beside the
-rail (``AgentRail.tsx``). An entry's tooltip opened above it, 6 px away, and
-the entries are 2 px apart, so the card lay over the lower half of the entry
-above; the rows of a group's list touch, so a row's card lay over the row
-above. The card takes the pointer, since the pointer may cross onto a tooltip
-without it closing, so a click there landed on the card: nothing opened, and a
-press on a row's card closed the list. Found by the guide recorder. The same
-was true of the tool rail (``test_tools_rail_fits.py``), whose cards open to
-the right since.
+rail (``AgentRail.tsx``). The entries are 2 px apart and the rows of a group's
+list touch, so an entry's or a row's tooltip, 6 px from it, can lie over part
+of its neighbor. When a tooltip took the pointer, a click there landed on the
+card: nothing opened, and a press on a row's card closed the list. Found by
+the guide recorder, as on the tool rail (``test_tools_rail_fits.py``). No
+tooltip takes the pointer now, so the click reaches the neighbor.
 
 Each case rests on one entry or row until its tooltip shows, checks what lies
 under the half of its neighbor nearest it (75% down going up, 25% going
 down), then glides the real pointer there, clicks, and checks what the click
-opened. The case going down is a guard: a card that opened below an entry
-would cover the one under it.
+opened.
 
 The dataflow has three nodes with a Node Builder on each, so the rail shows
 the Node Builder as one entry with a list; with no list there is nothing to
-test, and the tests fail.
+test, and the tests fail. They are marked ``accounts``: a stack without
+accounts leaves them out (stacks.py).
 
 Run::
 
@@ -40,10 +38,10 @@ from .utils import (
     api_json,
     hover_until_tooltip_says,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_db_login,
 )
+
+pytestmark = pytest.mark.accounts
 
 VIEWPORT = {"width": 1280, "height": 720}
 
@@ -227,8 +225,6 @@ def test_a_rail_entrys_tooltip_leaves_the_entry_beside_it_clickable(
 ):
     """Resting on an entry of the rail, then clicking the one beside it, opens
     that one: its agent's chat, or, for the Node Builder's entry, its list."""
-    require_project_page()
-    require_user_auth()
     context, page, attached, _builders = _canvas_with_the_agents(browser, frontend_server, current_server)
     try:
         # The chat of an agent that is neither of the two.
@@ -261,8 +257,6 @@ def test_a_list_rows_tooltip_leaves_the_row_above_it_clickable(
     """With the Node Builder's list open, resting on a row, then clicking the
     row above it, opens that row's chat: the Node Builder's entry then names
     that node as the open one."""
-    require_project_page()
-    require_user_auth()
     context, page, attached, builders = _canvas_with_the_agents(browser, frontend_server, current_server)
     try:
         _open_chat_with(page, "Dataflow Builder", attached)

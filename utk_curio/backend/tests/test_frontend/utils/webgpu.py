@@ -159,11 +159,12 @@ def webgpu_adapter(page) -> WebGpuAnswer:
 
 
 def require_webgpu(page) -> None:
-    """Go on with a WebGPU adapter. Without one, fail on CI's GPU job
-    (``CURIO_REQUIRE_HARDWARE_WEBGPU=1``) and skip anywhere else."""
+    """Go on with a WebGPU adapter, and fail without one, on every stack: a
+    test that needs it runs where the browser has one (runner_split.py), so a
+    missing adapter is a failure, never a skip."""
     answer = webgpu_adapter(page)
     if answer:
         return
     if os.environ.get("CURIO_REQUIRE_HARDWARE_WEBGPU") == "1":
         pytest.fail(f"CURIO_REQUIRE_HARDWARE_WEBGPU=1 but this browser has no WebGPU adapter: {answer}")
-    pytest.skip(f"Autark needs a WebGPU adapter, and this browser has none: {answer}")
+    pytest.fail(f"Autark needs a WebGPU adapter, and this browser has none: {answer}")

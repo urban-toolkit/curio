@@ -10,11 +10,26 @@ here, so its own callers are unchanged and see the same objects.
 Default-deny:
 
 - ``https``/``http`` only (no other schemes, ever);
-- private, loopback, link-local, reserved, and multicast addresses are
-  refused AFTER DNS resolution (a hostname that resolves to 169.254.169.254
-  is refused even though the URL looks public - the classic SSRF shapes);
+- private, loopback, link-local, IPv6 site-local, reserved, and multicast
+  addresses are refused AFTER DNS resolution (a hostname that resolves to
+  169.254.169.254 is refused even though the URL looks public - the classic
+  SSRF shapes);
 - redirects are followed manually by the caller, each hop re-checked here,
   capped at :data:`MAX_REDIRECTS`.
+
+:class:`PinnedTransport` applies the same check inside an httpx2 client: each
+request's host is resolved once, and the connection goes to an address that
+lookup returned and the check passed. The agents' egress session applies it
+to each connection it opens, but a SOCKS proxy's, for any URL but one on
+the web search provider's origin (``agents/infrastructure/egress.py``): the
+connection's own lookup goes through :func:`public_addresses`, and only an
+address it passed is dialled.
+
+A refusal's words are for whoever asked. A refusal of an address says the
+host and the policy's reason, with no address but the host's own text. It
+carries the address as data (:class:`EgressRefused`'s ``host`` and
+``address``), and one line of the server's log names the host and the
+address (:func:`_refused_address`).
 
 The resolver is injectable so tests never touch the network.
 """
@@ -22,9 +37,13 @@ The resolver is injectable so tests never touch the network.
 from __future__ import annotations
 
 import ipaddress
+import logging
 import re
 import socket
+import threading
 from urllib.parse import unquote, urlsplit
+
+log = logging.getLogger(__name__)
 
 ALLOWED_SCHEMES = ("https", "http")
 DEFAULT_PORTS = {"https": 443, "http": 80}
@@ -34,7 +53,29 @@ MAX_CALLS_PER_RUN = 4
 
 
 class EgressRefused(ValueError):
-    """The URL violates the egress policy - refused before any connection."""
+    """The egress policy refuses the request: before it connects, at its
+    connection, or at its answer, as the peer check (:func:`confirm_peer`)
+    does once the request has gone out.
+
+    Its words (its one argument) are for whoever asked. A refusal of an
+    address says the host and the policy's reason, and no address but the
+    host's own text. It carries the address as data, for tests, never for
+    words: ``host``, the name looked up, and ``address``, what its lookup
+    gave or the peer its connection reached. The check's one line of the
+    server's log names both (:func:`_refused_address`). Every other refusal
+    carries None, and so does one made again from its words: a fetch's or a
+    download's refusal at the check's lookup, made from :func:`check_url`'s
+    reason; Discovery's transport's, made without a source's key; and
+    :class:`PinnedTransport`'s.
+    """
+
+    host: str | None = None
+    address: str | None = None
+
+    def __init__(self, *args, host: str | None = None, address: str | None = None) -> None:
+        super().__init__(*args)
+        self.host = host
+        self.address = address
 
 
 class EgressTooLarge(EgressRefused):
@@ -81,16 +122,18 @@ def _default_resolver(host: str) -> list[str]:
 
 
 def trusted_host_of(url: str) -> tuple[str, str, int | None] | None:
-    """The ``(scheme, hostname, port)`` key of an OPERATOR-declared URL (dev/90 A2).
+    """The ``(scheme, hostname, port)`` key of the web search provider's
+    origin (dev/90 A2): the one ``--agent-search-url`` names, or
+    DuckDuckGo's API when none is set.
 
-    Only deployment configuration may mint this key (today: the
-    ``CURIO_SEARCH_URL`` provider template) - never model output, and never a
-    catalog manifest. The URL is read as :func:`check_url` reads the URL it
-    compares with this key (:func:`_trusted_key`): its scheme, its host
-    lowercased in the form DNS is asked it, and its port as written. So the
-    same host and port over another scheme is not the operator's URL. None
-    when the URL has no usable host or no single reading; a port that is not
-    a number raises ``ValueError``, as ``urlsplit`` reads it.
+    Only the web search provider's URL mints this key, never model output,
+    and never a catalog manifest. The URL is read as :func:`check_url` reads
+    the URL it compares with this key (:func:`_trusted_key`): its scheme,
+    its host lowercased in the form DNS is asked it, and its port as
+    written. So the same host and port over another scheme is not the
+    provider's origin. None when the URL has no usable host or no single
+    reading; a port that is not a number raises ``ValueError``, as
+    ``urlsplit`` reads it.
     """
     parts = split_unambiguous(url)
     if parts is None or not parts.hostname:
@@ -279,8 +322,9 @@ def check_url(
     the name resolved is the one the client asks DNS.
 
     ``trusted_host`` (dev/90 A2) exempts EXACTLY that (scheme, hostname, port)
-    from the address policy: the operator declared the URL by configuring it,
-    so a loopback/private search provider (local SearXNG) is reachable. The
+    from the address policy: the web search provider's origin, the one
+    ``--agent-search-url`` names, or DuckDuckGo's API when none is set, so a
+    loopback/private search provider (local SearXNG) is reachable. The
     scheme allowlist still applies, and any OTHER scheme, host or port -
     including every redirect hop off the provider - gets the full
     default-deny policy.
@@ -299,7 +343,7 @@ def check_url(
         return False, "the URL's host or port has no single reading"
     host = read[1]
     if trusted_host is not None and _trusted_key(read) == trusted_host:
-        return True, ""  # operator-declared provider URL (dev/90 A2)
+        return True, ""  # the web search provider's origin (dev/90 A2)
     try:
         public_addresses(host, resolver=resolver)
     except EgressRefused as refused:
@@ -312,10 +356,18 @@ def public_addresses(host: str, *, resolver=None) -> list[str]:
     :class:`EgressRefused` with the reason when the host does not resolve or
     any of its addresses is not public.
 
-    The one check of a host's addresses: :func:`check_url` runs it, and the
-    bucket mount proxy (``discovery/infrastructure/mount_proxy.py``) connects
-    only to an address it returned, so a second lookup of the name cannot
-    send that connection elsewhere.
+    The one check of a host's addresses: :func:`check_url` runs it, and so
+    does each connection that dials only an address it returned, so no other
+    lookup of the name can send that connection elsewhere: a connection the
+    agents' egress session opens, but a SOCKS proxy's, for any URL but one
+    on the web search provider's origin, on that connection's own lookup
+    (``agents/infrastructure/egress.py``), :class:`PinnedTransport`'s, and
+    the bucket mount proxy's (``discovery/infrastructure/mount_proxy.py``).
+
+    A refusal of an address names the host and the reason, and carries the
+    first address the check refuses (:func:`_refused_address`), whose one
+    line of the server's log names it. A host that does not resolve is
+    refused with no line.
     """
     resolver = resolver or _default_resolver
     try:
@@ -327,8 +379,20 @@ def public_addresses(host: str, *, resolver=None) -> list[str]:
     for address in addresses:
         ok, reason = _address_is_public(address, host)
         if not ok:
-            raise EgressRefused(reason)
+            raise _refused_address(host, address, reason)
     return addresses
+
+
+def _refused_address(host: str, address: str, reason: str, *, peer: bool = False) -> EgressRefused:
+    """The refusal of *host*, whose lookup gave *address*, or whose
+    connection reached it (*peer*), which the check refused for *reason*:
+    the reason as its words, and the host and the address as its data
+    (:class:`EgressRefused`). The one place an address the check read is
+    written: one warning on the server's log names the host and the
+    address."""
+    reached = "its connection reached" if peer else "it resolves to"
+    log.warning("The egress policy refused host %r: %s %r, which the check refuses", host, reached, address)
+    return EgressRefused(reason, host=host, address=address)
 
 
 def _address_is_public(address: str, host: str) -> tuple[bool, str]:
@@ -341,22 +405,158 @@ def _address_is_public(address: str, host: str) -> tuple[bool, str]:
     multicast or unspecified, so it passed every check while being directly
     reachable internal space on CGNAT and cloud-NAT deployments. ``is_global``
     is the property actually wanted, and CPython keeps it current.
+
+    ``is_global`` passes multicast addresses and IPv6 site-local ones
+    (``fec0::/10``), so the check refuses those itself (:func:`_public`), in
+    the address and in an IPv4 address it carries.
+
+    The reason names *host*, and no address but the host's own text (an
+    address only when the host is written as one): neither *address*, nor
+    an IPv4 address it carries, nor the text of one the check cannot read.
     """
     try:
         ip = ipaddress.ip_address(address)
     except ValueError:
-        return False, f"unparseable resolved address {address!r}"
+        return False, f"host {host!r} resolves to an address the check cannot read - refused"
     # IPv4-mapped IPv6 (``::ffff:169.254.169.254``) is unwrapped first. Modern
     # CPython delegates the address properties for these, but the floor in
     # requires-python does not, and the mapped form is a classic bypass.
     mapped = getattr(ip, "ipv4_mapped", None)
     if mapped is not None:
         ip = mapped
-    if not ip.is_global:
-        return False, (
-            f"host {host!r} resolves to a non-public address ({address}) - refused"
-        )
+    inside = _ipv4_inside(ip)
+    if not _public(ip) or (inside is not None and not _public(inside)):
+        return False, f"host {host!r} resolves to a non-public address - refused"
     return True, ""
+
+
+def _public(ip) -> bool:
+    """Whether the address *ip* is public: global (``is_global``), and
+    neither multicast nor IPv6 site-local."""
+    return ip.is_global and not ip.is_multicast and not (ip.version == 6 and ip.is_site_local)
+
+
+#: The IPv6 ranges whose addresses carry an IPv4 address in their last 32
+#: bits: NAT64's well-known prefix and its local-use block (RFC 6052, RFC
+#: 8215), the IPv4-compatible addresses (RFC 4291) and the IPv4-translated
+#: ones (RFC 2765).
+_IPV4_INSIDE = tuple(
+    ipaddress.IPv6Network(network) for network in ("64:ff9b::/96", "64:ff9b:1::/48", "::/96", "::ffff:0:0:0/96")
+)
+
+
+def _ipv4_inside(ip) -> ipaddress.IPv4Address | None:
+    """The IPv4 address an IPv6 address of :data:`_IPV4_INSIDE` carries,
+    which the check reads as well as the IPv6 address itself; None for any
+    other address."""
+    if ip.version != 6 or not any(ip in network for network in _IPV4_INSIDE):
+        return None
+    return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+
+
+def _dial_directly(host: str):
+    """The transport :class:`PinnedTransport` sends a request for *host*
+    through when no dialer is given: httpx2's own, with no proxy."""
+    import httpx2
+
+    return httpx2.HTTPTransport()
+
+
+def _refused_by_policy(host: str, reason: str) -> BaseException:
+    """What :class:`PinnedTransport` raises for a refused *host* when no
+    ``refused`` is given: :class:`EgressRefused` with the check's reason."""
+    return EgressRefused(reason)
+
+
+class PinnedTransport:
+    """An httpx2 transport that sends each request only to an address the
+    policy passed, the request's host resolved once for it.
+
+    For every request it is handed, every hop of a redirect among them, it
+    reads the host the client would dial (``request.url.raw_host``), resolves
+    it once through :func:`public_addresses` and raises ``refused(host,
+    reason)`` when any address is not public or none resolves, before any
+    connection. Otherwise it sends a copy of the request to the first
+    address, the URL's host replaced by that address and the request's own
+    headers, its ``Host`` among them, its stream and its extensions (the
+    timeouts) kept, with ``sni_hostname`` set to the host for https, so TLS
+    names and verifies the host as it would have. A connection that cannot
+    be made tries the next address. Each host has a transport of its own
+    (``dialer(host)``, httpx2's own by default), so a connection made for one
+    name never carries another's request. The response is the inner
+    transport's, untouched.
+
+    It mounts no proxy: a client made with it is made with ``trust_env``
+    off, and its own transports take no proxy. *resolver*, *dialer* and
+    *refused* are seams for tests and callers; it is an httpx2 transport by
+    its methods, so this module imports httpx2 only once one is used.
+    """
+
+    def __init__(self, *, resolver=None, dialer=None, refused=None) -> None:
+        self._resolver = resolver
+        self._dialer = dialer or _dial_directly
+        self._refused = refused or _refused_by_policy
+        self._transports: dict = {}
+        self._lock = threading.Lock()
+
+    def handle_request(self, request):
+        import httpx2
+
+        host = request.url.raw_host.decode("ascii")
+        try:
+            addresses = public_addresses(host, resolver=self._resolver)
+        except EgressRefused as exc:
+            raise self._refused(host, str(exc)) from None
+        transport = self._transport_for(host)
+        extensions = dict(request.extensions)
+        if request.url.scheme == "https":
+            extensions["sni_hostname"] = host
+        *others, last = addresses
+        for address in others:
+            try:
+                return transport.handle_request(_pinned(request, address, extensions))
+            except (httpx2.ConnectError, httpx2.ConnectTimeout):
+                continue  # the next address the check passed
+        return transport.handle_request(_pinned(request, last, extensions))
+
+    def _transport_for(self, host: str):
+        with self._lock:
+            transport = self._transports.get(host)
+            if transport is None:
+                transport = self._transports[host] = self._dialer(host)
+            return transport
+
+    def close(self) -> None:
+        with self._lock:
+            transports, self._transports = list(self._transports.values()), {}
+        for transport in transports:
+            transport.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        # As an SDK's own client does once nothing holds it: its connections
+        # close with it.
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001 - a close that fails here has no one to tell
+            return
+
+
+def _pinned(request, address: str, extensions: dict):
+    """A copy of *request* sent to *address*: the same method, URL but its
+    host, headers, stream and *extensions*."""
+    import httpx2
+
+    host = f"[{address}]" if ":" in address else address
+    return httpx2.Request(
+        request.method, request.url.copy_with(host=host), headers=request.headers,
+        stream=request.stream, extensions=extensions,
+    )
 
 
 def _connection_socket(resp):
@@ -393,26 +593,29 @@ def _peer_address(resp) -> str | None:
 def confirm_peer(resp, url: str, trusted_host=None) -> None:
     """Re-check the address we actually connected to, after connecting.
 
-    ``check_url`` resolved and validated the hostname, then discarded the
-    addresses, and the HTTP client resolves again. A name server that answers
-    with a public address for the first lookup and an internal one for the
-    second passes the policy and connects somewhere else entirely. Pinning the
-    checked address through ``requests`` means overriding urllib3's connection
-    factory or patching a global resolver, neither of which is safe in a
-    threaded server, so instead confirm the peer actually reached before
-    reading anything from it.
-
-    Residual, stated honestly: the request line and headers are already on the
-    wire by this point, so a blind GET against an internal service is not
-    prevented, only its response is withheld. Closing that needs the
-    connection-factory work.
+    The second check of a connection the agents' egress session makes:
+    each connection it opens, but a SOCKS proxy's, for any URL but one on
+    the web search provider's origin, looks the host up again and dials
+    only an address :func:`public_addresses` passed on that lookup
+    (``agents/infrastructure/egress.py``'s ``_connect``), and this check
+    reads the address the answer came from, before any of its body is read.
+    Through an HTTP proxy the environment names, the proxy looks the host
+    up, and the address read is the proxy's. A SOCKS proxy's connection,
+    which urllib3 dials its own way, has this check alone, made once its
+    request line and headers have gone out.
 
     A response whose peer cannot be read (:func:`_peer_address`) is refused
     too: the check passes only an address it read and found public.
 
-    The operator's URL is exempt only as :func:`check_url` reads *url*
-    (:func:`_read`, :func:`_trusted_key`): a URL with no single reading is
-    exempt from nothing.
+    A refused peer is refused in words that name the host and the reason,
+    and the refusal carries the peer it read (:func:`_refused_address`),
+    whose one line of the server's log names it.
+
+    The web search provider's origin, *trusted_host*, is exempt: the one
+    ``--agent-search-url`` names, or DuckDuckGo's API when none is set. It
+    is exempt only as :func:`check_url` reads *url* (:func:`_read`,
+    :func:`_trusted_key`): a URL with no single reading is exempt from
+    nothing.
     """
     read = _read(url)
     host = read[1] if read is not None else ""
@@ -423,6 +626,4 @@ def confirm_peer(resp, url: str, trusted_host=None) -> None:
         raise EgressRefused("the address this answer came from could not be read - refused")
     ok, reason = _address_is_public(peer, host)
     if not ok:
-        raise EgressRefused(
-            f"{reason} (connected peer differed from the checked address)"
-        )
+        raise _refused_address(host, peer, f"{reason} (connected peer differed from the checked address)", peer=True)

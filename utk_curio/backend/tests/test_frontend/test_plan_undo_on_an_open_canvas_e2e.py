@@ -43,14 +43,14 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     api_json,
     dismiss_toasts,
     frame_nodes,
     leave_agent_badge,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     script_agent_replies,
     set_node_code,
@@ -69,6 +69,8 @@ from .walkthroughs.steps import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DFB_COORD = "agent.curio.dataflow-builder@1"
 DFB_NAME = "Dataflow Builder"
@@ -157,8 +159,6 @@ def _wait_until(predicate, *, what: str, timeout: float = 60.0, step: float = 0.
 def test_a_plans_undo_on_the_canvas_it_landed_on_takes_its_nodes_its_connection_and_its_goal_back(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     login = stub_db_login(
         page, frontend_url=app_frontend.base_url, backend_url=current_server,
@@ -328,8 +328,6 @@ def _open_provenance(page):
 def test_a_plans_undo_is_a_version_on_top_of_the_typing_and_provenance_lists_every_version_on_one_line(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     landed = _plan_typed_into_on_an_open_canvas(app_frontend, current_server, page, username="plan_undo_on_top")
     token, project_id = landed["token"], landed["project"]
@@ -388,8 +386,6 @@ def _clicked(page, scope, name: str):
 def test_a_plans_undo_asks_first_when_you_typed_into_its_node_and_undone_anyway_keeps_the_typing_in_provenance(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     landed = _plan_typed_into_on_an_open_canvas(app_frontend, current_server, page, username="plan_undo_asks_first")
     token, project_id, card, count = landed["token"], landed["project"], landed["card"], landed["count"]

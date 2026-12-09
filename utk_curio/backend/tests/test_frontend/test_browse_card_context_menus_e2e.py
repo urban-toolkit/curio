@@ -18,11 +18,13 @@ from __future__ import annotations
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
-    require_project_page,
-    require_user_auth,
     stub_db_login,
 )
+
+pytestmark = pytest.mark.accounts
 
 #: Shipped in packages/, referenced by no example, so nothing installs it and
 #: the menu's primary action is the way in rather than the update.
@@ -33,8 +35,6 @@ AGENT_NAME = "Researcher"
 
 
 def _login(page, app_frontend, current_server):
-    require_project_page()
-    require_user_auth()
     return stub_db_login(
         page,
         frontend_url=app_frontend.base_url,

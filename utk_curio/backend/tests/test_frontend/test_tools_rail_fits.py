@@ -31,14 +31,14 @@ from .utils import (
     hover_until_tooltip_says,
     open_tools_palette,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_db_login,
     tools_palette_is_open,
 )
 
 if TYPE_CHECKING:
     pass
+
+pytestmark = pytest.mark.accounts
 
 #: ~1366x768 minus browser chrome: the smallest screen worth supporting, and
 #: the one the bug made unusable.
@@ -106,8 +106,6 @@ def _canvas_at_short_viewport(browser, frontend_server: str, current_server: str
 def test_run_all_is_reachable_on_a_short_screen(
     browser, frontend_server: str, current_server: str
 ):
-    require_project_page()
-    require_user_auth()
     context, page = _canvas_at_short_viewport(
         browser, frontend_server, current_server
     )
@@ -140,8 +138,6 @@ def test_the_tile_block_absorbs_the_overflow(
     The part that grows with every built-in node is the tile block, in the
     Built-in palette's panel: open, the panel fits the viewport and its tile
     block scrolls."""
-    require_project_page()
-    require_user_auth()
     context, page = _canvas_at_short_viewport(
         browser, frontend_server, current_server
     )
@@ -188,8 +184,6 @@ def test_opening_the_agent_palette_does_not_widen_the_rail(
     ~444px and dragged the Built-in box and Run-all out to match, and the panel
     hung down from the lowest trigger so its own footer fell off screen.
     """
-    require_project_page()
-    require_user_auth()
     context, page = _canvas_at_short_viewport(
         browser, frontend_server, current_server
     )
@@ -271,8 +265,6 @@ def test_the_palette_triggers_are_the_same_size(
     width, and taller because the label wrapped and its four children stacked
     where the peers group three of them into a row.
     """
-    require_project_page()
-    require_user_auth()
     context, page = _canvas_at_short_viewport(
         browser, frontend_server, current_server
     )
@@ -300,8 +292,6 @@ def test_the_palette_panels_open_in_the_same_place(
     """Each panel opens beside the rail, anchored to the dock - not to its own
     trigger. The Agents panel used to hang off its trigger, which is the lowest
     of the three, so it started ~500px further down and ran off the bottom."""
-    require_project_page()
-    require_user_auth()
     context, page = _canvas_at_short_viewport(
         browser, frontend_server, current_server
     )
@@ -355,8 +345,6 @@ def test_the_panel_headers_place_their_title_alike(
     the title is a shrink-to-fit flex item, so its own `text-align` is inert and
     changing only that would look like a fix while moving nothing.
     """
-    require_project_page()
-    require_user_auth()
     context, page = _canvas_at_short_viewport(
         browser, frontend_server, current_server
     )
@@ -410,8 +398,6 @@ def test_escape_does_not_close_any_palette(
     did close it, directly above a comment claiming it behaved like the other
     two.
     """
-    require_project_page()
-    require_user_auth()
     context, page = _canvas_at_short_viewport(
         browser, frontend_server, current_server
     )
@@ -529,20 +515,16 @@ def test_a_rail_tooltip_leaves_the_button_beside_it_clickable(
 ):
     """Resting on a rail button, then clicking the one beside it, opens that one.
 
-    A rail button's tooltip opened above it, 6px away, and the rail's buttons
-    are 6px apart, so the card lay over the lower half of the button above.
-    The card takes the pointer, since the pointer may cross onto a tooltip
-    without it closing, so a click there landed on the card and nothing opened.
-    Found by the guide recorder's canvas scene.
+    The rail's buttons are 6px apart, so a button's tooltip, 6px from it, can
+    lie over part of the button beside it. When a tooltip took the pointer, a
+    click there landed on the card and nothing opened. Found by the guide
+    recorder's canvas scene. No tooltip takes the pointer now, so the click
+    reaches the button.
 
     Each case rests on one control until its tooltip shows, checks what lies
     under the half of its neighbor nearest it (75% down going up, 25% going
-    down), then glides the real pointer there and clicks. The case going down
-    is a guard: a tooltip that opened below a button would cover the one under
-    it.
+    down), then glides the real pointer there and clicks.
     """
-    require_project_page()
-    require_user_auth()
     rest_selector, rest_says, _ = RAIL_CONTROLS[rest]
     neighbor_selector, _, palette = RAIL_CONTROLS[neighbor]
     if _going_up(rest, neighbor):

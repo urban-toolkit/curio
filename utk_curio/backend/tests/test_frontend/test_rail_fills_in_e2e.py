@@ -42,16 +42,18 @@ from urllib.parse import urlparse
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     open_tools_palette,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: The Data Catalog trigger while its palette is closed, and once it is open.
 OPEN_TRIGGER = '#datasets-palette button[data-tooltip="Open dataset palette"]'
@@ -123,8 +125,6 @@ TRIGGER_ROWS_JS = """() => {
 
 
 def _enter_owner_canvas(page, app_frontend, current_server, *, name, username, project_name):
-    require_user_auth()
-    require_project_page()
     stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,

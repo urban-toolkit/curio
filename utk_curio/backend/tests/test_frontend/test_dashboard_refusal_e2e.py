@@ -25,13 +25,13 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     activate_header_icon,
     node_locator,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     serve_built_frontend,
     stub_login_and_enter_workflow,
@@ -40,6 +40,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 NAME = "Trips over the limit"
 PRODUCER = "dash-heavy-rows"
@@ -114,8 +116,6 @@ def _save(page) -> None:
 def test_a_dashboard_over_the_size_limit_says_why_and_asks_for_nothing(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     session = stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,

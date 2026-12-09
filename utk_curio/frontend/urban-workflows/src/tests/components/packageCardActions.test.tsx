@@ -1,8 +1,12 @@
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent } from "@testing-library/react";
 import { PackageCard } from "../../components/packages/publishing/PackageCard";
 import type { PackageCardProps } from "../../components/packages/publishing/PackageCard";
+import { TooltipLayer } from "../../components/tooltip/TooltipLayer";
+import { resetTooltipStore } from "../../components/tooltip/tooltipStore";
 import type { PackagePayload } from "../../services/packages";
+import { ddrnetPackage } from "../_support/modelPackages";
+import { restOn, tooltipOnScreen } from "../_support/tooltipHover";
 
 /**
  * Which action a package card offers is a pure function of its props, and it had
@@ -89,6 +93,42 @@ describe("PackageCard - primary action", () => {
   it("disables its actions while the drawer is busy", () => {
     renderCard({ busy: true });
     expect(button("Add to project")!.hasAttribute("disabled")).toBe(true);
+  });
+});
+
+describe("PackageCard - the square", () => {
+  it("says View details in a tooltip", () => {
+    renderCard({ onOpenDetails: jest.fn() });
+    const square = button("View Demo details")!;
+    expect(square).toHaveAttribute("data-tooltip", "View details");
+  });
+});
+
+describe("PackageCard - the square under the pointer", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    resetTooltipStore();
+  });
+
+  afterEach(() => {
+    act(() => resetTooltipStore());
+    cleanup();
+    jest.useRealTimers();
+  });
+
+  // The layer takes a tooltip's words from the nearest element that asks, and
+  // the icon fills the square: an icon that asked too would hold the pointer's
+  // tooltip, and the square's would show only to the keyboard.
+  it.each<[string, PackagePayload]>([
+    ["a node package", pkg()],
+    ["a model package", ddrnetPackage()],
+  ])("%s: the pointer on the icon in its square reads View details", async (_kind, card) => {
+    render(<TooltipLayer />);
+    renderCard({ pkg: card, onOpenDetails: jest.fn() });
+    const square = button(`View ${card.name} details`)!;
+    expect(square.querySelector("[data-tooltip], [data-tooltip-content]")).toBeNull();
+    await restOn(square.firstElementChild!);
+    expect(tooltipOnScreen()?.textContent).toBe("View details");
   });
 });
 

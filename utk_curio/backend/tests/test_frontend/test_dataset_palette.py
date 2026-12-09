@@ -28,17 +28,19 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     api_json,
     open_tools_palette,
-    require_project_page,
     require_owner_view,
-    require_user_auth,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 
 def _dataset_ref(node_id: str, dataflow_id: str) -> tuple[str, dict]:
@@ -105,16 +107,6 @@ def test_saved_computed_dataset_shows_in_palette_and_persists(
     current_server: str,
     page,
 ):
-    # Both guards, in this order, like every other module that calls
-    # require_owner_view. A stack booted without --deploy has no owner for
-    # the browser to be, so the guest view there is the configuration, not
-    # a setup bug -- docker-compose.ci-isolated.yml is forced to drop
-    # --deploy (fork isolation without an execution user is fatal by design).
-    # Without this, require_owner_view's deliberate hard failure fired on
-    # that stack while its 111 peers correctly skipped.
-    require_user_auth()
-    require_project_page()
-
     base = app_frontend.base_url
     node_id = "node-palette"
 

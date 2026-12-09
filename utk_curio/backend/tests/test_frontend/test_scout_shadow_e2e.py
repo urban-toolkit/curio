@@ -98,8 +98,6 @@ from .utils import (
     node_locator,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     save_dataflow,
@@ -110,6 +108,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DATAFLOW = Path(REPO_ROOT) / "docs" / "examples" / "dataflows" / "chicago-loop-shadow-towers.json"
 TEST_NAME = "test_two_building_sets_are_shadowed_charted_and_mapped"
@@ -258,8 +258,6 @@ def test_two_building_sets_are_shadowed_charted_and_mapped(
     page,
     record_property,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_KEEP_VEGA_VIEWS_INIT)
     spec = json.loads(DATAFLOW.read_text(encoding="utf-8"))
@@ -743,8 +741,6 @@ def test_an_edit_in_the_towers_lever_reaches_the_shadow_with_commit_edits(
     anything else reads it (``_LATE_BROWSER_PART_JS``): the order the CI
     failure of run 40873036116 had.
     """
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_KEEP_VEGA_VIEWS_INIT)
     page.set_viewport_size(INTERACTION_VIEWPORT)

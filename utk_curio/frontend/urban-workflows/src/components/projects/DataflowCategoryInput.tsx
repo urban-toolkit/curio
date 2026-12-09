@@ -195,6 +195,7 @@ export const DataflowCategoryInput: React.FC<DataflowCategoryInputProps> = ({
               type="button"
               className={styles.remove}
               aria-label={`Remove ${chip.value}`}
+              data-tooltip={`Remove ${chip.value}`}
               onClick={() => onChange(removeHandCategory(hand, chip.section!, chip.value))}
             >
               ×

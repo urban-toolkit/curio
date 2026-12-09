@@ -32,6 +32,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     api_json,
     close_tools_palette,
@@ -46,8 +48,6 @@ from .utils import (
     read_node_code,
     read_node_output_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_node_closeup,
     save_workflow_test_screenshot,
@@ -57,6 +57,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 TILE = "#tile-python-computation"
 NODE_TYPE = "curio.builtin/python-computation"
@@ -154,9 +156,6 @@ def test_a_function_in_a_shipped_package_becomes_a_node_that_runs(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,

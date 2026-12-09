@@ -54,8 +54,6 @@ from .utils import (
     EXPORT_DOWNLOAD_TIMEOUT_MS,
     _wait_for_reactflow_ready,
     api_json,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     require_owner_view,
     stub_login_and_enter_workflow,
@@ -65,7 +63,7 @@ if TYPE_CHECKING:
     from .utils import FrontendPage
 
 # The detail panel says how long ago the dataset was updated.
-pytestmark = pytest.mark.catalog_calendar
+pytestmark = [pytest.mark.catalog_calendar, pytest.mark.accounts]
 
 DRAWER_ROOT = '[data-curio-dataset-catalog-drawer="true"]'
 # The "Adding…" placeholder is an <article role="status"> carrying the same title
@@ -222,8 +220,6 @@ def test_export_downloads_the_server_named_file(
     from the blob's MIME type: a geojson-only test would pass with the CSV
     mapping missing entirely, and vice versa.
     """
-    require_project_page()
-    require_user_auth()
     # One stub user per parametrized case: e2e_clean_db truncates user and
     # user_session between tests while sqlite recycles the id, so a shared
     # username makes the second login land on a coordinate the backend has seen.
@@ -298,8 +294,6 @@ def test_a_bundles_export_downloads_one_zip_of_its_parts(
     import json
     import zipfile
 
-    require_project_page()
-    require_user_auth()
     session = _enter_dataflow(page, app_frontend, current_server, username="dataset_export_zip_user")
     dataset_id, title, expected_filename = BUNDLE
 

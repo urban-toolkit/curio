@@ -345,19 +345,49 @@ def test_a_second_name_of_a_file_the_account_does_not_own_is_not_served(
     confined, client, user_and_token, shipped_root, tmp_path,
 ):
     """A file of a run's folder that has a second name is served only when
-    it is the execution account's: a second name there of a file the
-    account does not own answers 404. The ``confined`` fixture makes the
+    it is the execution account's, or a fixed copy every account may read: a
+    second name there of a file the account does not own, which not every
+    account may read, answers 404. The ``confined`` fixture makes the
     server think it can hand files over: node code then runs confined as
     the execution account, which does not own the test's file."""
     user, token = user_and_token
     _dataset, row = _a_derived_row(client, user, token)
     other = tmp_path / "elsewhere.png"
     _png(other, RED)
+    os.chmod(other, 0o600)
     os.link(other, row["path"])
 
     res = client.get(row["image_url"], headers=_auth(token))
 
     assert res.status_code == 404, (res.status_code, res.mimetype)
+
+
+#: Whether this process owns files as the server of a deployment does, read
+#: before the ``confined`` fixture makes it think so.
+HANDS_OVER = hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def test_a_second_name_of_a_fixed_copy_is_served(confined, client, user_and_token, shipped_root, tmp_path):
+    """The control of the test above: a file of a run's folder that is a
+    second name of a fixed copy, the server's own file that every account
+    may read and no other may write, is served as it is. Where this process
+    cannot hand files over, no file it writes is the server's own as the
+    ``confined`` fixture names that account, so the file is refused as one
+    the account does not own."""
+    user, token = user_and_token
+    row = _a_derived_row(client, user, token)[1]
+    fixed = tmp_path / "fixed.png"
+    _png(fixed, RED)
+    os.chmod(fixed, 0o644)
+    os.link(fixed, row["path"])
+
+    res = client.get(row["image_url"], headers=_auth(token))
+
+    if HANDS_OVER:
+        assert (res.status_code, res.mimetype) == (200, "image/png"), (res.status_code, res.mimetype)
+        assert res.data == fixed.read_bytes(), "the served bytes are not the fixed copy's"
+    else:
+        assert res.status_code == 404, (res.status_code, res.mimetype)
 
 
 def test_a_file_the_server_made_and_handed_over_is_still_served(

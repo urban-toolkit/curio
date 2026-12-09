@@ -518,6 +518,7 @@ class TestTheCapAcrossProcesses:
         import types
 
         from utk_curio.backend.app.datasets.application import editor_requests
+        from utk_curio.backend.app.datasets.install import carry
         from utk_curio.backend.app.discovery.application import cache_collection
         from utk_curio.backend.app.discovery.domain.errors import DownloadTooLarge
         from utk_curio.backend.tests._support.two_processes import Window, race
@@ -532,8 +533,9 @@ class TestTheCapAcrossProcesses:
             window.stop_here()
             return copied
 
+        # Each file's copy is carry's (carry.copy_open_file), which the Apply's copy calls.
         monkeypatch.setattr(
-            editor_requests, "shutil", types.SimpleNamespace(**{**vars(shutil), "copyfileobj": _copies_then_stops})
+            carry, "shutil", types.SimpleNamespace(**{**vars(shutil), "copyfileobj": _copies_then_stops})
         )
 
         raced = race(

@@ -1,4 +1,4 @@
-"""Dev-only seeder that copies catalog packages into the guest user's package store.
+"""The seeder that copies catalog packages into a user's package store.
 
 The runtime ``.curio/users/<u>/packages/`` tree is gitignored, so committing a
 package there is not an option. Instead we keep the source-of-truth package
@@ -20,8 +20,11 @@ file is what lets us tell "the user uninstalled this package" apart from
 resurrect any package the user removed the next time Werkzeug's reloader
 fired (which is exactly the regression the marker exists to prevent).
 
-This is only ever invoked from dev startup (gated by
-:func:`utk_curio.backend.config._is_dev`); production builds skip it.
+At startup the home process seeds the shared guest's store unless
+``CURIO_ENV`` is ``prod`` (``app/__init__.py``, gated by
+:func:`utk_curio.backend.config._is_dev`). Every store, the shared guest's in
+production too, is also seeded at its account's first package or project
+request (:func:`ensure_user_seeded`, :func:`ensure_user_packages_initialized`).
 
 Set ``CURIO_RESEED_PACKAGES=1`` to force re-seeding even when the marker
 heuristic does not flag a refresh — useful after a ``git checkout``

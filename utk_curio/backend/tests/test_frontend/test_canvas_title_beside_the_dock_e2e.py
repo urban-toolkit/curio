@@ -20,6 +20,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     CLOSEUP_MAX_DIFF_RATIO,
     CLOSEUP_PIXEL_THRESHOLD,
@@ -27,8 +29,6 @@ from .utils import (
     hover_until_tooltip_says,
     no_tooltip,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
     tooltip_close_up,
@@ -36,6 +36,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LONG_NAME = "Heat islands in Chicago, ranked by tree canopy and summer surface temperature"
 SHORT_NAME = "Heat islands"
@@ -212,8 +214,6 @@ def _rename_field_ends_before_the_dock(page, what: str) -> None:
 def test_a_long_title_stops_before_the_agents_dock_and_shows_whole_on_hover(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     frames_failed: list[str] = []
     _open(page, app_frontend, current_server, username="title_dock_long", name=LONG_NAME)
     _attach_an_agent(page, current_server, LONG_NAME)
@@ -230,7 +230,7 @@ def test_a_long_title_stops_before_the_agents_dock_and_shows_whole_on_hover(
     tip = hover_until_tooltip_says(page, TITLE, "the canvas title", [LONG_NAME])
     _frame(page, "long-title-tooltip", frames_failed, keep_tooltip=True, clip_rect=tooltip_close_up(page, tip))
     # Opened for renaming, the title is a field, which stays clear of the dock.
-    # The tooltip goes first, so the click reaches the title.
+    # The tooltip goes first.
     page.mouse.move(2, 2)
     no_tooltip(page, "the pointer left the canvas title", timeout=5000)
     page.locator(TITLE).click()
@@ -242,8 +242,6 @@ def test_a_long_title_stops_before_the_agents_dock_and_shows_whole_on_hover(
 def test_a_short_title_beside_the_agents_dock_is_shown_whole(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     _open(page, app_frontend, current_server, username="title_dock_short", name=SHORT_NAME)
     _attach_an_agent(page, current_server, SHORT_NAME)
 
@@ -256,8 +254,6 @@ def test_a_short_title_beside_the_agents_dock_is_shown_whole(
 def test_a_long_title_with_no_dock_is_shown_whole(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     _open(page, app_frontend, current_server, username="title_dock_none", name=LONG_NAME)
 
     layout = page.evaluate(_LAYOUT_JS)

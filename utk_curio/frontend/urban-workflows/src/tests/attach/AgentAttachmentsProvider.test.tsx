@@ -1013,7 +1013,7 @@ describe("AgentAttachmentsProvider delegate activity lines (memo dev/48)", () =>
 
 describe("AgentAttachmentsProvider lines that stay under a reply (#447, #243)", () => {
   const REFUSAL =
-    "refused by the egress policy: host '127.0.0.1' resolves to a non-public address (127.0.0.1) - refused";
+    "refused by the egress policy: host '127.0.0.1' resolves to a non-public address - refused";
   const NO_CHANGE = "No changes were made to the canvas";
   // What the Node Builder's manifest declares: the panel says a reply changed
   // nothing for an agent that declares node.build.

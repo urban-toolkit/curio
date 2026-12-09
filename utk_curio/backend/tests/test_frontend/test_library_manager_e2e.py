@@ -50,8 +50,6 @@ from .utils import (
     drag_builtin_to_canvas,
     play_node,
     read_node_output_text,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     set_node_code,
     require_owner_view,
@@ -64,6 +62,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: The library the test installs, which exists only in the test's wheelhouse.
 LIBRARY = wheelhouse_library("curio-wheelhouse-library-manager", "1.0.0")
@@ -143,9 +143,6 @@ def test_install_library_from_ui_then_use_it(
     wheelhouse,
     library_teardown,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,

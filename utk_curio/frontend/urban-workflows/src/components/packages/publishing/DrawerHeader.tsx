@@ -63,10 +63,12 @@ export const DrawerHeader: React.FC<DrawerHeaderProps> = ({
 
       {actions}
 
+      {/* Its tooltip says its name. */}
       <button
         type="button"
         className={styles.iconBtn}
         aria-label={closeAriaLabel}
+        data-tooltip={closeAriaLabel}
         onClick={onClose}
       >
         <FontAwesomeIcon icon={faXmark} aria-hidden />

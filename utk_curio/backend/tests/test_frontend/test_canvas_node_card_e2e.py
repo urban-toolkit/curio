@@ -50,16 +50,12 @@ from playwright.sync_api import expect
 
 from .utils import (
     activate_header_icon,
-    allow_guest_login_env,
     assert_vega_canvas_rendered,
-    auth_enabled_env,
     dismiss_toasts,
     frame_nodes,
     node_locator,
     play_node,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     settled_viewport,
     stub_db_user,
@@ -449,11 +445,10 @@ _HOLD_FRAMES_MID_ZOOM_JS = """(() => {
 # Scenarios
 # ---------------------------------------------------------------------------
 
+@pytest.mark.accounts
 def test_play_the_title_and_the_status_are_in_the_header_with_no_bottom_row(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, prefix="card_header")
 
     for node_id in NODES:
@@ -499,11 +494,10 @@ def test_play_the_title_and_the_status_are_in_the_header_with_no_bottom_row(
     save_workflow_test_screenshot(page, SCREENSHOT_STEM, test_name="canvas_node_card__hover")
 
 
+@pytest.mark.accounts
 def test_the_tools_show_only_under_the_pointer_or_on_a_selected_node(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, prefix="card_tools")
     for node_id in NODES:
         _wait_for_header(page, node_id)
@@ -536,11 +530,10 @@ def test_the_tools_show_only_under_the_pointer_or_on_a_selected_node(
     _wait_tools(page, CHART, 0, "while another node is selected")
 
 
+@pytest.mark.accounts
 def test_delete_node_is_the_last_tool_with_minimize_before_it(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, prefix="card_order")
 
     for node_id in NODES:
@@ -549,11 +542,10 @@ def test_delete_node_is_the_last_tool_with_minimize_before_it(
         assert tools["deletes"] == 1, f"{node_id} should have one Delete node button: {tools}"
 
 
+@pytest.mark.accounts
 def test_the_pills_in_the_header_still_switch_tabs(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, prefix="card_tabs")
     _wait_for_header(page, CHART)
 
@@ -576,11 +568,10 @@ def test_the_pills_in_the_header_still_switch_tabs(
     expect(editor).to_be_visible()
 
 
+@pytest.mark.accounts
 def test_the_provenance_button_opens_the_nodes_runs_in_the_drawer(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, prefix="card_runs")
     _wait_for_header(page, PRODUCER)
     play_node(page, PRODUCER)
@@ -610,11 +601,10 @@ def test_the_provenance_button_opens_the_nodes_runs_in_the_drawer(
     expect(editor).to_be_visible()
 
 
+@pytest.mark.accounts
 def test_the_node_still_resizes_and_minimizes(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, prefix="card_resize")
     _wait_for_header(page, PRODUCER)
 
@@ -677,9 +667,8 @@ def test_the_node_still_resizes_and_minimizes(
 def _enter_read_only(page, app_frontend, current_server, *, prefix: str) -> None:
     """Open another user's copy of the dataflow as a visitor with no account:
     the shared guest's read-only canvas, where nodes do not drag, both nodes
-    framed."""
-    if auth_enabled_env() and not allow_guest_login_env():
-        pytest.skip("A visitor with no account needs guest sign-in (ALLOW_GUEST_LOGIN)")
+    framed. A stack with accounts has guest sign-in on, or the session's check
+    of the stack fails the run (stacks.py)."""
     owner = stub_db_user(
         current_server,
         name="Card Owner",
@@ -746,20 +735,18 @@ def _double_click_the_editor_keeps_the_view(page, canvas: str) -> None:
     )
 
 
+@pytest.mark.accounts
 def test_a_double_click_where_the_node_drags_zooms_onto_it(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, prefix="card_zoom")
     _double_click_the_header_frames_the_node(page, "the owner's canvas")
 
 
+@pytest.mark.accounts
 def test_a_double_click_inside_the_editor_leaves_the_view(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend, current_server, prefix="card_nozoom")
     _double_click_the_editor_keeps_the_view(page, "the owner's canvas")
 
@@ -767,7 +754,6 @@ def test_a_double_click_inside_the_editor_leaves_the_view(
 def test_on_a_read_only_canvas_a_double_click_where_the_node_would_drag_zooms_onto_it(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
     _enter_read_only(page, app_frontend, current_server, prefix="card_ro_zoom")
     _double_click_the_header_frames_the_node(page, "a read-only canvas")
 
@@ -783,7 +769,6 @@ def test_on_a_read_only_canvas_the_zoom_is_judged_where_it_lands_though_frames_s
     and the wait took two equal reads for a zoom that had landed; it now waits
     for React Flow's move to end. Here the zoom stops early, at a point set by
     frames counted on a stepped clock, for 3 s."""
-    require_project_page()
     page.context.add_init_script(_HOLD_FRAMES_MID_ZOOM_JS)
     _enter_read_only(page, app_frontend, current_server, prefix="card_ro_held")
     assert page.evaluate("() => typeof window.__curioTestHoldMidZoom === 'function'"), (
@@ -815,7 +800,6 @@ def test_on_a_read_only_canvas_the_zoom_is_judged_where_it_lands_though_frames_s
 def test_on_a_read_only_canvas_a_double_click_inside_the_editor_leaves_the_view(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
     _enter_read_only(page, app_frontend, current_server, prefix="card_ro_nozoom")
     _double_click_the_editor_keeps_the_view(page, "a read-only canvas")
 
@@ -823,7 +807,6 @@ def test_on_a_read_only_canvas_a_double_click_inside_the_editor_leaves_the_view(
 def test_on_a_read_only_canvas_minimize_is_the_last_tool(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
     _enter_read_only(page, app_frontend, current_server, prefix="card_ro_order")
 
     for node_id in NODES:
@@ -837,7 +820,6 @@ def test_on_a_read_only_canvas_no_node_title_can_be_renamed(
 ):
     """A watcher reads a node's title; nothing offers to change it: no
     "Edit node title" control, and a click on the title opens no field."""
-    require_project_page()
     _enter_read_only(page, app_frontend, current_server, prefix="card_ro_title")
 
     for node_id in NODES:
@@ -855,7 +837,6 @@ def test_on_a_read_only_canvas_no_node_title_can_be_renamed(
 def test_on_a_read_only_canvas_a_corner_drag_leaves_the_node_size(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
     _enter_read_only(page, app_frontend, current_server, prefix="card_ro_size")
     _wait_for_header(page, PRODUCER)
     before = _box_size(page, PRODUCER)

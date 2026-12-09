@@ -39,8 +39,6 @@ from .utils import (
     accept_confirm_dialog,
     api_json,
     open_tools_palette,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     require_owner_view,
     stub_login_and_enter_workflow,
@@ -48,6 +46,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DATASET_ID = "data.utk.chicago-community-areas"
 DATASET_TITLE = "Chicago Community Areas"
@@ -155,8 +155,6 @@ def _card(drawer, dataset_id):
 def test_drawer_lists_hub_datasets(
     app_frontend: "FrontendPage", current_server: str, page
 ):
-    require_project_page()
-    require_user_auth()
     _enter_dataflow(
         page, app_frontend, current_server,
         username="datacat_list", project="Data Catalog List",
@@ -202,8 +200,6 @@ def test_drawer_search_filters_server_side(
     Typing waits 280ms, issues a *new* server request, then renders through
     useDeferredValue - three chances to race that no unit test reproduces.
     """
-    require_project_page()
-    require_user_auth()
     _enter_dataflow(
         page, app_frontend, current_server,
         username="datacat_search", project="Data Catalog Search",
@@ -229,8 +225,6 @@ def test_drawer_search_filters_server_side(
 def test_add_dataset_propagates_to_palette(
     app_frontend: "FrontendPage", current_server: str, page
 ):
-    require_project_page()
-    require_user_auth()
     result = _enter_dataflow(
         page, app_frontend, current_server,
         username="datacat_add", project="Data Catalog Add",
@@ -370,8 +364,6 @@ def test_importing_a_user_dataset_registers_without_attaching(
     this asserts the *absence* of a palette row before asserting its presence
     after an explicit Add.
     """
-    require_project_page()
-    require_user_auth()
     result = _enter_dataflow(
         page, app_frontend, current_server,
         username="datacat_import", project="Data Catalog Import",
@@ -473,8 +465,6 @@ def test_a_lone_shapefile_is_refused_with_how_to_zip_it(
 ):
     """#877: the picker offers a .zip and no .shp, and a .shp picked anyway is
     refused with an error toast that says to zip it with its .dbf and .shx."""
-    require_project_page()
-    require_user_auth()
     _enter_dataflow(
         page, app_frontend, current_server,
         username="datacat_lone_shp", project="Data Catalog Lone Shapefile",
@@ -528,8 +518,6 @@ def test_quick_filters_cover_every_populated_format(
     the set is derived from the catalog, so a positional locator would silently
     follow the data.
     """
-    require_project_page()
-    require_user_auth()
 
     session = _enter_dataflow(
         page, app_frontend, current_server,

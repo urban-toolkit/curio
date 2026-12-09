@@ -27,17 +27,19 @@ from pathlib import Path
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .test_agent_chat_e2e import _goto_when_served
 from .utils import (
     EXPORT_DOWNLOAD_TIMEOUT_MS,
     REPO_ROOT,
     api_json,
     install_session_cookie,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     stub_db_user,
 )
+
+pytestmark = pytest.mark.accounts
 
 STEM = "user-skills"
 NAME = "street-trees"
@@ -89,8 +91,6 @@ def test_a_skill_of_your_own_is_imported_through_its_review_exported_and_removed
 ):
     import skills_ref
 
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     login = stub_db_user(current_server, username="userskills", name="User Skills User")
     token = login["token"]

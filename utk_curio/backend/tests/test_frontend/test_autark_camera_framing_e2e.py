@@ -26,6 +26,8 @@ from __future__ import annotations
 import json
 import math
 
+import pytest
+
 from .utils import (
     AUTK_MAP_MIN_FRAMED_SPAN,
     assert_autark_map_drawn,
@@ -35,12 +37,12 @@ from .utils import (
     play_node,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
     wait_for_node_settled,
     webgpu_adapter,
 )
+
+pytestmark = pytest.mark.accounts
 
 MAP = "camera-framing-map"
 CAMERA = {"zoom": 17, "pitch": 40, "bearing": 30}
@@ -82,8 +84,6 @@ _VIEWS_JS = "(id) => window.__curio_mapViews(id)"
 
 
 def test_a_map_its_camera_turns_is_checked_framed_then_turned_as_its_camera_says(app_frontend, current_server, page):
-    require_project_page()
-    require_user_auth()
     stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,

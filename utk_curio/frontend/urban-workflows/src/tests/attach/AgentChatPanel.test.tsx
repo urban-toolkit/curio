@@ -503,30 +503,24 @@ describe("AgentChatPanel's agents rail", () => {
     expect(screen.queryByRole("menu", { name: "Node Builder on" })).toBeNull();
   });
 
-  // A tooltip opened above its entry, over the entry above, which is 2px
-  // away, and above its row, over the row above, which it touches. The
-  // pointer may cross onto a tooltip, so a click meant for the entry or row
-  // above landed on the card (test_agent_chat_rail_e2e.py). They open to the
-  // right, as the tool rail's do. A group's list opens beside the rail, where
-  // an entry's card would then lie over its rows, and a press on the card
-  // would close the list: while it is open, no entry shows one.
-  it("opens each entry's and each row's tooltip to its right, and no entry's while a group's list is open", () => {
+  // A group's list opens beside the rail, where an entry's card could lie
+  // over its rows: while it is open, no entry shows one.
+  it("says each entry's and each row's name in its tooltip, and no entry's while a group's list is open", () => {
     const { rail } = renderRail(RAIL_ATTACHMENTS[0]);
-    const tooltips = () =>
-      within(rail).getAllByRole("button").map((entry) => [entry.getAttribute("data-tooltip"), entry.getAttribute("data-tooltip-side")]);
+    const tooltips = () => within(rail).getAllByRole("button").map((entry) => entry.getAttribute("data-tooltip"));
     expect(tooltips()).toEqual([
-      ["Dataflow Builder on the canvas", "right"],
-      ["Dataset Finder on Load buildings", "right"],
-      ["Node Builder on 3 nodes", "right"],
-      ["Dataset Finder on Load heat", "right"],
+      "Dataflow Builder on the canvas",
+      "Dataset Finder on Load buildings",
+      "Node Builder on 3 nodes",
+      "Dataset Finder on Load heat",
     ]);
 
     fireEvent.click(within(rail).getByRole("button", { name: "Node Builder on 3 nodes" }));
     const rows = within(screen.getByRole("menu", { name: "Node Builder on" })).getAllByRole("menuitem");
-    expect(rows.map((row) => [row.getAttribute("data-tooltip"), row.getAttribute("data-tooltip-side")])).toEqual([
-      ["Node Builder on Load buildings", "right"],
-      ["Node Builder on Load heat", "right"],
-      ["Node Builder on Heat map", "right"],
+    expect(rows.map((row) => row.getAttribute("data-tooltip"))).toEqual([
+      "Node Builder on Load buildings",
+      "Node Builder on Load heat",
+      "Node Builder on Heat map",
     ]);
     expect(within(rail).getAllByRole("button").filter((entry) => entry.hasAttribute("data-tooltip"))).toEqual([]);
 
@@ -534,10 +528,10 @@ describe("AgentChatPanel's agents rail", () => {
     fireEvent.keyDown(document.activeElement ?? window, { key: "Escape" });
     expect(screen.queryByRole("menu", { name: "Node Builder on" })).toBeNull();
     expect(tooltips()).toEqual([
-      ["Dataflow Builder on the canvas", "right"],
-      ["Dataset Finder on Load buildings", "right"],
-      ["Node Builder on 3 nodes", "right"],
-      ["Dataset Finder on Load heat", "right"],
+      "Dataflow Builder on the canvas",
+      "Dataset Finder on Load buildings",
+      "Node Builder on 3 nodes",
+      "Dataset Finder on Load heat",
     ]);
   });
 
@@ -1505,7 +1499,7 @@ describe("AgentChatPanel changes, reviews + tool activity (memo dev/41)", () => 
 
 /** The reason the egress policy gives for a non-public address (#447). */
 const REFUSAL =
-  "refused by the egress policy: host '127.0.0.1' resolves to a non-public address (127.0.0.1) - refused";
+  "refused by the egress policy: host '127.0.0.1' resolves to a non-public address - refused";
 
 /** An agent reply as the server saves it, with the run's execution record
  * (pins, duration, usage) plus *execution*'s fields. */

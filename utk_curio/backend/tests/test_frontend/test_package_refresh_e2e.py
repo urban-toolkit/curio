@@ -33,15 +33,17 @@ from playwright.sync_api import expect
 
 from utk_curio.backend.tests._support.ui_test_package import UI_TEST_PACKAGE, UI_TEST_PACKAGE_NAME
 
+import pytest
+
 from .utils import (
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 PKG_DIR = UI_TEST_PACKAGE
 #: The file the upgrade changes, the package's behavior bundle, as the #194 fix
@@ -56,7 +58,7 @@ USERNAME = f"pkg_refresh_{uuid.uuid4().hex[:10]}"
 
 
 def _package_store(backend: str, **body) -> dict:
-    """Call the dev-only store probe, server-side."""
+    """Call the test-only store probe, server-side."""
     req = Request(
         f"{backend}/api/testing/package-store",
         data=json.dumps(body).encode("utf-8"),
@@ -100,8 +102,6 @@ def _install_from_the_node_catalog(page) -> None:
 def test_an_upgrade_reaches_a_package_that_is_already_installed(
     app_frontend: "FrontendPage", current_server: str, page, ui_node_in_catalog
 ):
-    require_project_page()
-    require_user_auth()
     stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,

@@ -1,10 +1,9 @@
 /**
  * Where the one Curio tooltip goes, as a pure function of the target's box on
- * screen, the tooltip's size and the window's: above the target, centered on
- * it, 6 px away; below it when there is no room above; shifted to stay 8 px
- * inside the window. The tool rail's buttons and its palette rows open it to
- * the right, and a chart's data tooltip goes where the pointer is, by the same
- * rules.
+ * screen, the tooltip's size and the window's, the one way for every tooltip:
+ * above the target, centered on it, 6 px away; below it when there is no room
+ * above; shifted to stay 8 px inside the window. A chart's data tooltip goes
+ * where the pointer is, by the same rules.
  *
  * Its size caps are pure too: plain text is at most 320 px wide, a preview at
  * most 480 x 360 px, and neither is wider than the window less 16 px.
@@ -49,6 +48,16 @@ describe("above the target", () => {
     });
   });
 
+  test("below it when there is room on neither side", () => {
+    // Above, its top would be 10 - 6 - 40 = -36, out of the window; below, it
+    // ends at 10 + 780 + 6 + 40 = 836, past 800 - 8, and goes there all the same.
+    expect(placeTooltip({ target: box(400, 10, 40, 780), size: SIZE, viewport: WINDOW })).toEqual({
+      left: 360,
+      top: 796,
+      placement: "bottom",
+    });
+  });
+
   test("shifted right to stay 8 px inside the window's left edge", () => {
     // Centered on x = 8 it would start at -52.
     expect(placeTooltip({ target: box(0, 300, 16, 16), size: SIZE, viewport: WINDOW })).toEqual({
@@ -64,25 +73,6 @@ describe("above the target", () => {
       left: 872,
       top: 254,
       placement: "top",
-    });
-  });
-});
-
-describe("to the right, for the tool rail's buttons and its palette rows", () => {
-  test("6 px right of the row, centered on it from top to bottom", () => {
-    expect(placeTooltip({ target: box(40, 300, 200, 24), size: SIZE, viewport: WINDOW, side: "right" })).toEqual({
-      left: 246,
-      top: 292,
-      placement: "right",
-    });
-  });
-
-  test("shifted up to stay 8 px inside the window's bottom edge", () => {
-    // Centered on y = 788 it would end at 808; it ends at 800 - 8 instead.
-    expect(placeTooltip({ target: box(40, 780, 200, 16), size: SIZE, viewport: WINDOW, side: "right" })).toEqual({
-      left: 246,
-      top: 752,
-      placement: "right",
     });
   });
 });

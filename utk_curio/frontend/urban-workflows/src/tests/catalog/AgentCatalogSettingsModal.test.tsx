@@ -12,6 +12,7 @@ import {
   fromRows,
   itemSchema,
 } from "../../components/agents/catalog/AgentCatalogSettingsModal";
+import { getByTooltip } from "../_support/tooltips";
 
 const api = agentsApi as jest.Mocked<typeof agentsApi>;
 
@@ -118,6 +119,8 @@ describe("AgentCatalogSettingsModal", () => {
     api.updateCatalogSettings.mockResolvedValue(response({}, saved));
     render(<AgentCatalogSettingsModal onClose={jest.fn()} />);
     fireEvent.change(await screen.findByLabelText("Name 1"), { target: { value: "Hazard" } });
+    // A row's × says on hover which row it removes.
+    expect(getByTooltip(document.body, "Remove None")).toBe(screen.getByRole("button", { name: "Remove None" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove None" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>

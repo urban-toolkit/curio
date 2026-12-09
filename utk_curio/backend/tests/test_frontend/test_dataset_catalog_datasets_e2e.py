@@ -84,8 +84,6 @@ from .utils import (
     close_tools_palette,
     open_tools_palette,
     play_node,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_dataflow_and_settle_header,
     save_workflow_test_screenshot,
@@ -208,6 +206,7 @@ def test_the_catalog_is_not_empty():
     )
 
 
+@pytest.mark.accounts
 @pytest.mark.parametrize(
     "dataset", CATALOG, ids=[entry.dataset_id for entry in CATALOG]
 )
@@ -218,8 +217,6 @@ def test_dataset_loads_and_feeds_a_consumer(
     page,
 ):
     """Install one catalog dataset, load it, and consume it downstream."""
-    require_project_page()
-    require_user_auth()
 
     plan = plan_for(dataset)
     markers = expected_markers(dataset)

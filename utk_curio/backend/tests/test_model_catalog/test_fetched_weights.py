@@ -52,6 +52,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import logging
 import os
 import re
 import shutil
@@ -1211,6 +1212,47 @@ def test_the_download_goes_through_the_egress_policy(catalog, monkeypatch):
 
     assert hugging_face.requests == []
     assert "non-public address" in message, message
+
+
+def test_a_run_the_check_refuses_gives_the_host_and_the_reason_and_the_log_has_the_address(
+    client, user_and_token, catalog, monkeypatch, caplog,
+):
+    """A node's first use whose download's host resolves to an address the
+    address check refuses fails the run with the download's message, which
+    gives the host and the policy's reason, and so does the entry the run
+    adds to the monitor's error log; the server's log has the address. The
+    sandbox is not asked."""
+    from utk_curio.backend.app.datasets.infrastructure import left_out_files
+    from utk_curio.backend.app.monitor import errors as monitor_errors
+
+    address = "10.213.17.43"
+
+    def _lookup(host):
+        if host == "huggingface.co":
+            return [address]
+        raise OSError(f"unknown host {host}")
+
+    caplog.set_level(logging.WARNING, logger="utk_curio.backend.app.common.egress_policy")
+    user, token = user_and_token
+    _add(_key(user), catalog)
+    hugging_face = _hugging_face(monkeypatch)
+    monkeypatch.setattr(left_out_files, "resolver", _lookup)
+    sent = _capture_sandbox(monkeypatch)
+    monitor_errors.reset()
+
+    reply = _play(client, token)
+
+    assert reply.status_code == 200, reply.get_data(as_text=True)
+    stderr = reply.get_json()["stderr"]
+    logged = [entry for entry in monitor_errors.snapshot()["errors"] if entry["source"] == "node"]
+    assert address not in stderr, stderr
+    assert logged and not any(address in json.dumps(entry) for entry in logged), logged
+    assert "host 'huggingface.co' resolves to a non-public address" in stderr, stderr
+    assert any("host 'huggingface.co' resolves to a non-public address" in entry["detail"] for entry in logged), logged
+    assert any(
+        "huggingface.co" in record.getMessage() and address in record.getMessage() for record in caplog.records
+    ), [record.getMessage() for record in caplog.records]
+    assert (hugging_face.requests, sent) == ([], [])
 
 
 def test_a_file_bigger_than_the_model_is_refused(catalog, monkeypatch):

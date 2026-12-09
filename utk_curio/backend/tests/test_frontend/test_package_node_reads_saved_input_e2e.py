@@ -35,6 +35,8 @@ from utk_curio.backend.tests._support.ui_test_package import (
     UI_TEST_PACKAGE,
 )
 
+import pytest
+
 from .test_package_refresh_e2e import _install_from_the_node_catalog
 from .utils import (
     api_json,
@@ -47,8 +49,6 @@ from .utils import (
     open_tools_palette,
     project_card,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_dataflow,
     set_node_code,
@@ -59,6 +59,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: The loader's frame: three rows, a numeric column and a text column.
 LOADER_CODE = (
@@ -129,8 +131,6 @@ def _reads_the_frame(page, node_id: str, *, when: str) -> None:
 def test_a_package_node_reads_its_saved_input_after_a_new_sign_in(
     app_frontend: "FrontendPage", current_server: str, page, ui_node_in_catalog,
 ):
-    require_project_page()
-    require_user_auth()
     base = app_frontend.base_url
     username = f"pkg_reads_{uuid.uuid4().hex[:8]}"
 

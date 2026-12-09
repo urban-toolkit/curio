@@ -3,13 +3,13 @@
 These tests are the inverse of ``test_project_save_load.py`` — they only
 make sense when the backend was started with ``--no-project`` (i.e. the
 running server reports ``curio_no_project=true`` on ``/api/config/public``).
-``require_no_project_mode()`` skips them in every other configuration so
-that the regular ``CURIO_NO_PROJECT=0`` test runs do not see spurious
-failures.
+They are marked ``no_project``: only a run with ``CURIO_E2E_STACK=no-project``
+selects them, and every other run leaves them out (stacks.py). No CI job
+starts such a stack.
 
 Run them with:
 
-    CURIO_NO_PROJECT=1 pytest utk_curio/backend/tests/test_frontend/test_no_project_menu.py
+    CURIO_E2E_STACK=no-project pytest utk_curio/backend/tests/test_frontend/test_no_project_menu.py
 """
 
 from __future__ import annotations
@@ -17,12 +17,13 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+import pytest
 from playwright.sync_api import Error as PlaywrightError
-
-from .utils import require_no_project_mode
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.no_project
 
 
 # Entries that are gated on ``!skipProjectPage`` in
@@ -82,7 +83,6 @@ def test_file_menu_hides_project_entries_in_no_project_mode(
     ``!skipProjectPage`` in ``UpMenu.tsx``; ``New dataflow``, ``Load dataflow``,
     ``Save dataflow as``, and ``Export as notebook`` are always visible.
     """
-    require_no_project_mode()
     _enter_dataflow(app_frontend, page)
     _open_file_menu(page)
 
@@ -120,7 +120,6 @@ def test_file_menu_has_no_orphan_divider_in_no_project_mode(
     We navigate via DOM hierarchy (``nextElementSibling`` of the ``File``
     ``<button>``) because CSS Modules hashes class names in prod builds.
     """
-    require_no_project_mode()
     _enter_dataflow(app_frontend, page)
     _open_file_menu(page)
 

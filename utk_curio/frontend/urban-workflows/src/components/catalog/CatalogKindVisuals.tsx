@@ -91,6 +91,13 @@ export interface CatalogKindIconProps {
   title?: string;
   /** The same words are written beside it, so it is hidden from assistive tech. */
   decorative?: boolean;
+  /**
+   * Whether it asks for a tooltip of its own. False for an icon inside a
+   * control that asks for one (a card's square): the layer takes the words
+   * from the nearest element that asks, so an icon that asked too would hold
+   * the pointer's tooltip, and the control's would show only to the keyboard.
+   */
+  tooltip?: boolean;
   children?: React.ReactNode;
 }
 
@@ -100,6 +107,7 @@ export const CatalogKindIcon: React.FC<CatalogKindIconProps> = ({
   className,
   title,
   decorative = false,
+  tooltip = true,
   children,
 }) => {
   const named = !!title && !decorative;
@@ -114,7 +122,7 @@ export const CatalogKindIcon: React.FC<CatalogKindIconProps> = ({
       ]
         .filter(Boolean)
         .join(" ")}
-      data-tooltip={title ?? meta.label}
+      data-tooltip={tooltip ? (title ?? meta.label) : undefined}
       // Given a title, the icon names what it shows, in the tooltip's words;
       // else it only decorates the words beside it.
       role={named ? "img" : undefined}

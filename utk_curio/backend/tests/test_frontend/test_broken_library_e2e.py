@@ -46,14 +46,14 @@ from playwright.sync_api import expect
 from .utils import (
     api_json,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
 )
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LIB = "brokenlib"
 #: The wording the real thing uses on Windows. Asserted on, because "the user
@@ -198,8 +198,6 @@ def uninstall_fixture_package(current_server: str):
 
 def _enter_canvas(page, app_frontend, current_server, *, username, name,
                   project_name, project_spec=None) -> dict:
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,
@@ -388,8 +386,6 @@ def test_adding_a_package_to_every_project_reports_its_broken_library(
     page reported how many projects it had patched, which is a different
     question from whether the thing it added to all of them works.
     """
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,
@@ -464,8 +460,6 @@ def test_opening_a_dataflow_that_declares_it_reports_the_broken_library(
             "packages": [FIXTURE_DIR],
         }
     }
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
 
     # The package is in the store before the dataflow opens - the realistic

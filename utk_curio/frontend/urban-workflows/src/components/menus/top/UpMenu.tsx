@@ -41,6 +41,7 @@ import {
     UNREADABLE_FILE_MESSAGE,
 } from "../../../utils/dataflowImport";
 import { openDataflowFile } from "../../../utils/openedDataflowFile";
+import { copyDataflow } from "../../../utils/dataflowCopies";
 import { LEAVE_DATAFLOW, useLeaveGuard } from "../../../hook/useLeaveGuard";
 import { useSharedView } from "../../../hook/useSharedView";
 import ShareMenu from "./ShareMenu";
@@ -262,13 +263,18 @@ export default function UpMenu() {
         try {
             // Named by the dataflow it copies, so the copy gets its saved
             // outputs. A shared view holds no project id: ``shareId`` is the
-            // route's then.
-            const detail = await saveAsNewProject(`${sourceName} (copy)`, shareId);
-            showToast("Saved a copy to your workspace", "info");
-            navigate(`/dataflow/${detail.id}`);
-        } catch (err: any) {
-            console.error("Save a copy failed:", err);
-            showToast(err?.message || "Save a copy failed", "error");
+            // route's then. Where the files of its outputs could not be
+            // copied, the copy has none of them, and the toast says why, as
+            // Duplicate's does (``copyDataflow``).
+            const detail = await copyDataflow(
+                () => saveAsNewProject(`${sourceName} (copy)`, shareId),
+                showToast,
+                { made: "Saved a copy to your workspace", failed: "Save a copy failed" },
+            );
+            if (detail) {
+                if (!detail.files_not_copied) showToast("Saved a copy to your workspace", "info");
+                navigate(`/dataflow/${detail.id}`);
+            }
         } finally {
             setSaving(false);
             setActiveMenu(null);

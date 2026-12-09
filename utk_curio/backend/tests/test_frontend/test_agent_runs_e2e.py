@@ -51,13 +51,13 @@ from .utils import (
     captured_system_prompt,
     held_agent_calls,
     release_agent_hold,
-    require_project_page,
-    require_user_auth,
     script_agent_replies,
     stub_db_user,
     use_scripted_llm,
 )
 from .utils.servers import relayed_headers
+
+pytestmark = pytest.mark.accounts
 
 # The nodes every project in this module is seeded with. Two, not one: an agent
 # whose compatibleTargets[].requires names "data-loading" can only attach to a
@@ -339,8 +339,6 @@ def test_agent_installs_attaches_and_runs(spec, current_server: str):
     is composed from this agent's own preamble and instruction bytes, and no
     other agent's run produces it.
     """
-    require_project_page()
-    require_user_auth()
 
     coord = spec.dir_name
     session = stub_db_user(
@@ -475,8 +473,6 @@ def test_the_roster_matches_the_served_catalog(current_server: str):
     roster - a published definition, a future second source - would be
     uncovered and nothing would say so.
     """
-    require_project_page()
-    require_user_auth()
     session = stub_db_user(
         current_server, username="agentrun_parity", name="Agent Parity",
     )
@@ -549,8 +545,6 @@ def test_agent_runs_on_native_tools(spec, current_server: str):
     what the fenced request does, its result answering the call."""
     from utk_curio.backend.app.agents.application import tools
 
-    require_project_page()
-    require_user_auth()
     token, base, attachment_id = _attached(spec, current_server, "native")
     dataflow = _dataflow_of(base)
     leg, tool, replies = _native_replies(spec)
@@ -588,8 +582,6 @@ def test_a_turn_that_outlasts_a_quick_call_is_waited_for_to_its_end(current_serv
     ``api_json``'s default wait for one call, as a burst of synced disk
     writes on a busy CI host once held its writes: the run still answers with
     the plan landed."""
-    require_project_page()
-    require_user_auth()
     spec = next(s for s in _CARDS if s.agent_id == "agent.curio.dataflow-builder")
     token, base, attachment_id = _attached(spec, current_server, "slow")
     dataflow = _dataflow_of(base)
@@ -703,7 +695,6 @@ def test_a_configuration_write_a_stalled_disk_answers_late_is_waited_for(current
     answered 27 s after it was sent, while the run's 26 arcade CPU jobs pulled
     its image onto the host's disk, and ``api_json`` had given up at 10 s. Here a server in
     front of the backend holds that answer STALLED_WRITE_S on every run."""
-    require_user_auth()
     token = stub_db_user(current_server, username="agentrun_stalled_write", name="Stalled Write E2E")["token"]
     with _LateAnswers(current_server, CONFIG_WRITE, STALLED_WRITE_S) as late:
         asked = time.monotonic()
@@ -733,8 +724,6 @@ def test_a_chat_loads_a_skill_and_holds_it_for_its_next_turn(native: bool, curre
     ``<skill_content>``, and the turn records it. The next turn holds it in
     its system turn, and loading it again answers that the conversation holds
     it already, with no second copy."""
-    require_project_page()
-    require_user_auth()
     spec = next(s for s in _CARDS if s.agent_id == "agent.curio.node-builder")
     token, base, attachment_id = _attached(spec, current_server, "skill" + ("n" if native else "f"))
     dataflow = _dataflow_of(base)
@@ -767,8 +756,6 @@ def test_a_chat_loads_a_skill_and_holds_it_for_its_next_turn(native: bool, curre
 def test_a_refusal_of_native_tools_falls_back_to_the_fenced_protocol(current_server: str):
     """An endpoint that refuses the tools it is offered (a 400) gets the same
     round again on the fenced protocol, and the run completes."""
-    require_project_page()
-    require_user_auth()
     spec = next(s for s in _CARDS if s.agent_id == "agent.curio.researcher")
     token, base, attachment_id = _attached(spec, current_server, "fallback")
     dataflow = _dataflow_of(base)
@@ -809,8 +796,6 @@ def test_an_autark_document_is_written_under_its_schema(current_server: str):
     agent carries the document decoded from that reply, which the node holds."""
     from utk_curio.backend.app.agents.application import reply_schemas
 
-    require_project_page()
-    require_user_auth()
     spec = next(s for s in _CARDS if s.agent_id == "agent.curio.node-builder")
     project = _project_spec()
     project["dataflow"]["nodes"].append({

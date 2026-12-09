@@ -160,7 +160,9 @@ def _outcome(call):
 
 
 @pytest.mark.parametrize("cut", ["drop", "504"])
-def test_a_reply_that_takes_longer_to_write_than_the_proxys_silence_limit_arrives_whole(model_server, cut):
+def test_a_reply_that_takes_longer_to_write_than_the_proxys_silence_limit_arrives_whole(
+        model_server, cut, monkeypatch):
+    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(limit="silence", cut=cut)
     usage: dict = {}
     outcome = _outcome(lambda: providers.run_chat_turn(
@@ -171,7 +173,8 @@ def test_a_reply_that_takes_longer_to_write_than_the_proxys_silence_limit_arrive
     assert server.requests[0]["max_tokens"] == 4096
 
 
-def test_a_reply_cut_short_by_a_limit_on_the_whole_request_is_an_error_that_says_so(model_server):
+def test_a_reply_cut_short_by_a_limit_on_the_whole_request_is_an_error_that_says_so(model_server, monkeypatch):
+    llm_deployment.start_without_deploy(monkeypatch)
     server = model_server(limit="whole request")
     outcome = _outcome(lambda: providers.run_chat_turn(server.config(), MESSAGES, max_output_tokens=4096))
     assert not isinstance(outcome, ChatTurn), f"a part of the reply came back as all of it: {outcome!r}"

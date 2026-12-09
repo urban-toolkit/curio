@@ -622,6 +622,14 @@ describe("AgentCatalogDrawer tab transitions + state sync (memo dev/47)", () => 
     });
   });
 
+  it("a card's square says View details in a tooltip", async () => {
+    // The tooltip is short; the card's name stays in the square's accessible name.
+    render(<AgentCatalogDrawer presented projectId="p1" pinned={false} onPinToggle={jest.fn()} />);
+    const square = await screen.findByRole("button", { name: "View my-explainer details" });
+    expect(square).toHaveAttribute("data-tooltip", "View details");
+    expect(square.querySelector("[data-tooltip], [data-tooltip-content]")).toBeNull();
+  });
+
   it("out-of-order responses are dropped (race guard)", async () => {
     let resolveSlow: (v: unknown) => void = () => undefined;
     const slow = new Promise((r) => {

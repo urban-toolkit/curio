@@ -179,10 +179,11 @@ if __name__ == '__main__':
         if _fatal:
             raise SystemExit(
                 "[isolation] refusing to start: this instance asked for isolated "
-                "execution, but the paths listed above are still reachable by the "
-                "execution user. Set CURIO_EXEC_USER to an unprivileged account "
-                "that owns and can write none of the folders listed, or set "
-                "CURIO_ISOLATION=off to accept the risk explicitly."
+                "execution, and each line above names a path or a system setting "
+                "that must change first. For a path, set CURIO_EXEC_USER to an "
+                "account that owns and can write none of the folders listed; for "
+                "a setting, change it as its line says; or set CURIO_ISOLATION=off "
+                "to accept the risk explicitly."
             )
         # The container's cgroups, laid out before this serves, so that
         # /version and /monitor say from the first request the memory limit

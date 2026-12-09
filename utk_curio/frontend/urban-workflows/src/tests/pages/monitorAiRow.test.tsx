@@ -1,10 +1,11 @@
 /**
  * The monitor's AI row (pages/monitor/AiRow.tsx), under the status row: each
  * model of this Curio's endpoint file a line of a table, in the file's order,
- * its name, Curio's default marked, the chip of its state's words with its
- * details in a hover card, and its input and output tokens, requests and
- * failed requests over the last 7 days, all said by statusWords.ts. The words
- * are asserted as a person reads them.
+ * its name, Curio's default marked, the chip of its state's words, and its
+ * input and output tokens, requests and failed requests over the last 7
+ * days, all said by statusWords.ts, with its details in a hover card anywhere
+ * on its line, as a status item's anywhere on its row. The words are asserted
+ * as a person reads them.
  *
  * Every moment is made in the browser's time zone and the clock is fixed, so
  * the words read the same in any zone.
@@ -12,9 +13,11 @@
 import React from "react";
 import "@testing-library/jest-dom";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import type { MonitorStatus, MonitorStatusItem, MonitorStatusModel } from "../../api/monitorApi";
-import { resetTooltipStore, tooltipStore } from "../../components/tooltip/tooltipStore";
+import { TooltipLayer } from "../../components/tooltip/TooltipLayer";
+import { resetTooltipStore, setTooltipTimings, tooltipStore } from "../../components/tooltip/tooltipStore";
 import { AiRow, ModelCard } from "../../pages/monitor/AiRow";
 import { StatusRow } from "../../pages/monitor/StatusRow";
 
@@ -76,6 +79,15 @@ const BOARD: MonitorStatus = {
 
 const USED_BY_DEFAULT = "Used for agent runs; Curio's default, the model guests and new accounts answer with";
 const USED_BY_PICK = "Used for agent runs of accounts that pick it in API Settings";
+
+/** The offline model's hover card, line by line. */
+const OFFLINE_CARD = [
+  "qwen3-coder",
+  "Offline: HTTP 502",
+  "Last online 16:05 (1 h 37 min ago)",
+  "Last checked 17:05",
+  USED_BY_PICK,
+];
 
 /** Each line of the table: the model's name, its mark, then its other cells' words. */
 function linesOf(): string[][] {
@@ -143,14 +155,17 @@ describe("the AI row", () => {
     expect(within(lineOf("llm:deepseek-chat")).getByText("Curio default")).toHaveClass("defaultMark");
   });
 
-  test("each count is right-aligned and in full in its tooltip, never a title", () => {
+  test("each count is right-aligned, and nothing in a line asks for a hover of its own, nor has a title", () => {
     render(<AiRow status={BOARD} now={NOW} />);
-    const line = lineOf("llm:deepseek-chat");
-    const counts = Array.from(line.children).slice(2) as HTMLElement[];
-    expect(counts.map((cell) => cell.getAttribute("data-tooltip"))).toEqual([
-      "4,912,345 input tokens", "96,000 output tokens", "1,204 requests", "3 of 1,204 requests failed",
-    ]);
-    for (const cell of counts) expect(cell).toHaveClass("num");
+    const lines = screen.getAllByTestId("monitor-ai-model");
+    expect(lines).toHaveLength(4);
+    for (const line of lines) {
+      const counts = Array.from(line.children).slice(2) as HTMLElement[];
+      expect(counts).toHaveLength(4);
+      for (const cell of counts) expect(cell).toHaveClass("num");
+      // The line's own card is its one hover.
+      expect(line.querySelectorAll("[data-tooltip], [data-tooltip-content]")).toHaveLength(0);
+    }
     expect(screen.getByTestId("monitor-ai").querySelector("[title]")).toBeNull();
   });
 
@@ -273,13 +288,7 @@ describe("a model's hover card", () => {
   });
 
   test("an offline model's, with the HTTP status it answered and when it was last online", () => {
-    expect(linesOfCard(OFFLINE_MODEL)).toEqual([
-      "qwen3-coder",
-      "Offline: HTTP 502",
-      "Last online 16:05 (1 h 37 min ago)",
-      "Last checked 17:05",
-      USED_BY_PICK,
-    ]);
+    expect(linesOfCard(OFFLINE_MODEL)).toEqual(OFFLINE_CARD);
   });
 
   test("a query issue's says the model answers", () => {
@@ -321,20 +330,62 @@ describe("a model's hover card", () => {
     expect(card.children[1]).toHaveClass("hover_danger");
   });
 
-  test("a chip shows its card through the one Curio tooltip, never a title", () => {
+  test("a line shows its card through the one Curio tooltip and takes the focus, never a title", () => {
     render(<AiRow status={BOARD} now={NOW} />);
-    const chip = chipOf("llm:qwen3-coder");
-    expect(chip).not.toHaveAttribute("title");
-    expect(chip).toHaveAttribute("tabindex", "0");
-    const id = chip.getAttribute("data-tooltip-content") as string;
+    const line = lineOf("llm:qwen3-coder");
+    expect(line).not.toHaveAttribute("title");
+    expect(line).toHaveAttribute("tabindex", "0");
+    // The line takes the focus, so its chip does not take it too.
+    expect(chipOf("llm:qwen3-coder")).not.toHaveAttribute("tabindex");
+    const id = line.getAttribute("data-tooltip-content") as string;
     expect(id).toBeTruthy();
     const { container } = render(<>{tooltipStore.registered(id)}</>);
-    expect(cardLines(container)).toEqual([
-      "qwen3-coder",
-      "Offline: HTTP 502",
-      "Last online 16:05 (1 h 37 min ago)",
-      "Last checked 17:05",
-      USED_BY_PICK,
-    ]);
+    expect(cardLines(container)).toEqual(OFFLINE_CARD);
+  });
+});
+
+/** The status row and the AI row under the one tooltip layer the app mounts,
+ *  which shows what a hover finds. */
+function renderWithTooltips() {
+  return render(
+    <>
+      <TooltipLayer />
+      <StatusRow status={BOARD} now={NOW} />
+      <AiRow status={BOARD} now={NOW} />
+    </>,
+  );
+}
+
+describe("a hover anywhere on a line", () => {
+  // The card shows as soon as the pointer is on the line: these tests read
+  // what it says, not when.
+  let restoreTimings: () => void = () => undefined;
+  beforeEach(() => {
+    restoreTimings = setTooltipTimings({ show: 0 });
+  });
+  afterEach(() => restoreTimings());
+
+  test.each<[string, number]>([
+    ["its name", 0],
+    ["its chip", 1],
+    ["its input tokens", 2],
+    ["its output tokens", 3],
+    ["its requests", 4],
+    ["its failed requests", 5],
+  ])("on %s shows the model's card", async (_part, cell) => {
+    renderWithTooltips();
+    await userEvent.hover(lineOf("llm:qwen3-coder").children[cell] as HTMLElement);
+    expect(cardLines(await screen.findByRole("tooltip"))).toEqual(OFFLINE_CARD);
+  });
+
+  test.each<[string, number]>([
+    ["its name", 0],
+    ["its chip", 1],
+  ])("as on %s of a status item's row, which shows the item's card", async (_part, part) => {
+    renderWithTooltips();
+    const row = screen.getAllByTestId("monitor-status-item")[0];
+    await userEvent.hover(row.children[part] as HTMLElement);
+    const card = within(await screen.findByRole("tooltip")).getByTestId("monitor-status-card");
+    expect(card.children[0]).toHaveTextContent("Language models");
   });
 });

@@ -37,6 +37,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .test_widget_tags_e2e import _open_tab
 from .utils import (
     REPO_ROOT,
@@ -47,8 +49,6 @@ from .utils import (
     open_strip_category,
     read_node_code,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     save_node_closeup,
     stub_login_and_enter_workflow,
@@ -57,6 +57,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DATAFLOW = Path(REPO_ROOT) / "docs" / "examples" / "dataflows" / "interaction-vega.json"
 TEST_NAME = "test_an_open_list_sits_under_its_line_and_inputs_keeps_a_line_of_its_own"
@@ -172,8 +174,6 @@ def test_an_open_list_sits_under_its_line_and_inputs_keeps_a_line_of_its_own(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     spec = json.loads(DATAFLOW.read_text(encoding="utf-8"))
     dataflow = spec["dataflow"]

@@ -298,6 +298,8 @@ export const NodeCatalogBrowse: React.FC<NodeCatalogBrowseProps> = ({
             <button
               type="button"
               style={{ background: "none", border: "none", cursor: "pointer", fontSize: 18 }}
+              aria-label="Dismiss install summary"
+              data-tooltip="Dismiss install summary"
               onClick={dismissInstallSummary}
             >
               ×
@@ -343,6 +345,8 @@ export const NodeCatalogBrowse: React.FC<NodeCatalogBrowseProps> = ({
               <button
                 type="button"
                 style={{ background: "none", border: "none", cursor: "pointer", fontSize: 18 }}
+                aria-label="Dismiss error"
+                data-tooltip="Dismiss error"
                 onClick={dismissActionError}
               >
                 ×

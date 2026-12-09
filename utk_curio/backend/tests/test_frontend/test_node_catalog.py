@@ -38,11 +38,11 @@ from utk_curio.backend.tests._support.ui_test_package import (
     UI_TEST_PACKAGE_NAME,
 )
 
+import pytest
+
 from .utils import (
     api_json,
     open_tools_palette,
-    require_project_page,
-    require_user_auth,
     save_workflow_test_screenshot,
     require_owner_view,
     stub_login_and_enter_workflow,
@@ -50,6 +50,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 PKG_DIR = UI_TEST_PACKAGE
 PKG_ID = UI_TEST_PACKAGE_ID
@@ -143,8 +145,6 @@ def _card(drawer, dir_name):
 def test_drawer_lists_catalog_packages(
     app_frontend: "FrontendPage", current_server: str, page, ui_node_in_catalog
 ):
-    require_project_page()
-    require_user_auth()
     _enter_dataflow(
         page, app_frontend, current_server,
         username="nodecat_list", project="Node Catalog List",
@@ -195,8 +195,6 @@ def test_drawer_lists_catalog_packages(
 def test_drawer_search_filters_by_package_id(
     app_frontend: "FrontendPage", current_server: str, page, ui_node_in_catalog
 ):
-    require_project_page()
-    require_user_auth()
     _enter_dataflow(
         page, app_frontend, current_server,
         username="nodecat_search", project="Node Catalog Search",
@@ -220,8 +218,6 @@ def test_drawer_search_filters_by_package_id(
 def test_add_package_propagates_to_palette(
     app_frontend: "FrontendPage", current_server: str, page, ui_node_in_catalog
 ):
-    require_project_page()
-    require_user_auth()
     result = _enter_dataflow(
         page, app_frontend, current_server,
         username="nodecat_add", project="Node Catalog Add",

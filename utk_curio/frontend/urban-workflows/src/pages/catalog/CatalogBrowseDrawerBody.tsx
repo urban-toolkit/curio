@@ -105,7 +105,13 @@ export const CatalogBrowseDrawerBody: React.FC<CatalogBrowseDrawerBodyProps> = (
     <>
       <div className={styles.drawerHeader}>
         <CatalogDrawerTitle kind={kind} title={headerTitle} />
-        <button className={styles.drawerClose} type="button" aria-label="Close" onClick={onClose}>
+        <button
+          className={styles.drawerClose}
+          type="button"
+          aria-label="Close"
+          data-tooltip="Close"
+          onClick={onClose}
+        >
           ✕
         </button>
       </div>

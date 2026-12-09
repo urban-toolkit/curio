@@ -36,6 +36,8 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     api_json,
     connect_nodes,
@@ -47,8 +49,6 @@ from .utils import (
     read_node_code,
     read_node_output_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_node_and_wait,
     save_dataflow,
     save_node_closeup,
@@ -58,6 +58,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 TILE = "#tile-python-computation"
 NODE_TYPE = "curio.builtin/python-computation"
@@ -215,9 +217,6 @@ def test_a_widget_tag_drives_the_code_and_survives_a_reopen(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,
@@ -349,9 +348,6 @@ def test_scout_controls_reach_python_and_survive_a_reopen(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     session = stub_login_and_enter_workflow(
         page,
@@ -508,9 +504,6 @@ def test_a_reference_is_one_chip_that_edits_as_one(
     current_server: str,
     page,
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

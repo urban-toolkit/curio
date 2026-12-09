@@ -50,6 +50,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+import pytest
+
 from .test_scout_shadow_e2e import _INPUTS_ROWS_JS, _KEEP_VEGA_VIEWS_INIT
 from .utils import (
     REPO_ROOT,
@@ -67,8 +69,6 @@ from .utils import (
     open_scenario_details,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     sandbox_base_url,
     save_node_closeup,
@@ -78,6 +78,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 DATAFLOW = Path(REPO_ROOT) / "docs" / "examples" / "dataflows" / "scenario-comparison-charts.json"
 VEGA_LITE = Path(REPO_ROOT) / "packages" / "curio.vega-lite@1"
@@ -308,8 +310,6 @@ def _with_dots(spec: dict) -> dict:
 def test_the_nine_charts_draw_their_scenarios_with_no_network(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_KEEP_VEGA_VIEWS_INIT)
     spec = _with_dots(json.loads(DATAFLOW.read_text(encoding="utf-8")))

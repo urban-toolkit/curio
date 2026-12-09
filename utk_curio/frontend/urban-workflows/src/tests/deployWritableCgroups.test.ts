@@ -7,6 +7,9 @@
  * the address-space cap still starts and serves, so each job fails unless the
  * new stack's /version says cgroup. Stable deploys a release, whose overlay
  * may not ask for them yet: each job checks what its checkout's overlay asks.
+ * Before it stops the running stack, each job also reads the host's
+ * fs.protected_hardlinks when its checkout's sandbox reads it, and fails at 0
+ * with the command that sets it and the folder that keeps it.
  */
 import { read } from "./_support/workflowPaths";
 
@@ -33,6 +36,19 @@ describe("Each deploy job", () => {
         expect(engine).toBeGreaterThan(asks);
         expect(stop).toBeGreaterThan(engine);
         expect(job.slice(engine, stop)).toContain(`"$(printf '%s\\n' 28.0.0 "$engine_version" | sort -V | head -n1)" != 28.0.0`);
+    });
+
+    test.each([0, 1])("job %s reads fs.protected_hardlinks before it stops the running stack, when its sandbox reads it", (index) => {
+        const job = jobs[index];
+        const asks = job.indexOf("if grep -q -e 'protected_hardlinks' utk_curio/sandbox/isolation/exec_folders.py 2>/dev/null; then");
+        const setting = job.indexOf('hardlinks="$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null || true)"');
+        const stop = job.indexOf('echo "=== stopping the old stack ==="');
+        expect(asks).toBeGreaterThan(-1);
+        expect(setting).toBeGreaterThan(asks);
+        expect(stop).toBeGreaterThan(setting);
+        expect(job.slice(setting, stop)).toMatch(
+            /if \[ "\$hardlinks" = 0 \]; then\n[^\n]*::error::[^\n]*sysctl -w fs\.protected_hardlinks=1[^\n]*\/etc\/sysctl\.d[^\n]*\n[^\n]*exit 1\n/,
+        );
     });
 
     test.each([0, 1])("job %s fails unless the new stack's /version says cgroup", (index) => {

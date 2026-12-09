@@ -124,8 +124,6 @@ from .utils import (
     load_artifact_as_dict,
     node_locator,
     park_pointer,
-    require_project_page,
-    require_user_auth,
     require_webgpu,
     run_all_and_wait,
     save_dataflow,
@@ -135,6 +133,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 EXAMPLE = Path(REPO_ROOT, "docs", "examples", "dataflows", "crown-heights-1550-bedford-shadow.json")
 NAME = "Crown Heights shade from 1550 Bedford Avenue"
@@ -682,8 +682,6 @@ def _until_held(backend: str, visitor: "_Visitor") -> None:
 def test_the_owner_shares_the_crown_heights_dashboard_and_each_visitor_tries_a_day(
     app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
 ):
-    require_project_page()
-    require_user_auth()
     ids = _ids()
     colors = _colors()
     page_steps = sorted(ids[key] for key in PAGE_STEPS)
@@ -945,8 +943,6 @@ def test_the_owner_shares_the_crown_heights_dashboard_and_each_visitor_tries_a_d
 def test_the_crown_heights_dashboard_link_dev_shares_works_on_this_deployment_too(
     app_frontend: "FrontendPage", current_server, browser, monkeypatch,
 ):
-    require_project_page()
-    require_user_auth()
     ids = _ids()
     colors = _colors()
     # No one ran the shipped copy, so its run on open makes the year too.
@@ -1184,8 +1180,6 @@ def test_a_visitor_in_a_private_window_goes_through_the_four_days(
     before with all its textures (autark#120, the shared SSAO textures). A
     response listener, not a route, reads each run's stream, so the cache
     stays on."""
-    require_project_page()
-    require_user_auth()
     ids = _ids()
     colors = _colors()
     # The shared guest's copy, seeded as dev seeds it (see the test above).
@@ -1328,8 +1322,6 @@ def test_a_visitor_whose_gpu_process_starts_late_still_sees_what_the_run_made(
     CPU's. Only then does the test ask for an adapter itself: asked sooner,
     its request would be the one the switch drops, and the page's would come
     after the switch."""
-    require_project_page()
-    require_user_auth()
     ids = _ids()
     colors = _colors()
     # The shared guest's copy, seeded as dev seeds it (see the link test).
@@ -1360,7 +1352,7 @@ def test_a_visitor_whose_gpu_process_starts_late_still_sees_what_the_run_made(
             page.goto(f"{proxied}/dashboard/{LINK_ID}", wait_until="domcontentloaded")
             page.get_by_test_id("open-dataflow-link").wait_for(state="visible", timeout=45000)
             if page.evaluate("() => !window.__curioTestGpuStart"):
-                # No WebGPU to start late: fails on CI's GPU job, skips elsewhere.
+                # No WebGPU to start late: fails without an adapter.
                 require_webgpu(page)
             _shows_winter(page, ids, colors, "the link opened while the GPU process started")
             _gpu_started_late(page)

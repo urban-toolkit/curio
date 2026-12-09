@@ -21,6 +21,8 @@ from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .test_dashboard_page_e2e import (
     POOL,
     PRODUCER,
@@ -29,10 +31,12 @@ from .test_dashboard_page_e2e import (
     _pinned_and_saved,
     _project,
 )
-from .utils import node_locator, require_project_page, require_user_auth
+from .utils import node_locator
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: How long a page gets to fetch the artifact again once its chart has drawn. A
 #: second hand-over lands a tick after the first, long before the chart draws.
@@ -72,8 +76,6 @@ def _by_endpoint(seen: list[tuple[str, str]]) -> dict[str, int]:
 def test_a_reopen_and_its_dashboard_fetch_each_saved_output_once(
     app_frontend: "FrontendPage", current_server, page,
 ):
-    require_project_page()
-    require_user_auth()
     session = _pinned_and_saved(page, app_frontend, current_server, prefix="fetch_once")
     base = app_frontend.base_url
     project_id = session["project"]["id"]

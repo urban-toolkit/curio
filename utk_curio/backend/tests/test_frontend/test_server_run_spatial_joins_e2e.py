@@ -21,14 +21,16 @@ import time
 import uuid
 from pathlib import Path
 
+import pytest
+
 from .test_spatial_join_operations_e2e import CASES
 from .utils import (
     REPO_ROOT,
     api_json,
-    require_project_page,
-    require_user_auth,
     stub_db_user,
 )
+
+pytestmark = pytest.mark.accounts
 
 EXAMPLE = Path(REPO_ROOT) / "docs" / "examples" / "25-spatial-join-operations.json"
 JOIN = "curio.builtin/spatial-join"
@@ -96,15 +98,11 @@ def _assert_every_join_joined(run: dict) -> None:
 
 
 def test_a_server_run_of_example_25_computes_its_nine_joins_with_no_tab_open(current_server):
-    require_project_page()
-    require_user_auth()
     run = _run_to_its_end(current_server, _example(), "server_joins")
     _assert_every_join_joined(run)
 
 
 def test_a_server_run_of_example_25_saved_before_its_joins_had_code_joins_with_the_saved_operations(current_server):
-    require_project_page()
-    require_user_auth()
     saved = _saved_before_its_code(_example())
     joins = [node for node in saved["dataflow"]["nodes"] if node["type"] == JOIN]
     assert len(joins) == 9 and all(node["content"] == "" for node in joins)

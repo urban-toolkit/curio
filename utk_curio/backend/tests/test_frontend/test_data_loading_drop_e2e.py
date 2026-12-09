@@ -29,6 +29,8 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
+import pytest
+
 from .utils import (
     CANVAS_DROP_TARGET,
     assert_shows_only_controls,
@@ -39,7 +41,6 @@ from .utils import (
     node_locator,
     read_node_code,
     require_owner_view,
-    require_user_auth,
     run_node_and_wait,
     save_node_closeup,
     set_canvas_zoom,
@@ -50,6 +51,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 LOADER_TYPE = "curio.builtin/data-loading"
 TRANSFORM_TYPE = "curio.builtin/python-computation"
@@ -170,7 +173,6 @@ def _rows_reach_the_next_node(page, loader: str, rows: int) -> None:
 def test_a_fresh_data_loading_node_opens_on_its_data_widget(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "Data Loading fresh")
 
     loader = drag_builtin_to_canvas(page, "#tile-data-loading", at=(170, 200))
@@ -192,7 +194,6 @@ def test_a_fresh_data_loading_node_opens_on_its_data_widget(
 def test_data_loading_and_data_export_show_only_their_controls_and_a_python_node_the_whole_tab(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "Data Loading controls only")
     # Three nodes side by side, so the view takes them at half size.
     set_canvas_zoom(page, 0.5)
@@ -247,7 +248,6 @@ def _geotiff_bytes() -> bytes:
 def test_a_geotiff_chosen_on_a_fresh_node_names_its_window_and_the_node_shows_no_error(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "Data Loading GeoTIFF")
     loader = drag_builtin_to_canvas(page, "#tile-data-loading", at=(170, 200))
     # The Data box, whichever pane holds it: what fails is the drop, not the tab.
@@ -274,7 +274,6 @@ def test_a_geotiff_chosen_on_a_fresh_node_names_its_window_and_the_node_shows_no
 def test_a_csv_dropped_on_the_node_is_imported_and_loaded(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "Data Loading drop")
     loader = drag_builtin_to_canvas(page, "#tile-data-loading", at=(170, 200))
     _data_widget(page, loader).wait_for(state="visible", timeout=30000)
@@ -294,7 +293,6 @@ def test_a_csv_dropped_on_the_node_is_imported_and_loaded(
 def test_choose_file_loads_the_file_picked_in_its_dialog(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "Data Loading choose")
     loader = drag_builtin_to_canvas(page, "#tile-data-loading", at=(170, 200))
     widget = _data_widget(page, loader)
@@ -312,7 +310,6 @@ def test_choose_file_loads_the_file_picked_in_its_dialog(
 def test_a_file_dropped_on_the_empty_canvas_makes_a_data_loading_node(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "Data Loading canvas drop")
     before = {node["id"] for node in canvas_nodes(page)}
 
@@ -333,7 +330,6 @@ def test_a_file_dropped_on_the_empty_canvas_makes_a_data_loading_node(
 def test_a_file_dropped_on_code_that_reads_no_dataset_widget_goes_into_the_code(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "Data Loading merge")
     loader = drag_builtin_to_canvas(page, "#tile-data-loading", at=(170, 200))
     set_node_code(page, loader, "import pandas as pd\n\nreturn pd.DataFrame({'a': [1]})\n")

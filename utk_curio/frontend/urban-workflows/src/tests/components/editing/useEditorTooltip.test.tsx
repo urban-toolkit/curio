@@ -439,22 +439,19 @@ describe("an editor's hover, in the Curio tooltip", () => {
     expect(shown()).toHaveLength(0);
   });
 
-  test("the mouse may leave the editor for the tooltip, and it hides 100 ms after leaving the tooltip", async () => {
+  test("the mouse leaving the editor for the tooltip's box hides it 100 ms after the leave", async () => {
     const { editor, dom, emit } = fakeEditor("s = [!! season !!]\nprint(s)");
     const { monaco } = fakeMonaco();
     mount(editor, monaco, "python");
     emit("onMouseMove", mouseOver(spanAt(dom, 120, 200, 48), { lineNumber: 1, column: 11 }));
     await advance(400 + FRAME);
     expect(said()).toBe('season = "summer"');
-    // Up out of the editor, which Monaco reports as a leave, and onto the tooltip.
+    // Up out of the editor, which Monaco reports as a leave, to where the
+    // tooltip lies: it lets the pointer through, so it holds nothing there.
     emit("onMouseLeave", { target: null, event: { browserEvent: new MouseEvent("mouseleave") } });
     fireEvent.pointerMove(shown()[0], { ...MOUSE, clientX: 140, clientY: 190 });
-    await advance(1000);
-    expect(said()).toBe('season = "summer"');
-    // Off the tooltip, onto the page.
-    fireEvent.pointerMove(document.body, { ...MOUSE, clientX: 600, clientY: 600 });
     await advance(99);
-    expect(shown()).toHaveLength(1);
+    expect(said()).toBe('season = "summer"');
     await advance(1);
     expect(shown()).toHaveLength(0);
   });

@@ -118,7 +118,7 @@ Autark workflows use the single `AUTK_GRAMMAR` node type, which renders its map/
 
 There is **no WebGPU tolerance**: an `AUTK_GRAMMAR` node that errors (including because WebGPU is unavailable) is a hard test failure. To run the autk examples you need a browser that provides WebGPU - which the system-Chrome `executable_path` above ensures. `_webgpu_diagnostics` still probes adapter/device state once per session and attaches it to the failure dump for debugging.
 
-A test that needs an adapter asks with `require_webgpu(page)` (fails on CI's GPU job, skips elsewhere) or asserts `webgpu_adapter(page)`, both in `utils/webgpu.py`. Never with its own `requestAdapter()`: these ask through the app's probe itself (`window.__curio_probeWebGpu`, from `src/utils/webgpuSupport.ts`), which waits until the page has drawn a frame and asks again after a null before calling the adapter missing. A request made before the page draws can be dropped by Chrome's switch to software compositing. The probe waits at most 10 s for that frame, and a freshly launched Chrome on a busy GPU runner can take longer (#1017). So a probe whose wait ran out and that found no adapter with every request made before the page drew waits for a frame once more and asks again once one comes, which is what a dashboard's own GPU steps rely on; when the page drew nothing through that wait either, the helper runs the probe again, for up to a minute.
+A test that needs an adapter asks with `require_webgpu(page)` (fails without one, on every stack) or asserts `webgpu_adapter(page)`, both in `utils/webgpu.py`. Never with its own `requestAdapter()`: these ask through the app's probe itself (`window.__curio_probeWebGpu`, from `src/utils/webgpuSupport.ts`), which waits until the page has drawn a frame and asks again after a null before calling the adapter missing. A request made before the page draws can be dropped by Chrome's switch to software compositing. The probe waits at most 10 s for that frame, and a freshly launched Chrome on a busy GPU runner can take longer (#1017). So a probe whose wait ran out and that found no adapter with every request made before the page drew waits for a frame once more and asks again once one comes, which is what a dashboard's own GPU steps rely on; when the page drew nothing through that wait either, the helper runs the probe again, for up to a minute.
 
 `AUTK_GRAMMAR` is a `"grammar"` node (grammar/JSON editor + output tab) and exercises the full matrix: `test_node_type_and_content` checks the grammar editor; `test_node_execution` verifies each node reaches **Done**. Its grammar content (and any JavaScript/WGSL compute blocks) is excluded from the Python random-seed injection used by Python `CODE_TYPES` nodes.
 
@@ -256,7 +256,7 @@ Use when auth is incidental setup rather than the subject of the test (e.g. `tes
 1. `POST /api/testing/stub-login` → create-or-find a user, return `{user, token, created}`. The password is stored only when the account is created; an existing account keeps the hash it had.
 2. `POST /api/testing/stub-project` → seed an empty `Project` owned by that user and return `{id, name, slug, …}`.
 
-The blueprint lives in [`utk_curio/backend/app/testing/routes.py`](../../app/testing/routes.py). `create_app` registers it whenever `_is_dev()` (`CURIO_ENV != 'prod'`), and a blueprint-level `before_request` then refuses with 404 unless **both** `_is_dev()` and `CURIO_TESTING` hold. `CURIO_ENV` defaults to `dev`, so the second factor is what keeps `stub-login` off an ordinary deployment. Helpers:
+The blueprint lives in [`utk_curio/backend/app/testing/routes.py`](../../app/testing/routes.py). `create_app` registers it only when **both** `_is_dev()` (`CURIO_ENV != 'prod'`) and `CURIO_TESTING` hold, and a blueprint-level `before_request` checks both again at each request, refusing with 404 unless they hold. `CURIO_ENV` defaults to `dev`, so the second factor is what keeps `stub-login` off an ordinary deployment. Helpers:
 
 | Helper | What it does |
 |---|---|
@@ -633,10 +633,10 @@ pytest utk_curio/backend/tests/test_frontend/test_workflows.py -k "vega.json"
 ```
 test_frontend/
   conftest.py                 # workflow list, env filtering, pytest_generate_tests hook
-  early_guards.py             # a sign-in test skips before its fixtures on a stack without sign-in
+  stacks.py                   # the kinds of stack, the markers of what a test needs, each kind's -m rule
   fixtures.py                 # server startup, browser/page fixtures, loaded_workflow (DB-stub login)
   utils/                      # helpers, one module per area; `from .utils import X` finds any of them
-    environment.py            # REPO_ROOT, state_root, stack flags, require_* skips, debug_log
+    environment.py            # REPO_ROOT, state_root, stack flags and public config, debug_log
     sandbox.py                # direct sandbox calls, execute_workflow_programmatically
     vega_svg.py               # Vega-Lite SVG helpers
     capture_waits.py          # viewport fit, dismiss_toasts, webfont and running-node waits
@@ -667,7 +667,7 @@ test_frontend/
   test_project_ownership.py   # two-user isolation via /api/projects (UI auth)
   test_guest_project_cleanup.py
   test_guest_flag.py          # ALLOW_GUEST_LOGIN toggle
-  test_no_project_menu.py     # File-menu UI in --no-project mode (CURIO_NO_PROJECT=1)
+  test_no_project_menu.py     # File-menu UI in --no-project mode (CURIO_E2E_STACK=no-project)
   test_share_link.py          # share URL: owner creates, second context visits read-only
   test_shared_guest_workspace.py  # guest workspace shared across browser contexts
   test_examples.py            # structural drift check on docs/examples (no browser)
@@ -733,19 +733,39 @@ The suite has two configurations with mutually-exclusive UI surfaces:
 - **default** (`CURIO_NO_PROJECT=0`, the implicit value): the SPA exposes a per-user `/projects` page and the File menu offers `New dataflow` / `Load dataflow` / `Save dataflow` / `Save dataflow as` / `Export as notebook` / `Installed libraries` / `Go to projects`.
 - **no-project** (`CURIO_NO_PROJECT=1`): the SPA auto-guest-signs in, routes `/` directly to `/dataflow`, and hides only the project-backed entries (`Save dataflow` and `Go to projects`); `New dataflow`, `Load dataflow`, `Save dataflow as`, `Export as notebook` and `Installed libraries` remain visible.
 
-Tests that depend on either surface call `require_project_page()` / `require_no_project_mode()` from [`utils/environment.py`](utils/environment.py) (both consult the live backend's `/api/config/public` so the pytest process and the `curio start` subprocess never disagree). To exercise the no-project UI explicitly:
+A test of the no-project UI is marked `no_project`, and runs only against a stack started with `--no-project`, which no CI job starts (see the next section). To run them:
 
 ```bash
-CURIO_NO_PROJECT=1 pytest \
-    utk_curio/backend/tests/test_frontend/test_no_project_menu.py \
-    utk_curio/backend/tests/test_frontend/test_alive.py
+CURIO_E2E_STACK=no-project pytest utk_curio/backend/tests/test_frontend/test_no_project_menu.py
 ```
 
-`fixtures.py::curio_servers` reads `CURIO_NO_PROJECT` from the pytest env and forwards `--no-project` to `curio.py start`, so no extra wiring is needed.
+`fixtures.py::curio_servers` starts its stack with `--no-project` for that kind, so no extra wiring is needed.
 
-## Tests that need sign-in
+## What a test needs of its stack
 
-A test that needs a signed-in user starts its body with `require_user_auth()`, after `require_project_page()` when it needs the projects page too. On a stack without sign-in, such as CI's test-isolated job, it skips. When the body starts with these calls, [`early_guards.py`](early_guards.py) calls them before the test's fixtures, so the skip comes before its page opens and its database reset, with the same reason. That happens only with `CURIO_E2E_USE_EXISTING=1`, which `scripts/test.sh` sets. A test that calls `require_user_auth()` later, inside an `if`, or through a helper or fixture still skips, but only once its fixtures are up.
+No e2e test skips. A test that needs something of its stack carries a marker, and a run deselects it where its stack cannot run it ([`stacks.py`](stacks.py)):
+
+| Marker | The test needs | CI job that runs it |
+|---|---|---|
+| `accounts` | sign-in and accounts (`CURIO_NO_AUTH=0`) | test-gpu or an e2e-desktop part |
+| `no_accounts` | a stack without accounts (`CURIO_NO_AUTH=1`) | test-isolated |
+| `no_project` | a stack started with `--no-project` | none |
+| `needs_parallel` | the sibling backends of `--parallel` | test-gpu |
+| `stress`, `tour`, `gallery` | `CURIO_STRESS=1`, `CURIO_TOUR=1`, `CURIO_UI_GALLERY=1` | none of the e2e jobs; test-gpu-stress runs the browser tier (`test_stress_browser.py`) |
+
+A test with none of them runs on every stack but a `--no-project` one. `CURIO_E2E_STACK` names the kind of stack a run is against: unset for a stack with accounts and the projects page (test-gpu's, e2e-desktop's, test-gpu-stress's and a local run's), `isolated` for one without accounts (test-isolated's), and `no-project` for one started with `--no-project`. Each kind adds a fixed rule to pytest's `-m`, after any `-m` of the caller's:
+
+| `CURIO_E2E_STACK` | The rule it adds |
+|---|---|
+| unset | `not no_accounts and not no_project` |
+| `isolated` | `not accounts and not needs_parallel and not no_project` |
+| `no-project` | `no_project and not accounts and not no_accounts and not needs_parallel` |
+
+and every kind adds `not stress`, `not tour` and `not gallery` unless that suite's variable is 1. `picked(variable, name)` marks one recording of an opt-in suite, which runs when its variable is unset or lists its name (`CURIO_STRESS_CHAPTERS`, `CURIO_STRESS_SESSIONS`).
+
+Once its servers are up and before its first test, a session checks that the stack's `/api/config/public` says what `CURIO_E2E_STACK` declares: accounts on or off, the projects page on or off, and, with accounts, guest sign-in on (`ALLOW_GUEST_LOGIN=1`). When it does not, every test fails, naming what to set. A `needs_parallel` test in a run of one shard fails at its setup. The collection refuses a test marked both `accounts` and `no_accounts`, an e2e test with a marker no plugin registers, and a `picked` variable that names no test it collected.
+
+A run that writes JUnit writes beside it `<stem>.deselected.json`, every e2e test it deselected and why: `ci-report/e2e.deselected.json` beside `ci-report/e2e.xml`. The CI report's check that every test ran (`scripts/ci_never_run.py`) reads them: it fails the run for a test that every job deselected by a marker unless its `KNOWN` list names it, for any e2e test that skipped in any job that sends its JUnit to the report (test-gpu-stress's browser tier sends none, and no skip call is left under `test_frontend`, so nothing skips there today), and for an e2e job whose JUnit has no record beside it. A test that cannot run on a stack it is selected on fails there.
 
 ## Catalog surfaces
 
@@ -904,9 +924,9 @@ handed. Three things make that usable from a test:
 | Script a created node's id | `script_agent_replies(backend, *replies, node_ids=(uuid,), dataflow=project_id)`: the next nodes an agent's change creates get these ids, in order, until the next reset. Use it when a capture shows the change card: it prints the id, and a random one wraps that line or not by its width, moving the transcript by a line |
 | Read what reached the model | `captured_system_prompt(backend, dataflow=project_id)` / `captured_agent_prompts(backend, dataflow=project_id)` -> `GET /api/testing/agent-script`; `captured_agent_calls(...)` says which configuration answered each call, and `captured_agent_offers(...)` which native tools and which reply schema each call carried |
 
-The `agent-script` routes 404 unless `CURIO_TESTING` is set, on top of the
-production guard every route in that blueprint carries - unlike `stub-login`,
-they read prompt text back out of the process.
+Like every route in that blueprint, the `agent-script` routes answer only on a
+test rig that is not production; they also check the scripted provider's own
+switch, since unlike `stub-login` they read prompt text back out of the process.
 
 Every one of these helpers takes `dataflow`, the dataflow whose turns it
 scripts or reads, and none has a default. The scripted model's queues are each
@@ -1038,8 +1058,8 @@ calls still running, so release any route a test parks unanswered first.
 
 `test_feature_tour_video.py` is not a test. It borrows this harness - the stack
 boot, the WebGPU-capable Chrome, the canvas helpers - to record a narrated
-screencast of Curio's features, and it is skipped unless `CURIO_TOUR=1`, so a
-normal suite run never pays for it.
+screencast of Curio's features, and it is marked `tour`, so a run deselects it
+unless `CURIO_TOUR=1` and a normal suite run never pays for it.
 
 ```bash
 # from utk_curio/backend, with PYTHONPATH=<repo root>
@@ -1088,7 +1108,7 @@ failed.
 
 | Variable | Purpose |
 |---|---|
-| `CURIO_TOUR` | Must be `1`; the module skips otherwise. |
+| `CURIO_TOUR` | Must be `1`; a run deselects the module otherwise. |
 | `CURIO_TOUR_SCENES` | Comma-separated scene ids (see `SCENES`); default all. A subset that starts mid-tour stub-logs-in and opens a scratch dataflow first. A scene that starts from another scene's work brings that scene along (`NEEDS`: `build` records `datacatalog` too). |
 | `CURIO_TOUR_OUT` | Output directory (default `.curio/tour/`, which is gitignored). |
 | `CURIO_TOUR_SPEED` | Pacing multiplier: `2` halves every hold, `0.8` lengthens them. Caption holds are derived from their word count, so this scales reading time too. |
@@ -1107,7 +1127,9 @@ it, it is not a test. Where the tour shows each feature's happy path once, this
 walks *everything* - every built-in and catalog node type, every catalog
 dataset, every built-in agent - and deliberately takes the paths that are
 supposed to refuse: an output wired to an output, a cycle, a node whose body
-raises, a re-imported archive. It is skipped unless `CURIO_STRESS=1`.
+raises, a re-imported archive. It is marked `stress`, so a run deselects it
+unless `CURIO_STRESS=1`; `CURIO_STRESS_CHAPTERS` picks chapters by their ids,
+and the collection refuses an id it does not know.
 
 ```bash
 # from utk_curio/backend, with PYTHONPATH=<repo root>

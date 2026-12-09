@@ -44,8 +44,6 @@ from utk_curio.backend.app.agents.domain import builtin
 from .utils import (
     api_json,
     captured_agent_calls,
-    require_project_page,
-    require_user_auth,
     script_agent_replies,
     stub_db_login,
     wait_for_projects_page,
@@ -53,6 +51,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 #: Long enough to be unmistakable in a page dump, and never a real key.
 KEY = "AIza-e2e-" + "k" * 24
@@ -66,8 +66,6 @@ def signed_in(app_frontend: "FrontendPage", current_server: str, page, request):
     From a section page the header goes to the settings page, which holds the
     same panel the canvas opens in a drawer (test_canvas_header_e2e.py).
     """
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     login = stub_db_login(
         page,

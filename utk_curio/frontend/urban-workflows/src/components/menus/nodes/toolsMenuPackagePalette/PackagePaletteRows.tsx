@@ -29,11 +29,9 @@ export const PackageTemplateRow = memo(function PackageTemplateRow({
     );
 
     return (
-        // Its tooltip opens to the right, as every tool rail palette row's does.
         <div
             className={packageStyles.packageKindRow}
             data-tooltip={desc.description ? `${desc.label}: ${desc.description}` : desc.label}
-            data-tooltip-side="right"
         >
             <div
                 className={packageStyles.packageKindRowDrag}

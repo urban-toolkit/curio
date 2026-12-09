@@ -235,7 +235,7 @@ export default function ModalShell({
           }${size === "xlarge" && layer === "overlay" ? ` ${styles.xlargeOverlay}` : ""}`}
           {...packagePaletteActionAttr}
         >
-          <button className={styles.closeX} onClick={onClose} aria-label="Close">
+          <button className={styles.closeX} onClick={onClose} aria-label="Close" data-tooltip="Close">
             <FontAwesomeIcon icon={faXmark} />
           </button>
           {children}

@@ -20,13 +20,13 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     assert_vega_canvas_rendered,
     node_locator,
     read_node_error_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     stub_login_and_enter_workflow,
     wait_for_node_settled,
@@ -34,6 +34,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 POP_ID = "vega-inputs-pop"
 INCOME_ID = "vega-inputs-income"
@@ -116,8 +118,6 @@ def _spec() -> dict:
 def test_a_layered_chart_draws_one_layer_from_each_input(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     spec = _spec()
     stub_login_and_enter_workflow(

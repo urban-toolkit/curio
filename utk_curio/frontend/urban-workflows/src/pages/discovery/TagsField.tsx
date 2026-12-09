@@ -65,6 +65,7 @@ export function TagsField({ parameter: p, value, onChange }: TagsFieldProps) {
               <button
                 type="button"
                 aria-label={`Remove ${entry}`}
+                data-tooltip={`Remove ${entry}`}
                 onClick={() => onChange(entries.filter((e) => e !== entry))}
               >
                 ×

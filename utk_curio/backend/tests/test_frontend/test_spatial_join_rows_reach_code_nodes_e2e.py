@@ -31,8 +31,6 @@ from .utils import (
     play_node,
     read_node_output_text,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_login_and_enter_workflow,
     wait_for_node_done,
     wait_for_node_settled,
@@ -40,6 +38,8 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 POINTS = "sjr-points"
 SQUARE = "sjr-square"
@@ -120,8 +120,6 @@ def _spec() -> dict:
 
 @pytest.fixture()
 def join_canvas(app_frontend: "FrontendPage", current_server, page):
-    require_project_page()
-    require_user_auth()
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,

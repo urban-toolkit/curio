@@ -11,7 +11,7 @@ import os
 import re
 import shutil
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
@@ -29,8 +29,9 @@ from utk_curio.backend.app.common.record_clock import utc_now
 from utk_curio.backend.app.common.safe_paths import PathTraversalError, validate_component
 from utk_curio.backend.app.datasets.domain.constants import NETCDF_SIGNATURES, TIFF_SIGNATURES
 from utk_curio.backend.app.datasets.domain.onnx_model import is_onnx_model
+from utk_curio.backend.app.datasets.infrastructure import storage
 from utk_curio.backend.app.datasets.infrastructure.catalog_utils import title_from_filename
-from utk_curio.backend.app.datasets.infrastructure.storage import catalog_root, dataset_dir
+from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
 
 
 def _validate_store_filename(safe_filename: str) -> str:
@@ -61,9 +62,18 @@ class InstallerError(Exception):
 
 @dataclass(frozen=True)
 class InstallResult:
+    """What an install put in the store: the dataset's manifest and its
+    folder, with *replaced* as each installer sets it. *made*, which only a
+    copy from the Data Catalog sets (:func:`install_dataset_from_catalog`
+    and :func:`install_from_catalog_under_the_lock`), says the install made
+    the folder where the store held none: false where that install found
+    the folder holding its data file and left it as it was, or replaced a
+    folder that did not hold it."""
+
     manifest: DatasetManifest
     dest: Path
     replaced: bool
+    made: bool = False
 
 
 def _index(user_key: str, result: InstallResult) -> InstallResult:
@@ -116,12 +126,6 @@ def _left_out_data_file(dir_name: str, manifest: DatasetManifest, src: Path) -> 
         raise InstallerError(str(exc)) from exc
 
 
-def _place_copy(source: Path, target: Path) -> None:
-    """Copy *source* to *target* whole or not at all: the install counts as
-    complete once its data file is there."""
-    write_whole(target, lambda partial: shutil.copyfile(source, partial))
-
-
 def write_whole(target: Path, write: Callable[[Path], object]) -> None:
     """Have *write* make the file at *target* under a temporary name in the
     same folder, then move it into place, so a reader that finds *target*
@@ -135,14 +139,109 @@ def write_whole(target: Path, write: Callable[[Path], object]) -> None:
         partial.unlink(missing_ok=True)
 
 
+#: How many times an action that copies a dataset into a store tries, where
+#: the collections its rows name change under it each time
+#: (``carry.NotHeld``), before it says to try again (``carry.TryAgain``).
+TRIES = 3
+
+
 def install_dataset_from_catalog(
     user_key: str,
     dir_name: str,
     *,
     replace: bool = False,
 ) -> InstallResult:
-    """Copy ``<repo_root>/datasets/<dirName>/`` into the user's dataset store."""
-    src = catalog_root() / dir_name
+    """Copy ``<repo_root>/datasets/<dirName>/`` into the user's dataset store.
+
+    All of it, from the look at the store's folder on, is done under the
+    folder's install lock (:func:`output_install_lock`) and the install lock
+    of each collection its rows name that the copy brings into the store
+    (``carry.to_hold_from_catalog``), all taken at once
+    (:func:`install_locks`): two installs of one dataset into one store at
+    once take turns at the folder, and the second finds the first's whole
+    copy. Where those collections changed before the locks were taken
+    (``carry.NotHeld``), it lets go and tries again, :data:`TRIES` times in
+    all, then refuses in words that say to try again, status 409
+    (``carry.TryAgain``). A lock that cannot be taken, its file finding no
+    room for one, refuses the install in carry's words, status 500, before
+    anything of the folder is looked at. A caller that holds the locks calls
+    :func:`install_from_catalog_under_the_lock`."""
+    src, manifest = _catalog_entry(dir_name)
+    dest = dataset_dir(user_key, dir_name)
+    from utk_curio.backend.app.datasets.install import carry
+
+    name = manifest.name or dir_name
+    for _attempt in range(TRIES):
+        named = {**dict.fromkeys(carry.to_hold_from_catalog(dir_name, user_key, src), name), dest: name}
+        with ExitStack() as locks:
+            try:
+                held = locks.enter_context(install_locks(named))
+            except carry.FilesNotCopied as error:
+                raise InstallerError(str(error), error.status) from error
+            try:
+                return _install_from_catalog(user_key, dir_name, src, manifest, dest, replace, held=held)
+            except carry.NotHeld:
+                # Its collections changed before the locks were taken: they
+                # are read again, and the install tries again.
+                pass
+    refused = carry.TryAgain(name)
+    raise InstallerError(str(refused), refused.status) from refused
+
+
+def install_from_catalog_under_the_lock(
+    user_key: str, dir_name: str, *, held: frozenset[Path], replace: bool = False,
+) -> InstallResult:
+    """:func:`install_dataset_from_catalog` for a caller that holds the
+    install locks of the store's folder and of the collections the copy
+    brings into the store (``carry.to_hold_from_catalog``), *held* their
+    folders (:func:`install_locks`), which are not taken again: an
+    unpublish, which looks at the publisher's folder and sets it aside under
+    those locks before it copies the entry
+    (``CatalogMutations._keep_the_publishers_copy``), and a layer group's
+    add, which holds the locks of all its layers' folders until each is
+    copied (``CatalogMutations._members_copied``). Where the collections
+    changed before the caller took the locks, it takes back what it made and
+    raises ``carry.NotHeld``, for the caller to try again."""
+    src, manifest = _catalog_entry(dir_name)
+    return _install_from_catalog(
+        user_key, dir_name, src, manifest, dataset_dir(user_key, dir_name), replace, held=held,
+    )
+
+
+@contextmanager
+def install_locks(named: dict[Path, str]) -> Iterator[frozenset[Path]]:
+    """Hold the install lock of each store folder of *named*, each with the
+    name of its dataset (:func:`output_install_lock`), one lock per folder
+    however it is named, by its resolved path, since the lock is not
+    reentrant, taken in their order by that path and let go together: two
+    actions that each hold several take them in one order, so neither holds
+    a lock the other waits for while it waits for one the other holds. Gives
+    the resolved folders it holds, which carry checks the collections it
+    touches against (``carry.into_account``'s *held*). A lock that cannot be
+    taken, its file finding no room for one, lets go of those taken and
+    refuses in carry's words, status 500, naming its dataset
+    (``carry.FilesNotCopied``)."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    folders: dict[Path, tuple[Path, str]] = {}
+    for folder, name in named.items():
+        folders.setdefault(Path(folder).resolve(), (Path(folder), name))
+    with ExitStack() as held:
+        for resolved in sorted(folders):
+            folder, name = folders[resolved]
+            try:
+                held.enter_context(output_install_lock(folder))
+            except OSError as error:
+                logger.warning("The install lock of %s could not be taken", folder.name, exc_info=True)
+                raise carry.FilesNotCopied(name, error) from error
+        yield frozenset(folders)
+
+
+def _catalog_entry(dir_name: str) -> tuple[Path, DatasetManifest]:
+    """The Data Catalog's folder of *dir_name* and its manifest."""
+    # The Data Catalog's folder, asked for at each call: a test that moves it
+    # moves this read too.
+    src = storage.catalog_root() / dir_name
     if not src.is_dir():
         raise InstallerError(f"catalog has no dataset {dir_name}")
 
@@ -150,8 +249,19 @@ def install_dataset_from_catalog(
         manifest = load_dataset_manifest(src)
     except ManifestError as exc:
         raise InstallerError(str(exc)) from exc
+    return src, manifest
 
-    dest = dataset_dir(user_key, dir_name)
+
+def _install_from_catalog(
+    user_key: str, dir_name: str, src: Path, manifest: DatasetManifest, dest: Path, replace: bool, *,
+    held: frozenset[Path],
+) -> InstallResult:
+    """The Data Catalog's folder *src* copied into the store's folder *dest*
+    unless *dest* holds its data file already, by a caller that holds the
+    install locks of *dest* and of the collections the copy brings into the
+    store, *held* their folders (:func:`install_locks`). Where those
+    collections changed before the caller took the locks, the folder it made
+    goes, and ``carry.NotHeld`` is raised again."""
     if dest.exists():
         # Check whether the existing install is complete (data file is present).
         # A previous failed copy can leave a partial directory behind, so we
@@ -166,40 +276,45 @@ def install_dataset_from_catalog(
     # Before the destination is touched, so a failed download leaves it as it was.
     fetched = _left_out_data_file(dir_name, manifest, src)
 
-    replaced = False
-    if dest.exists():
-        # Either replace was requested or the previous install was incomplete –
-        # remove the stale/partial directory and start fresh.
-        shutil.rmtree(dest)
-        replaced = True
-
-    try:
-        shutil.copytree(src, dest)
-    except shutil.Error as exc:
-        # copytree() raises shutil.Error (collecting per-file errors) even when
-        # individual files fail to copy.  Clean up the partial destination so
-        # that the next install attempt can start from scratch.
-        if dest.exists():
-            shutil.rmtree(dest, ignore_errors=True)
-        raise InstallerError(f"Failed to copy dataset files: {exc}") from exc
-    if fetched is not None:
-        try:
-            _place_copy(fetched, dest / manifest.data_file)
-        except OSError as exc:
-            shutil.rmtree(dest, ignore_errors=True)
-            raise InstallerError(f"Failed to copy dataset files: {exc}") from exc
-    # What its rows need beyond the table, which publishing kept for it: the
-    # files its nodes derived and the collections they came from (``carry``).
+    # Its folder, the file the pip package leaves out once fetched, and what
+    # its rows need beyond the table, which publishing kept for it: the files
+    # its nodes derived and the collections they came from (``carry``). An
+    # add that cannot copy them keeps none of it, and says why.
     from utk_curio.backend.app.datasets.install import carry
 
+    name = manifest.name or dir_name
+    replaced = False
+    if dest.exists():
+        # Either replace was requested or the previous install was incomplete:
+        # remove the stale or partial directory and start fresh. One that
+        # cannot be removed refuses the install, in carry's words.
+        try:
+            shutil.rmtree(dest)
+        except OSError as error:
+            raise InstallerError(carry.files_not_copied(name, error), 500) from error
+        replaced = True
+
+    # The lock is held since before the look at the folder, so a folder at
+    # *dest* after a failed copy is this install's alone, and only then goes.
+    made_here = not os.path.lexists(dest)
     try:
-        carry.from_catalog(dir_name, user_key, dest)
-    except (OSError, ValueError):
-        logger.warning("What the rows of %s name could not be brought with it", dir_name, exc_info=True)
+        carry.copy_folder(src, dest, name)
+        if fetched is not None:
+            carry.copy_file(fetched, dest / manifest.data_file, name)
+        carry.from_catalog(dir_name, user_key, dest, name=name, held=held)
+    except Exception as error:
+        if made_here:
+            shutil.rmtree(dest, ignore_errors=True)
+        if isinstance(error, carry.NotHeld):
+            raise
+        if isinstance(error, carry.FilesNotCopied):
+            raise InstallerError(str(error), error.status) from error
+        logger.warning("The files of %s could not be copied", dir_name, exc_info=True)
+        raise InstallerError(carry.files_not_copied(name), 500) from error
 
     return _index(
         user_key,
-        InstallResult(manifest=load_dataset_manifest(dest), dest=dest, replaced=replaced),
+        InstallResult(manifest=load_dataset_manifest(dest), dest=dest, replaced=replaced, made=not replaced),
     )
 
 

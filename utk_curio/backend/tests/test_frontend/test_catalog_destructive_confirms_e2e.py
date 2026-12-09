@@ -38,8 +38,6 @@ from .utils import (
     api_json,
     drag_builtin_to_canvas,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     enable_save_output,
     run_node_and_wait,
     save_workflow_test_screenshot,
@@ -51,7 +49,7 @@ if TYPE_CHECKING:
     from .utils import FrontendPage
 
 # The catalog pages' cards and details say how long ago each item was made.
-pytestmark = pytest.mark.catalog_calendar
+pytestmark = [pytest.mark.catalog_calendar, pytest.mark.accounts]
 
 DATA_DRAWER = '[data-curio-dataset-catalog-drawer="true"]'
 NODE_DRAWER = '[data-curio-node-catalog-drawer="true"]'
@@ -167,8 +165,6 @@ def test_removing_a_dataset_from_the_dataflow_asks_first(
     app_frontend: "FrontendPage", current_server: str, page
 ):
     """It had no confirmation at all - the one catalog of three without one."""
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "confirm_data_remove")
 
     drawer = _open_data_drawer(page)
@@ -240,8 +236,6 @@ def test_removing_a_dataset_names_every_dataflow_whose_code_alone_loads_it(
     Its saved row cannot name it: the ref the Remove takes out keeps the
     dataset in it until then.
     """
-    require_project_page()
-    require_user_auth()
     session = _enter(
         page, app_frontend.base_url, current_server,
         f"confirm_code_only_{uuid.uuid4().hex[:8]}",
@@ -290,8 +284,6 @@ def test_removing_a_package_says_what_leaves_with_it(
     from the account's own environment, never one that was there already or
     that something else uses. None of that was disclosed.
     """
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "confirm_pkg_remove")
 
     drawer = _open_node_drawer(page)
@@ -339,8 +331,6 @@ def test_publishing_is_not_a_canvas_drawer_action(
     So the claim splits in two. This half pins the absence, which is the part
     that changed; the test below pins the presence, on the surface that owns it.
     """
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "confirm_no_canvas_publish")
 
     # 1. A catalog dataset offers no Publish.
@@ -396,8 +386,6 @@ def test_publish_is_offered_only_for_the_users_own_data_and_asks_first(
     affordance is the guard. ``isUserOwnedDataset`` is what decides, and the Data
     Catalog page's detail drawer is the only surface that renders the control.
     """
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "confirm_publish", spec=_makes_its_own_dataset())
 
     # Something of the user's own, so there is a Publish to find.
@@ -469,8 +457,6 @@ def test_uploading_a_file_then_deleting_it_warns_about_every_dataflow(
     Delete removes the dataset AND strips its references from every dataflow
     that holds one (``delete_dataset`` step 2).
     """
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "confirm_upload_delete")
 
     source = tmp_path / "my-observations.csv"
@@ -557,8 +543,6 @@ def test_the_catalog_pages_use_one_button_vocabulary(
     to hold on `/catalog/*` as well as in the drawers, because those are the
     same cards with the same actions.
     """
-    require_project_page()
-    require_user_auth()
     _enter(page, app_frontend.base_url, current_server, "catalog_button_vocab", spec=_makes_its_own_dataset())
 
     # Produce something of the user's own, so a Publish action exists to look at.

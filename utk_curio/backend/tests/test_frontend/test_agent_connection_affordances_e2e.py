@@ -45,10 +45,10 @@ from .utils import (
     edge_client_point,
     install_session_cookie,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     stub_db_user,
 )
+
+pytestmark = pytest.mark.accounts
 
 USERNAME = "agentconnaff"
 USER_NAME = "Connection Affordances User"
@@ -158,8 +158,6 @@ def _empty_canvas_point(page):
 @pytest.fixture(scope="class")
 def connection_agent_canvas(workflow_page, frontend_server, current_server):
     """A dataflow with two wired nodes and one agent attached to the edge."""
-    require_project_page()
-    require_user_auth()
 
     # The drawer providers and the chat panel both animate, and a
     # visible-but-still-moving element makes click() time out with nothing
@@ -281,15 +279,14 @@ class TestConnectionAttachmentAffordances:
         row.first.wait_for(state="visible", timeout=20000)
         row.first.scroll_into_view_if_needed()
 
-        # A skip here used to be silent, which made it worth nothing: the
-        # sampler starts at the curve's midpoint, which is exactly where this
-        # edge's own badge now sits, so it found nothing and the whole claim
-        # went untested. Carry the diagnostic into the skip reason so that
-        # cannot happen quietly again.
+        # A miss here once skipped silently, which made the test worth nothing:
+        # the sampler starts at the curve's midpoint, which is exactly where
+        # this edge's own badge now sits, so it found nothing and the whole
+        # claim went untested. A miss fails, with the sampler's diagnostic.
         missed = {}
         point = edge_client_point(page, on_miss=lambda why: missed.update(why=why))
         if point is None:
-            pytest.skip(f"no point on the edge resolves to an edge: {missed.get('why')}")
+            pytest.fail(f"no point on the edge resolves to an edge: {missed.get('why')}")
 
         result = page.evaluate(
             _DRAG_OVER_JS,

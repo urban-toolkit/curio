@@ -69,6 +69,16 @@ def _rows(root, name="computed.x0123456789ab@1"):
     return folder
 
 
+def _into(source, key, folders):
+    """``carry.into_account`` as its callers call it: holding the install
+    lock of each collection it brings into the store of *key*
+    (``carry.to_hold``, ``installer.install_locks``)."""
+    from utk_curio.backend.app.datasets.install import carry, installer
+
+    with installer.install_locks(dict.fromkeys(carry.to_hold(source, key, folders), "Rows")) as held:
+        carry.into_account(source, key, folders, held=held)
+
+
 def test_cached_files_copied_for_the_owner_take_no_link(confined, tmp_path, monkeypatch):
     """An owner's Apply copies an editor's cached files of a collection into
     her media folder as regular files only: a link among his files is left
@@ -98,8 +108,8 @@ def test_cached_files_copied_for_the_owner_take_no_link(confined, tmp_path, monk
 
 def test_a_run_folder_carried_into_an_account_takes_no_link(confined, tmp_path, monkeypatch):
     """A copy of a dataset into another account brings the runs' folders its
-    rows name as second names of their regular files only: a link to a file
-    and a link to a folder in a run's folder are left out."""
+    rows name as copies of their regular files only: a link to a file and a
+    link to a folder in a run's folder are left out."""
     from utk_curio.backend.app.datasets.install import carry
 
     folder = elsewhere(tmp_path)
@@ -108,7 +118,7 @@ def test_a_run_folder_carried_into_an_account_takes_no_link(confined, tmp_path, 
     before = snapshot(folder)
     reached = Reached(monkeypatch)
 
-    carry.into_account(carry.Account(FROM), TO, [rows])
+    _into(carry.Account(FROM), TO, [rows])
 
     assert snapshot(folder) == before
     assert not reached.into(folder)
@@ -129,16 +139,16 @@ def test_a_run_folder_is_carried_in_without_following_a_link_at_kept(confined, t
     before = snapshot(folder)
     reached = Reached(monkeypatch)
 
-    refused_or_done(lambda: carry.into_account(carry.Account(FROM), TO, [rows]))
+    refused_or_done(lambda: _into(carry.Account(FROM), TO, [rows]))
 
     assert snapshot(folder) == before
     assert not reached.into(folder)
 
 
 def test_publishing_takes_no_link_into_the_published_copy(confined, tmp_path, monkeypatch):
-    """Publishing a dataset keeps the runs' folders its rows name as second
-    names of their regular files only: what a link in a run's folder leads to
-    is not among what publishing keeps."""
+    """Publishing a dataset keeps the runs' folders its rows name as fixed
+    copies of their regular files only: what a link in a run's folder leads
+    to is not among what publishing keeps."""
     from utk_curio.backend.app.datasets.install import carry
 
     folder = elsewhere(tmp_path)

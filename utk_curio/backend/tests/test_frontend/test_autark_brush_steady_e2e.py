@@ -34,6 +34,8 @@ import copy
 import time
 from typing import TYPE_CHECKING
 
+import pytest
+
 from .utils import (
     INTERACTION_VIEWPORT,
     _wait_for_no_node_running,
@@ -48,8 +50,6 @@ from .utils import (
     lit_marks,
     node_locator,
     require_owner_view,
-    require_project_page,
-    require_user_auth,
     run_all_and_wait,
     stub_login_and_enter_workflow,
     watch_bar_fills,
@@ -60,6 +60,8 @@ from .walkthroughs import load_example_spec
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
 
 EXAMPLE = "07-autark-gpu-shader.json"
 POOL = "sh-pool"
@@ -254,9 +256,6 @@ def _brush_problems(page, plot_id: str, other_id: str, round_: int) -> list[str]
 def test_a_histogram_brush_lights_its_bars_steadily(
     app_frontend: "FrontendPage", current_server: str, page
 ):
-    require_project_page()
-    require_user_auth()
-
     page.emulate_media(reduced_motion="reduce")
     page.set_viewport_size(INTERACTION_VIEWPORT)
     spec = _reporter_spec()
