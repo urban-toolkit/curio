@@ -46,11 +46,11 @@ from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock
     ENTRY_BYTES,
     HOLD_SECONDS,
     STEP_SECONDS,
+    _AskOrEnd,
     _held_at,
     _output_in,
     _published,
     _release_and_join,
-    _signal_at_the_install_lock,
     _start,
 )
 
@@ -172,20 +172,19 @@ def test_two_adds_of_one_catalog_dataset_at_once_both_keep_its_whole_copy(
         monkeypatch, importlib.import_module(module), name, "first",
         lambda _source, target, *_args, **_kwargs: his in (Path(target), *Path(target).parents),
     )
-    settled = threading.Event()
-    _signal_at_the_install_lock(monkeypatch, "second", settled)
+    second_step = _AskOrEnd(monkeypatch, "second", reached, release)
     threads: list = []
     try:
         first = _start(threads, "first", lambda: _add(file_db_app, flows[0]))
-        reached_in_time = reached.wait(STEP_SECONDS)
-        assert reached_in_time, "the first add never copied the dataset's folder"
-        second = _start(threads, "second", lambda: _add(file_db_app, flows[1]), ended=settled)
-        settled_in_time = settled.wait(STEP_SECONDS)
-        assert settled_in_time, "the second add neither asked for the install lock nor ended"
+        reached.wait(STEP_SECONDS)
+        second = _start(threads, "second", second_step.run(lambda: _add(file_db_app, flows[1])))
+        second_step.came.wait(STEP_SECONDS)
     finally:
         _release_and_join(threads, release)
 
-    assert (first.get("value"), second.get("value")) == ((200, ""), (200, "")), (first, second)
+    assert (second_step.while_held, first.get("value"), second.get("value")) == (
+        True, (200, ""), (200, ""),
+    ), (first, second)
     assert (_output_in(his), _notes_in(his), _left_of_it(bob)) == (
         ("data/out.csv", ENTRY_BYTES), NOTES_BYTES, [f"{DATASET}@1"],
     )
@@ -285,21 +284,18 @@ def test_an_add_of_a_collection_another_add_brings_lists_it_only_where_the_store
         return real(path, *args, **kwargs)
 
     monkeypatch.setattr(carry, "_write_over", no_room_for_the_second)
-    settled = threading.Event()
-    _signal_at_the_install_lock(monkeypatch, "alone", settled)
+    alone_step = _AskOrEnd(monkeypatch, "alone", reached, release)
     threads: list = []
     try:
         first = _start(threads, "first", lambda: _add(file_db_app, flows[0], FRAMES))
-        reached_in_time = reached.wait(STEP_SECONDS)
-        assert reached_in_time, "the dataset's add never wrote the second collection's index"
-        alone = _start(threads, "alone", lambda: _add(file_db_app, flows[1], COLLECTIONS[0]), ended=settled)
-        settled_in_time = settled.wait(STEP_SECONDS)
-        assert settled_in_time, "the add of the collection alone neither asked for an install lock nor ended"
+        reached.wait(STEP_SECONDS)
+        alone = _start(threads, "alone", alone_step.run(lambda: _add(file_db_app, flows[1], COLLECTIONS[0])))
+        alone_step.came.wait(STEP_SECONDS)
     finally:
         _release_and_join(threads, release)
 
-    assert first.get("value") == (
-        500, f"The files of Street frames could not be copied: {os.strerror(errno.ENOSPC)}.",
+    assert (alone_step.while_held, first.get("value")) == (
+        True, (500, f"The files of Street frames could not be copied: {os.strerror(errno.ENOSPC)}."),
     ), first
     assert (_left_of_it(bob, FRAMES), _lists_it(bob, flows[0], FRAMES)) == ([], False)
     status = (alone.get("value") or (None, ""))[0]
