@@ -150,9 +150,13 @@ describe("scenarioCanvasView", () => {
     expect(marked(SCENARIO_FIXED_CLASS)).toEqual(["load", "pool"]);
     expect(marked(SCENARIO_OUTCOME_CLASS)).toEqual(["chart"]);
     // The lists it keeps, when it keeps them.
-    const kept = scenarioCanvasView(NODES, EDGES, [branch({ context: ["pool"], outcomes: [] })], { fixedFor: "tall" });
+    const kept = scenarioCanvasView(NODES, EDGES, [branch({ context: ["pool"], outcomes: ["b"] })], { fixedFor: "tall" });
     expect(kept.nodes.filter((n) => n.className?.includes(SCENARIO_FIXED_CLASS)).map((n) => n.id)).toEqual(["pool"]);
-    expect(kept.nodes.some((n) => n.className?.includes(SCENARIO_OUTCOME_CLASS))).toBe(false);
+    expect(kept.nodes.filter((n) => n.className?.includes(SCENARIO_OUTCOME_CLASS)).map((n) => n.id)).toEqual(["b"]);
+    // An empty outcomes list marks what it feeds, as a save fills it in.
+    const emptied = scenarioCanvasView(NODES, EDGES, [branch({ context: ["pool"], outcomes: [] })], { fixedFor: "tall" });
+    expect(emptied.nodes.filter((n) => n.className?.includes(SCENARIO_FIXED_CLASS)).map((n) => n.id)).toEqual(["pool"]);
+    expect(emptied.nodes.filter((n) => n.className?.includes(SCENARIO_OUTCOME_CLASS)).map((n) => n.id)).toEqual(["chart"]);
   });
 
   test("with none highlighted or being defined, nothing is marked", () => {

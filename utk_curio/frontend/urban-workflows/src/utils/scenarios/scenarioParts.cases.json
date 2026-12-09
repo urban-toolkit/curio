@@ -215,7 +215,7 @@
       "savedSources": {"sky": ["sky"], "walk": ["walk"]}
     },
     {
-      "name": "a node that is not on the canvas, or that is in a box, is left out",
+      "name": "a node that is not on the canvas, or that is in a box, is left out, and an empty outcomes list reads as what its scenario feeds",
       "nodes": [
         {"id": "a", "type": "curio.builtin/python-computation@1", "content": "return 1"},
         {"id": "b", "type": "curio.builtin/python-computation@1", "content": "return input_0"},
@@ -231,9 +231,35 @@
       ],
       "expected": {
         "s1": {"nodes": ["a"], "last": ["a"], "context": [], "outcomes": ["c"], "boundary": []},
-        "s2": {"nodes": ["b"], "last": ["b"], "context": [], "outcomes": [], "boundary": ["a"]}
+        "s2": {"nodes": ["b"], "last": ["b"], "context": [], "outcomes": ["c"], "boundary": ["a"]}
       },
       "saves": ["a", "b", "c"]
+    },
+    {
+      "name": "an empty outcomes list reads as what its scenario feeds, as a save fills it in, and a picked one as picked",
+      "nodes": [
+        {"id": "load", "type": "curio.builtin/data-loading@1", "content": "return 1"},
+        {"id": "a", "type": "curio.builtin/python-computation@1", "content": "return input_0"},
+        {"id": "b", "type": "curio.builtin/python-computation@1", "content": "return input_0"},
+        {"id": "compare", "type": "curio.builtin/python-computation@1", "content": "return input_0"},
+        {"id": "extra", "type": "curio.builtin/python-computation@1", "content": "return input_0"}
+      ],
+      "edges": [
+        {"source": "load", "target": "a"},
+        {"source": "load", "target": "b"},
+        {"source": "a", "target": "compare"},
+        {"source": "b", "target": "compare"},
+        {"source": "a", "target": "extra"}
+      ],
+      "scenarios": [
+        {"id": "s1", "nodes": ["a"], "context": ["load"], "outcomes": ["extra"]},
+        {"id": "s2", "nodes": ["b"], "context": ["load"], "outcomes": []}
+      ],
+      "expected": {
+        "s1": {"nodes": ["a"], "last": ["a"], "context": ["load"], "outcomes": ["extra"], "boundary": ["load"]},
+        "s2": {"nodes": ["b"], "last": ["b"], "context": ["load"], "outcomes": ["compare"], "boundary": ["load"]}
+      },
+      "saves": ["a", "b", "compare", "extra", "load"]
     }
   ]
 }

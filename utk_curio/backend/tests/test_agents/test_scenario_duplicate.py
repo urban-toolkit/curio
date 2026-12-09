@@ -5,7 +5,10 @@ Duplicate scenario does, and answers the copy's ids by its originals'. A plan
 then changes the copy: a step it adds put in the copy's box (a scenario entry
 that names the copy), the copy's connections moved onto that step with
 ``removeEdges``, and the copy connected to the set's shared outcomes, two
-charts that stack their inputs. The chat's Undo takes back each change. A
+charts that stack their inputs. The copy's outcomes, empty while it feeds
+nothing, are filled with what it feeds once a plan connects it, as every save
+fills an empty list; a list someone picked is kept. The chat's Undo takes back
+each change, the fill among them. A
 plan's connection to an input circle another connection holds is refused,
 naming that connection and the free circles, and lands once the plan removes
 that connection.
@@ -29,6 +32,7 @@ from utk_curio.backend.tests.test_agents.test_agent_changes import (
     _ask,
     _by_id,
     _cards,
+    _person_writes,
     _plan_tail,
     _saved,
     _setup,
@@ -157,6 +161,18 @@ def _but_its_own(node: dict) -> dict:
     lineage and its dashboard tile."""
     out = {key: value for key, value in node.items() if key not in ("id", "x", "y", *DASHBOARD_TILE)}
     out["metadata"] = {key: value for key, value in (node.get("metadata") or {}).items() if key != "copiedFrom"}
+    return out
+
+
+def _played_scenarios(body: dict, change_id: str) -> list[dict]:
+    """The scenarios a tab no doc binds takes as the change *change_id* lands,
+    step by step (its ``steps``, each step's canvas mutation or mutations), in
+    order."""
+    [landed] = [c for c in body["changes"] if c["changeId"] == change_id]
+    out: list[dict] = []
+    for step in landed["steps"]:
+        mutations = step["canvas"] if isinstance(step["canvas"], list) else [step["canvas"]]
+        out += [s for mutation in mutations for s in mutation.get("scenarios") or []]
     return out
 
 
@@ -385,18 +401,168 @@ class TestAPlanGrowsTheCopy:
         copies = [_by_id(flow)[n] for n in copy_before["nodes"]]
         assert height["x"] == min(c["x"] for c in copies)
         assert height["y"] > max(c["y"] + saved_height(c) for c in copies)
+        # The copy's outcomes, empty while it fed nothing, are what it feeds
+        # now outside every box, in the dataflow's order: the two plots,
+        # which feed nothing further. The other scenarios keep theirs.
+        assert copy_before["outcomes"] == []
+        assert copy_after["outcomes"] == [STEPS_PLOT, DAYS_PLOT]
+        assert [s for s in flow["scenarios"] if s["id"] != read["scenario"]] == start["scenarios"]
+        # A tab no doc binds takes the copy as the plan left it, and so does
+        # the change a bound one takes at once.
+        assert [(s["id"], s["nodes"], s["outcomes"]) for s in _played_scenarios(body, card["changeId"])] == [
+            (read["scenario"], copy_after["nodes"], [STEPS_PLOT, DAYS_PLOT]),
+        ]
+        assert [(s["id"], s["nodes"], s["outcomes"]) for s in card["canvas"]["scenarios"]] == [
+            (read["scenario"], copy_after["nodes"], [STEPS_PLOT, DAYS_PLOT]),
+        ]
 
         # The plan's Undo from the chat takes it all back: the dataflow is the
-        # one the plan read, the copy as scenario.duplicate left it.
+        # one the plan read, the copy as scenario.duplicate left it, still
+        # there with no outcomes.
         undone = _undo(client, token, project, att, card["changeId"])
         assert undone.status_code == 200, undone.get_json()
         assert _graph(_live(user, project)) == _graph(read["flow"])
+        [copy_undone] = [s for s in _live(user, project)["scenarios"] if s["id"] == read["scenario"]]
+        assert copy_undone == copy_before
         [canvas] = undone.get_json()["canvas"]
         assert canvas["removedNodeIds"] == [height["id"]]
         assert sorted(e["id"] for e in canvas["edges"]) == sorted(
             read["edges"][_edge_id(start, EDITOR, target, circle)] for target, circle in MOVED
         )
-        assert [(s["id"], s["nodes"]) for s in canvas["scenarios"]] == [(read["scenario"], copy_before["nodes"])]
+        assert [(s["id"], s["nodes"], s["outcomes"]) for s in canvas["scenarios"]] == [
+            (read["scenario"], copy_before["nodes"], []),
+        ]
+
+    def test_a_plan_that_only_connects_the_copy_to_a_plot_fills_its_outcomes_and_its_undo_empties_them(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A plan with no scenario entry that connects the copy's shadow per
+        step to the plot through the day: the copy's outcomes, empty while it
+        fed nothing, become that plot, on every tab and on a tab no doc binds,
+        and the plan's Undo empties them again, on both."""
+        user, token = user_and_token
+        project, att = _example(client, user, token, CROWN_HEIGHTS)
+        read: dict = {}
+
+        def the_plan(calls) -> str:
+            read.update(_answered(_tool_results(calls[-1], "scenario.duplicate")[-1]))
+            read["flow"] = _live(user, project)
+            return "Here is the plan.\n" + _plan_tail({
+                "goal": "compare the shade through the day of a copy of the proposed tower",
+                "edges": [{"from": read["nodes"][PER_STEP], "to": STEPS_PLOT}],
+            })
+
+        body, calls = _ask(client, token, project, att, monkeypatch,
+                           [_tail("scenario.duplicate", scenario="With the proposed building"), the_plan, "Done."],
+                           message="copy With the proposed building and plot its shadow through the day")
+        assert "flow" in read, _tool_results(calls[-1], "scenario.duplicate")
+        # The plan landed as written, with no round to correct it.
+        assert len(calls) == 2, calls[-1][-1]["content"]
+        card = _landed_plan(body)
+        [copy_before] = [s for s in read["flow"]["scenarios"] if s["id"] == read["scenario"]]
+        assert copy_before["outcomes"] == []
+        flow = _live(user, project)
+        [edge] = card["canvas"]["edges"]
+        assert (edge["source"], edge["target"]) == (read["nodes"][PER_STEP], STEPS_PLOT)
+        # The copy feeds the plot now, and the plot alone is its outcome; the
+        # rest of the copy and the other scenarios are as they were.
+        [copy_after] = [s for s in flow["scenarios"] if s["id"] == read["scenario"]]
+        assert copy_after == {**copy_before, "outcomes": [STEPS_PLOT]}
+        assert [s for s in flow["scenarios"] if s["id"] != read["scenario"]] == [
+            s for s in read["flow"]["scenarios"] if s["id"] != read["scenario"]
+        ]
+        assert flow["scenarioSets"] == read["flow"]["scenarioSets"]
+        # A tab no doc binds takes the filled list with the connection, and so
+        # does the change a bound one takes at once.
+        assert _played_scenarios(body, card["changeId"]) == [copy_after]
+        assert card["canvas"]["scenarios"] == [copy_after]
+
+        # The plan's Undo takes the connection and the filled list back: the
+        # dataflow is the one the plan read, the copy still there with no
+        # outcomes, on a tab no doc binds too.
+        undone = _undo(client, token, project, att, card["changeId"])
+        assert undone.status_code == 200, undone.get_json()
+        assert _graph(_live(user, project)) == _graph(read["flow"])
+        [copy_undone] = [s for s in _live(user, project)["scenarios"] if s["id"] == read["scenario"]]
+        assert copy_undone == copy_before
+        [canvas] = undone.get_json()["canvas"]
+        assert (canvas["removedNodeIds"], canvas["removedEdgeIds"]) == ([], [edge["id"]])
+        assert "removedScenarioIds" not in canvas
+        assert canvas["scenarios"] == [copy_before]
+
+    def test_the_undo_of_a_plan_whose_filled_list_someone_picked_again_is_refused_and_keeps_the_pick(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The list a plan filled is the plan's, as a scenario it joined is:
+        when someone picks the copy's outcomes after the plan landed, its Undo
+        is refused with nothing undone, and the pick stays."""
+        user, token = user_and_token
+        project, att = _example(client, user, token, CROWN_HEIGHTS)
+        read: dict = {}
+
+        def the_plan(calls) -> str:
+            read.update(_answered(_tool_results(calls[-1], "scenario.duplicate")[-1]))
+            return "Here is the plan.\n" + _plan_tail({
+                "goal": "compare the shade through the day of a copy of the proposed tower",
+                "edges": [{"from": read["nodes"][PER_STEP], "to": STEPS_PLOT}],
+            })
+
+        body, calls = _ask(client, token, project, att, monkeypatch,
+                           [_tail("scenario.duplicate", scenario="With the proposed building"), the_plan, "Done."],
+                           message="copy With the proposed building and plot its shadow through the day")
+        assert "nodes" in read, _tool_results(calls[-1], "scenario.duplicate")
+        card = _landed_plan(body)
+        [filled] = [s for s in _saved(client, token, project)["scenarios"] if s["id"] == read["scenario"]]
+        assert filled["outcomes"] == [STEPS_PLOT]
+
+        def picks(flow):
+            for scenario in flow["scenarios"]:
+                if scenario["id"] == read["scenario"]:
+                    scenario["outcomes"] = [STEPS_PLOT, DAYS_PLOT]
+
+        _person_writes(user, project, picks)
+        picked = _saved(client, token, project)
+        [copy_picked] = [s for s in picked["scenarios"] if s["id"] == read["scenario"]]
+        assert copy_picked == {**filled, "outcomes": [STEPS_PLOT, DAYS_PLOT]}
+        refused = _undo(client, token, project, att, card["changeId"])
+        assert refused.status_code == 409, refused.get_json()
+        assert "changed this dataflow after; nothing was undone." in refused.get_json()["error"]
+        assert _graph(_saved(client, token, project)) == _graph(picked)
+
+    def test_a_plan_that_connects_a_scenario_to_another_chart_keeps_the_outcomes_someone_picked(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """"With the proposed building" lists the 7 outcomes its set shares. A
+        plan that adds a table its shadow per day feeds leaves that list as
+        picked, and so does the plan's Undo."""
+        user, token = user_and_token
+        project, att = _example(client, user, token, CROWN_HEIGHTS)
+        start = _saved(client, token, project)
+        [with_scenario] = [s for s in start["scenarios"] if s["id"] == WITH]
+        assert PER_DAY in with_scenario["nodes"] and len(with_scenario["outcomes"]) == 7
+        plan = {
+            "goal": "read the shade each day with the proposed tower as a table",
+            "nodes": [{"ref": "table", "nodeType": CA, "title": "Shade each day with the tower",
+                       "intent": "the shade on the block each day with the proposed tower, as a table"}],
+            "edges": [{"from": PER_DAY, "to": "table"}],
+        }
+        body, calls = _ask(client, token, project, att, monkeypatch, ["Here is the plan.\n" + _plan_tail(plan), "Done."],
+                           message="add a table of the shade each day with the proposed tower")
+        assert len(calls) == 1, calls[-1][-1]["content"]
+        card = _landed_plan(body)
+        flow = _saved(client, token, project)
+        [table] = [n for n in flow["nodes"] if n["id"] not in _by_id(start)]
+        assert _into(flow)[(table["id"], "in")] == PER_DAY
+        # The scenario feeds the table now, and keeps the list as picked.
+        assert flow["scenarios"] == start["scenarios"]
+        assert flow["scenarioSets"] == start["scenarioSets"]
+        assert _played_scenarios(body, card["changeId"]) == []
+        assert "scenarios" not in card["canvas"]
+        undone = _undo(client, token, project, att, card["changeId"])
+        assert undone.status_code == 200, undone.get_json()
+        assert _graph(_saved(client, token, project)) == _graph(start)
+        [canvas] = undone.get_json()["canvas"]
+        assert "scenarios" not in canvas
 
 
 class TestATakenCircle:
