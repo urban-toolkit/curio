@@ -474,13 +474,16 @@ class AttachmentTurn:
             # The turn runs it: a copy of it the words keep is no call that
             # did not run (:meth:`settle_ok`).
             self.ran_calls.append(req)
+            # The call as the model wrote it, as _made_again keys it, before a
+            # check or a mint reads, and may change, what it gives.
+            key = agents_tool_rounds._request_key(req)
             landed, minted = len(self.landed), len(self.minted)
             if req["type"] == "delegateRequest":
                 changed = yield from self._delegate_round(req, result, native_calls)
             else:
                 changed = yield from self._tool_round(req, result, native_calls)
             yield from self._emit_landed()
-            self._note_made(req, landed, minted)
+            self._note_made(req, key, landed, minted)
             if self._unchanged(changed or len(self.landed) > landed):
                 self._end_unchanged()
                 break
@@ -520,15 +523,16 @@ class AttachmentTurn:
         may change the dataflow back. A delegation that failed is asked again."""
         return self.made.get(agents_tool_rounds._request_key(req)) == len(self.landed)
 
-    def _note_made(self, req: dict, landed: int, minted: int) -> None:
+    def _note_made(self, req: dict, key: str, landed: int, minted: int) -> None:
         """Keep *req*, the round's call, as made (:meth:`_made_again`) when
         it landed a change or put one up for review, or delegated work that
         succeeded: a mutate tool's call that succeeded, or a delegation that
         ended ``ok`` (:attr:`delegated`), whose work landed, or that added
         to the turn any part but its own ``delegation`` entry (a package
         draft's proposal, an install's, a card of dataset candidates).
-        *landed* and *minted* are the counts of the turn's changes and of
-        its parts before the round."""
+        *key* is its key as the model wrote it, taken before the round ran
+        (``tool_rounds._request_key``); *landed* and *minted* are the counts
+        of the turn's changes and of its parts before the round."""
         if req.get("type") == "delegateRequest":
             made = self.delegated == "ok" or len(self.landed) > landed or any(
                 isinstance(part, dict) and part.get("type") != "delegation" for part in self.minted[minted:])
@@ -536,7 +540,7 @@ class AttachmentTurn:
             made = (req.get("tool") in agents_tool_rounds.MUTATE_PROPOSAL_TOOLS and bool(self.tool_calls)
                     and self.tool_calls[-1].get("status") in agents_tool_rounds._NATIVE_OK_STATUSES)
         if made:
-            self.made[agents_tool_rounds._request_key(req)] = len(self.landed)
+            self.made[key] = len(self.landed)
 
     def _end_unchanged(self) -> None:
         """End the turn on rounds that changed nothing: a plan its last round,

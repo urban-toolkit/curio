@@ -422,6 +422,7 @@ class VerifiedRounds:
                     status, text, child = self.run_delegate(self._generation_inputs(), refused=self.refused)
                 self.delegations.append(child)
                 if status != "ok":
+                    self._ended_by_a_bound(text)
                     if self._ended_by == STOPPED:
                         # A Stop ended the builder's call: the rounds before
                         # it stay, as at a Stop between two rounds.
@@ -535,6 +536,21 @@ class VerifiedRounds:
             self._ended_by = "budget"
             return True
         return False
+
+    def _ended_by_a_bound(self, text) -> None:
+        """The builder's call failed with *text*: when a bound ended it
+        (``providers.CallEnded``, ``call.ended``'s words in the delegate's
+        failure) before the rounds' own said why, as a Solve's batch reads
+        its Stop more often than the rounds read theirs, the rounds read
+        theirs again now (:meth:`_calls_must_end`), and else the time their
+        work had ran out, the session's when the batch's deadline ended it.
+        So a Stop or the clock ends the rounds as it does between two of
+        them, never as a failure of the builder's."""
+        if self._ended_by is not None or agent_text.message("call.ended") not in str(text or ""):
+            return
+        self._stop_read_next = 0.0
+        if not self._calls_must_end():
+            self._ended_by = "budget"
 
     def _budget_spent(self) -> None:
         """The rounds end on the budget, whose stop (``budget_stop``) the
