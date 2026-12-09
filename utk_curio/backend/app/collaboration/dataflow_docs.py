@@ -854,8 +854,8 @@ def log_end(entry: _OpenDoc) -> tuple[str, str, int]:
 
 def log_end_of(user_key: str, project_id: str) -> Optional[tuple[str, str, int]]:
     """Where the dataflow's doc's log ends now, as :func:`log_end` says it of
-    the open doc, read without opening a doc that is closed, as
-    ``history.log_place`` would: the doc and the segment its pointer names,
+    the open doc, read without opening a doc that is closed, which
+    ``history.log_place`` would open: the doc and the segment its pointer names,
     and the size of that segment's updates. ``None`` while the dataflow has
     no log. Every change to the doc is added to its log as it lands, one that
     only deletes among them, which leaves the doc's clocks where they were,
