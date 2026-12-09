@@ -17,8 +17,8 @@
  *   and the card clips them.
  *
  * Nor may an element ask the one tooltip for a side: every tooltip opens the
- * one way (tooltipPlacement.ts), and only a chart's goes to the pointer, as
- * vegaTooltip.ts asks with `data-tooltip-side="pointer"`. That covers a
+ * one way (tooltipPlacement.ts), and only a chart's goes to the pointer:
+ * vegaTooltip.ts alone may ask for it, with `data-tooltip-side="pointer"`. That covers a
  * `data-tooltip-side` in JSX, in props spread onto an element or set with
  * setAttribute, and a `tooltipSide` prop that would carry one.
  *
@@ -129,6 +129,9 @@ interface Finding {
 /** The attribute an element would ask its tooltip for a side with. */
 const SIDE = "data-tooltip-side";
 
+/** The one file that may ask for the pointer: Vega's tooltip handler, for a chart's marks. */
+const CHART_TOOLTIP = "components/tooltip/vegaTooltip.ts";
+
 /** Whether *value* is the string "pointer", in JSX braces or not: a chart's ask. */
 function atPointer(value: ts.Node | undefined): boolean {
   const inner = value && ts.isJsxExpression(value) ? value.expression : value;
@@ -139,6 +142,8 @@ function atPointer(value: ts.Node | undefined): boolean {
 function findings(file: string, text: string): Finding[] {
   const source = parse(file, text);
   const out: Finding[] = [];
+  /** A chart's ask for the pointer, which only CHART_TOOLTIP may make. */
+  const chartAsk = (value: ts.Node | undefined) => relative(file) === CHART_TOOLTIP && atPointer(value);
   const at = (node: ts.Node) =>
     `${relative(file)}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}: ` +
     node.getText(source).split("\n")[0].slice(0, 120);
@@ -174,14 +179,14 @@ function findings(file: string, text: string): Finding[] {
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "hoverMessage") {
       out.push({ rule: "hoverMessage", at: at(node) });
     }
-    if (ts.isJsxAttribute(node) && node.name.getText(source) === SIDE && !atPointer(node.initializer)) {
+    if (ts.isJsxAttribute(node) && node.name.getText(source) === SIDE && !chartAsk(node.initializer)) {
       out.push({ rule: "side", at: at(node) });
     }
     if (
       (ts.isPropertyAssignment(node) || ts.isPropertySignature(node)) &&
       ts.isStringLiteralLike(node.name) &&
       node.name.text === SIDE &&
-      !(ts.isPropertyAssignment(node) && atPointer(node.initializer))
+      !(ts.isPropertyAssignment(node) && chartAsk(node.initializer))
     ) {
       out.push({ rule: "side", at: at(node) });
     }
@@ -192,7 +197,7 @@ function findings(file: string, text: string): Finding[] {
       node.arguments.length > 1 &&
       ts.isStringLiteralLike(node.arguments[0]) &&
       node.arguments[0].text === SIDE &&
-      !atPointer(node.arguments[1])
+      !chartAsk(node.arguments[1])
     ) {
       out.push({ rule: "side", at: at(node) });
     }
@@ -287,7 +292,17 @@ describe("no hover but the one Curio tooltip", () => {
       title: rules.filter((rule) => rule === "title").length,
       hoverMessage: rules.filter((rule) => rule === "hoverMessage").length,
       side: rules.filter((rule) => rule === "side").length,
-    }).toEqual({ import: 4, title: 8, hoverMessage: 1, side: 6 });
+    }).toEqual({ import: 4, title: 8, hoverMessage: 1, side: 8 });
+
+    // A chart's marks alone go to the pointer: Vega's tooltip handler may ask
+    // for it, where the probe above, any other file, may not; and any other
+    // side asked there is still a side.
+    const chart = [
+      'el.setAttribute("data-tooltip-side", "pointer");',
+      'const asks = { "data-tooltip-side": "pointer" };',
+      'el.setAttribute("data-tooltip-side", "right");',
+    ].join("\n");
+    expect(findings(path.join(SRC, CHART_TOOLTIP), chart).map((finding) => finding.rule)).toEqual(["side"]);
 
     const editors = [
       'import Editor from "@monaco-editor/react";',
