@@ -1105,6 +1105,7 @@ def test_nodes_home_holds_a_link_to_each_extension_in_folders_of_the_account(tmp
     duckdb-wasm looks, in folders of the account's, 0700, and it goes once
     the run is over."""
     from utk_curio.sandbox.app import worker
+    from utk_curio.sandbox.isolation import supervisor
     from utk_curio.sandbox.util import node_runtime
 
     extensions = tmp_path / "extensions"
@@ -1115,7 +1116,10 @@ def test_nodes_home_holds_a_link_to_each_extension_in_folders_of_the_account(tmp
     shared.mkdir(parents=True)
     monkeypatch.setenv("CURIO_SHARED_DATA", str(shared))
     monkeypatch.setattr(node_runtime, "duckdb_extensions_dir", lambda: extensions)
-    account = (os.getuid(), os.getgid())
+    # This process's own account, in the shape worker._node_account gives.
+    account = {
+        "uid": os.getuid(), "gid": os.getgid(), "groups": [os.getgid()], "nproc": supervisor.DEFAULT_LIMITS["nproc"],
+    }
 
     parts = (".duckdb", "extensions", "extensions.duckdb.org", "v1.4.0", "linux_amd64")
     with worker._node_home(account) as home:
@@ -1125,7 +1129,7 @@ def test_nodes_home_holds_a_link_to_each_extension_in_folders_of_the_account(tmp
         led_to = os.readlink(link)
 
     assert os.path.realpath(os.path.dirname(home)) == os.path.realpath(tmp_path / ".curio" / "exec-scratch")
-    assert held == [(0o700, account[0])] * len(folders)
+    assert held == [(0o700, account["uid"])] * len(folders)
     assert led_to == os.path.abspath(wasm)
     assert not os.path.lexists(home)
 
