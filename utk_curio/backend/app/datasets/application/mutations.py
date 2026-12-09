@@ -1314,17 +1314,19 @@ class CatalogMutations:
         installed), is there and whole: its manifest loads and names a data
         file it holds. It is looked at under the folder's install lock,
         which a copy into the folder holds, with its take-back, from before
-        it makes the folder: a folder found whole there is no take-back's to
-        remove, and the add lists it once the lock is let go. A caller that
-        holds the lock already, *held* the folders of the install locks it
-        holds (``installer.install_locks``), has it looked at under its own
-        hold. True for an item the add copies itself, the shared catalog's
-        or an output not installed yet, and for one that names no folder of
-        the store (no ``dirName``); False where the store holds no folder
-        there. A folder that is there but not whole refuses the add with
-        409, in words that say the store's copy of it is not whole, and a
-        lock that cannot be taken refuses it in carry's words, status 500
-        (``installer.install_locks``)."""
+        it makes the folder (an upload's and an output's that names no node
+        take none, ``installer._install_imported``,
+        ``installer.install_computed_file``): a folder found whole there is
+        no take-back's to remove, and the add lists it once the lock is let
+        go. A caller that holds the lock already, *held* the folders of the
+        install locks it holds (``installer.install_locks``), has it looked
+        at under its own hold. True for an item the add copies itself, the
+        shared catalog's or an output not installed yet, and for one that
+        names no folder of the store (no ``dirName``); False where the store
+        holds no folder there. A folder that is there but not whole refuses
+        the add with 409, in words that say the store's copy of it is not
+        whole, and a lock that cannot be taken refuses it in carry's words,
+        status 500 (``installer.install_locks``)."""
         from utk_curio.backend.app.datasets.install.installer import install_locks
 
         folder = None if item.get("origin") == "hub" else self._store_folder(item)
