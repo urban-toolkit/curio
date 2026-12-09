@@ -23,6 +23,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from utk_curio.backend.app import reads
 from utk_curio.backend.app.discovery.domain.errors import (
     CapabilityUnsupported,
     DiscoveryError,
@@ -97,13 +98,16 @@ def combine(
     dest: Path,
     items: Callable[[int, int | None], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
+    account=reads.FOR_THE_REQUEST,
 ) -> Combined:
     """Write *files* of *spec* as one table at *dest*.
 
     ``stage(found, into_dir, index)`` returns a local path to read one file
     from: the file itself for a folder whose bytes are already UTF-8, or a
     staged copy. For a JSON Lines file it returns the Parquet parts its rows
-    were written to, in line order, which may be none.
+    were written to, in line order, which may be none. Geo files are
+    combined by a read made for *account*, by default the request's
+    (``reads.read``).
     """
     check_format(spec)
     fmt = spec.format
@@ -121,7 +125,7 @@ def combine(
         raise NoRows(f"{spec.name}: no line of {'its file' if len(files) == 1 else 'its files'} gave a row")
     if fmt in DUCKDB_READERS:
         return _combine_with_duckdb(spec, staged, tmp=tmp, dest=dest)
-    return _combine_geo(spec, staged, dest=dest)
+    return _combine_geo(spec, staged, dest=dest, account=account)
 
 
 def _derived_names(spec: ResourceSpec, data_columns) -> tuple[dict[str, str], str]:
@@ -205,18 +209,17 @@ def _combine_with_duckdb(spec: ResourceSpec, staged, *, tmp: Path, dest: Path) -
     return Combined(path=dest, rows=int(count), columns=names)
 
 
-def _combine_geo(spec: ResourceSpec, staged, *, dest: Path) -> Combined:
+def _combine_geo(spec: ResourceSpec, staged, *, dest: Path, account) -> Combined:
     """The geo files *staged* combined into one GeoParquet table at *dest*,
-    by the read ``discovery.combine`` (``combine.combine_geo``), from a copy
-    of each in the read inbox when isolation is on (``reads.in_the_inbox``),
-    a shapefile with the files read beside it.
+    by the read ``discovery.combine`` (``combine.combine_geo``) made for
+    *account*, from a copy of each in the read inbox when isolation is on
+    (``reads.in_the_inbox``), a shapefile with the files read beside it.
     Files in two coordinate systems raise :class:`CombineError` in the
     read's words; any other failure of the read raises it as a combine of
     table files does, ``<source>: the files could not be combined (<the
     read's words>)``."""
     import shutil
 
-    from utk_curio.backend.app import reads
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
     from utk_curio.sandbox.reads.combine import capture_text
@@ -235,7 +238,7 @@ def _combine_geo(spec: ResourceSpec, staged, *, dest: Path) -> Combined:
                 {"relpath": found.relpath, "values": {c.name: capture_text(found.values[c.name]) for c in captures}}
                 for _path, found in staged
             ],
-        }, into=dest)
+        }, into=dest, account=account)
     except ReadRefused as exc:
         if exc.code == "crs-mismatch":
             raise CombineError(str(exc)) from exc

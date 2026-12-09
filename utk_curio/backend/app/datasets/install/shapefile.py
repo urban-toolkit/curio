@@ -18,18 +18,20 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+from utk_curio.backend.app import reads
+
 
 class ShapefileError(Exception):
     """A shapefile that could not be read or converted, in the reader's own
     words, which each caller words for its page."""
 
 
-def shapefile_to_parquet(shp: Path, dest: Path) -> int:
+def shapefile_to_parquet(shp: Path, dest: Path, *, account=reads.FOR_THE_REQUEST) -> int:
     """Convert a shapefile with its siblings to GeoParquet in EPSG:4326 at
-    *dest*, and return how many features it holds. A shapefile that cannot
-    be read, or whose read could not be made, raises :class:`ShapefileError`
-    in the reader's own words."""
-    from utk_curio.backend.app import reads
+    *dest*, and return how many features it holds, the read made for
+    *account*, by default the request's (``reads.read``). A shapefile that
+    cannot be read, or whose read could not be made, raises
+    :class:`ShapefileError` in the reader's own words."""
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside
@@ -37,7 +39,7 @@ def shapefile_to_parquet(shp: Path, dest: Path) -> int:
     folder = None
     try:
         folder, (copy,) = reads.in_the_inbox([[shp, *files_read_beside(shp)]])
-        answer = reads.read("import.shapefile", [copy], into=dest)
+        answer = reads.read("import.shapefile", [copy], into=dest, account=account)
     except (ReadRefused, ReadFailed, SandboxTransportError) as exc:
         raise ShapefileError(str(exc)) from exc
     finally:

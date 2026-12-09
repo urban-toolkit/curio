@@ -225,8 +225,13 @@ class StorageAcquire:
         install_path: Callable[..., dict[str, Any]],
         import_layers: Callable[..., dict[str, Any]],
         find_held: Callable[[str, str, str | None], dict[str, Any] | None],
+        user=None,
     ) -> None:
         self.user_key = user_key
+        #: The account an add is for, whose account each of its reads is
+        #: made for (:meth:`_read_account`): an add runs on a job's thread,
+        #: which serves no request.
+        self.user = user
         self._storage_for = storage_for
         self._install_path = install_path
         self._import_layers = import_layers
@@ -432,7 +437,7 @@ class StorageAcquire:
             geo, extent = parquet_area.combined_geo(parts_read, what=spec.name)
             combined = combine_tables.combine(
                 spec, kept, stage=lambda found, _into, _index: staged[found.relpath],
-                tmp=work, dest=work / "combined.parquet", cancelled=cancelled,
+                tmp=work, dest=work / "combined.parquet", cancelled=cancelled, account=self._read_account(),
             )
             # The combined table, as GeoParquet whatever the combining wrote.
             dest = work / "dataset" / f"{spec.id}.parquet"
@@ -517,6 +522,7 @@ class StorageAcquire:
                     dest=dest,
                     items=items,
                     cancelled=cancelled,
+                    account=self._read_account(),
                 )
             except combine_tables.NoRows as exc:
                 skipped = lines.skipped.note() if lines is not None else None
@@ -625,7 +631,7 @@ class StorageAcquire:
             if fmt == "shp":
                 parquet = work / (Path(filename).stem + ".parquet")
                 try:
-                    shapefile_to_parquet(staged, parquet)
+                    shapefile_to_parquet(staged, parquet, account=self._read_account())
                 except ShapefileError as exc:
                     raise UnsupportedFormatError(f"the shapefile {filename!r} could not be read ({exc})") from exc
                 return self._install_path(
@@ -636,6 +642,14 @@ class StorageAcquire:
                     fmt, staged.read_bytes(), filename, title=title, discovery_source=discovery_source
                 )
         raise CapabilityUnsupported(f"{fmt} cannot be added from {manifest.name}")
+
+    def _read_account(self) -> str | None:
+        """The account the reads of an add are made for: the one it adds
+        for, as its node runs name it (``node_exec.exec_user_key``); None
+        with no account, a read of no account's."""
+        from utk_curio.backend.app.execution.node_exec import exec_user_key
+
+        return exec_user_key(self.user)
 
     def _stage_shapefile(self, provider, found, work: Path, bound, progress, cancelled) -> tuple[Path, str]:
         """The shapefile and its parts, staged under one name, and one sha of them all.

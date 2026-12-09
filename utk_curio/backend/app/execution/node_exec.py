@@ -1059,17 +1059,22 @@ def plain_value(envelope):
     return data
 
 
-def read_artifact_value(name: str, *, session_id: str | None, saved_path: str | None = None):
+def read_artifact_value(
+    name: str, *, session_id: str | None, saved_path: str | None = None, account: str | None, owners=(),
+):
     """The value the artifact *name* holds, read by the sandbox under
     *session_id*, else from the saved output's file *saved_path*, as a run
-    reads an input (``parsers.load_artifact``). Raises :class:`InputReadError`
-    when the sandbox refuses it, or it holds more than
-    :data:`INPUT_VALUE_MAX_BYTES`."""
+    reads an input (``parsers.load_artifact``), for the account *account*
+    and the accounts whose files it reads for it, *owners*, as the run that
+    reads that input is made (``sandbox_client.sandbox_request``). Raises
+    :class:`InputReadError` when the sandbox refuses it, or it holds more
+    than :data:`INPUT_VALUE_MAX_BYTES`."""
     params = {"fileName": name, "sessionId": session_id}
     if saved_path:
         params["savedPath"] = str(saved_path)
     response = sandbox_request(
         "get", "/get", label="/get input value", timeout=INPUT_VALUE_TIMEOUT, params=params, stream=True,
+        account=account, owners=owners,
     )
     try:
         chunks, total = [], 0
@@ -1109,7 +1114,9 @@ def input_value(user, session_token: str | None, run: NodeRun, slot: int):
     that made it, the saved output's file, or the session the run runs in. A
     value *run* could not read is not read: :class:`InputReadError`. What a
     run reads before it writes a node's code, for a dataset widget the value
-    picks (``code_references._picked``)."""
+    picks (``code_references._picked``). Read for *user*'s account, and for
+    an editor the owner of *run*'s dataflow invited, hers after his, as
+    the run itself is made (:func:`owners_packages_for`)."""
     ref = _input_on(run, slot)
     name = (ref or {}).get("filename") or (ref or {}).get("path")
     if not isinstance(name, str) or not name:
@@ -1119,7 +1126,10 @@ def input_value(user, session_token: str | None, run: NodeRun, slot: int):
         raise InputReadError(FOREIGN_WRAPPER_MESSAGE)
     entry = access.saved_inputs.get(name) or {}
     session = entry.get("session") or (access.kept_run.session_id if access.kept_run else session_token)
-    return read_artifact_value(name, session_id=session, saved_path=entry.get("path"))
+    owners = library_keys_of(owners_packages_for(user, run.dataflow_id)).get("library_keys", [])
+    return read_artifact_value(
+        name, session_id=session, saved_path=entry.get("path"), account=exec_user_key(user), owners=owners,
+    )
 
 
 def _install_output(user, run: NodeRun, visitor: _Visitor | None, output, *, tag: str):

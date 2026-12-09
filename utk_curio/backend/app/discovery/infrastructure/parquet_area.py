@@ -97,7 +97,9 @@ def area_in(remote: RemoteParquet, area, *, placed: dict | None = None) -> Box:
     if placed is not None and key in placed:
         return placed[key]
     try:
-        answer = reads.read("discovery.area", [], {"crs": crs, "area": list(box)})
+        # No account's on purpose: the read opens no file, only builds the
+        # box in the coordinate system the remote file's footer names.
+        answer = reads.read("discovery.area", [], {"crs": crs, "area": list(box)}, account=None)
     except ReadRefused as exc:
         if exc.code != "unreadable-crs":
             raise

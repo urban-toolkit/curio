@@ -552,6 +552,15 @@ class CatalogMutations:
         item["installed"] = False
         return item
 
+    def _read_account(self) -> str | None:
+        """The account an import's read is made for: the catalog's, as its
+        node runs name it (``node_exec.exec_user_key``), whether the import
+        serves a request or a Discovery job's thread, which serves none;
+        None with no account, a read of no account's."""
+        from utk_curio.backend.app.execution.node_exec import exec_user_key
+
+        return exec_user_key(self.user)
+
     def _import_osm_pbf_layers(
         self,
         pbf_bytes: bytes,
@@ -577,7 +586,7 @@ class CatalogMutations:
         base = base or "osm"
 
         try:
-            layers = convert_osm_pbf_layers(pbf_bytes)
+            layers = convert_osm_pbf_layers(pbf_bytes, account=self._read_account())
         except OsmPbfError as exc:
             raise DatasetCatalogError(str(exc)) from exc
 
@@ -633,7 +642,7 @@ class CatalogMutations:
         base = base or "geopackage"
 
         try:
-            layers = convert_gpkg_layers(gpkg_bytes)
+            layers = convert_gpkg_layers(gpkg_bytes, account=self._read_account())
         except GpkgError as exc:
             raise DatasetCatalogError(str(exc)) from exc
 
@@ -743,7 +752,7 @@ class CatalogMutations:
                         "shapefile: its .shp with the .dbf and .shx."
                     )
                 parquet = work / "shapefile.parquet"
-                feature_count = archives.convert_shapefile(unpacked, parquet)
+                feature_count = archives.convert_shapefile(unpacked, parquet, account=self._read_account())
             except UnsupportedFormatError as exc:
                 raise DatasetCatalogError(str(exc)) from exc
             return self._install_imported_path(

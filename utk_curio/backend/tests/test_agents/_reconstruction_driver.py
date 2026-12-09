@@ -425,7 +425,7 @@ class InProcessDriver:
                 "output": {"path": f"art-{len(payloads)}", "dataType": kind},
             }
 
-        def _picked(spec, node, outputs, session_id):
+        def _picked(spec, node, outputs, session_id, *, account, owners=()):
             return first_choice_reads(spec, node)
 
         self.monkeypatch.setattr(

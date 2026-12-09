@@ -101,6 +101,15 @@ class DiscoveryAcquire:
         self._describe = describe
         self._find_by_content = find_by_content
 
+    def _read_account(self) -> str | None:
+        """The account the reads of an acquisition are made for: the one it
+        acquires for, as its node runs name it (``node_exec.exec_user_key``);
+        None with no account, a read of no account's. An acquisition runs on
+        a job's thread, which serves no request."""
+        from utk_curio.backend.app.execution.node_exec import exec_user_key
+
+        return exec_user_key(self.user)
+
     # ── the check that avoids the network entirely ─────────────────────────
 
     def already_held(
@@ -266,7 +275,7 @@ class DiscoveryAcquire:
                 if isinstance(unpacked, archives.Shapefile):
                     _offers(allowed, "parquet", "a zipped shapefile")
                     source_path = work / "shapefile.parquet"
-                    archives.convert_shapefile(unpacked, source_path)
+                    archives.convert_shapefile(unpacked, source_path, account=self._read_account())
                     fmt_detected = "parquet"
                     filename = safe_remote_filename(
                         f"{Path(unpacked.name).stem}.parquet", fallback="shapefile.parquet"

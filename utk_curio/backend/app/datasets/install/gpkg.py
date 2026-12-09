@@ -35,6 +35,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from utk_curio.backend.app import reads
+
 #: Layer names come from inside the uploaded file, so they are attacker-supplied
 #: and reach a filename. ``secure_filename`` has already run on the upload's own
 #: name by this point, but never on these.
@@ -87,22 +89,22 @@ def _import_geo():
     return gpd, pd, pyogrio
 
 
-def convert_gpkg_layers(gpkg_bytes: bytes) -> list[GpkgLayer]:
+def convert_gpkg_layers(gpkg_bytes: bytes, *, account=reads.FOR_THE_REQUEST) -> list[GpkgLayer]:
     """Convert GeoPackage bytes to one parquet per layer.
 
     Spatial layers become GeoParquet in EPSG:4326; attribute-only tables become
-    plain parquet (``imports.gpkg_layers``). Raises :class:`GpkgError` when the
-    geo stack is unavailable, the file is not a readable GeoPackage, it holds
-    nothing importable, or its read could not be made, in the words that say
-    so.
+    plain parquet (``imports.gpkg_layers``). The read is made for *account*,
+    by default the request's (``reads.read``). Raises :class:`GpkgError` when
+    the geo stack is unavailable, the file is not a readable GeoPackage, it
+    holds nothing importable, or its read could not be made, in the words
+    that say so.
     """
-    from utk_curio.backend.app import reads
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
     _import_geo()
     try:
-        converted = reads.converted_layers("import.gpkg", gpkg_bytes, "input.gpkg")
+        converted = reads.converted_layers("import.gpkg", gpkg_bytes, "input.gpkg", account=account)
     except (ReadRefused, ReadFailed, SandboxTransportError, ValueError) as exc:
         raise GpkgError(str(exc)) from exc
     return [

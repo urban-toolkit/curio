@@ -19,14 +19,35 @@ The picture of a collection's file and what a collection's files say of
 themselves are read of files the read takes open (:func:`held_file`): each
 is opened once, below a folder named with it, without following a link,
 and the read's process reads it as a file open to read.
+
+Each read is made for an account, as the sandbox's other reads are
+(``sandbox_client.sandbox_request``): by default the account signed in to
+the request the read serves, and for an editor the owner of the dataflow
+the request names invited, her account after his (:func:`_made_for`). A
+read made outside a request names its account, or None on purpose.
 """
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 from pathlib import Path
 from typing import NamedTuple
+
+logger = logging.getLogger(__name__)
+
+
+class _ForTheRequest:
+    """:func:`read`'s account when its caller names none: the request's."""
+
+    def __repr__(self) -> str:
+        return "FOR_THE_REQUEST"
+
+
+#: The account a read is made for when its caller names none: the one the
+#: request it serves is signed in to (:func:`_made_for`).
+FOR_THE_REQUEST = _ForTheRequest()
 
 #: The header the sandbox's ``/read`` sends a read's answer in when it
 #: answers with the file the read wrote (``sandbox/app/api.py``).
@@ -40,11 +61,15 @@ TIMEOUT_SECONDS = 600
 CHUNK_BYTES = 1 << 20
 
 
-def read(kind, files, options=None, *, into=None):
+def read(kind, files, options=None, *, into=None, account=FOR_THE_REQUEST):
     """The answer of the read *kind* of *files*, paths or files the read
     takes open (:func:`held_file`), with *options*: by
     the sandbox when isolation is on, else here. A read that writes a file,
     a zip, writes it to the path *into*.
+
+    The sandbox makes the read for *account*, a storage key, or for no
+    account with None; by default for the account of the request the read
+    serves (:func:`_made_for`).
 
     Raises ``reads.ReadRefused`` with the status and words a read answered
     with; for one that ended without a result, ``reads.ReadFailed`` when
@@ -56,7 +81,8 @@ def read(kind, files, options=None, *, into=None):
 
     options = dict(options or {})
     if isolation_on():
-        return _read_by_the_sandbox(kind, files, options, into)
+        key, owners = _made_for(kind, account)
+        return _read_by_the_sandbox(kind, files, options, into, account=key, owners=owners)
     return _read_here(kind, files, options, into)
 
 
@@ -82,6 +108,34 @@ def ended_without_a_result(failed) -> bool:
     )
 
 
+def _made_for(kind, account) -> tuple:
+    """``(key, owners)``: the account the read *kind* is made for, and the
+    accounts whose files it reads for it. *account* as its caller names it,
+    with no owners; by default (:data:`FOR_THE_REQUEST`) the account signed
+    in to the request in hand, as its node runs name it
+    (``node_exec.exec_user_key``), and, for an editor the owner of the
+    dataflow the request names invited (``sink_keys.named_dataflow``), her
+    account after his, as his runs on it read her files
+    (``node_exec.owners_packages_for``). With no account signed in, or no
+    request, the read is no account's, which the log says."""
+    if account is not FOR_THE_REQUEST:
+        return account, ()
+    from flask import g, has_request_context
+
+    if not has_request_context():
+        logger.warning("The read %s serves no request and names no account: it is made for none.", kind)
+        return None, ()
+    user = getattr(g, "user", None)
+    if user is None:
+        logger.warning("The read %s serves a request no account is signed in to: it is made for none.", kind)
+        return None, ()
+    from utk_curio.backend.app.common.sink_keys import named_dataflow
+    from utk_curio.backend.app.execution.node_exec import exec_user_key, library_keys_of, owners_packages_for
+
+    owners = library_keys_of(owners_packages_for(user, named_dataflow())).get("library_keys", [])
+    return exec_user_key(user), owners
+
+
 def _read_here(kind, files, options, into):
     """:func:`read` with isolation off: the sandbox's own read, made in this
     process (``sandbox/reads``)."""
@@ -97,14 +151,16 @@ def _read_here(kind, files, options, into):
         result.close()
 
 
-def _read_by_the_sandbox(kind, files, options, into):
-    """:func:`read` with isolation on: the sandbox's ``/read``."""
+def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
+    """:func:`read` with isolation on: the sandbox's ``/read``, made for
+    *account* and *owners* (:func:`_made_for`)."""
     from utk_curio.backend.app.execution import sandbox_client
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
     response = sandbox_client.sandbox_request(
         "post", "/read", label=f"read {kind}", timeout=TIMEOUT_SECONDS, stream=True,
         json={"kind": kind, "files": [_sent(entry) for entry in files], "options": options},
+        account=account, owners=owners,
     )
     try:
         if response.status_code != 200:
@@ -245,11 +301,12 @@ def _copy_unfollowed(path: Path, target: Path) -> None:
     os.chmod(target, 0o644)
 
 
-def converted_layers(kind, blob, name) -> list:
+def converted_layers(kind, blob, name, *, account=FOR_THE_REQUEST) -> list:
     """The layers the read *kind* converts the upload *blob* into, written
     in the read inbox as *name*: ``[(layer, Parquet bytes, features, has
-    geometry)]`` (``imports.unpack_layers``). Raises as :func:`read` does,
-    and ``ValueError`` for a converted file that does not read."""
+    geometry)]`` (``imports.unpack_layers``), the read made for *account*
+    as :func:`read` makes it. Raises as :func:`read` does, and
+    ``ValueError`` for a converted file that does not read."""
     from utk_curio.sandbox.reads.imports import unpack_layers
 
     folder = inbox_folder()
@@ -258,7 +315,7 @@ def converted_layers(kind, blob, name) -> list:
         source.write_bytes(blob)
         os.chmod(source, 0o644)
         target = folder / "layers"
-        read(kind, [source], into=target)
+        read(kind, [source], into=target, account=account)
         return unpack_layers(target)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
