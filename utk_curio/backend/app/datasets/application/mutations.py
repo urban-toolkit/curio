@@ -1161,15 +1161,19 @@ class CatalogMutations:
     def _resolved_whole(
         self, dataflow_id: str, dataset_id: str, source_item: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """The dataset *dataset_id* as an add of it lists it: resolved with no
+        """The dataset *dataset_id* as an add of it lists it: *source_item*
+        the first time where the client gave one, else resolved with no
         install lock held, since its listing can rewrite a dataflow under
-        that dataflow's own lock, *source_item* the first time where the
-        client gave one, then its folder in the store looked at under the
-        folder's install lock (:meth:`_found_whole`). Where that look finds
-        the folder gone or not whole, it is resolved and looked at again,
-        ``installer.TRIES`` times in all, the shared catalog's entry given
-        where it holds one; then the add is refused with 409, in words that
-        say to try again."""
+        that dataflow's own lock; then its folder in the store looked at
+        under the folder's install lock (:meth:`_found_whole`), which
+        refuses the add where the folder is there but not whole. Where the
+        look finds no folder, the client's item, or a folder the store held
+        as the dataset resolved, is resolved and looked at again,
+        ``installer.TRIES`` times in all, then the add is refused with 409,
+        in words that say to try again; a folder the store did not hold as
+        the dataset resolved gives the shared catalog's own entry of the
+        dataset, which the add copies, or, where the catalog holds none,
+        refuses the add with 404 (:meth:`_catalogs_entry`)."""
         from utk_curio.backend.app.datasets.install.installer import TRIES
 
         title = dataset_id
@@ -1181,10 +1185,25 @@ class CatalogMutations:
             # rather than KeyError (500) later when building the dataflow ref.
             if not item.get("id"):
                 item["id"] = dataset_id
+            again = bool(given) or self._store_holds(item)
             if self._found_whole(item):
                 return item
             title = item.get("title") or dataset_id
+            if not again:
+                return self._catalogs_entry(item["id"], title)
         raise DatasetCatalogError(f"{title} could not be added: another action was changing it. Try again.", 409)
+
+    def _catalogs_entry(self, dataset_id: str, title: str) -> dict[str, Any]:
+        """The shared catalog's own entry of *dataset_id*, for an add that
+        found no folder of it in the account's store, the store holding none
+        as it resolved: the add copies it into the store as it copies any of
+        the catalog's. Where the catalog holds none either, the add is
+        refused with 404, in words that say the dataset, *title*, is not in
+        the account's store."""
+        for entry in self._paths.registry.list_items():
+            if entry.get("id") == dataset_id and entry.get("dirName"):
+                return deepcopy(entry)
+        raise DatasetCatalogError(f"{title} could not be added: it is not in your store.", 404)
 
     def _copy_from_catalog(
         self, item: dict[str, Any], *, under_the_lock: bool = False, made: list[Path] | None = None,
@@ -1278,29 +1297,42 @@ class CatalogMutations:
         except (ValueError, PathTraversalError):
             return None
 
+    def _store_holds(self, item: dict[str, Any]) -> bool:
+        """Whether the account's store holds, now, the folder *item*'s
+        ``dirName`` names, whole or not; read with no lock, as the dataset
+        resolves (:meth:`_resolved_whole`)."""
+        import os
+
+        folder = self._store_folder(item)
+        return folder is not None and os.path.lexists(folder)
+
     def _found_whole(self, item: dict[str, Any], *, held: frozenset[Path] = frozenset()) -> bool:
         """Whether the store's folder of *item*, which an add lists with no
         copy of its own (an account's own dataset, or an output a play
-        installed), is whole: its manifest loads and names a data file it
-        holds. It is looked at under the folder's install lock, which a copy
-        into the folder holds, with its take-back, from before it makes the
-        folder: a folder found whole there is no take-back's to remove, and
-        the add lists it once the lock is let go. A caller that holds the
-        lock already, *held* the folders of the install locks it holds
-        (``installer.install_locks``), has it looked at under its own hold.
-        True for an item the add copies itself, the shared catalog's or an
-        output not installed yet, and for one with no folder in the store. A
-        lock that cannot be taken refuses the add in carry's words, status
-        500 (``installer.install_locks``)."""
+        installed), is there and whole: its manifest loads and names a data
+        file it holds. It is looked at under the folder's install lock,
+        which a copy into the folder holds, with its take-back, from before
+        it makes the folder: a folder found whole there is no take-back's to
+        remove, and the add lists it once the lock is let go. A caller that
+        holds the lock already, *held* the folders of the install locks it
+        holds (``installer.install_locks``), has it looked at under its own
+        hold. True for an item the add copies itself, the shared catalog's
+        or an output not installed yet, and for one that names no folder of
+        the store (no ``dirName``); False where the store holds no folder
+        there. A folder that is there but not whole refuses the add with
+        409, in words that say the store's copy of it is not whole, and a
+        lock that cannot be taken refuses it in carry's words, status 500
+        (``installer.install_locks``)."""
         from utk_curio.backend.app.datasets.install.installer import install_locks
 
         folder = None if item.get("origin") == "hub" else self._store_folder(item)
         if folder is None:
             return True
+        title = item.get("title") or folder.name
         if folder.resolve() in held:
-            return _whole(folder)
-        with install_locks({folder: item.get("title") or folder.name}):
-            return _whole(folder)
+            return _looked_at(folder, title)
+        with install_locks({folder: title}):
+            return _looked_at(folder, title)
 
     def _list_collections_named(self, dataflow_id: str, dataset_id: str) -> None:
         """List in the dataflow *dataflow_id* each collection the rows of this
@@ -1457,23 +1489,27 @@ class CatalogMutations:
         of each member's folder in the account's store and of each collection
         their rows name that the copies bring there, all held until every
         copy is done (:meth:`_members_copied`), and each member the store
-        holds already is looked at under those locks first. Where one is gone
-        or not whole, the add lets go before any copy, resolves it once more,
-        as an add of it alone does, and takes the locks again, to look at it
-        again before the copies: a dataset is resolved with no install lock
-        held, since its listing can rewrite a dataflow under that dataflow's
-        own lock. Where the collections changed before the locks were taken
-        (``carry.NotHeld``), the add lets go and takes them again. It goes
-        round ``installer.TRIES`` times in all, then refuses with 409, in
-        words that say to try again. A member that cannot be copied refuses
-        the add in its words, and the folders this add made, which no other
-        action could use while it held them, go with their index rows before
-        it lets go; a folder the store held before stays as it was. Once every
-        member is copied, the add lets go, then lists them all in one write: a
-        copy it made stays whole in the store where that write fails. The
-        collections their rows name are listed after them
-        (:meth:`_list_collections_named`), and a member with no folder in the
-        store is added after them, as an add of it alone adds it."""
+        holds already is looked at under those locks first, as an add of it
+        alone looks at it (:meth:`_resolved_whole`): one that is there but
+        not whole refuses the add. Where one is gone, the add lets go before
+        any copy and takes the locks again, to look at it again before the
+        copies: one whose folder the store held as it resolved is resolved
+        once more, with no install lock held, since its listing can rewrite
+        a dataflow under that dataflow's own lock; one the store did not
+        hold gives the shared catalog's own entry of it, which the add
+        copies, or, where the catalog holds none, refuses the add with 404
+        (:meth:`_catalogs_entry`). Where the collections changed before the
+        locks were taken (``carry.NotHeld``), the add lets go and takes them
+        again. It goes round ``installer.TRIES`` times in all, then refuses
+        with 409, in words that say to try again. A member that cannot be
+        copied refuses the add in its words, and the folders this add made,
+        which no other action could use while it held them, go with their
+        index rows before it lets go; a folder the store held before stays
+        as it was. Once every member is copied, the add lets go, then lists
+        them all in one write: a copy it made stays whole in the store where
+        that write fails. The collections their rows name are listed after
+        them (:meth:`_list_collections_named`), and a member with no folder
+        in the store is added after them, as an add of it alone adds it."""
         from utk_curio.backend.app.datasets.install import carry
         from utk_curio.backend.app.datasets.install.installer import TRIES
 
@@ -1481,6 +1517,8 @@ class CatalogMutations:
         if not member_ids:
             raise DatasetCatalogError("Dataset not found", 404)
         members = [deepcopy(self._owner.get_dataset(member_id, dataflow_id=dataflow_id)) for member_id in member_ids]
+        # The members whose folders the store held as they resolved.
+        found = {member["id"] for member in members if self._store_holds(member)}
         refused: carry.NotHeld | None = None
         gone: set[str] = set()
         for _attempt in range(TRIES):
@@ -1493,11 +1531,15 @@ class CatalogMutations:
             if not gone:
                 break
             refused = None
-            members = [
-                deepcopy(self._owner.get_dataset(member["id"], dataflow_id=dataflow_id))
-                if member["id"] in gone else member
-                for member in members
-            ]
+            for at, member in enumerate(members):
+                if member["id"] not in gone:
+                    continue
+                if member["id"] not in found:
+                    members[at] = self._catalogs_entry(member["id"], member.get("title") or member["id"])
+                    continue
+                members[at] = deepcopy(self._owner.get_dataset(member["id"], dataflow_id=dataflow_id))
+                if not self._store_holds(members[at]):
+                    found.discard(member["id"])
         else:
             if refused is not None:
                 raise carry.TryAgain(refused.name)
@@ -1528,14 +1570,14 @@ class CatalogMutations:
         into the store (``carry.to_hold_from_catalog``), taken in their order
         by path and held until every copy is done
         (``installer.install_locks``). Each member the store holds already
-        is looked at first under those locks (:meth:`_found_whole`): the ids
-        of those gone or not whole are returned, nothing copied, for the add
-        to resolve them once more after it lets go
-        (:meth:`_install_layer_group`). A copy that fails takes back the
-        folders this hold made, with their index rows, before the locks are
-        let go, and refuses the add in its words, or, where the collections
-        changed before the locks were taken, raises ``carry.NotHeld``, for
-        the add to try again."""
+        is looked at first under those locks (:meth:`_found_whole`), one
+        that is there but not whole refusing the add: the ids of those gone
+        are returned, nothing copied, for the add to look them up again
+        after it lets go (:meth:`_install_layer_group`). A copy that fails
+        takes back the folders this hold made, with their index rows, before
+        the locks are let go, and refuses the add in its words, or, where
+        the collections changed before the locks were taken, raises
+        ``carry.NotHeld``, for the add to try again."""
         from utk_curio.backend.app.datasets.infrastructure.storage import catalog_root
         from utk_curio.backend.app.datasets.install import carry
         from utk_curio.backend.app.datasets.install import copy as dataset_copy
@@ -2462,6 +2504,21 @@ def _gives_a_copy(catalog_dir: Path):
     except (ManifestError, OSError, ValueError):
         return None
     return manifest if holds else None
+
+
+def _looked_at(folder: Path, title: str) -> bool:
+    """Whether the store folder *folder* of the dataset *title*, looked at
+    under its install lock (``CatalogMutations._found_whole``), is there and
+    whole: False where it is not there. One that is there but not whole
+    refuses the add with 409, in words that say the store's copy of it is
+    not whole."""
+    import os
+
+    if not os.path.lexists(folder):
+        return False
+    if _whole(folder):
+        return True
+    raise DatasetCatalogError(f"{title} could not be added: your store's copy of it is not whole.", 409)
 
 
 def _whole(folder: Path) -> bool:
