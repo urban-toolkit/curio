@@ -11,7 +11,6 @@ import {
   type DiscoverySourceRow,
   type UseDiscoveryAcquireResult,
 } from "../../services/discoveryCatalog";
-import type { TooltipSide } from "../../components/tooltip/tooltipPlacement";
 import { DiscoveryResourceRow } from "./DiscoveryResourceRow";
 
 export interface DiscoveryFederatedRowsProps {
@@ -21,10 +20,6 @@ export interface DiscoveryFederatedRowsProps {
   acquisition: UseDiscoveryAcquireResult;
   onViewDataset: (datasetId: string) => void;
   onViewModel?: (modelId: string) => void;
-  /** Where a row's source tag and its icon open their tooltips. The Discovery
-   *  drawer asks for their right, clear of the search field over its list;
-   *  the page leaves them above, the default. */
-  sourceTooltipSide?: TooltipSide;
 }
 
 /**
@@ -38,7 +33,6 @@ export function DiscoveryFederatedRows({
   acquisition,
   onViewDataset,
   onViewModel,
-  sourceTooltipSide,
 }: DiscoveryFederatedRowsProps) {
   // A storage source's rows are added rather than downloaded, and can be
   // narrowed or opened file by file.
@@ -64,7 +58,6 @@ export function DiscoveryFederatedRows({
             resource={resource}
             showSource
             iconUrl={source?.iconUrl ?? null}
-            sourceTooltipSide={sourceTooltipSide}
             job={acquisition.jobs[acquireKey(dir ?? resource.sourceId, resource.resourceId)]}
             onViewDataset={onViewDataset}
             onViewModel={onViewModel}

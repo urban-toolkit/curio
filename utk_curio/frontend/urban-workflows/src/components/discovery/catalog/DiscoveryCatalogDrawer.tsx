@@ -220,10 +220,6 @@ export const DiscoveryCatalogDrawer: React.FC<DiscoveryCatalogDrawerProps> = ({
                       acquisition={acquisition}
                       onViewDataset={(id) => openDatasetDetails(id)}
                       onViewModel={viewModel}
-                      // A row's source tag and its icon open to their right,
-                      // as the cards' pictures do: above, one near the list's
-                      // top lies over the search field.
-                      sourceTooltipSide="right"
                     />
                     {!results.loading && results.searched && results.data.resources.length === 0 ? (
                       <div className={shell.empty}>No portal returned anything for “{search}”.</div>

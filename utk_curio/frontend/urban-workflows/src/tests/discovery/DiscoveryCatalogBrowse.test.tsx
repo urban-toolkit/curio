@@ -355,8 +355,7 @@ describe('DiscoveryCatalogBrowse: federated search mode', () => {
     expect(row).not.toBeNull();
     expect(within(row).getByText('Alpha Portal')).toBeInTheDocument();
     // The tag and the icon in it ask for no side, so their tooltips open
-    // above; the canvas's drawer opens them to the right
-    // (discoveryCatalogDrawerTooltips.test.tsx).
+    // above, as in the canvas's drawer (discoveryCatalogDrawerTooltips.test.tsx).
     const named = getAllByTooltip(row, 'Alpha Portal');
     expect(named).toHaveLength(2);
     named.forEach((el) => expect(el).not.toHaveAttribute('data-tooltip-side'));
