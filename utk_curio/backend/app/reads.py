@@ -75,7 +75,7 @@ def read(kind, files, options=None, *, into=None, account=FOR_THE_REQUEST, owner
     names its owners too (:func:`_made_for`).
 
     Raises ``reads.ReadRefused`` with the status and words a read answered
-    with, 503 ``runner-unavailable`` for one the sandbox could not make now
+    with, 503 ``runner-unavailable`` for one that could not be made now
     (:func:`not_made_now`); for one that ended without a result,
     ``reads.ReadFailed`` when this process made it, and
     ``reads.ReadRefused``, 500 ``read-stopped`` or ``read-failed``, when the
@@ -118,9 +118,12 @@ def not_made_now(failed) -> bool:
     be made now, which asking again later can make: the sandbox's refusal
     with a 5xx status but for a read that ended without a result
     (:func:`ended_without_a_result`), so 503 ``runner-unavailable`` among
-    them, the answer of a read whose folder or process the sandbox could not
-    make, or whose process it could not confine. It says nothing of the
-    files the read was to read: a thumbnail answers 503 for it
+    them, the answer of a read one of whose files could not be taken open
+    now (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files among the
+    reasons), with isolation on as with it off, and with isolation on, of
+    one whose folder or process the sandbox could not make, whose process
+    it could not confine, or whose result it could not open now. It says
+    nothing of the files the read was to read: a thumbnail answers 503 for it
     (``media._not_drawn``), an add fails on it (``index_collection._probed``),
     and a cache leaves the files' details for a later cache
     (``cache_collection._read_cached_details``)."""

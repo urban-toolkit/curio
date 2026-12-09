@@ -333,3 +333,85 @@ def test_the_64_files_a_read_takes_open_are_closed_when_it_raises(monkeypatch, t
     assert "the read raised with every file open" in str(refused.value), str(refused.value)
     assert (len(held), len(open_while_it_read)) == (64, 64), "the read did not hold its 64 files open while it read"
     assert _still_open(held) == [], "a file the read took open is still open once it raised"
+
+
+#: The errors of an open that cannot be made now, by name: out of open files
+#: or of memory, or a bucket's mount gone.
+NOT_OPENED_NOW = ("EMFILE", "ENFILE", "ENOMEM", "ENOTCONN")
+
+
+def _failing_with(error):
+    """An open that fails with the error named *error*, and its words."""
+    import errno
+
+    number = getattr(errno, error)
+
+    def opening(*_args, **_kwargs):
+        raise OSError(number, os.strerror(number))
+
+    return opening, os.strerror(number)
+
+
+def _a_result_left(folder):
+    """*folder*, holding the manifest a read's process leaves when it ends
+    as it should, of a read that made no file."""
+    from utk_curio.sandbox.isolation.child import RESULT_FILENAME
+
+    folder.mkdir()
+    (folder / RESULT_FILENAME).write_text('{"ok": true, "json": {}, "files": []}', encoding="utf-8")
+    return folder
+
+
+@pytest.mark.parametrize("error", NOT_OPENED_NOW)
+def test_a_file_or_a_result_a_read_cannot_open_now_refuses_it_503(monkeypatch, tmp_path, error):
+    """A file a read takes open, and the manifest its process left, that
+    cannot be opened now, out of open files or of memory, or a bucket's
+    mount gone, refuse the read 503 ``runner-unavailable``: it says nothing
+    of the file, and asking again later can make it. The words name the
+    file and the error alone."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.isolation import exec_folders
+    from utk_curio.sandbox.util import output_files
+
+    picture = _a_picture(tmp_path / "a.png", size=(8, 8))
+    folder = _a_result_left(tmp_path / "read")
+    failing, words = _failing_with(error)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(exec_folders, "open_base", failing)
+        with pytest.raises(reads.ReadRefused) as held:
+            reads.open_held(str(picture), str(tmp_path))
+    assert (held.value.status, held.value.code) == (503, "runner-unavailable"), str(held.value)
+    assert str(held.value) == f"a.png could not be opened now: {words}"
+
+    with monkeypatch.context() as patched:
+        patched.setattr(output_files, "open_regular_file", failing)
+        with pytest.raises(reads.ReadRefused) as result:
+            reads.read_result(str(folder))
+    assert (result.value.status, result.value.code) == (503, "runner-unavailable"), str(result.value)
+    assert str(result.value) == f"This read's result could not be opened now: {words}"
+
+
+def test_a_file_or_a_result_a_read_cannot_open_for_a_reason_of_its_own_is_not_refused_503(monkeypatch, tmp_path):
+    """A file a read takes open that cannot be opened for a reason of its
+    own, a permission here, refuses the read 422 ``unreadable``, and a
+    manifest that cannot be read, an input or output error here, ends the
+    read without a result (``reads.ReadFailed``): neither is a read that
+    cannot be made now."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.isolation import exec_folders
+    from utk_curio.sandbox.util import output_files
+
+    picture = _a_picture(tmp_path / "a.png", size=(8, 8))
+    folder = _a_result_left(tmp_path / "read")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(exec_folders, "open_base", _failing_with("EACCES")[0])
+        with pytest.raises(reads.ReadRefused) as held:
+            reads.open_held(str(picture), str(tmp_path))
+    assert (held.value.status, held.value.code) == (422, "unreadable"), str(held.value)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(output_files, "open_regular_file", _failing_with("EIO")[0])
+        with pytest.raises(reads.ReadFailed):
+            reads.read_result(str(folder))
