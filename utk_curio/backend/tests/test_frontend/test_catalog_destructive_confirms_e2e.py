@@ -33,6 +33,9 @@ from typing import TYPE_CHECKING
 import pytest
 from playwright.sync_api import expect
 
+from utk_curio.backend.tests._support.ui_test_package import UI_TEST_PACKAGE, UI_TEST_PACKAGE_NAME
+
+from .test_package_refresh_e2e import _install_from_the_node_catalog
 from .utils import (
     accept_confirm_dialog,
     api_json,
@@ -43,6 +46,7 @@ from .utils import (
     save_workflow_test_screenshot,
     set_node_code,
     stub_login_and_enter_workflow,
+    wait_for_drawer_closed,
 )
 
 if TYPE_CHECKING:
@@ -275,7 +279,7 @@ def test_removing_a_dataset_names_every_dataflow_whose_code_alone_loads_it(
 
 
 def test_removing_a_package_says_what_leaves_with_it(
-    app_frontend: "FrontendPage", current_server: str, page
+    app_frontend: "FrontendPage", current_server: str, page, ui_node_in_catalog
 ):
     """The dialog existed but described a dataflow-scoped edit.
 
@@ -283,37 +287,64 @@ def test_removing_a_package_says_what_leaves_with_it(
     defaults, and uninstalls the Python libraries Curio installed for it alone
     from the account's own environment, never one that was there already or
     that something else uses. None of that was disclosed.
+
+    The test adds a package of its own to remove, ``test.ui-node@1``, which
+    declares no Python libraries, so the add downloads nothing, and takes it
+    out of the account again at the end. It used to open the In project tab as
+    it found it: on an account holding only the builtin, which offers no
+    Remove, it returned there having asserted nothing.
     """
-    _enter(page, app_frontend.base_url, current_server, "confirm_pkg_remove")
+    session = _enter(page, app_frontend.base_url, current_server, "confirm_pkg_remove")
+    try:
+        _install_from_the_node_catalog(page)
+        wait_for_drawer_closed(page, NODE_DRAWER)
 
-    drawer = _open_node_drawer(page)
-    drawer.get_by_role("button", name=re.compile(r"^In project")).click()
-    row = drawer.locator("[data-pkg-dir]").first
-    if not row.count():
-        # Nothing installed beyond the builtin, which is not removable; the
-        # dialog's copy is still pinned by the source guard in
-        # `noRepeatedChrome.test.ts`. Skip rather than assert on an empty tab.
-        return
+        drawer = _open_node_drawer(page)
+        in_project = drawer.get_by_role("button", name=re.compile(r"^In project"))
+        in_project.click()
+        # The Browse tab draws the same card with the same Remove, so the row
+        # below has to be the In project tab's.
+        expect(in_project).to_have_attribute("aria-pressed", "true")
+        # The package this test added, by its folder, not the tab's first row:
+        # that can be the builtin, which no dataflow can remove.
+        row = drawer.locator(f'[data-pkg-dir="{UI_TEST_PACKAGE}"]')
+        expect(row).to_be_visible(timeout=30000)
+        remove = row.get_by_role("button", name="Remove from project", exact=True)
+        expect(remove).to_be_visible(timeout=10000)
+        remove.click()
 
-    remove = row.get_by_role("button", name=re.compile(r"^Remove")).first
-    if not remove.count():
-        return
-    remove.click()
-
-    modal = _modal(page, re.compile(r"^Remove "))
-    # THE POINT: the second paragraph, which did not exist.
-    expect(modal).to_contain_text("deleted from your account")
-    expect(modal).to_contain_text("may be uninstalled from your environment")
-    expect(modal).to_contain_text("Libraries that were already installed")
-    # One account's removal changes no one else's environment.
-    expect(modal).not_to_contain_text("everyone using this Curio")
-    save_workflow_test_screenshot(
-        page, "node-remove-confirm",
-        test_name="test_removing_a_package_says_what_leaves_with_it",
-        fit_reactflow=False,
-    )
-    modal.get_by_role("button", name="Cancel", exact=True).click()
-    expect(modal).to_have_count(0, timeout=10000)
+        modal = _modal(page, re.compile(rf"^Remove {UI_TEST_PACKAGE_NAME}\?$"))
+        expect(modal).to_contain_text(
+            f"Remove {UI_TEST_PACKAGE_NAME} ({UI_TEST_PACKAGE}) from this project?"
+        )
+        # THE POINT: the second paragraph, which did not exist.
+        expect(modal).to_contain_text("deleted from your account")
+        expect(modal).to_contain_text("may be uninstalled from your environment")
+        expect(modal).to_contain_text("Libraries that were already installed")
+        # One account's removal changes no one else's environment.
+        expect(modal).not_to_contain_text("everyone using this Curio")
+        save_workflow_test_screenshot(
+            page, "node-remove-confirm",
+            test_name="test_removing_a_package_says_what_leaves_with_it",
+            fit_reactflow=False,
+            # The add's toast, "Added UI Node to this project.", may still be up.
+            sweep_toasts=True,
+        )
+        modal.get_by_role("button", name="Cancel", exact=True).click()
+        expect(modal).to_have_count(0, timeout=10000)
+    finally:
+        # The account as the test found it, whatever happened above: the
+        # package out of this dataflow through the route the dialog's Remove
+        # calls, whose prune takes it out of the account too. It answers 200
+        # when the add never happened as well.
+        try:
+            api_json(
+                f"{current_server}/api/packages/projects/{session['project']['id']}/{UI_TEST_PACKAGE}",
+                session["token"],
+                method="DELETE",
+            )
+        except Exception as exc:  # noqa: BLE001 - must not hide the test's own failure
+            print(f"[teardown] removing {UI_TEST_PACKAGE} failed: {exc}")
 
 
 def test_publishing_is_not_a_canvas_drawer_action(
