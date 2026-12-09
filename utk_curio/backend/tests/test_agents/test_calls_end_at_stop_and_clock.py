@@ -17,11 +17,11 @@ first message asks for, which a turn the clock ended asks for no more, and
 the Dataset Finder a loader's rounds ask after their last round, in Build &
 validate and in Solve this node as in a Solve's batch: a Stop ends the
 rounds as stopped, and at the node's budget the node keeps its failure. A
-build's Stop ends its builder's call as a Solve's does. So is the call made
-before a turn's rounds: the native-tools trial its preparation asks a model
-Curio has no answer for yet, and the one a delegate's asks, which a Stop or
-the clock ends within seconds with no answer kept, so the next turn asks
-again.
+build's Stop ends its builder's call as a Solve's does. The call made before
+a turn's rounds is bounded as well: the native-tools trial, which a turn's
+preparation makes on a model whose answer Curio has not kept yet, and a
+delegate's preparation the same. A Stop or the clock ends it within seconds,
+no answer is kept, and the next turn asks again.
 
 The model is Curio's scripted one (``testing_provider``): a held reply
 (``{"hold": name}``) waits as a slow model does, until the test lets it go,
