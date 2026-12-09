@@ -292,3 +292,44 @@ def test_the_files_a_read_takes_open_are_closed_when_it_ends_or_one_is_refused(m
     assert (len(read_held), after_the_read) == (2, []), "a file the read took open is still open once it ended"
     assert (refused.value.status, refused.value.code) == (422, "unreadable"), str(refused.value)
     assert (len(held), _still_open(held)) == (2, []), "a file taken open before the one refused is still open"
+
+
+def test_the_64_files_a_read_takes_open_are_closed_when_it_raises(monkeypatch, tmp_path):
+    """A read of the most files it may take open, 64, holds each of them
+    open while it reads; and when the read raises once every one is open,
+    its error is the read's answer and each of the 64 is closed then."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.reads import MAX_HELD_FILES, ReadRefused, held_file, kinds
+
+    folder = tmp_path / "collection"
+    folder.mkdir()
+    names = [f"{index:02d}.png" for index in range(MAX_HELD_FILES)]
+    for name in names:
+        _a_picture(folder / name, size=(8, 8))
+    held, open_while_it_read = [], []
+    real = reads.open_held
+
+    def taken_open(path, beneath, *, account=None):
+        fd = real(path, beneath, account=account)
+        status = os.fstat(fd)
+        held.append((fd, status.st_dev, status.st_ino))
+        return fd
+
+    def raising(values, options, folder):
+        open_while_it_read.extend(_still_open(held))
+        raise RuntimeError("the read raised with every file open")
+
+    monkeypatch.setattr(reads, "open_held", taken_open)
+    monkeypatch.setitem(kinds.KINDS, "collection.probe", raising)
+
+    with pytest.raises(ReadRefused) as refused:
+        reads.read(
+            "collection.probe", [held_file(str(folder / name), str(folder)) for name in names],
+            {"kinds": ["image"] * MAX_HELD_FILES},
+        )
+
+    assert MAX_HELD_FILES == 64
+    assert (refused.value.status, refused.value.code) == (500, "RuntimeError"), str(refused.value)
+    assert "the read raised with every file open" in str(refused.value), str(refused.value)
+    assert (len(held), len(open_while_it_read)) == (64, 64), "the read did not hold its 64 files open while it read"
+    assert _still_open(held) == [], "a file the read took open is still open once it raised"
