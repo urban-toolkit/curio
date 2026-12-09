@@ -14,7 +14,10 @@ takes back each change, the fill among them: the Undo of a plan that only
 filled that list puts back the list alone, so a rename made after the plan,
 of the copy or of another scenario, stays, while a plan that puts a node in
 the copy wrote the scenarios, and a change to another one after it refuses
-its Undo. A plan's connection to an input circle another connection holds is
+its Undo. A plan whose own removal cuts a list, leaving "With the proposed
+building" not feeding the plot of each day, hands that list alone as well,
+and its Undo puts the list back with the connection, a rename of the other
+scenario kept. A plan's connection to an input circle another connection holds is
 refused, naming that connection and the free circles, and lands once the
 plan removes that connection.
 
@@ -890,6 +893,88 @@ class TestAPlanGrowsTheCopy:
         assert _graph(_saved(client, token, project)) == _graph(start)
         [canvas] = undone.get_json()["canvas"]
         assert "scenarios" not in canvas
+
+    def _a_plan_cuts_withs_list(self, client, user, token, monkeypatch) -> tuple[str, str, dict, dict, dict]:
+        """A plan that only removes the connection from the shadow per day of
+        "With the proposed building" to the plot of each day: the scenario
+        no longer feeds that plot, so the plan's write drops it from the
+        scenario's outcomes, which keep the other six. The project, the
+        attachment, the dataflow as the plan found it, its card and the
+        turn's answer."""
+        project, att = _example(client, user, token, CROWN_HEIGHTS)
+        start = _live(user, project)
+        plan = {"goal": "take the plot of each day off the shade with the proposed tower",
+                "removeEdges": [_edge_id(start, PER_DAY, DAYS_PLOT, "in_1")]}
+        body, calls = _ask(client, token, project, att, monkeypatch, ["Here is the plan.\n" + _plan_tail(plan), "Done."],
+                           message="take the plot of each day off the shade with the proposed tower")
+        # The plan landed as written, with no round to correct it.
+        assert len(calls) == 1, calls[-1][-1]["content"]
+        card = _landed_plan(body)
+        [with_start] = [s for s in start["scenarios"] if s["id"] == WITH]
+        assert len(with_start["outcomes"]) == 7 and DAYS_PLOT in with_start["outcomes"]
+        [with_cut] = [s for s in _live(user, project)["scenarios"] if s["id"] == WITH]
+        assert with_cut == {**with_start, "outcomes": [n for n in with_start["outcomes"] if n != DAYS_PLOT]}
+        return project, att, start, card, body
+
+    def test_a_plan_whose_removal_cuts_a_scenarios_list_hands_that_list_alone_on_every_tab(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A plan whose own removal leaves "With the proposed building" not
+        feeding the plot of each day: its write drops that plot from the
+        scenario's outcomes and changes nothing else of the scenarios. A tab
+        no doc binds takes the cut list alone, by the scenario's id, with the
+        removal, and so does the change a bound tab takes at once: the tab
+        then holds the scenarios as the dataflow does. Before the fix no step
+        handed the list, and such a tab kept the plot."""
+        user, token = user_and_token
+        project, _att, start, card, body = self._a_plan_cuts_withs_list(client, user, token, monkeypatch)
+        flow = _live(user, project)
+        [with_cut] = [s for s in flow["scenarios"] if s["id"] == WITH]
+        # The other scenarios and the sets are as the plan found them.
+        assert [s for s in flow["scenarios"] if s["id"] != WITH] == [s for s in start["scenarios"] if s["id"] != WITH]
+        assert flow["scenarioSets"] == start["scenarioSets"]
+        assert card["canvas"]["removedEdgeIds"] == [_edge_id(start, PER_DAY, DAYS_PLOT, "in_1")]
+        assert _played_scenarios(body, card["changeId"]) == []
+        assert _played_on(start["scenarios"], body, card["changeId"]) == flow["scenarios"]
+        assert "scenarios" not in card["canvas"]
+        assert card["canvas"]["scenarioOutcomes"] == {WITH: with_cut["outcomes"]}
+
+    def test_the_undo_of_a_plan_whose_removal_cut_a_list_keeps_a_rename_of_another_scenario_and_puts_the_list_back(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A plan whose writes changed nothing of the scenarios but the list
+        its removal cut wrote that list alone, as a plan that only fills one
+        does: the other scenario of the set, renamed after it, never refuses
+        its Undo and keeps its new name, and the Undo puts back the connection
+        with the plot in the list. A tab no doc binds gets the connection and
+        the list alone, by the scenario's id, so it keeps the rename too.
+        Before the fix the Undo was refused (409), as after a plan that saves
+        a scenario."""
+        from utk_curio.backend.tests.test_agents.test_agent_changes import _renamed
+
+        user, token = user_and_token
+        project, att, start, card, _ = self._a_plan_cuts_withs_list(client, user, token, monkeypatch)
+        [other] = [s["id"] for s in start["scenarios"] if s["id"] != WITH]
+        renamed = _renamed(other, "Without the 1550 Bedford tower")
+        _person_writes(user, project, renamed)
+        held = _live(user, project)["scenarios"]
+        undone = _undo(client, token, project, att, card["changeId"])
+        assert undone.status_code == 200, undone.get_json()
+        # The dataflow the plan found, with the rename kept.
+        expected = copy.deepcopy(start)
+        renamed(expected)
+        flow = _live(user, project)
+        assert [s["name"] for s in flow["scenarios"] if s["id"] == other] == ["Without the 1550 Bedford tower"]
+        assert _graph(flow) == _graph(expected)
+        [canvas] = undone.get_json()["canvas"]
+        assert [e["id"] for e in canvas["edges"]] == [_edge_id(start, PER_DAY, DAYS_PLOT, "in_1")]
+        assert (canvas["removedNodeIds"], canvas["removedEdgeIds"]) == ([], [])
+        assert "scenarios" not in canvas and "removedScenarioIds" not in canvas
+        [with_start] = [s for s in start["scenarios"] if s["id"] == WITH]
+        assert canvas["scenarioOutcomes"] == {WITH: with_start["outcomes"]}
+        # A tab no doc binds that held the scenarios as the dataflow did holds them as it does now.
+        lists = canvas["scenarioOutcomes"]
+        assert [{**s, "outcomes": list(lists[s["id"]])} if s["id"] in lists else s for s in held] == flow["scenarios"]
 
 
 class TestATakenCircle:

@@ -1,7 +1,8 @@
 /**
  * Define scenario, in three steps: the nodes unique to the scenario, selected
  * on the canvas and added, each list alike (rows with ×, + Add selected node); the shared context and outcomes Curio infers from them, which
- * the person confirms or edits; then its name and its scenario set, an
+ * the person confirms or edits, the outcomes taking only a node the scenario
+ * feeds; then its name and its scenario set, an
  * existing one or a new one. Save scenario writes it all, and nothing is
  * written before.
  *
@@ -382,6 +383,57 @@ describe("Edit scenario", () => {
     expect(mockFlow.setScenarios).toHaveBeenCalledWith(
       [{ ...unfilled, outcomes: ["chart", "change"] }],
       [{ id: "park", name: "Park shade" }],
+    );
+  });
+
+  test("its shared outcomes take no node it does not feed: the toast names the node and the scenario", () => {
+    mockFlow.scenarios = [EXISTING];
+    mockFlow.scenarioSets = [{ id: "park", name: "Park shade" }];
+    renderPanel({ mode: "edit", scenarioId: "e" });
+    click("Next: shared context & outcomes");
+    // Existing feeds chart and change; around and towers come from heights alone.
+    select("towers");
+    addTo("Shared outcomes");
+    expect(mockShowToast).toHaveBeenCalledWith(
+      '"Existing" does not feed "towers": connect "towers" downstream of its nodes on the canvas first.',
+      "warning",
+    );
+    // Several are named in the dataflow's order.
+    select("towers", "around");
+    addTo("Shared outcomes");
+    expect(mockShowToast).toHaveBeenLastCalledWith(
+      '"Existing" does not feed "around" or "towers": connect them downstream of its nodes on the canvas first.',
+      "warning",
+    );
+    expect(part("Shared outcomes").getAllByRole("listitem").map((li) => li.getAttribute("data-node"))).toEqual(
+      ["chart", "change"],
+    );
+  });
+
+  test("a node it feeds, taken out of its shared outcomes with ×, is added back", () => {
+    mockFlow.scenarios = [EXISTING];
+    mockFlow.scenarioSets = [{ id: "park", name: "Park shade" }];
+    renderPanel({ mode: "edit", scenarioId: "e" });
+    click("Next: shared context & outcomes");
+    click("Remove change");
+    select("change");
+    addTo("Shared outcomes");
+    expect(mockShowToast).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("scenario-define-save"));
+    expect(mockFlow.setScenarios).toHaveBeenCalledWith([EXISTING], [{ id: "park", name: "Park shade" }]);
+  });
+
+  test("a selection it feeds in part adds the nodes it feeds and leaves the others out, as one with a node in a scenario does", () => {
+    mockFlow.scenarios = [EXISTING];
+    mockFlow.scenarioSets = [{ id: "park", name: "Park shade" }];
+    renderPanel({ mode: "edit", scenarioId: "e" });
+    click("Next: shared context & outcomes");
+    click("Remove change");
+    select("change", "towers", "existing");
+    addTo("Shared outcomes");
+    expect(mockShowToast).not.toHaveBeenCalled();
+    expect(part("Shared outcomes").getAllByRole("listitem").map((li) => li.getAttribute("data-node"))).toEqual(
+      ["chart", "change"],
     );
   });
 
