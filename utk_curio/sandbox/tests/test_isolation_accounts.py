@@ -268,12 +268,14 @@ def _tries(**attempts) -> str:
     return "\n".join(lines + ["    return 1"]) + "\n"
 
 
-def _canary(accounts, key) -> str:
-    """The folder a run of *key* works in, where it left ``canary.txt``."""
+def _canary(accounts, key, names=("canary.txt",)) -> str:
+    """The folder a run of *key* works in, where it left a canary file of
+    each of *names*, ``canary.txt`` by default."""
     said = _answers(_run(accounts, key, (
         "    import os\n"
-        "    with open('canary.txt', 'w') as f:\n"
-        f"        f.write({CANARY!r})\n"
+        f"    for name in {list(names)!r}:\n"
+        "        with open(name, 'w') as f:\n"
+        f"            f.write({CANARY!r})\n"
         "    print('cwd=' + os.getcwd())\n"
         "    return 1\n"
     )))
@@ -389,16 +391,21 @@ def test_a_run_cannot_write_or_add_files_in_another_accounts_folder(two_accounts
 
 
 def test_a_run_cannot_remove_or_rename_another_accounts_files(two_accounts):
-    canary = os.path.join(_canary(two_accounts, "42"), "canary.txt")
+    """Each try has a file of its own, so the rename is tried on a file that
+    is there whatever the removal did."""
+    work = _canary(two_accounts, "42", ("removed.txt", "renamed.txt"))
+    removed = os.path.join(work, "removed.txt")
+    renamed = os.path.join(work, "renamed.txt")
 
     answers = _answers(_run(two_accounts, "41", _tries(
-        removed=f"os.unlink({canary!r})",
-        renamed=f"os.rename({canary!r}, {canary + '.moved'!r})",
+        removed=f"os.unlink({removed!r})",
+        renamed=f"os.rename({renamed!r}, {renamed + '.moved'!r})",
     )))
 
     assert answers == {"removed": "refused", "renamed": "refused"}
-    with open(canary) as handle:
-        assert handle.read() == CANARY
+    for canary in (removed, renamed):
+        with open(canary) as handle:
+            assert handle.read() == CANARY
 
 
 def test_a_run_cannot_link_another_accounts_file(two_accounts):
