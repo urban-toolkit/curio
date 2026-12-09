@@ -97,6 +97,9 @@ NO_ROOM = f" could not be copied: {os.strerror(errno.ENOSPC)}."
 TRY_AGAIN = " could not be copied: another action was changing them. Try again."
 #: A table the shared catalog holds, whose rows name no file.
 SHARED = "imported.x0123456789bb"
+#: How the words of an add of a dataset neither her store nor the shared
+#: catalog holds end.
+NOT_IN_HER_STORE = " could not be added: it is not in your store."
 
 
 def _signed_in(username: str):
@@ -931,3 +934,72 @@ def test_an_add_of_a_shared_dataset_her_store_no_longer_holds_copies_it_again_an
     whole = [_whole(_folder(people.alice, dataset_id)) for dataset_id in case.own]
     unlisted = sorted(set(case.own) - _listed(people.alice, case.flow))
     assert (answer, whole, unlisted) == ((200, ""), [True] * len(case.own), []), (answer, whole, unlisted)
+
+
+def _removed_as_asked(monkeypatch, folder: Path) -> None:
+    """Remove the store folder *folder* as an action first asks for its
+    install lock, as another action could between that action's look-up of
+    the dataset and its look at the folder."""
+    from utk_curio.backend.app.datasets.install import installer
+
+    target = folder.resolve()
+    real = installer.output_install_lock
+    removed: list = []
+
+    @contextlib.contextmanager
+    def removing(dest):
+        if not removed and Path(dest).resolve() == target:
+            removed.append(target.name)
+            shutil.rmtree(target)
+        with real(dest):
+            yield
+
+    monkeypatch.setattr(installer, "output_install_lock", removing)
+
+
+def _her_upload(people, _monkeypatch) -> SimpleNamespace:
+    """alice's dataflow lists her own table :data:`PLAIN`, and her store's
+    folder of it is then removed. She adds it again, given the item the Data
+    Catalog lists for that dataflow."""
+    _table(_folder(people.alice, PLAIN), PLAIN, "Street trees", publisher="alice")
+    (flow,) = _dataflows(people, "Street trees")
+    assert _add(people, flow, PLAIN) == (200, "")
+    shutil.rmtree(_folder(people.alice, PLAIN))
+    given = _listed_item(people, flow, PLAIN)
+    return SimpleNamespace(act=lambda: _add(people, flow, PLAIN, given), gone=PLAIN)
+
+
+def _her_upload_layer(people, monkeypatch) -> SimpleNamespace:
+    """alice's dataflow lists both layers of :data:`LAYER_GROUP`: her own
+    first, which her store holds, and the shared catalog's second, which her
+    add of the group copied. She adds the group again, and her store's
+    folder of the first is removed as the add first asks for its install
+    lock, once it looked the layer up."""
+    _layer(_folder(people.alice, LAYERS[0]), LAYERS[0], newer=True)
+    _layer(people.catalog / f"{LAYERS[1]}@1", LAYERS[1], newer=False)
+    (flow,) = _dataflows(people, "Street layers")
+    assert _add(people, flow, LAYER_GROUP) == (200, "")
+    _removed_as_asked(monkeypatch, _folder(people.alice, LAYERS[0]))
+    return SimpleNamespace(act=lambda: _add(people, flow, LAYER_GROUP), gone=LAYERS[0])
+
+
+#: Each add of her own dataset, which her dataflow lists and her store no
+#: longer holds, by its id.
+UPLOAD_GONE = {
+    "add": _her_upload,
+    "add-layer-group": _her_upload_layer,
+}
+
+
+@pytest.mark.parametrize("add", list(UPLOAD_GONE))
+def test_an_add_of_her_own_dataset_her_store_no_longer_holds_answers_404_in_words_that_say_so(
+    add, people, monkeypatch,
+):
+    """Each add of :data:`UPLOAD_GONE` answers 404, in words that say the
+    dataset is not in her store, and her store holds no folder of it."""
+    case = UPLOAD_GONE[add](people, monkeypatch)
+
+    status, said = case.act()
+
+    held = os.path.lexists(_folder(people.alice, case.gone))
+    assert (status, said.endswith(NOT_IN_HER_STORE), held) == (404, True, False), (status, said, held)
