@@ -1347,23 +1347,29 @@ class TestUndoAfterALaterEdit:
     two of the plan's writes, on the dataflow the later write found, with
     its nodes, boxes and connections (``history.outcomes_read``). Such a
     list goes back as the plan found it. Any other list reads as a pick. A
-    pick refuses the Undo in a list the plan changed, of a scenario still
-    there, and in any scenario when the plan wrote the scenarios; in any
-    other list it stays as it is, and refuses the Undo only when the
-    put-back's write would change it (``history.KeptWouldChange``). When
-    the plan did not write the scenarios, a scenario made after it, or
-    removed after it, stays as the person left it.
+    pick refuses the Undo when it was made between two of the plan's
+    writes, in any list; after the plan, in a list the plan changed, of a
+    scenario still there, and in any list when the plan wrote the
+    scenarios; in any other list it stays as it is, and refuses the Undo
+    only when the put-back's write would change it
+    (``history.KeptWouldChange``). When the plan did not write the
+    scenarios, a scenario made after it, or removed after it, stays as the
+    person left it.
 
     The departures from main's Undo (21043f7ead) are consequences of that
     rule. It is refused where main's was taken after a pick, made after the
     plan, of a node only the plan's connection feeds (row 3), which the
-    Undo would leave the scenario not feeding. It is refused there too
-    after edits that pick nothing but leave a list where no single save
-    would: the plan's connection to its node deleted and drawn again, or a
-    node the list names boxed in a new scenario that is then removed; and a
-    list emptied by hand, which the save fills at once with everything its
-    scenario feeds, when that is more than one save of the plan's list
-    gives (:meth:`test_undo_after_edits_no_single_save_leaves_is_refused`).
+    Undo would leave the scenario not feeding. A save never puts back a node
+    it cut, nor adds one to a list that is not empty, so it is refused there
+    too after edits that pick nothing but leave a list where no single save
+    of the plan's list would, such as the plan's connection to its node
+    deleted and drawn again, a node the list names boxed in a new scenario
+    that is then removed, connections drawn to two of the plan's nodes in
+    two saves, which fill an empty list with what the first made its
+    scenario feed, and a list emptied by hand, which the save fills at once
+    with everything its scenario feeds, when that is more than one save of
+    the plan's list gives (four of them pinned by
+    :meth:`test_undo_after_edits_no_single_save_leaves_is_refused`).
     It is taken where main's was refused after a pick equal to everything
     the scenario feeds, on a list empty when the plan landed or filled by
     it (row 4), which reads exactly as a fill. Row 4's fills and writes

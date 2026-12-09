@@ -1141,9 +1141,13 @@ _ONE_BY_ONE = frozenset({"nodes", "edges", "task"})
 def _written_by_the_plan(before: dict, then: dict) -> set:
     """The fields of the dataflow the plan's writes changed: those that differ
     between *before*, the dataflow its first write found, and *then*, the one
-    its last write left, but for :data:`_ONE_BY_ONE`. Nothing but the goal
-    and the plan's own nodes changes between a plan's writes without refusing
-    its Undo (:func:`_only_the_plan_between`), so each of them is the plan's."""
+    its last write left, but for :data:`_ONE_BY_ONE`. Between a plan's writes
+    only its goal, its own nodes with everything in them and every connection
+    to them, and an outcomes list that one save of the list the earlier write
+    left gives on the dataflow the later write found, change without refusing
+    its Undo (:func:`_only_the_plan_between`), as when a connection drawn to
+    the plan's node fills an empty list. So each such field is the plan's, a
+    list a save changed between its writes among them."""
     return {name for name in (set(before) | set(then)) - _ONE_BY_ONE
             if not doc_mapping.same(before.get(name, doc_mapping.MISSING), then.get(name, doc_mapping.MISSING))}
 
@@ -1181,15 +1185,17 @@ def _outcomes_by_the_plan(before: dict, then: dict, change: dict) -> dict:
     changed of the scenarios: each scenario whose outcomes list alone
     differs between *before* and *then* (:func:`_only_outcomes`), an empty
     one a connection of the plan made its scenario feed something and its
-    write filled, or one a removal of the plan left its scenario not feeding
-    a node of and its write cut, by its id, with the list it had in *before*.
-    None when the plan saved a scenario or put its nodes in one
-    (``scenarioIds``, ``joinedScenarioIds``), or when its writes changed
-    anything else of the scenarios: such a plan wrote the scenarios
-    (:func:`_written_by_the_plan`). The Undo of a plan that changed only such
-    lists puts back those lists alone and keeps every other change to the
-    scenarios, so a scenario renamed after it, that one or another, keeps
-    its name."""
+    write filled, one a removal of the plan left its scenario not feeding a
+    node of and its write cut, or one a save changed between the plan's
+    writes, which counts as the plan's (:func:`_written_by_the_plan`), by its
+    id, with the list it had in *before*. None when the plan saved a
+    scenario or put its nodes in one (``scenarioIds``,
+    ``joinedScenarioIds``), or when its writes changed anything else of the
+    scenarios: such a plan wrote the scenarios. The Undo of a plan that
+    changed only such lists gives back those lists, and every other list
+    that reads as the plan left it (``history._left_alone``), each as the
+    plan found it, and keeps every other change to the scenarios, so a
+    scenario renamed after it, that one or another, keeps its name."""
     if change.get("scenarioIds") or change.get("joinedScenarioIds"):
         return {}
     found, left = before.get("scenarios"), then.get("scenarios")
@@ -1215,20 +1221,28 @@ def _outside_the_plan(dataflow: dict, change: dict, wrote: set, outcomes: dict |
     connections but those the plan drew or that touch its nodes, and the
     fields the plan wrote (*wrote*), its scenarios but its own among them, or,
     when it changed only outcomes lists, filling or cutting them
-    (*outcomes*, :func:`_outcomes_by_the_plan`), those lists alone. A field
-    the plan did not write, and the goal, the Undo leaves as they are now
-    (:func:`_undo_plan`): a change to such a field holds it back only when
-    the put-back would change it, as a scenario made after the plan that
-    holds one of its nodes, or an outcomes list someone picked that names a
-    node only the plan's connections feed (``history.KeptWouldChange``).
+    (*outcomes*, :func:`_outcomes_by_the_plan`), those lists alone, of the
+    scenarios *now* holds: a scenario removed since is on neither side, and
+    the put-back leaves its list out too. A field the plan did not write,
+    and the goal, the Undo leaves as they are now (:func:`_undo_plan`): a
+    change to such a field holds it back only when the put-back would change
+    it, as a scenario made after the plan that holds one of its nodes, or an
+    outcomes list that reads as a pick and names a node only the plan's
+    connections feed (``history.KeptWouldChange``).
 
-    Each scenario's outcomes list is read as a save keeps it on *now*, the
-    dataflow the other side of the comparison is, when given: its nodes,
-    connections and boxes (``history.outcomes_read``), on both sides alike.
-    So what a save did to a list since the plan, a node it dropped once the
-    scenario no longer fed it, a deleted node among them, or what it filled
-    an empty list with once the scenario fed something, never holds the Undo
-    back by itself, and a list someone picked otherwise does."""
+    Each scenario's outcomes list is read as one save keeps it on *now*,
+    when given, on both sides alike: its nodes, connections and boxes
+    (``history.outcomes_read``). *now* is the dataflow now for the Undo's
+    own check (:func:`_undo_read`), and, between two of the plan's writes,
+    the one the later write found (:func:`_only_the_plan_between`). So a
+    list counts as Curio's when one save of the list the plan left gives it
+    there, and any other list reads as a pick. A save never puts back a node
+    it cut, nor adds one to a list that is not empty, so a list a series of
+    changes left can read as a pick no one made, such as one a connection to
+    the plan's node, deleted and drawn again, left cut, one that lost a node
+    to a box whose scenario was then removed, one filled while its scenario
+    fed part of what it feeds now, or one emptied by hand, which the save
+    fills again with everything its scenario feeds."""
     own = set(change.get("nodeIds") or [])
     own_edges = set(change.get("edgeIds") or [])
     own_scenarios = set(change.get("scenarioIds") or [])
@@ -1259,17 +1273,20 @@ def _outside_the_plan(dataflow: dict, change: dict, wrote: set, outcomes: dict |
 def _only_the_plan_between(user_key: str, project_id: str, earlier: dict, later: dict, change: dict) -> bool:
     """Whether what reached the log between two of a plan's points, *earlier*
     and *later*, changed nothing of the dataflow but its goal and the plan's
-    own nodes (``history.between``), none of which holds the plan's Undo
-    back: the Undo removes those nodes with everything in them and every
+    own nodes (``history.between``), which the plan's Undo does not compare:
+    the Undo removes those nodes with everything in them and every
     connection to them, as :func:`_outside_the_plan` leaves them out. So an
     open tab's write into a node the plan just added, a setting its canvas
     gives the node, code typed there or a connection drawn to it, is the
-    plan's, and so is what that write's save did to an outcomes list, such
-    as filling an empty one with the node a connection drawn to it made its
-    scenario feed: both sides read each list as a save keeps it on the
-    dataflow *later* found (``history.outcomes_read``). A change to any
-    other node or connection, or to a field of the dataflow, a list someone
-    picked among them, is not."""
+    plan's. Both sides read each outcomes list as one save keeps it on the
+    dataflow *later* found (``history.outcomes_read``), so a list counts as
+    the plan's when one save of the list *earlier* left gives it there, as
+    when a connection drawn to the plan's node fills an empty one. A change
+    to any other node or connection, or to a field of the dataflow, is not,
+    nor is a list that reads otherwise, though only connections to the
+    plan's nodes made it, as connections drawn to two of them in two saves,
+    after which a list that was empty holds only what the first made its
+    scenario feed."""
     flows = history.between(user_key, project_id, earlier, later)
     if flows is None:
         return False
@@ -1323,20 +1340,24 @@ def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict,
     plan did not write stays as it is now (the put-back's ``keep``). When it
     keeps the scenarios, as after a plan that changed only outcomes lists,
     filling or cutting them (:func:`_outcomes_by_the_plan`), or none of them,
-    each list that reads now as the plan left it, which only a save changed
-    since, goes back as it was before the plan, and every other change to
-    the scenarios stays (``history.put_back``'s ``left``). Refused,
-    with nothing changed, when someone changed the dataflow between its
-    writes, but for its goal and the plan's own nodes, with everything in them
-    and every connection to them (:func:`_only_the_plan_between`), or when,
-    but for those nodes and the plan's own connections, what it puts back is
-    no longer what the plan left (:func:`_outside_the_plan`), or
-    when the put-back would change a field it keeps, as a scenario made after
-    the plan that holds one of its nodes, or an outcomes list someone picked
-    that names a node only the plan's connections feed
-    (``history.KeptWouldChange``): a put-back would erase what a person did.
-    Each side of each comparison reads a scenario's outcomes list one way, as
-    a save keeps it on the dataflow now (``history.outcomes_read``). The
+    each list that reads as the plan left it goes back as it was before the
+    plan, and every other change to the scenarios stays
+    (``history.put_back``'s ``left``). Refused, with nothing changed, when
+    someone changed the dataflow between its writes, but for its goal and
+    the plan's own nodes, with everything in them and every connection to
+    them (:func:`_only_the_plan_between`), or when, but for those nodes and
+    the plan's own connections, what it puts back is no longer what the plan
+    left (:func:`_outside_the_plan`), or when the put-back would change a
+    field it keeps, as a scenario made after the plan that holds one of its
+    nodes, or an outcomes list that reads as a pick and names a node only
+    the plan's connections feed (``history.KeptWouldChange``): a put-back
+    would erase what a person did. Each side of each comparison reads a
+    scenario's outcomes list one way, as one save keeps it on one dataflow
+    (``history.outcomes_read``): the dataflow now, or, between two of the
+    plan's writes, the one the later write found. A list counts as Curio's,
+    as the plan left it, when one save of the list the plan left gives it
+    there; any other list reads as a pick, though a series of changes may
+    have made it and no one picked it (:func:`_outside_the_plan`). The
     dataflow's goal never refuses it, changed between the plan's writes or
     after them: the goal goes back
     only when the plan set it (``goalSet``) and it still reads what the plan

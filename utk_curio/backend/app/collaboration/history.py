@@ -1839,11 +1839,12 @@ def put_back(user_key: str, project_id: str, point_id: str, by: dict, *, keep: I
     *checked*): a plan's Undo puts the goal back only while it reads the
     plan's. *left*, given while it keeps the scenarios, is the dataflow the
     change it takes back left (a plan's last write's): each scenario's
-    outcomes list that reads now as that change left it, which only a save
-    changed since, goes back as *target* holds it (:func:`_left_alone`),
-    so a list a plan's connection filled goes back empty and one its removal
-    cut goes back whole, and a list someone picked since, or a scenario made
-    since, stays as it is, as does every other change to the scenarios.
+    outcomes list that reads as that change left it, both read as one save
+    keeps them on the dataflow now, goes back as *target* holds it
+    (:func:`_left_alone`), so a list a plan's connection filled goes back
+    empty and one its removal cut goes back whole, and any other list, which
+    reads as a pick, or a scenario made since, stays as it is, as does every
+    other change to the scenarios.
     Refused, with nothing written (:class:`KeptWouldChange`), when its write
     would change a field it keeps (:func:`_changes_what_it_keeps`), but for
     those lists. ``refused``: the nodes whose code someone changed while it
@@ -1900,16 +1901,22 @@ def put_back(user_key: str, project_id: str, point_id: str, by: dict, *, keep: I
 
 
 def outcomes_read(flow: dict, on: dict) -> dict:
-    """*flow* with each scenario's outcomes list as a save of the dataflow
+    """*flow* with each scenario's outcomes list as one save of the dataflow
     *on* keeps it (``scenario_sets.kept_context_outcomes``): on *on*'s
     nodes, in its order, its connections and its scenarios' boxes, the
     scenario's own as *on* holds it, when it does. A node the scenario does
     not feed there drops from the list, a node *on* does not hold among
     them, as each save drops it, and a list left empty takes what the
     scenario feeds there, as each save fills it. A plan's Undo reads each
-    list so, on the dataflow as it is now, on both sides of each comparison
-    (``plans._outside_the_plan``) and in its put-back (:func:`_left_alone`):
-    a list only a save changed since reads alike on both sides."""
+    list so on both sides of each comparison, on one dataflow: the dataflow
+    now (``plans._outside_the_plan``, and its put-back, :func:`_left_alone`),
+    or, between two of the plan's writes, the one the later write found
+    (``plans._only_the_plan_between``). A list reads alike on both sides when
+    one save of the list the plan left gives it there. A save never puts
+    back a node it cut, nor adds one to a list that is not empty, so a list
+    a series of changes left where no single save of the plan's list would,
+    as one a connection to the plan's node, deleted and drawn again, left
+    cut, reads otherwise, as a pick does."""
     scenarios = flow.get("scenarios")
     if not isinstance(scenarios, list):
         return flow
@@ -1927,10 +1934,11 @@ def _left_alone(now: dict, left: dict, target: dict) -> dict:
     """The outcomes lists :func:`put_back` gives back, by scenario id: for
     each scenario *now*, *left* and *target* all hold whose list reads the
     same in *now* and in *left*, the dataflow the change taken back left,
-    both read on *now* (:func:`outcomes_read`), so only a save changed it
-    since, the list *target* holds. A list someone picked since reads
-    otherwise, and a scenario made since is in no other: theirs, they stay
-    as they are."""
+    both read on *now* (:func:`outcomes_read`), so one save of the list
+    *left* holds gives the one *now* holds, the list *target* holds. Any
+    other list reads as a pick, though a series of changes may have made it
+    and no one picked it, and a scenario made since is in no other: they
+    stay as they are."""
     def lists(flow: dict) -> dict:
         return {s.get("id"): s.get("outcomes") for s in flow.get("scenarios") or [] if isinstance(s, dict)}
 
