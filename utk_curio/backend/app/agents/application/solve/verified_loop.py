@@ -242,6 +242,12 @@ class VerifiedRounds:
             self.arg_contract = input_contract.with_schemas(
                 self.arg_contract, (extra_inputs or {}).get("upstreamOutputs")
             )
+        self._set_bounds(node_budget_s, budget_stop)
+
+    def _set_bounds(self, node_budget_s, budget_stop) -> None:
+        """What ends the rounds besides their verdict: the cap on their
+        count, the node's budget and whose time it is, and the bound of the
+        model calls they wait for (:meth:`_calls_must_end`)."""
         # dev/129: the wall budget is the bound; the attempt count is a cap that
         # sits ABOVE what a quarter hour affords, so in practice the clock stops
         # the loop and `stoppedBy` says so. A deployment (or a test) that wants a
@@ -266,8 +272,9 @@ class VerifiedRounds:
         self._calls_end_at: float | None = None
         self._stop_seen = False
         self._stop_read_next = 0.0
-        # What ended the builder's call in flight, when its bound did: a
-        # Stop (STOPPED) or the budget ("budget").
+        # What ended the builder's call in flight, or the Finder's after the
+        # last round, when its bound did: a Stop (STOPPED) or the budget
+        # ("budget").
         self._ended_by: str | None = None
 
     # ── setup ───────────────────────────────────────────────────────────────
@@ -384,13 +391,17 @@ class VerifiedRounds:
     # ── the loop ────────────────────────────────────────────────────────────
 
     def run(self):
-        """The loop (the module docstring). A builder's call, and a Dataset
-        Finder's asked before the first round, ends within seconds once a
-        Stop is pressed, and a builder's once the node's budget is spent on
-        the real clock (:meth:`_calls_must_end`, ``providers.bounded``), as
-        both end the rounds between two of them: a Stop ends the rounds,
-        nothing of the round in flight kept, and the budget ends them as its
-        check before a round does."""
+        """The loop (the module docstring). A model call the rounds wait for
+        ends within seconds once a Stop is pressed: a builder's, and a Dataset
+        Finder's asked before the first round or after the last. A builder's,
+        and the Finder's after the last round, end so once the node's budget
+        is spent on the real clock too (:meth:`_calls_must_end`,
+        ``providers.bounded``). Both end the rounds as they do between two of
+        them: a Stop ends the rounds, nothing of the round in flight kept,
+        and the budget ends them as its check before a round does. A Finder a
+        bound ended after the last round found nothing: at a Stop the rounds
+        end as stopped, and at the budget the node keeps its own failure
+        (:meth:`_finish`)."""
         with agents_providers.bounded(self._calls_must_end):
             early = self._resolve_source_first()
         if early is not None:
@@ -461,7 +472,10 @@ class VerifiedRounds:
             # A Stop during the last round, or one that ended the rounds:
             # stopped all the same. Code that passed lands as it passed.
             return self._stopped()
-        return self._finish()
+        self._ended_by = None
+        with agents_providers.bounded(self._calls_must_end):
+            outcome = self._finish()
+        return self._stopped() if self._ended_by == STOPPED else outcome
 
     # ── stage: generation ───────────────────────────────────────────────────
 
@@ -538,14 +552,16 @@ class VerifiedRounds:
         return False
 
     def _ended_by_a_bound(self, text) -> None:
-        """The builder's call failed with *text*: when a bound ended it
+        """The builder's call failed with *text*, or the Dataset Finder asked
+        after the last round answered with it: when a bound ended it
         (``providers.CallEnded``, ``call.ended``'s words in the delegate's
-        failure) before the rounds' own said why, as a Solve's batch reads
-        its Stop more often than the rounds read theirs, the rounds read
-        theirs again now (:meth:`_calls_must_end`), and else the time their
-        work had ran out, the session's when the batch's deadline ended it.
-        So a Stop or the clock ends the rounds as it does between two of
-        them, never as a failure of the builder's."""
+        failure or the Finder's answer) before the rounds' own said why, as a
+        Solve's batch reads its Stop more often than the rounds read theirs,
+        the rounds read theirs again now (:meth:`_calls_must_end`), and else
+        the time their work had ran out, the session's when the batch's
+        deadline ended it. So a Stop or the clock ends the rounds as it does
+        between two of them, never as a failure of the builder's or of the
+        Finder's."""
         if self._ended_by is not None or agent_text.message("call.ended") not in str(text or ""):
             return
         self._stop_read_next = 0.0
@@ -1603,6 +1619,11 @@ class VerifiedRounds:
                 log.warning("Post-failure source resolution failed for node %s",
                             self.node_id, exc_info=True)
                 post = {}
+            self._ended_by_a_bound(post.get("detail"))
+            if self._ended_by is not None:
+                # A Stop or the budget ended the Finder's call (:meth:`run`):
+                # what it answered is no finding of a source.
+                post = {}
             if post.get("state") == "unresolved" and post.get("detail"):
                 final_evidence = {**final_evidence,
                                   "discovery": kept_text.kept(post["detail"], None, 600)}
@@ -1615,6 +1636,9 @@ class VerifiedRounds:
                 return self._awaiting_source(
                     post, rounds=self.rounds_used, after=self._after(final_evidence), stopped_by="source",
                 )
+        if self._ended_by == "budget" and self.stopped_by != self.budget_stop:
+            # The budget ran out while the Finder searched.
+            self._budget_spent()
         return {
             "verdict": final_verdict,
             "evidence": final_evidence,

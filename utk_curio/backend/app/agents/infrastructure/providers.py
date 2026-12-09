@@ -100,10 +100,12 @@ its bound says so, within :data:`CALL_WATCH_S`, and raises
 stream read, on a thread of its own while the caller waits and asks
 (:func:`_abortable`, :func:`_pumped`), so a call that blocks until its whole
 reply is written is not turned into a stream to be ended. The ended call's
-connection is shut where its socket can be reached, an OpenAI-compatible
-stream's and an Anthropic one's, so its server stops writing, and else
-closed at the next piece its server sends; its clients are closed, and
-nothing is sent again. A call that answered keeps its answer.
+connections are shut, so its server stops working on it, whether it began
+to answer or not, as a model server drops a request only when its client
+disconnects: its client hands the call each connection it opens, as it
+opens it (:func:`_shut_at_its_end`), on an OpenAI-compatible server, on
+Anthropic's API and on Gemini's, whole or streamed. Its clients are closed,
+and nothing is sent again. A call that answered keeps its answer.
 
 **A Gemini request.** Each is asked through a client of its own
 (:func:`_gemini_client`), made with the key of the configuration it runs on,
@@ -744,33 +746,49 @@ def _sdk(kind: str, config: ProviderConfig, **settings):
 
     A client made for a call under a bound is closed when the call ends
     (:meth:`_Call.closes`), so neither its SDK nor Curio sends the request
-    again."""
+    again, and sends through an HTTP client that hands the call each
+    connection it opens, as it opens it (:func:`_shut_at_its_end`): the
+    call's end shuts it, whether its server began to answer or not. That
+    client is the one a guarded configuration's requests go through, else
+    its SDK's ``DefaultHttpxClient``, or for Gemini an httpx2 client of its
+    own, closed with the call, with no wait of its own, as the SDK names
+    each request's."""
     guarded = llm_egress.guarded(config)
+    call = _current_call()
+    hooks = {"request": [_shut_at_its_end]} if call is not None else None
+    made_with: dict = {}
+    if guarded:
+        made_with.update(transport=llm_egress.transport_for(config), trust_env=False)
+    if hooks is not None:
+        made_with["event_hooks"] = hooks
     if kind == "gemini":
         from google import genai
 
+        http_client = None
         if guarded:
-            settings["http_options"] = settings["http_options"].model_copy(
-                update={"httpx_client": llm_egress.http_client(config)}
-            )
+            http_client = llm_egress.http_client(config)
+        elif hooks is not None:
+            import httpx2
+
+            http_client = httpx2.Client(timeout=None)
+        if http_client is not None:
+            if hooks is not None:
+                http_client.event_hooks = hooks
+                call.closes(http_client.close)
+            settings["http_options"] = settings["http_options"].model_copy(update={"httpx_client": http_client})
         client = genai.Client(**settings)
     elif kind == "anthropic":
         import anthropic
 
-        if guarded:
-            settings["http_client"] = anthropic.DefaultHttpxClient(
-                transport=llm_egress.transport_for(config), trust_env=False
-            )
+        if made_with:
+            settings["http_client"] = anthropic.DefaultHttpxClient(**made_with)
         client = anthropic.Anthropic(**settings)
     else:
         import openai
 
-        if guarded:
-            settings["http_client"] = openai.DefaultHttpxClient(
-                transport=llm_egress.transport_for(config), trust_env=False
-            )
+        if made_with:
+            settings["http_client"] = openai.DefaultHttpxClient(**made_with)
         client = openai.OpenAI(**settings)
-    call = _current_call()
     if call is not None:
         call.closes(getattr(client, "close", None))
     return client
@@ -1872,10 +1890,51 @@ def _socket_of(stream):
     ``network_stream`` (an HTTP/1.1 connection of httpx2, which both SDKs are
     built on), which a test's fake has none of."""
     try:
-        sock = stream.response.extensions.get("network_stream").get_extra_info("socket")
+        network_stream = stream.response.extensions.get("network_stream")
+    except Exception:  # noqa: BLE001 - a stream without one is only not watched
+        return None
+    return _stream_socket(network_stream)
+
+
+def _stream_socket(network_stream):
+    """The socket of *network_stream*, a connection of httpx2's, or None for
+    anything else."""
+    try:
+        sock = network_stream.get_extra_info("socket")
     except Exception:  # noqa: BLE001 - a stream without one is only not watched
         return None
     return sock if isinstance(sock, socket.socket) else None
+
+
+#: The events of httpx2's trace of a request (its ``trace`` extension) that
+#: hand over a connection just made: a TCP one, and the TLS one around it.
+_CONNECTED = ("connect_tcp.complete", "start_tls.complete")
+
+
+def _shut_at_its_end(request) -> None:
+    """The request hook of the HTTP client a call under a bound sends with
+    (:func:`_sdk`): each connection the request opens is one the call's
+    answer is read from (:meth:`_Call.reads_from`), from the moment it is
+    made, so the call's end shuts it even before its server answered
+    anything, its headers among them, and the server stops working on a
+    request no one waits for. Through httpx2's trace of the request, which
+    runs on the thread that makes the call; a trace the request had
+    already runs first."""
+    before = request.extensions.get("trace")
+    if getattr(before, "shuts_at_its_end", False):
+        return
+
+    def trace(name, info):
+        if before is not None:
+            before(name, info)
+        if not str(name).endswith(_CONNECTED):
+            return
+        call = _current_call()
+        if call is not None:
+            call.reads_from(_stream_socket((info or {}).get("return_value")))
+
+    trace.shuts_at_its_end = True
+    request.extensions["trace"] = trace
 
 
 # -- Stop and the clock: a call made under a bound ------------------------------
@@ -1913,9 +1972,10 @@ def bounded(ends):
     its answer. A real provider's request is sent, and its stream read, on a
     thread of their own while the caller waits and asks
     (:func:`_abortable`, :func:`_pumped`), and a stream is asked again
-    between two of its pieces. An ended call's connection is shut where it
-    can be reached, so its server stops writing, else as soon as its server
-    sends anything (:meth:`_Call.end`). Bounds nest: a call ends once any
+    between two of its pieces. An ended call's connections are shut, so its
+    server stops working on it, whether it began to answer or not: each one
+    a client of :func:`_sdk` opens is the call's from the moment it is made
+    (:func:`_shut_at_its_end`, :meth:`_Call.end`). Bounds nest: a call ends once any
     bound it is in says so. ``ends`` is asked only on the thread that makes
     the call, while the call waits (:meth:`_Call.must_end`)."""
     held = _held("ends")
@@ -2000,8 +2060,10 @@ class _Call:
             _quietly(close)
 
     def reads_from(self, sock) -> None:
-        """The call's answer is read from *sock*, None for a socket that
-        cannot be reached: shut at the call's end, or at once once it ended."""
+        """The call's answer is read from *sock*, a connection its client
+        opened (:func:`_shut_at_its_end`) or its stream's (:func:`_reads_from`),
+        None for a socket that cannot be reached: shut at the call's end, or
+        at once once it ended."""
         if sock is None:
             return
         with self._lock:

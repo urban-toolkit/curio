@@ -2689,7 +2689,8 @@ sandbox, and code that passes lands, with its **Undo**, before the next node;
 the first failure pauses the build with nothing written after it, and
 **Resume** continues from there; once that node is built another way, by its
 row's **Solve** among them, the pause ends. **Step** does one action at a time.
-**Stop** ends a build within seconds while the node's agent writes its code,
+**Stop** ends a build within seconds while the node's agent writes its code or
+the node's Dataset Finder looks for its source,
 else once the round of the node it is building ends, and that node is left as
 it was unless that round passed. A build
 that leaves every node built ends with one sentence that says how each node's
