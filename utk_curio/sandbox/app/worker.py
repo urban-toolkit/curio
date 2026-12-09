@@ -1079,11 +1079,17 @@ def _node_account(user_key=None, library_keys=None, visitor=False):
     through the exec wrapper that switches it (:func:`_node_command`). Read
     on each run, from the environment, so the wrapper is given numbers.
     Raises KeyError when no account has the name ``CURIO_EXEC_USER`` gives,
-    and ``accounts.NotAnAccount`` when *user_key* names no account.
+    ``accounts.NotAnAccount`` when *user_key* names no account, and
+    :class:`_NotARunsIdentity` for ids the zygote would refuse a run
+    (``accounts.refusal``): a uid outside the accounts' range or the
+    execution account's own, a gid that is not the uid, or a group that is
+    neither the execution account's nor of the range. So the folder Node's
+    run is given (:func:`_node_home`) and the wrapper are handed only ids
+    the zygote would switch a child to.
     """
     if not _IS_LINUX or os.getuid() != 0:
         return None
-    from utk_curio.sandbox.isolation import mode, runner
+    from utk_curio.sandbox.isolation import accounts, mode, runner
 
     name = os.environ.get('CURIO_EXEC_USER') or None
     if name is None or mode.mode_from_environment()[0].strip().lower() != mode.FORK:
@@ -1092,10 +1098,20 @@ def _node_account(user_key=None, library_keys=None, visitor=False):
 
     # Looked up here first: the isolation config takes a name no account
     # has for no execution account at all.
-    pwd.getpwnam(name)
+    execution = pwd.getpwnam(name)
     config = runner.IsolationConfig.from_environment()
     identity = runner.run_identity(config, user_key, library_keys, visitor=visitor)
-    return None if identity is None else {**identity, "nproc": config.limits["nproc"]}
+    if identity is None:
+        return None
+    refused = accounts.refusal(identity, execution=(execution.pw_uid, execution.pw_gid))
+    if refused is not None:
+        raise _NotARunsIdentity(refused)
+    return {**identity, "nproc": config.limits["nproc"]}
+
+
+class _NotARunsIdentity(Exception):
+    """Ids :func:`_node_account` made that the zygote would refuse a run
+    (``accounts.refusal``), with its words."""
 
 
 def _node_account_or_refusal(user_key, library_keys, visitor, node_type):
@@ -1104,9 +1120,10 @@ def _node_account_or_refusal(user_key, library_keys, visitor, node_type):
     ``(None, why)`` for a run that starts no Node and reads nothing for it,
     *why* the words it fails with, which go to the sandbox's log here with
     *node_type*. Where accounts apply, that is a run whose execution account
-    does not exist, as the zygote does not start for one, and a run that
-    names no account, or a key that names none, in the words ``/exec``
-    answers it with (``runner.NO_ACCOUNT_WORDS``)."""
+    does not exist, as the zygote does not start for one, a run that names
+    no account, or a key that names none, in the words ``/exec`` answers it
+    with (``runner.NO_ACCOUNT_WORDS``), and a run whose ids the zygote would
+    refuse, in one line that names them (:class:`_NotARunsIdentity`)."""
     from utk_curio.sandbox.isolation import accounts
 
     try:
@@ -1123,6 +1140,10 @@ def _node_account_or_refusal(user_key, library_keys, visitor, node_type):
 
         print(f"[execJs] refused: the run names no account  node={node_type}", file=sys.__stderr__, flush=True)
         return None, runner.NO_ACCOUNT_WORDS
+    except _NotARunsIdentity as not_a_runs:
+        refused = f"Curio did not start Node.js: {not_a_runs}."
+        print(f"[execJs] {refused}  node={node_type}", file=sys.__stderr__, flush=True)
+        return None, refused
 
 
 @contextlib.contextmanager
@@ -1172,8 +1193,9 @@ def _node_command(env, user=None):
     Under ``CURIO_ISOLATION=fork`` a run whose filter cannot be installed
     does not start Node and fails, saying why, as an isolated child that
     cannot confine itself does; otherwise Node then runs without it. With
-    *user*, the system account :func:`_node_account` gives, the wrapper then
-    switches to its uid, gid and groups with the isolated child's code,
+    *user*, the system account :func:`_node_account` gives, whose ids it
+    checked as the zygote checks a run's (``accounts.refusal``), the wrapper
+    then switches to its uid, gid and groups with the isolated child's code,
     under the child's mask and its limit on the account's processes, and a
     run it cannot switch fails: Node never starts as the sandbox's account
     in its place. Node is found on *env*'s PATH, as Popen finds it, so a

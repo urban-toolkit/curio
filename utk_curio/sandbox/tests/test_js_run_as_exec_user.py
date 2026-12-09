@@ -342,12 +342,13 @@ def test_a_missing_account_stops_the_run_before_node_starts(as_the_account, monk
 
 
 def test_a_uid_the_kernel_refuses_stops_the_run_before_node_starts(as_the_account, monkeypatch):
-    """Where the kernel refuses the drop, here to a system account whose ids
-    are ``(uid_t) -1``, the wrapper exits before its exec with one line that
-    names the id: Node never starts, so it never runs as the sandbox's
-    account in the account's place. The sandbox gives the wrapper the
-    numbers of the account the run is for (``accounts.uid_of``, made here to
-    give that id); the wrapper looks no account up."""
+    """Ids the kernel refuses, here a system account whose ids are
+    ``(uid_t) -1``, are outside the accounts' range too: the run stops
+    before Node's wrapper starts, with one line that names the id, so Node
+    never starts and never runs as the sandbox's account in the account's
+    place (``accounts.uid_of`` is made here to give that id). The wrapper's
+    own refusal of such a drop, exit 1 and one line, is
+    ``test_pyseccomp_import.py``'s."""
     from utk_curio.sandbox.isolation import accounts
 
     real = accounts.uid_of
@@ -359,7 +360,30 @@ def test_a_uid_the_kernel_refuses_stops_the_run_before_node_starts(as_the_accoun
     )
     assert value is None, f"the run gave a result: {value}"
     assert len(stderr) == 1 and str(REFUSED_ID) in stderr[0], (
-        f"the wrapper did not say in one line which id it could not drop to: {stderr}"
+        f"the run did not say in one line which id it could not start Node as: {stderr}"
+    )
+
+
+@pytest.mark.parametrize("given", ["outside the range", "the execution account's"])
+def test_node_never_starts_as_ids_the_zygote_would_refuse_a_run(as_the_account, monkeypatch, given):
+    """The ids a JavaScript run is given are checked as the zygote checks a
+    run's (``accounts.refusal``): a uid the kernel takes, but outside the
+    accounts' range, or the execution account's own, starts no Node, and
+    the run says why in one line that names the uid. Node's run gets them
+    from ``accounts.uid_of``, made here to give them for the account."""
+    from utk_curio.sandbox.isolation import accounts
+
+    uid = 4242 if given == "outside the range" else as_the_account.account.pw_uid
+    real = accounts.uid_of
+    monkeypatch.setattr(accounts, "uid_of", lambda key: uid if key == ACCOUNT_KEY else real(key))
+    marker = as_the_account.drop / "node-started"
+    value, stderr = _ran(_writes_then_returns(marker), as_the_account.drop, "WITH_IDS_THE_ZYGOTE_REFUSES")
+    assert not marker.exists(), (
+        f"Node started, as uid {marker.read_text()}, with ids the zygote would refuse a run"
+    )
+    assert value is None, f"the run gave a result: {value}"
+    assert len(stderr) == 1 and str(uid) in stderr[0], (
+        f"the run did not say in one line which uid it would not start Node as: {stderr}"
     )
 
 
