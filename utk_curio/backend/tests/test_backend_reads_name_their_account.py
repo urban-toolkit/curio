@@ -98,6 +98,13 @@ MISSING = object()
 #: guests' own for a hosted guest's, else the account its caller names.
 RULE = "utk_curio.backend.app.discovery.application.exec_collections.read_account"
 
+#: The account a read is made for when its caller names none: the request's.
+FOR_THE_REQUEST = "utk_curio.backend.app.reads.FOR_THE_REQUEST"
+
+#: The one function whose account is the request's by default: ``reads.read``,
+#: each of whose calls :func:`scan` checks.
+REQUEST_BY_DEFAULT = READS
+
 
 def _module_of(path: Path, top: Path) -> str:
     parts = list(path.relative_to(top).with_suffix("").parts)
@@ -437,6 +444,31 @@ def off_the_rule(modules: list) -> list:
     return findings
 
 
+def _names_the_request(module, function, value) -> bool:
+    """Whether *value*, a default of *function*'s, is ``reads.FOR_THE_REQUEST``:
+    named through an import of it or of its module, or in its own module."""
+    own = isinstance(value, ast.Name) and f"{module.name}.{value.id}" == FOR_THE_REQUEST
+    return own or module.resolve(value, function.around) == FOR_THE_REQUEST
+
+
+def request_defaults(modules: list) -> list:
+    """Each function of *modules* but :data:`REQUEST_BY_DEFAULT` with a
+    parameter whose default is the request's account
+    (``reads.FOR_THE_REQUEST``), by its qualified name: called on a thread
+    that serves no request, a pool's, a job's or a timer's, it would make
+    its read for no account."""
+    found = []
+    for module in modules:
+        for function in module.functions:
+            arguments = function.node.args
+            defaults = [*arguments.defaults, *(value for value in arguments.kw_defaults if value is not None)]
+            if function.qualified != REQUEST_BY_DEFAULT and any(
+                _names_the_request(module, function, value) for value in defaults
+            ):
+                found.append(function.qualified)
+    return found
+
+
 def _the_backend() -> list:
     modules = []
     for path in sorted((PACKAGE / "backend" / "app").rglob("*.py")):
@@ -583,6 +615,41 @@ def test_every_read_names_its_account_by_the_rule_for_hosted_guests():
     whose runs made what they read, and every other account's for its own:
     no read of the backend names an account the rule does not decide."""
     assert off_the_rule(_the_backend()) == []
+
+
+def test_only_reads_read_takes_the_requests_account_by_default():
+    """A function that hands an account on to a read takes it from its
+    caller, with no default: a Discovery job, a pool of an add or of a
+    Solve and a timer serve no request, where the request's account is
+    none. Only ``reads.read`` keeps the request's by default, and the scan
+    checks each of its calls (:data:`REQUEST_SERVED`)."""
+    assert request_defaults(_the_backend()) == []
+
+
+def test_the_default_check_finds_the_requests_account_in_each_form():
+    """Positive control: a default of the request's account, through the
+    module or the name, of a function or a method, is found; a parameter
+    with no default, and ``reads.read``'s own, are not."""
+    found = request_defaults(_of({
+        "app.module": "from utk_curio.backend.app import reads\n"
+                      "def convert(blob, *, account=reads.FOR_THE_REQUEST):\n"
+                      "    return reads.read('import.gpkg', [blob], account=account)\n",
+        "app.name": "from utk_curio.backend.app.reads import FOR_THE_REQUEST, read\n"
+                    "class Reader:\n"
+                    "    def page(self, path, account=FOR_THE_REQUEST):\n"
+                    "        return read('json.preview', [path], account=account)\n",
+        "app.named": "from utk_curio.backend.app import reads\n"
+                     "def convert(blob, *, account):\n"
+                     "    return reads.read('import.gpkg', [blob], account=account)\n",
+        "utk_curio.backend.app.reads": "FOR_THE_REQUEST = object()\n"
+                                       "def read(kind, files, *, account=FOR_THE_REQUEST):\n    return kind\n"
+                                       "def converted_layers(kind, blob, *, account=FOR_THE_REQUEST):\n"
+                                       "    return read(kind, [blob], account=account)\n",
+    }))
+
+    assert sorted(found) == [
+        "app.module.convert", "app.name.Reader.page", "utk_curio.backend.app.reads.converted_layers",
+    ]
 
 
 #: Where the rule and the key of an account's storage are imported from.

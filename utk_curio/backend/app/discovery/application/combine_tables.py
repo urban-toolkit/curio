@@ -98,7 +98,7 @@ def combine(
     dest: Path,
     items: Callable[[int, int | None], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
-    account=reads.FOR_THE_REQUEST,
+    account,
 ) -> Combined:
     """Write *files* of *spec* as one table at *dest*.
 
@@ -106,8 +106,8 @@ def combine(
     from: the file itself for a folder whose bytes are already UTF-8, or a
     staged copy. For a JSON Lines file it returns the Parquet parts its rows
     were written to, in line order, which may be none. Geo files are
-    combined by a read made for *account*, by default the request's
-    (``reads.read``).
+    combined by a read made for *account* (``reads.read``), which its caller
+    names: an add a Discovery job makes serves no request.
     """
     check_format(spec)
     fmt = spec.format

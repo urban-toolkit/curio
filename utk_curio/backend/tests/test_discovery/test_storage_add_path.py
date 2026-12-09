@@ -491,7 +491,7 @@ class TestIndexingOneFileAtATime:
         a_source(discovery_dir, tmp_path, [{"id": "p", "name": "Pictures", "kind": "images", "path": "*"}])
         manifest = load_source_manifest(discovery_dir / SOURCE)
         files = [MatchedFile(relpath="gone.jpg", size=10, mtime=1.0, values={})]
-        rows = index_collection.build_rows(manifest, Vanishing({}), manifest.resources[0], files)
+        rows = index_collection.build_rows(manifest, Vanishing({}), manifest.resources[0], files, account=None)
         assert len(rows) == 1 and "not a file" in rows[0]["probe_error"]
 
     def test_a_video_in_a_bucket_is_listed_not_counted_unreadable(self, app, discovery_dir, tmp_path):
@@ -501,7 +501,9 @@ class TestIndexingOneFileAtATime:
         a_source(discovery_dir, tmp_path, [{"id": "v", "name": "Clips", "kind": "videos", "path": "*"}])
         manifest = load_source_manifest(discovery_dir / SOURCE)
         files = [MatchedFile(relpath="c.mp4", size=10, mtime=1.0, values={})]
-        rows = index_collection.build_rows(manifest, MemoryBucket({"c.mp4": b"x" * 10}), manifest.resources[0], files)
+        rows = index_collection.build_rows(
+            manifest, MemoryBucket({"c.mp4": b"x" * 10}), manifest.resources[0], files, account=None,
+        )
         assert rows[0].get("probe_error") is None
 
 

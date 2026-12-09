@@ -103,12 +103,13 @@ def build_rows(
     *,
     items: Callable[[int, int | None], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
-    account=reads.FOR_THE_REQUEST,
+    account,
 ) -> list[dict[str, Any]]:
     """One dict per file, in relpath order, with what each says of itself,
     read a batch of up to :data:`PROBE_BATCH` files at a time on a small
-    pool (:func:`_probed`), by reads made for *account*, by default the
-    request's (``reads.read``): an add names the account it adds for."""
+    pool (:func:`_probed`), by reads made for *account* (``reads.read``),
+    which its caller names: an add names the account it adds for, and the
+    pool's threads serve no request."""
     kinds = [probing.file_kind(spec.kind, f.relpath) for f in files]
     batches = [range(start, min(start + PROBE_BATCH, len(files))) for start in range(0, len(files), PROBE_BATCH)]
 

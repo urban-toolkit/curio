@@ -61,12 +61,13 @@ def _import_geo():
     return gpd, pd, pyogrio
 
 
-def convert_osm_pbf_layers(pbf_bytes: bytes, *, account=reads.FOR_THE_REQUEST) -> list[OsmLayer]:
+def convert_osm_pbf_layers(pbf_bytes: bytes, *, account) -> list[OsmLayer]:
     """Convert OSM PBF bytes to one GeoParquet per non-empty layer.
 
     Returns a list of :class:`OsmLayer` (points / lines / multipolygons / …),
     each a homogeneous-geometry GeoParquet in EPSG:4326. The read is made for
-    *account*, by default the request's (``reads.read``).
+    *account* (``reads.read``), which its caller names: an import a Discovery
+    job adds serves no request.
 
     Raises :class:`OsmPbfError` when the geo stack/OSM driver is unavailable,
     the file is not a readable OSM PBF, the extract has no features in any

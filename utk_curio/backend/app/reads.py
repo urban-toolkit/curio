@@ -324,11 +324,12 @@ def _copy_unfollowed(path: Path, target: Path) -> None:
     os.chmod(target, 0o644)
 
 
-def converted_layers(kind, blob, name, *, account=FOR_THE_REQUEST) -> list:
+def converted_layers(kind, blob, name, *, account) -> list:
     """The layers the read *kind* converts the upload *blob* into, written
     in the read inbox as *name*: ``[(layer, Parquet bytes, features, has
     geometry)]`` (``imports.unpack_layers``), the read made for *account*
-    as :func:`read` makes it. Raises as :func:`read` does, and
+    as :func:`read` makes it, which its caller names: an import a
+    Discovery job adds serves no request. Raises as :func:`read` does, and
     ``ValueError`` for a converted file that does not read."""
     from utk_curio.sandbox.reads.imports import unpack_layers
 

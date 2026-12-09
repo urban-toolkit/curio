@@ -244,9 +244,9 @@ def test_a_geopackage_import_is_converted_by_the_sandbox(tmp_path, monkeypatch, 
     pyogrio.write_dataframe(pd.DataFrame({"code": ["a", "b"]}), gpkg, layer="lookup", driver="GPKG", append=True)
 
     monkeypatch.setenv("CURIO_ISOLATION", "off")
-    made = convert_gpkg_layers(gpkg.read_bytes())
+    made = convert_gpkg_layers(gpkg.read_bytes(), account=None)
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
-    through_the_sandbox = convert_gpkg_layers(gpkg.read_bytes())
+    through_the_sandbox = convert_gpkg_layers(gpkg.read_bytes(), account=None)
 
     assert [(layer.name, layer.feature_count, layer.has_geometry) for layer in made] == [
         ("stops", 2, True), ("lookup", 2, False),
@@ -264,9 +264,9 @@ def test_an_osm_pbf_import_is_converted_by_the_sandbox(tmp_path, monkeypatch, sa
     pbf = (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes()
 
     monkeypatch.setenv("CURIO_ISOLATION", "off")
-    made = convert_osm_pbf_layers(pbf)
+    made = convert_osm_pbf_layers(pbf, account=None)
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
-    through_the_sandbox = convert_osm_pbf_layers(pbf)
+    through_the_sandbox = convert_osm_pbf_layers(pbf, account=None)
 
     assert made and all(layer.feature_count > 0 for layer in made)
     assert through_the_sandbox == made
@@ -290,7 +290,7 @@ def test_a_shapefile_archive_is_converted_by_the_sandbox(tmp_path, monkeypatch, 
         work = tmp_path / name
         work.mkdir()
         unpacked = archives.unpack("zip", archive, name="roads.zip", work=work)
-        features = archives.convert_shapefile(unpacked, work / "roads.parquet")
+        features = archives.convert_shapefile(unpacked, work / "roads.parquet", account=None)
         return features, (work / "roads.parquet").read_bytes()
 
     monkeypatch.setenv("CURIO_ISOLATION", "off")
@@ -351,6 +351,7 @@ def test_geo_files_are_combined_by_the_sandbox(tmp_path, monkeypatch, sandbox_ca
         work.mkdir()
         made = combine_tables.combine(
             spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+            account=None,
         )
         return made.rows, made.columns, made.path.read_bytes()
 
@@ -381,6 +382,7 @@ def test_geo_files_in_two_coordinate_systems_are_refused_by_the_sandbox_in_its_w
         with pytest.raises(combine_tables.CombineError) as caught:
             combine_tables.combine(
                 spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+                account=None,
             )
         return str(caught.value)
 
@@ -416,6 +418,7 @@ def test_geo_files_that_cannot_be_read_fail_as_a_combine_in_words_that_name_no_f
         with pytest.raises(combine_tables.CombineError) as caught:
             combine_tables.combine(
                 spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+                account=None,
             )
         return str(caught.value)
 
@@ -573,6 +576,7 @@ def test_with_isolation_off_a_combine_reads_its_files_where_they_are(tmp_path, m
 
     made = combine_tables.combine(
         spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+        account=None,
     )
 
     assert made.rows == 4

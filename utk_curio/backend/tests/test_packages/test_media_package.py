@@ -159,7 +159,7 @@ def collection_rows(manifest, resource_id: str, tmp_path: Path, *, media: Path |
     result = scan.scan(manifest, provider, selection=selection)
     files = [f for g in result.groups for f in g.files]
     frame, columns = index_collection.to_frame(
-        selection.spec, index_collection.build_rows(manifest, provider, selection.spec, files)
+        selection.spec, index_collection.build_rows(manifest, provider, selection.spec, files, account=None)
     )
     index_path = tmp_path / f"{resource_id}.parquet"
     index_collection.write_index(selection.spec, frame, columns, index_path)

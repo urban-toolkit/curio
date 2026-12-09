@@ -480,13 +480,13 @@ def test_a_collection_block_names_systems_from_its_labels(app, discovery_dir, tm
 
 
 class _InPlace:
-    """A folder source's files, read where they are, below *root*."""
+    """A folder source's files, read where they are, below *top*."""
 
-    def __init__(self, root):
-        self.root = root
+    def __init__(self, top):
+        self.top = top
 
     def local_path(self, relpath):
-        return self.root / relpath
+        return self.top / relpath
 
 
 def _a_picture_in_place(discovery_dir, folder):
@@ -496,14 +496,14 @@ def _a_picture_in_place(discovery_dir, folder):
     from utk_curio.backend.app.discovery.application.scan import MatchedFile
     from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
 
-    root = write_files(folder, {"files/green.png": _a_picture()})
-    write_source(discovery_dir, SOURCE, a_storage_manifest(root, [
+    top = write_files(folder, {"files/green.png": _a_picture()})
+    write_source(discovery_dir, SOURCE, a_storage_manifest(top, [
         {"id": "files", "name": "Files", "kind": "images", "path": "files/*"},
     ]))
     manifest = load_source_manifest(discovery_dir / SOURCE)
-    files = [MatchedFile(relpath="files/green.png", size=(root / "files" / "green.png").stat().st_size,
+    files = [MatchedFile(relpath="files/green.png", size=(top / "files" / "green.png").stat().st_size,
                          mtime=1.0, values={})]
-    return manifest, _InPlace(root), files
+    return manifest, _InPlace(top), files
 
 
 def test_a_collections_files_the_sandbox_cannot_describe_now_are_not_read_here(
@@ -521,7 +521,7 @@ def test_a_collections_files_the_sandbox_cannot_describe_now_are_not_read_here(
     _the_sandbox_cannot_be_asked(monkeypatch)
 
     with pytest.raises(SandboxTransportError):
-        index_collection.build_rows(manifest, provider, manifest.resources[0], files)
+        index_collection.build_rows(manifest, provider, manifest.resources[0], files, account=None)
     assert opened == [], f"opened here: {opened}"
 
 

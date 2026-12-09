@@ -89,12 +89,13 @@ def _import_geo():
     return gpd, pd, pyogrio
 
 
-def convert_gpkg_layers(gpkg_bytes: bytes, *, account=reads.FOR_THE_REQUEST) -> list[GpkgLayer]:
+def convert_gpkg_layers(gpkg_bytes: bytes, *, account) -> list[GpkgLayer]:
     """Convert GeoPackage bytes to one parquet per layer.
 
     Spatial layers become GeoParquet in EPSG:4326; attribute-only tables become
-    plain parquet (``imports.gpkg_layers``). The read is made for *account*,
-    by default the request's (``reads.read``). Raises :class:`GpkgError` when
+    plain parquet (``imports.gpkg_layers``). The read is made for *account*
+    (``reads.read``), which its caller names: an import a Discovery job adds
+    serves no request. Raises :class:`GpkgError` when
     the geo stack is unavailable, the file is not a readable GeoPackage, it
     holds nothing importable, or its read could not be made, in the words
     that say so.

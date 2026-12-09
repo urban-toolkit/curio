@@ -28,7 +28,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from utk_curio.backend.app import reads
 from utk_curio.backend.app.common import safe_archive
 from utk_curio.backend.app.datasets.install.shapefile import shapefile_to_parquet
 from utk_curio.backend.app.discovery.application.storage_acquire import MAX_LOCAL_FILE_BYTES
@@ -288,11 +287,11 @@ def _extract_shapefile(zf, shp: _Member, members, work: Path, budget, check) -> 
     return Shapefile(path=target, name=shp.name)
 
 
-def convert_shapefile(shapefile: Shapefile, dest: Path, *, account=reads.FOR_THE_REQUEST) -> int:
+def convert_shapefile(shapefile: Shapefile, dest: Path, *, account) -> int:
     """An unpacked *shapefile* as GeoParquet in EPSG:4326 at *dest*, and how
-    many features it holds, read for *account*, by default the request's
-    (``reads.read``). A shapefile the reader cannot read is refused in the
-    reader's own words."""
+    many features it holds, read for *account* (``reads.read``), which its
+    caller names: an archive a Discovery job adds serves no request. A
+    shapefile the reader cannot read is refused in the reader's own words."""
     try:
         return shapefile_to_parquet(shapefile.path, dest, account=account)
     except Exception as exc:  # noqa: BLE001 - the reader's own words
