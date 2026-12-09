@@ -211,11 +211,16 @@ def test_a_later_sweep_opens_an_account_handed_over_after_the_start(tmp_path, mo
 
     for sweep in ("prune_quietly", "sweep_store_quietly", "sweep_kept_media_quietly"):
         monkeypatch.setattr(kept, sweep, lambda: None)
-    monkeypatch.setattr("utk_curio.backend.config._is_testing", lambda: False)
     monkeypatch.setattr(kept, "_prune_timer", None)
     monkeypatch.setattr(kept.threading, "Timer", Timer)
 
-    kept.start_prune_scheduler(_App())
+    # The scheduler starts only outside the test rig. The flag also picks the
+    # state folder (``curio_root``), so it is off only while the scheduler
+    # starts: the sweep's round looks, and the mark is read, in the state
+    # folder the account's record was written to.
+    with monkeypatch.context() as starting:
+        starting.setattr("utk_curio.backend.config._is_testing", lambda: False)
+        kept.start_prune_scheduler(_App())
     rounds[0][1]()
 
     assert _owner_and_mode(run) == (ACCOUNT_41, ACCOUNT_41, 0o710)
