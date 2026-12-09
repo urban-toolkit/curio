@@ -166,14 +166,17 @@ def hosted_guests_run(mark, key) -> bool:
 def refusal(given, *, execution) -> str | None:
     """Why a run may not switch to *given*, an identity as :func:`identity`
     makes one, in words; None when it may. *execution* is ``(uid, gid)`` of
-    the execution account. Its uid must be of the range, its gid the same
-    number, and each of its groups the execution account's group or one of
-    the range, at most :data:`MAX_OWNERS` besides that group."""
+    the execution account. Its uid must be of the range and not the
+    execution account's, its gid the same number, and each of its groups the
+    execution account's group or one of the range, at most
+    :data:`MAX_OWNERS` besides that group."""
     if not isinstance(given, dict):
         return "the run names no account to run as"
     uid, gid, groups = given.get("uid"), given.get("gid"), given.get("groups")
-    if not in_range(uid) or uid == execution[0]:
+    if not in_range(uid):
         return f"the run's uid {uid!r} is not one of the accounts' range"
+    if uid == execution[0]:
+        return f"the run's uid {uid!r} is the execution account's"
     if gid != uid:
         return f"the run's gid {gid!r} is not its uid {uid}"
     if not isinstance(groups, list) or len(groups) > MAX_OWNERS + 1:

@@ -48,7 +48,7 @@ if switching:
     uid, gid = drop
     try:
         if uid == 0 or gid == 0:
-            raise OSError("a build never switches to uid 0 or gid 0")
+            raise OSError("a command never switches to uid 0 or gid 0")
         os.setgroups([])
         os.setgid(gid)
         os.setuid(uid)
