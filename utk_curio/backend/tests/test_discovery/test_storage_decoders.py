@@ -12,6 +12,7 @@ import io
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
@@ -152,8 +153,10 @@ class TestThumbnailBounds:
         found = media.Located(
             dataset_id="d", row=row, local=EXAMPLE_FILES / "survey" / "2024" / "IMG_0001.jpg", provider=None,
         )
+        # A source's file is drawn for its reader (media.thumbnail).
+        account = media._drawn_for(SimpleNamespace(user_key="7"), found)
         with pytest.raises(media.MediaUnavailable, match="too large to preview"):
-            media._draw(found, "thumb")
+            media._draw(found, "thumb", account=account)
 
     def test_two_requests_can_draw_the_same_thumbnail_at_once(self, monkeypatch, tmp_path):
         from PIL import Image
@@ -165,7 +168,10 @@ class TestThumbnailBounds:
         picture = io.BytesIO()
         Image.new("RGB", (8, 8), (10, 20, 30)).save(picture, "JPEG")
 
-        def draw(_found, _variant):
+        drawn_for = []
+
+        def draw(_found, _variant, *, account):
+            drawn_for.append(account)
             barrier.wait(timeout=10)
             return picture.getvalue()
 
@@ -173,11 +179,13 @@ class TestThumbnailBounds:
         row = media.IndexRow("a" * 16, "x.jpg", "jpg", "image", 1, "0")
         found = media.Located(dataset_id="d", row=row, local=tmp_path / "x.jpg", provider=None)
         target = tmp_path / "thumb.jpg"
+        # A source's file is drawn for its reader (media.thumbnail).
+        account = media._drawn_for(SimpleNamespace(user_key="7"), found)
         errors: list[BaseException] = []
 
         def run():
             try:
-                media._render(found, "thumb", target)
+                media._render(found, "thumb", target, account=account)
             except BaseException as exc:  # noqa: BLE001 - collected for the assertion
                 errors.append(exc)
 
@@ -189,3 +197,4 @@ class TestThumbnailBounds:
         assert not errors, errors
         assert target.is_file()
         assert not list(tmp_path.glob("*.part"))
+        assert drawn_for == [account] * racers
