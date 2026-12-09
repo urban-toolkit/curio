@@ -1484,6 +1484,68 @@ class TestToolLoop:
         assert f"tool dataflow.plan.write of attachment {att_id} failed" in logged, logged[-2000:]
         assert "RuntimeError: the plan's mint met a bug" in logged
 
+    @pytest.mark.parametrize("lands", [True, False], ids=["landed", "failed"])
+    @pytest.mark.parametrize("block", ["tail", "json-fence"])
+    def test_a_plan_block_adds_no_call_to_the_runs_record_and_no_line_of_a_call_to_the_chat(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch, block, lands,
+    ):
+        """A plan written as a block, not as a tool call, the block ending the
+        reply or in a ```json fence within it, adds no call to the run's
+        record and sends the chat no line of a call, no ``tool_*`` event,
+        whether it lands or its mint raises before it changed anything: only
+        the call form adds them (``tool_rounds._mint_plan_block``). Read on
+        the streamed turn, whose events the chat shows, and on the saved
+        turn's record, which holds its calls only when a call ran
+        (``policy``)."""
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        user, token = user_and_token
+        helper = TestDataflowPlanMint()
+        plan = (
+            "Here is the plan.\n" + helper._plan_tail() if block == "tail"
+            else TestFenceAgnosticPlanRecognition()._json_fence_reply()
+        )
+        att_id, _ = helper._setup(client, user, token, alice_project, monkeypatch, replies=["ignored"])
+        script = [plan, "The plan could not be made."]
+        calls = []
+
+        def _fake_stream(config, messages, **kwargs):
+            calls.append(messages)
+            reply = script[min(len(calls), len(script)) - 1]
+            for i in range(0, len(reply), 11):
+                yield reply[i : i + 11]
+
+        monkeypatch.setattr('utk_curio.backend.app.agents.infrastructure.providers.stream_chat_turn', _fake_stream)
+        failure = RuntimeError("the plan's mint met a bug")
+        if not lands:
+            def _mint(user_key, project_id, loop_ctx, plan):
+                raise failure
+
+            monkeypatch.setattr("utk_curio.backend.app.agents.application.proposals.plans._mint_dataflow_plan", _mint)
+        r = client.post(
+            f"/api/agents/projects/{alice_project}/attachments/{att_id}/run/stream",
+            json={"message": "plan it"}, headers=_auth(token),
+        )
+        assert r.status_code == 200, r.get_data(as_text=True)
+        events = self._sse_events(r)
+        kinds = [kind for kind, _ in events]
+        assert kinds[-1] == "done", kinds
+        if lands:
+            change = next(payload for kind, payload in events if kind == "change")
+            assert change["tool"] == "dataflow.plan.write", change
+        else:
+            assert "change" not in kinds, kinds
+            words = agent_text.message("tools.tool-failed", exc=failure)
+            answer = calls[1][-1]["content"]
+            assert answer.startswith(f"[tool result] dataflow.plan.write: error\n{words}"), answer
+            assert events[-1][1]["reply"].startswith("The plan could not be made."), events[-1][1]
+        assert [kind for kind in kinds if kind.startswith("tool_")] == [], kinds
+        turns = client.get(
+            f"/api/agents/projects/{alice_project}/attachments/{att_id}/session", headers=_auth(token),
+        ).get_json()["turns"]
+        execution = turns[-1]["execution"]
+        assert execution.get("toolCalls", []) == [], execution
+
     @staticmethod
     def _asks_for(reply):
         """A run whose model sends *reply* at every round, the title's call
