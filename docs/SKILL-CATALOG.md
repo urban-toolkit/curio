@@ -234,6 +234,7 @@ The body is the Markdown an agent reads. A file it links, such as `references/sp
 ## See also
 
 - [`docs/AGENT-CATALOG.md`](AGENT-CATALOG.md): the agents, the skills each one holds, and **Add skill**, **Remove** and **Restore**.
+- [`docs/AGENT-TOOLS.md`](AGENT-TOOLS.md): the tools agents use, **skill.read** among them.
 - [`docs/EXTENDING.md`](EXTENDING.md#9-writing-a-skill): writing a skill, and evaluating one.
 - [`docs/NODE-CATALOG.md`](NODE-CATALOG.md#6-the-manifest): the node packages whose skills come with them.
 - [`docs/ARCHITECTURE.md`](ARCHITECTURE.md#agent-prompt-composition): how a run's skills are chosen, listed and handed; the skills' routes are under [Agent Routes](ARCHITECTURE.md#agent-routes).
