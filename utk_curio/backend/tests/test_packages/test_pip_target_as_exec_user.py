@@ -239,6 +239,11 @@ def test_pip_runs_as_the_account_that_asked(
     from utk_curio.sandbox.isolation import exec_folders
 
     launch = world_traversable_dir()
+    # A deployment's .curio, there before Curio starts, which no other
+    # account may write, whatever this process's creation mask: the way to
+    # exec-scratch, where pip's folders are, goes through it.
+    (launch / ".curio").mkdir()
+    os.chmod(launch / ".curio", 0o755)
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(launch))
     monkeypatch.setenv("CURIO_SHARED_DATA", "./.curio/data/")
     pip_as_the_execution_account(ASKED_LIB)
