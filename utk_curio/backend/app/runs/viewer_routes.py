@@ -99,13 +99,26 @@ def _kept(project_id: str):
         return None, _error(exc)
 
 
+def _owner_of(project_id: str):
+    """The storage key of the dataflow's owner: a dashboard's runs run as
+    the dataflow's own (``viewer._run_events``), so a read of what they kept
+    is made for her account. None for a dataflow that is not in the
+    database, a hosted guest's own new one."""
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.projects.services import _owner_user_dir_key
+    from utk_curio.backend.extensions import db
+
+    project = db.session.get(Project, project_id)
+    return _owner_user_dir_key(project) if project is not None else None
+
+
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/outputs/get", methods=["GET"])
 def get_output(project_id: str):
     """``/get`` for an artifact a viewer's run made on this dashboard."""
     from utk_curio.backend.app.api.routes import relay_artifact
 
     entry, error = _kept(project_id)
-    return error or relay_artifact(request.args["fileName"], entry.session_id)
+    return error or relay_artifact(request.args["fileName"], entry.session_id, account=_owner_of(project_id))
 
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/outputs/get-preview", methods=["GET"])
@@ -114,7 +127,7 @@ def get_output_preview(project_id: str):
     from utk_curio.backend.app.api.routes import relay_preview
 
     entry, error = _kept(project_id)
-    return error or relay_preview(request.args["fileName"], entry.session_id)
+    return error or relay_preview(request.args["fileName"], entry.session_id, account=_owner_of(project_id))
 
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/outputs/raster", methods=["GET"])
@@ -123,7 +136,7 @@ def get_output_raster(project_id: str):
     from utk_curio.backend.app.api.routes import relay_raster
 
     entry, error = _kept(project_id)
-    return error or relay_raster(request.args["fileName"], entry.session_id)
+    return error or relay_raster(request.args["fileName"], entry.session_id, account=_owner_of(project_id))
 
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/outputs/output-file", methods=["GET"])

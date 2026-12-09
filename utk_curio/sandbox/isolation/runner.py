@@ -254,17 +254,34 @@ def execute_isolated(
     isolated node may write. Isolated mode only -- in-process execution shares
     the sandbox's privileges anyway, so confining its cwd would buy nothing and
     would change behaviour for every existing dataflow.
+
+    Where each account runs as a system account of its own
+    (:func:`accounts_apply`), the child switches to *user_key*'s
+    (:func:`run_identity`), and works in the ``work`` folder of its
+    account's folder; a run that names no account does not run
+    (:data:`NO_ACCOUNT_WORDS`).
     """
+    from utk_curio.sandbox.isolation import accounts
     from utk_curio.sandbox.util import output_files, staging
     from utk_curio.sandbox.util.parsers import _make_id, _shared_data_dir
 
+    try:
+        identity = run_identity(config, user_key, library_keys)
+    except accounts.NotAnAccount:
+        return _failure(NO_ACCOUNT_WORDS)
+    run_uid = identity["uid"] if identity is not None else config.exec_uid
+
     work_dir = launch_dir
     overlay_dir = None
+    account_dir = supervisor.user_work_dir(str(_shared_data_dir()), user_key) if user_key else None
+    if account_dir and identity is not None:
+        try:
+            work_dir = supervisor.prepare_account_work_dir(account_dir, identity["uid"])
+        except OSError as exc:
+            return _failure(f"This node did not run: its account's folder is not ready for it ({exc}).")
+    elif account_dir:
+        work_dir = supervisor.prepare_user_work_dir(account_dir, exec_uid=config.exec_uid)
     if user_key:
-        work_dir = supervisor.prepare_user_work_dir(
-            supervisor.user_work_dir(str(_shared_data_dir()), user_key),
-            exec_uid=config.exec_uid,
-        )
         # #332: the libraries this user installed. Prepared rather than merely
         # located, so a user who has installed nothing still gets an empty
         # directory instead of the child skipping a path that does not exist.
@@ -285,7 +302,8 @@ def execute_isolated(
     scratch_dir = None
     try:
         scratch_dir = supervisor.make_scratch_dir(
-            str(_shared_data_dir()), exec_uid=config.exec_uid
+            str(_shared_data_dir()), exec_uid=run_uid,
+            exec_gid=identity["gid"] if identity is not None else None,
         )
     except OSError as exc:
         return _failure(f"Could not create a scratch directory for this node: {exc}")
@@ -335,6 +353,8 @@ def execute_isolated(
             secrets=secrets,
             input_slots=input_slots,
         )
+        if identity is not None:
+            request["identity"] = identity
 
         client = supervisor.ZygoteClient(config.socket_path)
         # metrics.slot() is a gauge only; config.slot() is what actually bounds
@@ -380,12 +400,12 @@ def execute_isolated(
         # after it (util/output_files.py).
         art_id = _make_id()
         output_files.keep_named_file(
-            descriptor, scratch_dir, manifest["outputFiles"], art_id, exec_uid=config.exec_uid,
+            descriptor, scratch_dir, manifest["outputFiles"], art_id, exec_uid=run_uid,
         )
         try:
             art_id = _persist_output(
                 descriptor, node_type=node_type, session_id=session_id,
-                exec_uid=config.exec_uid, art_id=art_id,
+                exec_uid=run_uid, art_id=art_id,
             )
         except BaseException:
             output_files.forget_run_output(art_id)
@@ -499,11 +519,14 @@ class IsolationConfig:
     """Everything resolved once at sandbox startup for the isolated path."""
 
     def __init__(self, *, socket_path, limits, wall_timeout, exec_uid=None,
-                 parallelism=2, read_parallelism=2):
+                 parallelism=2, read_parallelism=2, exec_gid=None):
         self.socket_path = socket_path
         self.limits = limits
         self.wall_timeout = wall_timeout
         self.exec_uid = exec_uid
+        # The execution account's group, which every run keeps where each
+        # account runs as a system account of its own (accounts.py).
+        self.exec_gid = exec_gid
         # Bounds concurrent children. The real memory ceiling is
         # parallelism * limits['memory_mb'], which is why this is small by
         # default and documented alongside --exec-memory-mb.
@@ -590,6 +613,7 @@ class IsolationConfig:
             exec_uid=_resolve_exec_uid(env.get("CURIO_EXEC_USER")),
             parallelism=parallelism,
             read_parallelism=reads,
+            exec_gid=_resolve_exec_gid(env.get("CURIO_EXEC_USER")),
         )
 
 
@@ -616,3 +640,77 @@ def _resolve_exec_uid(user):
         return pwd.getpwnam(user).pw_uid
     except (ImportError, KeyError):
         return None
+
+
+def _resolve_exec_gid(user):
+    """The group of the configured execution user, or None when not
+    applicable."""
+    if not user:
+        return None
+    try:
+        import pwd
+
+        return pwd.getpwnam(user).pw_gid
+    except (ImportError, KeyError):
+        return None
+
+
+# -- each account's system account ------------------------------------------
+
+#: What a node run that names no account answers where each account runs as
+#: a system account of its own: nothing runs.
+NO_ACCOUNT_WORDS = (
+    "This node did not run: on this server node code runs only for an account, "
+    "and this run names no account."
+)
+
+
+def accounts_apply(config) -> bool:
+    """Whether each run switches to the system account of the account it
+    serves (``accounts.py``): an execution account is set (*config*'s
+    ``exec_uid``), and this server can switch accounts, as its zygote
+    does."""
+    return config.exec_uid is not None and hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def _execution_gid(config):
+    """The execution account's group, from *config*, else from its uid."""
+    if config.exec_gid is not None:
+        return config.exec_gid
+    import pwd
+
+    return pwd.getpwuid(config.exec_uid).pw_gid
+
+
+def run_identity(config, user_key, library_keys=None):
+    """What a node run of the account *user_key* switches to
+    (``accounts.identity``): its uid and gid, the execution account's group,
+    and the group of each account whose files it reads by name,
+    *library_keys* (``supervisor.library_keys``). None where accounts do not
+    apply (:func:`accounts_apply`). A key that names no account raises
+    ``accounts.NotAnAccount``."""
+    from utk_curio.sandbox.isolation import accounts
+
+    if not accounts_apply(config):
+        return None
+    return accounts.identity(
+        user_key, supervisor.library_keys(library_keys, user_key), execution_gid=_execution_gid(config),
+    )
+
+
+def read_identity(config, user_key=None, library_keys=None):
+    """What a read's child switches to: the account *user_key*'s, with the
+    group of each account whose files it reads for it, *library_keys*, left
+    out as a node run's are (:func:`run_identity`); or, for a read that
+    names no account, or a key that names none, ``accounts.NO_ACCOUNT``,
+    with the execution account's group. None where accounts do not apply."""
+    from utk_curio.sandbox.isolation import accounts
+
+    if not accounts_apply(config):
+        return None
+    if user_key:
+        try:
+            return run_identity(config, user_key, library_keys)
+        except accounts.NotAnAccount:
+            pass  # read as no account's
+    return accounts.no_account(execution_gid=_execution_gid(config))

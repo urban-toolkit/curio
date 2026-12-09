@@ -83,7 +83,7 @@ MODULE = "sandbox/isolation/exec_folders.py"
 #: The functions, and the names, that build a path into those folders.
 BUILDERS = frozenset({
     "scratch_root", "scratch_base", "SCRATCH_SUBDIR",
-    "user_work_dir", "make_scratch_dir", "prepare_user_work_dir",
+    "user_work_dir", "make_scratch_dir", "prepare_user_work_dir", "prepare_account_work_dir",
     "media_work_root", "derived_root", "run_folder_beside",
     "objects_dir", "cached_file", "media_dir_for", "path_for_child", "media_file_beneath",
 })
@@ -200,7 +200,7 @@ ALLOWED = {
         1, "has a folder for a run's package modules made by the module, and names it for the run",
     ),
     ("sandbox/isolation/runner.py", "execute_isolated"): (
-        3, "has a run's scratch folder made and its work folder readied by the module, and names both for the run",
+        4, "has a run's scratch folder made and its work folder readied by the module, and names both for the run",
     ),
     ("sandbox/isolation/supervisor.py", "make_scratch_dir"): (
         1, "has a run's scratch folder made in exec-scratch by the module, and names it for the run",
@@ -234,7 +234,7 @@ MODULE_CALLS = {
     "Folder._unlink": {"os.unlink": 2},
     "Folder.child": {"os.makedirs": 1, "os.mkdir": 1, "os.path.isdir": 1},
     "Folder.copy_in": {"os.fdopen": 1},
-    "Folder.create": {"os.fchmod": 1, "os.open": 2},
+    "Folder.create": {"os.fchmod": 2, "os.open": 2},
     "Folder.entries": {"os.scandir": 1},
     "Folder.folders": {".is_dir": 1},
     "Folder.link_in": {"os.fdopen": 1, "os.fstat": 1, "os.link": 2, "os.lstat": 1, "os.stat": 1},
@@ -264,6 +264,7 @@ MODULE_CALLS = {
     "prepare_account": {"os.fchown": 1, "os.fstat": 1},
     "prepare_holders": {"os.makedirs": 1},
     "regular_file": {"os.lstat": 1},
+    "settle_account_folder": {"os.fchmod": 1, "os.fchown": 1, "os.fstat": 1},
     "statuses": {".stat": 1},
     "users_folder": {"os.fstat": 1},
     "walk": {"os.fstat": 1, "os.stat": 1},

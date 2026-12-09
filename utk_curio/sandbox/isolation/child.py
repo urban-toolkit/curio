@@ -27,9 +27,16 @@ before the step that drops it:
                        using: sockets, ptrace, mount, and leaving its process
                        group, for every process it starts as well.
                        Irrevocable once installed.
-4. ``setgid``/``setuid``    drop to the unprivileged execution user. Groups must
-                       be dropped *before* the uid, or the process keeps its
-                       supplementary groups forever.
+4. ``setgid``/``setuid``    drop to the system account of the account the run
+                       serves, where each runs as one of its own
+                       (``accounts.py``), with the execution account's group
+                       and those of the accounts whose files it reads; else
+                       to the execution user. Groups must be set
+                       *before* the uid, or the process keeps its
+                       supplementary groups forever. An account's run then
+                       makes its files private (``umask 077``) and names its
+                       account and its own folder in HOME, TMPDIR, USER and
+                       LOGNAME.
 5. ``PR_SET_PDEATHSIG``  the kernel kills the child when the zygote dies,
                        since nothing else would then end it or read its
                        result. After the uid drop, which clears it. What
@@ -174,22 +181,44 @@ def _install_seccomp_filter(*, required):
     return True
 
 
-def _drop_privileges(uid, gid):
+def _drop_privileges(uid, gid, groups=None):
     """Become an unprivileged user. No-op when not running as root.
 
     The drop is ``seccomp_filter.drop_privileges``, which a JavaScript run's
     exec wrapper makes too before it execs Node: groups, then gid, then uid,
-    each id checked after.
+    each id checked after. *groups* are the run's supplementary groups,
+    where each account runs as a system account of its own; none else.
     """
     if os.getuid() != 0:
         # Already unprivileged, which is the normal case outside Docker. There
         # is nothing to drop, and asking would just fail.
         return False
     try:
-        seccomp_filter.drop_privileges(uid, gid)
+        seccomp_filter.drop_privileges(uid, gid, groups or ())
     except OSError as exc:
         raise ChildSetupError(str(exc)) from exc
     return True
+
+
+#: The creation mask of a run that lives as its account
+#: (:func:`_live_as_the_account`): what it makes is that account's alone.
+ACCOUNT_UMASK = 0o077
+
+
+def _live_as_the_account(uid, scratch_dir):
+    """Live as the system account *uid*, which has no entry in the system's
+    list of users: what the run makes is its account's alone (the creation
+    mask :data:`ACCOUNT_UMASK`), its HOME and its temporary folder are its
+    own folder *scratch_dir*, which goes when it ends, and USER and LOGNAME
+    name it (``accounts.run_environment``). The temporary folder Python
+    chose in the zygote is replaced, as Python keeps the one it chose."""
+    import tempfile
+
+    from utk_curio.sandbox.isolation import accounts
+
+    os.umask(ACCOUNT_UMASK)
+    os.environ.update(accounts.run_environment(uid, scratch_dir))
+    tempfile.tempdir = os.fspath(scratch_dir)
 
 
 def _die_with_the_zygote(zygote_pid):
@@ -391,7 +420,7 @@ def _apply_rlimits(limits, *, address_space=True):
 
 def confine(*, limits, uid=None, gid=None, scratch_dir, require_seccomp,
             work_dir=None, overlay_dir=None, keep_fds=(), zygote_pid=None,
-            place=None):
+            place=None, groups=None):
     """Apply every confinement step, in the order the module docstring sets out.
 
     Raises :class:`ChildSetupError` if any step fails. The caller must treat
@@ -428,13 +457,19 @@ def confine(*, limits, uid=None, gid=None, scratch_dir, require_seccomp,
     ``place``, the path of the run's cgroup when the zygote gave it one, is
     joined first (:func:`_join_place`), and then holds the node's memory
     budget in place of ``RLIMIT_AS``.
+
+    ``groups``, given where each account runs as a system account of its
+    own (``accounts.py``), are the run's supplementary groups, and the run
+    then lives as that account (:func:`_live_as_the_account`).
     """
     if place is not None:
         _join_place(place)
     os.setsid()
     _set_no_new_privs()
     seccomp_active = _install_seccomp_filter(required=require_seccomp)
-    _drop_privileges(uid, gid)
+    _drop_privileges(uid, gid, groups)
+    if groups is not None:
+        _live_as_the_account(uid, scratch_dir)
     if zygote_pid is not None:
         _die_with_the_zygote(zygote_pid)
     _apply_rlimits(limits, address_space=place is None)
@@ -976,7 +1011,7 @@ def point_numba_at_scratch(scratch_dir):
 
 
 def main(request, namespace_factory, *, uid=None, gid=None, require_seccomp=False,
-         zygote_pid=None, place=None, descriptors=()):
+         zygote_pid=None, place=None, descriptors=(), groups=None):
     """Full child lifecycle: confine, run, write, exit. Never returns.
 
     Uses ``os._exit`` so no ``atexit`` handler inherited from the parent runs in
@@ -1010,6 +1045,7 @@ def main(request, namespace_factory, *, uid=None, gid=None, require_seccomp=Fals
             overlay_dir=request.get("overlay_dir"),
             zygote_pid=zygote_pid,
             place=place,
+            groups=groups,
         )
         point_numba_at_scratch(scratch_dir)
     except BaseException:

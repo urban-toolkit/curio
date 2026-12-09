@@ -25,14 +25,14 @@ parts, split that way on purpose:
     directories the live deployments use, in service of a feature that is off by
     default.
 
-A note on what this cannot fix. The child runs as the same uid as every other
-child, so this is a boundary between *node code and the host*, not between two
-Curio users' node code. Two users' nodes running concurrently can reach each
-other's scratch directories only if the mode bits allow it, which is why scratch
-directories are 0700 and owned by the execution user; but they are the same
-user, so a determined node could still find a sibling's directory. Session
-scoping in the parent is what keeps artifacts apart, and that is not something a
-child can reach at all.
+Between two Curio accounts' node code, the system keeps them apart where each
+account runs as a system account of its own (``accounts.py``): with fork
+isolation and an execution account, a run switches to its account's uid, with
+the execution account's group, and its folders, its scratch directory among
+them, are that account's: no other account's run lists or writes them, and
+only the runs of the editors it invited read in its media folder, by name.
+Which stored outputs a run may read is the parent's to decide, and no child
+reaches that at all.
 """
 
 import glob

@@ -185,11 +185,16 @@ def _within(folder, top) -> bool:
         return False
 
 
-def read(kind: str, inputs, options=None, *, isolation=None):
+def read(kind: str, inputs, options=None, *, isolation=None, user_key=None, library_keys=None):
     """Make the read *kind* of *inputs* with *options*, in a child of its own
     when *isolation* is given, else in this process. Returns a
     :class:`ReadResult`; raises :class:`ReadRefused` or :class:`ReadFailed`,
-    and ``KeyError`` for an artifact that is not there for the session."""
+    and ``KeyError`` for an artifact that is not there for the session.
+
+    The child runs as the system account of the account the read is made
+    for, *user_key*, with the group of each account whose files it reads for
+    it, *library_keys*, where each account runs as one of its own
+    (``runner.read_identity``)."""
     from utk_curio.sandbox.reads.kinds import KINDS
 
     if kind not in KINDS:
@@ -198,7 +203,7 @@ def read(kind: str, inputs, options=None, *, isolation=None):
     with _handed(list(inputs)) as handed:
         if isolation is None:
             return _read_here(kind, handed, options)
-        return _read_in_a_child(kind, handed, options, isolation)
+        return _read_in_a_child(kind, handed, options, isolation, user_key, library_keys)
 
 
 #: What gives the isolation the sandbox server makes its reads with
@@ -515,13 +520,20 @@ def _write_bytes_file(data, folder, slot) -> str:
 # In a child of its own
 # ---------------------------------------------------------------------------
 
-def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
+def _read_in_a_child(kind, inputs, options, config, user_key=None, library_keys=None) -> ReadResult:
     """:func:`read` with isolation on."""
     from utk_curio.sandbox.isolation import protocol, runner, supervisor
     from utk_curio.sandbox.util.parsers import _shared_data_dir
 
+    # Where each account runs as a system account of its own, the read's
+    # child switches to the one of the account it is made for.
+    identity = runner.read_identity(config, user_key, library_keys)
     try:
-        folder = supervisor.make_scratch_dir(str(_shared_data_dir()), exec_uid=config.exec_uid)
+        folder = supervisor.make_scratch_dir(
+            str(_shared_data_dir()),
+            exec_uid=identity["uid"] if identity is not None else config.exec_uid,
+            exec_gid=identity["gid"] if identity is not None else None,
+        )
     except OSError as exc:
         raise ReadFailed(f"Could not make a folder for this read: {exc}") from exc
     done = False
@@ -538,6 +550,8 @@ def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
             work_dir=os.environ.get("CURIO_LAUNCH_CWD") or None,
             limits=limits, wall_timeout=config.wall_timeout,
         )
+        if identity is not None:
+            request["identity"] = identity
         try:
             died = runner.execute_read(request, config=config, descriptors=_descriptors(inputs))
         except supervisor.IsolatedExecutionError as exc:

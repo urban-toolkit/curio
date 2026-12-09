@@ -434,7 +434,8 @@ def _envelope_here(art_id, session_id, max_rows):
 def _envelope_read_in_a_child(art_id, session_id, isolation, max_rows=None):
     """``/get``'s answer for a stored value that holds a raster, a bundle, a
     geo table or a node's JSON, read in a process of its own (``reads.read``,
-    ``artifact.envelope``): the envelope that read wrote, streamed from its
+    ``artifact.envelope``), as the account the request names
+    (:func:`_read_for`): the envelope that read wrote, streamed from its
     folder, a geo table's first *max_rows* rows when it is given, read no
     further. A read that answered with a refusal is answered with it, and
     one whose process was stopped, over its memory budget among others,
@@ -447,7 +448,7 @@ def _envelope_read_in_a_child(art_id, session_id, isolation, max_rows=None):
             [reads.artifact(
                 art_id, session_id=session_id, saved_path=request.args.get('savedPath') or None, rows=max_rows,
             )],
-            {"filename": art_id}, isolation=isolation,
+            {"filename": art_id}, isolation=isolation, **_read_for(),
         )
     except reads.ReadRefused as refused:
         return jsonify({
@@ -526,14 +527,26 @@ def _read_isolation():
     return isolated[1]
 
 
+def _read_for() -> dict:
+    """The account the read the backend asks for is made for, and those
+    whose files it reads for it, as ``reads.read`` takes them: what the
+    request's ``accounts.ACCOUNT_HEADER`` names (``accounts.read_for``),
+    nothing for a read that names none."""
+    from utk_curio.sandbox.isolation import accounts
+
+    user_key, library_keys = accounts.read_for(request.headers.get(accounts.ACCOUNT_HEADER))
+    return {"user_key": user_key, "library_keys": library_keys}
+
+
 def _read(kind, inputs, options, isolation):
     """The read *kind* of *inputs* (``reads.read``): in a process of its own
-    under *isolation*, else in this one, in the launch folder, as
-    :func:`_envelope_here` reads."""
+    under *isolation*, as the account the request names (:func:`_read_for`),
+    else in this one, in the launch folder, as :func:`_envelope_here`
+    reads."""
     from utk_curio.sandbox import reads
 
     if isolation is not None:
-        return reads.read(kind, inputs, options, isolation=isolation)
+        return reads.read(kind, inputs, options, isolation=isolation, **_read_for())
     with chdir_locked(os.environ.get('CURIO_LAUNCH_CWD')):
         return reads.read(kind, inputs, options)
 

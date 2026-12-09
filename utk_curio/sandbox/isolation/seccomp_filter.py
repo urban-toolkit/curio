@@ -187,10 +187,11 @@ def denying(seccomp, names):
     return filter_
 
 
-def drop_privileges(uid, gid):
-    """Become *uid* and *gid* for good, with no supplementary group: the
-    isolated child's drop (``child._drop_privileges``), and the exec
-    wrapper's, before it execs Node. An id that is None is not changed.
+def drop_privileges(uid, gid, groups=()):
+    """Become *uid* and *gid* for good, with the supplementary *groups* and
+    no other: the isolated child's drop (``child._drop_privileges``), and
+    the exec wrapper's, before it execs Node. An id that is None is not
+    changed.
 
     Groups first: ``setgroups`` and ``setgid`` need the privilege that
     ``setuid`` gives away, so the uid first would leave the process in root's
@@ -198,17 +199,18 @@ def drop_privileges(uid, gid):
     ids at once, and each of them is checked, with the group list. Raises
     OSError when the kernel refuses a call, or when one did not take.
     """
+    groups = sorted({int(group) for group in groups or ()})
     if gid is not None:
-        os.setgroups([])
+        os.setgroups(groups)
         os.setgid(gid)
     if uid is not None:
         os.setuid(uid)
-    took = (gid is None or (os.getresgid() == (gid,) * 3 and not os.getgroups())) and (
+    took = (gid is None or (os.getresgid() == (gid,) * 3 and sorted(set(os.getgroups())) == groups)) and (
         uid is None or os.getresuid() == (uid,) * 3
     )
     if not took:
         raise OSError(
-            f"the drop to uid {uid} and gid {gid} did not take: uids {os.getresuid()}, "
+            f"the drop to uid {uid}, gid {gid} and groups {groups} did not take: uids {os.getresuid()}, "
             f"gids {os.getresgid()}, groups {os.getgroups()}"
         )
 

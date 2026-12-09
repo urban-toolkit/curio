@@ -1500,13 +1500,15 @@ def _wrapper_names_a_read_in_a_child(value, session_id=None, saved_paths=None) -
     )
 
 
-def _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_paths, isolation):
+def _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_paths, isolation, *,
+                          user_key=None, library_keys=None):
     """``(inputs, text)``: a JavaScript node's inputs prepared in a process
-    of its own (``reads.read``, ``js.inputs``) under *isolation*, read as an
-    isolated Python node's are, and the JSON the run hands Node: *text*,
-    which is not parsed here, and *inputs*, ``{"input_k": True}`` for each
-    input that holds a value and None for one that holds none, as the read
-    answers. Text that holds anything but JSON's parts
+    of its own (``reads.read``, ``js.inputs``) under *isolation*, made for
+    the account *user_key* and those whose files it reads, *library_keys*,
+    read as an isolated Python node's are, and the JSON the run hands Node:
+    *text*, which is not parsed here, and *inputs*, ``{"input_k": True}``
+    for each input that holds a value and None for one that holds none, as
+    the read answers. Text that holds anything but JSON's parts
     (``js_inputs.inert_json``) is refused. Its read slot is given back
     before Node takes a JavaScript slot. Raises ``KeyError`` for an input
     that is not there for the run, and :class:`InputNotLoaded` for one
@@ -1520,7 +1522,7 @@ def _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_p
             "js.inputs",
             [reads.node_input(file_path, data_type, session_id=session_id, saved_paths=saved_paths)],
             {"slots": list(input_slots) if input_slots else None, "dataType": data_type or ""},
-            isolation=isolation,
+            isolation=isolation, user_key=user_key, library_keys=library_keys,
         )
     except (reads.ReadRefused, reads.ReadFailed) as failed:
         raise InputNotLoaded(failed) from None
@@ -1779,9 +1781,13 @@ def _js_dataset(art_id, node_type, session_id, read_isolation):
 
 
 def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, session_id=None, save_dataset=True,
-                    input_slots=None, saved_paths=None, read_isolation=None):
+                    input_slots=None, saved_paths=None, read_isolation=None, user_key=None, library_keys=None):
     """
     Execute user JavaScript code in an isolated Node.js subprocess.
+
+    user_key, library_keys: the account the run is for and those whose files
+    it reads for it, as ``/exec`` takes them: the process that prepares its
+    inputs runs as that account's system account (``reads.read``).
 
     file_path: the node's input, as :func:`execute_code` takes it.
 
@@ -1873,7 +1879,10 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
             if isolation is None:
                 load()
                 return None
-            return _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_paths, isolation)
+            return _js_inputs_in_a_child(
+                file_path, data_type, input_slots, session_id, saved_paths, isolation,
+                user_key=user_key, library_keys=library_keys,
+            )
 
         # A read's KeyError, or a read refused in words, fails the run as
         # execute_code's does: Node never starts, and the run says the words

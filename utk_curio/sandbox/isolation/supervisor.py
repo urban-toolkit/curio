@@ -261,8 +261,14 @@ def user_work_dir(shared_data_dir, user_key):
     it means relaxing that to 0711, and then every ``<key>/datasets/`` needs its
     own 0700 -- applied as users appear at runtime, not once at boot. That trades
     a closed cross-user read for a convenience. Here the property is identical:
-    per user, persistent, writable, owned by the execution user, and nothing
-    else is reachable through it.
+    per user, persistent, writable, and nothing else is reachable through it.
+
+    Where each account runs as a system account of its own (``accounts.py``),
+    the folder is that account's at ``0710``, and its runs work in the
+    ``work`` folder in it, its own alone (:func:`prepare_account_work_dir`);
+    its ``media`` folder beside ``work`` is where the runs of the editors it
+    invited read its cached files by name. Elsewhere it is the execution
+    user's, and its runs work in it.
     """
     return os.path.join(scratch_root(shared_data_dir), exec_folders.USERS, str(user_key))
 
@@ -366,19 +372,32 @@ def prepare_user_work_dir(path, *, exec_uid=None):
     )
 
 
-def make_scratch_dir(shared_data_dir, *, exec_uid=None):
+def prepare_account_work_dir(path, uid):
+    """Make the folder of an account, *path* (:func:`user_work_dir`), ready
+    for a run of its system account *uid*, where each account runs as one of
+    its own, and return the folder the run works in: the account's ``work``
+    folder in it, with the ``docs`` link :func:`prepare_user_work_dir`
+    gives (``exec_folders.prepare_account_work``)."""
+    docs = shipped.path("docs")
+    return exec_folders.prepare_account_work(path, uid, docs=str(docs) if docs.is_dir() else None)
+
+
+def make_scratch_dir(shared_data_dir, *, exec_uid=None, exec_gid=None):
     """Create a private scratch directory for one execution, and return its
     path for the run's request.
 
-    0700, and owned by the execution user when we are root and one was
-    configured. Group and other get nothing: two concurrent executions may
-    belong to different Curio users, and while both children run as the same
-    uid (so this is not a boundary between them), there is no reason to widen
-    it further. A new folder of a random name in :func:`scratch_root`, made
-    and handed over by descriptor (``exec_folders.new_folder``).
+    0700, and owned by the account the run switches to, *exec_uid* and
+    *exec_gid*, when this process can hand folders over and one was
+    configured. Group and other get nothing. A new folder of a random name in
+    :func:`scratch_root`, made and handed over by descriptor
+    (``exec_folders.new_folder``).
     """
-    owner = exec_uid if exec_uid is not None and hasattr(os, "getuid") and os.getuid() == 0 else None
-    folder, path = exec_folders.new_folder(exec_folders.scratch_base(shared_data_dir), "exec-", owner=owner)
+    hands_over = hasattr(os, "getuid") and os.getuid() == 0
+    owner = exec_uid if exec_uid is not None and hands_over else None
+    group = exec_gid if exec_gid is not None and hands_over else None
+    folder, path = exec_folders.new_folder(
+        exec_folders.scratch_base(shared_data_dir), "exec-", owner=owner, group=group,
+    )
     folder.close()
     return path
 

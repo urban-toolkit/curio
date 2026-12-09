@@ -408,6 +408,12 @@ class Zygote:
             connection.close()
             return
 
+        refused = self._refusal(request)
+        if refused:
+            _reply(connection, {"error": refused})
+            connection.close()
+            return
+
         place = self._take_place((request.get("limits") or {}).get("memory_mb"))
         try:
             pid = self._fork_child(request, selector, connection, place, descriptors)
@@ -574,8 +580,7 @@ class Zygote:
         child.main(
             request,
             namespace_factory,
-            uid=self.uid,
-            gid=self.gid,
+            **self._run_as(request),
             require_seccomp=self.require_seccomp,
             zygote_pid=zygote_pid,
             place=place.path if place is not None else None,
@@ -583,6 +588,37 @@ class Zygote:
         )
         os._exit(70)  # unreachable; child.main always exits
         return None
+
+    # -- each account's system account --------------------------------------
+
+    def _accounts_apply(self):
+        """Whether each run switches to the system account of the account it
+        serves (``accounts.py``): an execution account is set, and this
+        zygote can switch accounts."""
+        return self.uid is not None and os.getuid() == 0
+
+    def _refusal(self, request):
+        """Why nothing runs for *request*, in words, or None. Where accounts
+        apply (:meth:`_accounts_apply`), a request must name a system
+        account of the accounts' range to switch to, read or node run alike
+        (``accounts.refusal``). Only this server reaches the socket; the
+        request is checked all the same."""
+        if not self._accounts_apply():
+            return None
+        from utk_curio.sandbox.isolation import accounts
+
+        identity = request.get("identity") if isinstance(request, dict) else None
+        reason = accounts.refusal(identity, execution=(self.uid, self.gid))
+        return f"nothing runs for this request: {reason}" if reason else None
+
+    def _run_as(self, request):
+        """The ids the child of *request* switches to: where accounts apply,
+        the ones it names, checked (:meth:`_refusal`), with their groups;
+        else the execution account's, with no group, or none."""
+        if not self._accounts_apply():
+            return {"uid": self.uid, "gid": self.gid, "groups": None}
+        identity = request["identity"]
+        return {"uid": identity["uid"], "gid": identity["gid"], "groups": list(identity["groups"])}
 
     def _reap_children(self):
         """Report every child that has exited since the last pass.

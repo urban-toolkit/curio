@@ -247,9 +247,17 @@ def isolated_dropped(request, tmp_path_factory, monkeypatch):
         release_connection()
 
 
+#: The account a run of ``isolated_dropped`` serves when it names none: there
+#: each account runs as a system account of its own, and a run that names no
+#: account does not run (``runner.NO_ACCOUNT_WORDS``).
+DROPPED_KEY = "41"
+
+
 def run_isolated(config, code, **kwargs):
     from utk_curio.sandbox.isolation import runner
 
+    if runner.accounts_apply(config):
+        kwargs.setdefault("user_key", DROPPED_KEY)
     return runner.execute_isolated(
         code, "", "curio.builtin/python-computation", "",
         save_dataset=False, config=config, **kwargs
@@ -435,9 +443,10 @@ def test_what_a_node_writes_survives_to_the_next_execution(isolated, workspace):
 def test_one_user_does_not_land_in_anothers_directory(isolated, workspace):
     """Separate directories.
 
-    Not an OS-enforced boundary: every child runs as the same uid, so this
-    keeps users' files apart by construction, not against a determined node.
-    Session scoping in the parent is what actually separates their data.
+    With no execution account, as here, every child runs as the server's own
+    account, so this keeps users' files apart by construction alone. Where
+    each account runs as a system account of its own, the system keeps them
+    apart too (``test_isolation_accounts.py``).
     """
     run_isolated(
         isolated,
@@ -1826,14 +1835,15 @@ _EVERY_CGROUP_WRITE = r'''
 
 
 def test_the_execution_user_can_neither_write_nor_join_a_cgroup(isolated_dropped):
-    """As ``curio-exec``, a node changes no limit, its own neither, moves into
-    no other cgroup and makes none: every cgroup file is root's, and every
+    """As the system account of the account it serves, with ``curio-exec``'s
+    group, a node changes no limit, its own neither, moves into no other
+    cgroup and makes none: every cgroup file is the server's own, and every
     folder ``0755``, whatever the umask the stack runs under."""
-    import pwd
+    from utk_curio.sandbox.isolation import accounts
 
     _require_places()
     seen = _ran_in(isolated_dropped, _EVERY_CGROUP_WRITE)
-    assert seen["uid"] == pwd.getpwnam(EXEC_USER).pw_uid, seen
+    assert seen["uid"] == accounts.uid_of(DROPPED_KEY), seen
     _own_place(seen["cgroup"])
     allowed = {name: answer for name, answer in seen.items()
                if name not in ("cgroup", "uid") and answer in ("written", "made")}
