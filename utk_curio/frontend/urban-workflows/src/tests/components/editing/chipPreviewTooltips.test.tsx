@@ -386,8 +386,7 @@ describe("a chip's preview in the one Curio tooltip", () => {
       resize.report(card);
       await advance(FRAME);
       // Placed again, all of it above the chip. Grown down from where it was,
-      // it would cover the chip and the pointer, which would leave the editor
-      // for the card, and the editor would hide its tooltip.
+      // it would cover the chip it describes.
       expect([card.style.left, card.style.top]).toEqual(["198px", "174px"]);
       expect(card.dataset.placement).toBe("top");
 
