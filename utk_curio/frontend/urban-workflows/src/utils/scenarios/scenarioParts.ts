@@ -8,7 +8,7 @@
  * - `context`, its Shared context: the nodes upstream of it, outside every
  *   scenario's box, that it keeps (`scenarioSets.ts`);
  * - `outcomes`, its Shared outcomes: the nodes downstream of it, outside every
- *   box, that it keeps;
+ *   box, that it keeps and still feeds;
  * - `boundary`, the nodes whose output crosses into it, or into one of its
  *   shared outcomes from outside every box and every shared outcome: the
  *   context a drop brings as data.
@@ -63,10 +63,11 @@ export function liveScenarios(scenarios: readonly Scenario[], nodes: readonly { 
 }
 
 /**
- * The parts of *scenario*, one of the dataflow's *scenarios*. A node of a box
- * is never in its context or outcomes; a list the scenario does not keep, and
- * an outcomes list left empty, read as what a save keeps for it
- * (`keptContextOutcomes`): the one Curio infers.
+ * The parts of *scenario*, one of the dataflow's *scenarios*, each list as a
+ * save keeps it (`keptContextOutcomes`). A node of a box is never in its
+ * context or outcomes, and its outcomes hold only what it feeds; a list the
+ * scenario does not keep, and an outcomes list left empty, read as the one
+ * Curio infers. Every other scenario's outcomes are read the same way.
  */
 export function scenarioParts(
   scenario: Scenario,
@@ -84,14 +85,25 @@ export function scenarioParts(
   const { context, outcomes } = keptContextOutcomes({ ...scenario, nodes: own }, order, links, boxed);
 
   const outcomeSet = new Set(outcomes);
-  const everyOutcome = new Set([...outcomes, ...scenarios.flatMap((s) => s.outcomes ?? [])]);
+  // Every scenario's shared outcomes as a save keeps them, read only when a
+  // node outside every box feeds one of this scenario's.
+  let everyOutcome: Set<string> | null = null;
+  const isAnOutcome = (id: string) => {
+    everyOutcome ??= new Set([
+      ...outcomes,
+      ...scenarios.flatMap((s) =>
+        keptContextOutcomes({ ...s, nodes: s.nodes.filter((n) => known.has(n)) }, order, links, boxed).outcomes,
+      ),
+    ]);
+    return everyOutcome.has(id);
+  };
   const boundary = new Set<string>();
   const readInside = new Set<string>();
   const readOutside = new Set<string>();
   for (const edge of links) {
     if (members.has(edge.source)) (members.has(edge.target) ? readInside : readOutside).add(edge.source);
     if (members.has(edge.target) && !members.has(edge.source)) boundary.add(edge.source);
-    else if (outcomeSet.has(edge.target) && !boxed.has(edge.source) && !everyOutcome.has(edge.source)) {
+    else if (outcomeSet.has(edge.target) && !boxed.has(edge.source) && !isAnOutcome(edge.source)) {
       boundary.add(edge.source);
     }
   }

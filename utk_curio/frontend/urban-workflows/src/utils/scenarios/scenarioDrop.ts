@@ -26,7 +26,7 @@ import type { ScenarioCopyOutput, ScenarioCopyPlan } from "../../services/scenar
 import { duplicateSelection, lineageOf, type SpecEdge, type SpecNode } from "./duplicateSelection";
 import { nextScenarioColor, uniqueSetName } from "./scenarioEdits";
 import type { Scenario, ScenarioSet } from "./scenarioModel";
-import { newSetId } from "./scenarioSets";
+import { keptContextOutcomes, newSetId } from "./scenarioSets";
 
 /** Kept in sync with `NodeType.DATA_LOADING`. */
 const DATA_LOADING_TYPE = "curio.builtin/data-loading";
@@ -150,10 +150,16 @@ export function planScenarioDrop(
 
   // The copy of its set here, and its nodes by the node of the source each
   // copies: its scenarios' nodes, the context it brought, and the shared
-  // outcomes that landed.
+  // outcomes that landed, each list as a save keeps it here
+  // (`keptContextOutcomes`): an outcome a scenario no longer feeds is none.
   const copySet = setCopyOf(from, sets);
   const inCopy = copySet ? scenarios.filter((s) => s.set === copySet.id) : [];
-  const held = new Set(inCopy.flatMap((s) => [...s.nodes, ...(s.context ?? []), ...(s.outcomes ?? [])]));
+  const liveIds = live.nodes.map((node) => node.id);
+  const boxed = scenarios.flatMap((s) => s.nodes);
+  const held = new Set(inCopy.flatMap((s) => {
+    const { context, outcomes } = keptContextOutcomes(s, liveIds, live.edges, boxed);
+    return [...s.nodes, ...context, ...outcomes];
+  }));
   const copyOf = new Map<string, SpecNode>();
   const loaderFor = new Map<string, SpecNode>();
   for (const node of live.nodes) {

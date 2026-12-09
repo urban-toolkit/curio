@@ -9,7 +9,7 @@ which reads the live canvas. For one scenario of a dataflow:
 * ``context``, its Shared context: the nodes upstream of it, outside every
   scenario's box, that it keeps (``projects/scenario_sets.py``);
 * ``outcomes``, its Shared outcomes: the nodes downstream of it, outside every
-  box, that it keeps;
+  box, that it keeps and still feeds;
 * ``boundary``, the nodes whose output crosses into it, or into one of its
   shared outcomes from outside every box and every shared outcome: the
   context a drop brings as data.
@@ -82,10 +82,12 @@ def scenario_parts(scenario: dict, nodes: list[dict], edges: list[dict], scenari
     *scenario*, one of the dataflow's *scenarios*, as ids of *nodes*: its own
     nodes and its last nodes in its order, the rest in the dataflow's.
 
-    A node that is not among *nodes* is left out, and so is a node of a box
-    from its context and outcomes. A context or outcomes list the scenario does
-    not keep, and an outcomes list left empty, read as what a save keeps for
-    it (``kept_context_outcomes``): the one Curio infers.
+    Each list reads as a save keeps it (``kept_context_outcomes``). A node
+    that is not among *nodes* is left out, and so is a node of a box from its
+    context and outcomes, and a node it no longer feeds from its outcomes. A
+    context or outcomes list the scenario does not keep, and an outcomes list
+    left empty, read as the one Curio infers. Every other scenario's outcomes
+    are read the same way.
     """
     by_id = {n["id"]: n for n in nodes}
     order = [n["id"] for n in nodes]
@@ -103,9 +105,21 @@ def scenario_parts(scenario: dict, nodes: list[dict], edges: list[dict], scenari
     kept = kept_context_outcomes({**scenario, "nodes": own}, order, links, boxed)
 
     outcomes = set(kept["outcomes"])
-    every_outcome = outcomes | {
-        i for s in scenarios for i in s.get("outcomes") or [] if isinstance(i, str)
-    }
+    # Every scenario's shared outcomes as a save keeps them, read only when a
+    # node outside every box feeds one of this scenario's.
+    every_outcome: set[str] | None = None
+
+    def is_an_outcome(node_id: str) -> bool:
+        nonlocal every_outcome
+        if every_outcome is None:
+            every_outcome = outcomes | {
+                i for s in scenarios
+                for i in kept_context_outcomes(
+                    {**s, "nodes": [n for n in s.get("nodes") or [] if n in by_id]}, order, links, boxed,
+                )["outcomes"]
+            }
+        return node_id in every_outcome
+
     boundary: set[str] = set()
     read_inside: set[str] = set()
     read_outside: set[str] = set()
@@ -115,7 +129,7 @@ def scenario_parts(scenario: dict, nodes: list[dict], edges: list[dict], scenari
             (read_inside if target in members else read_outside).add(source)
         if target in members and source not in members:
             boundary.add(source)
-        elif target in outcomes and source not in boxed and source not in every_outcome:
+        elif target in outcomes and source not in boxed and not is_an_outcome(source):
             boundary.add(source)
     return {
         "nodes": own,

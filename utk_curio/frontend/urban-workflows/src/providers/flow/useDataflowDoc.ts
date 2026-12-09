@@ -515,7 +515,8 @@ export interface DataflowDocDeps {
     takeDataflowFields: (fields: Fields, nodeIds: string[], edges?: Fields[]) => void;
     /** Each scenario's outcomes as the canvas's write keeps them (*saved*),
      *  set without marking the dataflow Unsaved: an empty list the write
-     *  filled with what its scenario feeds, as every other tab takes it. */
+     *  filled with what its scenario feeds, or a list it cut to the nodes its
+     *  scenario still feeds, as every other tab takes it. */
     takeFilledOutcomes?: (saved: Scenario[]) => void;
     /** Run *apply* with nothing it does marking the dataflow Unsaved. */
     quietly: <T>(apply: () => T) => T;
@@ -639,8 +640,8 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
         if (!bound || !latest.current.canWrite) return;
         if (latest.current.loadedDataflowRef?.current?.epoch !== bound.epoch) return;
         const target = canvasTrill();
-        // An empty outcomes list the write fills (`normalizeScenarioSets`) is
-        // this canvas's too, as the doc brings it to every other tab.
+        // An outcomes list the write fills or cuts (`normalizeScenarioSets`)
+        // is this canvas's too, as the doc brings it to every other tab.
         latest.current.takeFilledOutcomes?.(target.scenarios as Scenario[]);
         const last = writerBaseRef.current;
         writerBaseRef.current = target;

@@ -14,10 +14,12 @@ proposes for them, which the person then edits.
   scenario's nodes, never into another scenario's box and never along an
   Interaction link.
 * :func:`kept_context_outcomes` is the lists a save keeps for a scenario: a
-  list it gives, cut to the nodes outside every box, or the inferred one when
-  it gives none. An outcomes list that is empty once cut takes the inferred
-  one too, so it fills with what the scenario feeds once it feeds something,
-  and a list someone picked stays as picked.
+  context list it gives, cut to the nodes outside every box, an outcomes list
+  it gives, cut to what the scenario feeds now, or the inferred one when it
+  gives none. An outcomes list that is empty once cut takes the inferred one
+  too, so it fills with what the scenario feeds once it feeds something, and
+  a list someone picked stays as picked but for a node the scenario no longer
+  feeds, which each save drops.
 * :func:`group_into_sets` puts scenarios that share a context or outcome
   node in one set.
 * :func:`normalize_scenario_sets` is what a spec keeps: every scenario with a
@@ -81,26 +83,27 @@ def infer_context_outcomes(
 
 def kept_context_outcomes(scenario: dict, node_ids: list[str], edges: list[dict], boxed: Iterable[str]) -> dict:
     """``{"context", "outcomes"}`` a save keeps for *scenario*, in the order
-    of *node_ids*: each list it gives, cut to the nodes of *node_ids* outside
-    *boxed* (the nodes of every scenario's box); a list it does not give, and
-    an outcomes list that is empty once cut, the one Curio infers
-    (:func:`infer_context_outcomes`). So an empty outcomes list takes what the
-    scenario feeds, and stays empty while it feeds nothing; a list that keeps
-    a node stays as given. Kept again, either list is as it was."""
-    known = set(node_ids)
+    of *node_ids*. A context list it gives is cut to the nodes of *node_ids*
+    outside *boxed* (the nodes of every scenario's box). An outcomes list it
+    gives is cut to the nodes the scenario feeds now, the ones Curio infers
+    (:func:`infer_context_outcomes`), so each save drops a node it no longer
+    feeds, picked or filled. A list it does not give, and an outcomes list
+    that is empty once cut, is the one Curio infers: an empty outcomes list
+    takes what the scenario feeds, and stays empty while it feeds nothing.
+    Kept again, either list is as it was."""
     boxed_set = set(boxed)
-    inferred = None
+    inferred = infer_context_outcomes(scenario.get("nodes") or [], node_ids, edges, boxed_set)
     out: dict = {}
-    for key in ("context", "outcomes"):
-        given = scenario.get(key)
-        if isinstance(given, list):
-            keep = {n for n in given if isinstance(n, str)}
-            out[key] = [n for n in node_ids if n in keep and n not in boxed_set and n in known]
-            if out[key] or key == "context":
-                continue
-        if inferred is None:
-            inferred = infer_context_outcomes(scenario.get("nodes") or [], node_ids, edges, boxed_set)
-        out[key] = inferred[key]
+    given = scenario.get("context")
+    if isinstance(given, list):
+        keep = {n for n in given if isinstance(n, str)}
+        out["context"] = [n for n in node_ids if n in keep and n not in boxed_set]
+    else:
+        out["context"] = inferred["context"]
+    given = scenario.get("outcomes")
+    picked = {n for n in given if isinstance(n, str)} if isinstance(given, list) else set()
+    # What it feeds is in the order of node_ids, outside every box.
+    out["outcomes"] = [n for n in inferred["outcomes"] if n in picked] or inferred["outcomes"]
     return out
 
 
@@ -198,11 +201,11 @@ def normalize_scenario_sets(
     *scenarios* are already normalized (``normalize_scenarios``). A scenario
     without a ``context`` or ``outcomes`` list gets the inferred one; the
     lists it has keep only nodes of the dataflow outside every box, in the
-    dataflow's order, and an outcomes list left empty takes the inferred one
-    (:func:`kept_context_outcomes`). A scenario whose ``set`` is not one of
-    *raw_sets* is grouped with the others like it (:func:`group_into_sets`)
-    into a new set, named after the dataflow when it is the only one. A set
-    no scenario names is dropped.
+    dataflow's order, its outcomes only the nodes it feeds, and an outcomes
+    list left empty takes the inferred one (:func:`kept_context_outcomes`).
+    A scenario whose ``set`` is not one of *raw_sets* is grouped with the
+    others like it (:func:`group_into_sets`) into a new set, named after the
+    dataflow when it is the only one. A set no scenario names is dropped.
     """
     boxed = {n for s in scenarios for n in s.get("nodes") or []}
     filled = [{**s, **kept_context_outcomes(s, node_ids, edges, boxed)} for s in scenarios]

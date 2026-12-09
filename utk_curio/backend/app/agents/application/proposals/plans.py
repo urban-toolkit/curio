@@ -41,6 +41,7 @@ from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.collaboration import doc_mapping
 from utk_curio.backend.app.collaboration import history
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.projects import scenario_sets
 from utk_curio.backend.app.scenario_catalog.domain.duplicate_scenario import placed_nodes
 
 log = logging.getLogger(__name__)
@@ -1177,7 +1178,35 @@ def _filled_by_the_plan(before: dict, then: dict, change: dict) -> dict:
     return filled
 
 
-def _outside_the_plan(dataflow: dict, change: dict, wrote: set, filled: dict | None = None) -> dict:
+def _outcomes_on(flow: dict, now: dict) -> dict:
+    """*flow* with each scenario's outcomes as a save keeps them on the
+    connections *now* has (``scenario_sets.kept_context_outcomes``), on
+    *flow*'s own nodes, boxes and order: a node a change of connections since
+    left its scenario no longer feeding drops from its list, as each save
+    drops it, and a list that loses every node takes what it still feeds.
+    Only a node a list names drops: an empty list stays empty, and a node of
+    a list that *now* no longer has stays, as a deleted node is no change of
+    connections."""
+    scenarios = flow.get("scenarios")
+    if not isinstance(scenarios, list):
+        return flow
+    order = [n.get("id") for n in flow.get("nodes") or [] if isinstance(n, dict) and isinstance(n.get("id"), str)]
+    present = {n.get("id") for n in now.get("nodes") or [] if isinstance(n, dict)}
+    edges = [e for e in now.get("edges") or [] if isinstance(e, dict)]
+    boxed = {i for s in scenarios if isinstance(s, dict) for i in s.get("nodes") or [] if isinstance(i, str)}
+    read = []
+    for scenario in scenarios:
+        given = scenario.get("outcomes") if isinstance(scenario, dict) else None
+        if isinstance(given, list) and given:
+            kept = set(scenario_sets.kept_context_outcomes(scenario, order, edges, boxed)["outcomes"])
+            gone = {n for n in given if n not in present}
+            scenario = {**scenario, "outcomes": [n for n in order if n in kept or n in gone]}
+        read.append(scenario)
+    return {**flow, "scenarios": read}
+
+
+def _outside_the_plan(dataflow: dict, change: dict, wrote: set, filled: dict | None = None, *,
+                      now: dict | None = None) -> dict:
     """What of *dataflow* must still be as the plan left it for its Undo to go
     ahead, since the Undo puts it back: its nodes but the plan's own, its
     connections but those the plan drew or that touch its nodes, and the
@@ -1187,11 +1216,19 @@ def _outside_the_plan(dataflow: dict, change: dict, wrote: set, filled: dict | N
     the goal, the Undo leaves as they are now (:func:`_undo_plan`): a change to
     such a field holds it back only when the put-back would change it, as a
     scenario made after the plan that holds one of its nodes
-    (``history.KeptWouldChange``)."""
+    (``history.KeptWouldChange``).
+
+    Each scenario's outcomes are read on the connections of *now*, the
+    dataflow the other side of the comparison is, when given
+    (:func:`_outcomes_on`): what a save drops from a list after a plan's
+    connection is deleted, which follows the change of connections alone,
+    never holds the Undo back by itself, as the connection does not."""
     own = set(change.get("nodeIds") or [])
     own_edges = set(change.get("edgeIds") or [])
     own_scenarios = set(change.get("scenarioIds") or [])
     flow = doc_mapping.owned(dataflow)
+    if now is not None:
+        flow = _outcomes_on(flow, doc_mapping.owned(now))
     out = {key: value for key, value in flow.items() if key in wrote and key != "scenarios"}
     out["nodes"] = {n.get("id"): n for n in flow.get("nodes") or [] if isinstance(n, dict) and n.get("id") not in own}
     out["edges"] = {
@@ -1224,7 +1261,8 @@ def _only_the_plan_between(user_key: str, project_id: str, earlier: dict, later:
         return False
     left, found = flows
     fields = (set(left) | set(found)) - _ONE_BY_ONE
-    return _outside_the_plan(left, change, fields) == _outside_the_plan(found, change, fields)
+    return (_outside_the_plan(left, change, fields, now=found)
+            == _outside_the_plan(found, change, fields, now=found))
 
 
 #: The version of the dataflow as it is that a plan's Undo anyway makes first,
@@ -1440,7 +1478,9 @@ def _undo_read(user_key: str, project_id: str, change: dict, by: dict, label: st
     filled = _filled_by_the_plan(before, then, change) if "scenarios" in wrote else {}
     if filled:
         wrote.discard("scenarios")
-    if _outside_the_plan(then, change, wrote, filled) != _outside_the_plan(current, change, wrote, filled):
+    # Both read each scenario's outcomes on the connections there are now.
+    if (_outside_the_plan(then, change, wrote, filled, now=current)
+            != _outside_the_plan(current, change, wrote, filled, now=current)):
         raise _changed_after(points[steps[-1] + 1:], change_id)
     goal_back = "goalSet" in change and current.get("task") == change["goalSet"]
     # Each field the plan did not write stays as it is now; the goal by its own rule.
