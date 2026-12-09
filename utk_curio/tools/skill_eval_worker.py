@@ -525,6 +525,27 @@ _SERVER_FAILED = frozenset({
 #: The SDKs' own errors for a call that failed as it was sent, which an SDK
 #: raises from the error that failed it, whatever it was.
 _SDK_CONNECTION = frozenset({"APIConnectionError", "APITimeoutError"})
+#: The errors that say a call is not to be made again, by their class's name
+#: or a base's: a server that stopped sending, a call Stop or the clock ended.
+_NOT_AGAIN = frozenset({providers.ServerStoppedSending.__name__, providers.CallEnded.__name__})
+#: The errors, by their class's name or a base's, that say a connection was
+#: lost, refused or timed out, a reply cut short before the model finished
+#: among them.
+_LOST = frozenset({ConnectionError.__name__, TimeoutError.__name__, providers.ReplyCutShort.__name__})
+
+
+def _said_by(kinds: set | frozenset) -> bool | None:
+    """Whether an error of *kinds*, the names of its class and of the class's
+    bases, says its model's server failed a call (:func:`_server_failed`):
+    True or False, or None for an SDK's own connection error, which the error
+    it was raised from says."""
+    if kinds & _NOT_AGAIN:
+        return False
+    if kinds & (_SERVER_FAILED | _LOST):
+        return True
+    if kinds & _SDK_CONNECTION:
+        return None
+    return False
 
 
 def _server_failed(failure: BaseException | None) -> bool:
@@ -534,9 +555,11 @@ def _server_failed(failure: BaseException | None) -> bool:
     reply it ended before the model finished among them, which the HTTP
     library says by the kind of its error (:data:`_SERVER_FAILED`). An SDK's
     own connection error is read by the error it was raised from, which says
-    whose failure it was; one raised from none is a connection the SDK lost.
-    A 4xx it answered for a request it refused, such as one too long, is not
-    one, nor is a server that stopped sending
+    whose failure it was, by its kind (:func:`_said_by`), on it or, once a
+    call that sent a key had it scrubbed off, by the kinds it kept
+    (``providers.cause_kinds``); one raised from none is a connection the SDK
+    lost. A 4xx it answered for a request it refused, such as one too long,
+    is not one, nor is a server that stopped sending
     (``providers.ServerStoppedSending``), whose new try would only wait out
     its silence again, a call Stop or the clock ended
     (``providers.CallEnded``), or any error of Curio's own, a request the
@@ -544,19 +567,19 @@ def _server_failed(failure: BaseException | None) -> bool:
     seen: set[int] = set()
     while failure is not None and id(failure) not in seen:
         seen.add(id(failure))
-        if isinstance(failure, (providers.ServerStoppedSending, providers.CallEnded)):
-            return False
-        status = providers._status_code_of(failure)
-        if status is not None:
-            return status >= 500 or status in _TRY_AGAIN
-        if isinstance(failure, (ConnectionError, TimeoutError, providers.ReplyCutShort)):
-            return True
         kinds = {klass.__name__ for klass in type(failure).__mro__}
-        if kinds & _SERVER_FAILED:
-            return True
-        if not kinds & _SDK_CONNECTION:
-            return False
+        if not kinds & _NOT_AGAIN:
+            status = providers._status_code_of(failure)
+            if status is not None:
+                return status >= 500 or status in _TRY_AGAIN
+        said = _said_by(kinds)
+        if said is not None:
+            return said
         if failure.__cause__ is None:
+            for raised_from in providers.cause_kinds(failure):
+                said = _said_by(set(raised_from))
+                if said is not None:
+                    return said
             return True
         failure = failure.__cause__
     return False

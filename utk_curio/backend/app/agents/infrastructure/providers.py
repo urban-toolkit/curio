@@ -463,6 +463,42 @@ def _call_keys(config: ProviderConfig):
     return sink_keys.keys(also={"llm-api-key": api_key} if isinstance(api_key, str) and api_key else None)
 
 
+#: The attribute on which a failure a call that sent keys raised keeps the
+#: kinds of the errors it was raised from (:func:`cause_kinds`).
+_CAUSE_KINDS = "curio_cause_kinds"
+
+
+def _without_keys(exc: Exception, keys) -> Exception:
+    """*exc*, what a call that sent *keys* raised, holding none of them
+    (``sink_keys.failure_without``), which takes off the errors it was raised
+    from, words and all, and keeping their kinds alone (:func:`cause_kinds`),
+    read before."""
+    kinds = []
+    seen = {id(exc)}
+    cause = exc.__cause__
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        kinds.append(tuple(klass.__name__ for klass in type(cause).__mro__))
+        cause = cause.__cause__
+    failure = sink_keys.failure_without(exc, keys)
+    try:
+        setattr(failure, _CAUSE_KINDS, tuple(kinds))
+    except Exception:  # a failure that takes no attribute keeps no kinds: read as raised from none
+        pass
+    return failure
+
+
+def cause_kinds(failure: BaseException | None) -> tuple[tuple[str, ...], ...]:
+    """The kinds of the errors *failure*, what a model call that sent a key
+    raised, was raised from, the nearest first, though the key's scrub took
+    those errors off it: each the names of its class and of the class's
+    bases, nearest first, and nothing of its words. Empty for any other
+    failure, whose errors it was raised from are still on it
+    (``__cause__``)."""
+    kinds = getattr(failure, _CAUSE_KINDS, ())
+    return kinds if isinstance(kinds, tuple) else ()
+
+
 #: The longest texts of models' requests kept scrubbed, by the scrubber and
 #: the text, so a conversation's earlier messages are scrubbed once: the
 #: shortest are scrubbed again, and :data:`_READ_CHARS` bounds the rest.
@@ -1495,7 +1531,8 @@ def run_chat_turn(
 
     The model reads no saved key: every text of *messages* is scrubbed of
     the call's own key, this Curio's and the scope's (:func:`_call_keys`),
-    as is what it raises, whole, before anything cuts it.
+    as is what it raises, whole, before anything cuts it, which keeps of the
+    errors it was raised from their kinds alone (:func:`cause_kinds`).
     """
     keys = _call_keys(config)
     messages = _as_read(messages, keys)
@@ -1518,7 +1555,7 @@ def run_chat_turn(
                 raise ReplySchemaRefused(keys.text(_redacted(exc, config))) from cause
         if not keys:
             raise
-        raise sink_keys.failure_without(exc, keys) from None
+        raise _without_keys(exc, keys) from None
 
 
 def _run_chat_turn(
@@ -2374,7 +2411,7 @@ def stream_chat_turn(
                 raise NativeToolsRefused(keys.text(_redacted(exc, config))) from (None if keys else exc)
             if not keys:
                 raise
-            raise sink_keys.failure_without(exc, keys) from None
+            raise _without_keys(exc, keys) from None
         finally:
             events.close()
 

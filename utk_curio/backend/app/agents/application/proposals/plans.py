@@ -41,7 +41,6 @@ from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.collaboration import doc_mapping
 from utk_curio.backend.app.collaboration import history
 from utk_curio.backend.app.agents.domain import agent_text
-from utk_curio.backend.app.projects import scenario_sets
 from utk_curio.backend.app.scenario_catalog.domain.duplicate_scenario import placed_nodes
 
 log = logging.getLogger(__name__)
@@ -1209,33 +1208,6 @@ def _outcomes_by_the_plan(before: dict, then: dict, change: dict) -> dict:
     return lists
 
 
-def _outcomes_on(flow: dict, now: dict) -> dict:
-    """*flow* with each scenario's outcomes as a save keeps them on the
-    connections *now* has (``scenario_sets.kept_context_outcomes``), on
-    *flow*'s own nodes, boxes and order: a node a change of connections since
-    left its scenario no longer feeding drops from its list, as each save
-    drops it, and a list that loses every node takes what it still feeds.
-    Only a node a list names drops: an empty list stays empty, and a node of
-    a list that *now* no longer has stays, as a deleted node is no change of
-    connections."""
-    scenarios = flow.get("scenarios")
-    if not isinstance(scenarios, list):
-        return flow
-    order = [n.get("id") for n in flow.get("nodes") or [] if isinstance(n, dict) and isinstance(n.get("id"), str)]
-    present = {n.get("id") for n in now.get("nodes") or [] if isinstance(n, dict)}
-    edges = [e for e in now.get("edges") or [] if isinstance(e, dict)]
-    boxed = {i for s in scenarios if isinstance(s, dict) for i in s.get("nodes") or [] if isinstance(i, str)}
-    read = []
-    for scenario in scenarios:
-        given = scenario.get("outcomes") if isinstance(scenario, dict) else None
-        if isinstance(given, list) and given:
-            kept = set(scenario_sets.kept_context_outcomes(scenario, order, edges, boxed)["outcomes"])
-            gone = {n for n in given if n not in present}
-            scenario = {**scenario, "outcomes": [n for n in order if n in kept or n in gone]}
-        read.append(scenario)
-    return {**flow, "scenarios": read}
-
-
 def _outside_the_plan(dataflow: dict, change: dict, wrote: set, outcomes: dict | None = None, *,
                       now: dict | None = None) -> dict:
     """What of *dataflow* must still be as the plan left it for its Undo to go
@@ -1247,20 +1219,22 @@ def _outside_the_plan(dataflow: dict, change: dict, wrote: set, outcomes: dict |
     the plan did not write, and the goal, the Undo leaves as they are now
     (:func:`_undo_plan`): a change to such a field holds it back only when
     the put-back would change it, as a scenario made after the plan that
-    holds one of its nodes, or an outcomes list that names a node only the
-    plan's connections feed (``history.KeptWouldChange``).
+    holds one of its nodes, or an outcomes list someone picked that names a
+    node only the plan's connections feed (``history.KeptWouldChange``).
 
-    Each scenario's outcomes are read on the connections of *now*, the
-    dataflow the other side of the comparison is, when given
-    (:func:`_outcomes_on`): what a save drops from a list after a plan's
-    connection is deleted, which follows the change of connections alone,
-    never holds the Undo back by itself, as the connection does not."""
+    Each scenario's outcomes list is read as a save keeps it on *now*, the
+    dataflow the other side of the comparison is, when given: its nodes,
+    connections and boxes (``history.outcomes_read``), on both sides alike.
+    So what a save did to a list since the plan, a node it dropped once the
+    scenario no longer fed it, a deleted node among them, or what it filled
+    an empty list with once the scenario fed something, never holds the Undo
+    back by itself, and a list someone picked otherwise does."""
     own = set(change.get("nodeIds") or [])
     own_edges = set(change.get("edgeIds") or [])
     own_scenarios = set(change.get("scenarioIds") or [])
     flow = doc_mapping.owned(dataflow)
     if now is not None:
-        flow = _outcomes_on(flow, doc_mapping.owned(now))
+        flow = history.outcomes_read(flow, doc_mapping.owned(now))
     out = {key: value for key, value in flow.items() if key in wrote and key != "scenarios"}
     out["nodes"] = {n.get("id"): n for n in flow.get("nodes") or [] if isinstance(n, dict) and n.get("id") not in own}
     out["edges"] = {
@@ -1286,8 +1260,12 @@ def _only_the_plan_between(user_key: str, project_id: str, earlier: dict, later:
     connection to them, as :func:`_outside_the_plan` leaves them out. So an
     open tab's write into a node the plan just added, a setting its canvas
     gives the node, code typed there or a connection drawn to it, is the
-    plan's; a change to any other node or connection, or to a field of the
-    dataflow, is not."""
+    plan's, and so is what that write's save did to an outcomes list, such
+    as filling an empty one with the node a connection drawn to it made its
+    scenario feed: both sides read each list as a save keeps it on the
+    dataflow *later* found (``history.outcomes_read``). A change to any
+    other node or connection, or to a field of the dataflow, a list someone
+    picked among them, is not."""
     flows = history.between(user_key, project_id, earlier, later)
     if flows is None:
         return False
@@ -1338,20 +1316,25 @@ def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict,
     goal or a description written (``history.put_back``), for every tab, so
     what it removed comes back with its connections and what it added goes.
     It takes back only what the plan wrote: every field of the dataflow the
-    plan did not write stays as it is now (the put-back's ``keep``), and when
-    the plan changed only outcomes lists, filling or cutting them, the
-    scenarios stay as they are now but for those lists, which go back as they
-    were (:func:`_outcomes_by_the_plan`). Refused,
+    plan did not write stays as it is now (the put-back's ``keep``). When it
+    keeps the scenarios, as after a plan that changed only outcomes lists,
+    filling or cutting them (:func:`_outcomes_by_the_plan`), or none of them,
+    each list that reads now as the plan left it, which only a save changed
+    since, goes back as it was before the plan, and every other change to
+    the scenarios stays (``history.put_back``'s ``left``). Refused,
     with nothing changed, when someone changed the dataflow between its
     writes, but for its goal and the plan's own nodes, with everything in them
     and every connection to them (:func:`_only_the_plan_between`), or when,
     but for those nodes and the plan's own connections, what it puts back is
     no longer what the plan left (:func:`_outside_the_plan`), or
     when the put-back would change a field it keeps, as a scenario made after
-    the plan that holds one of its nodes, or an outcomes list that names a
-    node only the plan's connections feed (``history.KeptWouldChange``): a
-    put-back would erase what a person did. The dataflow's goal never refuses
-    it, changed between the plan's writes or after them: the goal goes back
+    the plan that holds one of its nodes, or an outcomes list someone picked
+    that names a node only the plan's connections feed
+    (``history.KeptWouldChange``): a put-back would erase what a person did.
+    Each side of each comparison reads a scenario's outcomes list one way, as
+    a save keeps it on the dataflow now (``history.outcomes_read``). The
+    dataflow's goal never refuses it, changed between the plan's writes or
+    after them: the goal goes back
     only when the plan set it (``goalSet``) and it still reads what the plan
     wrote, checked again in the put-back's own transaction (its ``expect``),
     and stays as it is otherwise. The planner's session goes back to what it
@@ -1423,14 +1406,13 @@ def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict,
     removed_edges = set(change.get("removedEdgeIds") or [])
     before = read.before
     goal_before = before.get("task") if isinstance(before.get("task"), str) else ""
-    # Each scenario already there that the plan changed goes back as it was:
-    # one it put nodes in, and one whose outcomes its writes filled or cut. A
-    # plan that changed only outcomes lists hands back those lists alone
-    # (``outcomes``).
+    # A plan that wrote the scenarios: each one already there that it changed
+    # goes back as it was, one it put nodes in among them. Else the scenarios
+    # stay, and the put-back hands back the lists it gave back (``outcomes``).
     joined = set(change.get("joinedScenarioIds") or [])
     made = set(change.get("scenarioIds") or [])
     then = {s.get("id"): s for s in read.then.get("scenarios") or [] if isinstance(s, dict)}
-    put_back = [] if read.outcomes else [
+    put_back = [] if "scenarios" in read.keep else [
         s for s in before.get("scenarios") or []
         if isinstance(s, dict) and s.get("id") not in made
         and (s.get("id") in joined or not doc_mapping.same(s, then.get(s.get("id"), doc_mapping.MISSING)))
@@ -1441,13 +1423,13 @@ def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict,
         "edges": [e for e in before.get("edges") or [] if isinstance(e, dict) and str(e.get("id")) in removed_edges],
         "removedNodeIds": list(change.get("nodeIds") or []),
         "removedEdgeIds": list(change.get("edgeIds") or []),
-        # The scenarios it saved go, and those it put nodes in or changed the
-        # outcomes of are as they were, for a canvas no doc binds; when it
-        # changed only outcomes lists, the canvas's scenarios take back those
-        # lists alone, by id, and keep the rest as they are.
+        # The scenarios it saved go, and those it put nodes in or changed are
+        # as they were, for a canvas no doc binds; when the scenarios stay,
+        # the canvas's take back the lists the put-back gave back, by id, as
+        # its write holds them, and keep the rest as they are.
         **({"removedScenarioIds": list(change["scenarioIds"])} if change.get("scenarioIds") else {}),
         **({"scenarios": put_back} if put_back else {}),
-        **({"scenarioOutcomes": copy.deepcopy(read.outcomes)} if read.outcomes else {}),
+        **({"scenarioOutcomes": copy.deepcopy(put["outcomes"])} if put.get("outcomes") else {}),
         # The goal it took back, for a canvas no doc binds, which takes it
         # while its own goal still reads the plan's.
         **({"task": goal_before, "goalSet": change["goalSet"]} if goal_back else {}),
@@ -1476,9 +1458,6 @@ class _UndoRead(NamedTuple):
     keep: frozenset
     goal_back: bool
     own: list
-    #: The outcomes lists the plan alone changed, filled or cut, as they were
-    #: before it, by scenario id (:func:`_outcomes_by_the_plan`).
-    outcomes: dict
     typed: list
 
 
@@ -1515,7 +1494,7 @@ def _undo_read(user_key: str, project_id: str, change: dict, by: dict, label: st
     outcomes = _outcomes_by_the_plan(before, then, change) if "scenarios" in wrote else {}
     if outcomes:
         wrote.discard("scenarios")
-    # Both read each scenario's outcomes on the connections there are now.
+    # Both read each scenario's outcomes list as a save keeps it on the dataflow now.
     if (_outside_the_plan(then, change, wrote, outcomes, now=current)
             != _outside_the_plan(current, change, wrote, outcomes, now=current)):
         raise _changed_after(points[steps[-1] + 1:], change_id)
@@ -1525,7 +1504,7 @@ def _undo_read(user_key: str, project_id: str, change: dict, by: dict, label: st
     if not goal_back:
         keep.add("task")
     own = [str(node) for node in change.get("nodeIds") or []]
-    read = _UndoRead(points, steps, first, before, then, current, frozenset(keep), goal_back, own, outcomes, [])
+    read = _UndoRead(points, steps, first, before, then, current, frozenset(keep), goal_back, own, [])
     # A put-back that would be refused is refused before anything is asked.
     _plan_put_back(user_key, project_id, read, change, by, label, dry_run=True)
     typed = _typed_into(user_key, project_id, first, own, current)
@@ -1538,9 +1517,10 @@ def _plan_put_back(user_key: str, project_id: str, read: _UndoRead, change: dict
                    dry_run: bool = False) -> dict:
     """A plan's Undo's put-back (``history.put_back``): the dataflow as the
     plan's first write found it, but for the fields it keeps, as a version
-    on top named *label*; with *dry_run*, checked with nothing written. The
-    outcomes lists the plan alone changed go back as they were in the
-    scenarios it keeps (``scenario_outcomes``). Refused as :func:`_undo_plan` says."""
+    on top named *label*; with *dry_run*, checked with nothing written. In
+    the scenarios it keeps, each outcomes list that reads as the plan's last
+    write left it goes back as it was before the plan (its ``left``).
+    Refused as :func:`_undo_plan` says."""
     try:
         # The goal goes back only while it still reads the plan's as the put-back writes.
         return history.put_back(user_key, project_id, read.first["parent"], by, keep=sorted(read.keep),
@@ -1548,10 +1528,10 @@ def _plan_put_back(user_key: str, project_id: str, read: _UndoRead, change: dict
                                 expect={"task": change["goalSet"]} if read.goal_back else None, dry_run=dry_run,
                                 version={"kind": history.GRAPH, "what": label, "restores": read.first["parent"],
                                          "by": by},
-                                scenario_outcomes=copy.deepcopy(read.outcomes) or None)
+                                left=copy.deepcopy(read.then))
     except history.KeptWouldChange as exc:
         # A field it keeps names what it takes away: a scenario made after the plan holding its node,
-        # or an outcomes list naming a node only the plan's connections feed.
+        # or an outcomes list someone picked naming a node only the plan's connections feed.
         raise _changed_after(read.points[read.steps[-1] + 1:], change["changeId"]) from exc
     except history.HistoryError as exc:
         raise AgentServiceError(str(exc), exc.status) from exc
