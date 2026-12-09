@@ -263,7 +263,6 @@ class TestPipRunsAsNodeCode:
         assert install.get("env") is None and build.get("env") is None
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX limits")
 class TestTheRunsKeepToTheAccountsProcesses:
     """Where node code runs confined, pip's dry run, its install, the build
     the install falls back to and the import check after them each start
