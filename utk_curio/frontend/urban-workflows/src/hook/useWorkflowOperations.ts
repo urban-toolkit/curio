@@ -397,8 +397,9 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
     }, [setAutoRunQuietly, markDirty]);
 
     /** The dataflow's own fields the doc changed (*nodeIds*: the nodes it
-     *  holds), set on the canvas as a load sets them. */
-    const takeDataflowFields = useCallback((fields: Record<string, any>, nodeIds: string[]) => {
+     *  holds, *edges*: the connections, those on the canvas when not given),
+     *  set on the canvas as a load sets them. */
+    const takeDataflowFields = useCallback((fields: Record<string, any>, nodeIds: string[], edges?: any[]) => {
         if ("name" in fields && typeof fields.name === "string") {
             setWorkflowName(fields.name);
             projectNameRef.current = fields.name;
@@ -420,7 +421,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
             const kept = "scenarios" in fields ? normalizeScenarios(fields.scenarios ?? [], nodeIds) : scenariosRef.current;
             const sets = "scenarioSets" in fields ? fields.scenarioSets : scenarioSetsRef.current;
             const filled = kept.length > 0
-                ? normalizeScenarioSets(kept, sets, nodeIds, reactFlow.getEdges(), workflowNameRef.current)
+                ? normalizeScenarioSets(kept, sets, nodeIds, edges ?? reactFlow.getEdges(), workflowNameRef.current)
                 : { scenarios: kept, sets: [] };
             setScenariosQuietly(filled.scenarios, filled.sets);
         }
@@ -437,6 +438,23 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         }
         if ("datasets" in fields) setDataflowDatasets(Array.isArray(fields.datasets) ? fields.datasets : []);
     }, [setWorkflowName, setWorkflowDescription, setWorkflowCategories, setAutoRunQuietly, setScenariosQuietly, setPackages, reactFlow]);
+
+    /** Each scenario's outcomes as the canvas's write keeps them (*saved*,
+     *  `normalizeScenarioSets`), set without marking the dataflow Unsaved: an
+     *  empty list that write filled with what its scenario feeds, as the doc
+     *  brings it to every other tab. A list already as kept is left as it is. */
+    const takeFilledOutcomes = useCallback((saved: Scenario[]) => {
+        const kept = new Map(saved.map((s) => [s.id, s.outcomes]));
+        let changed = false;
+        const next = scenariosRef.current.map((s) => {
+            const outcomes = kept.get(s.id);
+            if (!Array.isArray(s.outcomes) || !Array.isArray(outcomes)) return s;
+            if (outcomes.length === s.outcomes.length && outcomes.every((id, i) => id === s.outcomes![i])) return s;
+            changed = true;
+            return { ...s, outcomes: [...outcomes] };
+        });
+        if (changed) setScenariosQuietly(next);
+    }, [setScenariosQuietly]);
 
     // ---------------------------------------------------------------------------
     // Effects
@@ -1727,6 +1745,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         loadedDataflowRef,
         noteLoadedDataflow,
         takeDataflowFields,
+        takeFilledOutcomes,
         quietly,
         packages,
         setPackages,

@@ -509,8 +509,14 @@ export interface DataflowDocDeps {
     workflowCategories: unknown;
     autoRun: boolean;
     loadedDataflowRef: React.MutableRefObject<LoadedDataflow | null>;
-    /** The dataflow fields the doc changed, set as a load sets them. */
-    takeDataflowFields: (fields: Fields, nodeIds: string[]) => void;
+    /** The dataflow fields the doc changed, set as a load sets them, each
+     *  scenario's lists read against the nodes *nodeIds* and the connections
+     *  *edges* the same change leaves. */
+    takeDataflowFields: (fields: Fields, nodeIds: string[], edges?: Fields[]) => void;
+    /** Each scenario's outcomes as the canvas's write keeps them (*saved*),
+     *  set without marking the dataflow Unsaved: an empty list the write
+     *  filled with what its scenario feeds, as every other tab takes it. */
+    takeFilledOutcomes?: (saved: Scenario[]) => void;
     /** Run *apply* with nothing it does marking the dataflow Unsaved. */
     quietly: <T>(apply: () => T) => T;
     markNodeStale: (nodeId: string) => void;
@@ -633,6 +639,9 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
         if (!bound || !latest.current.canWrite) return;
         if (latest.current.loadedDataflowRef?.current?.epoch !== bound.epoch) return;
         const target = canvasTrill();
+        // An empty outcomes list the write fills (`normalizeScenarioSets`) is
+        // this canvas's too, as the doc brings it to every other tab.
+        latest.current.takeFilledOutcomes?.(target.scenarios as Scenario[]);
         const last = writerBaseRef.current;
         writerBaseRef.current = target;
         if (!last) return;
@@ -743,7 +752,12 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
         for (const name of fieldNames) {
             if (!same(prev.fields[name] ?? null, next.fields[name] ?? null)) fields[name] = next.fields[name];
         }
-        if (Object.keys(fields).length > 0) current.takeDataflowFields(fields, Array.from(next.nodes.keys()));
+        // Read against the connections the change leaves, not those the canvas
+        // still holds: an Undo that takes a connection away and empties the
+        // outcomes it filled, in one change, leaves the list empty.
+        if (Object.keys(fields).length > 0) {
+            current.takeDataflowFields(fields, Array.from(next.nodes.keys()), Array.from(next.edges.values()));
+        }
 
         // Connections that went or changed, before the nodes. Only one the
         // canvas holds has what it handed its target to take back.

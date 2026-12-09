@@ -804,6 +804,40 @@ class TestUndoByKind:
         assert set(_by_id(flow)) == {new_id, "sum"}
         assert [s for s in flow.get("scenarios") or [] if s.get("id") == "s1"] == held
 
+    def test_undo_of_a_plan_that_filled_a_scenarios_outcomes_is_refused_when_a_scenario_made_after_it_names_its_node(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A plan whose connection fills a scenario's empty outcomes with the
+        node it adds, and nothing else of the scenarios: its Undo keeps the
+        other scenarios as they are now, as after a plan that left them as
+        they were, so one made after it that names the plan's node in its
+        outcomes refuses it, since the Undo would take that node out of it,
+        and nothing changes. The same before the fix and after it."""
+        user, token = user_and_token
+        project, att = _setup(client, user, token, coord=DFB, nodes=_nodes() + [_note()])
+        _person_writes(user, project, lambda flow: flow.update(scenarios=[
+            {"id": "s1", "name": "Cool roofs", "color": "#4477aa", "nodes": ["note"], "context": [], "outcomes": []}]))
+        plan = {
+            "goal": "count the notes",
+            "nodes": [{"ref": "c", "nodeType": CA, "title": "Count", "intent": "count the notes"}],
+            "edges": [{"from": "note", "to": "c"}],
+        }
+        body, _ = _ask(client, token, project, att, monkeypatch, ["Here.\n" + _plan_tail(plan)])
+        card = _the_card(body)
+        [count] = [node_id for node_id in _by_id(_saved(client, token, project)) if node_id not in {"load", "sum", "note"}]
+        # The plan's connection filled the scenario's empty outcomes with its node.
+        assert [s.get("outcomes") for s in _saved(client, token, project).get("scenarios") or []] == [[count]]
+        _person_writes(user, project, lambda flow: flow["scenarios"].append(
+            {"id": "s2", "name": "Summed", "color": "#aa7744", "nodes": ["sum"], "context": [], "outcomes": [count]}))
+        held = _saved(client, token, project).get("scenarios")
+        assert [s.get("outcomes") for s in held] == [[count], [count]], held
+        refused = _undo(client, token, project, att, card["changeId"])
+        assert refused.status_code == 409, refused.get_json()
+        assert "changed this dataflow after; nothing was undone." in refused.get_json()["error"]
+        flow = _saved(client, token, project)
+        assert set(_by_id(flow)) == {"load", "sum", "note", count}
+        assert flow.get("scenarios") == held
+
     def _land_saving_a_scenario(self, client, user, token, monkeypatch):
         """A dataflow with a scenario a person made on its note, and a plan
         that replaced its loader and saved a scenario of its own on the node

@@ -779,6 +779,69 @@ describe("scenario sets, a chip's size and a node's one name go both ways", () =
     });
 });
 
+describe("an empty outcomes list takes what its scenario feeds, as every save fills it", () => {
+    /** Scenario s1, node n alone in its box, with *outcomes* as given. */
+    const s1 = (outcomes: string[]) => ({
+        id: "s1", name: "Heights", color: "#4477aa", nodes: ["n"], set: "set-s1", context: [] as string[], outcomes,
+    });
+    const SETS = [{ id: "set-s1", name: "Tall towers" }];
+
+    /** The dataflow, where n feeds m, with s1's *outcomes* as given. */
+    function feeding(outcomes: string[]) {
+        const loaded = spec();
+        Object.assign(loaded.dataflow, { scenarios: [s1(outcomes)], scenarioSets: SETS });
+        return loaded;
+    }
+
+    test("a list emptied here while its scenario feeds a node is filled again, in the doc and on this canvas", async () => {
+        // The owner's call (12-09), and its cost: a person can no longer
+        // keep the list empty for a scenario that feeds something.
+        await open(serverDoc(feeding(["m"]).dataflow), feeding(["m"]));
+        expect(api.scenarios).toEqual([s1(["m"])]);
+        act(() => {
+            api.setScenarios([s1([])], SETS);
+        });
+        await flush();
+        expect(docToDataflow(provider.doc).scenarios).toEqual([s1(["m"])]);
+        expect(api.scenarios).toEqual([s1(["m"])]);
+    });
+
+    test("a connection drawn here fills an empty list, in the doc and on this canvas, and the list it filled is kept as picked", async () => {
+        const loaded = feeding([]);
+        loaded.dataflow.edges = [];
+        loaded.dataflow.nodes.push({
+            id: "k", type: TYPE, x: 1200, y: 0, content: "z = 1\n", out: "DEFAULT", in: "DEFAULT", goal: "",
+            saveOutputDataset: false,
+        });
+        await open(serverDoc(loaded.dataflow), loaded);
+        // Feeding nothing, its list stays empty.
+        expect(api.scenarios).toEqual([s1([])]);
+        connect("n", "m");
+        await flush();
+        expect(docToDataflow(provider.doc).scenarios).toEqual([s1(["m"])]);
+        expect(api.scenarios).toEqual([s1(["m"])]);
+        // Filled, the list is kept as a picked one: a later connection adds nothing to it.
+        connect("n", "k");
+        await flush();
+        expect(docToDataflow(provider.doc).edges.map((e: any) => e.target).sort()).toEqual(["k", "m"]);
+        expect(docToDataflow(provider.doc).scenarios).toEqual([s1(["m"])]);
+        expect(api.scenarios).toEqual([s1(["m"])]);
+    });
+
+    test("another writer's one change that takes the connection away and empties the list, as a plan's Undo does, leaves it empty here", async () => {
+        await open(serverDoc(feeding(["m"]).dataflow), feeding(["m"]));
+        await fromAnotherTab((df) => {
+            df.edges = [];
+            df.scenarios[0].outcomes = [];
+        });
+        // The list is read against the connections that change leaves, not
+        // those the canvas held before it: s1 feeds nothing now.
+        expect(api.edges).toEqual([]);
+        expect(api.scenarios).toEqual([s1([])]);
+        expect(docToDataflow(provider.doc).scenarios).toEqual([s1([])]);
+    });
+});
+
 describe("what the canvas changes in place, with no new node", () => {
     test("an editor's own copy of its code never reaches the doc, and a writer's code does", async () => {
         await open(serverDoc(spec().dataflow));

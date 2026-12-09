@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Optional
 
 from utk_curio.backend.app.execution.run_plan import is_interaction_edge
 from utk_curio.backend.app.projects.dashboard_payload import passes_through
-from utk_curio.backend.app.projects.scenario_sets import infer_context_outcomes
+from utk_curio.backend.app.projects.scenario_sets import kept_context_outcomes
 
 if TYPE_CHECKING:
     from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
@@ -84,8 +84,8 @@ def scenario_parts(scenario: dict, nodes: list[dict], edges: list[dict], scenari
 
     A node that is not among *nodes* is left out, and so is a node of a box
     from its context and outcomes. A context or outcomes list the scenario does
-    not keep is the one Curio infers for it (``infer_context_outcomes``), as a
-    save fills it in.
+    not keep, and an outcomes list left empty, read as what a save keeps for
+    it (``kept_context_outcomes``): the one Curio infers.
     """
     by_id = {n["id"]: n for n in nodes}
     order = [n["id"] for n in nodes]
@@ -100,15 +100,7 @@ def scenario_parts(scenario: dict, nodes: list[dict], edges: list[dict], scenari
         if not _is_interaction(e) and e["source"] in by_id and e["target"] in by_id
     ]
 
-    kept: dict[str, list[str]] = {}
-    inferred = None
-    for key in ("context", "outcomes"):
-        given = scenario.get(key)
-        if not isinstance(given, list):
-            inferred = inferred or infer_context_outcomes(own, order, links, boxed)
-            given = inferred[key]
-        listed = {i for i in given if isinstance(i, str)}
-        kept[key] = [i for i in order if i in listed and i not in boxed]
+    kept = kept_context_outcomes({**scenario, "nodes": own}, order, links, boxed)
 
     outcomes = set(kept["outcomes"])
     every_outcome = outcomes | {

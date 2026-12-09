@@ -145,15 +145,24 @@ export function useAgentCanvasMutations(): void {
 
   // #662: scenarios the apply saved join the canvas's, which a save writes;
   // one the canvas holds already takes the saved one's place. An Undo's
-  // scenarios leave (*removed*), in the same write. A change that saves none
-  // and takes none away leaves the canvas's scenarios unread, and a context
-  // that holds none (a canvas whose operations are stood in for) reads as none.
-  const joinSaved = (saved: Scenario[] | undefined, removed?: string[]) => {
-    if (!saved?.length && !removed?.length) return;
+  // scenarios leave (*removed*), in the same write. Outcomes lists by id
+  // (*outcomes*) each go to the canvas's scenario of that id, which keeps
+  // the rest, a name given here that no save wrote yet among it: an empty
+  // list a plan's step filled, or the lists the Undo of a plan that only
+  // filled them gives back. A change that saves none, takes none away and
+  // gives no list leaves the canvas's scenarios unread, and a context that
+  // holds none (a canvas whose operations are stood in for) reads as none.
+  const joinSaved = (saved: Scenario[] | undefined, removed?: string[], outcomes?: Record<string, string[]>) => {
+    const lists = new Map(Object.entries(outcomes ?? {}).filter(([, list]) => Array.isArray(list)));
+    if (!saved?.length && !removed?.length && !lists.size) return;
     const held = scenarios ?? [];
     const gone = new Set(removed ?? []);
-    if (!saved?.length && !held.some((s) => gone.has(s.id))) return;
-    setScenarios(joinScenarios(held, saved ?? []).filter((s) => !gone.has(s.id)));
+    if (!saved?.length && !held.some((s) => gone.has(s.id) || lists.has(s.id))) return;
+    setScenarios(
+      joinScenarios(held, saved ?? [])
+        .filter((s) => !gone.has(s.id))
+        .map((s) => (lists.has(s.id) ? { ...s, outcomes: [...lists.get(s.id)!] } : s)),
+    );
   };
 
   // The goal the plan gave a dataflow that had none, or the one its Undo put
@@ -246,7 +255,7 @@ export function useAgentCanvasMutations(): void {
       // canvas the doc binds connects the doc's new edges through onConnect,
       // which hands it over there.)
       handOverAlongEdges(added as never);
-      joinSaved(mutation.scenarios, mutation.removedScenarioIds);
+      joinSaved(mutation.scenarios, mutation.removedScenarioIds, mutation.scenarioOutcomes);
       takeGoal(mutation.task, mutation.goalSet);
       window.setTimeout(
         () => fitViewWithMenuOffset(reactFlow, { duration: 400 }),

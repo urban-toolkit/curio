@@ -71,9 +71,16 @@ describe("scenarioParts", () => {
   });
 
   test("the lists a scenario keeps are its shared context and outcomes, whatever the edges say", () => {
-    const s = scenario(["a", "b"], { context: ["pool"], outcomes: [] });
+    const s = scenario(["a", "b"], { context: ["pool"], outcomes: ["other"] });
     expect(scenarioParts(s, nodes, edges, [s])).toEqual({
-      nodes: ["a", "b"], last: ["b"], context: ["pool"], outcomes: [], boundary: ["pool"],
+      nodes: ["a", "b"], last: ["b"], context: ["pool"], outcomes: ["other"], boundary: ["pool"],
+    });
+  });
+
+  test("an empty outcomes list reads as what the scenario feeds, as a save fills it in, and an empty context stays empty", () => {
+    const s = scenario(["a", "b"], { context: [], outcomes: [] });
+    expect(scenarioParts(s, nodes, edges, [s])).toEqual({
+      nodes: ["a", "b"], last: ["b"], context: [], outcomes: ["chart"], boundary: ["pool"],
     });
   });
 
@@ -118,10 +125,10 @@ describe("scenarioParts", () => {
     expect(scenarioParts(s, nodes, linked, [s]).boundary).toEqual(["pool"]);
   });
 
-  test("a member deleted since the last save is not read", () => {
+  test("a member deleted since the last save is not read, and outcomes it listed of deleted nodes alone read as what it feeds", () => {
     const s = scenario(["a", "gone", "b"], { context: ["gone", "pool"], outcomes: ["gone"] });
     expect(scenarioParts(s, nodes, edges, [s])).toEqual({
-      nodes: ["a", "b"], last: ["b"], context: ["pool"], outcomes: [], boundary: ["pool"],
+      nodes: ["a", "b"], last: ["b"], context: ["pool"], outcomes: ["chart"], boundary: ["pool"],
     });
   });
 });

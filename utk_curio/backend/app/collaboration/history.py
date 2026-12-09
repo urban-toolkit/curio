@@ -1823,7 +1823,7 @@ def saved(user_key: str, project_id: str, by: dict) -> dict:
 
 def put_back(user_key: str, project_id: str, point_id: str, by: dict, *, keep: Iterable[str] = (),
              target: Optional[dict] = None, expect: Optional[dict] = None, dry_run: bool = False,
-             version: Optional[dict] = None) -> dict:
+             version: Optional[dict] = None, scenario_outcomes: Optional[dict] = None) -> dict:
     """Put the version *point_id* back: one transaction makes the doc hold
     it, but for what :data:`KEPT_BY_A_PUT_BACK` and *keep* name, for every
     tab, and a version named after it, its parent the version put back.
@@ -1837,8 +1837,12 @@ def put_back(user_key: str, project_id: str, point_id: str, by: dict, *, keep: I
     dataflow it puts back only while the doc still holds the value *expect*
     gives each, checked in the write's transaction (``dataflow_docs.write``'s
     *checked*): a plan's Undo puts the goal back only while it reads the
-    plan's. Refused, with nothing written (:class:`KeptWouldChange`), when
-    its write would change a field it keeps (:func:`_changes_what_it_keeps`).
+    plan's. *scenario_outcomes*, given while it keeps the scenarios, gives
+    each scenario it names by id those outcomes in place of the ones it has
+    now: a plan's Undo that only filled empty outcomes puts back those lists
+    and keeps every other change to the scenarios. Refused, with nothing
+    written (:class:`KeptWouldChange`), when its write would change a field
+    it keeps (:func:`_changes_what_it_keeps`), but for those outcomes.
     ``refused``: the nodes whose code someone changed while it was being put
     back, which keep theirs. ``removed``: the nodes it took out, which the
     tab that asked for it tells the others it removed
@@ -1864,7 +1868,10 @@ def put_back(user_key: str, project_id: str, point_id: str, by: dict, *, keep: I
     kept = doc_mapping.OUTSIDE_THE_DOC | KEPT_BY_A_PUT_BACK | frozenset(keep)
     spec["dataflow"] = {**{name: value for name, value in target.items() if name not in kept},
                         **{name: value for name, value in flow.items() if name in kept}}
-    changed = _changes_what_it_keeps(flow, spec["dataflow"], kept)
+    outcomes = scenario_outcomes if scenario_outcomes and "scenarios" in kept else {}
+    if outcomes:
+        spec["dataflow"]["scenarios"] = _with_outcomes(spec["dataflow"].get("scenarios"), outcomes)
+    changed = _changes_what_it_keeps(flow, spec["dataflow"], kept, outcomes)
     if changed:
         raise KeptWouldChange(changed)
     if dry_run:
@@ -1886,16 +1893,37 @@ def put_back(user_key: str, project_id: str, point_id: str, by: dict, *, keep: I
             **({"kept": list(written.kept)} if checked else {})}
 
 
-def _changes_what_it_keeps(now: dict, back: dict, kept: frozenset) -> list[str]:
+def _with_outcomes(scenarios: object, outcomes: dict) -> object:
+    """*scenarios* with each scenario *outcomes* names by id given those
+    outcomes; the others, and anything but a list, as they are."""
+    if not isinstance(scenarios, list):
+        return scenarios
+    return [{**s, "outcomes": list(outcomes[s.get("id")])}
+            if isinstance(s, dict) and s.get("id") in outcomes else s for s in scenarios]
+
+
+def _but_outcomes(dataflow: dict, outcomes: dict) -> dict:
+    """*dataflow* with the outcomes of each scenario *outcomes* names left out."""
+    scenarios = dataflow.get("scenarios")
+    if not outcomes or not isinstance(scenarios, list):
+        return dataflow
+    return {**dataflow, "scenarios": [
+        {key: value for key, value in s.items() if key != "outcomes"}
+        if isinstance(s, dict) and s.get("id") in outcomes else s for s in scenarios]}
+
+
+def _changes_what_it_keeps(now: dict, back: dict, kept: frozenset, outcomes: Optional[dict] = None) -> list[str]:
     """The fields *kept* names that writing the dataflow *back* over *now*,
     the dataflow as the doc holds it, would change. A write puts each
     scenario in its set, with its context and outcomes, against the nodes
     and connections it writes (``dataflow_docs._in_sets``), so a scenario
     kept as it is now that names a node *back* does not hold, among its
     nodes, its context or its outcomes, would lose it. Each field is
-    compared as a write leaves it, in both."""
-    after = dataflow_docs._in_sets({"dataflow": back})["dataflow"]
-    before = dataflow_docs._in_sets({"dataflow": now})["dataflow"]
+    compared as a write leaves it, in both, but for the outcomes *outcomes*
+    gives back (``put_back``'s *scenario_outcomes*), which the put-back
+    changes on purpose."""
+    after = _but_outcomes(dataflow_docs._in_sets({"dataflow": back})["dataflow"], outcomes or {})
+    before = _but_outcomes(dataflow_docs._in_sets({"dataflow": now})["dataflow"], outcomes or {})
     return sorted(name for name in kept if not doc_mapping.same(before.get(name, doc_mapping.MISSING),
                                                                 after.get(name, doc_mapping.MISSING)))
 

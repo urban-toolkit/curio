@@ -26,7 +26,7 @@ A scenario splits its dataflow into three parts:
 
 Every scenario belongs to one **scenario set**: the scenarios that answer one question, compared on the same shared context and shared outcomes. Scenarios of different sets never mix. A node of a set's shared context or shared outcomes can belong to some of its scenarios and not others: in the Lower Manhattan park shade example, only the two edited scenarios read *Buildings around parks*, and each change map compares *Existing* with one of them. On the canvas, such a node carries a row of circles under it, one per scenario of its set, filled where that scenario uses it.
 
-Curio finds a scenario's shared context and shared outcomes by following the edges up and down from its nodes, never into another scenario's box and never along an interaction edge. You confirm them when you define the scenario, and change them later (see [Defining a scenario](#defining-a-scenario)); a scenario keeps what you confirmed.
+Curio finds a scenario's shared context and shared outcomes by following the edges up and down from its nodes, never into another scenario's box and never along an interaction edge. You confirm them when you define the scenario, and change them later (see [Defining a scenario](#defining-a-scenario)); a scenario keeps what you confirmed, except an empty list of shared outcomes: each save fills it with the nodes the scenario feeds.
 
 On the canvas, each set is outlined under its name, **Scenario set:** and the set's name. Its shared context and shared outcomes are framed in gray, and each collapses into one box of cards, as a scenario does; the set keeps them collapsed.
 
