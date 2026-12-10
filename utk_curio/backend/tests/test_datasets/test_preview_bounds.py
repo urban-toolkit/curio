@@ -3,7 +3,8 @@ Catalog's views and a Solve's first rows, and what each shows past it.
 
 - A CSV page reads the file's first 64 MiB (``preview.MAX_CSV_PAGE_BYTES``);
   its total is the row count the dataset's import recorded, and a file with
-  none counts the rows of those bytes.
+  none, a bundle's CSV part among them, counts the rows of those bytes, the
+  least it holds when it holds more (``totalAtLeast``).
 - A CSV file's first rows are read from its first MiB
   (``preview.MAX_CSV_FIRST_ROWS_BYTES``).
 - A page a read wrote, of a Parquet file or its first rows, is parsed only
@@ -13,10 +14,12 @@ Catalog's views and a Solve's first rows, and what each shows past it.
 - A bundle zip's ``bundle.json`` is read when it holds at most 16 MiB
   (``protocol.MAX_MANIFEST_BYTES``) and 1,000 parts
   (``bundle_zip.MAX_BUNDLE_PARTS``), and a node's output of several parts
-  is kept as a bundle when its ``bundle.json`` takes at most 16 MiB.
+  is kept as a bundle when its ``bundle.json`` takes at most 16 MiB, as a
+  zip's bundle is imported when the ``bundle.json`` Curio keeps of it does.
 """
 from __future__ import annotations
 
+import io
 import json
 import zipfile
 from pathlib import Path
@@ -113,9 +116,31 @@ def test_a_csv_page_of_a_file_with_no_recorded_count_counts_its_rows(tmp_path):
     )
 
 
-def test_a_bundles_csv_part_counts_its_own_rows(tmp_path):
-    """A bundle's CSV part counts its own rows: the row count the bundle's
-    item records is not the part's."""
+def test_a_csv_page_of_a_file_past_its_cap_with_no_recorded_count_says_its_total_is_the_least(tmp_path, monkeypatch):
+    """A CSV file that holds more than a page reads of it, whose dataset
+    records no row count, totals the rows those bytes hold, and its page
+    says the file holds at least that many (``totalAtLeast``). A file whose
+    import recorded its count, or that a page reads whole, has its total
+    as it is."""
+    path = _stops_csv(tmp_path)
+    service = DatasetPreviewService()
+    # The page reads up to the middle of "gamma,3", which it leaves out.
+    monkeypatch.setattr(preview, "MAX_CSV_PAGE_BYTES", len("name,riders\nalpha,1\nbeta,2\nga"))
+
+    cut = service.preview({"path": str(path), "format": "csv"}, row_limit=6)
+    recorded = service.preview({"path": str(path), "format": "csv", "rowCount": 3}, row_limit=6)
+    monkeypatch.setattr(preview, "MAX_CSV_PAGE_BYTES", 64 * MIB)
+    whole = service.preview({"path": str(path), "format": "csv"}, row_limit=6)
+
+    assert ([row["name"] for row in cut["rows"]], cut["totalRows"], cut.get("totalAtLeast"), cut["truncated"]) == (
+        ["alpha", "beta"], 2, True, True,
+    )
+    assert (recorded["totalRows"], recorded.get("totalAtLeast")) == (3, None)
+    assert (whole["totalRows"], whole.get("totalAtLeast"), whole["truncated"]) == (3, None, False)
+
+
+def _bundle_of_stops(tmp_path) -> Path:
+    """The ``bundle.json`` of a bundle of one CSV part, three stops."""
     folder = tmp_path / "computed.stops@1"
     (folder / "data" / "parts").mkdir(parents=True)
     (folder / "data" / "parts" / "00_dataframe.csv").write_text("name\nalpha\nbeta\ngamma\n", encoding="utf-8")
@@ -123,11 +148,35 @@ def test_a_bundles_csv_part_counts_its_own_rows(tmp_path):
     bundle.write_text(json.dumps({"version": 1, "parts": [
         {"index": 0, "label": "Stops", "kind": "dataframe", "format": "csv", "file": "data/parts/00_dataframe.csv"},
     ]}), encoding="utf-8")
+    return bundle
+
+
+def test_a_bundles_csv_part_counts_its_own_rows(tmp_path):
+    """A bundle's CSV part counts its own rows: the row count the bundle's
+    item records is not the part's."""
+    bundle = _bundle_of_stops(tmp_path)
 
     overview = DatasetPreviewService().preview({"path": str(bundle), "format": "bundle", "rowCount": 99}, row_limit=6)
 
     assert ([row["name"] for row in overview["parts"][0]["rows"]], overview["parts"][0]["totalRows"]) == (
         ["alpha", "beta", "gamma"], 3,
+    )
+
+
+def test_a_bundles_csv_part_past_its_cap_says_its_total_is_the_least(tmp_path, monkeypatch):
+    """A bundle's CSV part that holds more than a page reads of it totals
+    the rows those bytes hold, and says the part holds at least that many
+    (``totalAtLeast``): a bundle records no part's row count."""
+    bundle = _bundle_of_stops(tmp_path)
+    # The page reads up to the middle of "gamma", which it leaves out.
+    monkeypatch.setattr(preview, "MAX_CSV_PAGE_BYTES", len("name\nalpha\nbeta\nga"))
+
+    part = DatasetPreviewService().preview(
+        {"path": str(bundle), "format": "bundle", "rowCount": 99}, row_limit=6,
+    )["parts"][0]
+
+    assert ([row["name"] for row in part["rows"]], part["totalRows"], part.get("totalAtLeast"), part["truncated"]) == (
+        ["alpha", "beta"], 2, True, True,
     )
 
 
@@ -267,8 +316,10 @@ def test_a_parquet_files_first_rows_are_parsed_up_to_16_mib_of_json(tmp_path, mo
 
 def _bundle_zip(path: Path, spec: dict, pad: int = 0) -> Path:
     """A zip at *path* of one ``bundle.json``, *spec* with a key of its own
-    of *pad* characters."""
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as packed:
+    of *pad* characters. Stored, not compressed: 16 MiB of one letter
+    deflates to more than ``archives.MAX_COMPRESSION_RATIO`` times less,
+    which the unpacking refuses."""
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as packed:
         packed.writestr("bundle.json", json.dumps({**spec, "pad": "x" * pad}))
     return path
 
@@ -315,6 +366,52 @@ def test_a_bundle_zips_bundle_json_lists_at_most_1000_parts(tmp_path):
     assert bundle_zip.MAX_BUNDLE_PARTS == 1_000
     assert len(made["parts"]) == 1_000
     assert str(caught.value) == "its bundle.json lists 1,001 parts, more than the 1,000 Curio imports"
+
+
+def _import_zip(client, token, archive: Path):
+    """The Data Catalog's import of the zip *archive*, under its own name."""
+    return client.post(
+        "/api/datasets/import",
+        headers={"Authorization": f"Bearer {token}"},
+        data={"file": (io.BytesIO(archive.read_bytes()), archive.name)},
+        content_type="multipart/form-data",
+    )
+
+
+def test_a_bundle_zip_is_imported_when_the_bundle_json_kept_of_it_takes_at_most_16_mib(
+    client, user_and_token, tmp_path,
+):
+    """A bundle zip whose ``bundle.json`` takes less than 16 MiB, which its
+    unpacking reads, is kept with the ``bundle.json`` Curio writes of it,
+    indented and naming its parts as they are stored. One whose kept
+    ``bundle.json`` takes 16 MiB is imported; one whose kept one would take a
+    byte more is refused in words that say so, as a node's bundle is
+    (``bundle._refuse_a_large_bundle_json``), and the catalog keeps no bundle
+    of it."""
+    from utk_curio.backend.app.datasets.install import bundle_zip
+
+    _user, token = user_and_token
+
+    def labelled(name: str, length: int) -> Path:
+        """A zip of one value whose label takes *length* characters."""
+        part = {"index": 0, "label": "x" * length, "kind": "int", "value": 0}
+        return _bundle_zip(tmp_path / name, {"version": 1, "parts": [part]})
+
+    kept = bundle_zip.unpack(labelled("bare.zip", 0), tmp_path / "bare")
+    bare = len(json.dumps(kept, indent=2, ensure_ascii=False).encode("utf-8"))
+    at, past = labelled("at.zip", 16 * MIB - bare), labelled("past.zip", 16 * MIB - bare + 1)
+
+    imported = _import_zip(client, token, at)
+    refused = _import_zip(client, token, past)
+    items = client.get("/api/datasets/catalog", headers={"Authorization": f"Bearer {token}"}).get_json()["items"]
+
+    with zipfile.ZipFile(past) as packed:
+        assert packed.getinfo("bundle.json").file_size < 16 * MIB
+    assert imported.status_code == 201, imported.get_data(as_text=True)[:500]
+    assert (refused.status_code, refused.get_json()["error"]) == (
+        400, "past.zip cannot be imported as a bundle: its bundle.json, as Curio keeps it, would be larger than 16 MiB.",
+    )
+    assert len([item for item in items if item.get("format") == "bundle" and item.get("origin") == "imported"]) == 1
 
 
 def test_a_bundle_output_is_kept_when_its_bundle_json_takes_at_most_16_mib(app, tmp_path, monkeypatch):

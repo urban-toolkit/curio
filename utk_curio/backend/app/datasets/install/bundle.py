@@ -17,6 +17,7 @@ from utk_curio.backend.app.datasets.install.installer import (
     _held_manifest,
     _link_or_copy,
     _names_one_output,
+    _refuse_a_large_manifest,
     computed_dataset_id,
     decode_sidecar_beside,
     drop_other_files,
@@ -528,6 +529,7 @@ def install_computed_bundle_for_node(
     )
     if same_output and held is not None and _holds_bundle(dest, bundle_spec):
         return keep_installed_output(user_key, dest, manifest_obj)
+    _refuse_a_large_manifest(manifest_obj, "bundle")
 
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.discovery.application.exec_collections import read_account

@@ -173,8 +173,8 @@ def _probed(provider, files: list[MatchedFile], kinds: list[str], *, account) ->
     this process's own fetch of a file's first bytes meets an open that
     cannot be made now: out of open files or memory, or a bucket's mount
     gone (``reads.cannot_open_now``); and when the read inbox folder, or the
-    copy of those bytes it writes there, cannot be made or written, for any
-    reason (:func:`_not_copied`)."""
+    copy of those bytes it writes there, cannot be made or written, an
+    ``OSError`` whatever its number (:func:`_not_copied`)."""
     from utk_curio.sandbox.reads import ReadRefused, not_opened_now
 
     out: list[dict[str, Any]] = [{} for _ in files]
@@ -243,8 +243,8 @@ def _written(folder: Path, head: bytes) -> Path:
 def _not_copied(relpath: str, error: OSError):
     """The refusal of a read whose read inbox folder, or the copy of the
     first bytes of its file *relpath* written there (:func:`_written`),
-    this process could not make or write, meeting *error*: both are this
-    process's own, so any error says nothing of the file, 503
+    this process could not make or write, meeting *error*, an ``OSError``:
+    both are this process's own, so it says nothing of the file, 503
     ``runner-unavailable``, as a read whose folder the sandbox cannot make
     is refused. An open that cannot be made now says so
     (``reads.not_opened_now``)."""

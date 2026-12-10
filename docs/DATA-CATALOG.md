@@ -275,7 +275,7 @@ Previewing a bundle gives you a **tab per part**; a part with no rows is labelle
 ## 5. Previews, schema, and export
 
 A dataset's details have four tabs: **Overview**, **Schema**, **Table Preview**, and **Lineage**. The preview pages six rows at a time.
-A CSV dataset's preview reads the file's first 64 MiB; a page past them says *"This page lies past the first 64 MiB of the file, as far as a preview reads."*, with the pages still under it to go back.
+A CSV dataset's preview reads the file's first 64 MiB; a page past them says *"This page lies past the first 64 MiB of the file, as far as a preview reads."*, with the pages still under it to go back. A larger file whose row count was not recorded at import, such as a bundle's CSV part, shows its total as *at least* the rows of those 64 MiB.
 
 | Format | Preview |
 |---|---|

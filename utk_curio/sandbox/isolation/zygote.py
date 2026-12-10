@@ -466,8 +466,10 @@ class Zygote:
         every isolated run waited for it.
 
         ``pidfd_open`` needs Linux 5.3, and a seccomp profile may refuse it.
-        Where it fails, for any reason, the child is left to the poll, as
-        every child was before, and that is said once.
+        Where it fails, an ``OSError``, a Python without it among them, the
+        child is left to the poll, as every child was before, and that is said
+        once. A pidfd the select does not take is closed, and its child left
+        to the poll too.
         """
         import selectors
 

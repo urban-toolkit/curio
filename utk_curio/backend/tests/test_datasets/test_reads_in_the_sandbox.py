@@ -1222,7 +1222,8 @@ def test_an_import_whose_read_inbox_folder_or_copy_cannot_be_made_answers_503(
 ):
     """An import of a GeoPackage or an OpenStreetMap extract whose folder in
     the read inbox, or the copy of the upload written there, cannot be made,
-    for any reason, here out of room, answers 503 in words that say what
+    an ``OSError`` whatever its number, here out of room, answers 503 in
+    words that say what
     could not be made and name no folder: both are the server's own
     (``reads.converted_layers``), so neither says anything of the file. So
     does one whose converted file, written there by its read, cannot be
@@ -1283,8 +1284,9 @@ def test_a_shapefile_import_whose_read_inbox_copy_cannot_be_made_answers_503(
 ):
     """With isolation on, an import of a zipped shapefile whose folder in
     the read inbox, or the copy of one of its files there
-    (``reads.in_the_inbox``), cannot be made or written, for any reason,
-    answers 503 in words that say what could not be made and name no
+    (``reads.in_the_inbox``), cannot be made or written, an ``OSError``
+    whatever its number, answers 503 in words that say what could not be
+    made and name no
     folder, and so does one whose file cannot be opened now to be copied,
     out of open files: none says anything of the shapefile, which no read
     is asked for."""
@@ -1716,7 +1718,8 @@ def test_a_geojson_export_whose_read_cannot_be_made_now_answers_503(
     """With isolation on and off, a GeoParquet dataset's Export whose read
     cannot be made now answers 503 in words that say why and name no
     folder, and sends no CSV: when the folder this process writes its
-    GeoJSON to cannot be made, for any reason, here out of room, which asks
+    GeoJSON to cannot be made, an ``OSError`` whatever its number, here out
+    of room, which asks
     no read; when the read's open of the dataset's file cannot be made now,
     out of open files; when the read cannot write the GeoJSON in its own
     folder, here out of room; and when the GeoJSON the read wrote cannot be
@@ -1920,7 +1923,8 @@ def test_a_zip_export_whose_read_cannot_be_made_now_answers_503_and_leaves_nothi
     """With isolation on and off, the Export of a node's live output of
     several parts, a zip, answers 503 in words that say why and name no
     folder when the folder this process writes the zip to cannot be made,
-    for any reason, here out of room, which asks no read, when the read
+    an ``OSError`` whatever its number, here out of room, which asks no
+    read, when the read
     cannot make the folder it writes the zip's parts in, here out of room,
     and when the download cannot open the zip now to send it, out of open
     files; and no folder of the zip is left."""
@@ -2049,8 +2053,8 @@ def test_a_preview_whose_read_cannot_be_made_now_shows_its_refusals_words(
 ):
     """With isolation on and off, the preview of a GeoParquet file, of a
     JSON dataset or of a GeoJSON dataset whose folder, this process's own,
-    cannot be made, for any
-    reason, here out of room, which asks no read, whose read cannot write
+    cannot be made, an ``OSError`` whatever its number, here out of room,
+    which asks no read, whose read cannot write
     its page in its own folder, here out of room, or whose page cannot be
     opened now to be read back, out of open files, shows no rows and the
     refusal's words, which say why and name no folder."""

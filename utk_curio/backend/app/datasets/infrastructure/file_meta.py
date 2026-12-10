@@ -197,18 +197,24 @@ def patch_manifest_file(
     row_count: int | None,
     feature_count: int | None,
 ) -> None:
-    """Write rowCount/featureCount into an existing manifest.json on disk,
-    each only where it holds none. The manifest is written whole under a
+    """Write rowCount/featureCount into an existing manifest.json on disk, a
+    dataset folder's, each only where it holds none. The manifest is read as
+    a dataset's manifest is (``manifest._read_manifest_json``), and its text,
+    made as ``manifest.manifest_json`` makes one, is written whole under a
     temporary name, then moved over the one there (``installer.write_whole``),
     so a reader finds the whole manifest, before the counts or with them, as
     a listing of the store finds the one another listing writes
-    (``UserDatasetRepository.list_items``). A manifest that cannot be read
-    or written is left as it was, and a folder removed after its manifest
-    was read, as a delete of the dataset removes it, is not made again."""
+    (``UserDatasetRepository.list_items``). A manifest past
+    ``manifest.MAX_DATASET_MANIFEST_BYTES``, or that the counts would take
+    past it, is left as it was, unparsed when it is past it already; so is
+    a manifest that cannot be read or written, and a folder removed after
+    its manifest was read, as a delete of the dataset removes it, is not
+    made again."""
+    from utk_curio.backend.app.datasets.domain.manifest import _read_manifest_json, manifest_json
     from utk_curio.backend.app.datasets.install.installer import write_whole
 
     try:
-        raw: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
+        raw: dict[str, Any] = _read_manifest_json(manifest_path.parent)
         changed = False
         if row_count is not None and raw.get("rowCount") is None:
             raw["rowCount"] = row_count
@@ -217,7 +223,7 @@ def patch_manifest_file(
             raw["featureCount"] = feature_count
             changed = True
         if changed:
-            text = json.dumps(raw, indent=2, ensure_ascii=False)
+            text = manifest_json(raw)
             write_whole(manifest_path, lambda partial: partial.write_text(text, encoding="utf-8"), make_folder=False)
     except Exception:
         logger.debug(

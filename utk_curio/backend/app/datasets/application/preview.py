@@ -62,7 +62,7 @@ def _json_page(
     file that holds more, and a page that holds more than
     :data:`MAX_PAGE_BYTES` of JSON (``reads.ReadRefused``, ``too-large``).
     The folder the page is written to is this process's own: one it cannot
-    make, for any reason, is refused as a read that cannot be made now, 503
+    make (an ``OSError``) is refused as a read that cannot be made now, 503
     ``runner-unavailable`` (``reads._made_here``), and so is the page when
     it cannot be opened now to be read back
     (``reads.made_file_opened_now``)."""
@@ -216,7 +216,7 @@ def _geo_page(
     when isolation is on. A page that holds more than :data:`MAX_PAGE_BYTES`
     of JSON is refused (``reads.ReadRefused``, ``too-large``), unparsed.
     The folder the page is written to is this
-    process's own: one it cannot make, for any reason, is refused as a read
+    process's own: one it cannot make (an ``OSError``) is refused as a read
     that cannot be made now, 503 ``runner-unavailable``
     (``reads._made_here``), and so is the page when it cannot be opened now
     to be read back (``reads.made_file_opened_now``)."""
@@ -252,7 +252,7 @@ def _first_rows_page(path: Path, limit: int, *, account, owners=()) -> list[dict
     of its own, when isolation is on. Rows that hold more than
     :data:`MAX_PAGE_BYTES` of JSON are refused (``reads.ReadRefused``,
     ``too-large``), unparsed. The folder they are written to is
-    this process's own: one it cannot make, for any reason, is refused as a
+    this process's own: one it cannot make (an ``OSError``) is refused as a
     read that cannot be made now, 503 ``runner-unavailable``
     (``reads._made_here``), and so are the rows when their file cannot be
     opened now to be read back (``reads.made_file_opened_now``)."""
@@ -519,7 +519,11 @@ class DatasetPreviewService:
         self, bundle_path: Path, row_limit: int, offset: int, item: dict[str, Any], *, account, owners=(),
     ) -> dict[str, Any]:
         """Every part's first page, each read for *account* and *owners*
-        (:meth:`_preview_one_part`)."""
+        (:meth:`_preview_one_part`), so its work grows with the parts the
+        bundle lists: at most 1,000 for a bundle imported from a zip
+        (``bundle_zip.MAX_BUNDLE_PARTS``), and for a node's output as many as
+        its ``bundle.json`` of at most 16 MiB lists
+        (``bundle._refuse_a_large_bundle_json``)."""
         try:
             spec = json.loads(bundle_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
@@ -679,7 +683,9 @@ class DatasetPreviewService:
         """A page of the CSV file at *path*: *row_limit* rows from *offset*,
         of the file's first :data:`MAX_CSV_PAGE_BYTES` alone
         (:func:`_csv_page`). Its total is *recorded*, the rows the dataset's
-        import counted, else the rows those bytes hold. A page whose first
+        import counted, else the rows those bytes hold, which a page of a file
+        that holds more than those bytes marks as the least it holds
+        (``totalAtLeast``, with ``truncated``). A page whose first
         row lies past them shows no rows and says so, and so does a file
         whose rows there the csv module cannot read, a cell longer than its
         field limit among them, or whose text there does not decode, each
@@ -709,14 +715,18 @@ class DatasetPreviewService:
                 ),
             }
         end = offset + len(rows)
-        return {
+        at_least = recorded is None and cut
+        page = {
             "schema": {"fields": self._infer_fields(rows) if rows else (item.get("schema") or {}).get("fields", [])},
             "rows": rows,
             "rowLimit": row_limit,
             "offset": offset,
             "totalRows": total_rows,
-            "truncated": end < total_rows,
+            "truncated": end < total_rows or at_least,
         }
+        if at_least:
+            page["totalAtLeast"] = True
+        return page
 
     def _preview_layer_table(
         self, layer: dict[str, Any], row_limit: int, offset: int

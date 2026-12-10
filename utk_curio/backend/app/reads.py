@@ -86,8 +86,8 @@ def read(kind, files, options=None, *, into=None, account=FOR_THE_REQUEST, owner
     it makes in its own folder (``sandbox/reads.written_now``), one whose
     file this process could not open now to copy it
     (:func:`made_file_opened_now`), and one whose
-    copy at *into*, this process's own, it could not make or write, for any
-    reason (:class:`_CopiedHere`); for one that ended without a result,
+    copy at *into*, this process's own, it could not make or write (an
+    ``OSError``, :class:`_CopiedHere`); for one that ended without a result,
     ``reads.ReadFailed`` when this process made it, and
     ``reads.ReadRefused``, 500 ``read-stopped`` or ``read-failed``, when the
     sandbox did (:func:`ended_without_a_result` tells either); and
@@ -231,11 +231,15 @@ def _made_for(kind, account, owners=()) -> tuple:
 def _read_here(kind, files, options, into):
     """:func:`read` with isolation off: the sandbox's own read, made in this
     process (``sandbox/reads``), the file it made copied to *into*
-    (:func:`made_file_opened_now`, :class:`_CopiedHere`)."""
+    (:func:`made_file_opened_now`, :class:`_CopiedHere`). The answer of a
+    read that made a file is held to what the sandbox's ``/read`` sends
+    beside one, as with isolation on (``reads.answer_beside_a_file``)."""
     from utk_curio.sandbox import reads
 
     result = reads.read(kind, [_input_of(entry) for entry in files], options)
     try:
+        if result.files:
+            reads.answer_beside_a_file(result.json)
         if into is not None and result.files:
             with made_file_opened_now(), result.open(result.files[0]) as source, _CopiedHere(into) as target:
                 shutil.copyfileobj(source, target, CHUNK_BYTES)
@@ -274,10 +278,11 @@ def _made_here(words):
     ``preview._json_page``, ``preview._geo_page``,
     ``preview._first_rows_page``), and a read inbox folder
     with the copies and the upload written there (:func:`in_the_inbox`,
-    :func:`converted_layers`). Any error of it, for
-    any reason, says nothing of the files the read was to read: it is raised
-    as a read that cannot be made now is, 503 ``runner-unavailable``, in
-    *words* that say what could not be made, and why."""
+    :func:`converted_layers`). An ``OSError`` of it, whatever its number,
+    says nothing of the files the read was to read: it is raised as a read
+    that cannot be made now is, 503 ``runner-unavailable``, in *words* that
+    say what could not be made, and why. Any other error of it is raised as
+    it is."""
     from utk_curio.sandbox.reads import ReadRefused
 
     try:
@@ -289,11 +294,12 @@ def _made_here(words):
 class _CopiedHere:
     """A copy this process writes at *path*, opened with *mode*, the target
     of a block that copies into it (``shutil.copyfileobj``): its open, each
-    of its writes and its close are this process's own, so any error of
-    theirs, for any reason, is raised in *words* as a read that cannot be
-    made now is (:func:`_made_here`). An error of the block's own, of the
+    of its writes and its close are this process's own, so an ``OSError`` of
+    theirs, whatever its number, is raised in *words* as a read that cannot
+    be made now is (:func:`_made_here`). An error of the block's own, of the
     file it copies from among them, is raised as it is, unless the copy's
-    close then fails too, whose error is raised in its place, in *words*."""
+    close then fails too, whose ``OSError`` is raised in its place, in
+    *words*."""
 
     def __init__(self, path, words="What this read made could not be copied here", mode="wb"):
         self._words = words
@@ -440,7 +446,7 @@ def in_the_inbox(groups) -> tuple[Path | None, list[Path]]:
     under their own names, which a read's process may read; and the copy of
     each group's first file. A link is refused (``reads.ReadRefused``, 403),
     not followed (:func:`_copy_unfollowed`). A folder this process cannot
-    make there, for any reason, is refused as a read that cannot be made now
+    make there (an ``OSError``) is refused as a read that cannot be made now
     is, 503 (:func:`_made_here`), as are a copy it cannot make or write and a
     file it cannot open now (:func:`_copy_unfollowed`). The folder of a copy
     that failed goes; one that cannot be removed stays, and the log names it
@@ -484,7 +490,7 @@ def _copy_unfollowed(path: Path, target: Path) -> None:
     bucket's mount gone) is refused as a read that cannot be made now, 503
     (``reads.not_opened_now``); any other error of its open or its read is
     the file's own, raised as it is. The copy is this process's own: one it
-    cannot make or write, for any reason, is refused 503 too
+    cannot make or write (an ``OSError``) is refused 503 too
     (:class:`_CopiedHere`, :func:`_made_here`)."""
     import errno
 
@@ -516,7 +522,7 @@ def converted_layers(kind, blob, name, *, account) -> list:
     Discovery job adds serves no request. Raises as :func:`read` does, and
     ``ValueError`` for a converted file that does not read. The folder and
     the upload written there are this process's own: one it cannot make or
-    write, for any reason, is refused as a read that cannot be made now is,
+    write (an ``OSError``) is refused as a read that cannot be made now is,
     503 (:func:`_made_here`), and so is a converted file it cannot open now
     (:func:`made_file_opened_now`). The folder goes once the read is done;
     one that cannot be removed stays, and the log names it

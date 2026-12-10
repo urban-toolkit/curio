@@ -94,14 +94,20 @@ def _index(user_key: str, result: InstallResult) -> InstallResult:
 def update_collection(user_key: str, dataset_root: Path, fields: dict) -> None:
     """Merge *fields* into the ``collection`` block of the collection installed
     at *dataset_root*, in its manifest and in the index entry that mirrors it:
-    what a cache of a bucket's files read from them, which its details show."""
+    what a cache of a bucket's files read from them, which its details show.
+    A manifest past ``manifest.MAX_DATASET_MANIFEST_BYTES``, or one the
+    fields would take past it, is refused in words, :class:`InstallerError`,
+    as an install past it is, the held one left as it was."""
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
-    manifest = load_dataset_manifest(dataset_root)
-    if manifest.collection is None:
-        return
-    block = {**manifest.collection, **fields}
-    replace_manifest(dataclasses.replace(manifest, collection=block), dataset_root)
+    try:
+        manifest = load_dataset_manifest(dataset_root)
+        if manifest.collection is None:
+            return
+        block = {**manifest.collection, **fields}
+        replace_manifest(dataclasses.replace(manifest, collection=block), dataset_root)
+    except ManifestError as exc:
+        raise InstallerError(f"Failed to update collection manifest: {exc}") from exc
     index_repo.safe_upsert_from_dir(user_key, dataset_root)
 
 
@@ -599,6 +605,18 @@ def _holds_data(
     return False
 
 
+def _refuse_a_large_manifest(manifest: DatasetManifest, what: str) -> None:
+    """Refuse in words, :class:`InstallerError`, an install whose *manifest*
+    would take more than ``manifest.MAX_DATASET_MANIFEST_BYTES``, which its
+    read refuses (``manifest.manifest_json``). A node output's install asks
+    it before it writes the output's files or its manifest, so a folder that
+    held an output keeps it. *what* names the dataset in the words."""
+    try:
+        manifest_text(manifest)
+    except ManifestError as exc:
+        raise InstallerError(f"Failed to create {what} manifest: {exc}") from exc
+
+
 def keep_installed_output(user_key: str, dest: Path, manifest: DatasetManifest) -> InstallResult:
     """Keep the output a dataset folder already holds, under *manifest*.
 
@@ -607,7 +625,9 @@ def keep_installed_output(user_key: str, dest: Path, manifest: DatasetManifest) 
     already there. Installing it again would remove the folder first, and a
     reader that does not take the project's spec lock would find no output
     (#941). The folder stays; its manifest is replaced only when it changed,
-    a renamed node for one.
+    a renamed node for one. A manifest that would take more than
+    ``manifest.MAX_DATASET_MANIFEST_BYTES`` is refused in words,
+    :class:`InstallerError`, the held one left as it was.
 
     The manifest is written under the folder's install lock
     (:func:`output_install_lock`), after reading the folder again: a play
@@ -621,8 +641,13 @@ def keep_installed_output(user_key: str, dest: Path, manifest: DatasetManifest) 
                 held_text = (dest / "manifest.json").read_text(encoding="utf-8")
             except OSError:
                 held_text = None
-            if held_text != manifest_text(manifest):
-                replace_manifest(manifest, dest)
+            try:
+                # A manifest past what its read takes is refused unwritten
+                # (``manifest.manifest_json``), the held one left as it was.
+                if held_text != manifest_text(manifest):
+                    replace_manifest(manifest, dest)
+            except ManifestError as exc:
+                raise InstallerError(f"Failed to update computed dataset manifest: {exc}") from exc
     return _index(
         user_key, InstallResult(manifest=load_dataset_manifest(dest), dest=dest, replaced=False),
     )
@@ -797,6 +822,7 @@ def install_computed_file_for_node(
         return keep_installed_output(user_key, dest, manifest_obj)
     if source_path is None and file_bytes is None:
         raise InstallerError("install_computed_file_for_node requires file_bytes or source_path")
+    _refuse_a_large_manifest(manifest_obj, "computed dataset")
 
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.discovery.application.exec_collections import read_account
@@ -872,13 +898,7 @@ def install_computed_file(
             )
         shutil.rmtree(dest, ignore_errors=True)
 
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / "data").mkdir(exist_ok=True)
-
     safe_filename = _validate_store_filename(safe_filename)
-    data_path = dest / "data" / safe_filename
-    data_path.write_bytes(file_bytes)
-
     now = _dated_now()
     display_title = title or title_from_filename(safe_filename)
     manifest_obj = DatasetManifest(
@@ -899,6 +919,13 @@ def install_computed_file(
         feature_count=None,
         schema=None,
     )
+    _refuse_a_large_manifest(manifest_obj, "computed dataset")
+
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "data").mkdir(exist_ok=True)
+
+    data_path = dest / "data" / safe_filename
+    data_path.write_bytes(file_bytes)
     write_manifest(manifest_obj, dest)
 
     try:
@@ -1096,9 +1123,10 @@ def _install_imported(
         discovery_source=discovery_source,
         collection=collection,
     )
-    write_manifest(manifest_obj, dest)
-
     try:
+        # A manifest past what its read takes is refused unwritten
+        # (``manifest.manifest_json``), and answered as its read's refusal is.
+        write_manifest(manifest_obj, dest)
         manifest = load_dataset_manifest(dest)
     except ManifestError as exc:
         shutil.rmtree(dest, ignore_errors=True)

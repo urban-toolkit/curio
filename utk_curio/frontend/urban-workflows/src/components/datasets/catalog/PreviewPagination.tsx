@@ -5,6 +5,8 @@ export interface PreviewPaginationProps {
   page: number;
   totalPages: number;
   totalRows: number;
+  /** ``totalRows`` is the least the file holds: the note says "at least". */
+  totalAtLeast?: boolean;
   startRow: number;
   endRow: number;
   disabled?: boolean;
@@ -72,6 +74,7 @@ export const PreviewPagination: React.FC<PreviewPaginationProps> = ({
   page,
   totalPages,
   totalRows,
+  totalAtLeast = false,
   startRow,
   endRow,
   disabled = false,
@@ -82,7 +85,7 @@ export const PreviewPagination: React.FC<PreviewPaginationProps> = ({
       <span className={styles.paginationNote}>
         {totalRows === 0
           ? "Showing 0 of 0"
-          : `Showing ${startRow}-${endRow} of ${totalRows.toLocaleString()}`}
+          : `Showing ${startRow}-${endRow} of ${totalAtLeast ? "at least " : ""}${totalRows.toLocaleString()}`}
       </span>
       <div className={styles.paginationControls}>
         <button

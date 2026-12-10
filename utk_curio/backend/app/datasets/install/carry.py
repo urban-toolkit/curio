@@ -98,8 +98,12 @@ class FilesNotCopied(DatasetCatalogError):
     is raised from (:func:`_reason`), in the words a route answers with
     (:func:`files_not_copied`), once the copy took back all it put
     (:func:`into_account`, :func:`publish`, :func:`copy_folder`,
-    :func:`copy_file`, :func:`copy_open_file`), with status 500; with 409
-    where the folder of an account it copies from or into is not that
+    :func:`copy_file`, :func:`copy_open_file`), with status 500; with 400,
+    as an import or a publish past it is refused, where a manifest.json it
+    reads or writes is past ``manifest.MAX_DATASET_MANIFEST_BYTES``
+    (``manifest.ManifestTooLarge``), in the cap's words
+    (``test_a_folder_copy_whose_manifest_would_pass_32_mib_is_refused_in_the_caps_words``);
+    with 409 where the folder of an account it copies from or into is not that
     account's own yet (``exec_folders.NotHandedOver``), whose words say an
     account's files are not ready yet and that the server hands each account
     its files as it starts; with 503 where the read of the rows was refused
@@ -149,6 +153,14 @@ def _not_handed_over(error: BaseException | None) -> bool:
     return isinstance(error, exec_folders.NotHandedOver)
 
 
+def _manifest_too_large(error: BaseException | None) -> bool:
+    """Whether *error* is a manifest.json past
+    ``manifest.MAX_DATASET_MANIFEST_BYTES`` (``manifest.ManifestTooLarge``)."""
+    from utk_curio.backend.app.datasets.domain.manifest import ManifestTooLarge
+
+    return isinstance(error, ManifestTooLarge)
+
+
 def _not_made_now(error: BaseException | None) -> bool:
     """Whether *error* is a read of the rows refused as one that cannot be
     made now, 503 ``runner-unavailable`` (``reads.not_made_now``), as the
@@ -160,10 +172,13 @@ def _not_made_now(error: BaseException | None) -> bool:
 
 def _status_of(error: BaseException | None) -> int:
     """The status of a copy that *error* stopped (:class:`FilesNotCopied`):
-    409 for an account's folder that is not its own yet, 503 for a read of
-    the rows that cannot be made now, else 500."""
+    409 for an account's folder that is not its own yet, 400 for a
+    manifest.json past ``manifest.MAX_DATASET_MANIFEST_BYTES``, 503 for a
+    read of the rows that cannot be made now, else 500."""
     if _not_handed_over(error):
         return 409
+    if _manifest_too_large(error):
+        return 400
     return 503 if _not_made_now(error) else 500
 
 
@@ -171,7 +186,9 @@ def _reason(error: BaseException | None) -> str | None:
     """The reason an ``OSError`` *error* gives by its number, or, for a
     ``shutil.Error``, the first error it gathered that gives one; for a
     :class:`NotHeld`, that another action was changing the files, and to try
-    again; for an account's folder that is not its own yet, that an
+    again; for a manifest.json past ``manifest.MAX_DATASET_MANIFEST_BYTES``
+    (``manifest.ManifestTooLarge``), the cap's words, which name no path;
+    for an account's folder that is not its own yet, that an
     account's files are not ready yet and that the server hands each account
     its files as it starts (``media_dirs.HANDING_OVER``); for a read of the
     rows that was refused or ended without a result (``reads.ReadRefused``,
@@ -186,6 +203,8 @@ def _reason(error: BaseException | None) -> str | None:
 
     if isinstance(error, NotHeld):
         return _CHANGING
+    if _manifest_too_large(error):
+        return str(error)
     if _not_handed_over(error):
         return media_dirs.HANDING_OVER
     if isinstance(error, (ReadRefused, ReadFailed, SandboxTransportError)):
@@ -236,8 +255,13 @@ def not_copied_words(error: BaseException) -> str | None:
     where they say to try again (:class:`TryAgain`, or an account's folder
     not its own yet), as the installer raises for any other failure of its
     copy and as another backend process's answer comes back
-    (``owner_calls``). None for any other error, such as a dataset the
-    shared catalog no longer holds."""
+    (``owner_calls``), or 400 where they give the words of a manifest.json
+    past ``manifest.MAX_DATASET_MANIFEST_BYTES``, as such an answer comes
+    back
+    (``test_a_copy_another_backend_process_refused_past_32_mib_keeps_its_words``).
+    None for any other error, such as a dataset the shared catalog no longer
+    holds."""
+    from utk_curio.backend.app.datasets.domain.manifest import _past_the_cap
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
     cause: BaseException | None = error
@@ -248,7 +272,9 @@ def not_copied_words(error: BaseException) -> str | None:
     words = str(error)
     status = getattr(error, "status", None)
     again = words.endswith((f": {_CHANGING}.", f": {media_dirs.HANDING_OVER}."))
-    if (status in (500, 503) or (status == 409 and again)) and _NOT_COPIED_RE.fullmatch(words):
+    too_large = words.endswith(tuple(f": {_past_the_cap(verb)}." for verb in ("takes", "would take")))
+    said = status in (500, 503) or (status == 409 and again) or (status == 400 and too_large)
+    if said and _NOT_COPIED_RE.fullmatch(words):
         return words
     return None
 
@@ -263,7 +289,9 @@ def copy_folder(source, target, name: str, *, copy_function=None, ignore=None, m
     dataset *name*, with the reason of the first ``OSError`` that stopped it:
     ``shutil.copytree`` gathers its files' errors into one ``shutil.Error``,
     which gives none, so a file's is taken as it fails, and a folder's that
-    it could not make from the words it gathered."""
+    it could not make from the words it gathered. A *manifest* whose text
+    would take more than ``manifest.MAX_DATASET_MANIFEST_BYTES`` is refused
+    so, with 400 and the cap's words (``manifest.ManifestTooLarge``)."""
     from utk_curio.backend.app.datasets.domain.manifest import write_manifest
 
     copy = copy_function or shutil.copy2
@@ -572,19 +600,25 @@ def _rows_of(index: Path, wanted: set[str]):
 
 
 def _write_carried_manifest(source: Path, target: Path) -> None:
-    """The collection manifest *source* written to *target* as a part of its
-    resource (``discoverySource.narrowed``), as a narrowed add's is: it lists
-    only the files the rows name, so the account's own add of the resource
-    from the Discovery Catalog never takes it for the whole resource
-    (``user_store.find_by_discovery_resource``)."""
-    import json
+    """The collection manifest *source*, the manifest.json of a collection's
+    folder, written to *target* as a part of its resource
+    (``discoverySource.narrowed``), as a narrowed add's is: it lists only the
+    files the rows name, so the account's own add of the resource from the
+    Discovery Catalog never takes it for the whole resource
+    (``user_store.find_by_discovery_resource``). It is read as a dataset's
+    manifest is, one past ``manifest.MAX_DATASET_MANIFEST_BYTES`` refused
+    unparsed (``manifest._read_manifest_json``), and its text is
+    ``manifest.manifest_json``'s, which refuses one past that cap before
+    *target* is made."""
+    from utk_curio.backend.app.datasets.domain.manifest import _read_manifest_json, manifest_json
 
-    manifest = json.loads(source.read_text(encoding="utf-8"))
+    manifest = _read_manifest_json(source.parent)
     discovered = manifest.get("discoverySource")
     if isinstance(discovered, dict):
         manifest["discoverySource"] = {**discovered, "narrowed": True}
+    text = manifest_json(manifest)
     with open(target, "x", encoding="utf-8", opener=_new_file) as handle:
-        handle.write(json.dumps(manifest, indent=2))
+        handle.write(text)
 
 
 def _carry_collection(source: Path, target: Path, wanted: set[str], put: _Put | None = None) -> bool:

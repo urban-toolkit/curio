@@ -152,7 +152,7 @@ class Parse(NamedTuple):
 #: and from an imported zip, each refusing one past 16 MiB.
 BUNDLE_WRITERS = (
     ("backend/app/datasets/install/bundle.py", "_refuse_a_large_bundle_json"),
-    ("backend/app/datasets/install/bundle_zip.py", "unpack"),
+    ("backend/app/datasets/install/bundle_zip.py", "install"),
 )
 
 #: Where a collection's index gets its row cap: the source's manifest, whose
@@ -166,11 +166,10 @@ _MANIFEST = "a dataset's manifest.json, which Curio writes"
 #: Each function that refers to a reader of a file, by its module and its
 #: name in it (nested in another, or a method, after a dot).
 ALLOWED = {
-    ("backend/app/agents/application/skill_lifecycle.py", "_zip_members"): Parse(
-        1, (NO_DATASET,), "a skill's zip a person imports",
-    ),
     ("backend/app/common/safe_archive.py", "open_zip"): Parse(
-        1, (PERSON, OUTSIDE), "a dataset's zip a person imports or the Discovery Catalog downloads",
+        1, (PERSON, OUTSIDE, NO_DATASET),
+        "a dataset's zip a person imports or the Discovery Catalog downloads, a node package's archive a "
+        "person installs or publishes or the package builder checks, and a skill's zip a person imports",
         caps=("MAX_ZIP_DIRECTORY_BYTES",),
     ),
     ("backend/app/common/sink_keys.py", "_read"): Parse(1, (CURIO,), "an account's file of saved keys"),
@@ -198,8 +197,9 @@ ALLOWED = {
     ("backend/app/datasets/defaults.py", "load_dataset_defaults"): Parse(
         1, (CURIO,), "an account's list of its default datasets",
     ),
-    ("backend/app/datasets/domain/manifest.py", "_read_manifest_json"): Parse(1, (CURIO,), _MANIFEST),
-    ("backend/app/datasets/infrastructure/file_meta.py", "patch_manifest_file"): Parse(1, (CURIO,), _MANIFEST),
+    ("backend/app/datasets/domain/manifest.py", "_read_manifest_json"): Parse(
+        1, (CURIO,), _MANIFEST, caps=("MAX_DATASET_MANIFEST_BYTES",),
+    ),
     ("backend/app/datasets/infrastructure/file_meta.py", "read_file_meta"): Parse(
         1, (CURIO,), "a dataset file's counts, which Curio writes beside it",
     ),
@@ -218,7 +218,6 @@ ALLOWED = {
     ("backend/app/datasets/install/carry.py", "_rows_of"): Parse(
         1, (CURIO,), _INDEX, caps=("DEFAULT_MAX_FILES",), checked_in=INDEX_ROWS,
     ),
-    ("backend/app/datasets/install/carry.py", "_write_carried_manifest"): Parse(1, (CURIO,), _MANIFEST),
     ("backend/app/datasets/install/installer.py", "_holds_whole_output"): Parse(
         1, (CURIO,), _BUNDLE_JSON, caps=("MAX_MANIFEST_BYTES",), checked_in=BUNDLE_WRITERS,
     ),
@@ -228,7 +227,6 @@ ALLOWED = {
     ("backend/app/datasets/install/media_records.py", "_read_record"): Parse(
         1, (CURIO,), "a saved output's media record, which Curio writes beside it",
     ),
-    ("backend/app/datasets/repositories/installed.py", "_manifest_id"): Parse(1, (CURIO,), _MANIFEST),
     ("backend/app/datasets/seed.py", "example_dep_dataset_dirs"): Parse(
         1, (CURIO,), "a shipped example's dataflow",
     ),
@@ -257,17 +255,8 @@ ALLOWED = {
     ("backend/app/discovery/service.py", "DiscoveryService.collection_status"): Parse(
         1, (CURIO,), _INDEX, caps=("DEFAULT_MAX_FILES",), checked_in=INDEX_ROWS,
     ),
-    ("backend/app/packages/application/store_install.py", "_open_archive"): Parse(
-        1, (NO_DATASET,), "a node package's archive a person installs",
-    ),
-    ("backend/app/packages/builder/packager.py", "validate_archive"): Parse(
-        1, (NO_DATASET,), "a node package's archive",
-    ),
     ("backend/app/packages/infrastructure/pip_runner.py", "_remove_one_distribution"): Parse(
         1, (NO_DATASET,), "pip's record of the files of a library it installed",
-    ),
-    ("backend/app/packages/repositories/catalog_dir.py", "publish_package_archive_to_catalog_dir"): Parse(
-        1, (NO_DATASET,), "a node package's archive a person publishes",
     ),
     ("sandbox/util/catalog_helpers.py", "listed_bundle_parts"): Parse(
         1, (CURIO,), _BUNDLE_JSON, caps=("MAX_MANIFEST_BYTES",), checked_in=BUNDLE_WRITERS,
