@@ -3,8 +3,8 @@
 A filtered run (a re-mint with a ``remint_filter``, or the ``tests`` input)
 starts only the jobs and parts that hold a selected test, and ci-report checks
 the selected tests instead of the whole suite. These build its inputs by hand:
-the words of ``tests``, the listings a CURIO_LIST_PARTS collection writes, and
-the jobs' JUnit and Jest results.
+the words of ``tests``, the listings a CURIO_LIST_PARTS collection writes, the
+jobs' JUnit and Jest results, and the records of the tests each run deselected.
 """
 from __future__ import annotations
 
@@ -54,13 +54,20 @@ def _job(root, job, *cases, file="results.xml"):
     )
 
 
-def _jest(root, *titles):
+def _jest(root, *titles, status="passed"):
     folder = root / "ci-inputs-jest"
     folder.mkdir(parents=True, exist_ok=True)
     results = [{"name": "/home/runner/work/curio/curio/utk_curio/frontend/urban-workflows/src/tests/ciParts.test.ts",
-                "assertionResults": [{"ancestorTitles": [], "title": title, "status": "passed"}
+                "assertionResults": [{"ancestorTitles": [], "title": title, "status": status}
                                      for title in titles]}]
     (folder / "jest.json").write_text(json.dumps({"testResults": results}), encoding="utf-8")
+
+
+def _record(root, job, deselected, file):
+    """A run's record of the tests it deselected, beside its JUnit (selection.py)."""
+    folder = root / f"ci-inputs-{job}"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / file).write_text(json.dumps({"deselected": deselected}), encoding="utf-8")
 
 
 def _listing(folder, jobs):
@@ -311,6 +318,67 @@ def test_a_selected_test_only_test_isolated_runs_is_named_as_one_a_filtered_run_
     errors, _ = selected.check(inputs, listed, ["utk_curio/backend/tests/test_frontend/test_share_link.py"])
     assert errors == [f"{fork}, selected, runs only in test-isolated (it is marked no_accounts), which a "
                       "filtered run does not start: run it in a Full stack build without tests"]
+
+
+def test_a_selected_test_its_job_deselected_by_a_marker_and_no_job_ran_fails_named_so(tmp_path):
+    """preview-runner and test-exec-user start on no filtered run, so a
+    selected test that only one of them runs ran nowhere: the unit job's
+    record names its marker, and it fails, named so. A selected test left out
+    by its part, and a test no word selects, are no error."""
+    inputs = tmp_path / "inputs"
+    word = "utk_curio/backend/tests/test_packages/test_reference_preview_runner.py"
+    module = "tests.test_packages.test_reference_preview_runner"
+    real = f"{module}.TestRealPreview::test_renders"
+    guard = f"{module}.TestToolchainGuard::test_guard"
+    _job(inputs, "unit-backend-2", _case(f"{module}.TestToolchainGuard", "test_guard"), file="backend-2.xml")
+    _record(inputs, "unit-backend-2", {real: ["marker preview_runner"], f"{module}::test_in_part_5": ["part"],
+                                       "tests.test_b::test_unselected": ["marker checkout"]},
+            file="backend-2.deselected.json")
+    listed = {**{f"unit-backend-{k}": [] for k in (1, 3, 4, 5, 6)}, "unit-backend-2": [guard]}
+    errors, _ = selected.check(inputs, listed, [word])
+    assert errors == [f"{real}, selected, was deselected in unit-backend-2 (marker preview_runner), and no job "
+                      "of this run ran it, as the job that runs it did not start: run it in a Full stack "
+                      "build without tests"]
+
+
+def test_a_selected_test_another_job_ran_or_known_names_is_no_error(tmp_path):
+    """A sandbox test the unit job left out by its marker that test-gpu's CUDA
+    step ran, and an e2e test KNOWN names that its stack left out, are no
+    error."""
+    inputs = tmp_path / "inputs"
+    mlp = "utk_curio.sandbox.tests.test_cuda_mlp::test_mlp"
+    known = "tests.test_frontend.test_no_project_menu::test_file_menu_has_no_orphan_divider_in_no_project_mode[chromium]"
+    assert known in selected._never_run().KNOWN
+    _job(inputs, "unit-sandbox", _case("utk_curio.sandbox.tests.test_codec.TestCodec", "test_round_trip"),
+         file="sandbox.xml")
+    _record(inputs, "unit-sandbox", {mlp: ["marker cuda"]}, file="sandbox.deselected.json")
+    _job(inputs, "test-gpu", _case("utk_curio.sandbox.tests.test_cuda_mlp", "test_mlp"), file="cuda.xml")
+    _job(inputs, "e2e-desktop-1", _case("tests.test_frontend.test_spa_deep_link_e2e", "test_deep_link[chromium]"),
+         file="e2e.xml")
+    _record(inputs, "e2e-desktop-1", {known: ["marker no_project"]}, file="e2e.deselected.json")
+    errors, _ = selected.check(inputs, None, [SANDBOX, "utk_curio/backend/tests/test_frontend"])
+    assert errors == []
+
+
+def test_a_unit_or_jest_test_that_skipped_fails_whatever_its_reason(tmp_path):
+    """A unit job deselects what it cannot run and fails what it runs, and a
+    Jest test passes or fails: a skip of either is an error of its own."""
+    inputs = tmp_path / "inputs"
+    _job(inputs, "unit-backend-2", _case("tests.test_suite_parts.PartsTest", "test_a_part_is_k_of_n",
+                                         skipped="no chromium"))
+    _jest(inputs, "split", status="pending")
+    listed = {**{f"unit-backend-{k}": [] for k in (1, 3, 4, 5, 6)}, "unit-backend-2": [UNIT_KEY]}
+    errors, _ = selected.check(inputs, listed, [UNIT, JEST])
+    jest_key = "src/tests/ciParts.test.ts::split"
+    assert errors == [
+        f"{UNIT_KEY}, selected in unit-backend-2, did not run (skipped: no chromium)",
+        f"{UNIT} selects no test that ran",
+        f"{JEST} selects no test that ran",
+        f"{jest_key} only skipped (pending)",
+        f"{jest_key} skipped in jest (pending): a Jest test passes or fails, never skipped",
+        f"{UNIT_KEY} skipped in unit-backend-2 (no chromium): a test is deselected where its place "
+        "cannot run it, never skipped",
+    ]
 
 
 def test_without_a_listing_it_checks_what_ran_and_says_so(tmp_path):
