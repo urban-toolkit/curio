@@ -584,9 +584,9 @@ def _holds_data(
 def _refuse_a_large_manifest(manifest: DatasetManifest, what: str) -> None:
     """Refuse in words, :class:`InstallerError`, an install whose *manifest*
     would take more than ``manifest.MAX_DATASET_MANIFEST_BYTES``, which its
-    read refuses (``manifest.manifest_json``). Asked before the install
-    writes anything, so the folder keeps the output it held. *what* names
-    the dataset in the words."""
+    read refuses (``manifest.manifest_json``). A node output's install asks
+    it before it writes the output's files or its manifest, so a folder that
+    held an output keeps it. *what* names the dataset in the words."""
     try:
         manifest_text(manifest)
     except ManifestError as exc:
