@@ -468,6 +468,9 @@ class TestNodeCreate:
                     "id": "python-computation", "label": "Python Computation",
                     "category": "computation", "engine": "python", "editor": "code",
                     "description": "Run python analysis code.",
+                    # Real-manifest parity: it holds widgets, which a plan
+                    # or a node.create declares only on such a node.
+                    "hasWidgets": True,
                     # Real-manifest parity (dev/67-3): one declared "[1,n]"
                     # input port, so any number of edges, each on its circle.
                     "inputPorts": [{"types": ["DATAFRAME"], "cardinality": "[1,n]"}],

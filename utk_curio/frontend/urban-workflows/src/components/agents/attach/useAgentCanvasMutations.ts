@@ -88,8 +88,8 @@ function appliedEdgeToCanvasEdge(edge: {
 export function useAgentCanvasMutations(): void {
   const { createCodeNode } = useCode();
   const {
-    applyNodeContent, applyNodeSettings, onEdgesChange, handOverAlongEdges, applyReviewedRemovals, scenarios,
-    setScenarios, workflowGoal, workflowGoalRef, setWorkflowGoal, dataflowDoc,
+    applyNodeContent, applyNodeSettings, onNodesChange, onEdgesChange, handOverAlongEdges, applyReviewedRemovals,
+    scenarios, setScenarios, workflowGoal, workflowGoalRef, setWorkflowGoal, dataflowDoc,
   } = useFlowContext();
   const { agentEditProv } = useProvenanceContext();
   const { reveal } = useNotebookViewContext();
@@ -255,6 +255,12 @@ export function useAgentCanvasMutations(): void {
       // canvas the doc binds connects the doc's new edges through onConnect,
       // which hands it over there.)
       handOverAlongEdges(added as never);
+      // A node on the canvas the plan took into a scenario's box moves to its
+      // place there, and its Undo moves it back, as a drag moves one.
+      const moved = (mutation.movedNodes ?? []).filter((m) => live.has(m.id));
+      if (moved.length) {
+        onNodesChange(moved.map((m) => ({ type: "position" as const, id: m.id, position: { x: m.x, y: m.y } })));
+      }
       joinSaved(mutation.scenarios, mutation.removedScenarioIds, mutation.scenarioOutcomes);
       takeGoal(mutation.task, mutation.goalSet);
       window.setTimeout(

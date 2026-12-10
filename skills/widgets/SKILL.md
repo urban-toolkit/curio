@@ -22,6 +22,8 @@ A dataset widget's value is the id of a Data Catalog dataset, layer group or col
 
 A value several nodes read is a widget on one {{template.label:curio.builtin/python-computation}} node that returns it, wired into each reader.
 
+Only a node whose type has a Widgets tab holds widgets. A plan or a node.create that gives a widget to a node of a type that holds none, such as a {{template.label:curio.builtin/edit-features}}, is refused: the widget goes on a step of its own, a {{template.label:curio.builtin/python-computation}} node whose code places it and changes the rows on their way into or out of that node.
+
 A new node of a template that declares widgets starts with them: in a plan or a node.create, give one its name, its type and its value, and it keeps the template's default, choices, minimum, maximum and step, which the value must fit. A duplicate's values may set them too.
 
 A node already on the canvas takes new widget values through node.settings.write: its "widgets" maps each widget's name to the new value, which must fit the widget's type and options as a value typed in the Widgets tab must. The node's code stays as it was. Only the user adds a widget to a node already on the canvas, in its Widgets tab; a {{template.label:curio.builtin/vis-simple}} lacking "time_column" takes it with the value.

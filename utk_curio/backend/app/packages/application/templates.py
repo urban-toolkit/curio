@@ -260,6 +260,10 @@ def _template_entry(package_id: str, template) -> dict:
         # #662: the widgets a node of this template starts with, by name, which
         # an agent's plan sets (the roster line names them).
         **({"widgets": [w["name"] for w in template.widgets]} if template.widgets else {}),
+        # Whether a node of this template holds widgets: the canvas gives it a
+        # Widgets tab only then, so a plan or a node.create declares a widget
+        # of its own on it only then (the mint's widgets checks).
+        "hasWidgets": bool(getattr(template, "has_widgets", False)),
         # The flags it declares (``TEMPLATE_FLAGS``), each only when it does.
         **{key: True for key in sorted(declared_flags(template))},
     }

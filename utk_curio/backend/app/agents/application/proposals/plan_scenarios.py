@@ -30,11 +30,17 @@ what needs the saved dataflow:
 """
 from __future__ import annotations
 
+import copy
 import uuid
 
-from utk_curio.backend.app.agents.domain import labels, node_settings, widget_grammar
+from utk_curio.backend.app.agents.domain import labels, node_settings, plan_topology, widget_grammar
 from utk_curio.backend.app.execution.code_references import widget_with_default
-from utk_curio.backend.app.projects.scenarios import next_scenario_color, normalize_scenarios
+from utk_curio.backend.app.projects.scenario_sets import infer_context_outcomes, kept_context_outcomes
+from utk_curio.backend.app.projects.scenarios import (
+    next_scenario_color,
+    normalize_scenarios,
+    normalize_spec_scenarios,
+)
 from utk_curio.backend.app.scenario_catalog.domain.duplicate import lineage_of
 from utk_curio.backend.app.agents.domain import agent_text
 
@@ -99,11 +105,15 @@ def resolve(plan: dict, scenarios: list) -> list[str]:
 
 
 def mint_errors(plan: dict, available: dict, existing_nodes: dict, scenarios: list, *,
-                starters: dict | None = None, declared: dict | None = None) -> list[str]:
+                starters: dict | None = None, declared: dict | None = None,
+                reading: list | None = None) -> list[str]:
     """What the saved dataflow refuses in the plan's widgets and scenarios.
     *starters* and *declared* are the refs' templates' starters and declared
     widgets (``plans._content_starters``, ``plans._declared_widgets``), which
-    a node of each starts with (:func:`created_node_metadata`)."""
+    a node of each starts with (:func:`created_node_metadata`). *reading* is
+    *scenarios* with their shared context and outcomes as the plan's
+    removals' write keeps them (:func:`scenarios_the_removals_leave`), of
+    which no box the plan draws takes a node; *scenarios* when not given."""
     errors: list[str] = []
 
     def template_of(ref: str) -> list:
@@ -128,6 +138,11 @@ def mint_errors(plan: dict, available: dict, existing_nodes: dict, scenarios: li
                     widgets=", ".join(w["name"] for w in declared_here), others=", ".join(others),
                 ))
                 continue
+        elif not entry.get("hasWidgets") and widget_grammar.undeclared(node["widgets"], template_of(node["ref"])):
+            # A node whose code could place a widget but whose template holds
+            # none, a Map Editor's, has no Widgets tab: no one could set it.
+            errors.append(agent_text.message("plan.widgets-not-held", ref=repr(node['ref']), label=label))
+            continue
         if not node.get("copyOf"):
             # A copy holds its original's widgets, judged here once, and the
             # values its duplicate sets, judged below.
@@ -156,7 +171,122 @@ def mint_errors(plan: dict, available: dict, existing_nodes: dict, scenarios: li
                     "plan.scenario-member-taken", index=index, name=repr(scenario['name']), member=repr(member),
                     owner=repr(owner[member]),
                 ))
+            else:
+                # A node another scenario lists in its shared context or
+                # outcomes, once the plan's removals are written, stays
+                # outside every box, a selection's or an addition's.
+                readers = [repr(s["name"]) for s in (scenarios if reading is None else reading)
+                           if s["id"] != scenario.get("scenario")
+                           and member in [*(s.get("context") or []), *(s.get("outcomes") or [])]]
+                if readers:
+                    errors.append(agent_text.message(
+                        "plan.scenario-member-shared", index=index, name=repr(scenario['name']),
+                        member=repr(member), scenarios=_and(readers),
+                    ))
     return errors
+
+
+def _and(items: list[str]) -> str:
+    """*items* as a sentence lists them: ``a``, ``a and b``, ``a, b and c``."""
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _set_records(dataflow: dict) -> list[dict]:
+    """The dataflow's scenario sets, ``{id, name}`` each, in its order."""
+    return [{"id": x["id"], "name": x["name"]} for x in dataflow.get("scenarioSets") or []
+            if isinstance(x, dict) and isinstance(x.get("id"), str) and isinstance(x.get("name"), str)]
+
+
+def _sets_fed(planned: list, members_of, node_ids: list, edges: list, scenarios: list,
+              sets: list[dict]) -> tuple[dict, dict]:
+    """Which of *sets* each new scenario of *planned* joins, by its index:
+    the one set whose shared outcomes it feeds a node of, going down its
+    connections on *node_ids* and *edges* (``scenario_sets.infer_context_outcomes``,
+    with every box, *scenarios*' and the plan's, *members_of* each entry). A
+    set's shared outcomes are the nodes its scenarios list in their outcomes
+    as the write of that dataflow keeps the lists
+    (``scenario_sets.kept_context_outcomes``), each addition's nodes in its
+    scenario's box. Context alone joins nothing. A scenario that joins a set
+    gives the set what it feeds, so another new one that feeds only that
+    joins it too. Answers the set each joins, and the sets of each that feeds
+    the outcomes of two or more."""
+    boxed = {m for s in scenarios for m in s["nodes"]} | {m for s in planned for m in members_of(s)}
+    holds = {s["id"]: list(s["nodes"]) for s in scenarios}
+    for entry in planned:
+        if is_addition(entry) and entry["scenario"] in holds:
+            holds[entry["scenario"]] += members_of(entry)
+    reached = {i: set(infer_context_outcomes(members_of(s), node_ids, edges, boxed)["outcomes"])
+               for i, s in enumerate(planned) if not is_addition(s)}
+    outcomes: dict = {x["id"]: set() for x in sets}
+    for s in scenarios:
+        if s.get("set") in outcomes:
+            kept = kept_context_outcomes({**s, "nodes": holds[s["id"]]}, node_ids, edges, boxed)
+            outcomes[s["set"]] |= set(kept["outcomes"])
+    joins: dict = {}
+    while True:
+        hits = {i: [x for x in sets if fed & outcomes[x["id"]]] for i, fed in reached.items()}
+        new = {i: hit[0] for i, hit in hits.items() if len(hit) == 1 and i not in joins}
+        if not new:
+            return joins, {i: hit for i, hit in hits.items() if len(hit) > 1}
+        for i, joined in new.items():
+            joins[i] = joined
+            outcomes[joined["id"]] |= reached[i]
+
+
+def _as_the_removals_leave(dataflow: dict, removed: set, cut: set) -> dict:
+    """What a plan's removals step writes of *dataflow*: its nodes but those
+    the plan removes, by id, its connections but those it cuts and those to a
+    node it removes, and its scenarios with their lists as that write keeps
+    them (``projects.scenarios.normalize_spec_scenarios``), a list the
+    removals emptied filled again with what its scenario still feeds."""
+    flow = {
+        "nodes": [{"id": n.get("id")} for n in dataflow.get("nodes") or []
+                  if isinstance(n, dict) and n.get("id") not in removed],
+        "edges": [copy.deepcopy(e) for e in dataflow.get("edges") or [] if isinstance(e, dict)
+                  and str(e.get("id")) not in cut and e.get("source") not in removed and e.get("target") not in removed],
+        "scenarios": copy.deepcopy(dataflow.get("scenarios") or []),
+        "scenarioSets": copy.deepcopy(dataflow.get("scenarioSets") or []),
+    }
+    normalize_spec_scenarios({"dataflow": flow})
+    return flow
+
+
+def scenarios_the_removals_leave(plan: dict, dataflow: dict) -> list[dict]:
+    """The scenarios of *dataflow* as the plan's removals' write leaves them
+    (:func:`_as_the_removals_leave`): their shared context and outcomes as
+    that write keeps them, the lists a box the plan draws may take no node
+    of (:func:`mint_errors`)."""
+    return existing_scenarios({"dataflow": _as_the_removals_leave(
+        dataflow, set(plan.get("removeNodes", [])), set(plan.get("removeEdges", [])))})
+
+
+def sets_joined(plan: dict, dataflow: dict) -> tuple[dict, list[str]]:
+    """The set already in the dataflow each new scenario of the plan joins,
+    by its index among the plan's scenarios, on the dataflow as the plan
+    leaves it: its removals gone, with the scenarios' lists as their write
+    keeps them (:func:`_as_the_removals_leave`), its nodes and connections in
+    (``plan_topology.net_data_edges``), its scenarios' boxes drawn
+    (:func:`_sets_fed`); and the errors, each new scenario that feeds the
+    shared outcomes of two sets or more, which joins neither, named. One that
+    feeds none goes in a new set, as the save gives it. The plan's last write
+    decides again, from the lists the removals' write kept, on the dataflow
+    it writes (:func:`apply_scenarios`), so the two agree."""
+    planned = plan.get("scenarios") or []
+    sets = _set_records(dataflow)
+    if not sets or all(is_addition(s) for s in planned):
+        return {}, []
+    removed, cut = set(plan.get("removeNodes", [])), set(plan.get("removeEdges", []))
+    left = _as_the_removals_leave(dataflow, removed, cut)
+    pairs = plan_topology.net_data_edges([e for e in dataflow.get("edges") or [] if isinstance(e, dict)], plan,
+                                         removed, cut)
+    joins, many = _sets_fed(planned, lambda s: s["nodes"], [*(n["id"] for n in left["nodes"]),
+                                                             *(n["ref"] for n in plan["nodes"])],
+                            [{"source": a, "target": b} for a, b in pairs], existing_scenarios({"dataflow": left}),
+                            sets)
+    return joins, [agent_text.message(
+        "plan.scenario-sets-many", index=i, name=repr(planned[i]["name"]),
+        sets=_and([repr(x["name"]) for x in hit]),
+    ) for i, hit in sorted(many.items())]
 
 
 def name_taken(name: str, scenarios: list) -> str | None:
@@ -233,38 +363,47 @@ def node_display(node: dict, names: dict) -> dict:
     return shown
 
 
-def display_scenarios(plan: dict, existing_nodes: dict, *, names: dict | None = None) -> list[dict]:
+def display_scenarios(plan: dict, existing_nodes: dict, *, names: dict | None = None,
+                      sets: dict | None = None) -> list[dict]:
     """The plan's scenarios for the plan's card: each with its nodes by name,
     an existing node's by *names* (``labels.told_apart`` over the dataflow's
-    nodes)."""
-    titles = {n["ref"]: n["title"] for n in plan["nodes"]}
+    nodes), and a new one that joins a set already in the dataflow with the
+    set's name (*sets*, by the scenario's index, :func:`sets_joined`)."""
     rows = []
-    for scenario in plan.get("scenarios") or []:
+    for index, scenario in enumerate(plan.get("scenarios") or []):
         row = {
             "name": scenario["name"],
             "color": scenario["color"],
-            "nodes": [
-                {"ref": m, "label": titles.get(m) or (names or {}).get(m)
-                 or labels.node_label(existing_nodes.get(m), templates={}) or m}
-                for m in scenario["nodes"]
-            ],
+            "nodes": [{"ref": m, "label": _member_label(plan, m, existing_nodes, names)} for m in scenario["nodes"]],
         }
         for key in ("description", "duplicateOf", "values"):
             if scenario.get(key):
                 row[key] = scenario[key]
         if is_addition(scenario):
-            # A scenario already on the canvas, which the plan's new nodes join.
+            # A scenario already on the canvas, which the nodes the entry lists
+            # join: the plan's new ones, and any already on the canvas.
             row["onCanvas"] = True
+        elif index in (sets or {}):
+            row["set"] = sets[index]["name"]
         rows.append(row)
     return rows
 
 
-def preview_lines(plan: dict) -> list[str]:
-    """One preview line per scenario, its nodes by title."""
-    titles = {n["ref"]: n["title"] for n in plan["nodes"]}
+def _member_label(plan: dict, member: str, existing_nodes: dict, names: dict | None) -> str:
+    """A node a plan's scenario lists, by name: a planned node's title, an
+    existing node's by *names* (``labels.told_apart`` over the dataflow's
+    nodes), else its label, else the id it is listed by."""
+    title = next((n["title"] for n in plan["nodes"] if n["ref"] == member), None)
+    return (title or (names or {}).get(member)
+            or labels.node_label(existing_nodes.get(member), templates={}) or member)
+
+
+def preview_lines(plan: dict, existing_nodes: dict, *, names: dict | None = None) -> list[str]:
+    """One preview line per scenario, its nodes by name, as the card names
+    them (:func:`_member_label`)."""
     lines = []
     for scenario in plan.get("scenarios") or []:
-        nodes = ", ".join(titles.get(m, m) for m in scenario["nodes"])
+        nodes = ", ".join(_member_label(plan, m, existing_nodes, names) for m in scenario["nodes"])
         copied = f" (a copy of {scenario['duplicateOf']})" if scenario.get("duplicateOf") else ""
         if is_addition(scenario):
             copied = " (on the canvas)"
@@ -324,9 +463,12 @@ def apply_scenarios(spec: dict, proposal: dict, ref_to_id: dict, *, final: bool)
     """Save each plan scenario whose nodes all exist now and that is not saved
     yet, and answer the ones saved. A scenario that would take a node another
     scenario holds, or a name another scenario has, is refused, and so, when
-    *final* (the whole-plan apply), is one whose nodes are not all there. An
-    addition puts its nodes in its scenario, which must still be there, and is
-    answered by :func:`joined_ids`, not among the ones saved."""
+    *final* (the whole-plan apply), is one whose nodes are not all there. A
+    new scenario that feeds the shared outcomes of one set already in the
+    dataflow, on the dataflow as it is now, joins that set (:func:`_sets_fed`);
+    any other goes in a new set as the write lands. An addition puts its
+    nodes in its scenario, which must still be there, and is answered by
+    :func:`joined_ids`, not among the ones saved."""
     plan = proposal.get("plan") or {}
     planned = plan.get("scenarios") or []
     if not planned:
@@ -337,6 +479,12 @@ def apply_scenarios(spec: dict, proposal: dict, ref_to_id: dict, *, final: bool)
     node_ids = {n.get("id") for n in dataflow.get("nodes") or [] if isinstance(n, dict)}
     current = existing_scenarios(spec)
     owner = {m: s["name"] for s in current for m in s["nodes"]}
+    sets = _set_records(dataflow)
+    joins, many = _sets_fed(
+        planned, lambda s: [ref_to_id.get(m, m) for m in s["nodes"]],
+        [n.get("id") for n in dataflow.get("nodes") or [] if isinstance(n, dict)],
+        [e for e in dataflow.get("edges") or [] if isinstance(e, dict)], current, sets,
+    ) if sets else ({}, {})
     created: list[dict] = []
     joined = False
     for index, scenario in enumerate(planned):
@@ -365,6 +513,8 @@ def apply_scenarios(spec: dict, proposal: dict, ref_to_id: dict, *, final: bool)
         entry = {"id": str(uuid.uuid4()), "name": scenario["name"], "color": scenario["color"]}
         if scenario.get("description"):
             entry["description"] = scenario["description"]
+        if index in joins and index not in many:
+            entry["set"] = joins[index]["id"]
         entry["nodes"] = members
         current.append(entry)
         owner.update({m: entry["name"] for m in members})

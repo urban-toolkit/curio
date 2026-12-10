@@ -1233,7 +1233,14 @@ class TestResearcher:
         # moves connections with removeEdges and connects the copy to the
         # set's shared outcomes (rule 4, stage 2 of the Builder plan, owner
         # 12-08). Pinned again over both changes as they land together.
-        "180e4fe67933d96eeedb07614233437b876ec4f5157e77e09e0d3fe84f34dfaf"
+        # 2026-12-10: a node whose type has no Widgets tab, a Map Editor,
+        # holds no widgets: the widget goes on a step of its own (rule 3); an
+        # addition takes a node on the canvas in no box into the copy's box,
+        # a node other scenarios read or feed stays out, and a new scenario
+        # joins the set whose shared outcomes it feeds, the user told its
+        # outcomes show nothing of it until Solve writes its code (rule 4;
+        # the 12-10 dev check, step 7 of the Builder plan).
+        "f45401f887ef0b093e8b8be2c8f041fc634ec34049538d34b3bc0cba2e1169aa"
     )
 
     def test_manifest_surface(self):

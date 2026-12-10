@@ -1012,7 +1012,11 @@ The **Dataflow Builder** builds an alternative the same way when you ask it, as 
 *add a scenario where the proposed building is twice as tall*: it copies the
 scenario as **Duplicate scenario** does, with the widget values you ask for, then
 plans the changes in the copy, such as a step in the copy's box with a widget for
-the value, and connects the copy to the set's shared outcomes. A chart that stacks
+the value, and connects the copy to the set's shared outcomes. The step can be a
+node already on the canvas in no box, which keeps its code and connections and
+moves into the copy's box. A new scenario the Builder plans that feeds a set's
+shared outcomes joins that set, and until **Solve** writes the code of its new
+nodes, the set's outcomes show nothing of it. A chart that stacks
 its inputs draws the new scenario beside the others; for a node whose code reads
 its inputs by position, the Builder names it and offers to rewrite it. **Undo** in
 its chat takes back the copy, and the plan, each on its own.

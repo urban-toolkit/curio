@@ -548,13 +548,16 @@ def _mint_dataflow_plan(
     }, scenario_names(dataflow))
     if taken:
         return "refused", "\n- ".join([agent_text.message("plan.titles-taken")] + taken), None
-    # #662: widgets and scenarios against the saved dataflow; each scenario
-    # takes its color here, so the plan's card shows it.
+    # #662: widgets and scenarios against the saved dataflow, and the set each
+    # new scenario joins; each scenario takes its color here, so the plan's
+    # card shows it.
+    joins, set_errors = plan_scenarios.sets_joined(plan, dataflow)
     scenario_errors = plan_scenarios.mint_errors(
         plan, available, existing_nodes, scenarios,
         starters=_content_starters(user_key, project_id, plan["nodes"]),
         declared=_declared_widgets(user_key, project_id, plan["nodes"]),
-    )
+        reading=plan_scenarios.scenarios_the_removals_leave(plan, dataflow),
+    ) + set_errors
     if scenario_errors:
         return "refused", "\n- ".join([agent_text.message("plan.widgets-scenarios-invalid")] + scenario_errors), None
     plan_scenarios.assign_colors(plan, scenarios)
@@ -588,7 +591,7 @@ def _mint_dataflow_plan(
     plan_id = uuid.uuid4().hex
     summary = _plan_summary(plan)
     part = _plan_review_part(plan_id, plan, existing_nodes, existing_edges, pins, summary, cascade_edge_ids,
-                             names=names)
+                             names=names, sets=joins)
     landing = {
         "proposalId": plan_id,
         "tool": "dataflow.plan.write",
@@ -650,7 +653,8 @@ def _scenarios_taken_now(user_key: str, project_id: str, plan: dict) -> str | No
     """Why the plan cannot land when a scenario it saves would take a name,
     or a node, that a scenario saved after the mint read the dataflow has, as
     while it waited for a person in a node it removes (#662), or when the
-    scenario an addition puts its nodes in was removed since; None when none
+    scenario an addition puts its nodes in was removed since, or a node on
+    the canvas it takes into that box is in a box now; None when none
     would."""
     planned = plan.get("scenarios") or []
     if not planned:
@@ -661,6 +665,8 @@ def _scenarios_taken_now(user_key: str, project_id: str, plan: dict) -> str | No
         if plan_scenarios.is_addition(scenario):
             if not any(s["id"] == scenario["scenario"] for s in current):
                 return agent_text.message("change.plan-scenario-gone", name=repr(scenario["name"]))
+            if any(m in owner for m in scenario.get("nodes") or []):
+                return agent_text.message("change.plan-scenario-taken", name=scenario["name"])
             continue
         named = plan_scenarios.name_taken(scenario["name"], current) is not None
         if named or any(m in owner for m in scenario.get("nodes") or []):
@@ -736,8 +742,9 @@ def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: di
     agents_changes.landed(loop_ctx, steps.change, steps.canvas(), steps=steps.landed)
     templates = node_names.template_labels(user_key, project_id)
     text, lines = _plan_landed_lines(steps.spec, steps.created, steps.edges, steps.removed_nodes, steps.removed_edges,
-                                     steps.node_runs, steps.attached, steps.scenarios, steps.joined,
-                                     templates=templates)
+                                     steps.node_runs, steps.attached, steps.scenarios, steps.joined_with_new(),
+                                     templates=templates,
+                                     took=[(steps.named(took), name) for name, took in steps.taken])
     left_undone = None
     if left is not None:
         what, gone = steps.left_undone(), steps.named(left.gone)
@@ -824,6 +831,11 @@ class _PlanSteps:
         #: The other scenarios already in the dataflow that its connections'
         #: write changed in any other way, as it left them.
         self.refilled: list[dict] = []
+        #: The nodes on the canvas its additions took into a box, by the
+        #: scenario's name (:meth:`_take`), and those it moved there, each
+        #: with its place in the box.
+        self.taken: list[tuple[str, list[str]]] = []
+        self.moved: list[dict] = []
         self.removed_nodes: set = set()
         self.removed_edges: set = set()
         self.started: set = set()
@@ -987,6 +999,7 @@ class _PlanSteps:
             self.plan, nodes, edges, self.ref_to_id, by_id,
         )
         self.scenarios = plan_scenarios.apply_scenarios(spec, self.landing, self.ref_to_id, final=True)
+        self._take(spec)
         for node in self.created:
             if node["id"] in started:
                 node["content"] = started[node["id"]]
@@ -1016,10 +1029,38 @@ class _PlanSteps:
         did = [("added", "connection", str(e["id"])) for e in self.edges]
         did += [("added", "scenario", s["id"]) for s in self.scenarios if isinstance(s, dict) and s.get("id")]
         did += [("changed", "scenario", s["id"]) for s in self.joined]
-        step = self._step({"nodes": [], "edges": copy.deepcopy(self.edges), **self._scenarios_shown(lists)})
+        step = self._step({"nodes": [], "edges": copy.deepcopy(self.edges), **self._scenarios_shown(lists),
+                           **self._moved_shown()})
         filled = [{"kind": "node-content-applied", "nodeId": node_id, "content": content}
                   for node_id, content in started.items()]
         return ([step, *filled] if filled else step), did
+
+    def _take(self, spec) -> None:
+        """Put each node on the canvas that an addition which landed takes
+        into its scenario's box at its place there, the mint's layout
+        (``positions``, :func:`_plan_positions`), keeping its code and
+        connections: the nodes it took, and those it moved."""
+        states = self.landing.get("scenarioStates") or {}
+        positions = self.landing.get("positions") or {}
+        refs = {n["ref"] for n in self.plan.get("nodes", [])}
+        by_id = {n.get("id"): n for n in (spec.get("dataflow") or {}).get("nodes") or [] if isinstance(n, dict)}
+        self.taken, self.moved = [], []
+        for index, entry in enumerate(self.plan.get("scenarios") or []):
+            if not plan_scenarios.is_addition(entry) or states.get(str(index)) != "applied":
+                continue
+            took = [m for m in entry["nodes"] if m not in refs and m in by_id]
+            if took:
+                self.taken.append((entry["name"], took))
+            for node_id in took:
+                place = positions.get(node_id)
+                if place:
+                    by_id[node_id]["x"], by_id[node_id]["y"] = float(place["x"]), float(place["y"])
+                    self.moved.append({"id": node_id, "x": by_id[node_id]["x"], "y": by_id[node_id]["y"]})
+
+    def _moved_shown(self) -> dict:
+        """The nodes on the canvas it moved into a box, each by its id with
+        its place there, which a canvas no doc binds moves (``movedNodes``)."""
+        return {"movedNodes": copy.deepcopy(self.moved)} if self.moved else {}
 
     def _step(self, mutation: dict) -> dict:
         """One step's canvas mutation, for a canvas no doc binds, which takes
@@ -1046,6 +1087,10 @@ class _PlanSteps:
             # The scenarios already there it put nodes in: its Undo puts each
             # back as it was, on a canvas no doc binds too.
             change["joinedScenarioIds"] = joined
+        if self.taken:
+            # The nodes on the canvas it took into a box, which are not its
+            # own: its Undo puts each back at its place, out of the box.
+            change["takenNodeIds"] = [node_id for _name, took in self.taken for node_id in took]
         agents_changes.keep(spec, self.attachment_id, change)
         record = attachments.get_attachment(spec, self.attachment_id)
         if record is None:
@@ -1083,8 +1128,18 @@ class _PlanSteps:
             "edges": copy.deepcopy(self.edges), "removedNodeIds": sorted(self.removed_nodes),
             "removedEdgeIds": sorted(self.removed_edges),
             **self._scenarios_shown(self.outcome_lists),
+            **self._moved_shown(),
             **({"task": self.change["goalSet"]} if "goalSet" in self.change else {}),
         }
+
+    def joined_with_new(self) -> list[dict]:
+        """The scenarios already in the dataflow that it put new nodes in, as
+        its write left them: of those it put nodes in, the ones an addition
+        that names one of its refs joined."""
+        refs = {n["ref"] for n in self.plan.get("nodes", [])}
+        to = {s.get("scenario") for s in self.plan.get("scenarios") or []
+              if plan_scenarios.is_addition(s) and any(m in refs for m in s["nodes"])}
+        return [s for s in self.joined if s.get("id") in to]
 
     def titles(self) -> dict:
         """Each planned node's title, by its node's id."""
@@ -1093,12 +1148,15 @@ class _PlanSteps:
     def named(self, node_ids) -> str:
         """The nodes *node_ids* by name: a planned node's title, else an
         existing node's name as its canvas shows it, told apart from one of
-        the same name (``told_apart``), else its id."""
+        the same name (``told_apart``), else its id. A node the plan took into
+        a box is named as the canvas showed it before, in no box."""
         titles = self.titles()
+        took = {node_id for _name, taken in self.taken for node_id in taken}
+        boxed = {node_id: name for node_id, name in scenario_names((self.spec or {}).get("dataflow")).items()
+                 if node_id not in took}
         existing = told_apart(
             {n.get("id"): n for n in self.before if isinstance(n, dict)},
-            templates=node_names.template_labels(self.user_key, self.project_id),
-            scenarios=scenario_names((self.spec or {}).get("dataflow")),
+            templates=node_names.template_labels(self.user_key, self.project_id), scenarios=boxed,
         )
         names = [repr(titles.get(i) or existing.get(i) or i) for i in node_ids or ()]
         return ", ".join(names) or "a node"
@@ -1445,6 +1503,10 @@ def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict,
         if isinstance(s, dict) and s.get("id") not in made
         and (s.get("id") in joined or not doc_mapping.same(s, then.get(s.get("id"), doc_mapping.MISSING)))
     ]
+    # The nodes on the canvas it took into a box go back to their places.
+    found = {n.get("id"): n for n in before.get("nodes") or [] if isinstance(n, dict)}
+    moved = [{"id": node_id, "x": found[node_id].get("x"), "y": found[node_id].get("y")}
+             for node_id in change.get("takenNodeIds") or [] if node_id in found]
     return [{
         "kind": "graph-created", "planId": f"undo:{change['changeId']}",
         "nodes": [n for n in before.get("nodes") or [] if isinstance(n, dict) and n.get("id") in removed],
@@ -1458,6 +1520,7 @@ def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict,
         **({"removedScenarioIds": list(change["scenarioIds"])} if change.get("scenarioIds") else {}),
         **({"scenarios": put_back} if put_back else {}),
         **({"scenarioOutcomes": copy.deepcopy(put["outcomes"])} if put.get("outcomes") else {}),
+        **({"movedNodes": moved} if moved else {}),
         # The goal it took back, for a canvas no doc binds, which takes it
         # while its own goal still reads the plan's.
         **({"task": goal_before, "goalSet": change["goalSet"]} if goal_back else {}),
@@ -1677,9 +1740,11 @@ def _plan_positions(plan: dict, existing_nodes: dict, scenarios: list = ()) -> d
     apply would have put them (both read the same map). Extent from the pre-removal spec — victims
     may inflate it slightly; a stable layout beats a perfectly tight one. The nodes an addition puts
     in a scenario on the canvas (*scenarios*, the dataflow's) go in its box: in rows under its nodes,
-    from its left edge."""
+    from its left edge, the plan's new ones by their refs and those already on the canvas it takes
+    by their ids, after them in the first column of the new ones."""
     layout_depths = _plan_depths(plan["nodes"], plan["edges"])
     positions: dict[str, dict] = {}
+    refs = {n["ref"] for n in plan["nodes"]}
     for entry in plan.get("scenarios") or []:
         if not plan_scenarios.is_addition(entry):
             continue
@@ -1689,8 +1754,11 @@ def _plan_positions(plan: dict, existing_nodes: dict, scenarios: list = ()) -> d
             continue
         left = min(p["x"] for p in placed)
         below = max(p["y"] + p["height"] for p in placed) + _NODE_V_GUTTER
-        positions.update(_laid_out([n for n in plan["nodes"] if n["ref"] in entry["nodes"]], layout_depths,
-                                   left, below))
+        joining = [n for n in plan["nodes"] if n["ref"] in entry["nodes"]]
+        taken = [m for m in entry["nodes"] if m not in refs and m in existing_nodes]
+        first = min((layout_depths.get(n["ref"], 0) for n in joining), default=0)
+        positions.update(_laid_out([*joining, *({"ref": m} for m in taken)],
+                                   {**layout_depths, **{m: first for m in taken}}, left, below))
     right = _right_edge(existing_nodes.values())
     ys = [n.get("y") for n in existing_nodes.values() if isinstance(n.get("y"), (int, float))]
     layout_base_x = (right + _NODE_H_GUTTER) if right is not None else 80.0
@@ -1751,10 +1819,12 @@ def _plan_summary(plan: dict) -> str:
 
 
 def _plan_review_part(proposal_id: str, plan: dict, existing_nodes: dict, existing_edges: list,
-                      pins: dict, summary: str, cascade_edge_ids: list, *, names: dict | None = None) -> dict:
+                      pins: dict, summary: str, cascade_edge_ids: list, *, names: dict | None = None,
+                      sets: dict | None = None) -> dict:
     """The part the plan's card renders: the preview, the display copy of the plan (edges by
     NAME, dev/67-8), and the removals listed by name (DEC-049.2; edges too, dev/112). An
-    existing node is named by *names* (``labels.told_apart`` over the dataflow's nodes)."""
+    existing node is named by *names* (``labels.told_apart`` over the dataflow's nodes), and
+    the set a new scenario joins by *sets* (``plan_scenarios.sets_joined``)."""
     names = names or {}
     remove_nodes = plan.get("removeNodes", [])
     remove_edges = plan.get("removeEdges", [])
@@ -1768,7 +1838,7 @@ def _plan_review_part(proposal_id: str, plan: dict, existing_nodes: dict, existi
     for index, node in enumerate(plan["nodes"]):
         for words in node_settings.describe(node):
             preview_lines[index] += f" · {words}"
-    preview_lines += plan_scenarios.preview_lines(plan)
+    preview_lines += plan_scenarios.preview_lines(plan, existing_nodes, names=names)
     for node_id in remove_nodes:
         victim = existing_nodes[node_id]
         label = names.get(node_id) or node_label(victim, templates={}) or node_id
@@ -1815,7 +1885,7 @@ def _plan_review_part(proposal_id: str, plan: dict, existing_nodes: dict, existi
     }
     if plan.get("scenarios"):
         # #662: the scenarios the plan saves, each with its nodes by name.
-        part["plan"]["scenarios"] = plan_scenarios.display_scenarios(plan, existing_nodes, names=names)
+        part["plan"]["scenarios"] = plan_scenarios.display_scenarios(plan, existing_nodes, names=names, sets=sets)
     if remove_nodes or remove_edges:
         # DEC-049.2: removals listed by NAME, every victim with a
         # content flag; the cascade counted.
@@ -2399,14 +2469,41 @@ def _plan_apply_session(spec: dict, attachment_id: str, proposal_id: str, create
     return record, node_runs
 
 
+def _sets_joined_said(spec: dict, created_scenarios: list, created_nodes: list) -> str:
+    """What a landed plan says of each scenario it saved that joined a set
+    already in the dataflow, one whose other scenarios were there before it:
+    the set, and that the plan's new nodes in it hold no code yet, so the
+    set's outcomes show nothing of it until Solve writes them."""
+    flow = spec.get("dataflow") or {}
+    made = {s.get("id") for s in created_scenarios}
+    sets = {x.get("id"): x.get("name") for x in flow.get("scenarioSets") or [] if isinstance(x, dict)}
+    empty = {n.get("id") for n in created_nodes if not str(n.get("content") or "").strip()}
+    said = ""
+    for scenario in created_scenarios:
+        if not any(isinstance(s, dict) and s.get("set") == scenario.get("set") and s.get("id") not in made
+                   for s in flow.get("scenarios") or []):
+            continue
+        name, joined = repr(scenario["name"]), repr(sets.get(scenario.get("set"), scenario.get("set")))
+        bare = sum(1 for m in scenario.get("nodes") or [] if m in empty)
+        if bare > 1:
+            said += " " + agent_text.message("change.plan-set-joined-new-nodes", name=name, set=joined, count=bare)
+        elif bare:
+            said += " " + agent_text.message("change.plan-set-joined-new-node", name=name, set=joined)
+        else:
+            said += " " + agent_text.message("change.plan-set-joined", name=name, set=joined)
+    return said
+
+
 def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, remove_node_set: set,
                        removed_edge_ids: set, node_runs: dict, attached_results: list,
                        created_scenarios: list = (), joined_scenarios: list = (), *,
-                       templates: dict | None = None) -> tuple[str, list[str]]:
+                       templates: dict | None = None, took: list = ()) -> tuple[str, list[str]]:
     """What a landed plan did, for the model and for its card: truthful for
     connections (dev/112), the topology verdict the agent needs to confirm a
-    fix instead of asserting one, the scenarios it saved (#662), and those on
-    the canvas it put nodes in."""
+    fix instead of asserting one, the scenarios it saved (#662), each set on
+    the canvas one of them joined, those on the canvas it put new nodes in,
+    and the nodes on the canvas it took into a box (*took*: the nodes, named,
+    and the scenario's name)."""
     removed_summary = _removal_phrase(len(remove_node_set), len(removed_edge_ids))
     topology = _topology_clause(spec, templates=templates)
     scenario_summary = (
@@ -2414,9 +2511,12 @@ def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, rem
         + ", ".join(s["name"] for s in created_scenarios) + "."
         if created_scenarios else ""
     )
+    scenario_summary += _sets_joined_said(spec, created_scenarios, created_nodes)
     if joined_scenarios:
         scenario_summary += (" It put nodes in " + ", ".join(repr(s["name"]) for s in joined_scenarios)
                              + ", on the canvas already.")
+    for nodes, scenario in took:
+        scenario_summary += " " + agent_text.message("change.plan-took", nodes=nodes, scenario=repr(scenario))
     text = (
         f"the plan added {count_label(len(created_nodes), 'node')} and "
         f"{count_label(len(created_edges), 'connection')}{removed_summary}.{scenario_summary} {topology}"

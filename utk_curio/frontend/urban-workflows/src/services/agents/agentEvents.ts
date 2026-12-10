@@ -114,6 +114,10 @@ type AgentCanvasMutationBody =
        *  the scenarios, the lists it gave back as they were before the plan,
        *  as its write holds them. */
       scenarioOutcomes?: Record<string, string[]>;
+      /** Nodes already on the canvas, each at its new place by its id: on a
+       *  plan's step, those it took into a scenario's box, under the box's
+       *  nodes; on its Undo's mutation, the same nodes back where they were. */
+      movedNodes?: Array<{ id: string; x: number; y: number }>;
       /** The dataflow's goal: the one the plan gave a dataflow that had
        *  none, which a canvas takes while its own goal is still empty or
        *  only whitespace, or the one its Undo put back. */

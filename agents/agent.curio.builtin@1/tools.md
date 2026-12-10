@@ -160,9 +160,9 @@ Change the dataflow graph: the arguments are the plan, which lands step by step;
 - edges.toHandle: The target's input circle: in, in_1, in_2, ... Data edges only. A circle takes one connection, so one that holds a connection is named only once removeEdges frees it; an edge that names none takes the next free one.
 - edges.fromView: Interaction edges only: the id of the map or plot of the from node, an Autark node of several views, whose selection alone the edge carries; leave it out for the whole node.
 - edges.toView: Interaction edges only: the id of the map or plot of the to node, an Autark node of several views, that alone receives the selection; leave it out for the whole node.
-- scenarios.name: A new scenario's name.
-- scenarios.nodes: A selection's nodes: refs of this plan or existing node ids. With scenario, the plan's new nodes, by ref, to put in that scenario.
-- scenarios.scenario: A scenario of the dataflow, by its id or its name, whose box takes the nodes this entry lists, the plan's new nodes; give it with nodes alone.
+- scenarios.name: A new scenario's name. One that feeds the shared outcomes of a set on the canvas joins that set.
+- scenarios.nodes: A selection's nodes: refs of this plan or existing node ids. With scenario, the nodes to put in that scenario: the plan's new nodes, by ref, and nodes on the canvas in no box, by id, which keep their code and connections. No box takes a node another scenario lists in its shared context or outcomes.
+- scenarios.scenario: A scenario of the dataflow, by its id or its name, whose box takes the nodes this entry lists; give it with nodes alone.
 - scenarios.duplicateOf: A duplicate: the name of a scenario earlier in this list, whose nodes it copies.
 - scenarios.copies: A duplicate: each node of that scenario to the ref its copy takes.
 - scenarios.values: A duplicate: a copy's ref to the widget values it changes, {name: value}, each as JSON.
@@ -262,7 +262,7 @@ Delegate one specialized capability to the agent that handles it, and receive it
 
 - nodeId: The node's id. Defaults to the node this agent is attached to.
 - appearance.backgroundColor: A palette name or #RRGGBB.
-- widgets: The node's widgets: values the user sets in its Widgets tab, which its code reads.
+- widgets: The node's widgets: values the user sets in its Widgets tab, which its code reads. A node whose type has no Widgets tab, such as a {{template.label:curio.builtin/edit-features}}, holds none.
 - widgets[]: A widget: name, type, label, default, value, and options (choices, display, min, max, step, units).
 - widgets.name: Letters, digits and underscores: the code places it as {{widgets.reference:name}}.
 - widgets.label: What the Widgets tab shows beside the control.

@@ -523,17 +523,21 @@ export function planNodeExtras(part: PlanDisplay, node: { ref: string }): string
   return lines;
 }
 
-/** #662: a planned scenario's nodes, what a duplicate copies and changes, and
- * whether the scenario is on the canvas already, its new nodes joining it. */
+/** #662: a planned scenario's nodes, what a duplicate copies and changes,
+ * whether the scenario is on the canvas already, the nodes listed joining it
+ * (the plan's new ones, and any on the canvas already), and the set on the
+ * canvas a new scenario joins. */
 export function planScenarioLine(scenario: {
   nodes: Array<{ label: string }>;
   duplicateOf?: string;
   values?: Record<string, Record<string, unknown>>;
   onCanvas?: boolean;
+  set?: string;
 }): string {
   const parts = [scenario.nodes.map((n) => n.label).join(", ")];
   if (scenario.duplicateOf) parts.unshift(`a copy of ${scenario.duplicateOf}`);
-  if (scenario.onCanvas) parts.unshift("on the canvas, new nodes join it");
+  if (scenario.set) parts.unshift(`in the set ${scenario.set}`);
+  if (scenario.onCanvas) parts.unshift("on the canvas, these nodes join it");
   const changed = Object.values(scenario.values ?? {}).flatMap((values) =>
     Object.entries(values).map(([name, value]) => `${name} ${JSON.stringify(value)}`),
   );

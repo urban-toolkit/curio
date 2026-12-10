@@ -299,6 +299,7 @@ class TestInstalledTemplatesNotInProject:
             "engine", "editor", "hasCode", "backendHandler", "executable",  # dev/119
             "contentKind", "hasGrammar",  # dev/134
             "category", "bidirectional", "behavior",  # the interaction rule reads these
+            "hasWidgets",  # a plan or a node.create declares widgets only where it is true
         }
 
 

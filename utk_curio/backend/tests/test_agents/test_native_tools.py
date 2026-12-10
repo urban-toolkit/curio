@@ -58,7 +58,7 @@ TEMPLATES = [
     {
         "id": "python-computation", "label": "Python Computation",
         "category": "computation", "engine": "python", "editor": "code",
-        "description": "Run python analysis code.",
+        "description": "Run python analysis code.", "hasWidgets": True,
         "inputPorts": [{"types": ["DATAFRAME"], "cardinality": "[1,n]"}],
         "outputPorts": [{"types": ["JSON"], "cardinality": "1"}],
     },
