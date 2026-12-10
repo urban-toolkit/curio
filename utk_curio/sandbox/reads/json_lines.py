@@ -31,23 +31,24 @@ class Skipped:
     lines: int = 0
     rows: int = 0
     counts: dict[str, int] = field(default_factory=dict)
-    #: For each reason, where it first happened: ``line 220 of a/b.jsonl``.
-    first: dict[str, str] = field(default_factory=dict)
+    #: For each reason, where it first happened: the line's number and the
+    #: file's path, ``(220, "a/b.jsonl")``.
+    first: dict[str, tuple[int, str]] = field(default_factory=dict)
     #: Values a column's type could not read, left empty, by column and why.
     empties: dict[tuple[str, str], int] = field(default_factory=dict)
-    first_empty: dict[tuple[str, str], str] = field(default_factory=dict)
+    first_empty: dict[tuple[str, str], tuple[int, str]] = field(default_factory=dict)
 
     def skip(self, reason: str, number: int, relpath: str) -> None:
         if reason not in self.counts:
             self.counts[reason] = 0
-            self.first[reason] = f"line {number:,} of {relpath}"
+            self.first[reason] = (number, relpath)
         self.counts[reason] += 1
 
     def empty(self, column: str, reason: str, number: int, relpath: str) -> None:
         key = (column, reason)
         if key not in self.empties:
             self.empties[key] = 0
-            self.first_empty[key] = f"line {number:,} of {relpath}"
+            self.first_empty[key] = (number, relpath)
         self.empties[key] += 1
 
     def add(self, other: "Skipped") -> None:
@@ -67,27 +68,30 @@ class Skipped:
             self.empties[key] += count
 
     def as_json(self) -> dict:
-        """What a read answers of it (:meth:`from_json`)."""
+        """What a read of one file's lines answers of it: each reason's first
+        line by its number alone, the file's path being the asker's own
+        (:meth:`from_json`)."""
         return {
             "lines": self.lines,
             "rows": self.rows,
-            "reasons": [[reason, count, self.first[reason]] for reason, count in self.counts.items()],
+            "reasons": [[reason, count, self.first[reason][0]] for reason, count in self.counts.items()],
             "empties": [
-                [column, reason, count, self.first_empty[(column, reason)]]
+                [column, reason, count, self.first_empty[(column, reason)][0]]
                 for (column, reason), count in self.empties.items()
             ],
         }
 
     @classmethod
-    def from_json(cls, answer: dict) -> "Skipped":
-        """The counts a read answered (:meth:`as_json`)."""
+    def from_json(cls, answer: dict, relpath: str) -> "Skipped":
+        """The counts a read of the file at *relpath* answered
+        (:meth:`as_json`)."""
         skipped = cls(lines=int(answer["lines"]), rows=int(answer["rows"]))
         for reason, count, first in answer["reasons"]:
             skipped.counts[str(reason)] = int(count)
-            skipped.first[str(reason)] = str(first)
+            skipped.first[str(reason)] = (int(first), relpath)
         for column, reason, count, first in answer["empties"]:
             skipped.empties[(str(column), str(reason))] = int(count)
-            skipped.first_empty[(str(column), str(reason))] = str(first)
+            skipped.first_empty[(str(column), str(reason))] = (int(first), relpath)
         return skipped
 
     @property
@@ -100,18 +104,25 @@ class Skipped:
         said = []
         if self.total:
             reasons = "; ".join(
-                f"{count:,} {reason} (first at {self.first[reason]})"
+                f"{count:,} {reason} (first at {_where(self.first[reason])})"
                 for reason, count in sorted(self.counts.items(), key=lambda item: -item[1])
             )
             said.append(f"{self.total:,} of {self.lines:,} lines skipped: {reasons}")
         emptied = sum(self.empties.values())
         if emptied:
             reasons = "; ".join(
-                f"{count:,} of {column} {reason} (first at {self.first_empty[(column, reason)]})"
+                f"{count:,} of {column} {reason} (first at {_where(self.first_empty[(column, reason)])})"
                 for (column, reason), count in sorted(self.empties.items(), key=lambda item: -item[1])
             )
             said.append(f"{emptied:,} {'value' if emptied == 1 else 'values'} left empty: {reasons}")
         return ". ".join(said) or None
+
+
+def _where(first: tuple[int, str]) -> str:
+    """Where a reason first happened, as a note says it: ``line 220 of
+    a/b.jsonl``."""
+    number, relpath = first
+    return f"line {number:,} of {relpath}"
 
 
 def part(

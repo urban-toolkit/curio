@@ -303,6 +303,34 @@ class TestReadingAFileInParts:
         assert [part.name for part in tmp_path.glob("part*")] == ["part-00001.parquet"]
         assert pd.read_parquet(tmp_path / "part-00001.parquet")["n"].tolist() == [0, 1]
 
+    def test_a_parts_answer_names_each_first_line_by_its_number_alone(self, tmp_path, monkeypatch):
+        """What a part's read answers of the lines it skipped and the values
+        it left empty names each reason's first line by its number, not the
+        file's path, which the backend adds back: its answer does not grow
+        with the path, and the add says where each reason first happened."""
+        answers = []
+        real = json_lines.reads.read
+
+        def recording(kind, *args, **kwargs):
+            answer = real(kind, *args, **kwargs)
+            answers.append(answer)
+            return answer
+
+        monkeypatch.setattr(json_lines.reads, "read", recording)
+        relpath = "logs/" + "a_folder_whose_name_runs_long/" * 40 + "a.jsonl"
+        path = tmp_path / "a.jsonl"
+        path.write_text(jsonl({"n": "1"}, {"n": "x"}) + '{"n":\n', encoding="utf-8")
+        skipped = json_lines.Skipped()
+
+        json_lines.read(path, relpath, {"columns": {"n": {"path": "n", "type": "int"}}}, tmp_path, "part", skipped,
+                        account=None)
+
+        assert len(answers) == 1 and relpath not in json.dumps(answers[0])
+        assert skipped.note() == (
+            f"1 of 3 lines skipped: 1 not JSON (first at line 3 of {relpath}). "
+            f"1 value left empty: 1 of n not a whole number (first at line 2 of {relpath})"
+        )
+
 
 class TestFromABucket:
     """A bucket's file is copied under the download limit, as every bucket

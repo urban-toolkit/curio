@@ -117,7 +117,7 @@ def read(
                 "bytesPerPart": BYTES_PER_PART,
                 "maxLineBytes": MAX_LINE_BYTES,
             }, into=part, account=account)
-            skipped.add(Skipped.from_json(answer["skipped"]))
+            skipped.add(Skipped.from_json(answer["skipped"], relpath))
             offset = None if answer["offset"] is None else int(answer["offset"])
             line = int(answer["line"])
             if part.exists():
