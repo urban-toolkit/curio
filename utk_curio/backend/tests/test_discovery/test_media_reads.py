@@ -653,20 +653,25 @@ def _media_walks_meet(patched, number, *, after=0) -> None:
 LOOK_UPS = {"its-look-up": 0, "the-thumbnails-look-up": 1}
 
 
+@pytest.mark.parametrize("isolation", ["on", "off"])
 @pytest.mark.parametrize("where", sorted(LOOK_UPS))
 def test_a_thumbnail_whose_file_cannot_be_looked_up_now_answers_503(
-    client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, where,
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, isolation, where,
 ):
-    """With isolation off, a thumbnail of a picture a run derived, whose
-    look-up by descriptor in its media folder meets an open that cannot be
-    made now, out of open files, as the walk that finds the file or the
-    thumbnail's own walk to it opens its first folder, answers 503 in words
-    that say it cannot be drawn now and name no folder: it can be drawn
-    later."""
+    """A thumbnail of a picture a run derived, whose look-up by descriptor
+    in its media folder meets an open that cannot be made now, out of open
+    files, as the walk that finds the file or the thumbnail's own walk to it
+    opens its first folder, answers 503 in words that say it cannot be drawn
+    now and name no folder, with isolation on as with it off: it can be
+    drawn later."""
     import errno
 
     user, _token = user_and_token
-    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    if isolation == "on":
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        sandbox_reads.answered_here(monkeypatch)
+    else:
+        monkeypatch.delenv("CURIO_ISOLATION", raising=False)
     derived = _a_derived_picture(client, auth, discovery_dir, tmp_path / "f", user)
     _media_walks_meet(monkeypatch, errno.EMFILE, after=LOOK_UPS[where])
 
@@ -715,20 +720,26 @@ def _asked_for_itself(client, auth, derived, route):
     return client.post(f"{path}/link?{query}", headers=auth)
 
 
+@pytest.mark.parametrize("isolation", ["on", "off"])
 @pytest.mark.parametrize("route", ["its-original", "its-link"])
 @pytest.mark.parametrize("where", sorted(OPENS))
 def test_a_file_whose_look_up_or_open_cannot_be_made_now_answers_503(
-    client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, where, route,
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, isolation, where, route,
 ):
-    """With isolation off, a picture a run derived, asked for itself or for
-    a link to it, whose look-up by descriptor in its media folder, or the
-    open that serves it, meets an open that cannot be made now, out of open
-    files, as its walk opens its first folder, answers 503 in words that say
-    it cannot be opened now and name no folder: it can be served later."""
+    """A picture a run derived, asked for itself or for a link to it, whose
+    look-up by descriptor in its media folder, or the open that serves it,
+    meets an open that cannot be made now, out of open files, as its walk
+    opens its first folder, answers 503 in words that say it cannot be
+    opened now and name no folder, with isolation on as with it off: it can
+    be served later."""
     import errno
 
     user, _token = user_and_token
-    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    if isolation == "on":
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        sandbox_reads.answered_here(monkeypatch)
+    else:
+        monkeypatch.delenv("CURIO_ISOLATION", raising=False)
     derived = _a_derived_picture(client, auth, discovery_dir, tmp_path / "f", user)
     _media_walks_meet(monkeypatch, errno.EMFILE, after=OPENS[where])
 
@@ -787,15 +798,16 @@ def _the_reads_picture_not_written(patched, number) -> None:
     patched.setattr(media, "open", opened, raising=False)
 
 
+@pytest.mark.parametrize("isolation", ["on", "off"])
 @pytest.mark.parametrize("error", ("EMFILE", "ENOSPC", "EIO"))
 def test_a_thumbnail_whose_read_cannot_write_its_picture_answers_503(
-    client, auth, app, discovery_dir, tmp_path, monkeypatch, error,
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, isolation, error,
 ):
-    """With isolation off, a thumbnail whose read drew its picture and
-    cannot open or write the file it writes it into, for any reason, out of
-    open files or room or an input or output error, answers 503 in words
-    that say so: that file is the read's own, and its failure says nothing
-    of the file drawn, which can be drawn later."""
+    """A thumbnail whose read drew its picture and cannot open or write the
+    file it writes it into, for any reason, out of open files or room or an
+    input or output error, answers 503 in words that say so, with isolation
+    on as with it off: that file is the read's own, and its failure says
+    nothing of the file drawn, which can be drawn later."""
     import errno
 
     number = getattr(errno, error)
@@ -803,6 +815,9 @@ def test_a_thumbnail_whose_read_cannot_write_its_picture_answers_503(
     dataset, row = _a_collection(
         client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
     )
+    if isolation == "on":
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        sandbox_reads.answered_here(monkeypatch)
     _the_reads_picture_not_written(monkeypatch, number)
 
     res = _thumbnail(client, auth, dataset, row)
