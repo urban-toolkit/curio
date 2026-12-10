@@ -274,7 +274,8 @@ Previewing a bundle gives you a **tab per part**; a part with no rows is labelle
 
 ## 5. Previews, schema, and export
 
-A dataset's details have four tabs: **Overview**, **Schema**, **Table Preview**, and **Lineage**. The preview pages six rows at a time. A CSV dataset's preview reads the file's first 64 MiB; a page past them says *"This page lies past the first 64 MiB of the file, as far as a preview reads."*
+A dataset's details have four tabs: **Overview**, **Schema**, **Table Preview**, and **Lineage**. The preview pages six rows at a time.
+A CSV dataset's preview reads the file's first 64 MiB; a page past them says *"This page lies past the first 64 MiB of the file, as far as a preview reads."*
 
 | Format | Preview |
 |---|---|
@@ -357,7 +358,8 @@ A `.shp` on its own is refused: *"A shapefile cannot be read from roads.shp alon
 
 ### Bundle zips
 
-A zip with `bundle.json` at its top, one a bundle's [Export](#5-previews-schema-and-export) or a Data Export node wrote, imports as a `bundle` dataset named after the zip: the same parts, labels, keys and container, read back as the bundle was. `bundle.json` must describe exactly what the zip holds. A zip is refused, saying why (*"layers.zip cannot be imported as a bundle: it holds 'extra.csv', which bundle.json does not list."*), when a member's name leaves the zip or is a link, a part's file is in a folder, is missing or does not end in its kind's extension (`.csv`, `.geojson`, `.tif`), a file is not listed, or `bundle.json` is not one, is larger than 16 MiB or lists more than 1,000 parts. A zip whose list of files takes more than 1 MiB is not imported.
+A zip with `bundle.json` at its top, one a bundle's [Export](#5-previews-schema-and-export) or a Data Export node wrote, imports as a `bundle` dataset named after the zip: the same parts, labels, keys and container, read back as the bundle was. `bundle.json` must describe exactly what the zip holds. A zip is refused, saying why (*"layers.zip cannot be imported as a bundle: it holds 'extra.csv', which bundle.json does not list."*), when a member's name leaves the zip or is a link, a part's file is in a folder, is missing or does not end in its kind's extension (`.csv`, `.geojson`, `.tif`), a file is not listed, or `bundle.json` is not one.
+A zip is refused too when its `bundle.json` is larger than 16 MiB or lists more than 1,000 parts, and so is a zip whose list of files takes more than 1 MiB (*"the zip archive lists its files in more than 1 MiB, more than Curio reads"*).
 
 ### NetCDF variables as one group
 

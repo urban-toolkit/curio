@@ -128,11 +128,12 @@ def open_zip(source) -> zipfile.ZipFile:
     once its end record says its list of members takes at most
     :data:`MAX_ZIP_DIRECTORY_BYTES`, or :class:`ArchiveRefused`.
 
-    ``zipfile`` reads that list whole as it opens a zip, and makes an object
-    of every member it names, by the size the same end record gives
-    (``zipfile._EndRecData``, read here as ``zipfile`` reads it), so a list
-    past the cap is not read. A file with no end record is left to
-    ``zipfile``, which raises ``BadZipFile``."""
+    ``zipfile.ZipFile`` reads that list as it opens a zip
+    (``ZipFile._RealGetContents``), as many bytes as the end record says
+    (``zipfile._EndRecData``, read here as ``zipfile`` reads it), and makes a
+    ``ZipInfo`` of each member the list names, so a list past the cap is not
+    read. A file with no end record is left to ``zipfile``, which raises
+    ``BadZipFile``."""
     if not hasattr(source, "read"):
         with open(source, "rb") as handle:
             end = zipfile._EndRecData(handle)

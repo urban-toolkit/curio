@@ -13,9 +13,9 @@ zipped shapefile with it too, ``datasets/application/mutations.py``):
 - a ``.zip`` whose root, or single top folder, holds ``stops.txt`` and another
   GTFS table is a GTFS feed.
 
-Anything else is refused, saying what was found. A zip is opened by the
-shared extractor (``common/safe_archive.py``), which reads its list of
-members only when that list takes at most
+Anything else is refused, saying what was found. :func:`_unzip` opens a zip
+through the shared extractor (``common/safe_archive.py``, ``open_zip``) only
+when its end record says its list of members takes at most
 ``safe_archive.MAX_ZIP_DIRECTORY_BYTES``, and every member passes through it:
 a name that climbs out of the archive, a symbolic link and an archive inside
 the archive are refused, and the bytes written are counted against the caps

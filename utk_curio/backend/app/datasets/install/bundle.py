@@ -402,10 +402,12 @@ def _held_json(source: Path, what: str) -> bytes:
 
 
 def _refuse_a_large_bundle_json(bundle_spec: dict[str, Any]) -> None:
-    """Refuse, before anything is written, a bundle whose ``bundle.json``
-    would take more than ``protocol.MAX_MANIFEST_BYTES``, as an imported
-    bundle's may not (``bundle_zip.unpack``): the backend parses a bundle's
-    ``bundle.json`` on each listing of it (``catalog_helpers.listed_bundle_parts``)."""
+    """Refuse a bundle whose ``bundle.json`` would take more than
+    ``protocol.MAX_MANIFEST_BYTES``, as an imported bundle's may not
+    (``bundle_zip.unpack``): the backend parses a bundle's ``bundle.json`` on
+    each listing of it (``catalog_helpers.listed_bundle_parts``).
+    :func:`install_computed_bundle_for_node` asks it before it writes
+    anything."""
     from utk_curio.common.json_zlib import limit_in_words
     from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
 

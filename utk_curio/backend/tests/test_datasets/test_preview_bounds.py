@@ -136,8 +136,8 @@ def test_a_legacy_csv_page_guesses_its_encoding_from_the_bytes_around_its_first_
 ):
     """A CSV file in cp1252 whose first byte that is not UTF-8 lies past its
     first 256 KiB shows that row in its own characters, its encoding guessed
-    from the bytes around that byte, read from disk: the whole file is
-    never read into memory."""
+    from the bytes around that byte, read from disk, not from the whole file
+    read at once (``Path.read_bytes``)."""
     city = "S" + chr(0xE3) + "o Paulo"
     path = tmp_path / "cities.csv"
     path.write_bytes(("name,city\n" + "alpha,Chicago\n" * 20_000 + f"beta,{city}\n").encode("cp1252"))
@@ -346,4 +346,4 @@ def test_a_bundle_output_is_kept_when_its_bundle_json_takes_at_most_16_mib(app, 
         "This output's parts take more than 16 MiB to list in its bundle.json, more than a bundle keeps."
     )
     past = dataset_dir("1", f"{computed_dataset_id('n-past', 'flow-a')}@1")
-    assert not (past / "data" / "bundle.json").exists()
+    assert not past.exists()

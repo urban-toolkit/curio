@@ -61,8 +61,9 @@ class BundleZipRefused(ValueError):
 
 def holds_bundle(zip_bytes: bytes) -> bool:
     """Whether the zip *zip_bytes* has a ``bundle.json`` at its top. False
-    for a zip whose list of members ``safe_archive.open_zip`` does not
-    read, which Curio's export never writes."""
+    for a file that is no zip, and for a zip ``safe_archive.open_zip``
+    refuses, one whose list of members takes more than
+    ``safe_archive.MAX_ZIP_DIRECTORY_BYTES``."""
     import io
 
     from utk_curio.backend.app.common import safe_archive

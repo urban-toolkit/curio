@@ -5,7 +5,7 @@ constants of the caps that bound them.
 
 The scan starts from every function, class body and module body of
 ``utk_curio/backend/app`` and ``utk_curio/common``, their tests left out
-(:data:`ROOTS`). It follows each call of a module-level function of another
+(:data:`FOLDERS`). It follows each call of a module-level function of another
 ``utk_curio`` module, its tests left out, that the caller names through an
 import (``from m import f``, or ``import m`` then ``m.f``, relative imports
 among them), and each call of a function of its own module by its name. A
@@ -30,7 +30,7 @@ In each function it reaches, it counts each reference, called or not, to:
   ``read_parquet`` or ``parquet_scan``, a docstring left out;
 - and, in the functions of ``backend/app/datasets`` and
   ``backend/app/discovery`` and those they reach outside the backend's other
-  features (:data:`JSON_ROOTS`), each parse of a file's text with ``json``:
+  features (:data:`JSON_FOLDERS`), each parse of a file's text with ``json``:
   ``json.load``, and ``json.loads`` of what a ``read_text``, ``read_bytes`` or
   ``read`` call gives, decoded or not, in the same call or through a name
   assigned from one in the same function. A JSON text from a request or
@@ -39,8 +39,8 @@ In each function it reaches, it counts each reference, called or not, to:
 A reference counts through a module's own name, an alias of it or of the
 reader, and an import of the reader by itself (:data:`FORMS`); a type
 annotation holds none (:data:`NOT_COUNTED`). It counts where it sits: a
-helper's parse is listed under the helper, and a failure names a way from a
-function of the roots to it.
+helper's parse is listed under the helper, and a failure names a way to it
+from a function the scan starts from.
 
 The scan fails on a function that refers to a reader and is not listed, on a
 listed function that holds another number of references, none among them,
@@ -69,14 +69,14 @@ from .test_raster_and_crs_readers import _bindings, _qualified
 PACKAGE = Path(__file__).resolve().parents[2]
 
 #: The folders whose every function the scan starts from.
-ROOTS = ("backend/app/", "common/")
+FOLDERS = ("backend/app/", "common/")
 
 #: Where the scan stops: the sandbox's reads, made in a read's own process.
 READS = "sandbox/reads/"
 
 #: The folders whose functions, and those they reach outside the backend's
 #: other features, have their parses of a file's text with ``json`` counted.
-JSON_ROOTS = ("backend/app/datasets/", "backend/app/discovery/")
+JSON_FOLDERS = ("backend/app/datasets/", "backend/app/discovery/")
 
 #: The folders under ``backend/app/`` that are no feature of their own.
 SHARED = ("backend/app/common/",)
@@ -599,8 +599,8 @@ def _parses(module: _Module, unit: str, *, with_json: bool) -> list[tuple[str, i
 
 def _another_feature(path: str) -> bool:
     """Whether *path* is a module of a feature of the backend other than
-    those of :data:`JSON_ROOTS`."""
-    if not path.startswith("backend/app/") or path.startswith(JSON_ROOTS + SHARED):
+    those of :data:`JSON_FOLDERS`."""
+    if not path.startswith("backend/app/") or path.startswith(JSON_FOLDERS + SHARED):
         return False
     return "/" in path[len("backend/app/"):]
 
@@ -618,8 +618,8 @@ def _scan(sources: dict[str, str]):
             for unit in package.by_path(path).units
         ]
 
-    way = _reached(package, units_under(ROOTS))
-    with_json = set(_reached(package, units_under(JSON_ROOTS), into=lambda path: not _another_feature(path)))
+    way = _reached(package, units_under(FOLDERS))
+    with_json = set(_reached(package, units_under(JSON_FOLDERS), into=lambda path: not _another_feature(path)))
     found = Counter()
     for path, unit in way:
         parses = _parses(package.by_path(path), unit, with_json=(path, unit) in with_json)
@@ -629,7 +629,7 @@ def _scan(sources: dict[str, str]):
 
 
 def _way_to(way, unit) -> str:
-    """The calls from a function of the roots to *unit*."""
+    """The calls to *unit* from a function the scan starts from."""
     steps = []
     while unit is not None:
         steps.append(f"{unit[0]}:{unit[1]}")
