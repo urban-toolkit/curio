@@ -266,6 +266,10 @@ class NodeSpec:
     #: Its title (``node_names.saved_node_title``): what an input it feeds
     #: from no scenario box is named by.
     title: str = ""
+    #: Whether its template has a Widgets tab, as the roster a run classifies
+    #: against says (:func:`_widgets_tab`): a run tells a node with none so of
+    #: a widget or a selection tag it lacks, rather than to add one there.
+    widgets_tab: bool = True
 
     @property
     def has_play_button(self) -> bool:
@@ -418,6 +422,7 @@ class WorkflowSpec:
             grammar,
             input_scenarios=self.input_scenarios(node.id),
             picked=picked,
+            widgets_tab=node.widgets_tab,
         )
 
     def input_refs(self, node_id: str, input_ref) -> dict:
@@ -578,6 +583,17 @@ def _classify_with_roster(raw_type: str, templates: dict | None) -> tuple[str, s
     return (legacy_category if legacy_category != "code" else "passive"), engine
 
 
+def _widgets_tab(raw_type: object, templates: dict | None) -> bool:
+    """Whether a node of *raw_type* has a Widgets tab, as the roster snapshot
+    says (``packages.roster_templates``, whose row carries ``hasWidgets`` only
+    for a template with one). With no roster, or for a type it does not name,
+    the node is taken to have one, as a run said before it read the roster."""
+    if not templates or not isinstance(raw_type, str):
+        return True
+    row = templates.get(raw_type.split("@", 1)[0])
+    return bool(row.get("hasWidgets")) if isinstance(row, dict) else True
+
+
 def parse_workflow_dict(
     data: dict, *, name: str = "", templates: dict | None = None, labels: dict | None = None,
 ) -> WorkflowSpec:
@@ -607,6 +623,7 @@ def parse_workflow_dict(
             engine=engine,
             widgets=normalize_widgets((n.get("metadata") or {}).get("widgets")),
             selections=normalize_selections((n.get("metadata") or {}).get("selections")),
+            widgets_tab=_widgets_tab(raw_type, templates),
             **_names_of(n),
         ))
     edges = [
@@ -750,19 +767,22 @@ def resolve_code_references(
 
 def code_references_and_problems(
     code: str, widgets=(), language: str = "python", input_slots=(), selections=(), grammar=None,
-    input_scenarios=None, picked=None,
+    input_scenarios=None, picked=None, widgets_tab: bool = True,
 ) -> tuple[str, list]:
     """:func:`resolve_code_references`, with each reference it cannot resolve
     left as written and its problem (``{"reference", "message"}``) listed
     rather than raised. *picked* (:func:`picked_inputs`) gives the circles a
-    picked dataset widget reads their data type and the value a run read."""
+    picked dataset widget reads their data type and the value a run read. A
+    node with no Widgets tab (*widgets_tab* false) is told so of a widget or a
+    selection tag it lacks."""
     labels = input_scenarios or {}
     read = picked or {}
     inputs = [
         {"slot": slot, **({"scenario": labels[slot]} if slot in labels else {}), **read.get(slot, {})}
         for slot in input_slots
     ]
-    return resolve_references(code, widgets, language, inputs, selections=selections, grammar=grammar)
+    return resolve_references(code, widgets, language, inputs, selections=selections, grammar=grammar,
+                              widgets_tab=widgets_tab)
 
 
 #: The data types of a value a picked dataset widget reads nothing from: no

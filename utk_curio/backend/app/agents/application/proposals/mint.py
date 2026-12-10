@@ -684,7 +684,10 @@ def _mint_node_content_write(
     if refusal:
         return "refused", refusal, None
     engine = source_grounding.code_engine(entry)
-    chips = agents_grounding._chip_context(spec, node_id)
+    # A node whose template holds no widgets has no Widgets tab: no one gives
+    # it one, Solve declares none on it, and the run's words say so.
+    no_widgets = entry is not None and not entry.get("hasWidgets")
+    chips = agents_grounding._chip_context(spec, node_id, widgets_tab=not no_widgets)
     held = [w for w in (node.get("metadata") or {}).get("widgets") or [] if isinstance(w, dict)]
     widgets, problems = widget_grammar.content_widgets(
         entry or {"id": node.get("type")}, (list(widgets) if isinstance(widgets, tuple) else widgets) or None, held,
@@ -700,9 +703,6 @@ def _mint_node_content_write(
     # could never mend the node; a Solve's code declares its own.
     unresolved = agents_grounding._reference_problems(proposed, current, engine, chips)
     if unresolved:
-        # A node whose template holds no widgets has no Widgets tab: no one
-        # gives it one, and Solve declares none on it.
-        no_widgets = entry is not None and not entry.get("hasWidgets")
         return agents_tool_rounds._refuse_params(
             agent_text.message("mint.content-references-no-widgets", problems="\n".join(unresolved),
                                label=entry.get("label") or node.get("type"))
@@ -994,12 +994,18 @@ def _mint_node_create(
     engine = source_grounding.code_engine(entry)
     # A reference the new node's run would refuse once the node is wired: its
     # chips are the widgets it starts with and the circles its template has.
+    # A node whose template holds no widgets has no Widgets tab, and is told
+    # so rather than to declare one.
+    widgets_tab = bool(entry.get("hasWidgets"))
     unresolved = [] if starter is not None else agents_grounding._reference_problems(
-        proposed, "", engine, {"widgets": widgets, "inputs": _template_circles(proposed, entry), "selections": []},
+        proposed, "", engine, {"widgets": widgets, "inputs": _template_circles(proposed, entry), "selections": [],
+                               "widgetsTab": widgets_tab},
     )
     if unresolved:
         return agents_tool_rounds._refuse_params(
-            agent_text.message("mint.create-references", problems="\n".join(unresolved))
+            agent_text.message("mint.create-references", problems="\n".join(unresolved)) if widgets_tab
+            else agent_text.message("mint.create-references-no-widgets", problems="\n".join(unresolved),
+                                    label=entry.get("label") or entry["id"])
         )
     # A starter is the template's own content, which a plan does not gate
     # either; any other content passes the gate.

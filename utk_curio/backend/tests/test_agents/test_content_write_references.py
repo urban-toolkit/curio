@@ -105,10 +105,14 @@ def _a_new_nodes_words(code: str, widgets=(), circles=(0,)) -> list[str]:
     return [p["message"] for p in problems]
 
 
-def _create_refusal_text(words: list[str]) -> str:
-    """The refusal node.create's mint hands the model for the run's *words*."""
+def _create_refusal_text(words: list[str], no_widgets_tab: str | None = None) -> str:
+    """The refusal node.create's mint hands the model for the run's *words*:
+    for a node of a template with no Widgets tab, labelled *no_widgets_tab*,
+    the one that says so rather than to declare a widget."""
     from utk_curio.backend.app.agents.domain import agent_text
 
+    if no_widgets_tab is not None:
+        return agent_text.message("mint.create-references-no-widgets", problems="\n".join(words), label=no_widgets_tab)
     return agent_text.message("mint.create-references", problems="\n".join(words))
 
 
@@ -304,7 +308,8 @@ class TestANewNodesCodeIsHeldToItsRun:
         self, client, user_and_token, tmp_curio, monkeypatch,
     ):
         """A Data Summary node takes one input, so input_1 is no circle of it:
-        no edge could ever reach it."""
+        no edge could ever reach it. It holds no widgets either, so the
+        refusal says it has no Widgets tab rather than to declare one."""
         user, token = user_and_token
         code = "df = [!! input_0 !!]\nreturn df.merge([!! input_1 !!])"
         calls, body = self._create(client, user, token, monkeypatch, code, node_type=SUMMARY)
@@ -312,7 +317,7 @@ class TestANewNodesCodeIsHeldToItsRun:
         words = _a_new_nodes_words(code)
         assert len(words) == 1 and "input_1 has no edge" in words[0], words
         [refusal] = _refusals(calls, "node.create")
-        assert _create_refusal_text(words) in refusal, refusal
+        assert _create_refusal_text(words, no_widgets_tab="Data Summary") in refusal, refusal
 
     def test_a_chip_of_a_circle_its_template_has_lands_unwired(self, client, user_and_token, tmp_curio, monkeypatch):
         """As the live runs' created nodes did: the code reads input_0, and the

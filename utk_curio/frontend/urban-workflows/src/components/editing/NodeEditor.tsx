@@ -329,6 +329,9 @@ function NodeEditor({
             widgets: widgetsTab ? widgets : NO_WIDGETS,
             inputs,
             selections: widgetsTab ? selections : NO_SELECTIONS,
+            // A node with no Widgets tab is told so of a chip of a widget or
+            // a tag it lacks, never to add one there.
+            widgetsTab: Boolean(widgetsTab),
         }),
         [widgetsTab, widgets, inputs, selections],
     );

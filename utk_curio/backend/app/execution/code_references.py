@@ -1074,9 +1074,12 @@ def reference_problem(
     context: tuple,
     language: str,
     selections: list = (),
+    widgets_tab: bool = True,
 ) -> str | None:
     """Why *reference* cannot be resolved against *widgets*, *inputs* and the
-    node's *selections*, standing in *context*, or None."""
+    node's *selections*, standing in *context*, or None. A node with no
+    Widgets tab (*widgets_tab* false) is told so of a widget or a selection
+    tag it lacks, rather than to add one there."""
     legacy = legacy_reference_message(reference, inner)
     if legacy:
         return legacy
@@ -1090,6 +1093,8 @@ def reference_problem(
             )
         tag = next((t for t in selections if t.get("name") == name), None)
         if tag is None:
+            if not widgets_tab:
+                return f"{reference}: this node has no selection tag named {name}, and no Widgets tab to add one in."
             return f"{reference}: this node has no selection tag named {name}. Add it in the Widgets tab."
         if _over_cap(tag):
             return (
@@ -1149,6 +1154,11 @@ def reference_problem(
             return f"{reference}: input_{slot} has no column {parsed['column']}."
         return None
     if "$" in inner:
+        if not widgets_tab:
+            return (
+                f"{reference} is an old widget marker. This node has no Widgets tab "
+                "to add the widget in: write its value in the code."
+            )
         return (
             f"{reference} is an old widget marker. Add the widget in the node's "
             "Widgets tab and drag its tag into the code."
@@ -1157,6 +1167,11 @@ def reference_problem(
         return f"{reference} does not name a widget. Widget names are letters, digits and underscores."
     widget = next((w for w in widgets if w.get("name") == inner), None)
     if widget is None:
+        if not widgets_tab:
+            return (
+                f"{reference}: this node has no widget named {inner}, and no Widgets tab to add one in. "
+                "Read the value from an input, or write it in the code."
+            )
         return f"{reference}: this node has no widget named {inner}. Add it in the Widgets tab."
     # A dataset widget an input picks names the dataset that input's value
     # picks; text that only mentions it, in a comment or a string, writes ""
@@ -1609,6 +1624,7 @@ def resolve_references(
     inputs: Iterable = (),
     selections: Iterable = (),
     grammar: str | None = None,
+    widgets_tab: bool = True,
 ) -> tuple[str, list]:
     """*code* with every reference replaced, and the problems found.
 
@@ -1622,7 +1638,9 @@ def resolve_references(
     (:data:`VEGA_LITE`), a reference where Vega-Lite reads a field name writes
     each name escaped (:func:`vega_field_name`).
     A reference with a problem is left as written; each problem is
-    ``{"reference": <as written>, "message": <why>}``.
+    ``{"reference": <as written>, "message": <why>}``. A node with no Widgets
+    tab (*widgets_tab* false, ``widgetsTab`` in ``codeReferences.ts``) is told
+    so of a widget or a selection tag it lacks (:func:`reference_problem`).
     """
     if language not in LANGUAGES:
         raise ValueError(f"unknown code language {language!r}")
@@ -1644,6 +1662,7 @@ def resolve_references(
         written = ref.group(0)
         problem = reference_problem(
             written, ref.group(1), widgets, inputs, context, language, selections=selections,
+            widgets_tab=widgets_tab,
         )
         if problem is not None:
             problems.append({"reference": written, "message": problem})

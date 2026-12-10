@@ -825,9 +825,13 @@ class SolveBatch:
         roster_row = (self.batch_templates or {}).get(_pkg_services.canonical_template_id(node.get("type")))
         widgets, unresolved = self._declared_by(node, content.declared_widgets(text))
         # A reference the node's run would refuse, unrun too: the node fails
-        # with the run's own words, as its Play would say them. A plan's node
-        # is wired by the plan's edges by now.
-        chips = agents_grounding._chip_context(self.current["spec"], node_id)
+        # with the run's own words, as its Play would say them, a node whose
+        # template has no Widgets tab told so (the roster's ``hasWidgets``). A
+        # plan's node is wired by the plan's edges by now.
+        chips = agents_grounding._chip_context(
+            self.current["spec"], node_id,
+            widgets_tab=bool(roster_row.get("hasWidgets")) if isinstance(roster_row, dict) else True,
+        )
         if widgets and chips is not None:
             chips = {**chips, "widgets": [*(chips.get("widgets") or []), *widgets]}
         unresolved = unresolved or agents_grounding._reference_problems(

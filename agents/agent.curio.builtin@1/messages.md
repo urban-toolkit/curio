@@ -349,12 +349,17 @@ Nothing was written. A value another node gives arrives on the input circle its 
 ## mint.content-references-no-widgets
 
 {problems}
-Nothing was written. A {label} node has no Widgets tab, though a line above may name one: it holds no widgets, so its code reads none. A value another node gives arrives on the input circle its edge reaches (input_0, input_1, ...): read it there, or write the value in the code. A scenario chip goes in the spec of the chart or map that draws it.
+Nothing was written. A {label} node has no Widgets tab: it holds no widgets, so its code reads none. A value another node gives arrives on the input circle its edge reaches (input_0, input_1, ...): read it there, or write the value in the code. A scenario chip goes in the spec of the chart or map that draws it.
 
 ## mint.create-references
 
 {problems}
 No node was added. Declare in "widgets" each widget the code reads, and read a value another node gives from one of the template's input circles (input_0, input_1, ...), which the user connects. A scenario chip goes in the spec of the chart or map that draws it.
+
+## mint.create-references-no-widgets
+
+{problems}
+No node was added. A {label} node has no Widgets tab: it holds no widgets, so its code reads none. Read a value another node gives from one of the template's input circles (input_0, input_1, ...), which the user connects, or write the value in the code. A scenario chip goes in the spec of the chart or map that draws it.
 
 ## change.content-written
 
