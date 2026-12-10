@@ -115,7 +115,7 @@ def test_a_json_outputs_rows_are_parsed_by_a_read_only_when_their_bytes_can_name
     asked = _isolation_on(monkeypatch)
     parsed = _parsed_here(monkeypatch)
 
-    recorded = media_records.write_record(data)
+    recorded = media_records.write_record(data, account=None)
 
     assert parsed == [], f"the backend parsed the rows, as JSON texts of {parsed} characters"
     assert asked == (["media.refs"] if folders else []), asked
@@ -191,10 +191,10 @@ def test_a_parquet_output_at_a_cap_is_read_here_and_past_it_by_a_read(app, tmp_p
     read_here = _rows_read_here(monkeypatch)
 
     monkeypatch.setattr(saved_rows, cap, at)
-    in_place = media_records.named_in_file(data)
+    in_place = media_records.named_in_file(data, account=None)
     asked_in_place, read_in_place = list(asked), list(read_here)
     monkeypatch.setattr(saved_rows, cap, at - 1)
-    by_a_read = media_records.named_in_file(data)
+    by_a_read = media_records.named_in_file(data, account=None)
 
     assert asked_in_place == [], f"a file at the cap asked {asked_in_place}"
     assert read_in_place, "a file at the cap was not read in place"
@@ -218,7 +218,7 @@ def test_a_parquet_output_whose_text_lies_in_lists_is_read_by_a_read(app, tmp_pa
     asked = _isolation_on(monkeypatch)
     read_here = _rows_read_here(monkeypatch)
 
-    recorded = media_records.write_record(data)
+    recorded = media_records.write_record(data, account=None)
 
     assert read_here == [], f"the backend read the rows: {read_here}"
     assert asked == ["media.refs"], asked
@@ -246,7 +246,7 @@ def _raises_and_keeps_the_last_record(tmp_path, monkeypatch, raised):
     monkeypatch.setattr(reads, "read", not_answered)
 
     with pytest.raises(type(raised)) as caught:
-        media_records.write_record(data)
+        media_records.write_record(data, account=None)
 
     assert caught.value is raised
     assert record.read_bytes() == before
@@ -324,7 +324,7 @@ def test_a_copys_paths_are_pointed_by_a_read_and_its_rows_are_not_read_here(app,
     asked = _isolation_on(monkeypatch)
     read_here = _rows_read_here(monkeypatch)
 
-    changed = carry.point_paths_at(data, "9")
+    changed = carry.point_paths_at(data, "9", account=None)
 
     assert read_here == [], f"the backend read the table's rows: {read_here}"
     assert asked == (["carry.paths"] if table in ("a-path-in-a-runs-folder", "a-path-elsewhere") else []), asked

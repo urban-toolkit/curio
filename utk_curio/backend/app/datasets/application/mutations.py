@@ -37,6 +37,7 @@ from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
 from utk_curio.backend.app.datasets.infrastructure.data_size import data_size_bytes
 from utk_curio.backend.app.datasets.infrastructure.file_meta import (
     JsonTooLarge,
+    count_and_keep,
     count_file,
     json_zlib_bytes,
     patch_manifest_file,
@@ -1131,13 +1132,14 @@ class CatalogMutations:
                 if decode_sidecar is not None:
                     write_decode_sidecar(inst_data_path, decode_sidecar)
 
-                # Compute row/feature counts and patch the sidecar.
-                row_count, feature_count = count_file(inst_data_path, fmt, account=self._read_account())
-                if (result.manifest.row_count is None and row_count is not None) or (
-                    result.manifest.feature_count is None and feature_count is not None
-                ):
-                    patch_manifest_file(result.dest / "manifest.json", row_count, feature_count)
-                    write_file_meta(inst_data_path, row_count, feature_count)
+                # Count its rows once and keep the counts in its manifest under
+                # the folder's install lock, as the store's listing does; a count
+                # whose read could not be made now is owed, and the store's
+                # listing makes it (``file_meta.count_and_keep``).
+                counts = count_and_keep(
+                    result.dest, result.manifest.data_file, fmt, account=self._read_account(), owe=True,
+                )
+                row_count, feature_count = counts or (None, None)
 
                 from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
 
@@ -2071,7 +2073,8 @@ class CatalogMutations:
         once the copy is whole. A copy that is not whole afterwards, whatever
         stopped it, refuses the unpublish in words that say why, with 409
         where her folder of the accounts' folders is not hers yet, until the
-        server's start hands it over (``carry.FilesNotCopied``), and leaves
+        server's start hands it over, and 503 where a read of the rows could
+        not be made now (``carry.FilesNotCopied``), and leaves
         the entry, and her folder, as they were. Once her folder is whole, as
         found or as copied, what an earlier unpublish set aside of it and
         could not put back goes too.
@@ -2137,9 +2140,10 @@ class CatalogMutations:
                         logger.warning("The publisher's copy of %s could not be made whole", dir_name,
                                        exc_info=True)
                         # 409 where her folder is not hers yet: asked again once
-                        # the server's start hands it over, the copy is made.
-                        status = 409 if getattr(exc, "status", None) == 409 else 500
-                        raise DatasetCatalogError(words, status) from exc
+                        # the server's start hands it over, the copy is made;
+                        # 503 where a read of the rows could not be made now.
+                        status = getattr(exc, "status", None)
+                        raise DatasetCatalogError(words, status if status in (409, 503) else 500) from exc
                 # Her folder is whole: what this unpublish set aside of it goes,
                 # and what an earlier one could not put back (:func:`_her_folder_back`).
                 _drop_beside(own.parent, f".{dir_name}.", _ASIDE)

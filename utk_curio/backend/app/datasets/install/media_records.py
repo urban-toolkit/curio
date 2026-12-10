@@ -25,8 +25,6 @@ import logging
 from pathlib import Path
 from typing import NamedTuple
 
-from utk_curio.backend.app.reads import FOR_THE_REQUEST
-
 logger = logging.getLogger(__name__)
 
 #: What a data file's record of its rows' folders is named after it.
@@ -52,7 +50,7 @@ class Named(NamedTuple):
 NOTHING_NAMED = Named(frozenset(), {})
 
 
-def named_in_file(data_path, *, account=FOR_THE_REQUEST) -> Named:
+def named_in_file(data_path, *, account) -> Named:
     """What the rows of the data file *data_path* name (:class:`Named`):
     a Parquet file's, read here within the caps
     ``saved_rows.refs_in_parquet`` holds it to, and a JSON file's, of which
@@ -122,13 +120,13 @@ def _named(answer) -> Named:
     return Named(kept, named)
 
 
-def folders_in_file(data_path, *, account=FOR_THE_REQUEST) -> set[str]:
+def folders_in_file(data_path, *, account) -> set[str]:
     """The runs' folders the rows of the data file *data_path* name
     (:func:`named_in_file`, its read made for *account*)."""
     return set(named_in_file(data_path, account=account).folders)
 
 
-def write_record(data_path, *, account=FOR_THE_REQUEST) -> set[str]:
+def write_record(data_path, *, account) -> set[str]:
     """Record beside the data file *data_path* the runs' folders its rows
     name (:func:`folders_in_file`, its read made for *account*), or remove
     its record when they name none; the folders. Where each account runs as

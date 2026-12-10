@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
-from utk_curio.backend.app.reads import FOR_THE_REQUEST
 from utk_curio.common import json_zlib
 
 logger = logging.getLogger(__name__)
@@ -46,11 +46,12 @@ def json_zlib_bytes(path: Path) -> bytes:
 class NotCountedNow(Exception):
     """The read that counts a dataset's rows could not be made now: the
     sandbox could not be asked, or refused it as a read that cannot be made
-    now (``reads.not_made_now``). The count can be asked again later, as
-    ``LocalDatasetRepository.list_items`` asks it at its next listing."""
+    now (``reads.not_made_now``), but for a read that ran out of memory
+    (``reads.ran_out_of_memory``). The count can be asked again later, as a
+    listing asks it at the next (:func:`count_once`)."""
 
 
-def counted(path: Path, fmt: str, *, account=FOR_THE_REQUEST) -> tuple[int | None, int | None]:
+def counted(path: Path, fmt: str, *, account) -> tuple[int | None, int | None]:
     """``(row_count, feature_count)`` of the dataset file *path* of the
     format *fmt*, counted by the read ``dataset.count``
     (``sandbox/reads/counts.py``), made for *account* as ``reads.read``
@@ -59,8 +60,10 @@ def counted(path: Path, fmt: str, *, account=FOR_THE_REQUEST) -> tuple[int | Non
     :data:`MAX_PARSED_COUNT_BYTES` is not read, nor is a file of another
     format: ``(None, None)``. A file the read cannot count is ``(None,
     None)`` too, and the log says why, in words that say so of a file that
-    is not UTF-8. Raises :class:`NotCountedNow` for a read that could not be
-    made now."""
+    is not UTF-8, and so is a file whose read ran out of memory
+    (``reads.ran_out_of_memory``) or ended without a result
+    (``reads.ended_without_a_result``). Raises :class:`NotCountedNow` for
+    any other read that could not be made now."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadRefused
@@ -76,7 +79,7 @@ def counted(path: Path, fmt: str, *, account=FOR_THE_REQUEST) -> tuple[int | Non
     except SandboxTransportError as exc:
         raise NotCountedNow(str(exc)) from exc
     except ReadRefused as exc:
-        if reads.not_made_now(exc):
+        if reads.not_made_now(exc) and not reads.ran_out_of_memory(exc):
             raise NotCountedNow(str(exc)) from exc
         if exc.code == "not-utf-8":
             # Imports are transcoded to UTF-8 on the way in (#280), so this is now
@@ -117,7 +120,7 @@ def _counts_in(answer) -> tuple[int | None, int | None]:
     )
 
 
-def count_file(path: Path, fmt: str, *, account=FOR_THE_REQUEST) -> tuple[int | None, int | None]:
+def count_file(path: Path, fmt: str, *, account) -> tuple[int | None, int | None]:
     """``(row_count, feature_count)`` for a local dataset file, as
     :func:`counted` counts it for *account*; ``(None, None)`` for a read
     that could not be made now, which the log names. For CSV the header row
@@ -128,6 +131,24 @@ def count_file(path: Path, fmt: str, *, account=FOR_THE_REQUEST) -> tuple[int | 
     except NotCountedNow as exc:
         logger.warning("Could not count rows/features for %s (format=%s) now: %s", path, fmt, exc)
         return None, None
+
+
+def count_once(path: Path, fmt: str, *, account) -> tuple[int | None, int | None] | None:
+    """Count the rows of the dataset file *path* of the format *fmt*
+    (:func:`counted`, made for *account*) and keep the counts in its
+    sidecar (:func:`write_file_meta`), which a listing reads from then on in
+    place of counting the file again: ``(row_count, feature_count)``, each
+    None where the file gives none. None, and no sidecar written, for a
+    count whose read could not be made now (:class:`NotCountedNow`), so the
+    next listing counts the file again. The listing of Workspace data
+    (``LocalDatasetRepository.list_items``) and the store's
+    (``UserDatasetRepository.list_items``) count a file so."""
+    try:
+        row_count, feature_count = counted(path, fmt, account=account)
+    except NotCountedNow:
+        return None
+    write_file_meta(path, row_count, feature_count)
+    return row_count, feature_count
 
 
 # Suffix for the row/feature counts sidecar written next to a dataset file.
@@ -176,7 +197,16 @@ def patch_manifest_file(
     row_count: int | None,
     feature_count: int | None,
 ) -> None:
-    """Write rowCount/featureCount into an existing manifest.json on disk."""
+    """Write rowCount/featureCount into an existing manifest.json on disk,
+    each only where it holds none. The manifest is written whole under a
+    temporary name, then moved over the one there (``installer.write_whole``),
+    so a reader finds the whole manifest, before the counts or with them, as
+    a listing of the store finds the one another listing writes
+    (``UserDatasetRepository.list_items``). A manifest that cannot be read
+    or written is left as it was, and a folder removed after its manifest
+    was read, as a delete of the dataset removes it, is not made again."""
+    from utk_curio.backend.app.datasets.install.installer import write_whole
+
     try:
         raw: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
         changed = False
@@ -187,12 +217,128 @@ def patch_manifest_file(
             raw["featureCount"] = feature_count
             changed = True
         if changed:
-            manifest_path.write_text(
-                json.dumps(raw, indent=2, ensure_ascii=False), encoding="utf-8"
-            )
+            text = json.dumps(raw, indent=2, ensure_ascii=False)
+            write_whole(manifest_path, lambda partial: partial.write_text(text, encoding="utf-8"), make_folder=False)
     except Exception:
         logger.debug(
             "Skipping optional manifest patch for %s",
             manifest_path,
             exc_info=True,
         )
+
+
+#: The key of a counts sidecar that says the count of its file is owed
+#: (:func:`mark_count_owed`).
+COUNT_OWED = "countOwed"
+
+
+def mark_count_owed(data_path: Path) -> None:
+    """Keep in the counts sidecar of the dataset file *data_path* that its
+    count is owed (:data:`COUNT_OWED`): its count was not made now, or not
+    kept, so the store's listing counts the file
+    (``UserDatasetRepository._counted_once``), a node's output among them,
+    which it counts only so. Best-effort, as :func:`write_file_meta`."""
+    try:
+        meta_path(data_path).write_text(json.dumps({COUNT_OWED: True}), encoding="utf-8")
+    except Exception:
+        logger.debug("Could not mark the count of %s owed", data_path, exc_info=True)
+
+
+def count_owed(data_path: Path) -> bool:
+    """Whether the counts sidecar of the dataset file *data_path* says its
+    count is owed (:func:`mark_count_owed`)."""
+    try:
+        raw = json.loads(meta_path(data_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(raw, dict) and raw.get(COUNT_OWED) is True
+
+
+def file_identity(path: Path) -> tuple | None:
+    """The file at *path* as a count reads it: its device, inode, size and
+    the time of its last change; None where nothing is there. Two that
+    differ are two files, or one file changed between them."""
+    try:
+        status = os.stat(path)
+    except OSError:
+        return None
+    return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns
+
+
+def count_and_keep(
+    folder: Path, data_file: str, fmt: str, *, account, owe: bool = False,
+) -> tuple[int | None, int | None] | None:
+    """Count the rows of the data file *data_file* of the store's folder
+    *folder* once (:func:`count_once`, made for *account*) and keep the
+    counts in its manifest (:func:`keep_counts`): the counts, each None
+    where the file gives none, and ``(None, None)``, with nothing counted or
+    kept, for a format the read does not count (:data:`COUNTED_FORMATS`).
+    None where the read could not be made now, which keeps nothing but,
+    with *owe*, that the count is owed (:func:`mark_count_owed`), and where
+    the counts were not kept. The store's listing counts a dataset so
+    (``UserDatasetRepository._counted_once``), and so does the Install of a
+    node's output, with *owe* (``CatalogMutations.install_dataset``)."""
+    if fmt not in COUNTED_FORMATS:
+        return None, None
+    data_path = folder / data_file
+    counted = file_identity(data_path)
+    counts = count_once(data_path, fmt, account=account)
+    if counts is None:
+        if owe:
+            mark_count_owed(data_path)
+        return None
+    if (counts[0] is not None or counts[1] is not None) and not keep_counts(folder, data_file, counted, counts):
+        return None
+    return counts
+
+
+def keep_counts(folder: Path, data_file: str, counted: tuple | None, counts: tuple) -> bool:
+    """Keep *counts*, those of the data file *data_file* of the store's
+    folder *folder* as a count found it (*counted*, :func:`file_identity`),
+    in the folder's manifest (:func:`patch_manifest_file`), under the
+    folder's install lock, which every action that makes, replaces or
+    removes the folder holds while it does: no such action comes between
+    the manifest's read and its write. The lock is taken only where it is
+    free now (``installer.output_install_lock_if_free``), so a listing
+    waits for no action. Read again under it, the manifest is written only
+    when it still names *data_file*, that file is still the one counted,
+    and it holds no counts yet.
+
+    Whether *counts* are those of the file the manifest names now, which a
+    listing gives. False where the manifest holds other counts; where the
+    folder changed since the count, the counts sidecar beside the file
+    there then removed (:func:`meta_path`), as it is no count of that file;
+    and where another hold has the lock or its file cannot be made, the
+    count then marked owed (:func:`mark_count_owed`), so the store's
+    listing counts the file again."""
+    from utk_curio.backend.app.datasets.install.installer import output_install_lock_if_free
+
+    try:
+        with output_install_lock_if_free(folder) as held:
+            if held:
+                return _kept_under_the_lock(folder, data_file, counted, counts)
+    except OSError:
+        logger.warning("The counts of %s are not kept now: its install lock could not be taken", folder.name,
+                       exc_info=True)
+    mark_count_owed(folder / data_file)
+    return False
+
+
+def _kept_under_the_lock(folder: Path, data_file: str, counted: tuple | None, counts: tuple) -> bool:
+    """:func:`keep_counts` once it holds the folder's install lock."""
+    from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
+
+    try:
+        held = load_dataset_manifest(folder)
+    except (ManifestError, OSError, ValueError):
+        held = None  # removed, or replaced by one that does not read
+    if held is not None and (held.row_count is not None or held.feature_count is not None):
+        return (held.row_count, held.feature_count) == tuple(counts)
+    if held is None or held.data_file != data_file or file_identity(folder / data_file) != counted:
+        try:
+            meta_path(folder / data_file).unlink(missing_ok=True)
+        except OSError:
+            logger.debug("Could not remove the counts sidecar of %s", folder / data_file, exc_info=True)
+        return False
+    patch_manifest_file(folder / "manifest.json", *counts)
+    return True

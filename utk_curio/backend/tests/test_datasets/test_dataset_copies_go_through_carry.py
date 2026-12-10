@@ -628,6 +628,9 @@ UNRESOLVED = {
     ("common/file_locks.py", "exclusive_lock"): Unresolved(
         ("acquire",), "thread_lock, the threading.Lock keyed_thread_lock returns, whose acquire is threading's",
     ),
+    ("common/file_locks.py", "exclusive_lock_if_free"): Unresolved(
+        ("acquire",), "thread_lock, the threading.Lock keyed_thread_lock returns, whose acquire is threading's",
+    ),
     ("common/shared_budgets.py", "Semaphore.acquire"): Unresolved(
         ("acquire",),
         "self._alone, the semaphore threading.BoundedSemaphore() makes in its __init__, whose acquire is threading's",

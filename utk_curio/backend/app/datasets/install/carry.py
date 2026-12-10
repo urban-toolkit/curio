@@ -30,8 +30,10 @@ that cannot finish first takes back all it put: the runs' folders, each
 collection it made, and the index of each collection it added rows to, as
 it was (:func:`_take_back`), then raises
 :class:`FilesNotCopied`, whose words say so, with the reason of an
-``OSError`` that stopped it, a full disk among the reasons
-(:func:`files_not_copied`).
+``OSError`` that stopped it, a full disk among the reasons, or the words of
+a read of the rows that was refused or ended without a result, or that the
+sandbox could not be asked for (:func:`files_not_copied`), with status 503
+where that read could not be made now.
 
 Every other copy of a dataset's files is one of this module's too: of a
 folder (:func:`copy_folder`), of a file (:func:`copy_file`) and of an open
@@ -62,7 +64,6 @@ from pathlib import Path
 from typing import Iterable
 
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
-from utk_curio.backend.app.reads import FOR_THE_REQUEST
 
 logger = logging.getLogger(__name__)
 
@@ -93,14 +94,17 @@ _CHANGING = "another action was changing them. Try again"
 
 class FilesNotCopied(DatasetCatalogError):
     """A dataset's files could not be copied, for the reason of the
-    ``OSError`` it is raised from, in the words a route answers with
+    ``OSError`` it is raised from, or the words of the read of the rows it
+    is raised from (:func:`_reason`), in the words a route answers with
     (:func:`files_not_copied`), once the copy took back all it put
     (:func:`into_account`, :func:`publish`, :func:`copy_folder`,
     :func:`copy_file`, :func:`copy_open_file`), with status 500; with 409
     where the folder of an account it copies from or into is not that
     account's own yet (``exec_folders.NotHandedOver``), whose words say an
     account's files are not ready yet and that the server hands each account
-    its files as it starts. An open on the way that cannot be made now
+    its files as it starts; with 503 where the read of the rows was refused
+    as one that cannot be made now, which asking again later can make
+    (:func:`_not_made_now`). An open on the way that cannot be made now
     (``reads.cannot_open_now``: out of open files among them) gets 500, its
     words naming that reason, in a folder not handed over too; a later copy
     whose opens are made tells the hand-over with 409
@@ -109,7 +113,7 @@ class FilesNotCopied(DatasetCatalogError):
     where the error gives none."""
 
     def __init__(self, name: str, error: BaseException | None = None):
-        super().__init__(files_not_copied(name, error), 409 if _not_handed_over(error) else 500)
+        super().__init__(files_not_copied(name, error), _status_of(error))
         self.reason = _reason(error)
 
 
@@ -145,20 +149,47 @@ def _not_handed_over(error: BaseException | None) -> bool:
     return isinstance(error, exec_folders.NotHandedOver)
 
 
+def _not_made_now(error: BaseException | None) -> bool:
+    """Whether *error* is a read of the rows refused as one that cannot be
+    made now, 503 ``runner-unavailable`` (``reads.not_made_now``), as the
+    Data Catalog's routes keep it (``datasets/routes._map_catalog_errors``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    return isinstance(error, ReadRefused) and error.status == 503
+
+
+def _status_of(error: BaseException | None) -> int:
+    """The status of a copy that *error* stopped (:class:`FilesNotCopied`):
+    409 for an account's folder that is not its own yet, 503 for a read of
+    the rows that cannot be made now, else 500."""
+    if _not_handed_over(error):
+        return 409
+    return 503 if _not_made_now(error) else 500
+
+
 def _reason(error: BaseException | None) -> str | None:
     """The reason an ``OSError`` *error* gives by its number, or, for a
     ``shutil.Error``, the first error it gathered that gives one; for a
     :class:`NotHeld`, that another action was changing the files, and to try
     again; for an account's folder that is not its own yet, that an
     account's files are not ready yet and that the server hands each account
-    its files as it starts (``media_dirs.HANDING_OVER``); None for any other
-    error, so the words name no path of the server."""
+    its files as it starts (``media_dirs.HANDING_OVER``); for a read of the
+    rows that was refused or ended without a result (``reads.ReadRefused``,
+    ``reads.ReadFailed``), the words the read gave, and for one the sandbox
+    could not be asked for (``sandbox_client.SandboxTransportError``), the
+    words of that error, which never name the sandbox's address, each with
+    no period at their end; None for any other error, so the words name no
+    path of the server."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
     if isinstance(error, NotHeld):
         return _CHANGING
     if _not_handed_over(error):
         return media_dirs.HANDING_OVER
+    if isinstance(error, (ReadRefused, ReadFailed, SandboxTransportError)):
+        return str(error).strip().rstrip(".").rstrip() or None
     number = error.errno if isinstance(error, OSError) else None
     if number is None and isinstance(error, shutil.Error):
         number = _gathered_number(error)
@@ -200,12 +231,13 @@ _NOT_COPIED_RE = re.compile(r"The files of .+ could not be copied(: .+)?\.", re.
 def not_copied_words(error: BaseException) -> str | None:
     """The words of *error* when it is a copy of a dataset's files that could
     not be made: :class:`FilesNotCopied`, an error raised from one, or an
-    error in :func:`files_not_copied`'s words with status 500, or 409 where
-    they say to try again (:class:`TryAgain`, or an account's folder not its
-    own yet), as the installer raises for any other failure of its copy and
-    as another backend process's answer comes back (``owner_calls``). None
-    for any other error, such as a dataset the shared catalog no longer
-    holds."""
+    error in :func:`files_not_copied`'s words with status 500, 503 where a
+    read of the rows could not be made now (:func:`_not_made_now`), or 409
+    where they say to try again (:class:`TryAgain`, or an account's folder
+    not its own yet), as the installer raises for any other failure of its
+    copy and as another backend process's answer comes back
+    (``owner_calls``). None for any other error, such as a dataset the
+    shared catalog no longer holds."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
     cause: BaseException | None = error
@@ -216,7 +248,7 @@ def not_copied_words(error: BaseException) -> str | None:
     words = str(error)
     status = getattr(error, "status", None)
     again = words.endswith((f": {_CHANGING}.", f": {media_dirs.HANDING_OVER}."))
-    if (status == 500 or (status == 409 and again)) and _NOT_COPIED_RE.fullmatch(words):
+    if (status in (500, 503) or (status == 409 and again)) and _NOT_COPIED_RE.fullmatch(words):
         return words
     return None
 
@@ -399,7 +431,7 @@ def held(user_key: str, dataset_id: str) -> Path | None:
     return _held(user_datasets_dir(user_key), dataset_id)
 
 
-def collections_named(folder: Path, *, account=FOR_THE_REQUEST) -> list[str]:
+def collections_named(folder: Path, *, account) -> list[str]:
     """The ids of the collections the rows of the dataset folder *folder*
     name that the shared catalog does not hold, its rows read for *account*
     (:func:`_needs`): those a copy into another account carries
@@ -619,7 +651,7 @@ def _second_name(index: Path) -> Path | None:
     return earlier
 
 
-def point_paths_at(data_file: Path, target_key: str, *, account=FOR_THE_REQUEST) -> bool:
+def point_paths_at(data_file: Path, target_key: str, *, account) -> bool:
     """Point each ``path`` value of the parquet file *data_file* that lies in
     a run's own folder (``<media>/kept/<name>/...``) at the same file of that
     folder in the media folder of the account *target_key*, which holds the
@@ -743,9 +775,11 @@ def into_account(
     first takes back all it put (:func:`_take_back`), then raises
     :class:`FilesNotCopied`, naming the dataset *name*, by default the first
     folder's (:func:`_name_of`), with the reason of an ``OSError`` that
-    stopped it, a full disk among the reasons, or, with status 409, the
-    folder of the account it copies from or into not being that account's
-    own yet (``exec_folders.NotHandedOver``).
+    stopped it, a full disk among the reasons, or the words of a read of
+    the rows that was refused, with status 503 where it could not be made
+    now, or ended without a result, or that the sandbox could not be asked
+    for, or, with status 409, the folder of the account it copies from or
+    into not being that account's own yet (``exec_folders.NotHandedOver``).
 
     Its caller holds the install lock of each collection of the store the
     copy relies on, extends or puts (:func:`to_hold`), *held* the folders of
@@ -894,9 +928,11 @@ def publish(publisher_key: str | None, entry: Path, *, name: str | None = None) 
     reason, leaves the earlier one as it was, keeps nothing of its own, and
     raises :class:`FilesNotCopied`, naming the dataset *name*, by default
     the entry's own (:func:`_name_of`), with the reason of an ``OSError``
-    that stopped it. The folders it makes, the one of every companion among
-    them, are 0755 by descriptor whatever the creation mask
-    (``exec_folders.open_base``)."""
+    that stopped it, or the words of a read of the rows that was refused,
+    with status 503 where it could not be made now, or ended without a
+    result, or that the sandbox could not be asked for. The folders it
+    makes, the one of every companion among them, are 0755 by descriptor
+    whatever the creation mask (``exec_folders.open_base``)."""
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.sandbox.isolation import exec_folders

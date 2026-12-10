@@ -2607,7 +2607,7 @@ def _the_backends_row_count_case(children, monkeypatch):
 
     path = _a_dataset_of_rows(children.folder)
     _the_backends_isolation_on(monkeypatch)
-    return (lambda: count_file(path, "json")), (lambda counted: counted), (ROWS, None)
+    return (lambda: count_file(path, "json", account=None)), (lambda counted: counted), (ROWS, None)
 
 
 def _the_backends_export_case(children, monkeypatch):
