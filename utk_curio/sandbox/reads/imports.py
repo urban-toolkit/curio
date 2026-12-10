@@ -15,7 +15,7 @@ keeps its answer. A layer whose read meets an open that cannot be made now,
 raised with its number (``reads.CANNOT_OPEN_NOW``), refuses the read the
 same way, and no layer of the file is imported; a layer whose read fails
 otherwise is left out, with a line in the log (:func:`gpkg_layers`,
-:func:`osm_pbf_layers`; ``test_reads_in_the_sandbox.py``'s
+:func:`osm_pbf_layers`;
 ``test_an_import_whose_layer_cannot_be_read_now_answers_503_and_imports_nothing``
 and ``test_an_import_whose_layer_does_not_read_for_another_reason_leaves_it_out``).
 """
