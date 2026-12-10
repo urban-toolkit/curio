@@ -58,7 +58,10 @@ class TestClassifyAccess:
         )["why"].startswith("no probeable URL")
         refused = verify.classify_access({"status": "refused", "detail": "scheme not allowed"})
         assert refused["access"] == verify.ACCESS_UNKNOWN
-        assert refused["why"] == "the egress policy refused the URL, so nothing was observed"
+        assert refused["why"] == (
+            "the egress policy refused the URL, or the probe could not be made now, "
+            "or the run's calls were spent, so nothing was observed"
+        )
         # A 404 is not a portal: nothing observed says a human could download it.
         assert verify.classify_access(
             {"status": "unreachable", "httpStatus": 404, "detail": "the endpoint answered 404"}

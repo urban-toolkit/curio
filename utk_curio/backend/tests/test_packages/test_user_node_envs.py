@@ -824,6 +824,56 @@ class TestALibraryFolderWhoseLockCannotBeTaken:
         assert libraries.list_standalone(user_key)["python"] == []
 
 
+def _no_lock_can_be_taken_on_a_packages_overlay(user_key: str, dir_name: str) -> None:
+    """A folder where the lock's file of the dependency overlay of the
+    account *user_key*'s package *dir_name* belongs, in pip's own folder
+    (``pip_runner._pip_state``): its lock's open
+    (``file_locks.interprocess_lock``) meets EISDIR, so the lock a build of
+    the overlay takes (``backend_runtime.build_overlay``) cannot be taken.
+    The locks of pip's other folders are taken as before."""
+    import hashlib
+
+    from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+    overlay = rt.overlay_dir_for(user_key, dir_name)
+    name = hashlib.sha256(str(overlay.resolve()).encode("utf-8")).hexdigest()[:32]
+    (pip_runner._pip_state() / f"{name}.lock").mkdir()
+
+
+class TestAnOverlayWhoseLockCannotBeTaken:
+    """A package's dependency overlay whose lock cannot be taken fails its
+    build as pip failing does, ``PipInstallError``
+    (``backend_runtime.build_overlay``): the catalog's add of a package with
+    a backend part takes back its copy."""
+
+    def test_a_store_install_takes_back_the_copy_it_made(
+        self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        """A package from the catalog with a backend part, whose handlers'
+        libraries go to its overlay: its add fails as one whose dependencies
+        failed, its copy in the store is taken back, and pip installs
+        nothing."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        manifest = manifest_dict("ai.test.no-overlay-lock", python_deps={"humanize": ""})
+        manifest["permissions"] = ["server-code"]
+        manifest["backend"] = {"entry": "backend/handler.py",
+                               "handlers": [{"name": "word-count", "timeoutClass": "quick"}]}
+        dir_name = _a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest, extra_files={
+            "backend/handler.py": b"def _count(payload):\n    return {}\nHANDLERS = {'word-count': _count}\n",
+        })
+        _no_lock_can_be_taken_on_a_packages_overlay("7", dir_name)
+
+        with pytest.raises(PackageServiceError, match="its dependencies failed: the folder of this package's "
+                                                      "dependency overlay could not be locked: "):
+            store_install.install_to_store("7", dir_name)
+
+        assert not package_dir("7", dir_name).exists(), "the package's copy stayed in the store"
+        assert pip_calls == []
+
+
 @pytest.fixture
 def uninstall_calls(monkeypatch):
     """Record which uninstaller was reached, without removing anything."""
@@ -1301,15 +1351,17 @@ class TestRemoveFromAccountTakesBackTheLibrariesOnlyItAskedFor:
             f"for it alone: {uninstall_calls}")
 
 
-def _a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest: dict) -> str:
+def _a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest: dict,
+                       extra_files: dict[str, bytes] | None = None) -> str:
     """A shared catalog of the test's own (``CURIO_PACKAGES_ROOT``) holding
-    the package *manifest* describes, as its archive unpacks; its dirName."""
+    the package *manifest* describes, with *extra_files* when given, as its
+    archive unpacks; its dirName."""
     import io
     import zipfile
 
     dir_name = f"{manifest['id']}@{manifest['compatibility']['major']}"
     root = tmp_path / "catalog"
-    with zipfile.ZipFile(io.BytesIO(make_archive(manifest=manifest))) as archive:
+    with zipfile.ZipFile(io.BytesIO(make_archive(manifest=manifest, extra_files=extra_files))) as archive:
         archive.extractall(root / dir_name)
     monkeypatch.setenv("CURIO_PACKAGES_ROOT", str(root))
     return dir_name

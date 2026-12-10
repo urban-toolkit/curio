@@ -572,8 +572,10 @@ class TestImportFailuresIn:
         assert len(seen) == 4, "one batch attempt, then one probe per dep"
 
     def test_where_checks_must_answer_a_probe_that_runs_answers_for_each_library(self, tmp_path):
-        """A probe that runs to its end prints its verdicts whatever they
-        are, ``{}`` when every library imports: in the block of
+        """A probe that runs to its end prints its verdicts, ``{}`` when each
+        library imports, unless a library closes the probe's descriptors
+        above 2 as it imports, which leaves it no answer
+        (``pip_runner.import_failures_in``): in the block of
         ``checks_must_answer`` a working library is still silent, and one
         the tree lacks is still reported as not installed."""
         overlay = tmp_path / "overlay"
