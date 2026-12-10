@@ -404,6 +404,27 @@ def test_a_thumbnail_the_sandbox_cannot_draw_now_is_not_drawn_here(
     assert opened == [], f"opened here: {opened}"
 
 
+def test_a_thumbnail_whose_picture_breaks_off_on_its_way_answers_503(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch,
+):
+    """With isolation on, a thumbnail whose picture, drawn by the sandbox's
+    read, breaks off on its way to the backend, as a stream cut short does,
+    answers 503, as one the sandbox cannot be asked for, and not 415: it can
+    be drawn later."""
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
+    )
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    asked = sandbox_reads.answered_here(monkeypatch)
+    sandbox_reads.files_sent_break_off(monkeypatch)
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert res.status_code == 503, res.data[:300]
+    assert "cannot be drawn now: the sandbox did not answer" in res.get_json()["error"], res.data[:300]
+    assert asked == ["media.thumbnail"], f"the reads the sandbox was asked for: {asked}"
+
+
 @pytest.mark.parametrize("isolation", ["on", "off"])
 def test_a_thumbnail_whose_read_is_stopped_over_its_budget_is_not_asked_for_again(
     client, auth, app, discovery_dir, tmp_path, monkeypatch, isolation,

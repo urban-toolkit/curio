@@ -1183,6 +1183,37 @@ def test_a_zip_export_the_download_cannot_open_for_a_reason_of_its_own_keeps_its
     assert sorted(path.name for path in temp.glob("curio-export-*")) == []
 
 
+def test_a_zip_export_whose_stream_breaks_off_answers_500_in_its_words(
+    client, user_and_token, tmp_path, monkeypatch, sandbox_calls,
+):
+    """With isolation on, the Export of a node's live output of several
+    parts, a zip, whose file breaks off on its way from the sandbox, as a
+    stream cut short does, answers 500 in words that say the dataset could
+    not be exported because the sandbox's answer broke off, as an Export the
+    sandbox cannot be asked for does, and no folder of the zip is left."""
+    import tempfile
+
+    from utk_curio.backend.tests._support import sandbox_reads
+
+    _, token = user_and_token
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    download, query = _a_bundle_kept_live(client, token)
+    sandbox_reads.files_sent_break_off(monkeypatch)
+
+    res = client.get(download, headers=auth_headers(token), query_string=query)
+
+    assert res.status_code == 500, res.get_data(as_text=True)
+    assert res.get_json()["error"] == (
+        "This dataset could not be exported: The sandbox's answer to this read broke off. "
+        "Check that the sandbox process is running."
+    ), res.get_json()
+    assert sorted(path.name for path in temp.glob("curio-export-*")) == []
+    assert _reads(sandbox_calls) == [("post", "/read", "bundle.zip")]
+
+
 def _preview_meets(patched, failing, number) -> None:
     """A dataset's preview made by a read (``preview._json_page``,
     ``preview._geo_page``) meets the error *number* where *failing* says:
