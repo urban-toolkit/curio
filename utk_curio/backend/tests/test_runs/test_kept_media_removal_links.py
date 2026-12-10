@@ -8,8 +8,11 @@ one folder its names lead to, 0 behind a link or on another filesystem,
 which its removal leaves; its size is not known when a folder on the way or
 in it cannot be opened or listed, or a file in it whose details cannot be
 read, nor its last write when it, or a folder or a file in it, cannot be
-read so, and the sweep then keeps it; a gone run's thumbnails are found by its name,
-and none goes while the account's folder is not its own yet."""
+read so, and the sweep then keeps it; the sweep goes on past an account
+whose media folder, or a folder in it that holds runs' folders, it cannot
+open or list, keeping the runs' folders it did not list; a gone run's
+thumbnails are found by its name, and none goes while the account's folder
+is not its own yet."""
 
 from __future__ import annotations
 
@@ -525,6 +528,69 @@ def test_the_sweep_keeps_a_runs_folder_whose_last_write_it_cannot_read(confined,
     assert removed == [], f"the sweep removed a run's folder whose last write it could not read: {removed}"
     assert snapshot(run) == before
     assert media_dirs.last_written(KEY, names) is None
+
+
+#: An old run's folder of the second account (:data:`OTHER_KEY`), and one of
+#: a hosted guest's of the first, in the test of a sweep past an account it
+#: cannot read.
+OTHERS_RUN = "k" + "0" * 31 + "5"
+GUESTS_RUN = "k" + "0" * 31 + "6"
+
+
+def _an_old_run(media, *names):
+    """The run's folder *names* below the media folder *media*, holding a
+    file, the folder and its file written 30 days ago; its path."""
+    run = media.joinpath(*names)
+    run.mkdir(parents=True)
+    (run / "0.png").write_bytes(b"overlay")
+    old = time.time() - 30 * 24 * 3600
+    for path in (run / "0.png", run):
+        os.utime(path, (old, old))
+    return run
+
+
+@pytest.mark.parametrize("where, number", [
+    pytest.param("its-media-folders-open", errno.EMFILE, id="its-media-folder-out-of-open-files"),
+    pytest.param("its-runs-folders-open", errno.EACCES, id="its-runs-folders-folder-refused"),
+    pytest.param("its-runs-folders-listing", errno.EACCES, id="its-runs-folders-folder-refused-its-listing"),
+    pytest.param("its-guests-listing", errno.EACCES, id="its-guests-folder-refused-its-listing"),
+])
+def test_the_sweep_goes_on_past_an_account_whose_runs_folders_it_cannot_read(confined, monkeypatch, where, number):
+    """Two accounts each hold an old run's folder that no output names, and
+    the first a hosted guest's too. Swept while the first account's media
+    folder cannot be opened, out of open files, while its folder of runs'
+    folders cannot be opened or listed, or while its hosted guests' folder
+    cannot be listed, each refused, the sweep keeps each run's folder of the
+    first account it could not list, removes the one it listed before (the
+    account's own, listed before the guests'), and goes on to the second
+    account, whose run's folder it removes."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.runs import kept
+
+    own = _an_old_run(_media(), "kept", RUN)
+    guests = _an_old_run(_media(), "visitors", VISITOR, "kept", GUESTS_RUN)
+    others = _an_old_run(media_dirs.media_work_root(OTHER_KEY), "kept", OTHERS_RUN)
+    before = {run: snapshot(run) for run in (own, guests)}
+    if where == "its-media-folders-open":
+        met = folder_links.cannot_open(monkeypatch, "media", number, within=_media().parent)
+    elif where == "its-runs-folders-open":
+        met = folder_links.cannot_open(monkeypatch, "kept", number, within=_media())
+    elif where == "its-runs-folders-listing":
+        met = folder_links.cannot_list(monkeypatch, "kept", number, within=_media())
+    else:
+        met = folder_links.cannot_list(monkeypatch, "visitors", number, within=_media())
+    listed_first = where == "its-guests-listing"
+
+    gone = kept.sweep_kept_media()
+
+    assert met, "the sweep met no folder it could not open or list"
+    assert not os.path.lexists(others), "the sweep stopped before the next account's run's folder"
+    assert snapshot(guests) == before[guests], "the sweep removed a run's folder it could not list"
+    if listed_first:
+        assert not os.path.lexists(own), "the sweep kept a run's folder it listed before the error"
+    else:
+        assert snapshot(own) == before[own], "the sweep removed a run's folder it could not list"
+    assert gone == (2 if listed_first else 1), gone
 
 
 def test_the_thumbnails_of_gone_runs_go_and_no_runs_folder_is_listed(confined, monkeypatch):

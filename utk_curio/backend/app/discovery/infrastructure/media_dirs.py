@@ -500,7 +500,7 @@ def _accounts() -> list[str]:
     return keys
 
 
-def run_folders():
+def run_folders(*, unread=None):
     """``(account, names)`` of every run's folder there is, in every
     account's media folder, the hosted guests' among them
     (:func:`derived_root`), for the sweep of those nothing names
@@ -511,22 +511,41 @@ def run_folders():
     nothing of what it leads to; each is given as its folder is read, one
     entry at a time (``exec_folders.Folder.folders``). Its caller may remove
     the folder it was just given (the sweep); one a filesystem skips then is
-    found at the next sweep."""
+    found at the next sweep.
+
+    An account's media folder, or a folder in it that holds runs' folders
+    (``kept``, the hosted guests' folder, one guest's own or its ``kept``),
+    that cannot be opened or listed for another reason than that it is not
+    there or is not reached without following a link, out of open files or
+    refused among them: with *unread*, a list of one number, adds one to
+    it, and the listing goes on to the next account, having given that
+    account's folders it read before, so the sweep keeps the rest
+    (``test_the_sweep_goes_on_past_an_account_whose_runs_folders_it_cannot_read``);
+    without it, its error is raised. ``carry._holders`` lists them so: a
+    start that makes the files publishing kept fixed copies points the
+    accounts' names of a file at its copy, and does not make a fixed copy of
+    that file again at the next start, so it makes none while an account's
+    runs' folders are not known."""
     from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
 
     for account in _accounts():
-        media = _open_media(account)
-        if media is None:
-            continue
-        with media:
-            for home in _open_homes(media):
-                runs = _folder_of(media, [*home, KEPT_MEDIA])
-                if runs is None:
-                    continue
-                with runs:
-                    for name in runs.folders():
-                        if KEPT_NAME_RE.match(name):
-                            yield account, (*home, KEPT_MEDIA, name)
+        try:
+            media = _open_media(account)
+            if media is None:
+                continue
+            with media:
+                for home in _open_homes(media):
+                    runs = _folder_of(media, [*home, KEPT_MEDIA])
+                    if runs is None:
+                        continue
+                    with runs:
+                        for name in runs.folders():
+                            if KEPT_NAME_RE.match(name):
+                                yield account, (*home, KEPT_MEDIA, name)
+        except OSError:
+            if unread is None:
+                raise
+            unread[0] += 1  # what it was not given of this account stays for a later sweep
 
 
 def forget_gone_runs_thumbnails() -> int:

@@ -237,17 +237,18 @@ class Pulled:
         return sum(1 for name in self.names if name in wanted)
 
 
-def cannot_open(monkeypatch, name, number) -> list:
+def cannot_open(monkeypatch, name, number, *, within=None) -> list:
     """From now on each folder named *name* cannot be opened
-    (``exec_folders.Folder.child``): its open raises ``OSError`` *number*.
-    The paths of the folders whose open was refused, a list that grows as
-    they are."""
+    (``exec_folders.Folder.child``): its open raises ``OSError`` *number*;
+    with *within*, a folder's path, only the one in that folder
+    (:func:`_is_folder`). The paths of the folders whose open was refused, a
+    list that grows as they are."""
     from utk_curio.sandbox.isolation import exec_folders
 
     opening, met = exec_folders.Folder.child, []
 
     def child(folder, child_name, **options):
-        if child_name == name:
+        if child_name == name and _is_folder(folder.path, within):
             met.append(folder.at(child_name))
             raise OSError(number, os.strerror(number), folder.at(child_name))
         return opening(folder, child_name, **options)
@@ -256,23 +257,30 @@ def cannot_open(monkeypatch, name, number) -> list:
     return met
 
 
-def cannot_list(monkeypatch, name, number) -> list:
+def cannot_list(monkeypatch, name, number, *, within=None) -> list:
     """From now on each folder named *name* cannot be listed
     (``exec_folders.Folder.scan``): its listing raises ``OSError`` *number*
-    as it starts. The paths of the folders whose listing was refused, a list
-    that grows as they are."""
+    as it starts; with *within*, a folder's path, only the one in that
+    folder (:func:`_is_folder`). The paths of the folders whose listing was
+    refused, a list that grows as they are."""
     from utk_curio.sandbox.isolation import exec_folders
 
     listing, met = exec_folders.Folder.scan, []
 
     def scan(folder):
-        if os.path.basename(folder.path) == name:
+        if os.path.basename(folder.path) == name and _is_folder(os.path.dirname(folder.path), within):
             met.append(folder.path)
             raise OSError(number, os.strerror(number), folder.path)
         yield from listing(folder)
 
     monkeypatch.setattr(exec_folders.Folder, "scan", scan)
     return met
+
+
+def _is_folder(path, within) -> bool:
+    """Whether the folder *path* is the folder *within*, both paths read to
+    their real paths; True when *within* is None."""
+    return within is None or os.path.realpath(path) == os.path.realpath(within)
 
 
 class Unreadable:
