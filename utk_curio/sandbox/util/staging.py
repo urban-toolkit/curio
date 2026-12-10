@@ -46,7 +46,7 @@ class StagingError(RuntimeError):
     """An artifact could not be staged for, or persisted from, a child."""
 
 
-def _link_or_copy(source: Path, destination: Path) -> None:
+def _link_or_copy(source: Path, destination: Path, *, for_a_read: bool = False) -> None:
     """Put *source* at *destination*, preferring a hardlink.
 
     A hardlink is effectively free and avoids duplicating a multi-gigabyte
@@ -55,13 +55,54 @@ def _link_or_copy(source: Path, destination: Path) -> None:
     file, so it can read the contents and nothing more. A file an earlier
     child wrote is no exception, since :func:`persist_output` takes it from
     that child. Falls back to a copy across filesystems, or where the
-    platform refuses to link.
+    platform refuses to link: for a read (*for_a_read*), one that tells a
+    failure of *source* from one of the copy (:func:`_copied_for_a_read`).
     """
     try:
         os.link(source, destination)
         return
     except (OSError, AttributeError, NotImplementedError):
-        shutil.copy2(source, destination)
+        if for_a_read:
+            _copied_for_a_read(source, destination)
+        else:
+            shutil.copy2(source, destination)
+
+
+def _copied_for_a_read(source: Path, destination: Path) -> None:
+    """A copy of *source*, a file a read names by its path, written at
+    *destination* in the read's folder, with its mode and times, as
+    ``shutil.copy2`` writes one. An error of *source*, opened or read, is
+    raised as it is (:func:`stage_dataset_paths` tells it). The copy is this
+    server's own: any error of its open, its writes, its close or its mode
+    refuses the read as one that cannot be made now, 503
+    ``runner-unavailable`` (``reads.ReadRefused``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    def not_made(exc):
+        return ReadRefused(
+            503, "runner-unavailable", f"Could not make a copy of {source.name} for this read: {exc.strerror or exc}",
+        )
+
+    with open(source, "rb") as read_from:
+        try:
+            copy = open(destination, "wb")
+        except OSError as exc:
+            raise not_made(exc) from exc
+        try:
+            while chunk := read_from.read(1 << 20):
+                try:
+                    copy.write(chunk)
+                except OSError as exc:
+                    raise not_made(exc) from exc
+        finally:
+            try:
+                copy.close()
+            except OSError as exc:
+                raise not_made(exc) from exc
+    try:
+        shutil.copystat(source, destination)
+    except OSError as exc:
+        raise not_made(exc) from exc
 
 
 def _read_row(art_id, session_id):
@@ -747,17 +788,29 @@ def _saved_wrapper_refs(art_id, saved_path):
         return None
 
 
-def _stage_with_companions(source: Path, folder: Path) -> None:
+def _stage_with_companions(source: Path, folder: Path, *, for_a_read: bool = False) -> None:
     """Link *source* into *folder* with the files read beside it
     (``catalog_helpers.files_read_beside``: a parquet's ``.decode.json``, a
     shapefile's ``.shx``, ``.dbf`` and ``.prj``). A file already staged is
-    left as it is."""
+    left as it is. For a read (*for_a_read*), *folder* is this server's own:
+    one it cannot make, for any reason, refuses the read as one that cannot
+    be made now, 503 ``runner-unavailable``, as the read's own folder is
+    (``reads._read_in_a_child``)."""
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside
 
-    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        if not for_a_read:
+            raise
+        from utk_curio.sandbox.reads import ReadRefused
+
+        raise ReadRefused(
+            503, "runner-unavailable", f"Could not make a folder for this read: {exc.strerror or exc}",
+        ) from exc
     for path in [source, *files_read_beside(source)]:
         if not (folder / path.name).exists():
-            _link_or_copy(path, folder / path.name)
+            _link_or_copy(path, folder / path.name, for_a_read=for_a_read)
 
 
 def _bundle_parts(bundle: Path):
@@ -771,8 +824,9 @@ def _bundle_parts(bundle: Path):
     return [(resolved, resolved.relative_to(base)) for _part, resolved in listed_bundle_parts(bundle)]
 
 
-def stage_dataset_paths(dataset_paths, scratch_dir):
-    """Stage the files behind ``curio_data_path`` calls.
+def stage_dataset_paths(dataset_paths, scratch_dir, *, for_a_read=False):
+    """Stage the files behind ``curio_data_path`` calls, or the files a read
+    names by their paths (*for_a_read*, ``reads._staged``).
 
     The child cannot reach the dataset stores by path -- ``datasets/`` and
     ``.curio/users`` are 0700 root-owned once isolation is on
@@ -790,6 +844,14 @@ def stage_dataset_paths(dataset_paths, scratch_dir):
     ``bundle.json`` is staged as ``ds_<i>/data/bundle.json`` with each part it
     names at the same path relative to ``ds_<i>/`` that it has relative to the
     dataset's folder, which is where ``curio_load_data`` looks for them.
+
+    For a read, a file it names that cannot be opened now
+    (``reads.CANNOT_OPEN_NOW``: out of open files or memory, or a bucket's
+    mount gone) refuses the read as one that cannot be made now, 503
+    ``runner-unavailable`` (``reads.not_opened_now``), and so does a
+    folder or a copy of the read's own that cannot be made or written, for
+    any reason (:func:`_stage_with_companions`, :func:`_copied_for_a_read`);
+    any other file that cannot be staged is dropped, as a node run's is.
     """
     scratch_dir = Path(scratch_dir)
     staged = {}
@@ -801,11 +863,16 @@ def stage_dataset_paths(dataset_paths, scratch_dir):
             folder = Path(f"ds_{index}")
             if source_path.name == "bundle.json":
                 for part, relative in _bundle_parts(source_path):
-                    _stage_with_companions(part, scratch_dir / folder / relative.parent)
+                    _stage_with_companions(part, scratch_dir / folder / relative.parent, for_a_read=for_a_read)
                 folder = folder / source_path.parent.name
-            _stage_with_companions(source_path, scratch_dir / folder)
+            _stage_with_companions(source_path, scratch_dir / folder, for_a_read=for_a_read)
             staged[dataset_id] = (folder / source_path.name).as_posix()
-        except OSError:
+        except OSError as exc:
+            if for_a_read:
+                from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, not_opened_now
+
+                if exc.errno in CANNOT_OPEN_NOW:
+                    raise not_opened_now(Path(source).name, exc) from exc
             continue
     return staged
 

@@ -21,9 +21,13 @@ itself, a layer's coordinate system is built from its authority code alone,
 a JavaScript node's inputs as a read prepared them reach Node only as plain
 JSON, a node's JSON a run reads is staged for its process with none of it
 parsed here, a sandbox whose isolation is on reads no stored list or dict
-itself, and a read takes its file open without following a link. The twelve
-from test_a_route_that_would_open_a_raster_itself_answers_an_error to
-test_a_read_takes_its_file_without_following_links need no zygote.
+itself, a read takes its file open without following a link, and a read of
+a file it names by its path that cannot be staged now is refused 503, one
+that cannot be opened for a reason of its own 404, while a node run's is
+left out of its mapping. The tests from
+test_a_route_that_would_open_a_raster_itself_answers_an_error to
+test_a_node_runs_file_that_cannot_be_staged_is_left_out_of_its_mapping need
+no zygote.
 
 The last tests take each route that reads a node's list or dict output: with
 isolation on, none parses any of it in the server's own process, and each
@@ -1397,6 +1401,126 @@ def test_a_read_takes_its_file_without_following_links(tmp_path, monkeypatch):
     assert status == 422, body
     assert body["error"] == "unreadable", body
     assert drawn == [], "a picture was drawn"
+
+
+def _a_file_staged_by_a_copy_that_meets(workspace, monkeypatch, where, number):
+    """``cells.tif`` in the Data Catalog's folder, whose link into a read's
+    or a run's folder is refused as one across file systems, so it is
+    staged by a copy (``staging._link_or_copy``), which meets the error
+    *number* where *where* says: ``its-file``, the open of ``cells.tif``;
+    ``its-copy``, the open of its copy in that folder; ``its-write``, a
+    write of that copy. Every other open is made as it was. Returns the
+    file's path."""
+    import builtins
+    import errno
+    import io
+    import shutil
+
+    from utk_curio.sandbox.util import staging
+
+    catalog = workspace / "datasets"
+    catalog.mkdir()
+    source = _cells_tif(catalog / "cells.tif")
+    named = os.path.realpath(source)
+
+    class Unwritten(io.BytesIO):
+        def write(self, _data):
+            raise OSError(number, os.strerror(number))
+
+    def no_link(*_args, **_kwargs):
+        raise OSError(errno.EXDEV, os.strerror(errno.EXDEV))
+
+    def opened(path, mode="r", *args, **kwargs):
+        if isinstance(path, (str, os.PathLike)):
+            real = os.path.realpath(path)
+            if where == "its-file" and real == named and "r" in mode:
+                raise OSError(number, os.strerror(number), os.fspath(path))
+            if real != named and os.path.basename(real) == "cells.tif" and "w" in mode:
+                if where == "its-copy":
+                    raise OSError(number, os.strerror(number), os.fspath(path))
+                if where == "its-write":
+                    return Unwritten()
+        return builtins.open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(os, "link", no_link)
+    # Each module's own name is looked up before the builtin: the copy a
+    # read makes here, and the one shutil makes for a node run.
+    monkeypatch.setattr(staging, "open", opened, raising=False)
+    monkeypatch.setattr(shutil, "open", opened, raising=False)
+    return source
+
+
+def _a_read_of(workspace, source):
+    """The read ``dataset.extent`` of the file *source*, named by its path,
+    made with isolation on, its file staged for its process
+    (``reads._staged``): what it raised."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.isolation import runner
+
+    config = runner.IsolationConfig(socket_path=str(workspace / "exec.sock"), limits={}, wall_timeout=5)
+    with pytest.raises(reads.ReadRefused) as refused:
+        reads.read("dataset.extent", [reads.file(source)], {"format": "geotiff"}, isolation=config)
+    return refused.value
+
+
+@pytest.mark.parametrize("where, error", [
+    ("its-file", "EMFILE"), ("its-file", "ENFILE"), ("its-file", "ENOMEM"), ("its-file", "ENOTCONN"),
+    ("its-copy", "ENOSPC"), ("its-copy", "EACCES"), ("its-write", "ENOSPC"), ("its-write", "EIO"),
+])
+def test_a_reads_file_that_cannot_be_staged_now_refuses_it_503(workspace, monkeypatch, where, error):
+    """With isolation on, a read of a file it names by its path, staged for
+    its process by a copy, is refused as a read that cannot be made now, 503
+    ``runner-unavailable``, in words that say why, when the file cannot be
+    opened now, out of open files or memory, or a bucket's mount gone, and
+    when its copy, the server's own, cannot be made or written, for any
+    reason: neither says anything of the file, and asking again can read
+    it."""
+    import errno
+
+    number = getattr(errno, error)
+    source = _a_file_staged_by_a_copy_that_meets(workspace, monkeypatch, where, number)
+
+    refused = _a_read_of(workspace, source)
+
+    assert (refused.status, refused.code) == (503, "runner-unavailable"), str(refused)
+    said = "cells.tif could not be opened now" if where == "its-file" else (
+        "Could not make a copy of cells.tif for this read"
+    )
+    assert str(refused) == f"{said}: {os.strerror(number)}"
+
+
+@pytest.mark.parametrize("error", ["EACCES", "EIO"])
+def test_a_reads_file_that_cannot_be_opened_for_a_reason_of_its_own_is_not_there(workspace, monkeypatch, error):
+    """With isolation on, a read of a file it names by its path, whose open
+    for its copy fails for a reason of its own, a permission or an input or
+    output error, is refused 404, as a file that is not there: only an open
+    that cannot be made now, or a failure of the copy, refuses it 503."""
+    import errno
+
+    number = getattr(errno, error)
+    source = _a_file_staged_by_a_copy_that_meets(workspace, monkeypatch, "its-file", number)
+
+    refused = _a_read_of(workspace, source)
+
+    assert (refused.status, refused.code, str(refused)) == (404, "not-found", "cells.tif is not there.")
+
+
+@pytest.mark.parametrize("where, error", [("its-file", "EMFILE"), ("its-copy", "ENOSPC"), ("its-write", "EIO")])
+def test_a_node_runs_file_that_cannot_be_staged_is_left_out_of_its_mapping(workspace, monkeypatch, where, error):
+    """A node run's file that cannot be staged by its copy, whatever the
+    error, is left out of the mapping its run receives, whose
+    ``curio_data_path`` then says it is not there: only a read is refused
+    503."""
+    import errno
+
+    from utk_curio.sandbox.util import staging
+
+    number = getattr(errno, error)
+    source = _a_file_staged_by_a_copy_that_meets(workspace, monkeypatch, where, number)
+    run = workspace / "run"
+    run.mkdir()
+
+    assert staging.stage_dataset_paths({"cells": str(source)}, run) == {}
 
 
 # ---------------------------------------------------------------------------

@@ -635,7 +635,11 @@ def _staged(inputs, folder):
     are, bytes the read was handed as the file they are written to
     (:func:`_write_bytes_file`), and the name of each stored raster by the
     file staged for it. A geo table asked for by its first rows is staged
-    whole, and its spec says how many its child reads (:func:`_rebuilt`)."""
+    whole, and its spec says how many its child reads (:func:`_rebuilt`). A
+    file named by its path that cannot be opened now, or whose folder or
+    copy here cannot be made, refuses the read 503 ``runner-unavailable``
+    (``staging.stage_dataset_paths``); one that is not there, or that cannot
+    be staged for any other reason, 404."""
     from pathlib import Path
 
     from utk_curio.sandbox.isolation import runner
@@ -643,7 +647,7 @@ def _staged(inputs, folder):
 
     names = {}
     files = {f"in_{index}": item["path"] for index, item in enumerate(inputs) if "path" in item}
-    staged_files = staging.stage_dataset_paths(files, folder) if files else {}
+    staged_files = staging.stage_dataset_paths(files, folder, for_a_read=True) if files else {}
     specs = []
     for index, item in enumerate(inputs):
         slot = f"in_{index}"
