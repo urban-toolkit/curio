@@ -36,6 +36,9 @@ FRAME = b"a frame a hosted guest's run derived"
 UPLOAD = f"imported.{VISITOR}.x0123456789ab"
 FILE_ID = "0123456789abcdef"
 
+#: A second collection the hosted guest VISITOR added.
+UPLOAD_2 = f"imported.{VISITOR}.x0123456789cd"
+
 
 def _as_the_ci_image_runs():
     """Fails, never skips, where the backend cannot run as the CI image runs
@@ -129,11 +132,11 @@ def _given_to(folder, uid):
 
 
 def _a_collection_a_hosted_guest_added(name) -> tuple:
-    """The collection *name*, :data:`UPLOAD` as the store names its folder,
-    that a hosted guest added to the shared guest account's store, with its
-    index row, its one file's thumbnail in the store and that file cached in
-    the account's media folder: ``(collection, thumbnail, cached)``, their
-    paths."""
+    """The collection *name*, as the store names its folder (``<id>@1``,
+    :data:`UPLOAD` its id in most tests), that a hosted guest added to the
+    shared guest account's store, with its index row, its one file's
+    thumbnail in the store and that file cached in the account's media
+    folder: ``(collection, thumbnail, cached)``, their paths."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -142,19 +145,20 @@ def _a_collection_a_hosted_guest_added(name) -> tuple:
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.isolation import accounts
 
+    dataset_id = name.split("@", 1)[0]
     collection = dataset_dir(accounts.GUEST_KEY, name)
     (collection / "data").mkdir(parents=True)
     (collection / "manifest.json").write_text(json.dumps({
-        "id": UPLOAD, "name": "Survey", "version": "1.0.0", "format": "collection",
+        "id": dataset_id, "name": "Survey", "version": "1.0.0", "format": "collection",
         "dataFile": "data/index.parquet", "compatibility": {"major": 1},
         "collection": {"kind": "image", "sourceId": "source.curio.example-storage@1", "resourceId": "survey",
                        "fileCount": 1},
     }), encoding="utf-8")
     pq.write_table(pa.table({"file_id": [FILE_ID], "kind": ["image"]}), collection / "data" / "index.parquet")
     assert index_repo.upsert_from_dir(accounts.GUEST_KEY, collection) is not None
-    thumbnail = media_dirs.media_cache_dir(accounts.GUEST_KEY, UPLOAD) / f"{FILE_ID}.webp"
+    thumbnail = media_dirs.media_cache_dir(accounts.GUEST_KEY, dataset_id) / f"{FILE_ID}.webp"
     thumbnail.write_bytes(b"a thumbnail")
-    cached = media_dirs.media_work_root(accounts.GUEST_KEY) / "objects" / UPLOAD / f"{FILE_ID}.jpg"
+    cached = media_dirs.media_work_root(accounts.GUEST_KEY) / "objects" / dataset_id / f"{FILE_ID}.jpg"
     cached.parent.mkdir(parents=True)
     cached.write_bytes(b"a cached file")
     return collection, thumbnail, cached
@@ -242,3 +246,92 @@ def test_a_collection_whose_files_a_drop_could_not_all_remove_stays_whole_for_th
         assert index_repo.get_by_dir(accounts.GUEST_KEY, name) is None, "its index row stayed"
         assert not cached.parent.exists(), "its cached files stayed"
         assert not derived.parent.exists(), "the files a run derived from it stayed"
+
+
+def test_a_collection_whose_frame_a_drop_leaves_in_place_stays_whole_for_the_next_drop(app, monkeypatch):
+    """Once the shared guest account's folder is handed over, a start's drop
+    whose removal of what Curio made from a hosted guest's collection's
+    files leaves a frame a run derived from it in place without raising,
+    its unlink leaving it, keeps the collection whole, its folder and its
+    index row, with that frame, and names it among those it left. Once the
+    frame can go, the next drop deletes the collection with it."""
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.datasets.repositories import user_store
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation import accounts, exec_folders
+
+    _as_the_ci_image_runs()
+    name = f"{UPLOAD}@1"
+    with folder_links.confined(monkeypatch):
+        collection, _thumbnail, cached = _a_collection_a_hosted_guest_added(name)
+        media = media_dirs.media_work_root(accounts.GUEST_KEY)
+        derived = media / "kept" / RUN / "frames" / UPLOAD / "0.jpg"
+        derived.parent.mkdir(parents=True)
+        derived.write_bytes(FRAME)
+        _given_to(media.parent, accounts.BASE)
+        os.chmod(media.parent, exec_folders.ACCOUNT_FOLDER_MODE)
+        unlinking = exec_folders.Folder._unlinked
+        holding, held = [True], []
+
+        def unlinked(folder, entry):
+            if holding and entry == derived.name:
+                held.append(entry)
+                return False  # it stays, as a file its unlink cannot take does
+            return unlinking(folder, entry)
+
+        monkeypatch.setattr(exec_folders.Folder, "_unlinked", unlinked)
+
+        assert user_store.drop_uploads(accounts.GUEST_KEY) == [name]
+        assert held == [derived.name], "the frame's unlink was not made"
+        assert collection.is_dir(), "the collection went while a frame derived from it stayed"
+        assert index_repo.get_by_dir(accounts.GUEST_KEY, name) is not None, "its index row went"
+        assert derived.read_bytes() == FRAME, "the frame went"
+
+        holding.clear()
+
+        assert user_store.drop_uploads(accounts.GUEST_KEY) == []
+        assert not collection.exists(), "the collection stayed"
+        assert index_repo.get_by_dir(accounts.GUEST_KEY, name) is None, "its index row stayed"
+        assert not cached.parent.exists(), "its cached files stayed"
+        assert not derived.parent.exists(), "the frame a run derived from it stayed"
+
+
+def test_a_drop_whose_look_cannot_be_made_now_keeps_each_upload_of_a_folder_not_handed_over(app, monkeypatch):
+    """A start's drop in the shared guest account while its folder is the
+    execution account's, as an earlier start left it, whose look at whether
+    the folder was handed over meets an open that cannot be made now, out
+    of open files, keeps whole the collection a hosted guest added and the
+    one after it: their folders, index rows, cached files and thumbnails
+    stay, and the drop names both among those it left, each one's removal
+    finding the folder not handed over as it opens it."""
+    import errno
+
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.datasets.repositories import user_store
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation import accounts, exec_folders
+
+    _as_the_ci_image_runs()
+    names = [f"{UPLOAD}@1", f"{UPLOAD_2}@1"]
+    with folder_links.confined(monkeypatch) as exec_uid:
+        added = {name: _a_collection_a_hosted_guest_added(name) for name in names}
+        _given_to(media_dirs.media_work_root(accounts.GUEST_KEY).parent, exec_uid)
+        failing, real_open_base = [errno.EMFILE], exec_folders.open_base
+
+        def open_base(*args, **kwargs):
+            if failing:
+                number = failing.pop()
+                raise OSError(number, os.strerror(number))
+            return real_open_base(*args, **kwargs)
+
+        monkeypatch.setattr(exec_folders, "open_base", open_base)
+
+        left = user_store.drop_uploads(accounts.GUEST_KEY)
+
+        assert failing == [], "the look at whether the folder was handed over met no open that cannot be made now"
+        assert sorted(left) == names, left
+        for name, (collection, thumbnail, cached) in added.items():
+            assert collection.is_dir(), f"{name} went while its cached files could not"
+            assert index_repo.get_by_dir(accounts.GUEST_KEY, name) is not None, f"the index row of {name} went"
+            assert cached.is_file(), f"the cached file of {name} went"
+            assert thumbnail.is_file(), f"the thumbnail of {name} went"

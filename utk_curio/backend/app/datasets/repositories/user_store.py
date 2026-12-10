@@ -321,8 +321,10 @@ def drop_uploads(user_key: str) -> list[str]:
     Curio made from those files in its media folder cannot be removed, so
     each such dataset is kept whole, its folder, its row and those files,
     for a later start to delete together; so is one whose removal of those
-    files fails partway, with what of them stays, and a later start's
-    removal takes what is gone already as removed."""
+    files raises, or leaves a file in place, with what of them stays, a
+    media folder that removal finds not handed over among them, and a later
+    start's removal takes what is gone already as removed
+    (``media_dirs.forget_media``)."""
     from utk_curio.backend.app.datasets.infrastructure.storage import list_user_datasets
     from utk_curio.backend.app.discovery.infrastructure.media_dirs import forget_media, handed_over
     from utk_curio.backend.app.projects import visitor_copies

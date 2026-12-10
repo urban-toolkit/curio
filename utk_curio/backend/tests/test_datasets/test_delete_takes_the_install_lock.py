@@ -141,3 +141,33 @@ def test_a_delete_that_cannot_take_the_install_lock_leaves_her_folder_and_names_
     assert (kept[1], _output_in(folder), index_repo.get_by_dir(_user_dir_key(alice), folder.name) is not None) == (
         table, kept, True,
     ), "her store lost the folder, or the row, of the table the delete left"
+
+
+def test_a_delete_removes_what_curio_made_again_under_the_install_lock(file_db_app, alice, monkeypatch):
+    """alice's store holds a table she uploaded. Her delete of it removes
+    what Curio made from its files twice (``media_dirs.forget_media``):
+    first, before its folder and its row go, with no lock held, and again
+    once its folder has gone, while the delete still holds the folder's install lock,
+    which an install of the dataset into her store takes. The delete answers
+    200, saying the table is gone."""
+    from utk_curio.backend.app.common import file_locks
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    uploaded = file_db_app.test_client().post(
+        "/api/datasets/import", headers=auth_headers(TOKEN),
+        data={"file": (io.BytesIO(b"tree,height\noak,12\n"), "trees.csv")}, content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 201, uploaded.get_data(as_text=True)
+    dataset_id = uploaded.get_json()["id"]
+    folder = _hers(alice, dataset_id)
+    lock = folder.parent / f".{folder.name}.install.lock"
+    held, real = [], media_dirs.forget_media
+
+    def forget_media(user_key, removed):
+        held.append(file_locks.is_held(lock))
+        return real(user_key, removed)
+
+    monkeypatch.setattr(media_dirs, "forget_media", forget_media)
+
+    assert _delete(file_db_app, dataset_id) == (200, True, "")
+    assert held == [False, True], f"the install lock was held at each removal as {held}"

@@ -594,6 +594,53 @@ def test_a_delete_in_an_account_not_handed_over_yet_says_so_and_removes_nothing(
     assert cached.read_bytes() == FRAME, "a refused delete removed its cached file"
 
 
+def test_a_delete_whose_look_cannot_be_made_now_answers_409_for_a_folder_not_handed_over(
+    confined, db, tmp_path, monkeypatch,
+):
+    """A delete of a collection of an account whose folder the server's
+    start has not handed to its system account yet, whose look at whether
+    the folder was handed over meets an open that cannot be made now, out of
+    open files, refuses with 409 once its removal of what Curio made from
+    the collection's files opens the media folder, in words that say an
+    account's files are not ready yet: the collection stays in its store,
+    its thumbnail in its media cache, and its cached file in its media
+    folder."""
+    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.sandbox.isolation import exec_folders
+
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(tmp_path / "catalog"))
+    owner = _account(db, "owner")
+    key = _user_dir_key(owner)
+    cached = _media(key) / "objects" / COLLECTION / f"{FILE_ID}.jpg"
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(FRAME)
+    thumbnail = media_dirs.media_cache_dir(key, COLLECTION) / f"{FILE_ID}-thumb.jpg"
+    thumbnail.write_bytes(FRAME)
+    _not_handed_over_yet(key, confined)
+    folder = _collection(key)
+    failing, real_open_base = [errno.EMFILE], exec_folders.open_base
+
+    def open_base(*args, **kwargs):
+        if failing:
+            number = failing.pop()
+            raise OSError(number, os.strerror(number))
+        return real_open_base(*args, **kwargs)
+
+    monkeypatch.setattr(exec_folders, "open_base", open_base)
+
+    refused = _refusal(lambda: DatasetCatalogService(owner).delete_dataset(COLLECTION))
+
+    assert failing == [], "the look at whether the folder was handed over met no open that cannot be made now"
+    assert refused == (
+        "DatasetCatalogError", 409, f"This dataset cannot be deleted now: {HANDED_OVER_AS_IT_STARTS}.",
+    ), refused
+    assert (folder / "manifest.json").is_file(), "a refused delete removed the collection"
+    assert cached.read_bytes() == FRAME, "a refused delete removed its cached file"
+    assert thumbnail.read_bytes() == FRAME, "a refused delete removed its thumbnail"
+
+
 def test_boot_makes_each_published_file_a_fixed_copy(as_deployed, db, tmp_path, monkeypatch):
     """A dataset published and added before publishing kept fixed copies: at
     a start its published file is made a fixed copy and the adder's name is
