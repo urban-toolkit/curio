@@ -1191,10 +1191,11 @@ def _verify_candidate_parts(parts: list, loop_ctx: dict | None = None) -> None:
     # fetch follows up to MAX_REDIRECTS hops), so the documented bound of
     # MAX_CALLS_PER_RUN bore no relation to what actually went out.
     # dev/114: the budget is the RUN's when a loop context rides along — the
-    # grounding gate's mint-time probes and this pass spend the same four
-    # requests. With a loop context, every row its first probe verified is
-    # remembered (``_verified_urls``), so a same-run confirmation grounds its
-    # URL without re-spending; one verified when acquire probes it again is not.
+    # grounding gate's mint-time probes and this pass spend the same budget,
+    # ``budgets.RUN_EGRESS_CALLS`` requests. With a loop context, every row
+    # its first probe verified is remembered (``_verified_urls``), so a
+    # same-run confirmation grounds its URL without re-spending; one verified
+    # when acquire probes it again is not.
     budget = (
         _run_egress_budget(loop_ctx)
         if loop_ctx is not None

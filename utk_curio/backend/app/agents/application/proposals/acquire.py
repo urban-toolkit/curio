@@ -778,8 +778,9 @@ def _mint_row_acquirable(row: dict, roster: "_LazyRoster", budget=None) -> None:
       whose ``resourceId`` is that same URL, so what is downloaded is what was
       probed. A link whose probe could not be made now (``notMadeNow``), a
       verdict of this process rather than of the link, is probed once more
-      here, spending *budget*, and the row's access is minted again from
-      that probe (:func:`_probed_again`).
+      here, spending *budget*, but for its page check, which has an
+      allowance of its own (``verify._PAGE_PROBE_CALLS``), and the row's
+      access is minted again from that probe (:func:`_probed_again`).
 
     A row with a plain link and no coordinate gets one minted here, after
     parsing, so it is never model-supplied and never meets the parser's length
