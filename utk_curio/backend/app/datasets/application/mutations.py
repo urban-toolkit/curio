@@ -914,8 +914,8 @@ class CatalogMutations:
             dataflow_categories=self._declared_dataflow_categories(item),
         )
         # A manifest past what its read takes, a long description among the
-        # reasons, is refused in words before anything is written
-        # (``manifest.manifest_json``).
+        # reasons, is refused in words before the entry is set aside or
+        # written (``manifest.manifest_json``).
         try:
             manifest_text(manifest_obj)
         except ManifestError as refused:
