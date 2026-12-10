@@ -254,19 +254,22 @@ class UserDatasetRepository:
         """Where *manifest*, that of the import in *folder*, holds no count
         of its rows, give its listed *item* the counts of its data file, as
         the listing of Workspace data gives a file it has no counts sidecar
-        for: those the sidecar beside the file keeps, else those the read
-        ``dataset.count`` gives once (``file_meta.count_once``), made for the
-        account whose store this is (``exec_collections.read_account_for``),
-        then kept in its manifest (``file_meta.patch_manifest_file``). A
-        count whose read could not be made now keeps nothing, so the next
-        listing counts the file again. An import of a format that read does
-        not count (``file_meta.COUNTED_FORMATS``), or whose data file is not
-        there, is left as it is."""
+        for: those the sidecar beside the file keeps, else, and where the
+        sidecar says the count is owed (``file_meta.count_owed``), those the
+        read ``dataset.count`` gives once, made for the account whose store
+        this is (``exec_collections.read_account_for``), then kept in its
+        manifest under the folder's install lock (``file_meta.count_and_keep``).
+        Counts that are not kept, as the folder changed since the count or
+        another action holds its lock, are not given. A count whose read
+        could not be made now keeps nothing, so the next listing counts the
+        file again. An import of a format that read does not count
+        (``file_meta.COUNTED_FORMATS``), or whose data file is not there, is
+        left as it is."""
         from utk_curio.backend.app.datasets.infrastructure.file_meta import (
             COUNTED_FORMATS,
-            count_once,
+            count_and_keep,
+            count_owed,
             meta_path,
-            patch_manifest_file,
             read_file_meta,
         )
         from utk_curio.backend.app.discovery.application.exec_collections import read_account_for
@@ -276,15 +279,13 @@ class UserDatasetRepository:
         if manifest.format not in COUNTED_FORMATS or item.get("path") is None:
             return
         data_path = folder / manifest.data_file
-        if meta_path(data_path).exists():
+        if meta_path(data_path).exists() and not count_owed(data_path):
             row_count, feature_count = read_file_meta(data_path)
         else:
-            counts = count_once(data_path, manifest.format, account=read_account_for(self.user))
+            counts = count_and_keep(folder, manifest.data_file, manifest.format, account=read_account_for(self.user))
             if counts is None:
                 return
             row_count, feature_count = counts
-            if row_count is not None or feature_count is not None:
-                patch_manifest_file(folder / "manifest.json", row_count, feature_count)
         if row_count is not None:
             item["rowCount"] = row_count
         if feature_count is not None:

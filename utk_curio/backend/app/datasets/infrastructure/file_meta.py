@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -224,3 +225,110 @@ def patch_manifest_file(
             manifest_path,
             exc_info=True,
         )
+
+
+#: The key of a counts sidecar that says the count of its file is owed
+#: (:func:`mark_count_owed`).
+COUNT_OWED = "countOwed"
+
+
+def mark_count_owed(data_path: Path) -> None:
+    """Keep in the counts sidecar of the dataset file *data_path* that its
+    count is owed (:data:`COUNT_OWED`): its count was not kept, so the
+    store's listing counts the file (``UserDatasetRepository._counted_once``).
+    Best-effort, as :func:`write_file_meta`."""
+    try:
+        meta_path(data_path).write_text(json.dumps({COUNT_OWED: True}), encoding="utf-8")
+    except Exception:
+        logger.debug("Could not mark the count of %s owed", data_path, exc_info=True)
+
+
+def count_owed(data_path: Path) -> bool:
+    """Whether the counts sidecar of the dataset file *data_path* says its
+    count is owed (:func:`mark_count_owed`)."""
+    try:
+        raw = json.loads(meta_path(data_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(raw, dict) and raw.get(COUNT_OWED) is True
+
+
+def file_identity(path: Path) -> tuple | None:
+    """The file at *path* as a count reads it: its device, inode, size and
+    the time of its last change; None where nothing is there. Two that
+    differ are two files, or one file changed between them."""
+    try:
+        status = os.stat(path)
+    except OSError:
+        return None
+    return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns
+
+
+def count_and_keep(folder: Path, data_file: str, fmt: str, *, account) -> tuple[int | None, int | None] | None:
+    """Count the rows of the data file *data_file* of the store's folder
+    *folder* once (:func:`count_once`, made for *account*) and keep the
+    counts in its manifest (:func:`keep_counts`): the counts, each None
+    where the file gives none. None where the read could not be made now,
+    which keeps nothing, and where the counts were not kept. The store's
+    listing counts an import with no count so
+    (``UserDatasetRepository._counted_once``)."""
+    data_path = folder / data_file
+    counted = file_identity(data_path)
+    counts = count_once(data_path, fmt, account=account)
+    if counts is None:
+        return None
+    if (counts[0] is not None or counts[1] is not None) and not keep_counts(folder, data_file, counted, counts):
+        return None
+    return counts
+
+
+def keep_counts(folder: Path, data_file: str, counted: tuple | None, counts: tuple) -> bool:
+    """Keep *counts*, those of the data file *data_file* of the store's
+    folder *folder* as a count found it (*counted*, :func:`file_identity`),
+    in the folder's manifest (:func:`patch_manifest_file`), under the
+    folder's install lock, which every action that makes, replaces or
+    removes the folder holds while it does: no such action comes between
+    the manifest's read and its write. The lock is taken only where it is
+    free now (``installer.output_install_lock_if_free``), so a listing
+    waits for no action. Read again under it, the manifest is written only
+    when it still names *data_file*, that file is still the one counted,
+    and it holds no counts yet.
+
+    Whether *counts* are those of the file the manifest names now, which a
+    listing gives. False where the manifest holds other counts; where the
+    folder changed since the count, the counts sidecar beside the file
+    there then removed (:func:`meta_path`), as it is no count of that file;
+    and where another hold has the lock or its file cannot be made, the
+    count then marked owed (:func:`mark_count_owed`), so the store's
+    listing counts the file again."""
+    from utk_curio.backend.app.datasets.install.installer import output_install_lock_if_free
+
+    try:
+        with output_install_lock_if_free(folder) as held:
+            if held:
+                return _kept_under_the_lock(folder, data_file, counted, counts)
+    except OSError:
+        logger.warning("The counts of %s are not kept now: its install lock could not be taken", folder.name,
+                       exc_info=True)
+    mark_count_owed(folder / data_file)
+    return False
+
+
+def _kept_under_the_lock(folder: Path, data_file: str, counted: tuple | None, counts: tuple) -> bool:
+    """:func:`keep_counts` once it holds the folder's install lock."""
+    from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
+
+    try:
+        held = load_dataset_manifest(folder)
+    except (ManifestError, OSError, ValueError):
+        held = None  # removed, or replaced by one that does not read
+    if held is not None and (held.row_count is not None or held.feature_count is not None):
+        return (held.row_count, held.feature_count) == tuple(counts)
+    if held is None or held.data_file != data_file or file_identity(folder / data_file) != counted:
+        try:
+            meta_path(folder / data_file).unlink(missing_ok=True)
+        except OSError:
+            logger.debug("Could not remove the counts sidecar of %s", folder / data_file, exc_info=True)
+        return False
+    patch_manifest_file(folder / "manifest.json", *counts)
+    return True

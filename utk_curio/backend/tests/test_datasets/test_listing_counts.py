@@ -10,6 +10,13 @@ made now keeps nothing, so the next listing counts the file again; a count
 that gives no count, of a file the read cannot count or whose read runs out
 of memory, is kept as it is, so the next listing does not count it again.
 
+The store's listing writes a count into a manifest under the folder's
+install lock, which an action that makes, replaces or removes the folder
+holds while it does, and only where the folder still holds the file it
+counted: an action that replaces the folder as a listing counts it gets no
+count of the file the folder held before. A listing waits for no action: one
+that finds the lock held lists no count, and the next counts the file again.
+
 The folders the catalog counts files in are folders the sandbox's reads take
 a file from (``sandbox/reads.read_folders``), with the server's state and its
 Data Catalog where Curio keeps them or where they are named.
@@ -28,6 +35,9 @@ import pytest
 
 #: A CSV file of two rows.
 CSV = b"stop,riders\nalpha,1\nbeta,2\n"
+
+#: A CSV file of three rows, the data file of an import's folder made anew.
+CSV_OF_THREE = CSV + b"gamma,3\n"
 
 #: A CSV file that is not UTF-8, whose rows the read ``dataset.count``
 #: cannot count.
@@ -95,6 +105,22 @@ def _listed_where(app, where, user, list_items) -> list:
             return list_items()
         finally:
             flask.g.pop("user", None)
+
+
+def _replace_the_folder(installed, replacement: dict) -> None:
+    """Make the folder of the import *installed* anew, as an action that
+    makes, replaces or removes a folder of the store does, under the
+    folder's install lock (``installer.output_install_lock``): a data file
+    of three rows where its data file was, and the manifest *replacement*."""
+    from utk_curio.backend.app.datasets.install import installer
+
+    folder = installed.dest
+    with installer.output_install_lock(folder):
+        shutil.rmtree(folder)
+        data_file = folder / installed.manifest.data_file
+        data_file.parent.mkdir(parents=True)
+        data_file.write_bytes(CSV_OF_THREE)
+        (folder / "manifest.json").write_text(json.dumps(replacement), encoding="utf-8")
 
 
 def test_an_import_whose_count_could_not_be_made_then_is_counted_once_by_the_next_listing_and_kept(
@@ -211,6 +237,131 @@ def test_a_store_listing_whose_count_cannot_be_made_now_keeps_nothing_and_the_ne
     assert [item.get("rowCount") for item in first + second] == [None, 2], (first, second)
     assert kept == (False, None), kept
     assert asked == [data_file.resolve()], asked
+
+
+def test_a_store_listing_keeps_its_count_before_an_action_that_replaces_the_folder_never_over_it(
+    app, user_and_token, monkeypatch,
+):
+    """A listing of the store writes an import's count into its manifest
+    under the folder's install lock, which an action that makes, replaces or
+    removes the folder holds while it does: an action that replaces the
+    folder as the listing writes the count waits for that write, and the
+    manifest in place after both is the action's, with no count of the file
+    the folder held before. The next listing counts the file the folder
+    holds now."""
+    import threading
+
+    from utk_curio.backend.app.common import file_locks
+    from utk_curio.backend.app.datasets.install import installer
+    from utk_curio.backend.app.datasets.install.installer import install_imported_file
+    from utk_curio.backend.app.datasets.repositories.user_store import UserDatasetRepository
+
+    user, _bearer = user_and_token
+    installed = install_imported_file(str(user.id), CSV, "stops.csv", "csv")
+    manifest = installed.dest / "manifest.json"
+    replacement = {**json.loads(manifest.read_text(encoding="utf-8")), "name": "Stops, replaced"}
+    lock = installed.dest.parent / f".{installed.dest.name}.install.lock"
+    write_whole = installer.write_whole
+    actions: list = []
+    outcome: list = []
+
+    def replace():
+        try:
+            _replace_the_folder(installed, replacement)
+            outcome.append("replaced")
+        except Exception as error:  # named by the assertion below
+            outcome.append(error)
+
+    def written_as_the_folder_is_replaced(target, write, **kwargs):
+        if Path(target) == manifest and not actions:
+            # The action starts as the count is written. Where the write
+            # holds the folder's lock the action waits for it; where it holds
+            # none the action is over before the write goes on.
+            held = file_locks.is_held(lock)
+            action = threading.Thread(target=replace, daemon=True)
+            actions.append(action)
+            action.start()
+            if not held:
+                action.join(timeout=60)
+        return write_whole(target, write, **kwargs)
+
+    monkeypatch.setattr(installer, "write_whole", written_as_the_folder_is_replaced)
+
+    UserDatasetRepository(user).list_items()
+    for action in actions:
+        action.join(timeout=60)
+    kept = json.loads(manifest.read_text(encoding="utf-8"))
+    after = UserDatasetRepository(user).list_items()
+
+    assert outcome == ["replaced"], outcome
+    assert kept == replacement, kept
+    assert [item.get("rowCount") for item in after] == [3], after
+
+
+def test_a_store_listings_count_of_a_folder_replaced_after_it_is_not_kept_and_the_next_listing_counts_it(
+    app, user_and_token, monkeypatch,
+):
+    """A listing of the store that counts an import's file, the folder then
+    replaced by an action before the listing keeps the count, keeps none of
+    that count, neither in the manifest in place nor beside the file there,
+    and lists the import with no count: the count is of the file the folder
+    held before. The next listing counts the file the folder holds now and
+    keeps that count in its manifest."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.install.installer import install_imported_file
+    from utk_curio.backend.app.datasets.repositories.user_store import UserDatasetRepository
+
+    user, _bearer = user_and_token
+    installed = install_imported_file(str(user.id), CSV, "stops.csv", "csv")
+    manifest = installed.dest / "manifest.json"
+    replacement = {**json.loads(manifest.read_text(encoding="utf-8")), "name": "Stops, replaced"}
+    read = reads.read
+    replaced: list = []
+
+    def counted_as_the_folder_is_replaced(kind, files, *args, **kwargs):
+        answer = read(kind, files, *args, **kwargs)
+        if kind == "dataset.count" and not replaced:
+            _replace_the_folder(installed, replacement)
+            replaced.append(files[0])
+        return answer
+
+    monkeypatch.setattr(reads, "read", counted_as_the_folder_is_replaced)
+
+    first = UserDatasetRepository(user).list_items()
+    second = UserDatasetRepository(user).list_items()
+
+    assert len(replaced) == 1, replaced
+    assert [item.get("rowCount") for item in first + second] == [None, 3], (first, second)
+    assert json.loads(manifest.read_text(encoding="utf-8")) == {**replacement, "rowCount": 3}
+
+
+def test_a_store_listing_that_finds_the_folders_install_lock_held_waits_for_nothing_and_gives_no_count(
+    app, user_and_token,
+):
+    """A listing of the store that counts an import while an action holds
+    the folder's install lock does not wait for the action: it lists the
+    import with no count, and the manifest is as it was. The next listing,
+    once the action let the lock go, counts the file and keeps the count in
+    the manifest."""
+    from utk_curio.backend.app.datasets.install import installer
+    from utk_curio.backend.app.datasets.install.installer import install_imported_file
+    from utk_curio.backend.app.datasets.repositories.user_store import UserDatasetRepository
+    from utk_curio.backend.tests.test_execution.test_node_exec import _start_on_thread
+
+    user, _bearer = user_and_token
+    installed = install_imported_file(str(user.id), CSV, "stops.csv", "csv")
+    manifest = installed.dest / "manifest.json"
+    before = manifest.read_bytes()
+    store = UserDatasetRepository(user)
+
+    with installer.output_install_lock(installed.dest):
+        held = _start_on_thread(app, store.list_items)()
+        during = manifest.read_bytes()
+    after = store.list_items()
+
+    assert [item.get("rowCount") for item in held + after] == [None, 2], (held, after)
+    assert during == before, during
+    assert json.loads(manifest.read_text(encoding="utf-8")).get("rowCount") == 2
 
 
 def test_a_manifest_patch_a_full_disk_stops_leaves_the_manifest_as_it_was_and_nothing_beside_it(

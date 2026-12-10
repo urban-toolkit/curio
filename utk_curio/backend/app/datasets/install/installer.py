@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
-from utk_curio.backend.app.common.file_locks import exclusive_lock
+from utk_curio.backend.app.common.file_locks import exclusive_lock, exclusive_lock_if_free
 from utk_curio.backend.app.datasets.domain.manifest import (
     DatasetManifest,
     ManifestError,
@@ -470,12 +470,27 @@ def output_install_lock(dest: Path) -> Iterator[None]:
     where the store's listings skip it.
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with exclusive_lock(
-        dest.parent / f".{dest.name}.install.lock",
-        namespace=_INSTALL_LOCK_NAMESPACE,
-        key=str(dest),
-    ):
+    with exclusive_lock(_install_lock_file(dest), namespace=_INSTALL_LOCK_NAMESPACE, key=str(dest)):
         yield
+
+
+@contextmanager
+def output_install_lock_if_free(dest: Path) -> Iterator[bool]:
+    """:func:`output_install_lock`'s hold of the folder *dest*, taken only
+    where no other hold has it now (``file_locks.exclusive_lock_if_free``):
+    yields True while it holds it, False where another hold has it. It never
+    waits, so a listing of the store that keeps a count in a folder's
+    manifest under it (``file_meta.keep_counts``) waits for no action on the
+    folder. A store whose folder is gone raises ``OSError``: its lock file
+    is not made."""
+    with exclusive_lock_if_free(_install_lock_file(dest), namespace=_INSTALL_LOCK_NAMESPACE, key=str(dest)) as held:
+        yield held
+
+
+def _install_lock_file(dest: Path) -> Path:
+    """The file of the install lock of the store's folder *dest*, beside it,
+    where the store's listings skip it."""
+    return dest.parent / f".{dest.name}.install.lock"
 
 
 def drop_other_files(dest: Path, keep: Iterable[Path]) -> None:
