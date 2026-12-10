@@ -16,7 +16,9 @@ run reads them, and they land with the code in one write, which a change to
 the code meanwhile refuses whole, even where the writer kept the code it read,
 and so does a widget of a declared name someone gave the node meanwhile, which
 stays theirs; a write to a node someone removed meanwhile is refused too, and
-the agent told so.
+the agent told so. A write to the file alone, for a dataflow the doc's layout
+has no place for, refuses a tied node as the doc does. A reply's empty list
+declares none, and reads no template.
 A chart's spec declares none: its check reads only the widgets its node holds.
 The change's Undo takes both back, and is refused while someone changed the
 code or one of those widgets. A round whose
@@ -791,3 +793,265 @@ class TestATiedWrite:
         assert written.refused == (ctx["tower"],)
         step = _by_id(_live(user, ctx["project"]))[ctx["tower"]]
         assert (step.get("content") or "", _widgets(step)) == ("", [THEIRS])
+
+
+def _two_steps() -> list[dict]:
+    """A step a writer ties, ``tower``, empty, and one beside it, ``other``."""
+    return [
+        {"id": "tower", "type": CA, "title": TITLE, "content": "", "x": 0, "y": 0},
+        {"id": "other", "type": CA, "title": "Other", "content": "return 0", "x": 400, "y": 0},
+    ]
+
+
+def _off_the_doc(change):
+    """The person's *change*, with ``place`` on the step ``other``: a key the
+    doc's layout gives a node for something else (``doc_mapping.mappable``).
+    Their write goes to the file alone and drops the doc, and the next write,
+    which cannot build the doc from that file, goes to the file alone too."""
+    def off(flow):
+        change(flow)
+        for node in flow["nodes"]:
+            if node["id"] == "other":
+                node["place"] = "here"
+    return off
+
+
+class TestATiedWriteToTheFileAlone:
+    """The tied write where the doc's layout has no place for the dataflow,
+    so it goes to the file alone (``dataflow_docs._without_doc``), which
+    writes the writer's list of nodes whole: a tied node is refused there as
+    in the doc, and the file keeps what the person wrote."""
+
+    #: The steps' ids, as the person's changes above name the height step.
+    STEP = {"tower": "tower"}
+
+    def _read_then(self, client, user, token, monkeypatch, change):
+        """The writer reads the two steps, then the person makes *change*
+        with a field off the doc's layout: the dataflow's key, the project,
+        the writer's spec, and each write that went to the file alone."""
+        from utk_curio.backend.app.collaboration import dataflow_docs
+        from utk_curio.backend.app.projects.services import _user_dir_key
+        from utk_curio.backend.tests.test_agents.test_agent_changes import _to_the_file_alone
+        from utk_curio.backend.tests.test_agents.test_map_edits_grounding import _project
+
+        project = _project(client, user, token, _two_steps())
+        key = _user_dir_key(user)
+        spec = dataflow_docs.live(key, project)
+        alone = _to_the_file_alone(monkeypatch)
+        _person_writes(user, project, _off_the_doc(change))
+        return key, project, spec, alone
+
+    def _writes_tied(self, key, project, spec):
+        """The writer's tied write of Qwen's code into ``tower``, the widget
+        it reads declared beside it: what the write did, and each call of its
+        *on_refused*."""
+        from utk_curio.backend.app.collaboration import dataflow_docs
+
+        [node] = [n for n in spec["dataflow"]["nodes"] if n["id"] == "tower"]
+        node["content"] = QWEN_CODE
+        node.setdefault("metadata", {})["widgets"] = [dict(TOWER_HEIGHT)]
+        told: list = []
+        written = dataflow_docs.write(key, project, spec, dataflow_docs.person(key, "code"),
+                                      tied=("tower",), on_refused=told.append)
+        return written, told
+
+    def test_a_step_that_took_other_code_keeps_it_and_the_widget_does_not_land(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        user, token = user_and_token
+        mine = "return [!! input_0 !!]"
+        key, project, spec, alone = self._read_then(client, user, token, monkeypatch, _writes_code(self.STEP, mine))
+        written, told = self._writes_tied(key, project, spec)
+
+        # The person's write, then the writer's, went to the file alone.
+        assert alone[:2] == ["edit", "code"], alone
+        assert (written.refused, told) == (("tower",), [("tower",)])
+        saved = _by_id(_saved(client, token, project))
+        assert (saved["tower"]["content"], _widgets(saved["tower"])) == (mine, [])
+        assert saved["other"].get("place") == "here", saved["other"]
+
+    def test_a_step_that_took_a_widget_of_the_declared_name_keeps_its_own(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        user, token = user_and_token
+        key, project, spec, alone = self._read_then(client, user, token, monkeypatch, _gives(self.STEP, THEIRS))
+        written, told = self._writes_tied(key, project, spec)
+
+        assert alone[:2] == ["edit", "code"], alone
+        assert (written.refused, told) == (("tower",), [("tower",)])
+        saved = _by_id(_saved(client, token, project))
+        assert (saved["tower"].get("content") or "", _widgets(saved["tower"])) == ("", [THEIRS])
+        assert saved["other"].get("place") == "here", saved["other"]
+
+    def test_a_step_removed_meanwhile_stays_out(self, client, user_and_token, tmp_curio, monkeypatch):
+        user, token = user_and_token
+        key, project, spec, alone = self._read_then(
+            client, user, token, monkeypatch,
+            lambda flow: flow.update(nodes=[node for node in flow["nodes"] if node["id"] != "tower"]),
+        )
+        written, told = self._writes_tied(key, project, spec)
+
+        assert alone[:2] == ["edit", "code"], alone
+        assert (written.refused, told) == (("tower",), [("tower",)])
+        saved = _by_id(_saved(client, token, project))
+        assert set(saved) == {"other"} and saved["other"].get("place") == "here", saved
+
+    def test_a_step_that_holds_what_the_writer_read_takes_the_code_and_its_widget(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """What the check refuses is only a change to the step: the person's
+        field beside it leaves the step as the writer read it, and the write
+        lands both."""
+        user, token = user_and_token
+        key, project, spec, alone = self._read_then(client, user, token, monkeypatch, lambda flow: None)
+        written, told = self._writes_tied(key, project, spec)
+
+        assert alone[:2] == ["edit", "code"], alone
+        assert (written.refused, told) == ((), [])
+        saved = _by_id(_saved(client, token, project))
+        assert (saved["tower"]["content"], _widgets(saved["tower"])) == (QWEN_CODE, [TOWER_HEIGHT])
+
+
+def _reads_templates(monkeypatch) -> list:
+    """Each read of a template's widgets a Solve makes for a reply's
+    declaration (``verified_loop.template_widgets``), as its arguments."""
+    from utk_curio.backend.app.agents.application.solve import verified_loop
+
+    template_widgets = verified_loop.template_widgets
+    read: list = []
+
+    def recorded(*args):
+        read.append(args)
+        return template_widgets(*args)
+
+    monkeypatch.setattr(verified_loop, "template_widgets", recorded)
+    return read
+
+
+class TestAReplyThatDeclaresAnEmptyList:
+    """``"widgets": []`` declares none, as a reply with no ``widgets`` does
+    (``widget_grammar.content_widgets``): a round reads no template for it."""
+
+    CODE = "return [!! input_0 !!]"
+
+    def test_the_rows_solve_reads_no_template(self, client, user_and_token, tmp_curio, monkeypatch):
+        user, token = user_and_token
+        ctx = _after_qwens_turn(client, user, token, monkeypatch)
+        _builder_writes(monkeypatch, [_declaring(self.CODE)])
+        _sandbox(monkeypatch)
+        read = _reads_templates(monkeypatch)
+        done = _row_solve(client, token, ctx)
+
+        assert done["verdict"] == "pass", done
+        assert read == [], read
+        step = _step(client, token, ctx)
+        assert (step["content"], _widgets(step)) == (self.CODE, [])
+
+    def test_the_plans_solve_reads_no_template(self, client, user_and_token, tmp_curio, monkeypatch):
+        user, token = user_and_token
+        ctx = _after_qwens_turn(client, user, token, monkeypatch)
+        _builder_writes(monkeypatch, [_declaring(self.CODE)])
+        _sandbox(monkeypatch)
+        read = _reads_templates(monkeypatch)
+        solved = client.post(f"/api/agents/projects/{ctx['project']}/attachments/{ctx['att']}/solve",
+                             json={"nodeIds": [ctx["tower"]]}, headers=_auth(token))
+
+        assert solved.status_code == 200, solved.get_data(as_text=True)
+        assert read == [], read
+        step = _step(client, token, ctx)
+        assert (step["content"], _widgets(step)) == (self.CODE, [])
+
+
+class TestEachRecheckBeforeTheWrite:
+    """A writer of Solve's code reads the node again before it writes, and
+    leaves it as it is where it changed after the rounds judged their
+    declaration: each says why."""
+
+    def test_the_plans_solve_skips_a_step_given_a_widget_of_the_declared_name(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The plan's Solve: the person gives the step a widget after the
+        rounds passed and before the persist reads the dataflow again
+        (``SolveBatch.apply_contents``)."""
+        from utk_curio.backend.app.agents.application.solve import batch as solve_batch
+
+        user, token = user_and_token
+        ctx = _after_qwens_turn(client, user, token, monkeypatch)
+        _builder_writes(monkeypatch, [_declaring(QWEN_CODE, TOWER_HEIGHT)])
+        _sandbox(monkeypatch)
+        persist = solve_batch.SolveBatch.persist_wave
+        given: list = []
+
+        def gives_first(batch, wave_ids):
+            if not given:
+                given.append(True)
+                _person_writes(user, ctx["project"], _gives(ctx, THEIRS))
+            return persist(batch, wave_ids)
+
+        monkeypatch.setattr(solve_batch.SolveBatch, "persist_wave", gives_first)
+        solved = client.post(f"/api/agents/projects/{ctx['project']}/attachments/{ctx['att']}/solve",
+                             json={"nodeIds": [ctx["tower"]]}, headers=_auth(token))
+
+        assert given, "the Solve never persisted"
+        assert solved.status_code == 200, solved.get_data(as_text=True)
+        result = solved.get_json()["results"][ctx["tower"]]
+        reason = solve_batch.WIDGET_TAKEN.format(name="tower_height_m")
+        assert (result.get("status"), result.get("reason")) == ("skipped", reason), result
+        step = _step(client, token, ctx)
+        assert (step.get("content") or "", _widgets(step)) == ("", [THEIRS])
+
+    def test_solve_this_node_leaves_the_empty_step_given_a_widget_of_the_declared_name(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """Solve this node into the empty step: the person gives it a widget
+        after the rounds passed and before the write reads it again
+        (``node_solve._write_empty_node``)."""
+        from utk_curio.backend.app.agents.application.solve import node_solve
+
+        user, token = user_and_token
+        ctx = _after_qwens_turn(client, user, token, monkeypatch)
+        _builder_writes(monkeypatch, [_declaring(QWEN_CODE, TOWER_HEIGHT)])
+        _sandbox(monkeypatch)
+        write = node_solve._write_empty_node
+        given: list = []
+
+        def gives_first(*args, **kwargs):
+            if not given:
+                given.append(True)
+                _person_writes(user, ctx["project"], _gives(ctx, THEIRS))
+            return write(*args, **kwargs)
+
+        monkeypatch.setattr(node_solve, "_write_empty_node", gives_first)
+        done = _solve_this_node(client, token, ctx)
+
+        assert given, "the Solve never wrote"
+        assert (done["verdict"], done.get("written")) == ("pass", False), done
+        step = _step(client, token, ctx)
+        assert (step.get("content") or "", _widgets(step)) == ("", [THEIRS])
+        att = _node_builder(client, token, ctx["project"], ctx["tower"])
+        turns = client.get(f"/api/agents/projects/{ctx['project']}/attachments/{att}/session",
+                           headers=_auth(token)).get_json()["turns"]
+        said = "the node changed meanwhile, so nothing was written: it gained content or a widget the code declares"
+        assert [t for t in turns if said in (t.get("text") or "")], [t.get("text") for t in turns]
+
+    def test_the_rows_solve_over_code_changed_meanwhile_is_told_the_code_changed(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The row's Solve declares the widget its code reads; the person
+        writes other code into the step while the change waits: the write is
+        refused, the step keeps their code with no widget, and the Solve is
+        told the code changed, not that a widget was taken."""
+        user, token = user_and_token
+        ctx = _after_qwens_turn(client, user, token, monkeypatch)
+        _builder_writes(monkeypatch, [_declaring(QWEN_CODE, TOWER_HEIGHT)])
+        _sandbox(monkeypatch)
+        mine = "return [!! input_0 !!]"
+        typed = _meanwhile(monkeypatch, lambda: _person_writes(user, ctx["project"], _writes_code(ctx, mine)))
+        done = _row_solve(client, token, ctx)
+
+        assert typed, "the change never waited"
+        assert done["verdict"] == "fail", done
+        said = done["evidence"].get("mintError") or ""
+        assert "took other code while you worked" in said and "took a widget" not in said, done["evidence"]
+        step = _step(client, token, ctx)
+        assert (step["content"], _widgets(step)) == (mine, [])

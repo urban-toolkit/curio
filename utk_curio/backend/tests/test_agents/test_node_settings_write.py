@@ -12,7 +12,9 @@ picked as the node's own select picks it, a key it leaves out stays, and ``{}``
 puts the whole setting back to its default. A change that passes lands at once
 in the saved node, as the agent's change with a point of the history of its
 own; its card names the node and says each change in the node's own words, and
-its Undo puts the old values back while the node still holds what it set.
+its Undo puts the old values back while the node still holds what it set. A
+change to a node someone removed while it waited lands nowhere, and the agent
+is told the node was removed.
 
 The modules this adds are imported inside each test, so a before-run fails
 here and not the whole collection.
@@ -511,41 +513,84 @@ class TestAWrongChangeIsRefusedToTheModel:
 
 
 class TestAChangeToANodeRemovedMeanwhile:
-    def test_it_is_refused_and_the_agent_is_told_the_node_was_removed(
-        self, client, user_and_token, tmp_curio, monkeypatch,
-    ):
-        """The change waits for anyone in its node after its mint read the
-        dataflow (``changes.wait_for_people``), and the person removes the
-        node meanwhile: nothing lands, the agent is told the node was removed,
-        not that it changed, and no point of the history is the change's."""
+    """The change waits for anyone in its node after its mint read the
+    dataflow (``changes.wait_for_people``), and the person removes the node
+    meanwhile: nothing lands, the agent is told the node was removed, not
+    that it changed, no point of the history is the change's, and the chat
+    keeps no change an Undo could take back."""
+
+    def _removed_meanwhile(self, client, user, token, monkeypatch, *, off_the_doc: bool = False):
+        """The project, its attachment, the run's reply, what the model was
+        told of its request, and each time the person removed the node.
+        *off_the_doc*: the person's write also gives the view a field the
+        doc's layout has no place for (``place``), so it, and the change's
+        write after it, go to the file alone (``dataflow_docs._without_doc``)."""
         from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
         from utk_curio.backend.tests.test_agents.test_agent_changes import _person_writes
 
-        user, token = user_and_token
         project = _project(client, user, token, _nodes())
         _install(client, token, project, NB)
         att = _attach(client, token, project, NB, target={"kind": "node", "targetId": "pool"})
         wait = agents_changes.wait_for_people
         removed: list = []
 
+        def removes(flow):
+            flow["nodes"] = [node for node in flow["nodes"] if node["id"] != "pool"]
+            if off_the_doc:
+                for node in flow["nodes"]:
+                    if node["id"] == "view":
+                        node["place"] = "here"
+
         def waits(*args, **kwargs):
             if not removed:
                 removed.append(True)
-                _person_writes(user, project, lambda flow: flow.update(
-                    nodes=[node for node in flow["nodes"] if node["id"] != "pool"]))
+                _person_writes(user, project, removes)
             return wait(*args, **kwargs)
 
         monkeypatch.setattr(agents_changes, "wait_for_people", waits)
         calls = _script(monkeypatch, [_request(dataPool={"betweenCharts": "MERGE_AND"}), "Changed it."])
         body = _run(client, token, project, att, "change it")
+        return project, att, body, _tool_results(calls[-1], TOOL), removed
 
-        assert removed, "the change never waited"
+    def _nothing_landed(self, client, user, token, project, att, body, said) -> None:
+        from utk_curio.backend.app.collaboration import history
+
         assert not [p for p in body["content"] if p["type"] in ("change", "proposal")], body["content"]
-        [said] = _tool_results(calls[-1], TOOL)
+        [said] = said
         assert said.startswith(f"[tool result] {TOOL}: refused"), said
         assert "was removed while you worked" in said, said
         assert "pool" not in _saved(user, project)
-        assert not [point for point in _points(user, project) if point["kind"] == "agent"], _points(user, project)
+        assert not [point for point in _points(user, project) if point["kind"] == history.AGENT], _points(user, project)
+        turns = client.get(
+            f"/api/agents/projects/{project}/attachments/{att}/session", headers=_auth(token),
+        ).get_json()["turns"]
+        assert not [p for t in turns for p in t.get("content") or [] if p.get("changeId")], turns[-1]
+
+    def test_it_is_refused_and_the_agent_is_told_the_node_was_removed(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        user, token = user_and_token
+        project, att, body, said, removed = self._removed_meanwhile(client, user, token, monkeypatch)
+        assert removed, "the change never waited"
+        self._nothing_landed(client, user, token, project, att, body, said)
+
+    def test_a_write_to_the_file_alone_is_refused_too_and_the_node_stays_out(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The write to the file alone takes the writer's list of nodes whole,
+        so the node removed meanwhile would come back with the change."""
+        from utk_curio.backend.tests.test_agents.test_agent_changes import _to_the_file_alone
+
+        user, token = user_and_token
+        alone = _to_the_file_alone(monkeypatch)
+        project, att, body, said, removed = self._removed_meanwhile(
+            client, user, token, monkeypatch, off_the_doc=True)
+        assert removed, "the change never waited"
+        # The person's write, then the change's, went to the file alone.
+        assert alone[:2] == ["edit", "apply"], alone
+        self._nothing_landed(client, user, token, project, att, body, said)
+        # What the person wrote beside the removal stays theirs.
+        assert _saved(user, project)["view"].get("place") == "here", _saved(user, project)["view"]
 
 
 class TestUndoPutsTheOldValuesBack:
