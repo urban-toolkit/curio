@@ -824,27 +824,35 @@ class TestALibraryFolderWhoseLockCannotBeTaken:
         assert libraries.list_standalone(user_key)["python"] == []
 
 
-def _no_lock_can_be_taken_on_a_packages_overlay(user_key: str, dir_name: str) -> None:
+def _no_lock_can_be_taken_on_a_packages_overlay(user_key: str, dir_name: str):
     """A folder where the lock's file of the dependency overlay of the
     account *user_key*'s package *dir_name* belongs, in pip's own folder
     (``pip_runner._pip_state``): its lock's open
     (``file_locks.interprocess_lock``) meets EISDIR, so the lock a build of
     the overlay takes (``backend_runtime.build_overlay``) cannot be taken.
-    The locks of pip's other folders are taken as before."""
+    The locks of pip's other folders are taken as before. Returns that
+    folder: once it is removed, the lock is taken again."""
     import hashlib
 
     from utk_curio.backend.app.packages.infrastructure import pip_runner
 
     overlay = rt.overlay_dir_for(user_key, dir_name)
     name = hashlib.sha256(str(overlay.resolve()).encode("utf-8")).hexdigest()[:32]
-    (pip_runner._pip_state() / f"{name}.lock").mkdir()
+    folder = pip_runner._pip_state() / f"{name}.lock"
+    folder.mkdir()
+    return folder
 
 
 class TestAnOverlayWhoseLockCannotBeTaken:
     """A package's dependency overlay whose lock cannot be taken fails its
     build as pip failing does, ``PipInstallError``
     (``backend_runtime.build_overlay``): the catalog's add of a package with
-    a backend part takes back its copy."""
+    a backend part takes back its copy, with the pin of its entry and its
+    seed record. A removal of a package takes that lock before it changes
+    the package (``backend_runtime.holding_the_overlay``): Remove from
+    account answers 503, a prune leaves the package out, and the take-off of
+    a guest package answers it as not taken off, each with the package and
+    its library as they were, for a later removal to take."""
 
     def test_a_store_install_takes_back_the_copy_it_made(
         self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
@@ -872,6 +880,131 @@ class TestAnOverlayWhoseLockCannotBeTaken:
 
         assert not package_dir("7", dir_name).exists(), "the package's copy stayed in the store"
         assert pip_calls == []
+
+    def test_a_store_installs_take_back_takes_the_pin_and_the_seed_record_too(
+        self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        """The same add: its take-back also takes the pin of the package's
+        entry and its seed record, which its install recorded, though the
+        overlay's lock still cannot be taken
+        (``backend_runtime.remove_backend_residue``)."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+        from utk_curio.backend.app.packages.repositories import seed_state
+
+        manifest = manifest_dict("ai.test.no-overlay-lock", python_deps={"humanize": ""})
+        manifest["permissions"] = ["server-code"]
+        manifest["backend"] = {"entry": "backend/handler.py",
+                               "handlers": [{"name": "word-count", "timeoutClass": "quick"}]}
+        dir_name = _a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest, extra_files={
+            "backend/handler.py": b"def _count(payload):\n    return {}\nHANDLERS = {'word-count': _count}\n",
+        })
+        _no_lock_can_be_taken_on_a_packages_overlay("7", dir_name)
+
+        with pytest.raises(PackageServiceError, match="its dependencies failed: "):
+            store_install.install_to_store("7", dir_name)
+
+        assert rt.pinned_entry_digest("7", dir_name) is None, "the take-back left the pin of the package's entry"
+        assert dir_name not in seed_state.load("7"), "the take-back left the package's seed record"
+
+    def test_remove_from_account_answers_503_and_its_retry_takes_the_package_and_its_library(
+        self, in_process, launch_tree, install_package, manifest_dict, pip_that_installs, uninstall_calls,
+        client, user_and_token,
+    ):
+        """Without isolation, a package whose library Curio's pip installed
+        for it alone: Remove from account answers 503, saying why, and the
+        package and its library stay. Once the lock can be taken, Remove from
+        account answers 204, and the library leaves with the package, as on a
+        removal that takes the lock at once
+        (``TestRemoveFromAccountTakesBackTheLibrariesOnlyItAskedFor``)."""
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        remove_from_account = TestRemoveFromAccountTakesBackTheLibrariesOnlyItAskedFor._remove_from_account
+        user_key, token = _the_account_of(user_and_token)
+        manifest = install_package(user_key, manifest_dict(
+            "ai.test.tidy", python_deps={"curio-prune-probe": ">=1.0"})).manifest
+        provisioning.provision_python_deps(user_key, manifest.dir_name, manifest)
+        assert "curio-prune-probe" in pip_that_installs, "the install never ran pip"
+        lock = _no_lock_can_be_taken_on_a_packages_overlay(user_key, manifest.dir_name)
+
+        refused = remove_from_account(client, token, manifest.dir_name)
+
+        assert refused.status_code == 503, refused.get_data(as_text=True)
+        assert refused.get_json()["error"].startswith(
+            f"{manifest.dir_name} was not removed: the folder of its dependency overlay could not be locked: "
+        ), refused.get_json()
+        assert package_dir(user_key, manifest.dir_name).is_dir(), "the refused removal took the package's copy"
+        assert uninstall_calls == []
+
+        lock.rmdir()
+        removed = remove_from_account(client, token, manifest.dir_name)
+
+        assert removed.status_code == 204, removed.get_data(as_text=True)
+        assert not package_dir(user_key, manifest.dir_name).exists()
+        assert uninstall_calls == [("host", ["curio-prune-probe"], None)], (
+            f"Remove from account took {manifest.dir_name} out on its retry and left the library Curio's pip "
+            f"installed for it alone: {uninstall_calls}")
+
+    def test_a_prune_leaves_the_package_whole_for_a_later_removal(
+        self, in_process, launch_tree, a_dataflow_using, pip_that_installs, uninstall_calls, client, user_and_token,
+    ):
+        """Without isolation, Remove from project of the package's last
+        dataflow: the prune leaves the package out, and its copy and its
+        library stay; Remove from account then takes both."""
+        from utk_curio.backend.app.packages import service as packages_service
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        remove_from_account = TestRemoveFromAccountTakesBackTheLibrariesOnlyItAskedFor._remove_from_account
+        user_key, project_id, manifest = a_dataflow_using("ai.test.tidy", {"curio-prune-probe": ">=1.0"})
+        provisioning.provision_python_deps(user_key, manifest.dir_name, manifest)
+        assert "curio-prune-probe" in pip_that_installs, "the install never ran pip"
+        lock = _no_lock_can_be_taken_on_a_packages_overlay(user_key, manifest.dir_name)
+
+        result = packages_service.uninstall_from_project(user_key, project_id, manifest.dir_name)
+
+        assert result["pruned"] == [], result
+        assert package_dir(user_key, manifest.dir_name).is_dir(), "the prune took the package's copy"
+        assert uninstall_calls == []
+
+        lock.rmdir()
+        _, token = _the_account_of(user_and_token)
+        removed = remove_from_account(client, token, manifest.dir_name)
+
+        assert removed.status_code == 204, removed.get_data(as_text=True)
+        assert not package_dir(user_key, manifest.dir_name).exists()
+        assert uninstall_calls == [("host", ["curio-prune-probe"], None)]
+
+    def test_a_guest_packages_take_off_keeps_it_for_a_later_start(
+        self, in_process, launch_tree, install_package, manifest_dict, pip_that_installs, uninstall_calls,
+    ):
+        """Without isolation, a package ``--guest-packages`` no longer names,
+        whose library Curio's pip installed for it alone: the start's
+        take-off keeps its copy and its library, and answers it as not taken
+        off (``guest_packages._take_off``), which ``add_guest_packages`` keeps
+        in the record for a later start. That start's take-off takes both."""
+        from utk_curio.backend.app.packages.application import guest_packages
+        from utk_curio.backend.app.packages.repositories import guest_record
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        manifest = install_package("guest", manifest_dict(
+            "ai.test.guest-tidy", python_deps={"curio-prune-probe": ">=1.0"})).manifest
+        provisioning.provision_python_deps("guest", manifest.dir_name, manifest)
+        assert "curio-prune-probe" in pip_that_installs, "the install never ran pip"
+        lock = _no_lock_can_be_taken_on_a_packages_overlay("guest", manifest.dir_name)
+        gone = {manifest.dir_name: guest_record.GivenPackage(store=True)}
+
+        left = guest_packages._take_off("guest", gone)
+
+        assert left == gone
+        assert package_dir("guest", manifest.dir_name).is_dir(), "the take-off took the package's copy"
+        assert uninstall_calls == []
+
+        lock.rmdir()
+        left = guest_packages._take_off("guest", gone)
+
+        assert left == {}
+        assert not package_dir("guest", manifest.dir_name).exists()
+        assert uninstall_calls == [("host", ["curio-prune-probe"], None)]
 
 
 @pytest.fixture

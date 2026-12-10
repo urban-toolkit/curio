@@ -326,6 +326,54 @@ class TestPipAtApply:
         assert installed_package_digest("guest", "ai.test.demo@1") == base_digest
         assert pip_that_installs == {}
 
+    @pytest.mark.parametrize("in_its_place, could_not_be", [
+        pytest.param("a file", "made", id="a-file"),
+        pytest.param("a link to a folder", "emptied", id="a-link-to-a-folder"),
+    ])
+    def test_an_overlay_whose_folder_cannot_be_emptied_or_made_restores_the_prior_version(
+        self, tmp_curio, manifest_dict, monkeypatch, install_package, in_its_place, could_not_be,
+    ):
+        """An Apply of a build with a backend part over a prior version, whose
+        handlers' libraries go to the package's dependency overlay
+        (``backend_runtime.build_overlay``), with a file, or a link to a folder
+        elsewhere, where the overlay's folder belongs: the build can neither
+        empty that folder nor make it. 502, the prior version restored and the
+        journal rolled back (``promotion._compensate``), pip installs nothing,
+        and the folder the link names keeps its file."""
+        from utk_curio.backend.app.packages.infrastructure import backend_runtime
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        ran = []
+        monkeypatch.setattr(pip_runner, "install_python_deps_to_target",
+                            lambda deps, target_dir, **kw: ran.append((dict(deps), target_dir)))
+        install_package(
+            "guest", manifest=manifest_dict(kinds=[_kind()], version="0.9.0"),
+            sources={"demo-kind": {"Default.py": "def run():\n    return 1\n"}})
+        base_digest = installed_package_digest("guest", "ai.test.demo@1")
+        digest = _stage_backend_build(manifest_dict, entry_src="def handle(payload):\n    return {'ok': True}\n",
+                                      python_deps={"tinylib": "1.0.0"})
+        elsewhere = tmp_curio / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "kept.txt").write_text("kept\n", encoding="utf-8")
+        overlay = backend_runtime.overlay_dir_for("guest", "ai.test.demo@1")
+        overlay.parent.mkdir(parents=True, exist_ok=True)
+        if in_its_place == "a file":
+            overlay.write_text("not a folder\n", encoding="utf-8")
+        else:
+            overlay.symlink_to(elsewhere, target_is_directory=True)
+
+        with pytest.raises(PromotionError) as exc:
+            promote("guest", target="ai.test.demo@1",
+                    artifact_digest=digest, base_digest=base_digest)
+
+        assert exc.value.status == 502
+        assert (f"restored: the folder of this package's dependency overlay could not be {could_not_be}: "
+                in str(exc.value)), exc.value
+        assert load_journal("guest", digest)["status"] == "rolled-back"
+        assert installed_package_digest("guest", "ai.test.demo@1") == base_digest
+        assert ran == []
+        assert (elsewhere / "kept.txt").read_text(encoding="utf-8") == "kept\n"
+
 
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
