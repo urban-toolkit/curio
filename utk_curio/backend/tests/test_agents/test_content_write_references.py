@@ -46,6 +46,8 @@ DL = "curio.builtin/data-loading"
 CA = "curio.builtin/python-computation"
 #: A template whose node takes one input: its only circle is input_0.
 SUMMARY = "curio.builtin/data-summary"
+#: A template whose node holds no widgets: it has no Widgets tab.
+JS = "curio.builtin/js-computation"
 
 #: The widgets case of the live runs: column b multiplied by a factor, a
 #: widget the node does not declare.
@@ -134,6 +136,26 @@ class TestCodeTheNodesRunRefusesIsNotWritten:
         assert len(words) == 1 and "has no widget named factor" in words[0], words
         [refusal] = _refusals(calls, "node.content.write")
         assert _refusal_text(words) in refusal, refusal
+
+    def test_a_node_with_no_widgets_tab_is_never_told_to_have_a_widget_added_there(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        user, token = user_and_token
+        project = _dataflow(client, user, token, {"id": "js", "type": JS, "content": "return 1;\n"})
+        before = _saved_content(user, project, "js")
+        att = _attached_builder(client, token, project, "js")
+        calls = _script(monkeypatch, [_write_tail("js", "return [!! factor !!] * 2;\n"), "I could not write it."])
+        body = _run(client, token, project, att, "double it by a factor")
+        assert not _changes(body) and not _proposals(body), "code its node's run refuses landed"
+        assert _saved_content(user, project, "js") == before
+        [refusal] = _refusals(calls, "node.content.write")
+        # The whole refusal the model reads: the run's words for the chip, then
+        # what a node with no Widgets tab can do instead. Neither the user nor
+        # a Solve can give it a widget.
+        assert "this node has no widget named factor" in refusal, refusal
+        assert "A JS Computation node has no Widgets tab, though a line above may name one" in refusal, refusal
+        assert "read it there, or write the value in the code" in refusal, refusal
+        assert "ask the user to add one" not in refusal and "Solve writes" not in refusal, refusal
 
     def test_python_code_holding_a_scenario_chip_is_refused_in_the_runs_words(
         self, client, user_and_token, tmp_curio, monkeypatch,

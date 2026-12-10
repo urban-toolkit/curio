@@ -13,7 +13,10 @@ Now a content reply may be one JSON object, ``content`` and ``widgets``: the
 code, and the widgets it reads that the node does not hold, declared as a plan
 declares them. They are judged before the run as a created node's are, the
 run reads them, and they land with the code in one write, which a change to
-the code meanwhile refuses whole, even where the writer kept the code it read.
+the code meanwhile refuses whole, even where the writer kept the code it read,
+and so does a widget of a declared name someone gave the node meanwhile, which
+stays theirs; a write to a node someone removed meanwhile is refused too, and
+the agent told so.
 A chart's spec declares none: its check reads only the widgets its node holds.
 The change's Undo takes both back, and is refused while someone changed the
 code or one of those widgets. A round whose
@@ -77,6 +80,9 @@ GOAL = ("Give the Shorter proposal scenario a height step with a widget between 
 #: The widget the step's code reads, declared as a plan declares one.
 TOWER_HEIGHT = {"name": "tower_height_m", "type": "number", "label": "Tower height (m)", "default": 56.4,
                 "options": {"min": 10, "max": 200, "units": "m"}}
+
+#: A widget of that name the person gives the step in its Widgets tab, their own.
+THEIRS = {"name": "tower_height_m", "type": "number", "label": "Height", "default": 30, "value": 45}
 
 #: Qwen's code of the row's first round, which reads that widget.
 QWEN_CODE = '''import pandas as pd
@@ -278,6 +284,35 @@ def _writes_code(ctx: dict, code: str):
             if node["id"] == ctx["tower"]:
                 node["content"] = code
     return change
+
+
+def _gives(ctx: dict, widget: dict):
+    """The person's change that gives the height step *widget*, for
+    :func:`_person_writes`."""
+    def change(flow):
+        for node in flow["nodes"]:
+            if node["id"] == ctx["tower"]:
+                node.setdefault("metadata", {})["widgets"] = [dict(widget)]
+    return change
+
+
+def _meanwhile(monkeypatch, change) -> list:
+    """*change*, made once by the person while an agent's change waits for
+    anyone in its node (``changes.wait_for_people``), after the mint read the
+    dataflow and before the write: each time it was made."""
+    from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
+
+    wait = agents_changes.wait_for_people
+    made: list = []
+
+    def waits(*args, **kwargs):
+        if not made:
+            made.append(True)
+            change()
+        return wait(*args, **kwargs)
+
+    monkeypatch.setattr(agents_changes, "wait_for_people", waits)
+    return made
 
 
 def _with_value(name: str, value):
@@ -541,6 +576,51 @@ class TestEveryWriterOfSolvesCodeDeclares:
         assert (step["content"], _widgets(step)) == (QWEN_CODE, [TOWER_HEIGHT])
 
 
+class TestTheNodeChangedWhileTheChangeWaited:
+    def test_a_widget_of_the_declared_name_given_meanwhile_stays_the_persons_and_nothing_lands(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        user, token = user_and_token
+        ctx = _after_qwens_turn(client, user, token, monkeypatch)
+        _builder_writes(monkeypatch, [_declaring(QWEN_CODE, TOWER_HEIGHT)])
+        _sandbox(monkeypatch)
+        # The round passed and its mint read the empty step; the person then
+        # gives the step a Tower height widget of their own, at 45 m.
+        given = _meanwhile(monkeypatch, lambda: _person_writes(user, ctx["project"], _gives(ctx, THEIRS)))
+        done = _row_solve(client, token, ctx)
+
+        assert given, "the change never waited"
+        # Landing the round's declaration would write the agent's widget over
+        # theirs: nothing lands, and the Solve says why.
+        assert done["verdict"] == "fail", done
+        said = done["evidence"].get("mintError") or ""
+        assert "took a widget named tower_height_m while you worked" in said, done["evidence"]
+        step = _step(client, token, ctx)
+        assert (step.get("content") or "", _widgets(step)) == ("", [THEIRS])
+
+    def test_a_node_removed_meanwhile_is_refused_and_the_agent_is_told_it_was_removed(
+        self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+    ):
+        from utk_curio.backend.tests.test_agents import test_routes_proposals as proposal_routes
+
+        user, token = user_and_token
+        # A Node Builder on node n1 whose run writes "print(2)" into it.
+        helper = proposal_routes.TestReviewProposals()
+        att, calls = helper._setup(client, token, alice_project, monkeypatch)
+        removed = _meanwhile(monkeypatch, lambda: _person_writes(user, alice_project, lambda flow: flow.update(nodes=[])))
+        response = helper._run(client, token, alice_project, att)
+
+        assert removed, "the change never waited"
+        assert response.status_code == 200, response.get_data(as_text=True)
+        body = response.get_json()
+        # Nothing landed, and the agent is told the node went, not that it now
+        # holds its code.
+        assert not [p for p in body["content"] if p["type"] in ("change", "proposal")], body["content"]
+        told = calls[1][-1]["content"]
+        assert "was removed while you worked" in told and "now holds your code" not in told, told
+        assert _saved(client, token, alice_project)["nodes"] == []
+
+
 class TestWhatADeclarationMayHold:
     def _roster_entry(self, client, user, token, template_id: str) -> dict:
         from utk_curio.backend.app.packages import service as packages_services
@@ -577,6 +657,30 @@ class TestWhatADeclarationMayHold:
         assert widget_grammar.content_widgets(entry, [dict(TOWER_HEIGHT)], [], []) == (
             [], [agent_text.message("solve.widgets-in-a-spec", label=entry.get("label") or entry["id"])],
         )
+
+    def test_a_node_that_takes_no_widgets_is_told_so_before_a_malformed_declaration_is_judged(
+        self, client, user_and_token, tmp_curio,
+    ):
+        from utk_curio.backend.app.agents.domain import widget_grammar
+
+        user, token = user_and_token
+        editor, chart = self._roster_entries(client, user, token, MAP_EDITOR, VEGA)
+        # A name with a space and a slider without its range: the Widgets tab
+        # would refuse both, but neither node takes a widget at all, which is
+        # what the round is told, once.
+        malformed = [{"name": "tower height", "type": "slider", "label": "Tower height"}]
+        _none, problems = widget_grammar.content_widgets(editor, malformed, [], [])
+        assert len(problems) == 1 and "holds no widgets: it has no Widgets tab" in problems[0], problems
+        _none, problems = widget_grammar.content_widgets(chart, malformed, [], [])
+        assert len(problems) == 1 and "spec declares no widgets" in problems[0], problems
+
+    def _roster_entries(self, client, user, token, *template_ids: str) -> list[dict]:
+        from utk_curio.backend.app.packages import service as packages_services
+        from utk_curio.backend.app.projects.services import _user_dir_key
+
+        project, _att = _example(client, user, token, CROWN_HEIGHTS)
+        rows = {t["id"]: t for t in packages_services.available_templates(_user_dir_key(user), project)}
+        return [rows[template_id] for template_id in template_ids]
 
     def test_a_python_step_takes_a_new_widget_and_refuses_a_name_it_holds_and_one_past_the_bound(
         self, client, user_and_token, tmp_curio,
@@ -662,3 +766,28 @@ class TestATiedWrite:
         assert written.refused == (ctx["tower"],)
         step = _by_id(_live(user, ctx["project"]))[ctx["tower"]]
         assert (step["content"], _widgets(step)) == (mine, [])
+
+    def test_a_write_that_declares_a_widget_the_node_took_since_is_refused_and_the_node_keeps_its_own(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        from utk_curio.backend.app.collaboration import dataflow_docs
+        from utk_curio.backend.app.projects.services import _user_dir_key
+
+        user, token = user_and_token
+        ctx = _after_qwens_turn(client, user, token, monkeypatch)
+        key = _user_dir_key(user)
+        # The writer reads the empty step; then the person gives it a widget
+        # of the name the writer's code declares.
+        spec = dataflow_docs.live(key, ctx["project"])
+        _person_writes(user, ctx["project"], _gives(ctx, THEIRS))
+
+        # The step still holds the code the writer read, but the writer's
+        # widget would be written over theirs: refused whole, code and widget.
+        [node] = [n for n in spec["dataflow"]["nodes"] if n["id"] == ctx["tower"]]
+        node["content"] = QWEN_CODE
+        node.setdefault("metadata", {})["widgets"] = [dict(TOWER_HEIGHT)]
+        written = dataflow_docs.write(key, ctx["project"], spec, dataflow_docs.person(key, "code"),
+                                      tied=(ctx["tower"],))
+        assert written.refused == (ctx["tower"],)
+        step = _by_id(_live(user, ctx["project"]))[ctx["tower"]]
+        assert (step.get("content") or "", _widgets(step)) == ("", [THEIRS])
