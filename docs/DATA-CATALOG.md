@@ -347,7 +347,7 @@ A `.gpkg` is handled the same way, since a GeoPackage can hold any number of lay
 
 A GeoPackage holding exactly one layer is imported as an ordinary parquet dataset with no group. GeoPackage import needs the same geospatial extras, plus GDAL's GPKG driver.
 
-When **Import** leaves out layers of either that it could not read, a warning when it finishes names them (the first ten, and how many others, when there are more). A file none of whose layers could be read is not imported, and the message names them.
+When **Import**, or the import of a file dropped on the canvas or on a node or picked with **Choose file**, leaves out layers of either that it could not read, a warning when it finishes names them (the first ten, and how many others, when there are more). A file none of whose layers could be read is not imported, and the message names them.
 
 A group whose layers all came from the Discovery Catalog, such as an OpenStreetMap download of several layers, reads as each of its layers does: their format, their tags, and the **Downloaded from** section naming the source.
 
