@@ -3,9 +3,11 @@
 A node's widgets are named values the user sets in its Widgets tab; its code
 places each one as a ``[!! name !!]`` reference, which a run replaces with the
 value. They are stored at ``metadata.widgets``. An agent declares them on a
-planned node (``dataflow.plan.write``) or a created one (``node.create``), and
-each declaration is checked here, so a wrong one comes back to the model as an
-error it can fix. It changes the values of a node already on the canvas
+planned node (``dataflow.plan.write``), a created one (``node.create``), or
+beside the code a ``node.content.generate`` run writes for a node on the
+canvas, a Solve's among them, which lands with them (:func:`content_widgets`),
+and each declaration is checked here, so a wrong one comes back to the model
+as an error it can fix. It changes the values of a node already on the canvas
 (``node.settings.write``) by name, each checked as the Widgets tab checks a
 value the user sets (:func:`parse_values`). A run would only drop it (``normalize_widgets``), and the
 code's reference would then fail as naming no widget.
@@ -43,6 +45,7 @@ from utk_curio.backend.app.execution.code_references import (
     widget_name_or_type_problem,
     widget_with_default,
 )
+from utk_curio.backend.app.execution.workflow_spec import CONTENT_KIND_GRAMMAR
 from utk_curio.backend.app.agents.domain import agent_text
 
 #: The keys a widget has, in the order a node stores them.
@@ -354,6 +357,63 @@ def template_problems(written: list[dict], declared: list[dict], where: str) -> 
         if problem:
             problems.append(problem)
     return problems
+
+
+def declares_none(raw: object) -> bool:
+    """Whether *raw*, the widgets a content reply declares beside its code
+    (``content.declared_widgets``), declares none: no ``widgets``, or an
+    empty list. A reply that declares none is judged on nothing, and none of
+    its readers reads its template's widgets for it: a Solve round, the plan's
+    Solve, and the ``node.content.write`` mint its write goes through."""
+    return raw is None or raw == []
+
+
+def content_widgets(entry: dict, raw: object, held: list, template_widgets: list) -> tuple[list, list[str]]:
+    """The widgets new code of a node of *entry*'s template (a roster row)
+    declares beside *held*, those the node holds, or why they are refused:
+    each judged as a created node's is (:func:`read_widgets` and
+    :func:`template_problems`, set over *template_widgets*, its template's,
+    by name). A node whose template holds no widgets (``hasWidgets``), such
+    as a Map Editor, takes none; nor does a chart's or a map's spec, whose
+    document check reads only the widgets its node holds: either is told so
+    before any widget's form is judged. A name the node holds is refused,
+    since its code reads that one; and the node holds no more than
+    :data:`MAX_WIDGETS` in all. *raw* None, or an empty list, declares none
+    (:func:`declares_none`)."""
+    if declares_none(raw):
+        return [], []
+    label = entry.get("label") or entry.get("id")
+    if not entry.get("hasWidgets"):
+        return [], [agent_text.message("solve.widgets-not-held", label=label)]
+    if entry.get("contentKind") == CONTENT_KIND_GRAMMAR:
+        return [], [agent_text.message("solve.widgets-in-a-spec", label=label)]
+    written, problems = read_widgets(raw, "widgets")
+    problems = problems or template_problems(written, template_widgets, "widgets")
+    if problems:
+        return [], problems
+    if not written:
+        return [], []
+    held_names = {widget.get("name") for widget in held if isinstance(widget, dict)}
+    taken = [agent_text.message("solve.widget-held", where=f"widgets[{index}]", widget=widget["name"])
+             for index, widget in enumerate(written) if widget["name"] in held_names]
+    if taken:
+        return [], taken
+    names = {widget["name"] for widget in written}
+    widgets = [widget for widget in set_over(template_widgets, written) if widget["name"] in names]
+    if len(held) + len(widgets) > MAX_WIDGETS:
+        return [], [agent_text.message("widget.too-many", where="widgets", count=len(held) + len(widgets),
+                                       max_widgets=MAX_WIDGETS)]
+    return widgets, []
+
+
+def taken(held: list, declared: list) -> list[str]:
+    """The names of *declared*, widgets new code declares
+    (:func:`content_widgets`), that a node holding *held* holds already: one
+    it took after the code's declaration was judged, in its Widgets tab or
+    by another writer. That widget stays the node's own, so the code, which
+    declared its own, does not land (``dataflow_docs.write``'s ``tied``)."""
+    names = {widget.get("name") for widget in held if isinstance(widget, dict)}
+    return [widget["name"] for widget in declared if isinstance(widget, dict) and widget.get("name") in names]
 
 
 def with_values(widgets: list[dict], values: dict) -> list[dict]:

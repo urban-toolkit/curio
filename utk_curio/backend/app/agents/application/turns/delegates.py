@@ -721,6 +721,7 @@ def _mint_content_review_from_delegate(
     validation: dict | None = None,
     grounding_base: dict | None = None,
     delegate_coord: str | None = None,
+    widgets: object = None,
 ) -> tuple[dict | None, str | None, str]:
     """dev/73: the ONE content sequence: a successful ``node.content.generate``
     delegation's code lands in the node by the RUNTIME, through the
@@ -737,9 +738,13 @@ def _mint_content_review_from_delegate(
     agent that generated the content. The canvas mutation rides the parent's
     stream. Returns ``(change_part | None, home_attachment_id,
     text_for_model)``; on failure the text is the honest refusal to feed
-    back.
+    back. The widgets the content declares land with it: *widgets*, those a
+    Solve's rounds judged, else those *generated_text* declares
+    (``content.declared_widgets``), which the mint judges.
     """
     text_out = content.extract_node_content(generated_text)
+    if widgets is None:
+        widgets = content.declared_widgets(generated_text)
     home_att, home_sess = parent_attachment_id, parent_session_id
     home_name = None
     node_label = node_id
@@ -782,6 +787,7 @@ def _mint_content_review_from_delegate(
         mint_ctx,
         {"tool": "node.content.write",
          "params": {"nodeId": node_id, "content": text_out}},
+        widgets=widgets,
     )
     if part is None:
         # Whole, as a node.content.write's refusal reaches its own agent: what

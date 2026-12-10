@@ -403,10 +403,12 @@ class TestMutations:
         assert rejected["is_error"] is True and "goal" in rejected["content"]
         assert [p["tool"] for p in body["content"] if p["type"] == "change"] == ["dataflow.plan.write"]
         assert not [p for p in body["content"] if p["type"] == "proposal"]
-        # The call's result says what landed and ends with the Topology verdict.
+        # The call's result says what landed, that its new node holds no
+        # widget, and ends with the Topology verdict.
         landed = _run_calls()[2][-1]
         assert landed["is_error"] is False, landed
-        assert "the plan added 1 node and 1 connection. Topology: acyclic." in landed["content"], landed["content"]
+        assert ("the plan added 1 node and 1 connection. None of its new nodes holds a widget. Topology: acyclic."
+                in landed["content"]), landed["content"]
         # The Builder's tools in its manifest's order, then skill.read, as its
         # run lists skills, then the delegation tool: the plan's call is third,
         # after the two reads of the dataflow and of a node's code.

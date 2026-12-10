@@ -81,12 +81,20 @@ from utk_curio.backend.app.packages import service as _pkg_services
 from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.backend.app.projects import visitor_copies
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.domain import widget_grammar
 
 log = logging.getLogger(__name__)
 
 #: Why a node Solve wrote keeps its own code: it took other code, someone's
-#: edit, after the wave read it (``dataflow_docs.write``'s refusal).
+#: edit, after the wave read it (``dataflow_docs.write``'s refusal). A node
+#: given widgets that took a widget of a declared name, or was removed, in
+#: the instant between the persist's read and its write is refused there too,
+#: and reads the same.
 CHANGED_MEANWHILE = "its code changed while Solve worked on it; that code stays"
+#: Why a node Solve solved is left as it was: it took a widget of a name its
+#: code declares, someone's, after Solve judged the declaration
+#: (``widget_grammar.taken``); that widget stays the node's own.
+WIDGET_TAKEN = "it took a widget named {name} while Solve worked on it, which its code declared too; that widget stays"
 #: Why a node Solve solved is left as it was: someone other than whoever asked
 #: was still in it when the wait for them ended (:meth:`SolveBatch._wave_held`).
 PERSON_EDITING = "{name} was editing it, so Solve wrote nothing there"
@@ -135,6 +143,13 @@ def _waits_on_its_upstream(result: dict | None) -> bool:
     (:meth:`SolveBatch._held_back_in`), or its run found an upstream with no
     content (``upstreamEmpty``)."""
     return (result or {}).get("waitingOn") == "upstream"
+
+
+def _declares(outcome: dict) -> dict:
+    """The widgets a node's solved code declares, from its *outcome*, as an
+    applied content carries them: ``widgets``, only when there are some."""
+    widgets = list(outcome.get("widgets") or [])
+    return {"widgets": widgets} if widgets else {}
 
 
 class SolveBatch:
@@ -633,7 +648,7 @@ class SolveBatch:
     def _verified_pass(self, node_id: str, outcome: dict, trail: dict) -> dict:
         candidate = outcome.get("candidate") or ""
         self.results[node_id] = {"status": "solved", **trail}
-        self.applied_contents.append({"nodeId": node_id, "content": candidate})
+        self.applied_contents.append({"nodeId": node_id, "content": candidate, **_declares(outcome)})
         self.wave_outputs[node_id] = {
             "nodeId": node_id,
             "goal": kept_text.kept((self.nodes_by_id.get(node_id) or {}).get("goal"), None, 200),
@@ -664,7 +679,7 @@ class SolveBatch:
             {"status": "not-executable", "reason": kept_text.kept(evidence.get("detail"), None, 300)}
         )
         self.results[node_id] = {"status": "solved", "verification": verification, **trail}
-        self.applied_contents.append({"nodeId": node_id, "content": candidate})
+        self.applied_contents.append({"nodeId": node_id, "content": candidate, **_declares(outcome)})
         return {"nodeId": node_id, "status": "solved", "content": candidate, **self._written_by(),
                 "verification": verification, **trail}
 
@@ -787,18 +802,43 @@ class SolveBatch:
             return f"document-invalid: {refusal}"
         return self._ungrounded_error(refusal, node_id, verdict)
 
+    def _declared_by(self, node: dict, declared: object) -> tuple[list, list[str]]:
+        """The widgets a reply that writes *node*'s content declares beside
+        it (*declared*, ``content.declared_widgets``), or why they are
+        refused, judged as a verified round's are
+        (``widget_grammar.content_widgets``) against the node's template as
+        the mint reads it (``resolve_template``). A reply that declares none
+        (``widget_grammar.declares_none``) reads no template."""
+        if widget_grammar.declares_none(declared):
+            return [], []
+        entry, _err = _pkg_services.resolve_template(self.user_key, self.project_id, node.get("type"))
+        entry = entry or {"id": node.get("type")}
+        held = [w for w in (node.get("metadata") or {}).get("widgets") or [] if isinstance(w, dict)]
+        return widget_grammar.content_widgets(
+            entry, declared, held, agents_verified_loop.template_widgets(self.user_key, self.project_id, entry),
+        )
+
     def _record_solved(self, node_id: str, text) -> dict:
         # The child replies with response formatting around the code —
-        # only the executable content is written (dev/57).
-        text_out = content.extract_node_content(text)
+        # only the executable content is written (dev/57). A chart's or a
+        # map's reply that declares widgets gives its document as a value.
         node = self.nodes_by_id.get(node_id) or {}
-        # A reference the node's run would refuse, unrun too: the node fails
-        # with the run's own words, as its Play would say them. A plan's node
-        # is wired by the plan's edges by now.
+        text_out = content.extract_node_content(
+            text, document=self.content_kind(node) == workflow_spec.CONTENT_KIND_GRAMMAR)
         roster_row = (self.batch_templates or {}).get(_pkg_services.canonical_template_id(node.get("type")))
-        unresolved = agents_grounding._reference_problems(
-            text_out, str(node.get("content") or ""), source_grounding.code_engine(roster_row),
-            agents_grounding._chip_context(self.current["spec"], node_id),
+        widgets, unresolved = self._declared_by(node, content.declared_widgets(text))
+        # A reference the node's run would refuse, unrun too: the node fails
+        # with the run's own words, as its Play would say them, a node whose
+        # template has no Widgets tab told so (the roster's ``hasWidgets``). A
+        # plan's node is wired by the plan's edges by now.
+        chips = agents_grounding._chip_context(
+            self.current["spec"], node_id,
+            widgets_tab=bool(roster_row.get("hasWidgets")) if isinstance(roster_row, dict) else True,
+        )
+        if widgets and chips is not None:
+            chips = {**chips, "widgets": [*(chips.get("widgets") or []), *widgets]}
+        unresolved = unresolved or agents_grounding._reference_problems(
+            text_out, str(node.get("content") or ""), source_grounding.code_engine(roster_row), chips,
         )
         if unresolved:
             error = kept_text.kept("\n".join(unresolved), None, 300)
@@ -841,7 +881,7 @@ class SolveBatch:
                 "reason": f"{node.get('type')} has no code the sandbox could run; written, not executed",
             }
         self.results[node_id] = result
-        self.applied_contents.append({"nodeId": node_id, "content": text_out})
+        self.applied_contents.append({"nodeId": node_id, "content": text_out, **_declares({"widgets": widgets})})
         return {"nodeId": node_id, "status": "solved", "content": text_out, **self._written_by(), **(
             {"verification": result["verification"]} if "verification" in result else {}
         )}
@@ -869,15 +909,20 @@ class SolveBatch:
 
     # ── persistence ─────────────────────────────────────────────────────────
 
-    def apply_contents(self, spec_doc: dict) -> None:
+    def apply_contents(self, spec_doc: dict) -> tuple:
         """Write every solved content not yet persisted into *spec_doc*,
         re-guarded against the CURRENT nodes (deleted → skipped; a user edit
-        wins). Shared by the per-wave persist and the final one (dev/118)."""
+        wins, and so does a widget of a name the code declares, which the
+        node took meanwhile: :data:`WIDGET_TAKEN`), with the widgets it
+        declares. Shared by the per-wave persist and the final one (dev/118).
+        Returns the ids of the nodes given widgets, whose write lands them
+        only with the code (``tied``)."""
         current_nodes = {
             n.get("id"): n
             for n in (spec_doc.get("dataflow") or {}).get("nodes") or []
             if isinstance(n, dict)
         }
+        tied: list = []
         for item in self.applied_contents:
             if item["nodeId"] in self.persisted:
                 continue
@@ -889,7 +934,17 @@ class SolveBatch:
             if self.holds_content(node):
                 self.results[item["nodeId"]] = {"status": "skipped"}  # user edit wins
                 continue
+            declared = [dict(widget) for widget in item.get("widgets") or [] if isinstance(widget, dict)]
+            metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
+            names = widget_grammar.taken(metadata.get("widgets") or [], declared)
+            if names:
+                self.results[item["nodeId"]] = {"status": "skipped", "reason": WIDGET_TAKEN.format(name=names[0])}
+                continue
             node["content"] = item["content"]
+            if declared:
+                node["metadata"] = {**metadata, "widgets": [*(metadata.get("widgets") or []), *declared]}
+                tied.append(item["nodeId"])
+        return tuple(tied)
 
     def holds_content(self, node: dict) -> bool:
         """Whether *node* holds content Solve keeps rather than writes: any
@@ -918,7 +973,7 @@ class SolveBatch:
             spec_doc = agents_spec_reads._live_spec_or_404(self.user_key, self.project_id)
             record = agents_spec_reads._record_or_404(spec_doc, self.attachment_id)
             session = record.get("builderSession") or {}
-            self.apply_contents(spec_doc)
+            tied = self.apply_contents(spec_doc)
             node_runs = session.get("nodeRuns") or {}
             for nid in wave_ids:
                 outcome = self.results.get(nid)
@@ -935,6 +990,7 @@ class SolveBatch:
             dataflow_docs.write(
                 self.user_key, self.project_id, spec_doc, self._actor(),
                 on_refused=lambda node_ids: self._changed_meanwhile(node_ids, node_runs, ended=ended),
+                tied=tied,
             )
         self.current["spec"] = spec_doc
 
@@ -1063,7 +1119,9 @@ class SolveBatch:
                            ended: dict | None = None) -> None:
         """The nodes whose code the dataflow kept (``dataflow_docs.write``):
         each took other code after this persist read it, someone's edit, which
-        stays. Each is skipped, as a node that holds content is
+        stays, or, for a node given widgets (``tied``), took a widget of a
+        declared name or was removed in that instant, which reads the same
+        (:data:`CHANGED_MEANWHILE`). Each is skipped, as a node that holds content is
         (:meth:`apply_contents`), and says why, on the plan's ledger too when
         this persist keeps the Solve's reasons (*session*). Nothing built it,
         so what its Dataset Finder's record waited for still waits: the record
@@ -1115,7 +1173,7 @@ class SolveBatch:
             record = agents_spec_reads._record_or_404(spec, self.attachment_id)
             session = record.get("builderSession") or {}
             node_runs = session.get("nodeRuns") or {}
-            self.apply_contents(spec)
+            tied = self.apply_contents(spec)
             for node_id, outcome in self.results.items():
                 if node_id in node_runs:
                     node_runs[node_id] = outcome["status"] if outcome["status"] != "skipped" else "skipped"
@@ -1137,6 +1195,7 @@ class SolveBatch:
             dataflow_docs.write(
                 self.user_key, self.project_id, spec, self._actor(),
                 on_refused=lambda node_ids: self._changed_meanwhile(node_ids, node_runs, session, ended=ended),
+                tied=tied,
             )
         applied = [
             i for i in self.applied_contents if self.results.get(i["nodeId"], {}).get("status") == "solved"

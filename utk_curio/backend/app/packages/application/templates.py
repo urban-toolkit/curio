@@ -342,7 +342,9 @@ def roster_templates(user_key: str, project_id: str) -> dict | None:
     """dev/119: ``{canonical_id: {"executable", "engine"}}`` for every template
     the project can use — the snapshot the runner, the loop and the batch
     classify against. ``None`` when the roster is unreachable (callers fall
-    back to the legacy tables)."""
+    back to the legacy tables). A template with a Widgets tab carries
+    ``hasWidgets``, by which a run tells a node with none so
+    (``workflow_spec._widgets_tab``)."""
     try:
         return {
             t["id"]: {
@@ -351,6 +353,7 @@ def roster_templates(user_key: str, project_id: str) -> dict | None:
                 # dev/134: the write gate's routing rides the same snapshot.
                 "contentKind": t.get("contentKind") or "none",
                 **({"grammar": t["grammar"]} if t.get("grammar") else {}),
+                **({"hasWidgets": True} if t.get("hasWidgets") else {}),
                 **{key: True for key in TEMPLATE_FLAGS if t.get(key)},
             }
             for t in available_templates(user_key, project_id)

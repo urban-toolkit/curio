@@ -12,7 +12,9 @@ changed is that each stage has a name — :meth:`_generation_inputs`,
 as the loop it is.
 
 :meth:`_dashboard_gate`, after :meth:`_map_edits_gate`, ends the loop on a
-pinned tile's spec that loads its own data. :meth:`_before_the_run`, just
+pinned tile's spec that loads its own data. :meth:`_widgets_gate`, after
+it, judges the widgets a reply declares beside its code, which the round's
+run reads and the code that passes lands with. :meth:`_before_the_run`, just
 before :meth:`_validate`, is the caller's last check of the code, which may
 end the loop with nothing run.
 
@@ -27,6 +29,7 @@ through that module so a test patches them in one place.
 
 from __future__ import annotations
 
+import json
 import logging
 import queue as _queue
 import threading
@@ -56,9 +59,10 @@ from utk_curio.backend.app.agents.application.solve import rounds as agents_roun
 from utk_curio.backend.app.agents.application.solve import session as agents_session
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.domain import validation as agents_validation
+from utk_curio.backend.app.agents.domain import widget_grammar
 from utk_curio.backend.app.execution import node_names
 from utk_curio.backend.app.execution import workflow_spec
-from utk_curio.backend.app.execution.code_references import node_run_code
+from utk_curio.backend.app.execution.code_references import node_run_code, widget_names_in
 from utk_curio.backend.app.packages import service as packages_services
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.common import redaction
@@ -88,12 +92,23 @@ def _takes(fn, name: str) -> bool:
     return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
 
 
+def template_widgets(user_key: str, project_id: str, entry: dict) -> list:
+    """The widgets the template of *entry*, a roster row
+    (``packages_services.available_templates``), declares, which a widget a
+    reply declares by one of their names is set over, as the mint reads
+    them; none for a row with no id."""
+    template_id = (entry or {}).get("id")
+    if not template_id:
+        return []
+    return packages_services.declared_widgets(user_key, project_id, [template_id]).get(template_id) or []
+
+
 class VerifiedRounds:
     """One node's verified-content loop; :meth:`run` streams it and returns
     the outcome dict (``verdict``, ``evidence``, ``rounds``, ``candidate``,
-    ``delegations``, ``roundsTrace``, ``attempts``, ``stoppedBy``). *stopped*,
-    when given, is asked before each round, and after a last round that
-    failed: whether a Stop ended the rounds (Build & validate's,
+    ``widgets``, ``delegations``, ``roundsTrace``, ``attempts``,
+    ``stoppedBy``). *stopped*, when given, is asked before each round, and
+    after a last round that failed: whether a Stop ended the rounds (Build & validate's,
     ``simulation.SimulationDriver._cancelled``, or a Solve's of the whole
     plan, ``batch.SolveBatch``)."""
 
@@ -200,6 +215,14 @@ class VerifiedRounds:
         self.verdict_result: dict | None = None
         self.rounds_used = 0
         self.candidate = ""
+        # The widgets the round's reply declares beside its code, as written
+        # (``content.declared_widgets``), and as the node takes them once the
+        # widgets gate judged them (:meth:`_widgets_gate`): the run reads
+        # them, and the code that passes lands with them. The previous
+        # round's, as written, for the next round and the repeat check.
+        self.declared: object = None
+        self.widgets: list = []
+        self.previous_widgets: list = []
         self.delegations: list = []
         self.rounds_trace: list[str] = []
         self.attempts: list[dict] = []
@@ -425,6 +448,7 @@ class VerifiedRounds:
             self.use_current = bool(
                 round_index == 0 and self.start_from_current and str(self.node.get("content") or "").strip()
             )
+            self.declared, self.widgets = None, []
             if self.use_current:
                 self.candidate = str(self.node.get("content") or "")
             else:
@@ -444,7 +468,11 @@ class VerifiedRounds:
                     else:
                         self._generation_failed(text)
                     break
-                self.candidate = content.extract_node_content(text)
+                # A chart's or a map's reply that declares widgets gives its
+                # document as a value: the candidate is that document's text.
+                self.candidate = content.extract_node_content(text, document=workflow_spec.content_kind(
+                    self.node_type, self.loop_templates) == workflow_spec.CONTENT_KIND_GRAMMAR)
+                self.declared = content.declared_widgets(text)
             token = None
             for stage in (
                 self._one_line_answer,
@@ -452,6 +480,7 @@ class VerifiedRounds:
                 self._input_contract_gate,
                 self._map_edits_gate,
                 self._dashboard_gate,
+                self._widgets_gate,
                 self._repeat_check,
                 self._before_the_run,
                 self._validate,
@@ -528,6 +557,11 @@ class VerifiedRounds:
             )
             if self.previous_attempt is not None:
                 inputs["previousAttempt"] = self.previous_attempt[:6000]
+                # The widgets that attempt declared beside its code, no more
+                # than a node holds, and none past the attempt's own bound.
+                widgets = self.previous_widgets[:widget_grammar.MAX_WIDGETS]
+                if widgets and len(json.dumps(widgets, ensure_ascii=False, default=str)) <= 6000:
+                    inputs["previousWidgets"] = widgets
             if self.url_evidence:
                 inputs["urlEvidence"] = self.url_evidence
         return inputs
@@ -628,10 +662,16 @@ class VerifiedRounds:
         last run's for a check before the run."""
         evidence = (self.verdict_result or {}).get("evidence") or {}
         self.previous_attempt = self.candidate
+        self.previous_widgets = self._declared_list()
         self.previous_error = str(evidence.get("detail") or "")
         self.previous_keys = self.secrets
         self.refused = evidence.get("kind")
         self.url_evidence = []
+
+    def _declared_list(self) -> list:
+        """The widgets the round's reply declares, as written: a list, or
+        none."""
+        return list(self.declared) if isinstance(self.declared, list) else []
 
     def _quotes_inputs(self) -> bool:
         """Whether the node has rows of its inputs (``upstreamOutputs``),
@@ -762,14 +802,67 @@ class VerifiedRounds:
         self.stopped_by = "blocker"
         return BREAK
 
+    def _template_entry(self) -> dict:
+        """The roster's row of the node's template, or one that names only
+        its type."""
+        available = self.available or {}
+        return available.get(self.node_type) or available.get(
+            agents_validation._strip_type_version(str(self.node_type or ""))) or {"id": str(self.node_type or "")}
+
+    def _held_widgets(self) -> list:
+        """The widgets the node holds, as the build took it."""
+        return [w for w in (self.node.get("metadata") or {}).get("widgets") or [] if isinstance(w, dict)]
+
+    def _widgets_gate(self):
+        """The widgets the round's reply declares beside its code
+        (``content.declared_widgets``), judged before the sandbox as a created
+        node's are (``widget_grammar.content_widgets``), and, on a node whose
+        content is code, each widget the code reads that the node neither
+        holds nor declares: either fails the round, whose correction is told
+        to declare the widget, never to ask the user for it. Those that pass
+        are the round's (:attr:`widgets`): its run reads them and its code
+        lands with them. A node whose template holds no widgets, and a chart's
+        or a map's spec, whose document check reads only the widgets its node
+        holds, are refused any, in words of their own, and their references
+        are left to the run and that check. The code on the node, which round
+        0 may run, is the user's own and declares nothing."""
+        if self.use_current:
+            return None
+        entry = self._template_entry()
+        if not entry.get("hasWidgets") and self.declared is None:
+            return None
+        held = self._held_widgets()
+        # A reply that declares none reads no template.
+        widgets, problems = widget_grammar.content_widgets(
+            entry, self.declared, held,
+            [] if widget_grammar.declares_none(self.declared) else template_widgets(self.user_key, self.project_id, entry),
+        )
+        code = workflow_spec.content_kind(self.node_type, self.loop_templates) == workflow_spec.CONTENT_KIND_CODE
+        alone = bool(problems) and not (entry.get("hasWidgets") and code)
+        if not problems and entry.get("hasWidgets") and code:
+            names = {w.get("name") for w in [*held, *widgets]}
+            problems = [agent_text.message("solve.widget-undeclared", widget=name)
+                        for name in widget_names_in(self.candidate) if name not in names]
+        if not problems:
+            self.widgets = widgets
+            return None
+        refusal = "\n".join(problems) if alone else agent_text.message(
+            "solve.widgets-refused", problems="\n".join(problems))
+        yield from self._record_failed_round("widgets", refusal)
+        self._carry()
+        return CONTINUE
+
     def _repeat_check(self):
         """A repeat is judged AFTER the gate: a refused candidate keeps its own
         kind. dev/116 live fix (2026-09-09): the correction changed only
         comments or spacing — running it again would fail the same way. Not
-        run; the next round is told so, in plain words."""
+        run; the next round is told so, in plain words. A round that declares
+        other widgets than the one before is no repeat."""
         if self.use_current or self.previous_attempt is None:
             return None
         if not agents_rounds._same_code(self.candidate, self.previous_attempt):
+            return None
+        if self._declared_list() != self.previous_widgets:
             return None
         # What it says of the failure it repeats, a failure kept before, is
         # kept by the one rule for a kept text (``kept_text.kept``), holding
@@ -805,6 +898,26 @@ class VerifiedRounds:
 
     # ── stage: the sandbox ──────────────────────────────────────────────────
 
+    def _with_widgets(self, node: dict) -> dict:
+        """*node* holding the widgets the round declares (:attr:`widgets`)
+        after its own."""
+        if not self.widgets:
+            return node
+        held = [w for w in (node.get("metadata") or {}).get("widgets") or [] if isinstance(w, dict)]
+        return {**node, "metadata": {**(node.get("metadata") or {}), "widgets": [*held, *self.widgets]}}
+
+    def _round_spec(self) -> dict:
+        """The dataflow the round runs: :attr:`spec`, its node holding the
+        widgets the round declares (:meth:`_with_widgets`)."""
+        if not self.widgets:
+            return self.spec
+        dataflow = dict(self.spec.get("dataflow") or {})
+        dataflow["nodes"] = [
+            self._with_widgets(n) if isinstance(n, dict) and n.get("id") == self.node_id else n
+            for n in dataflow.get("nodes") or []
+        ]
+        return {**self.spec, "dataflow": dataflow}
+
     def _round_codes(self) -> list[str]:
         """The candidate's code and that of each node of the slice the run
         goes through (:meth:`_round_nodes`): the codes whose datasets and
@@ -823,7 +936,7 @@ class VerifiedRounds:
 
         dataflow = self.spec.get("dataflow") or {}
         wanted = ancestors(self.node_id, [e for e in dataflow.get("edges") or [] if isinstance(e, dict)])
-        candidate = {**self.node, "content": self.candidate}
+        candidate = {**self._with_widgets(self.node), "content": self.candidate}
         return [(candidate, node_run_code(candidate)), *(
             (n, node_run_code(n)) for n in dataflow.get("nodes") or [] if isinstance(n, dict) and n.get("id") in wanted
         )]
@@ -928,8 +1041,10 @@ class VerifiedRounds:
         looks up the paths of the datasets the round reads, so the round says
         how far a download of one has come while it waits, as it says a
         model's weights'; without it, the attempt runs with the paths the
-        round looked up before."""
+        round looked up before. The run reads the widgets the round declares
+        (:meth:`_round_spec`)."""
         progress_queue: _queue.Queue = _queue.Queue()
+        spec = self._round_spec()
 
         def _run_validation():
             try:
@@ -938,7 +1053,7 @@ class VerifiedRounds:
                         lambda fields: progress_queue.put(("download", self.node_id, fields))
                     )
                 result = agents_validation.validate_candidate(
-                    self.user_key, self.project_id, self.spec, self.node_id, candidate_text,
+                    self.user_key, self.project_id, spec, self.node_id, candidate_text,
                     session_id=self.artifact_session,
                     exec_fn=self.exec_fn,
                     available_templates=self.available,
@@ -1352,6 +1467,7 @@ class VerifiedRounds:
             self.stopped_by = "blocker"
             return BREAK
         self.previous_attempt = self.candidate
+        self.previous_widgets = self._declared_list()
         self.previous_error = round_evidence.get("stderrTail") or round_evidence.get("detail") or ""
         self.previous_keys = self.secrets
         self.refused = round_evidence.get("kind")
@@ -1658,6 +1774,8 @@ class VerifiedRounds:
             "evidence": final_evidence,
             "rounds": self.rounds_used,
             "candidate": self.candidate,
+            # The widgets the candidate declares, which land with it.
+            "widgets": list(self.widgets),
             "delegations": self.delegations,
             "roundsTrace": self.rounds_trace,
             "attempts": self.attempts,

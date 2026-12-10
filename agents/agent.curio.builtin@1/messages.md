@@ -344,12 +344,22 @@ params.content exceeds the content size bound
 ## mint.content-references
 
 {problems}
-Nothing was written. A value another node gives arrives on the input circle its edge reaches (input_0, input_1, ...): read it there, since a widget's chip names only a widget of this node and node.content.write declares none. Otherwise use a widget or selection tag this node has, or ask the user to add one in the node's Widgets tab. A scenario chip goes in the spec of the chart or map that draws it.
+Nothing was written. A value another node gives arrives on the input circle its edge reaches (input_0, input_1, ...): read it there, since a widget's chip names only a widget of this node. Otherwise use a widget or selection tag this node has, or ask the user to add one in the node's Widgets tab. A new widget also comes with the code its node's Solve writes, which declares it, or with a plan's or node.create's "widgets". A scenario chip goes in the spec of the chart or map that draws it.
+
+## mint.content-references-no-widgets
+
+{problems}
+Nothing was written. A {label} node has no Widgets tab: it holds no widgets, so its code reads none. A value another node gives arrives on the input circle its edge reaches (input_0, input_1, ...): read it there, or write the value in the code. A scenario chip goes in the spec of the chart or map that draws it.
 
 ## mint.create-references
 
 {problems}
 No node was added. Declare in "widgets" each widget the code reads, and read a value another node gives from one of the template's input circles (input_0, input_1, ...), which the user connects. A scenario chip goes in the spec of the chart or map that draws it.
+
+## mint.create-references-no-widgets
+
+{problems}
+No node was added. A {label} node has no Widgets tab: it holds no widgets, so its code reads none. Read a value another node gives from one of the template's input circles (input_0, input_1, ...), which the user connects, or write the value in the code. A scenario chip goes in the spec of the chart or map that draws it.
 
 ## change.content-written
 
@@ -367,9 +377,25 @@ a new {label} node, {node_id}, is on the canvas, for everyone in the dataflow; t
 
 the plan is on the canvas, for everyone in the dataflow; the user can undo it from this chat: {result}
 
+## change.plan-no-widgets
+
+None of its new nodes holds a widget.
+
+## change.plan-widgets
+
+Its new nodes hold these widgets and no others: {widgets}.
+
 ## change.changed-meanwhile
 
 node {node_id} took other code while you worked, so it keeps that code and nothing changed: read it again and write from what it holds now
+
+## change.widget-taken-meanwhile
+
+node {node_id} took a widget named {widget} while you worked, so it keeps that widget and nothing changed: read it again, and write code that reads that widget instead of declaring it
+
+## change.node-removed-meanwhile
+
+node {node_id} was removed while you worked, so nothing changed: read the dataflow again and write from what it holds now
 
 ## change.person-editing
 
@@ -1866,6 +1892,27 @@ This node is pinned to the dashboard, which carries only saved outputs, so its s
 ## solve.attempt-code-truncated
 
 … [truncated: the attempt's code exceeded the trail's bound]
+
+## solve.widgets-refused
+
+{problems}
+Nothing ran. Declare each widget the code reads that this node does not hold: answer with one JSON object whose "content" is the code and whose "widgets" lists each such widget as a plan declares one (name, type, label, default, options), and keep each [!! name !!] in the code. A widget this node holds is read by its name and never declared again.
+
+## solve.widget-undeclared
+
+[!! {widget} !!]: this node holds no widget named {widget}, and your reply declares none
+
+## solve.widget-held
+
+{where} ({widget}): this node holds a widget of that name already, which its code reads as [!! {widget} !!]; leave it out of "widgets"
+
+## solve.widgets-not-held
+
+widgets: a {label} node holds no widgets: it has no Widgets tab, so its code reads none. Answer with the code alone, and read a value it needs from one of its input circles or write it in the code
+
+## solve.widgets-in-a-spec
+
+widgets: a {label} node's spec declares no widgets: it reads only those its node holds, which a plan or its Widgets tab gives it. Answer with the spec alone, and write the value in it or read a widget its node holds
 
 ## solve.url-evidence-composed
 

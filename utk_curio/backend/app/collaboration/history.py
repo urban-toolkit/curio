@@ -1996,11 +1996,14 @@ def _changes_what_it_keeps(now: dict, back: dict, kept: frozenset, outcomes: Opt
 
 
 def write_code(user_key: str, project_id: str, by: dict, node_id: str, *, expect: str, code: str,
-               label: str) -> dict:
+               label: str, drop_widgets: Iterable[str] = ()) -> dict:
     """Put *code* in the node *node_id*, only if it still holds *expect*, the
     code the person's put-back, Undo or Redo began from: checked in the same
-    transaction (``doc_mapping.apply_dataflow``'s code refusal). Refused, the
-    node keeps what it holds, and :class:`Refused` names who changed it."""
+    transaction (``doc_mapping.apply_dataflow``'s code refusal). The node's
+    widgets *drop_widgets* names leave it with that code, in the same write,
+    or not at all (``tied``): the widgets an agent's code declared, which its
+    Undo takes back with the code. Refused, the node keeps what it holds,
+    and :class:`Refused` names who changed it."""
     spec = dataflow_docs.live(user_key, project_id)
     if spec is None:
         raise HistoryError("This dataflow has no saved spec.", 404)
@@ -2018,9 +2021,17 @@ def write_code(user_key: str, project_id: str, by: dict, node_id: str, *, expect
     else:
         base["content"] = expect
     node["content"] = code
+    drop = frozenset(drop_widgets)
+    if drop:
+        metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
+        kept = [widget for widget in metadata.get("widgets") or []
+                if not (isinstance(widget, dict) and widget.get("name") in drop)]
+        node["metadata"] = {**{key: value for key, value in metadata.items() if key != "widgets"},
+                            **({"widgets": kept} if kept else {})}
     written = dataflow_docs.write(
         user_key, project_id, spec, dataflow_docs.person(_account(by), "code"),
         point={"kind": CODE, "what": label or "Code put back", "by": by},
+        tied=(node_id,) if drop else (),
     )
     if node_id in written.refused:
         entry = dataflow_docs._open_entry(project_id, user_key)

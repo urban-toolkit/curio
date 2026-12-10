@@ -1953,12 +1953,13 @@ def _loader_calls(kind: str) -> str:
     return " or ".join(f'{name}("<id>")' for name in names)
 
 
-def _chip_context(spec: dict | None, node_id: object = None, widgets=None) -> dict | None:
+def _chip_context(spec: dict | None, node_id: object = None, widgets=None, *, widgets_tab: bool = True) -> dict | None:
     """What a run resolves a node's chips with, as ``WorkflowSpec.node_code``
     gives it: the node's widgets, its wired circles, each with the scenario
     label its rows carry, and the node's selection tags. *widgets* are those
-    of a node the dataflow does not hold yet, as node.create adds it. None
-    without a dataflow."""
+    of a node the dataflow does not hold yet, as node.create adds it.
+    *widgets_tab* is false for a node whose template has no Widgets tab,
+    which the run tells so (``widgetsTab``). None without a dataflow."""
     from utk_curio.backend.app.execution import workflow_spec
 
     if not isinstance(spec, dict):
@@ -1974,6 +1975,7 @@ def _chip_context(spec: dict | None, node_id: object = None, widgets=None) -> di
                 for slot in (flow.input_slots(node.id) if node is not None else [])
             ],
             "selections": node.selections if node is not None else [],
+            "widgetsTab": widgets_tab,
         }
     except Exception:  # noqa: BLE001 - a dataflow that cannot be read resolves no chip
         log.warning("Could not read the dataflow to resolve chips for source grounding", exc_info=True)
@@ -1991,7 +1993,8 @@ def _reference_problems(code: str, current: str, engine: str | None, chips: dict
     read (no *chips*). As the editor marks a node's chips, an empty Data
     waiting for its data is not the code at fault (``waits_for_data``); and a
     reference the node's code holds now (*current*) is the user's own, however
-    often *code* reads it."""
+    often *code* reads it. A node with no Widgets tab (*chips*' ``widgetsTab``
+    false) is told so, as its run tells it."""
     if engine is None or chips is None:
         return []
     # The language a run resolves the code in (``run_engine.sent_code``).
@@ -2001,6 +2004,7 @@ def _reference_problems(code: str, current: str, engine: str | None, chips: dict
     def problems(text: str) -> list[str]:
         _resolved, found = resolve_references(
             text, widgets, language, chips.get("inputs") or (), selections=chips.get("selections") or (),
+            widgets_tab=chips.get("widgetsTab", True) is not False,
         )
         return [problem["message"] for problem in found if not waits_for_data(problem, widgets)]
 

@@ -38,6 +38,7 @@ from utk_curio.backend.app.agents.application.turns import policy as agents_poli
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
 from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain import labels
+from utk_curio.backend.app.agents.domain import widget_grammar
 from utk_curio.backend.app.execution import node_names
 from utk_curio.backend.app.execution import workflow_spec
 from utk_curio.backend.app.collaboration import agent_peers
@@ -494,11 +495,13 @@ def _trail_lines(attempts: list, *, validated: bool = False) -> list[str]:
     return trail_lines
 
 
-def _write_empty_node(user_key, project_id, node_id, candidate: str, *, actor=None) -> bool:
+def _write_empty_node(user_key, project_id, node_id, candidate: str, *, actor=None, widgets=()) -> bool:
     """An empty node (a plan placeholder solved from its own agent) is written directly on PASS —
     parity with the Dataflow Builder's Solve; a node that gained content meanwhile, before this
     read or before its write (``dataflow_docs.write``'s refusal), is left alone. *actor*: who
-    writes it."""
+    writes it. *widgets*, those the code declares, land with it in the same write or not at all
+    (``tied``): a node that took a widget of one of their names meanwhile is left alone too, as
+    is one removed meanwhile."""
     try:
         fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
         target = next(
@@ -506,9 +509,16 @@ def _write_empty_node(user_key, project_id, node_id, candidate: str, *, actor=No
              if isinstance(n, dict) and n.get("id") == node_id), None,
         )
         if target is not None and not str(target.get("content") or "").strip():
+            declared = [dict(widget) for widget in widgets or () if isinstance(widget, dict)]
+            metadata = target.get("metadata") if isinstance(target.get("metadata"), dict) else {}
+            if widget_grammar.taken(metadata.get("widgets") or [], declared):
+                return False
             target["content"] = candidate
+            if declared:
+                target["metadata"] = {**metadata, "widgets": [*(metadata.get("widgets") or []), *declared]}
             written = dataflow_docs.write(
                 user_key, project_id, fresh, actor or dataflow_docs.by_agent(None, user_key, "solve"),
+                tied=(node_id,),
             )
             return not written.refused
     except Exception:
@@ -517,18 +527,18 @@ def _write_empty_node(user_key, project_id, node_id, candidate: str, *, actor=No
 
 
 def _write_empty_node_held(user_key, project_id, spec, node_id, candidate: str, *, actor=None,
-                           peer: agent_peers.Peer | None = None) -> tuple[bool, str | None]:
+                           peer: agent_peers.Peer | None = None, widgets=()) -> tuple[bool, str | None]:
     """:func:`_write_empty_node`, held by the Solve's agent at work in the room
     (``agent_peers.holding``): after anyone else in the node (not whoever
     asked), it takes the node's lock and names the node in its state for the
     write and a second after. ``(written, who still held the node)``: nothing
     is written while someone else still holds it once the wait ends."""
     if peer is None:
-        return _write_empty_node(user_key, project_id, node_id, candidate, actor=actor), None
+        return _write_empty_node(user_key, project_id, node_id, candidate, actor=actor, widgets=widgets), None
     with agent_peers.holding(peer, [node_id], agents_room.content_writes(spec, node_id)) as hold:
         if hold.held_by is not None:
             return False, hold.held_by
-        written = _write_empty_node(user_key, project_id, node_id, candidate, actor=actor)
+        written = _write_empty_node(user_key, project_id, node_id, candidate, actor=actor, widgets=widgets)
         hold.keep = written
         hold.did = (("changed", "node", node_id),)
         return written, None
@@ -549,6 +559,7 @@ def _change_over_content(user_key, project_id, attachment_id, session_id, node_i
         user_key, project_id,
         node_id=node_id,
         generated_text=outcome["candidate"],
+        widgets=outcome.get("widgets") or (),
         parent_attachment_id=attachment_id,
         parent_session_id=session_id,
         local_turn=False,
@@ -597,6 +608,7 @@ def _conclude(user_key, project_id, attachment_id, session_id, spec, node, label
         written, held_by = _write_empty_node_held(
             user_key, project_id, spec, node_id, outcome["candidate"],
             actor=agents_spec_reads._agent_actor(user_key, spec, attachment_id, "solve", asker), peer=peer,
+            widgets=outcome.get("widgets") or (),
         )
         done["written"] = written
         text = (
@@ -605,7 +617,8 @@ def _conclude(user_key, project_id, attachment_id, session_id, spec, node, label
             if written else
             f"Solved {label!r}: the code ran successfully, but {held_by} is editing the node, so nothing was written."
             if held_by else
-            f"Solved {label!r}: the code ran successfully, but the node gained content meanwhile, so nothing was written."
+            f"Solved {label!r}: the code ran successfully, but the node changed meanwhile, so nothing was written: "
+            "it gained content or a widget the code declares, or was removed."
         )
         card_kind = "result"
     elif verdict == "pass":
@@ -641,6 +654,7 @@ def _conclude(user_key, project_id, attachment_id, session_id, spec, node, label
             written, held_by = _write_empty_node_held(
                 user_key, project_id, spec, node_id, outcome["candidate"],
                 actor=agents_spec_reads._agent_actor(user_key, spec, attachment_id, "solve", asker), peer=peer,
+                widgets=outcome.get("widgets") or (),
             )
             done["written"] = written
             text = (
@@ -649,8 +663,8 @@ def _conclude(user_key, project_id, attachment_id, session_id, spec, node, label
                 f"Validated {label!r}: its {document} document is valid, but {held_by} is editing the node, "
                 "so nothing was written."
                 if held_by else
-                f"Validated {label!r}: its {document} document is valid, but the node gained content "
-                "meanwhile, so nothing was written."
+                f"Validated {label!r}: its {document} document is valid, but the node changed meanwhile, "
+                "so nothing was written: it gained content, or was removed."
             )
         elif _change_over_content(user_key, project_id, attachment_id, session_id, node_id, outcome, done,
                                   grounding_base, parts, executed=False, asker=asker, room_asker=room_asker):

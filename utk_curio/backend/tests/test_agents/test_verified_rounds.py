@@ -1526,6 +1526,27 @@ class TestNotExecutableKinds:
         assert attempt["documentValidated"] == "vis-vega" and "detail" not in attempt, attempt
         assert [k for k, _ in events if k == "round_verdict"] == ["round_verdict"]
 
+    def test_a_charts_reply_that_declares_a_widget_is_refused_alone_and_its_spec_then_validates(self, app, tmp_curio):
+        """A chart's spec declares no widgets: its check reads only those its
+        node holds. On Curio's own templates, the round whose reply declares
+        one beside the spec is refused in words of its own, never told to
+        declare it, and the next, the spec alone, validates."""
+        from utk_curio.backend.tests.test_agents.test_map_edits_grounding import _seed_builtin
+
+        _seed_builtin(KEY)
+        node = {"id": "n1", "type": VEGA, "goal": "plot it", "content": ""}
+        height = {"name": "height", "type": "number", "label": "Height", "default": 30}
+        exec_fn = _Exec()
+        _events, outcome, inputs = _rounds(app, node, replies=[
+            json.dumps({"content": {"mark": "bar"}, "widgets": [height]}), '{"mark": "bar"}',
+        ], exec_fn=exec_fn)
+        assert outcome["attempts"][0]["kind"] == "widgets", outcome["attempts"]
+        assert "spec declares no widgets" in outcome["attempts"][0]["detail"], outcome["attempts"][0]
+        told = inputs[1]["validationError"]
+        assert "spec declares no widgets" in told and "Declare each widget" not in told, told
+        assert outcome["verdict"] == "not-executable" and outcome["rounds"] == 2, outcome
+        assert exec_fn.calls == []
+
 
 class TestScenarioChipsInTheCheck:
     """#662: the loop checks a chart with its scenario chips resolved over the

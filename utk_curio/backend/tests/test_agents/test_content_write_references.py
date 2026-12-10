@@ -46,6 +46,8 @@ DL = "curio.builtin/data-loading"
 CA = "curio.builtin/python-computation"
 #: A template whose node takes one input: its only circle is input_0.
 SUMMARY = "curio.builtin/data-summary"
+#: A template whose node holds no widgets: it has no Widgets tab.
+JS = "curio.builtin/js-computation"
 
 #: The widgets case of the live runs: column b multiplied by a factor, a
 #: widget the node does not declare.
@@ -103,10 +105,14 @@ def _a_new_nodes_words(code: str, widgets=(), circles=(0,)) -> list[str]:
     return [p["message"] for p in problems]
 
 
-def _create_refusal_text(words: list[str]) -> str:
-    """The refusal node.create's mint hands the model for the run's *words*."""
+def _create_refusal_text(words: list[str], no_widgets_tab: str | None = None) -> str:
+    """The refusal node.create's mint hands the model for the run's *words*:
+    for a node of a template with no Widgets tab, labelled *no_widgets_tab*,
+    the one that says so rather than to declare a widget."""
     from utk_curio.backend.app.agents.domain import agent_text
 
+    if no_widgets_tab is not None:
+        return agent_text.message("mint.create-references-no-widgets", problems="\n".join(words), label=no_widgets_tab)
     return agent_text.message("mint.create-references", problems="\n".join(words))
 
 
@@ -134,6 +140,27 @@ class TestCodeTheNodesRunRefusesIsNotWritten:
         assert len(words) == 1 and "has no widget named factor" in words[0], words
         [refusal] = _refusals(calls, "node.content.write")
         assert _refusal_text(words) in refusal, refusal
+
+    def test_a_node_with_no_widgets_tab_is_never_told_to_have_a_widget_added_there(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        user, token = user_and_token
+        project = _dataflow(client, user, token, {"id": "js", "type": JS, "content": "return 1;\n"})
+        before = _saved_content(user, project, "js")
+        att = _attached_builder(client, token, project, "js")
+        calls = _script(monkeypatch, [_write_tail("js", "return [!! factor !!] * 2;\n"), "I could not write it."])
+        body = _run(client, token, project, att, "double it by a factor")
+        assert not _changes(body) and not _proposals(body), "code its node's run refuses landed"
+        assert _saved_content(user, project, "js") == before
+        [refusal] = _refusals(calls, "node.content.write")
+        # The whole refusal the model reads: the run's words for the chip, then
+        # what a node with no Widgets tab can do instead. Neither the user nor
+        # a Solve can give it a widget, and no line sends anyone to the tab.
+        assert "this node has no widget named factor, and no Widgets tab to add one in" in refusal, refusal
+        assert "A JS Computation node has no Widgets tab: it holds no widgets" in refusal, refusal
+        assert "read it there, or write the value in the code" in refusal, refusal
+        assert "Add it in the Widgets tab" not in refusal, refusal
+        assert "ask the user to add one" not in refusal and "Solve writes" not in refusal, refusal
 
     def test_python_code_holding_a_scenario_chip_is_refused_in_the_runs_words(
         self, client, user_and_token, tmp_curio, monkeypatch,
@@ -252,6 +279,20 @@ class TestANewNodesCodeIsHeldToItsRun:
         [refusal] = _refusals(calls, "node.create")
         assert _create_refusal_text(words) in refusal, refusal
 
+    def test_a_new_node_with_no_widgets_tab_is_never_told_to_declare_a_widget(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A JS Computation node holds no widgets, so node.create refuses any
+        it declares: its refusal of code that reads one says the node has no
+        Widgets tab, and neither to declare the widget nor to add it there."""
+        user, token = user_and_token
+        calls, body = self._create(client, user, token, monkeypatch, "return [!! factor !!] * 2;\n", node_type=JS)
+        assert not _changes(body) and not _proposals(body), "a node whose run refuses its code was added"
+        [refusal] = _refusals(calls, "node.create")
+        assert "this node has no widget named factor, and no Widgets tab to add one in" in refusal, refusal
+        assert "A JS Computation node has no Widgets tab: it holds no widgets" in refusal, refusal
+        assert "Add it in the Widgets tab" not in refusal and 'Declare in "widgets"' not in refusal, refusal
+
     def test_python_holding_a_scenario_chip_is_refused_in_the_runs_words(
         self, client, user_and_token, tmp_curio, monkeypatch,
     ):
@@ -267,7 +308,8 @@ class TestANewNodesCodeIsHeldToItsRun:
         self, client, user_and_token, tmp_curio, monkeypatch,
     ):
         """A Data Summary node takes one input, so input_1 is no circle of it:
-        no edge could ever reach it."""
+        no edge could ever reach it. It holds no widgets either, so the
+        refusal says it has no Widgets tab rather than to declare one."""
         user, token = user_and_token
         code = "df = [!! input_0 !!]\nreturn df.merge([!! input_1 !!])"
         calls, body = self._create(client, user, token, monkeypatch, code, node_type=SUMMARY)
@@ -275,7 +317,7 @@ class TestANewNodesCodeIsHeldToItsRun:
         words = _a_new_nodes_words(code)
         assert len(words) == 1 and "input_1 has no edge" in words[0], words
         [refusal] = _refusals(calls, "node.create")
-        assert _create_refusal_text(words) in refusal, refusal
+        assert _create_refusal_text(words, no_widgets_tab="Data Summary") in refusal, refusal
 
     def test_a_chip_of_a_circle_its_template_has_lands_unwired(self, client, user_and_token, tmp_curio, monkeypatch):
         """As the live runs' created nodes did: the code reads input_0, and the
@@ -306,16 +348,17 @@ class TestAPlannedNodesCodeWrittenWithoutRunning:
     references the node's run resolves, against the node's own widgets and the
     circles the plan's edges wire, as a verified Solve's run does."""
 
-    def _planned(self, client, user, token, monkeypatch, code) -> tuple[str, str, str]:
-        """A loader wired into a Python node, as a plan lands them, whose code
-        a content builder writes as *code*: the project, the plan's attachment
-        and the Python node's id."""
+    def _planned(self, client, user, token, monkeypatch, code, node_type=CA) -> tuple[str, str, str]:
+        """A loader wired into a node of *node_type*, a Python node unless it
+        says otherwise, as a plan lands them, whose code a content builder
+        writes as *code*: the project, the plan's attachment and that node's
+        id."""
         project = _project(client, user, token, [])
         plan = {
             "goal": "the buildings scaled by a factor",
             "nodes": [
                 {"ref": "load", "nodeType": DL, "title": "Buildings", "intent": "synthetic sample buildings, by building_id"},
-                {"ref": "scale", "nodeType": CA, "title": "Scaled", "intent": "the buildings scaled by a factor"},
+                {"ref": "scale", "nodeType": node_type, "title": "Scaled", "intent": "the buildings scaled by a factor"},
             ],
             "edges": [{"from": "load", "to": "scale"}],
         }
@@ -325,7 +368,7 @@ class TestAPlannedNodesCodeWrittenWithoutRunning:
             frame = calls[-1][-1]["content"]
             if "[delegated task" not in frame:
                 return plan_tail
-            if f'"nodeType": "{CA}"' in frame:
+            if f'"nodeType": "{node_type}"' in frame:
                 return code
             return 'import pandas as pd\nreturn pd.DataFrame({"building_id": [1, 2]})'
 
@@ -333,7 +376,7 @@ class TestAPlannedNodesCodeWrittenWithoutRunning:
         att = _attach(client, token, project, DFB)
         _script(monkeypatch, [_reply])
         graph = _landed_graph(_run(client, token, project, att, "plan the buildings scaled by a factor"))
-        scale = next(n["id"] for n in graph["nodes"] if str(n.get("type", "")).startswith(CA))
+        scale = next(n["id"] for n in graph["nodes"] if str(n.get("type", "")).startswith(node_type))
         return project, att, scale
 
     def _solved_without_running(self, client, token, project, att, node_id) -> dict:
@@ -355,6 +398,20 @@ class TestAPlannedNodesCodeWrittenWithoutRunning:
         words = _the_runs_words(user, project, scale, code)
         assert len(words) == 1 and "has no widget named factor" in words[0], words
         assert words[0] in result["error"], result
+
+    def test_a_planned_node_with_no_widgets_tab_fails_saying_it_has_none(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A JS Computation node holds no widgets: its failure says so, as its
+        run would, and sends no one to a Widgets tab it does not have."""
+        user, token = user_and_token
+        code = "return [!! factor !!] * 2;"
+        project, att, node_id = self._planned(client, user, token, monkeypatch, code, node_type=JS)
+        result = self._solved_without_running(client, token, project, att, node_id)
+        assert result["status"] == "failed", result
+        assert _saved_content(user, project, node_id) == "", "code its node's run refuses was written"
+        assert "this node has no widget named factor, and no Widgets tab to add one in" in result["error"], result
+        assert "Add it in the Widgets tab" not in result["error"], result
 
     def test_code_reading_the_circle_the_plans_edge_wires_is_written(
         self, client, user_and_token, tmp_curio, monkeypatch,
