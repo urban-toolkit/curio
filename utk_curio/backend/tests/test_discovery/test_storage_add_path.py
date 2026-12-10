@@ -1,5 +1,6 @@
 """Adding a storage row, at its edges: the file limit, adding again, a
-shapefile's parts, how a CSV is read, the columns a combined table adds, row
+shapefile's parts and an add of one whose answer breaks off, how a CSV is
+read, the columns a combined table adds, row
 ids that carry odd names, frames, metadata tables, one file's failure, a
 fetch that sends the bucket's key, for an add and for a sample's thumbnail,
 a GeoPackage whose add leaves a layer out or fails, and a row its add would
@@ -350,6 +351,34 @@ class TestShapefiles:
         os.utime(dbf, (later, later))
         second = added(client, auth, "roads", refresh=True)
         assert second["id"] != first["id"]
+
+    def test_an_add_whose_answer_breaks_off_fails_in_the_breaks_words(
+        self, client, auth, app, discovery_dir, tmp_path, monkeypatch
+    ):
+        """With isolation on, a shapefile row whose add's read answer breaks
+        off on its way from the sandbox, as a stream cut short does, fails in
+        the break's words and words that say nothing was imported and to try
+        again, which name no class (``shapefile.shapefile_to_parquet``,
+        ``service._failure_text``)."""
+        from utk_curio.backend.tests._support import sandbox_reads
+
+        folder = tmp_path / "f"
+        write_files(folder, {f"city/roads{suffix}": data for suffix, data in shapefile_parts(tmp_path).items()})
+        a_source(discovery_dir, folder, [
+            {"id": "roads", "name": "Roads", "kind": "table", "format": "shp", "path": "city/roads.shp"}
+        ])
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        asked = sandbox_reads.answered_here(monkeypatch)
+        sandbox_reads.files_sent_break_off(monkeypatch)
+
+        job = finish(client, auth, start(client, auth, "roads"))
+
+        assert job["status"] == "failed"
+        assert job["error"] == (
+            "The sandbox's answer to this read broke off. Check that the sandbox process is running. "
+            "Nothing was imported: try again."
+        )
+        assert "import.shapefile" in asked
 
     def test_a_long_or_foreign_name_keeps_its_extension(self):
         from utk_curio.backend.app.discovery.application.storage_acquire import _filename
@@ -1025,7 +1054,8 @@ class TestDifferentFilesInOneFolder:
 
 
 class TestAGeoPackageNotReadWhole:
-    """A GeoPackage row whose add leaves a layer out, or fails, says so."""
+    """A GeoPackage row whose add leaves a layer out, or fails, says so; one
+    added whole is held until each dataset it made is deleted."""
 
     @staticmethod
     def geopackage_source(discovery_dir, tmp_path, contents: bytes | None = None) -> None:
@@ -1095,6 +1125,53 @@ class TestAGeoPackageNotReadWhole:
         second = finish(client, auth, again)
         assert second["status"] == "completed" and second["alreadyPresent"] is False
         assert second["dataset"]["id"] != first["dataset"]["id"]
+
+    def test_a_geopackage_added_whole_is_held_until_each_dataset_it_made_is_deleted(
+        self, client, auth, app, discovery_dir, tmp_path, monkeypatch
+    ):
+        """A GeoPackage row added whole is held, even with one of its two
+        layers' datasets deleted: adding it again answers 200 with a dataset
+        the first add made that is still there, and starts no job. Once each
+        dataset that add made is deleted, each by its own id as the Data
+        Catalog drawer's Delete on their card deletes them, adding the row
+        again reads the file again, in a job of its own, and makes datasets
+        of its own."""
+        monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+        self.geopackage_source(discovery_dir, tmp_path)
+
+        def catalog_ids() -> set:
+            listed = client.get("/api/datasets/catalog", headers=auth)
+            assert listed.status_code == 200, listed.get_data(as_text=True)
+            return {item["id"] for item in listed.get_json()["items"]}
+
+        before = catalog_ids()
+        first = added(client, auth, "parcels")
+        made = catalog_ids() - before
+        again = start(client, auth, "parcels")
+
+        assert first["importedDatasetCount"] == len(made) == 2
+        assert again.status_code == 200, again.get_data(as_text=True)
+        assert again.get_json()["alreadyPresent"] is True
+        assert again.get_json()["dataset"]["id"] in made
+
+        one, other = sorted(made)
+        deleted = client.delete(f"/api/datasets/{one}", headers=auth)
+        assert deleted.status_code == 200, deleted.get_data(as_text=True)
+        still = start(client, auth, "parcels")
+        assert still.status_code == 200, still.get_data(as_text=True)
+        assert still.get_json()["alreadyPresent"] is True
+        assert still.get_json()["dataset"]["id"] == other
+
+        deleted = client.delete(f"/api/datasets/{other}", headers=auth)
+        assert deleted.status_code == 200, deleted.get_data(as_text=True)
+        assert catalog_ids() == before
+        after = start(client, auth, "parcels")
+        assert after.status_code == 202, after.get_data(as_text=True)
+        remade = finish(client, auth, after)
+
+        assert remade["status"] == "completed" and remade["alreadyPresent"] is False, remade.get("error")
+        assert remade["dataset"]["id"] not in made
+        assert len(catalog_ids() - before) == 2
 
     @pytest.mark.parametrize("failing, words", [
         ("its-layer-runs-out-of-memory", "The layer lots could not be read now: out of memory"),

@@ -1,5 +1,5 @@
 """Cache files on a bucket built here: what a cache reads from the files it
-copies, and what keeps two caches from colliding.
+copies, what keeps two caches from colliding, and what a failed cache says.
 
 No socket opens: the bucket is a recorded corpus, as in
 ``test_storage_buckets.py``, and the files are the example storage's own clip
@@ -317,6 +317,50 @@ class TestOneCacheAtATime:
         assert "CURIO_MEDIA_CACHE_MAX_GB" in second["error"], second["error"]
         done = _wait(client, auth, first["jobId"])
         assert done["status"] == "completed", done.get("error")
+
+
+# ── what a failed cache says ────────────────────────────────────────────────
+
+
+class TestWhatAFailedCacheSays:
+    @pytest.mark.parametrize("failing, words", [
+        ("a-reads-refusal", "A file of this read could not be opened now: Too many open files"),
+        ("a-sandbox-not-reached", "Could not reach the sandbox on /read. Check that the sandbox process is running."),
+        ("the-data-catalogs-refusal", "This dataset cannot be changed now."),
+        ("another-error", "RuntimeError: the walk stopped"),
+    ])
+    def test_a_cache_that_fails_says_why_in_the_words_of_what_refused_it(
+        self, client, auth, app, walks_bucket, monkeypatch, failing, words
+    ):
+        """A Cache files job that fails on a read's refusal, on a read whose
+        sandbox could not be reached, or on the Data Catalog's refusal says
+        why in those words, which name no class, as an add's job does
+        (``service._failure_text``); another error keeps its class's name.
+        The cache here is a stand-in that raises each."""
+        from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+        from utk_curio.backend.app.discovery.application import cache_collection
+        from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+        from utk_curio.sandbox.reads import ReadRefused
+
+        raised = {
+            "a-reads-refusal": ReadRefused(503, "runner-unavailable", words),
+            "a-sandbox-not-reached": SandboxTransportError(
+                {"error": "sandbox_unreachable", "message": words, "path": "/read"}, 502,
+            ),
+            "the-data-catalogs-refusal": DatasetCatalogError(words, 409),
+            "another-error": RuntimeError("the walk stopped"),
+        }[failing]
+        dataset = _add(client, auth, "walks")
+
+        def cache(*_args, **_kwargs):
+            raise raised
+
+        monkeypatch.setattr(cache_collection, "cache", cache)
+
+        done = _wait(client, auth, _cache(client, auth, dataset["id"])["jobId"])
+
+        assert done["status"] == "failed", done
+        assert done["error"] == words
 
 
 # ── one file, one writer ────────────────────────────────────────────────────
