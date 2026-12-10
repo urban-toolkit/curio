@@ -208,16 +208,29 @@ def download_dataset(dataset_id: str):
 @require_auth
 @_map_catalog_errors
 def import_dataset():
+    """Import the uploaded file: 201 with the dataset, 200 with the one the
+    account holds already. An import that raises
+    ``sandbox_client.SandboxTransportError``, its read's sandbox not asked
+    or its answer broken off or timed out on its way
+    (``reads.not_imported``), answers with that error's status in its
+    words: 502 for an answer that broke off and 504 for one that timed out,
+    saying nothing was imported
+    (``test_an_import_whose_sandbox_answer_breaks_off_or_times_out_answers_so_and_imports_nothing``)."""
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+
     file = request.files.get("file")
     if file is None:
         return _error("No file part")
-    payload = _service().import_dataset(
-        file,
-        dataflow_id=request.form.get("dataflowId") or request.form.get("projectId"),
-        title=request.form.get("title") or None,
-        source_updated_at=_parse_source_updated_at(request.form.get("sourceUpdatedAt")),
-        discovery_source=_parse_discovery_source(request.form.get("discoverySource")),
-    )
+    try:
+        payload = _service().import_dataset(
+            file,
+            dataflow_id=request.form.get("dataflowId") or request.form.get("projectId"),
+            title=request.form.get("title") or None,
+            source_updated_at=_parse_source_updated_at(request.form.get("sourceUpdatedAt")),
+            discovery_source=_parse_discovery_source(request.form.get("discoverySource")),
+        )
+    except SandboxTransportError as broken:
+        return _error(str(broken), broken.status)
     return jsonify(payload), 200 if payload.get("alreadyPresent") else 201
 
 

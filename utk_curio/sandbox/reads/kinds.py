@@ -462,21 +462,23 @@ def _value_as_json(value):
 
 def import_gpkg(values, options, folder):
     """The layers of the GeoPackage *values* holds, as the Data Catalog
-    imports them (``imports.gpkg_layers``), in one file
-    (``imports.pack_layers``)."""
+    imports them (``imports.gpkg_layers``), in one file that names the
+    layers left out too (``imports.pack_layers``)."""
     from utk_curio.sandbox.reads import LAYERS_FILE, imports
 
-    imports.pack_layers(imports.gpkg_layers(values[0], folder), os.path.join(folder, LAYERS_FILE))
+    layers, left_out = imports.gpkg_layers(values[0], folder)
+    imports.pack_layers(layers, left_out, os.path.join(folder, LAYERS_FILE))
     return None, [(LAYERS_FILE, "application/octet-stream")]
 
 
 def import_osm_pbf(values, options, folder):
     """The layers of the OpenStreetMap extract *values* holds, as the Data
-    Catalog imports them (``imports.osm_pbf_layers``), in one file
-    (``imports.pack_layers``)."""
+    Catalog imports them (``imports.osm_pbf_layers``), in one file that
+    names the layers left out too (``imports.pack_layers``)."""
     from utk_curio.sandbox.reads import LAYERS_FILE, imports
 
-    imports.pack_layers(imports.osm_pbf_layers(values[0], folder), os.path.join(folder, LAYERS_FILE))
+    layers, left_out = imports.osm_pbf_layers(values[0], folder)
+    imports.pack_layers(layers, left_out, os.path.join(folder, LAYERS_FILE))
     return None, [(LAYERS_FILE, "application/octet-stream")]
 
 

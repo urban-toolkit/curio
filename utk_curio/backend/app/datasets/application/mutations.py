@@ -190,6 +190,47 @@ def remote_provenance(raw: object, file_bytes: bytes) -> dict[str, Any] | None:
     }
 
 
+#: The most names of the layers an import left out that its note names; it
+#: counts the others (:func:`_left_out_note`).
+NOTE_NAMES = 10
+
+
+def _as_imported(discovery_source: dict[str, Any] | None, left_out: list[str]) -> dict[str, Any] | None:
+    """The ``discoverySource`` an import of a file of layers records on each
+    layer it imports: *discovery_source*, or, for an import that left out
+    the layers *left_out*, which could not be read, the same without the
+    file's ``contentSha256`` and a storage source's ``fingerprint``, and
+    with how many it left out, ``layersLeftOut``. The account does not hold
+    the whole file, so a later import of it, or an add of it from its
+    source, reads it again (``user_store.find_by_discovery_resource``)."""
+    if not discovery_source or not left_out:
+        return discovery_source
+    kept = {key: value for key, value in discovery_source.items() if key not in ("contentSha256", "fingerprint")}
+    return {**kept, "layersLeftOut": len(left_out)}
+
+
+def _left_out_note(left_out: list[str]) -> str:
+    """The words an import that left out the layers *left_out*, which could
+    not be read, says of them: the first :data:`NOTE_NAMES` names, and how
+    many others."""
+    named = ", ".join(left_out[:NOTE_NAMES])
+    if len(left_out) > NOTE_NAMES:
+        named += f" and {len(left_out) - NOTE_NAMES} more"
+    if len(left_out) == 1:
+        return f"the layer {named} could not be read and was left out"
+    return f"the layers {named} could not be read and were left out"
+
+
+def _left_out_said(item: dict[str, Any], left_out: list[str]) -> dict[str, Any]:
+    """*item*, the answer of an import of a file of layers, with, when it
+    left layers out, their names, ``layersLeftOut``, and a ``note`` that
+    names them (:func:`_left_out_note`), which a Discovery job shows."""
+    if left_out:
+        item["layersLeftOut"] = list(left_out)
+        item["note"] = _left_out_note(left_out)
+    return item
+
+
 def _computed_producers(user_key: str, dataset_id: str) -> list[tuple[str, str]]:
     """``(dataflow id, node id)`` of each node whose saved output the account's
     dataset *dataset_id* holds, as its manifests record them."""
@@ -578,7 +619,10 @@ class CatalogMutations:
         source_updated_at: str | None = None,
         discovery_source: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Import an OSM PBF as one GeoParquet dataset per non-empty layer."""
+        """Import an OSM PBF as one GeoParquet dataset per non-empty layer.
+        An import that left out layers, which could not be read, names them
+        in its answer (:func:`_left_out_said`), and records no hash of the
+        file (:func:`_as_imported`)."""
         import uuid
 
         from utk_curio.backend.app.datasets.install.osm_pbf import (
@@ -594,9 +638,10 @@ class CatalogMutations:
         base = base or "osm"
 
         try:
-            layers = convert_osm_pbf_layers(pbf_bytes, account=self._read_account())
+            layers, left_out = convert_osm_pbf_layers(pbf_bytes, account=self._read_account())
         except OsmPbfError as exc:
             raise DatasetCatalogError(str(exc)) from exc
+        discovery_source = _as_imported(discovery_source, left_out)
 
         # One unique group id per *import* (never derived from file content) so
         # all layers of the same import share it, but re-importing the same PBF
@@ -624,7 +669,7 @@ class CatalogMutations:
         # rest are surfaced by the account-level catalog listing on reload.
         primary = items[0]
         primary["importedDatasetCount"] = len(items)
-        return primary
+        return _left_out_said(primary, left_out)
 
     def _import_gpkg_layers(
         self,
@@ -635,7 +680,10 @@ class CatalogMutations:
         source_updated_at: str | None = None,
         discovery_source: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Import a GeoPackage as one parquet dataset per layer."""
+        """Import a GeoPackage as one parquet dataset per layer. An import
+        that left out layers, which could not be read, names them in its
+        answer (:func:`_left_out_said`), and records no hash of the file
+        (:func:`_as_imported`)."""
         import uuid
 
         from utk_curio.backend.app.datasets.install.gpkg import (
@@ -650,9 +698,10 @@ class CatalogMutations:
         base = base or "geopackage"
 
         try:
-            layers = convert_gpkg_layers(gpkg_bytes, account=self._read_account())
+            layers, left_out = convert_gpkg_layers(gpkg_bytes, account=self._read_account())
         except GpkgError as exc:
             raise DatasetCatalogError(str(exc)) from exc
+        discovery_source = _as_imported(discovery_source, left_out)
 
         prefix = title.strip() if title and title.strip() else base
 
@@ -661,7 +710,7 @@ class CatalogMutations:
         # as an ordinary import and the group machinery never sees it.
         if len(layers) == 1:
             only = layers[0]
-            return self._install_imported_bytes(
+            return _left_out_said(self._install_imported_bytes(
                 only.parquet_bytes,
                 f"{base}.parquet",
                 "parquet",
@@ -669,7 +718,7 @@ class CatalogMutations:
                 feature_count_override=only.feature_count,
                 source_updated_at=source_updated_at,
                 discovery_source=discovery_source,
-            )
+            ), left_out)
 
         # One unique group id per *import*, never derived from content, so the
         # layers of one upload share it while re-importing the same file forms a
@@ -693,7 +742,7 @@ class CatalogMutations:
 
         primary = items[0]
         primary["importedDatasetCount"] = len(items)
-        return primary
+        return _left_out_said(primary, left_out)
 
     def _import_bundle_zip(
         self,

@@ -136,6 +136,7 @@
         "fields": { "type": "string", "description": "From a storage source: the names its path pattern captures, joined by commas." },
         "fingerprint": { "type": "string", "description": "From a storage source: what the files were when the dataset was added." },
         "narrowed": { "type": "boolean", "description": "True when only some of a row's files were added." },
+        "layersLeftOut": { "type": "integer", "minimum": 1, "description": "On a layer of a GeoPackage or an OpenStreetMap extract: how many layers of the file its import left out, which could not be read. Such an import records no 'contentSha256' or 'fingerprint', and adding the file again reads it again." },
         "manual": { "type": "boolean", "description": "True for a file downloaded by hand from a Dataset Finder row, recorded by its link." }
       }
     },

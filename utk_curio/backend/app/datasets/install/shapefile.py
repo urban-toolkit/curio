@@ -34,14 +34,16 @@ def shapefile_to_parquet(shp: Path, dest: Path, *, account) -> int:
     cannot be read, or whose read could not be made, raises
     :class:`ShapefileError` in the reader's own words: the ``except`` of its
     read here raises so each refusal but a 503, one of 500 or above among
-    them, and an answer of the sandbox that broke off on its way
-    (``sandbox_client.SandboxTransportError``), which a zipped shapefile's
-    import in the Data Catalog answers 400 in words that hold them
-    (``archives.convert_shapefile``); a read refused 503,
-    one that cannot be made now, its read inbox folder or copies among them
-    (``reads.in_the_inbox``), is raised as it is, since it says nothing of
-    the shapefile. The read inbox folder goes once the read is done; one
-    that cannot be removed stays, and the log names it
+    them, which a zipped shapefile's import in the Data Catalog answers 400
+    in words that hold them (``archives.convert_shapefile``); a read refused
+    503, one that cannot be made now, its read inbox folder or copies among
+    them (``reads.in_the_inbox``), is raised as it is, since it says nothing
+    of the shapefile. A read the sandbox could not be asked for, or whose
+    answer broke off or timed out on its way
+    (``sandbox_client.SandboxTransportError``), raises that error with its
+    status, in words that say nothing was imported
+    (``reads.not_imported``). The read inbox folder goes once the read is
+    done; one that cannot be removed stays, and the log names it
     (``reads.removal_logged``)."""
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
@@ -51,7 +53,9 @@ def shapefile_to_parquet(shp: Path, dest: Path, *, account) -> int:
     try:
         folder, (copy,) = reads.in_the_inbox([[shp, *files_read_beside(shp)]])
         answer = reads.read("import.shapefile", [copy], into=dest, account=account)
-    except (ReadRefused, ReadFailed, SandboxTransportError) as exc:
+    except SandboxTransportError as broken:
+        raise reads.not_imported(broken) from broken
+    except (ReadRefused, ReadFailed) as exc:
         if isinstance(exc, ReadRefused) and exc.status == 503:
             raise
         raise ShapefileError(str(exc)) from exc
