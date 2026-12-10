@@ -601,8 +601,11 @@ def _no_folder_can_be_made_for_an_accounts_libraries() -> None:
 
 class TestALibraryFolderThatCannotBeMade:
     """Under isolation, an account's library folder that cannot be made fails
-    the request as a failed install does, and its caller takes back what it
-    did as it does for one."""
+    the install as pip failing does, ``PipInstallError``, and each caller
+    here answers as it does for a failed pip run: the catalog's add and a
+    build's apply take back what they did, the libraries dialog answers 502,
+    and an upload keeps the package's files and reports it as
+    ``dependencyError`` (``provisioning.provision_declared_deps``)."""
 
     def test_a_store_install_takes_back_its_copy(
         self, isolated, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
@@ -642,6 +645,181 @@ class TestALibraryFolderThatCannotBeMade:
         assert resp.status_code == 502, resp.get_data(as_text=True)
         assert resp.get_json()["error"].startswith("pip install failed: "), resp.get_json()
         assert pip_calls == []
+        assert libraries.list_standalone(user_key)["python"] == []
+
+    def test_a_builds_apply_takes_back_its_install(
+        self, isolated, pip_calls, tmp_curio, launch_tree, manifest_dict,
+    ):
+        """An Apply of a build whose libraries go to the account's folder:
+        502, the prior state restored (``promotion._compensate``), and the
+        build's package out of the store."""
+        from utk_curio.backend.app.packages.builder.promotion import load_journal
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        _no_folder_can_be_made_for_an_accounts_libraries()
+
+        refused, digest = _a_failed_apply(manifest_dict)
+
+        assert refused.status == 502, refused
+        assert "restored: the folder of this account's libraries could not be made: " in str(refused), refused
+        assert load_journal("guest", digest)["status"] == "rolled-back"
+        assert not package_dir("guest", "ai.test.demo@1").exists(), "the applied build stayed in the store"
+        assert pip_calls == []
+
+    def test_an_upload_keeps_the_package_and_reports_it(
+        self, client, user_and_token, isolated, pip_calls, launch_tree, monkeypatch, make_archive, manifest_dict,
+    ):
+        """``POST /api/packages/upload`` of a package whose libraries go to
+        the account's folder: 201, the package's files kept in the store, and
+        the failure reported as ``dependencyError``."""
+        import io
+
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        _no_import_probe(monkeypatch)
+        user_key, token = _the_account_of(user_and_token)
+        archive = make_archive(manifest=manifest_dict("ai.test.no-library-folder", python_deps={"humanize": ""}))
+        _no_folder_can_be_made_for_an_accounts_libraries()
+
+        resp = client.post(
+            "/api/packages/upload",
+            data={"file": (io.BytesIO(archive), "ai.test.no-library-folder.curio.zip")},
+            headers={"Authorization": f"Bearer {token}"},
+            content_type="multipart/form-data",
+        )
+
+        assert resp.status_code == 201, resp.get_data(as_text=True)
+        assert resp.get_json()["dependencyError"].startswith(
+            "the folder of this account's libraries could not be made: "), resp.get_json()
+        assert package_dir(user_key, "ai.test.no-library-folder@1").is_dir(), "the upload took its package's files back"
+        assert pip_calls == []
+
+
+def _a_failed_apply(manifest_dict):
+    """A build of ``ai.test.demo@1`` that declares humanize, staged and
+    applied for the guest: the ``PromotionError`` its Apply raises, and the
+    build's digest."""
+    from utk_curio.backend.app.packages.builder.promotion import PromotionError, promote
+    from utk_curio.backend.tests.test_packages.test_build_promotion import _stage_build
+
+    digest = _stage_build(manifest_dict, python_deps={"humanize": "*"})
+    with pytest.raises(PromotionError) as refused:
+        promote("guest", target="ai.test.demo@1", artifact_digest=digest)
+    return refused.value, digest
+
+
+def _no_lock_can_be_taken_on_an_accounts_libraries(user_key: str) -> None:
+    """A folder where the lock's file of the account *user_key*'s library
+    folder belongs, in pip's own folder (``pip_runner._pip_state``): its
+    lock's open (``file_locks.interprocess_lock``) meets EISDIR, so the lock
+    pip's runs into that folder take (``pip_runner.holding_tree``) cannot be
+    taken. Every other lock of pip's is taken as before."""
+    import hashlib
+
+    from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+    tree = rt.make_user_node_overlay_dir(user_key)
+    name = hashlib.sha256(str(tree.resolve()).encode("utf-8")).hexdigest()[:32]
+    (pip_runner._pip_state() / f"{name}.lock").mkdir()
+
+
+class TestALibraryFolderWhoseLockCannotBeTaken:
+    """Under isolation, an account's library folder whose lock cannot be
+    taken fails the install as pip failing does, ``PipInstallError``
+    (``provisioning.holding_the_tree``): the catalog's add takes back its
+    copy, a repair of a package the store holds answers 502, a build's apply
+    takes back what it did, and the libraries dialog answers 502."""
+
+    def test_a_store_install_takes_back_the_copy_it_made(
+        self, isolated, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        """A package from the catalog whose libraries go to the account's
+        folder: its add fails as one whose dependencies failed, and its copy
+        in the store is taken back."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        dir_name = _a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest_dict(
+            "ai.test.no-library-lock", python_deps={"humanize": ""}))
+        _no_lock_can_be_taken_on_an_accounts_libraries("7")
+
+        with pytest.raises(PackageServiceError, match="its dependencies failed: the folder of this account's "
+                                                      "libraries could not be locked: "):
+            store_install.install_to_store("7", dir_name)
+
+        assert not package_dir("7", dir_name).exists(), "the package's copy stayed in the store"
+        assert pip_calls == []
+
+    def test_a_repair_of_a_package_the_store_holds_answers_502(
+        self, isolated, pip_calls, tmp_curio, launch_tree, install_package, manifest_dict,
+    ):
+        """``store_install.install_to_store`` of a package the store holds
+        already installs its libraries again: 502 naming pip, and the package
+        stays in the store."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        dir_name = install_package("7", manifest_dict(
+            "ai.test.no-library-lock", python_deps={"humanize": ""})).manifest.dir_name
+        _no_lock_can_be_taken_on_an_accounts_libraries("7")
+
+        with pytest.raises(PackageServiceError, match="pip install failed: the folder of this account's "
+                                                      "libraries could not be locked: ") as refused:
+            store_install.install_to_store("7", dir_name)
+
+        assert refused.value.status == 502
+        assert package_dir("7", dir_name).is_dir(), "the repair took the package out of the store"
+        assert pip_calls == []
+
+    def test_a_builds_apply_takes_back_the_install_it_made(
+        self, isolated, pip_calls, tmp_curio, launch_tree, manifest_dict,
+    ):
+        """An Apply of a build whose libraries go to the account's folder:
+        502, the prior state restored (``promotion._compensate``), and the
+        build's package out of the store."""
+        from utk_curio.backend.app.packages.builder.promotion import load_journal
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        _no_lock_can_be_taken_on_an_accounts_libraries("guest")
+
+        refused, digest = _a_failed_apply(manifest_dict)
+
+        assert refused.status == 502, refused
+        assert "restored: the folder of this account's libraries could not be locked: " in str(refused), refused
+        assert load_journal("guest", digest)["status"] == "rolled-back"
+        assert not package_dir("guest", "ai.test.demo@1").exists(), "the applied build stayed in the store"
+        assert pip_calls == []
+
+    def test_the_libraries_dialog_answers_502(
+        self, client, user_and_token, isolated, launch_tree, monkeypatch,
+    ):
+        """``POST /api/packages/libraries``: 502 naming pip, as for a failed
+        install, with nothing installed and the library not on the account's
+        list. pip's own install into the folder is the real one, which takes
+        the folder's lock too; only what it would install is stood in for."""
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        installs: list = []
+        monkeypatch.setattr(
+            pip_runner, "_install_in_front",
+            lambda deps, target_dir, on_line=None: installs.append(dict(deps)) or pip_runner.InstallReport(
+                installed=sorted(deps), skipped=[]),
+        )
+        user_key, token = _the_account_of(user_and_token)
+        _no_lock_can_be_taken_on_an_accounts_libraries(user_key)
+
+        resp = client.post(
+            "/api/packages/libraries",
+            json={"kind": "python", "spec": "humanize"},
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+
+        assert resp.status_code == 502, resp.get_data(as_text=True)
+        assert resp.get_json()["error"].startswith(
+            "pip install failed: the folder of this account's libraries could not be locked: "), resp.get_json()
+        assert installs == []
         assert libraries.list_standalone(user_key)["python"] == []
 
 
