@@ -104,29 +104,50 @@ class ReadStopped(ReadFailed):
     :data:`READ_DEATH_WORDS` gives, which name no folder."""
 
 
+#: The most bytes of one header line of the sandbox's answers that
+#: http.client, the backend's reader of them, reads: the header's name,
+#: ``: `` and the line's end among them.
+HEADER_LINE_BYTES = 65_536
+
+
+def most_in_a_header(name: str) -> int:
+    """The most bytes of the value of the header *name* that one line of
+    :data:`HEADER_LINE_BYTES` holds beside its name."""
+    return HEADER_LINE_BYTES - len(f"{name}: \r\n")
+
+
 #: The most bytes of the JSON of a read's answer beside the file it made, as
 #: the sandbox's ``/read`` sends it to the backend: in one header line
-#: (``api.READ_ANSWER_HEADER``), which http.client, the backend's reader of
-#: it, holds to 65,536 bytes, the header's name, ``: `` and the line's end
-#: among them. ``json.dumps`` writes ASCII, a byte a character.
-MAX_ANSWER_BESIDE_A_FILE = 65_536 - len("X-Curio-Read: \r\n")
+#: (``api.READ_ANSWER_HEADER``).
+MAX_ANSWER_BESIDE_A_FILE = most_in_a_header("X-Curio-Read")
+
+
+def json_in_a_header(name: str, value, *, what: str, beside: str) -> str:
+    """The JSON of *value*, sent as the value of the header *name*:
+    ``json.dumps`` writes ASCII, a byte a character. One that takes more
+    than :func:`most_in_a_header` gives *name* is refused, 400 ``too-large``,
+    in words that say *what* takes more than the sandbox sends beside
+    *beside*: a read's answer beside the file it made
+    (:func:`answer_beside_a_file`) and a stored table's JSON headers beside
+    its Arrow rows (``api._get_artifact_arrow``)."""
+    import json
+
+    text = json.dumps(value)
+    most = most_in_a_header(name)
+    if len(text) > most:
+        raise ReadRefused(400, "too-large", (
+            f"{what} takes more than {most:,} bytes, more than the sandbox sends beside {beside}."
+        ))
+    return text
 
 
 def answer_beside_a_file(answer) -> str:
     """The JSON of *answer*, the answer of a read beside the file it made,
     as ``/read`` sends it (``api.read_for_the_backend``). One that takes more
     than :data:`MAX_ANSWER_BESIDE_A_FILE` is refused, 400 ``too-large``, in
-    words; the backend's read with isolation off holds its answer to it too
-    (``backend/app/reads._read_here``)."""
-    import json
-
-    text = json.dumps(answer)
-    if len(text) > MAX_ANSWER_BESIDE_A_FILE:
-        raise ReadRefused(400, "too-large", (
-            f"This read's answer takes more than {MAX_ANSWER_BESIDE_A_FILE:,} bytes, "
-            "more than the sandbox sends beside the file it made."
-        ))
-    return text
+    words (:func:`json_in_a_header`); the backend's read with isolation off
+    holds its answer to it too (``backend/app/reads._read_here``)."""
+    return json_in_a_header("X-Curio-Read", answer, what="This read's answer", beside="the file it made")
 
 
 def artifact(art_id, *, session_id=None, saved_path=None, rows=None) -> dict:

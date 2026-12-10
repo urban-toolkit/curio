@@ -599,6 +599,13 @@ def _arrow_ipc_stream(parquet_file, schema, rows):
     yield drain()
 
 
+def _json_header(name, value):
+    """The JSON of *value* as the Arrow route's header *name*, held to one
+    header line the backend reads (``reads.json_in_a_header``): one past it
+    raises ``reads.ReadRefused`` in words that name the header."""
+    return _own_reads.json_in_a_header(name, value, what=f"This table's {name} header", beside="its Arrow rows")
+
+
 def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=False):
     """Serve a tabular artifact as an Arrow IPC stream.
 
@@ -606,7 +613,9 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
     table in memory. A column of periods or of intervals goes as its text,
     one batch at a time (``parsers.arrow_page_batch``), on a plain table and
     on a GeoDataFrame. Non-tabular kinds -> 415 so clients can fall back to
-    the JSON path.
+    the JSON path, and so does a table whose column types, or a geo table
+    whose metadata, take more JSON than one header line the backend reads
+    holds (:func:`_json_header`).
     """
     import traceback as _tb
     try:
@@ -656,9 +665,22 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
     }
     # The dtypes the JSON envelope carries as `schema`. Read from the parquet
     # file's own pandas metadata, so this route still materialises nothing.
-    schema = arrow_frame_schema(table_schema)
-    if schema:
-        headers['X-Curio-Schema'] = json.dumps(schema)
+    # They, and a geo table's metadata, which node code sets, each go in one
+    # header line the backend reads (_json_header); past it the table is
+    # refused with 415, as a kind this route does not send is.
+    try:
+        schema = arrow_frame_schema(table_schema)
+        if schema:
+            headers['X-Curio-Schema'] = _json_header('X-Curio-Schema', schema)
+        if kind == 'geodataframe' and frame_metadata:
+            headers['X-Curio-Frame-Metadata'] = _json_header('X-Curio-Frame-Metadata', frame_metadata)
+    except _own_reads.ReadRefused as refused:
+        parquet_file.close()
+        return jsonify({
+            'error': 'not_acceptable',
+            'message': str(refused).rstrip('.') + '; re-request without the Arrow Accept header.',
+            'fileName': art_id,
+        }), 415
     if total_rows is not None:
         headers['X-Curio-Preview'] = 'true'
         headers['X-Curio-Preview-Rows'] = str(rows)
@@ -670,8 +692,6 @@ def _get_artifact_arrow(art_id, session_id, max_rows_param, *, allow_geometry=Fa
         headers['X-Curio-Encoded-Object-Columns'] = json.dumps(
             [str(name) for name in encoded_object_columns]
         )
-    if kind == 'geodataframe' and frame_metadata:
-        headers['X-Curio-Frame-Metadata'] = json.dumps(frame_metadata)
     if kind == 'dataframe':
         # The JSON envelope's indexColumns and resettableIndexColumns, read
         # from the file's pandas key as the JSON route reads them
