@@ -593,6 +593,20 @@ def test_a_copy_another_backend_process_refused_for_an_account_not_handed_over_y
     assert carry.not_copied_words(DatasetCatalogError(words, 409)) == words
 
 
+def test_a_copy_another_backend_process_refused_as_its_read_could_not_be_made_now_keeps_its_words():
+    """A copy another backend process of the start refused with 503, its read
+    of the rows refused as one that cannot be made now, comes back as that
+    process answered it, its words and its status alone (``owner_calls``):
+    those words are said as the copy's, as an open's answer says them, never
+    dropped."""
+    from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+    from utk_curio.backend.app.datasets.install import carry
+
+    words = "The files of Rows could not be copied: No read slot is free now."
+
+    assert carry.not_copied_words(DatasetCatalogError(words, 503)) == words
+
+
 def test_an_unpublish_that_copies_into_a_publisher_not_handed_over_yet_says_so_with_409(
     confined, db, tmp_path, monkeypatch,
 ):
@@ -616,6 +630,44 @@ def test_an_unpublish_that_copies_into_a_publisher_not_handed_over_yet_says_so_w
     refused = _refusal(lambda: DatasetCatalogService(publisher).unpublish_dataset(ENTRY.split("@", 1)[0]))
 
     assert refused == ("DatasetCatalogError", 409, f"The files of Rows{NOT_HANDED_OVER}"), refused
+    assert (entry / "manifest.json").is_file(), "a refused unpublish took the entry out of the Data Catalog"
+
+
+def test_an_unpublish_whose_read_of_the_rows_cannot_be_made_now_says_so_with_503(
+    confined, db, tmp_path, monkeypatch,
+):
+    """An unpublish that copies the entry into the store of its publisher,
+    whose read of the media URLs the rows hold (``media.refs``) is refused
+    as a read that cannot be made now, 503, refuses with 503, as an add
+    does, in words that give the read's reason, and leaves the entry in the
+    Data Catalog."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.sandbox.reads import ReadRefused
+
+    publisher = _account(db, "publisher")
+    key = _user_dir_key(publisher)
+    catalog = tmp_path / "catalog"
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
+    _run(key, confined)
+    entry = _rows(catalog, publisher=str(publisher))
+    carry.publish(key, entry)
+    read = reads.read
+
+    def not_now(kind, *args, **kwargs):
+        if kind == "media.refs":
+            raise ReadRefused(503, "runner-unavailable", "No read slot is free now.")
+        return read(kind, *args, **kwargs)
+
+    monkeypatch.setattr(reads, "read", not_now)
+
+    refused = _refusal(lambda: DatasetCatalogService(publisher).unpublish_dataset(ENTRY.split("@", 1)[0]))
+
+    assert refused == (
+        "DatasetCatalogError", 503, "The files of Rows could not be copied: No read slot is free now.",
+    ), refused
     assert (entry / "manifest.json").is_file(), "a refused unpublish took the entry out of the Data Catalog"
 
 
@@ -1062,6 +1114,7 @@ def test_a_copy_whose_read_of_the_rows_fails_says_why_in_the_reads_words_and_kee
     made now, 503, ends without a result, or cannot be asked of the sandbox,
     says that the files could not be copied, with the words of the read, or
     of the error that says the sandbox could not be asked, as the reason,
+    with status 503 where the read could not be made now and 500 otherwise,
     and keeps nothing of the copy."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.datasets.install import carry
@@ -1069,16 +1122,19 @@ def test_a_copy_whose_read_of_the_rows_fails_says_why_in_the_reads_words_and_kee
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
     unreachable = "Could not reach the sandbox on /read. Check that the sandbox process is running"
-    raised, words = {
+    raised, words, status = {
         "refused-as-not-made-now": (
-            ReadRefused(503, "runner-unavailable", "No read slot is free now."), "No read slot is free now",
+            ReadRefused(503, "runner-unavailable", "No read slot is free now."), "No read slot is free now", 503,
         ),
-        "ended-without-a-result": (ReadFailed("This read ended without a result."), "This read ended without a result"),
+        "ended-without-a-result": (
+            ReadFailed("This read ended without a result."), "This read ended without a result", 500,
+        ),
         "the-sandbox-could-not-be-asked": (
             SandboxTransportError(
                 {"error": "sandbox_unreachable", "message": f"{unreachable}.", "path": "/read"}, 502,
             ),
             unreachable,
+            500,
         ),
     }[failure]
     read = reads.read
@@ -1098,7 +1154,7 @@ def test_a_copy_whose_read_of_the_rows_fails_says_why_in_the_reads_words_and_kee
         entry = _rows(tmp_path / "datasets" / "catalog")
         refused = _refusal(lambda: carry.publish(FROM, entry))
         assert _held_whole(carry.companion(entry.name)) is None, "a publish that failed kept files for the dataset"
-    assert refused == ("FilesNotCopied", 500, f"The files of Rows could not be copied: {words}."), refused
+    assert refused == ("FilesNotCopied", status, f"The files of Rows could not be copied: {words}."), refused
 
 
 def test_a_folder_copy_a_full_disk_stops_takes_back_what_it_made_and_says_why(app, tmp_path, monkeypatch):

@@ -32,7 +32,8 @@ it was (:func:`_take_back`), then raises
 :class:`FilesNotCopied`, whose words say so, with the reason of an
 ``OSError`` that stopped it, a full disk among the reasons, or the words of
 a read of the rows that was refused or ended without a result, or that the
-sandbox could not be asked for (:func:`files_not_copied`).
+sandbox could not be asked for (:func:`files_not_copied`), with status 503
+where that read could not be made now.
 
 Every other copy of a dataset's files is one of this module's too: of a
 folder (:func:`copy_folder`), of a file (:func:`copy_file`) and of an open
@@ -101,7 +102,9 @@ class FilesNotCopied(DatasetCatalogError):
     where the folder of an account it copies from or into is not that
     account's own yet (``exec_folders.NotHandedOver``), whose words say an
     account's files are not ready yet and that the server hands each account
-    its files as it starts. An open on the way that cannot be made now
+    its files as it starts; with 503 where the read of the rows was refused
+    as one that cannot be made now, which asking again later can make
+    (:func:`_not_made_now`). An open on the way that cannot be made now
     (``reads.cannot_open_now``: out of open files among them) gets 500, its
     words naming that reason, in a folder not handed over too; a later copy
     whose opens are made tells the hand-over with 409
@@ -110,7 +113,7 @@ class FilesNotCopied(DatasetCatalogError):
     where the error gives none."""
 
     def __init__(self, name: str, error: BaseException | None = None):
-        super().__init__(files_not_copied(name, error), 409 if _not_handed_over(error) else 500)
+        super().__init__(files_not_copied(name, error), _status_of(error))
         self.reason = _reason(error)
 
 
@@ -144,6 +147,24 @@ def _not_handed_over(error: BaseException | None) -> bool:
     from utk_curio.sandbox.isolation import exec_folders
 
     return isinstance(error, exec_folders.NotHandedOver)
+
+
+def _not_made_now(error: BaseException | None) -> bool:
+    """Whether *error* is a read of the rows refused as one that cannot be
+    made now, 503 ``runner-unavailable`` (``reads.not_made_now``), as the
+    Data Catalog's routes keep it (``datasets/routes._map_catalog_errors``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    return isinstance(error, ReadRefused) and error.status == 503
+
+
+def _status_of(error: BaseException | None) -> int:
+    """The status of a copy that *error* stopped (:class:`FilesNotCopied`):
+    409 for an account's folder that is not its own yet, 503 for a read of
+    the rows that cannot be made now, else 500."""
+    if _not_handed_over(error):
+        return 409
+    return 503 if _not_made_now(error) else 500
 
 
 def _reason(error: BaseException | None) -> str | None:
@@ -210,12 +231,13 @@ _NOT_COPIED_RE = re.compile(r"The files of .+ could not be copied(: .+)?\.", re.
 def not_copied_words(error: BaseException) -> str | None:
     """The words of *error* when it is a copy of a dataset's files that could
     not be made: :class:`FilesNotCopied`, an error raised from one, or an
-    error in :func:`files_not_copied`'s words with status 500, or 409 where
-    they say to try again (:class:`TryAgain`, or an account's folder not its
-    own yet), as the installer raises for any other failure of its copy and
-    as another backend process's answer comes back (``owner_calls``). None
-    for any other error, such as a dataset the shared catalog no longer
-    holds."""
+    error in :func:`files_not_copied`'s words with status 500, 503 where a
+    read of the rows could not be made now (:func:`_not_made_now`), or 409
+    where they say to try again (:class:`TryAgain`, or an account's folder
+    not its own yet), as the installer raises for any other failure of its
+    copy and as another backend process's answer comes back
+    (``owner_calls``). None for any other error, such as a dataset the
+    shared catalog no longer holds."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
     cause: BaseException | None = error
@@ -226,7 +248,7 @@ def not_copied_words(error: BaseException) -> str | None:
     words = str(error)
     status = getattr(error, "status", None)
     again = words.endswith((f": {_CHANGING}.", f": {media_dirs.HANDING_OVER}."))
-    if (status == 500 or (status == 409 and again)) and _NOT_COPIED_RE.fullmatch(words):
+    if (status in (500, 503) or (status == 409 and again)) and _NOT_COPIED_RE.fullmatch(words):
         return words
     return None
 
@@ -754,8 +776,9 @@ def into_account(
     :class:`FilesNotCopied`, naming the dataset *name*, by default the first
     folder's (:func:`_name_of`), with the reason of an ``OSError`` that
     stopped it, a full disk among the reasons, or the words of a read of
-    the rows that was refused or ended without a result, or that the
-    sandbox could not be asked for, or, with status 409, the folder of the
+    the rows that was refused, with status 503 where it could not be made
+    now, or ended without a result, or that the sandbox could not be asked
+    for, or, with status 409, the folder of the
     account it copies from or into not being that account's own yet
     (``exec_folders.NotHandedOver``).
 
@@ -906,8 +929,9 @@ def publish(publisher_key: str | None, entry: Path, *, name: str | None = None) 
     reason, leaves the earlier one as it was, keeps nothing of its own, and
     raises :class:`FilesNotCopied`, naming the dataset *name*, by default
     the entry's own (:func:`_name_of`), with the reason of an ``OSError``
-    that stopped it, or the words of a read of the rows that was refused or
-    ended without a result, or that the sandbox could not be asked for. The
+    that stopped it, or the words of a read of the rows that was refused,
+    with status 503 where it could not be made now, or ended without a
+    result, or that the sandbox could not be asked for. The
     folders it makes, the one of every
     companion among them, are 0755 by descriptor whatever the creation mask
     (``exec_folders.open_base``)."""
