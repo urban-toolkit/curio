@@ -620,6 +620,17 @@ def _one_layer_geopackage(path):
     return path
 
 
+def _two_layer_geopackage(path):
+    """A GeoPackage of two layers at *path*: ``stops``, of points, and
+    ``lookup``, a table with no geometry."""
+    import pandas as pd
+    import pyogrio
+
+    _one_layer_geopackage(path)
+    pyogrio.write_dataframe(pd.DataFrame({"code": ["a", "b"]}), path, layer="lookup", driver="GPKG", append=True)
+    return path
+
+
 def _zipped_roads(path):
     """The example shapefile of roads, its parts zipped at *path*."""
     import zipfile
@@ -785,6 +796,106 @@ def test_a_shapefile_import_whose_read_inbox_copy_cannot_be_made_answers_503(
     assert res.status_code == 503, res.get_data(as_text=True)
     assert res.get_json()["error"] == expected
     assert _reads(sandbox_calls) == []
+
+
+def _a_layer_read_meets(patched, layer, number) -> None:
+    """The read of the layer *layer* of an imported file
+    (``geo_open.vector``) meets the error *number*; every other read is made
+    as it was. *patched* takes this back."""
+    import os
+
+    from utk_curio.sandbox.reads import geo_open
+
+    real_vector = geo_open.vector
+
+    def vector(path, **options):
+        if options.get("layer") == layer:
+            raise OSError(number, os.strerror(number))
+        return real_vector(path, **options)
+
+    patched.setattr(geo_open, "vector", vector)
+
+
+def _catalog_ids(client, token) -> set:
+    """The ids of the datasets the Data Catalog lists for *token*'s account."""
+    listing = client.get("/api/datasets/catalog", headers=auth_headers(token))
+    assert listing.status_code == 200, listing.get_data(as_text=True)
+    return {item["id"] for item in listing.get_json()["items"]}
+
+
+#: An import's file, the layer of it whose read fails, and the error that
+#: read meets: out of the process's open files, of memory, or of the
+#: system's open files.
+LAYER_NOT_READ_NOW = (("gpkg", "lookup", "EMFILE"), ("gpkg", "stops", "ENOMEM"), ("osm.pbf", "lines", "ENFILE"))
+
+
+@pytest.mark.parametrize("isolation", ["off", "on"])
+@pytest.mark.parametrize("suffix, layer, error", LAYER_NOT_READ_NOW)
+def test_an_import_whose_layer_cannot_be_read_now_answers_503_and_imports_nothing(
+    client, user_and_token, tmp_path, monkeypatch, sandbox_calls, isolation, suffix, layer, error,
+):
+    """An import of a GeoPackage or an OpenStreetMap extract whose read of
+    one of its layers meets an open that cannot be made now, raised with its
+    number, with isolation on or off, answers 503 in words that say so, and
+    imports none of the file's layers: the error says nothing of the layer,
+    which an error of another reason leaves out."""
+    import errno
+    import os
+
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork" if isolation == "on" else "off")
+    if suffix == "gpkg":
+        upload = _two_layer_geopackage(tmp_path / "chicago.gpkg").read_bytes()
+    else:
+        upload = (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes()
+    number = getattr(errno, error)
+    _a_layer_read_meets(monkeypatch, layer, number)
+    before = _catalog_ids(client, token)
+    sandbox_calls.clear()
+
+    res = client.post(
+        "/api/datasets/import", headers=auth_headers(token),
+        data={"file": (io.BytesIO(upload), f"chicago.{suffix}")}, content_type="multipart/form-data",
+    )
+    asked = _reads(sandbox_calls)
+
+    assert res.status_code == 503, res.get_data(as_text=True)
+    assert res.get_json()["error"] == f"A file of this read could not be opened now: {os.strerror(number)}"
+    assert _catalog_ids(client, token) == before
+    assert asked == ([("post", "/read", "import." + suffix.replace(".", "_"))] if isolation == "on" else [])
+
+
+@pytest.mark.parametrize("isolation", ["off", "on"])
+@pytest.mark.parametrize("suffix, layer", [("gpkg", "lookup"), ("osm.pbf", "lines")])
+def test_an_import_whose_layer_does_not_read_for_another_reason_leaves_it_out(
+    tmp_path, monkeypatch, sandbox_calls, caplog, isolation, suffix, layer,
+):
+    """A layer of a GeoPackage or an OpenStreetMap extract whose read fails
+    for a reason that may be its own, here an input or output error, is left
+    out of the import, with isolation on or off, and the log names it; the
+    file's other layers are imported."""
+    import errno
+    import logging
+
+    from utk_curio.backend.app.datasets.install.gpkg import convert_gpkg_layers
+    from utk_curio.backend.app.datasets.install.osm_pbf import convert_osm_pbf_layers
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork" if isolation == "on" else "off")
+    caplog.set_level(logging.DEBUG, logger="utk_curio.sandbox.reads.imports")
+    if suffix == "gpkg":
+        upload, convert = _two_layer_geopackage(tmp_path / "chicago.gpkg").read_bytes(), convert_gpkg_layers
+    else:
+        upload, convert = (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes(), convert_osm_pbf_layers
+    whole = [found.name for found in convert(upload, account=None)]
+    _a_layer_read_meets(monkeypatch, layer, errno.EIO)
+
+    made = [found.name for found in convert(upload, account=None)]
+
+    assert layer in whole
+    assert made == [name for name in whole if name != layer]
+    assert any(f"layer {layer}" in record.getMessage() for record in caplog.records)
 
 
 def test_a_combine_whose_read_inbox_copy_cannot_be_written_is_a_read_that_cannot_be_made_now(
