@@ -563,7 +563,8 @@ def test_the_sweep_goes_on_past_an_account_whose_runs_folders_it_cannot_read(con
     cannot be listed, each refused, the sweep keeps each run's folder of the
     first account it could not list, removes the one it listed before (the
     account's own, listed before the guests'), and goes on to the second
-    account, whose run's folder it removes."""
+    account, whose run's folder it removes; its log says it kept the runs'
+    folders of one account it could not read whole."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.runs import kept
 
@@ -580,10 +581,13 @@ def test_the_sweep_goes_on_past_an_account_whose_runs_folders_it_cannot_read(con
     else:
         met = folder_links.cannot_list(monkeypatch, "visitors", number, within=_media())
     listed_first = where == "its-guests-listing"
+    warned = []
+    monkeypatch.setattr(kept.log, "warning", lambda message, *args: warned.append(args))
 
     gone = kept.sweep_kept_media()
 
     assert met, "the sweep met no folder it could not open or list"
+    assert warned == [(1,)], f"the sweep's log did not say it kept the folders of one account: {warned}"
     assert not os.path.lexists(others), "the sweep stopped before the next account's run's folder"
     assert snapshot(guests) == before[guests], "the sweep removed a run's folder it could not list"
     if listed_first:
