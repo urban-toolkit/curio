@@ -443,10 +443,10 @@ def test_a_runs_size_is_not_known_when_a_files_details_cannot_be_read(confined, 
 def test_a_runs_folder_behind_a_link_or_on_another_filesystem_sizes_0_as_its_removal_frees_none_of_it(
     confined, tmp_path, monkeypatch, where,
 ):
-    """A run's size counts nothing of a folder behind a link, where the run's
-    folder belongs or on the way to it, nor of a run's folder on another
-    filesystem: 0, as the removal of the run's output frees none of those
-    bytes. It takes away the link where the run's folder belongs, alone,
+    """A run's size counts none of the bytes of a folder behind a link,
+    where the run's folder belongs or on the way to it, nor of a run's
+    folder on another filesystem: 0, as the removal of the run's output
+    frees none of those bytes. It takes away the link where the run's folder belongs, alone,
     and leaves the folder that link leads to, the folder behind a link on
     the way, and the run's folder on another filesystem as they were."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
@@ -485,8 +485,9 @@ def test_a_runs_folder_behind_a_link_or_on_another_filesystem_sizes_0_as_its_rem
     pytest.param("a-files-details", errno.EACCES, id="a-files-details-refused"),
 ])
 def test_the_sweep_keeps_a_runs_folder_whose_last_write_it_cannot_read(confined, monkeypatch, where, number):
-    """A run's folder nothing names, all in it written 30 days ago but a
-    file in a folder in it, has its last write read as that file's. Read
+    """A run's folder that no output names, whose files and folders were
+    written 30 days ago but for a file in a folder in it, has its last
+    write read as that file's. Read
     while that folder cannot be opened, out of open files, or listed,
     refused, or while that file's details are refused, its last write is
     not known (None), and the sweep keeps the folder whole rather than date

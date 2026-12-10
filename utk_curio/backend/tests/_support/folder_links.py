@@ -259,8 +259,8 @@ def cannot_open(monkeypatch, name, number) -> list:
 def cannot_list(monkeypatch, name, number) -> list:
     """From now on each folder named *name* cannot be listed
     (``exec_folders.Folder.scan``): its listing raises ``OSError`` *number*
-    before it hands out any entry. The paths of the folders whose listing
-    was refused, a list that grows as they are."""
+    as it starts. The paths of the folders whose listing was refused, a list
+    that grows as they are."""
     from utk_curio.sandbox.isolation import exec_folders
 
     listing, met = exec_folders.Folder.scan, []
@@ -278,8 +278,8 @@ def cannot_list(monkeypatch, name, number) -> list:
 class Unreadable:
     """A folder's entry as its listing hands it out (``os.DirEntry``), whose
     call *refused*, ``stat`` for its details or ``is_file`` for its kind,
-    raises ``OSError`` *number* and adds the entry's name to *met*; every
-    other call is the entry's own."""
+    raises ``OSError`` *number* and adds the entry's name to *met*; its
+    other calls and its name are the entry's own (``__getattr__``)."""
 
     def __init__(self, entry, refused, number, met):
         self._entry, self._refused, self._number, self._met = entry, refused, number, met

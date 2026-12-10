@@ -626,11 +626,11 @@ def test_a_cache_whose_folder_or_file_cannot_be_read_takes_no_more_files(confine
     )
 
 
-def test_a_cache_whose_cached_files_cannot_be_read_whole_fetches_nothing(confined, tmp_path, monkeypatch):
+def test_a_cache_whose_cached_files_cannot_be_read_whole_fetches_none_of_its_files(confined, tmp_path, monkeypatch):
     """A cache of a bucket collection's files for an account whose cached
     files fill its cap, while a cached file's details are refused, fetches
-    nothing and is refused with 503, in words that say the size of the
-    account's cached files cannot be read now."""
+    none of its files and is refused with 503, in words that say the size
+    of the account's cached files cannot be read now."""
     from utk_curio.backend.app.discovery.application import cache_collection
     from utk_curio.backend.app.discovery.domain.errors import FolderNotOpenedNow
 

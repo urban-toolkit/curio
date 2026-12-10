@@ -1032,7 +1032,7 @@ def test_a_walk_counts_an_entry_whose_details_it_cannot_read_as_unread(tree, mon
     so does a folder whose details it cannot read, with what is in it, by
     path, as a walk by descriptor reads a folder's details from the folder
     it opened instead. A file gone since its folder was listed is left out
-    and counts nothing."""
+    and not counted unread."""
     name, refused, number, outcomes = UNREADABLE[case]
     if by == "path":
         monkeypatch.setenv("CURIO_ISOLATION", "off")
