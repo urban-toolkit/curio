@@ -144,13 +144,15 @@ def cannot_open_now(exc: BaseException) -> OSError | None:
     bucket's mount gone) that *exc* is, or that it was raised from, during,
     or with among its arguments, as a bucket raises its transport's error
     and the transport its connection's (the walk egress's ``_in_chain``
-    makes); or, made again of its number, one that a failure of that chain
-    keeps as its ``not_opened_now``, as a failure made without the words
-    and the chain of what a request that sent a source's key met keeps it
-    (egress's ``_keys_kept_out``, ``transport.DiscoveryTransportError``),
-    and as the address check's refusal of a lookup this process could not
-    make now carries it (``egress_policy.not_looked_up_now``); None when
-    there is none. This process's fetch of a file that meets one
+    makes), each step of the walk following one of them: the cause, else
+    the context, else the first error among the arguments; or, made again
+    of its number, one that a failure of that walk keeps as its
+    ``not_opened_now``, as a download's failure made again without the key
+    its request sent keeps it (egress's ``_keys_kept_out``,
+    ``transport.DiscoveryTransportError``), and as the address check's
+    refusal of a lookup this process could not make now carries it
+    (``egress_policy.not_looked_up_now``); None when there is none. This
+    process's fetch of a file that meets one
     says nothing of the file: an add fails on it
     (``index_collection._probed``), and a thumbnail answers 503
     (``media._fetched``)."""
@@ -220,8 +222,9 @@ def _read_here(kind, files, options, into):
 def made_file_opened_now():
     """A block that opens the file a read made, or this process's copy of
     it, and reads or writes it: an error of an open that cannot be made now
-    (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files or memory) is
-    raised as a read that cannot be made now is, 503 ``runner-unavailable``
+    (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files or memory, or with
+    a bucket's mount gone) is raised as a read that cannot be made now is,
+    503 ``runner-unavailable``
     (``reads.not_opened_now``), as the sandbox answers for a file a read
     made that it cannot open now to send (``api._streamed``): it says
     nothing of the files the read was to read. Any other error is raised as
