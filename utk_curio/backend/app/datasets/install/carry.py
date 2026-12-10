@@ -632,10 +632,9 @@ def point_paths_at(data_file: Path, target_key: str, *, account=FOR_THE_REQUEST)
     ``saved_rows.MAX_FOOTER_BYTES`` (``saved_rows.holds_text_paths``): a
     file with no ``path`` column of text is left as it is, its rows not
     read. A file with one, or whose footer is past that cap, is read by the
-    read ``carry.paths``, made for *account*
-    as ``reads.read`` makes it, which writes the table with its paths
-    pointed; that table is put in place of the file as a new file renamed
-    over it (:func:`_replaced`). What the read raises is raised; a folder of
+    read ``carry.paths``, made for *account* as ``reads.read`` makes it,
+    which writes the table with its paths pointed; that table is put in
+    place of the file as a new file renamed over it (:func:`_replaced`). What the read raises is raised; a folder of
     this process's own it cannot make for the read, and the table the read
     wrote when it cannot be opened now (``reads.made_file_opened_now``), are
     refused as a read that cannot be made now, 503 ``runner-unavailable``."""
@@ -666,8 +665,9 @@ def point_paths_at(data_file: Path, target_key: str, *, account=FOR_THE_REQUEST)
 
 def _kept_folder(target_key: str) -> str:
     """The folder of the runs' folders in the media folder of the account
-    *target_key* (``media_dirs.derived_root``), named with no filesystem
-    call, for the read ``carry.paths`` to point a copy's rows at."""
+    *target_key*, the one ``media_dirs.derived_root`` names each run's own
+    in, named with no filesystem call, for the read ``carry.paths`` to point
+    a copy's rows at."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
