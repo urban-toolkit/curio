@@ -18,6 +18,10 @@ puts them in its own folder. The app built for that schema logs to the
 process's own output (``LOG_TO_STDOUT``), not to a ``logs/backend.log`` in the
 working folder they share. No test module reads any of these at import, so a
 collection finds the same tests as before.
+
+CI's ``PYTEST_ADDOPTS`` is left out too: its ``--junitxml`` names the unit
+job's own JUnit, and a collection would write its record of what it
+deselected (places.py) over the job's own.
 """
 
 from __future__ import annotations
@@ -36,6 +40,14 @@ COLLECTORS = max(1, min(4, os.cpu_count() or 1))
 #: environment, they follow its own ``CURIO_STATE_DIR``.
 STATE_PATHS = ("DATABASE_URL_TEST", "DATABASE_URL", "CURIO_SHARED_DATA")
 
+#: This job's own options, which a collection does not take.
+JOB_OPTIONS = ("PYTEST_ADDOPTS",)
+
+
+def _inherited() -> dict[str, str]:
+    """This process's environment, less what a collection keeps of its own."""
+    return {key: value for key, value in os.environ.items() if key not in STATE_PATHS + JOB_OPTIONS}
+
 
 def collect(argv: list[str], cwd: Path, env: dict[str, str]) -> list[str]:
     """The test ids a ``pytest --collect-only -q`` process prints.
@@ -45,7 +57,7 @@ def collect(argv: list[str], cwd: Path, env: dict[str, str]) -> list[str]:
     collected nothing.
     """
     with tempfile.TemporaryDirectory(prefix="curio-collect-") as state:
-        environ = {key: value for key, value in os.environ.items() if key not in STATE_PATHS}
+        environ = _inherited()
         environ.update(CURIO_STATE_DIR=state, LOG_TO_STDOUT="1")
         environ.update(env)
         run = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, env=environ)
@@ -63,7 +75,7 @@ def list_parts(argv: list[str], cwd: Path, env: dict[str, str]) -> dict[str, lis
     """
     with tempfile.TemporaryDirectory(prefix="curio-list-") as folder:
         listing = Path(folder) / "parts.json"
-        environ = {key: value for key, value in os.environ.items() if key not in STATE_PATHS}
+        environ = _inherited()
         environ.update(CURIO_STATE_DIR=str(Path(folder) / "state"), LOG_TO_STDOUT="1")
         environ.update(env)
         environ["CURIO_LIST_PARTS"] = str(listing)

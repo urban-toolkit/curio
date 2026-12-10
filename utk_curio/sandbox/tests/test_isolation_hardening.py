@@ -456,14 +456,15 @@ class TestHardenPaths(unittest.TestCase):
 
 
 class TestWindowsIsANoop(unittest.TestCase):
-    """Hardening must not pretend to work where it cannot."""
+    """Hardening must not pretend to work where it cannot: on Windows, as
+    ``sys.platform`` reads there, which the host stands in for."""
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows-specific")
     def test_harden_reports_that_it_skipped(self):
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
-            result = hardening.harden_paths(tmp)
+            with unittest.mock.patch.object(hardening.sys, "platform", "win32"):
+                result = hardening.harden_paths(tmp)
         self.assertEqual(result["skipped"], "not a POSIX host")
         self.assertEqual(result["changed"], [])
 

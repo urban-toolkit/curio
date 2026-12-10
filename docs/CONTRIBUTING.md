@@ -268,6 +268,28 @@ pytest utk_curio/backend/tests/ --ignore=utk_curio/backend/tests/test_frontend
 pytest utk_curio/sandbox/tests/
 ```
 
+#### Tests that need what one CI job has
+
+No test skips on CI: a test that needs what only some CI jobs have carries a
+marker, and a run that cannot give it that deselects it and writes it, with the
+reason, beside its JUnit as `<stem>.deselected.json`
+(`utk_curio/backend/tests/places.py`). The CI report fails a test that no job
+ran.
+
+| Marker | What the test needs | The CI job that runs it |
+|---|---|---|
+| `checkout` | the Dockerfile, compose files and `.nvmrc` of a source checkout | `preview-runner` |
+| `preview_runner` | Chromium, React's UMD build and esbuild | `preview-runner` |
+| `exec_user_stack` | the exec-user stack, which `CURIO_LIVE_SANDBOX_URL` names | `test-exec-user` |
+| `cuda` | a GPU through CUDA; runs only when `-m` names `cuda` | `test-gpu` |
+
+`CURIO_TEST_PLACE=image` declares a run inside the CI image, which leaves out
+`checkout` and `preview_runner`, as the unit job does. Unset, a run in a
+checkout runs both: give the preview runner Chromium (above), the frontend's
+`npm install` and an esbuild that `CURIO_BUILD_ESBUILD` names, or add
+`-m "not preview_runner"`. A marked test that runs where it cannot fails,
+naming what it needs.
+
 #### Tests do not reach the network
 
 The backend suite refuses outbound connections. Loopback is allowed, because the

@@ -46,7 +46,9 @@ runs when *variable* is unset or lists *name*; the others are deselected.
 A run that writes JUnit (``--junitxml``) writes beside it, as
 ``<stem>.deselected.json``, every e2e test it deselected and why, so
 scripts/ci_never_run.py can tell a test that runs in another job from one
-that runs nowhere. A listing (``CURIO_LIST_PARTS``, tests/parts.py) adds the
+that runs nowhere. The rule's composer, the reasons it gives and that record
+are tests/selection.py's, which tests/places.py shares for every other test.
+A listing (``CURIO_LIST_PARTS``, tests/parts.py) adds the
 tests that only test-isolated runs, under ``test-isolated``. The list is drawn
 from the tests as collected, before pytest applies its ``-k`` and ``-m`` (the
 stack's ``-m`` rule drops these very tests), so it cannot follow a ``-k``:
@@ -59,13 +61,13 @@ from __future__ import annotations
 import json
 import os
 import time
-from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 import pytest
 
-from utk_curio.backend.tests import parts, shards
+from utk_curio.backend.tests import parts, selection, shards
+from utk_curio.backend.tests.selection import is_e2e, marker_names, registered_markers
 
 from . import runner_split
 
@@ -104,15 +106,8 @@ MARKERS = {
                               "set, only the names it lists (comma-separated) run (stacks.py)",
 }
 
-#: The root conftest's opt-in marks (tests/conftest.py), by the option that
-#: selects them: a test they leave out is outside every CI job by design.
-ROOT_OPT_IN = (("video", "videos"), ("examples", "examples"), ("live_eval", "live_eval"))
-
-#: Deselection reasons that put a test outside the never-run check: the root
-#: opt-in marks, a workflow a test_workflows test does not name, and a pick.
-NOT_APPLICABLE = ("video", "examples", "live_eval", "only_workflows", "picked")
-
-_E2E_DIR = Path(__file__).resolve().parent
+#: Deselection reasons that put a test outside the never-run check (selection.py).
+NOT_APPLICABLE = selection.NOT_APPLICABLE
 
 
 def kind(environ=os.environ) -> str:
@@ -136,27 +131,17 @@ def left_out(stack: str, environ=os.environ) -> tuple[str, ...]:
 
 def rule(stack: str, environ=os.environ) -> str:
     """The ``-m`` expression a run of this kind of stack adds to the caller's."""
-    terms = [f"not {marker}" for marker in left_out(stack, environ)]
-    if stack in ONLY:
-        terms.insert(0, ONLY[stack])
-    return " and ".join(terms)
+    return selection.rule(left_out(stack, environ), ONLY.get(stack))
 
 
 def compose(existing: str, stack: str, environ=os.environ) -> str:
     """The caller's ``-m``, if any, and this kind of stack's rule."""
-    return " and ".join(([f"({existing})"] if existing else []) + [rule(stack, environ)])
-
-
-def marker_names(item) -> set[str]:
-    return {mark.name for mark in item.iter_markers()}
+    return selection.compose(existing, rule(stack, environ))
 
 
 def left_out_by(markers: set[str], stack: str, environ=os.environ) -> list[str]:
     """Why the rule of this kind of stack leaves out a test that carries *markers*."""
-    found = [f"marker {marker}" for marker in left_out(stack, environ) if marker in markers]
-    if stack in ONLY and ONLY[stack] not in markers:
-        found.append(f"marker not {ONLY[stack]}")
-    return found
+    return selection.left_out_by(markers, left_out(stack, environ), ONLY.get(stack))
 
 
 def why_not_here(markers: set[str], stack: str, environ=os.environ) -> str | None:
@@ -230,15 +215,6 @@ def stack_problem(config: dict | None, stack: str, backend_url: str = "the backe
         problems.append("this stack has guest sign-in off: start it with ALLOW_GUEST_LOGIN=1, "
                         "which the share-link and visitor tests need")
     return "; ".join(problems) or None
-
-
-def is_e2e(item) -> bool:
-    return Path(str(item.path)).resolve().is_relative_to(_E2E_DIR)
-
-
-def registered_markers(config) -> set[str]:
-    """Every marker some plugin or conftest registered (``pytest --markers``)."""
-    return {line.split(":", 1)[0].split("(", 1)[0].strip() for line in config.getini("markers")}
 
 
 def not_picked(item, environ=os.environ) -> bool:
@@ -340,8 +316,7 @@ class Selection:
 
     def reasons(self, config, item) -> list[str]:
         """Every reason this run leaves *item* out, each found on its own."""
-        found = [mark for mark, option in ROOT_OPT_IN
-                 if item.get_closest_marker(mark) is not None and not getattr(config.option, option, False)]
+        found = selection.root_opt_outs(config, item)
         found += [name for name, drops in self.not_applicable.items() if drops(item)]
         if not_picked(item, self._environ):
             found.append("picked")
@@ -356,24 +331,16 @@ class Selection:
     def _only_isolated_runs(self, config, item) -> bool:
         """Whether only test-isolated's stack runs *item* in a CI run."""
         markers = marker_names(item)
-        if any(item.get_closest_marker(mark) is not None and not getattr(config.option, option, False)
-               for mark, option in ROOT_OPT_IN):
+        if selection.root_opt_outs(config, item):
             return False
         return bool(left_out_by(markers, "", self._environ)) \
             and not left_out_by(markers, "isolated", self._environ)
 
     def _write(self, config, deselected: dict) -> None:
         """``<junit stem>.deselected.json`` beside the run's JUnit, from one process."""
-        junit = getattr(config.option, "xmlpath", None)
-        if not junit or (self._environ.get("PYTEST_XDIST_WORKER") or "gw0") != "gw0":
-            return
         runner, part = runner_split.from_environment(self._environ)
-        path = Path(junit)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.with_name(f"{path.stem}.deselected.json").write_text(json.dumps(
-            {"stack": self.stack, "runner": runner, "part": part,
-             "deselected": dict(sorted(deselected.items()))},
-            indent=1) + "\n", encoding="utf-8")
+        selection.write_record(config, {"stack": self.stack, "runner": runner, "part": part},
+                               deselected, self._environ)
 
     def pytest_collection_finish(self, session):
         if self._isolated_only is None or session.testsfailed:

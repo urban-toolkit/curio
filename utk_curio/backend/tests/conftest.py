@@ -117,6 +117,7 @@ os.environ["DATABASE_URL"] = os.environ["DATABASE_URL_TEST"]
 # ---------------------------------------------------------------------------
 
 from . import netguard  # noqa: E402
+from . import places  # noqa: E402
 from ._support import chrome_flags  # noqa: E402
 from .test_frontend.fixtures import *  # noqa: E402,F401,F403
 import pytest  # noqa: E402
@@ -454,8 +455,8 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
-    """Arm the socket guard, and exclude the opt-in marks unless their flag
-    was passed.
+    """Arm the socket guard, add the rule of where the run is (places.py),
+    and exclude the opt-in marks unless their flag was passed.
 
     The exclusions are composed with any ``-m`` the caller gave rather than
     assigned over it, so neither the caller's expression nor another
@@ -486,6 +487,9 @@ def pytest_configure(config):
     # Armed for the whole run: it refuses every host but this machine's.
     netguard.install()
     config.pluginmanager.register(suite_parts.after_deselection(unit_part, unit_listing), "curio-unit-part")
+    # The tests a run here cannot run (a checkout's files, the preview runner,
+    # the exec-user stack, a GPU) are deselected and recorded, never skipped.
+    places.register(config)
     # Imported only when a flag is passed, so an ordinary run never pays for
     # (or is broken by) importing the e2e helper module. Refused off CI.
     mint = getattr(config.option, "mint_baselines", False)

@@ -21,9 +21,11 @@ closes that: it drives the real HTTP API of a stack booted exactly the way
 ``docker-compose.deploy.yml`` boots one, and asserts what the child can and
 cannot reach from the other side of the fork.
 
-It is skipped unless ``CURIO_LIVE_SANDBOX_URL`` names a running sandbox, so it
-is inert during the ordinary unit run (``scripts/test.sh``, which collects this
-whole tree) and only does anything in the ``test-exec-user`` job.
+It is marked ``exec_user_stack``, which a run leaves out unless
+``CURIO_LIVE_SANDBOX_URL`` names a running sandbox
+(``utk_curio/backend/tests/places.py``), so the ordinary unit run
+(``scripts/test.sh``, which collects this whole tree) deselects it, and only
+the ``test-exec-user`` job runs it.
 
 Note the deliberate asymmetry with the unit suites: nothing here reaches into
 the container's filesystem or reads a log. The only channel is the API a node
@@ -70,10 +72,7 @@ OTHER_KEY = "990002"
 
 NODE_TYPE = "curio.builtin/python-computation"
 
-pytestmark = pytest.mark.skipif(
-    not BASE_URL,
-    reason="CURIO_LIVE_SANDBOX_URL is unset; this suite needs a live stack with an execution user",
-)
+pytestmark = pytest.mark.exec_user_stack
 
 
 def _request(path, payload=None, *, method="GET", timeout=180):
