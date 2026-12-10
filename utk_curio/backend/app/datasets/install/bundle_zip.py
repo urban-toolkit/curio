@@ -10,8 +10,10 @@ and a value its ``bundle.json`` holds as a ``{"value": ...}`` file (a list or
 a dict as itself, as a computed bundle keeps one), each read back as
 ``curio_load_data`` reads a bundle's part.
 
-The zip is read through the shared extractor (``common/safe_archive.py``),
-under the caps a Discovery download's archive has (``archives.caps``), and
+The zip is opened and read through the shared extractor
+(``common/safe_archive.py``), its list of members in at most
+``safe_archive.MAX_ZIP_DIRECTORY_BYTES``, under the caps a Discovery
+download's archive has (``archives.caps``), and
 ``bundle.json`` must describe exactly what the zip holds, in at most
 :data:`MAX_MANIFEST_BYTES` bytes and :data:`MAX_BUNDLE_PARTS` parts. A member whose name
 climbs out of the zip or is a link, a part file in a folder, a file it does
@@ -58,13 +60,17 @@ class BundleZipRefused(ValueError):
 
 
 def holds_bundle(zip_bytes: bytes) -> bool:
-    """Whether the zip *zip_bytes* has a ``bundle.json`` at its top."""
+    """Whether the zip *zip_bytes* has a ``bundle.json`` at its top. False
+    for a zip whose list of members ``safe_archive.open_zip`` does not
+    read, which Curio's export never writes."""
     import io
 
+    from utk_curio.backend.app.common import safe_archive
+
     try:
-        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+        with safe_archive.open_zip(io.BytesIO(zip_bytes)) as zf:
             return any(info.filename == BUNDLE_FILE for info in zf.infolist())
-    except (zipfile.BadZipFile, OSError):
+    except (zipfile.BadZipFile, OSError, safe_archive.ArchiveRefused):
         return False
 
 
@@ -169,7 +175,9 @@ def unpack(archive: Path, work: Path) -> dict[str, Any]:
     from utk_curio.common import json_zlib
 
     try:
-        zf = zipfile.ZipFile(archive)
+        zf = safe_archive.open_zip(archive)
+    except safe_archive.ArchiveRefused as exc:
+        raise BundleZipRefused(str(exc)) from exc
     except (zipfile.BadZipFile, OSError) as exc:
         raise BundleZipRefused(f"the zip could not be read ({exc})") from exc
     with zf:
