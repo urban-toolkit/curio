@@ -832,8 +832,10 @@ class VerifiedRounds:
         if not entry.get("hasWidgets") and self.declared is None:
             return None
         held = self._held_widgets()
+        # A reply that declares none reads no template.
         widgets, problems = widget_grammar.content_widgets(
-            entry, self.declared, held, template_widgets(self.user_key, self.project_id, entry),
+            entry, self.declared, held,
+            template_widgets(self.user_key, self.project_id, entry) if self.declared is not None else [],
         )
         code = workflow_spec.content_kind(self.node_type, self.loop_templates) == workflow_spec.CONTENT_KIND_CODE
         alone = bool(problems) and not (entry.get("hasWidgets") and code)

@@ -366,22 +366,23 @@ def content_widgets(entry: dict, raw: object, held: list, template_widgets: list
     :func:`template_problems`, set over *template_widgets*, its template's,
     by name). A node whose template holds no widgets (``hasWidgets``), such
     as a Map Editor, takes none; nor does a chart's or a map's spec, whose
-    document check reads only the widgets its node holds; a name the node
-    holds is refused, since its code reads that one; and the node holds no
-    more than :data:`MAX_WIDGETS` in all. *raw* None declares none."""
-    if raw is None:
-        return [], []
-    written, problems = read_widgets(raw, "widgets")
-    problems = problems or template_problems(written, template_widgets, "widgets")
-    if problems:
-        return [], problems
-    if not written:
+    document check reads only the widgets its node holds: either is told so
+    before any widget's form is judged. A name the node holds is refused,
+    since its code reads that one; and the node holds no more than
+    :data:`MAX_WIDGETS` in all. *raw* None, or an empty list, declares none."""
+    if raw is None or raw == []:
         return [], []
     label = entry.get("label") or entry.get("id")
     if not entry.get("hasWidgets"):
         return [], [agent_text.message("solve.widgets-not-held", label=label)]
     if entry.get("contentKind") == CONTENT_KIND_GRAMMAR:
         return [], [agent_text.message("solve.widgets-in-a-spec", label=label)]
+    written, problems = read_widgets(raw, "widgets")
+    problems = problems or template_problems(written, template_widgets, "widgets")
+    if problems:
+        return [], problems
+    if not written:
+        return [], []
     held_names = {widget.get("name") for widget in held if isinstance(widget, dict)}
     taken = [agent_text.message("solve.widget-held", where=f"widgets[{index}]", widget=widget["name"])
              for index, widget in enumerate(written) if widget["name"] in held_names]
@@ -395,13 +396,14 @@ def content_widgets(entry: dict, raw: object, held: list, template_widgets: list
     return widgets, []
 
 
-def added_to(held: list, declared: list) -> list[dict]:
-    """Each of *declared*, widgets new code declares (:func:`content_widgets`),
-    that a node holding *held* takes as its code lands: one of a name it holds
-    by then, set in its Widgets tab meanwhile, stays the node's own, which the
-    code reads by that name."""
+def taken(held: list, declared: list) -> list[str]:
+    """The names of *declared*, widgets new code declares
+    (:func:`content_widgets`), that a node holding *held* holds already: one
+    it took after the code's declaration was judged, in its Widgets tab or
+    by another writer. That widget stays the node's own, so the code, which
+    declared its own, does not land (``dataflow_docs.write``'s ``tied``)."""
     names = {widget.get("name") for widget in held if isinstance(widget, dict)}
-    return [dict(widget) for widget in declared if isinstance(widget, dict) and widget.get("name") not in names]
+    return [widget["name"] for widget in declared if isinstance(widget, dict) and widget.get("name") in names]
 
 
 def with_values(widgets: list[dict], values: dict) -> list[dict]:

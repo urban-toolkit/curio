@@ -346,6 +346,11 @@ params.content exceeds the content size bound
 {problems}
 Nothing was written. A value another node gives arrives on the input circle its edge reaches (input_0, input_1, ...): read it there, since a widget's chip names only a widget of this node. Otherwise use a widget or selection tag this node has, or ask the user to add one in the node's Widgets tab. A new widget also comes with the code its node's Solve writes, which declares it, or with a plan's or node.create's "widgets". A scenario chip goes in the spec of the chart or map that draws it.
 
+## mint.content-references-no-widgets
+
+{problems}
+Nothing was written. A {label} node has no Widgets tab, though a line above may name one: it holds no widgets, so its code reads none. A value another node gives arrives on the input circle its edge reaches (input_0, input_1, ...): read it there, or write the value in the code. A scenario chip goes in the spec of the chart or map that draws it.
+
 ## mint.create-references
 
 {problems}
@@ -378,6 +383,14 @@ Its new nodes hold these widgets and no others: {widgets}.
 ## change.changed-meanwhile
 
 node {node_id} took other code while you worked, so it keeps that code and nothing changed: read it again and write from what it holds now
+
+## change.widget-taken-meanwhile
+
+node {node_id} took a widget named {widget} while you worked, so it keeps that widget and nothing changed: read it again, and write code that reads that widget instead of declaring it
+
+## change.node-removed-meanwhile
+
+node {node_id} was removed while you worked, so nothing changed: read the dataflow again and write from what it holds now
 
 ## change.person-editing
 
@@ -1894,7 +1907,7 @@ widgets: a {label} node holds no widgets: it has no Widgets tab, so its code rea
 
 ## solve.widgets-in-a-spec
 
-widgets: a {label} node's spec declares no widgets: it reads only those its node holds, which a plan declares. Answer with the spec alone, and write the value in it or read a widget its node holds
+widgets: a {label} node's spec declares no widgets: it reads only those its node holds, which a plan or its Widgets tab gives it. Answer with the spec alone, and write the value in it or read a widget its node holds
 
 ## solve.url-evidence-composed
 

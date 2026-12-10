@@ -500,7 +500,8 @@ def _write_empty_node(user_key, project_id, node_id, candidate: str, *, actor=No
     parity with the Dataflow Builder's Solve; a node that gained content meanwhile, before this
     read or before its write (``dataflow_docs.write``'s refusal), is left alone. *actor*: who
     writes it. *widgets*, those the code declares, land with it in the same write or not at all
-    (``tied``)."""
+    (``tied``): a node that took a widget of one of their names meanwhile is left alone too, as
+    is one removed meanwhile."""
     try:
         fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
         target = next(
@@ -508,14 +509,16 @@ def _write_empty_node(user_key, project_id, node_id, candidate: str, *, actor=No
              if isinstance(n, dict) and n.get("id") == node_id), None,
         )
         if target is not None and not str(target.get("content") or "").strip():
-            target["content"] = candidate
+            declared = [dict(widget) for widget in widgets or () if isinstance(widget, dict)]
             metadata = target.get("metadata") if isinstance(target.get("metadata"), dict) else {}
-            added = widget_grammar.added_to(metadata.get("widgets") or [], list(widgets or ()))
-            if added:
-                target["metadata"] = {**metadata, "widgets": [*(metadata.get("widgets") or []), *added]}
+            if widget_grammar.taken(metadata.get("widgets") or [], declared):
+                return False
+            target["content"] = candidate
+            if declared:
+                target["metadata"] = {**metadata, "widgets": [*(metadata.get("widgets") or []), *declared]}
             written = dataflow_docs.write(
                 user_key, project_id, fresh, actor or dataflow_docs.by_agent(None, user_key, "solve"),
-                tied=(node_id,) if added else (),
+                tied=(node_id,),
             )
             return not written.refused
     except Exception:
@@ -614,7 +617,8 @@ def _conclude(user_key, project_id, attachment_id, session_id, spec, node, label
             if written else
             f"Solved {label!r}: the code ran successfully, but {held_by} is editing the node, so nothing was written."
             if held_by else
-            f"Solved {label!r}: the code ran successfully, but the node gained content meanwhile, so nothing was written."
+            f"Solved {label!r}: the code ran successfully, but the node changed meanwhile, so nothing was written: "
+            "it gained content or a widget the code declares, or was removed."
         )
         card_kind = "result"
     elif verdict == "pass":

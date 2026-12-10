@@ -88,6 +88,10 @@ log = logging.getLogger(__name__)
 #: Why a node Solve wrote keeps its own code: it took other code, someone's
 #: edit, after the wave read it (``dataflow_docs.write``'s refusal).
 CHANGED_MEANWHILE = "its code changed while Solve worked on it; that code stays"
+#: Why a node Solve solved is left as it was: it took a widget of a name its
+#: code declares, someone's, after Solve judged the declaration
+#: (``widget_grammar.taken``); that widget stays the node's own.
+WIDGET_TAKEN = "it took a widget named {name} while Solve worked on it, which its code declared too; that widget stays"
 #: Why a node Solve solved is left as it was: someone other than whoever asked
 #: was still in it when the wait for them ended (:meth:`SolveBatch._wave_held`).
 PERSON_EDITING = "{name} was editing it, so Solve wrote nothing there"
@@ -901,9 +905,11 @@ class SolveBatch:
     def apply_contents(self, spec_doc: dict) -> tuple:
         """Write every solved content not yet persisted into *spec_doc*,
         re-guarded against the CURRENT nodes (deleted → skipped; a user edit
-        wins), with the widgets it declares. Shared by the per-wave persist
-        and the final one (dev/118). Returns the ids of the nodes given
-        widgets, whose write lands them only with the code (``tied``)."""
+        wins, and so does a widget of a name the code declares, which the
+        node took meanwhile: :data:`WIDGET_TAKEN`), with the widgets it
+        declares. Shared by the per-wave persist and the final one (dev/118).
+        Returns the ids of the nodes given widgets, whose write lands them
+        only with the code (``tied``)."""
         current_nodes = {
             n.get("id"): n
             for n in (spec_doc.get("dataflow") or {}).get("nodes") or []
@@ -921,11 +927,15 @@ class SolveBatch:
             if self.holds_content(node):
                 self.results[item["nodeId"]] = {"status": "skipped"}  # user edit wins
                 continue
-            node["content"] = item["content"]
+            declared = [dict(widget) for widget in item.get("widgets") or [] if isinstance(widget, dict)]
             metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
-            added = widget_grammar.added_to(metadata.get("widgets") or [], item.get("widgets") or [])
-            if added:
-                node["metadata"] = {**metadata, "widgets": [*(metadata.get("widgets") or []), *added]}
+            names = widget_grammar.taken(metadata.get("widgets") or [], declared)
+            if names:
+                self.results[item["nodeId"]] = {"status": "skipped", "reason": WIDGET_TAKEN.format(name=names[0])}
+                continue
+            node["content"] = item["content"]
+            if declared:
+                node["metadata"] = {**metadata, "widgets": [*(metadata.get("widgets") or []), *declared]}
                 tied.append(item["nodeId"])
         return tuple(tied)
 

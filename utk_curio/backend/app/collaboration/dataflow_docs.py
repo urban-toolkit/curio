@@ -2280,8 +2280,9 @@ def write(user_key: str, project_id: str, spec: Live, actor: Actor, *,
       those ids before the file is written, so the writer can say so in the
       sections it writes beside the doc. The metadata of a node *tied* names,
       its widgets among it, lands only with that node's code, in the same
-      transaction: refused, the node keeps both. Any other change lands as a
-      person's does.
+      transaction: refused, the node keeps both. A tied node is refused too
+      where it took a widget of a name the writer adds, or was removed, after
+      the writer read it. Any other change lands as a person's does.
     * A connection the writer drew lands only where the doc still holds both
       its ends, checked in the same transaction: one to a node someone
       removed after the writer read the dataflow is taken out there, and is
@@ -2623,7 +2624,7 @@ def _write(user_key: str, project_id: str, base: dict, mine, actor: Actor, *,
                 _tell(notices)
                 if refused:
                     for node_id in refused:
-                        logger.info("dataflow %s: node %s's code changed while %s worked; the doc's stays",
+                        logger.info("dataflow %s: node %s changed while %s worked; the doc's stays",
                                     project_id, node_id, actor.what or actor.kind)
                     if on_refused is not None:
                         on_refused(refused)

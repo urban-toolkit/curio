@@ -653,7 +653,9 @@ def apply_dataflow(doc: Doc, base: dict, target: dict, *, checked: Iterable[str]
     where the doc then holds *target*'s code for it: what a writer declares
     with code lands with that code or not at all. Where the doc holds other
     code, a change of that metadata is refused, and the node's id is
-    returned too, even where the writer left the code as it was. A field of
+    returned too, even where the writer left the code as it was; so is a
+    tied node's change that adds a widget of a name the node took since,
+    and one of a tied node someone removed since, which stays out. A field of
     the dataflow *checked* names, such as its goal, changes the same way as
     code: only while the doc still holds *base*'s value. The names of those
     the doc changed too, and keeps, are added to *kept*. Only a field the
@@ -675,12 +677,14 @@ def apply_dataflow(doc: Doc, base: dict, target: dict, *, checked: Iterable[str]
                 continue
             place = _DATAFLOW.get(name)
             if place == NODES:
+                nodes = doc.get("nodes", type=Map)
                 _apply_entries(
-                    fields, name, doc.get("nodes", type=Map), doc.get("nodeOrder", type=Array),
+                    fields, name, nodes, doc.get("nodeOrder", type=Array),
                     old, new, key=_NODE_ID, build=_node_map,
                     change=lambda entries, node_id, was, now: _change_node(
                         entries[node_id], node_id, was, now, refused, tied=node_id in tied),
                 )
+                refused.extend(_tied_and_gone(nodes, tied, old, new))
             elif place == EDGES:
                 _apply_entries(
                     fields, name, doc.get("edges", type=Map), doc.get("edgeOrder", type=Array),
@@ -797,7 +801,9 @@ def _change_node(node: Any, node_id: str, was: dict, now: dict, refused: list[st
     changes as :func:`_change_code` says; *tied*, its metadata changes only
     where the doc then holds *now*'s code, and a change of it is refused
     elsewhere, as a code change is, even where the writer left the code as
-    it was."""
+    it was. A tied change that adds a widget of a name the node holds by
+    then, one someone gave it after the writer read it, is refused too:
+    neither its code nor its metadata lands, and the node keeps its own."""
     if not isinstance(node, Map):
         return
     for name in dict.fromkeys([*was, *now]):
@@ -815,12 +821,42 @@ def _change_node(node: Any, node_id: str, was: dict, now: dict, refused: list[st
         new = {member: now[field] for member, field in members.items() if field in now}
         if not same(old, new):
             _set(node, group, new or MISSING)
+    if tied:
+        adds = _widget_names(_field(now, _NODE_METADATA)) - _widget_names(_field(was, _NODE_METADATA))
+        if adds & _widget_names(_metadata_out(node, _keys(node))):
+            refused.append(node_id)  # the node took a widget of a name the writer adds, which stays its own
+            return
     _change_code(node, node_id, _field(was, _CONTENT), _field(now, _CONTENT), refused)
     if tied and not same(_code_held(node), _field(now, _CONTENT)):
         if node_id not in refused and not same(_field(was, _NODE_METADATA), _field(now, _NODE_METADATA)):
             refused.append(node_id)  # the doc holds other code, which the metadata was not written for
         return
     _change_metadata(node, _field(was, _NODE_METADATA), _field(now, _NODE_METADATA))
+
+
+def _widget_names(metadata: Any) -> set[str]:
+    """The names of the widgets a node's Trill *metadata* lists."""
+    if not isinstance(metadata, dict):
+        return set()
+    return {
+        widget[_WIDGET_NAME]
+        for name, widgets in metadata.items() if _METADATA.get(name) == WIDGETS and isinstance(widgets, list)
+        for widget in widgets if isinstance(widget, dict) and isinstance(widget.get(_WIDGET_NAME), str)
+    }
+
+
+def _tied_and_gone(nodes: Map, tied: frozenset, base: Any, target: Any) -> list[str]:
+    """The nodes *tied* names that the writer changed from *base* to
+    *target*, two Trill node lists, and that the doc no longer holds: someone
+    removed each after the writer read it, so nothing of its change landed."""
+    if not tied:
+        return []
+    was = dict(_keyed(base, _NODE_ID) or ()) if base is not MISSING else {}
+    now = dict(_keyed(target, _NODE_ID) or ()) if target is not MISSING else {}
+    return [
+        node_id for node_id in sorted(tied)
+        if node_id in was and node_id in now and not same(was[node_id], now[node_id]) and node_id not in nodes
+    ]
 
 
 def _code_held(node: Map) -> Any:

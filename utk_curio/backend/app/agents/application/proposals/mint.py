@@ -700,8 +700,13 @@ def _mint_node_content_write(
     # could never mend the node; a Solve's code declares its own.
     unresolved = agents_grounding._reference_problems(proposed, current, engine, chips)
     if unresolved:
+        # A node whose template holds no widgets has no Widgets tab: no one
+        # gives it one, and Solve declares none on it.
+        no_widgets = entry is not None and not entry.get("hasWidgets")
         return agents_tool_rounds._refuse_params(
-            agent_text.message("mint.content-references", problems="\n".join(unresolved))
+            agent_text.message("mint.content-references-no-widgets", problems="\n".join(unresolved),
+                               label=entry.get("label") or node.get("type"))
+            if no_widgets else agent_text.message("mint.content-references", problems="\n".join(unresolved))
         )
     verdict, refusal = agents_grounding._gate_generated_content(
         user_key, project_id, loop_ctx,
