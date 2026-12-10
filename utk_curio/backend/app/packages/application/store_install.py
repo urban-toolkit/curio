@@ -689,7 +689,11 @@ def _take_back(user_key: str, dir_name: str) -> None:
     asked for the cleanup is the one the caller raises. An overlay whose
     lock cannot be taken stays, and the pin and the seed record still go
     (``backend_runtime.remove_backend_residue``, ``test_user_node_envs.py``'s
-    ``TestAnOverlayWhoseLockCannotBeTaken``)."""
+    ``TestAnOverlayWhoseLockCannotBeTaken``). Where that overlay is one the
+    add built for a package it copied before the one that failed, it stays
+    after the package's copy goes, until the add is tried again: a retry
+    that fails again takes it back, and one that lands keeps it as the
+    overlay of the package's new copy (``TestAnOverlayAnAddsTakeBackLeft``)."""
     try:
         shutil.rmtree(package_dir(user_key, dir_name), ignore_errors=True)
         packages_backend_runtime.remove_backend_residue(user_key, dir_name)
@@ -843,21 +847,31 @@ def remove_package(user_key: str, dir_name: str) -> None:
     taken, a 503 (:data:`PACKAGE_NOT_REMOVED`) says so, and the package, its
     residue and its libraries stay for a later removal, which takes back
     those libraries (``test_user_node_envs.py``'s
-    ``TestAnOverlayWhoseLockCannotBeTaken``)."""
+    ``TestAnOverlayWhoseLockCannotBeTaken``). So is where node code imports
+    the package's libraries from, when it has libraries, until they are
+    taken back (``libraries.holding_for_a_take_back``): when that lock
+    cannot be taken, a 503 (``libraries.NOT_REMOVED``) says so, and the
+    package and its libraries stay for a later removal, which takes them
+    back (``TestARemovalWhoseLibrariesCannotBeLocked``). A package the store
+    does not hold answers 404 before either lock is taken, and leaves no
+    lock file of its overlay (``TestRemovingAPackageTheStoreDoesNotHold``)."""
     if dir_name.startswith(f"{BUILTIN_PACKAGE_ID}@"):
         raise PackageServiceError(f"{BUILTIN_PACKAGE_ID} is built-in and cannot be uninstalled", 400)
     # Read before its files go.
     its_libraries = packages_libraries.node_libraries_of(user_key, dir_name)
-    with contextlib.ExitStack() as held:
-        hold = packages_backend_runtime.holding_the_overlay(user_key, dir_name)
-        try:
-            held.enter_context(hold)
-        except OSError as exc:
-            raise PackageServiceError(PACKAGE_NOT_REMOVED.format(dir_name=dir_name, error=exc), 503) from exc
-        if not uninstall_package(user_key, dir_name):
-            raise PackageServiceError("package not installed", 404)
-        packages_backend_runtime.remove_backend_residue(user_key, dir_name)
-    packages_libraries.take_back_after_a_removal(user_key, its_libraries)
+    if not package_dir(user_key, dir_name).exists():
+        raise PackageServiceError("package not installed", 404)
+    with packages_libraries.holding_for_a_take_back(user_key, dir_name, its_libraries):
+        with contextlib.ExitStack() as held:
+            hold = packages_backend_runtime.holding_the_overlay(user_key, dir_name)
+            try:
+                held.enter_context(hold)
+            except OSError as exc:
+                raise PackageServiceError(PACKAGE_NOT_REMOVED.format(dir_name=dir_name, error=exc), 503) from exc
+            if not uninstall_package(user_key, dir_name):
+                raise PackageServiceError("package not installed", 404)
+            packages_backend_runtime.remove_backend_residue(user_key, dir_name)
+        packages_libraries.take_back_after_a_removal(user_key, its_libraries)
 
 
 def archive_file_for_download(user_key: str, dir_name: str) -> tuple[Path, Callable[[], None]]:
