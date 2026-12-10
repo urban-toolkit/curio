@@ -34,13 +34,21 @@ import uuid
 
 import pytest
 
-SANDBOX_URL = os.environ.get("CURIO_LIVE_SANDBOX_URL", "").rstrip("/")
 BACKEND_URL = os.environ.get("CURIO_E2E_BACKEND_URL", "").rstrip("/")
 
-pytestmark = pytest.mark.skipif(
-    not (SANDBOX_URL and BACKEND_URL),
-    reason="needs the exec-user stack (CURIO_LIVE_SANDBOX_URL and CURIO_E2E_BACKEND_URL)",
-)
+#: The exec-user stack, which a run leaves out unless CURIO_LIVE_SANDBOX_URL
+#: names its sandbox (utk_curio/backend/tests/places.py).
+pytestmark = pytest.mark.exec_user_stack
+
+
+@pytest.fixture(autouse=True)
+def _the_stacks_backend():
+    """Every test here calls the stack's backend: one that runs without
+    ``CURIO_E2E_BACKEND_URL`` fails, naming it."""
+    if not BACKEND_URL:
+        pytest.fail("CURIO_E2E_BACKEND_URL is unset: these tests call the exec-user stack's backend",
+                    pytrace=False)
+
 
 SURVEY = "data.curio.storage-survey"
 CODE = "curio.builtin/python-computation"
