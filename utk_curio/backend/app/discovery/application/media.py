@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
 import os
 import shutil
 import tempfile
@@ -46,6 +47,8 @@ from utk_curio.backend.app.discovery.domain.errors import (
 )
 from utk_curio.backend.app.discovery.infrastructure import media_dirs
 from utk_curio.sandbox.reads.media import sniff  # noqa: F401 - sniff is media's API too
+
+logger = logging.getLogger(__name__)
 
 #: A remote image is fetched whole to draw its thumbnail, up to this size.
 MAX_REMOTE_THUMB_SOURCE_BYTES = 64 * 1024 * 1024
@@ -439,8 +442,13 @@ def thumbnail(service, found: Located, *, variant: str = "thumb") -> Path:
     holds that run's (:func:`_locate_derived`): one id names a file in each
     run's folder, and two runs' thumbnails of it never take each other's
     place. They go with the run's folder (``media_dirs.forget_kept``). The
-    media cache's folders are this server's own
-    (:func:`_made_for_its_picture`)."""
+    media cache's folders and the picture's file are this server's own
+    (:func:`_made_for_its_picture`), though its look for a picture kept
+    there raises its error as it is (``Path.is_file``). Once the new picture
+    is kept, an older picture of the file there that cannot be removed
+    stays, and the log says so: the new picture answers
+    (``test_media_reads.py``'s
+    ``test_a_thumbnail_whose_older_picture_cannot_be_removed_answers_with_its_new_picture``)."""
     from utk_curio.sandbox.util.collections import DERIVED_ID_RE
 
     _drawn_kind(found, variant)
@@ -464,9 +472,14 @@ def thumbnail(service, found: Located, *, variant: str = "thumb") -> Path:
     if target.is_file():
         return target
     _render(found, variant, target, account=_drawn_for(service, found))
-    for stale in cache.glob(f"{found.row.file_id}-{variant}-*.jpg"):
-        if stale != target:
-            stale.unlink(missing_ok=True)
+    try:
+        for stale in cache.glob(f"{found.row.file_id}-{variant}-*.jpg"):
+            if stale != target:
+                stale.unlink(missing_ok=True)
+    except OSError:
+        # The picture drawn is kept and answers; an older one stays.
+        logger.warning("The picture of %s is kept, and an older one of it in the media cache could not be removed",
+                       found.row.relpath, exc_info=True)
     return target
 
 

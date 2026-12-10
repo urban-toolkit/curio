@@ -875,6 +875,48 @@ def test_a_thumbnail_whose_picture_cannot_be_kept_answers_503(
     assert not list(cache.glob("*.part")), "a part of the picture was left in the media cache"
 
 
+@pytest.mark.parametrize("error", ("EBUSY", "EACCES"))
+def test_a_thumbnail_whose_older_picture_cannot_be_removed_answers_with_its_new_picture(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, caplog, error,
+):
+    """With isolation off, a thumbnail drawn of a file whose older picture,
+    drawn before, is in the backend's media cache and cannot be removed once
+    the new one is kept, here a file in use or one it may not remove,
+    answers 200 with the new picture, which the cache keeps; the older
+    picture stays, and the log says it could not be removed."""
+    import errno
+    import logging
+
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    user, _token = user_and_token
+    number = getattr(errno, error)
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
+    )
+    cache = media_dirs.media_cache_dir(str(user.id), dataset["id"])
+    older = cache / f"{row['file_id']}-thumb-0000000000.jpg"
+    older.write_bytes(b"\xff\xd8\xff an older picture")
+    real_unlink = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.parent == cache and self.name.startswith(f"{row['file_id']}-thumb-"):
+            raise OSError(number, os.strerror(number), str(self))
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    caplog.set_level(logging.WARNING, logger="utk_curio.backend.app.discovery.application.media")
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert (res.status_code, res.mimetype) == (200, "image/jpeg"), res.data[:300]
+    kept = [path for path in cache.glob(f"{row['file_id']}-thumb-*.jpg") if path != older]
+    assert len(kept) == 1 and kept[0].read_bytes() == res.data, kept
+    assert older.read_bytes() == b"\xff\xd8\xff an older picture"
+    assert any("could not be removed" in record.getMessage() for record in caplog.records), caplog.text
+
+
 @pytest.mark.parametrize("error", ("ENOSPC", "EACCES"))
 def test_a_thumbnail_whose_read_inbox_folder_cannot_be_made_answers_503(
     client, auth, app, discovery_dir, tmp_path, monkeypatch, error,
