@@ -57,6 +57,14 @@ _CLIENT_DISCOVERY_KEYS = ("sourceId", "sourceName", "resourceId", "resourceUrl")
 #: one the dataflow lists and the editor reads.
 OWNERS_DATASET_PUBLISH_REFUSAL = "Only the dataflow's owner can publish this dataset."
 
+#: What a delete answers, with 503, when what Curio made from the dataset's
+#: files could not be removed (``media_dirs.forget_media``): nothing of the
+#: dataset was deleted, and a later delete can.
+MEDIA_NOT_REMOVED = (
+    "This dataset cannot be deleted now: the files Curio made from it could not be removed, "
+    "and nothing of it was deleted."
+)
+
 
 def _bundle_files(bundle: Path) -> list[tuple[Path, Path]]:
     """The files the bundle at the real path *bundle* is published as, each
@@ -2133,7 +2141,13 @@ class CatalogMutations:
         account yet (``media_dirs.handed_over``), with 409, in words that say
         so, before anything goes: what Curio made of a collection's files in
         that folder goes with the dataset (``media_dirs.forget_media``), and
-        no sweep removes it once the dataset is gone.
+        no sweep removes it once the dataset is gone. Those files go first,
+        before anything else of the dataset: when their removal fails, nothing
+        of the dataset goes, and the delete is refused with 503 in words that
+        say so (:data:`MEDIA_NOT_REMOVED`); a later delete takes what of them
+        went already as removed. A delete the unpublish then refuses (403)
+        leaves the dataset as it was but for those files. What a request made
+        from its files while the delete ran goes once its folder has gone.
         """
         if self.user is None:
             raise DatasetCatalogError("Authorization required", 401)
@@ -2147,6 +2161,18 @@ class CatalogMutations:
         user_key = self._paths._user_key()
         if not media_dirs.handed_over(user_key):
             raise DatasetCatalogError(f"This dataset cannot be deleted now: {media_dirs.HANDING_OVER}.", 409)
+        # A collection's thumbnails, cached bucket files and derived frames go
+        # first, never the files in its source: when they cannot, nothing of
+        # the dataset goes, and a later delete tries again.
+        from utk_curio.backend.app.common.safe_paths import PathTraversalError
+
+        try:
+            media_dirs.forget_media(user_key, dataset_id)
+        except PathTraversalError:
+            pass  # a name no dataset has, so Curio made nothing from one: the delete finds nothing
+        except Exception as exc:  # noqa: BLE001 - nothing of the dataset went
+            logger.warning("Could not remove media made from %s", dataset_id, exc_info=True)
+            raise DatasetCatalogError(MEDIA_NOT_REMOVED, 503) from exc
         # The nodes whose saved output it holds, read before its folder goes.
         producers = _computed_producers(user_key, dataset_id)
 
@@ -2253,8 +2279,8 @@ class CatalogMutations:
                 _drop_beside(user_datasets_dir(user_key), f".{dataset_id}@", _ASIDE)
 
         if deleted_any:
-            # A collection's thumbnails, cached bucket files and derived
-            # frames; never the files in its source.
+            # What a request made from its files while the delete ran, now
+            # that its folder has gone: the rest went first.
             from utk_curio.backend.app.discovery.infrastructure.media_dirs import forget_media
 
             try:
