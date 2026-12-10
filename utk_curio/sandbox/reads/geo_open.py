@@ -20,11 +20,14 @@ layer's value names its own, and the transform between two of Curio's own
 process.
 
 The JSON of a node's list or dict output is parsed by ``util/parsers.py``
-and by the JSON reads of ``reads/kinds.py``, each after :func:`require` of
-the kind ``json``, and, up to 1 MiB, by ``util/staging.py`` to tell an
-outputs wrapper (``staging.WRAPPER_PARSED_HERE``). Only the sandbox's own
-isolation holds the parse :func:`require` marks to a read's process
-(:data:`SANDBOX_ONLY`).
+and by the JSON reads of ``reads/kinds.py``, a saved output's rows the read
+``media.refs`` reads among them (``reads/saved_rows.py``), each after
+:func:`require` of the kind ``json``, and, up to 1 MiB, by
+``util/staging.py`` to tell an
+outputs wrapper (``staging.WRAPPER_PARSED_HERE``). A GeoJSON dataset the
+read ``dataset.count`` counts is parsed after it too (``reads/counts.py``).
+Only the sandbox's own isolation holds the parse :func:`require` marks to a
+read's process (:data:`SANDBOX_ONLY`).
 """
 from __future__ import annotations
 
@@ -40,8 +43,9 @@ IN_A_CHILD = frozenset({"raster", "bundle", "geoframe", "vector", "crs", "json",
 #: in a child only: the JSON of a node's output. Of a dataset saved from
 #: one, the backend's preview and zip are reads of the sandbox
 #: (``json.preview``, which hands it a page of at most 16 MiB, and
-#: ``bundle.zip``), and its row count reads the dataset's bytes alone
-#: (``common/json_bytes.json_items``).
+#: ``bundle.zip``), its row count is the read ``dataset.count``, which reads
+#: the dataset's bytes alone (``common/json_bytes.json_items``), and the
+#: media URLs its rows hold are the read ``media.refs``.
 SANDBOX_ONLY = frozenset({"json"})
 
 #: The coordinate system autk-db keeps every layer in (World Mercator).
