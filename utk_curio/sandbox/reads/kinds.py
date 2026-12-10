@@ -332,14 +332,18 @@ def geo_geojson(values, options, folder):
     GeoJSON, its object columns decoded first (``restore_parquet_sidecar``),
     answered ``{"geo": true}``. A file geopandas does not read, or that has
     no active geometry column, is answered ``{"geo": false}`` with no file:
-    Export writes it as CSV."""
-    from utk_curio.sandbox.reads import GEOJSON_FILE, geo_open
+    Export writes it as CSV. A file that cannot be opened now
+    (``reads.CANNOT_OPEN_NOW``) says nothing of it: that error is raised, as
+    a read that cannot be made now (``reads.refusal_of``)."""
+    from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, GEOJSON_FILE, geo_open
     from utk_curio.sandbox.util.codec import active_geometry_name
     from utk_curio.sandbox.util.parsers import finite_geojson, restore_parquet_sidecar
 
     try:
         frame = geo_open.geoframe(values[0])
-    except Exception:  # noqa: BLE001 - not geospatial, no geo metadata: Export writes CSV
+    except Exception as exc:  # noqa: BLE001 - not geospatial, no geo metadata: Export writes CSV
+        if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
+            raise
         return {"geo": False}, []
     # A GeoParquet file can still have no *active* geometry column. There is
     # no GeoJSON to write in that case (``to_json`` would raise).

@@ -24,10 +24,12 @@ parsed here, a sandbox whose isolation is on reads no stored list or dict
 itself, a read takes its file open without following a link, and a read of
 a file it names by its path that cannot be staged now is refused 503, one
 that cannot be opened for a reason of its own 404, while a node run's is
-left out of its mapping. The tests from
+left out of its mapping; with isolation off, such a read whose open of its
+file cannot be made now is refused 503, while any other error of that open
+keeps its answer. The tests from
 test_a_route_that_would_open_a_raster_itself_answers_an_error to
-test_a_node_runs_file_that_cannot_be_staged_is_left_out_of_its_mapping need
-no zygote.
+test_a_read_by_path_whose_open_fails_for_a_reason_of_its_own_keeps_its_answer_with_isolation_off
+need no zygote.
 
 The last tests take each route that reads a node's list or dict output: with
 isolation on, none parses any of it in the server's own process, and each
@@ -1521,6 +1523,104 @@ def test_a_node_runs_file_that_cannot_be_staged_is_left_out_of_its_mapping(works
     run.mkdir()
 
     assert staging.stage_dataset_paths({"cells": str(source)}, run) == {}
+
+
+#: The file each read below names by its path, and the read's options.
+READS_BY_PATH = {"json.preview": ("rows.json", {"rowLimit": 50}), "geo.geojson": ("cells.parquet", {})}
+
+
+def _a_read_here_whose_open_meets(workspace, monkeypatch, kind, number):
+    """The read *kind* of a file it names by its path, made with isolation
+    off, so in this process, whose open of that file meets the error
+    *number*: a JSON dataset's preview opens it with Python, which names the
+    file in its error, and Export's GeoJSON with Arrow, which names it in
+    its words alone (``geo_open.geoframe``). Every other file is opened as
+    it was. Returns the status, code and words of the refusal it raised,
+    else its answer."""
+    import pathlib
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import geo_open
+
+    monkeypatch.setattr(api, "_isolation_state", False)
+    name, options = READS_BY_PATH[kind]
+    source = workspace / name
+    if kind == "geo.geojson":
+        _a_geo_table().to_parquet(source)
+
+        def as_arrow_raises(path, **_options):
+            detail = f"[errno {number}] {os.strerror(number)}"
+            raise OSError(number, f"Failed to open local file '{path}'. Detail: {detail}")
+
+        monkeypatch.setattr(geo_open, "geoframe", as_arrow_raises)
+    else:
+        source.write_text('[{"stop": "alpha"}]', encoding="utf-8")
+        real_open = pathlib.Path.open
+
+        def opened(self, *args, **kwargs):
+            if self.name == name:
+                raise OSError(number, os.strerror(number), str(self))
+            return real_open(self, *args, **kwargs)
+
+        # The store's reader of a list or dict opens the file first.
+        monkeypatch.setattr(pathlib.Path, "open", opened)
+    try:
+        result = reads.read(kind, [reads.file(source)], options)
+    except reads.ReadRefused as refused:
+        return refused.status, refused.code, str(refused)
+    try:
+        return result.json
+    finally:
+        result.close()
+
+
+@pytest.mark.parametrize("error", ["EMFILE", "ENFILE", "ENOMEM", "ENOTCONN"])
+@pytest.mark.parametrize("kind", list(READS_BY_PATH))
+def test_a_read_by_path_whose_file_cannot_be_opened_now_is_refused_503_with_isolation_off(
+    workspace, monkeypatch, kind, error,
+):
+    """With isolation off, a read of a file it names by its path opens the
+    file in this process. An open that cannot be made now, out of open
+    files or memory, or a bucket's mount gone, is refused as a read that
+    cannot be made now, 503 ``runner-unavailable``, as it is with isolation
+    on, in words that say why and name no folder: Export's read of a
+    GeoParquet file it could not open now does not answer it as a file
+    geopandas does not read, which Export sends as CSV."""
+    import errno
+
+    number = getattr(errno, error)
+
+    answered = _a_read_here_whose_open_meets(workspace, monkeypatch, kind, number)
+
+    said = "rows.json could not be opened now: " if kind == "json.preview" else (
+        "A file of this read could not be opened now: "
+        f"Failed to open local file 'cells.parquet'. Detail: [errno {number}] "
+    )
+    assert answered == (503, "runner-unavailable", said + os.strerror(number))
+
+
+@pytest.mark.parametrize("error", ["EIO", "EACCES"])
+@pytest.mark.parametrize("kind", list(READS_BY_PATH))
+def test_a_read_by_path_whose_open_fails_for_a_reason_of_its_own_keeps_its_answer_with_isolation_off(
+    workspace, monkeypatch, kind, error,
+):
+    """With isolation off, a read of a file it names by its path whose open
+    fails for a reason of its own, an input or output error or a
+    permission, keeps its answer: a JSON dataset's preview 500 with the
+    error, naming no folder, and Export's GeoJSON a file geopandas does not
+    read. Only an open that cannot be made now is refused 503."""
+    import errno
+
+    number = getattr(errno, error)
+
+    answered = _a_read_here_whose_open_meets(workspace, monkeypatch, kind, number)
+
+    if kind == "geo.geojson":
+        assert answered == {"geo": False}
+    else:
+        failed = OSError(number, os.strerror(number), "rows.json")
+        assert answered == (500, type(failed).__name__, str(failed))
 
 
 # ---------------------------------------------------------------------------
