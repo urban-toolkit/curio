@@ -810,6 +810,37 @@ def test_a_metadata_table_that_does_not_read_fails_in_the_same_words_through_the
     assert _reads(sandbox_calls) == [("post", "/read", "discovery.metadata")]
 
 
+def test_the_coordinate_systems_a_metadata_table_names_are_cut_at_their_bound(tmp_path, monkeypatch, sandbox_calls):
+    """The coordinate systems a collection's block names from its metadata
+    table's ``crs`` column are cut at ``MAX_CRS_LABEL_CHARACTERS``: one as
+    long as that is named whole, one past it cut there, the same with
+    isolation on and off."""
+    from utk_curio.backend.app.discovery.application import index_collection
+    from utk_curio.sandbox.reads.collection_index import MAX_CRS_LABEL_CHARACTERS
+
+    at = "A" * MAX_CRS_LABEL_CHARACTERS
+    past = "B" * (MAX_CRS_LABEL_CHARACTERS + 1)
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    manifest, spec, bucket, frame, columns = _frames_with_a_table(
+        tmp_path, "clips/telemetry.csv", f"file_name,crs\nf_1.jpg,{at}\nf_2.jpg,{past}\n".encode(),
+    )
+
+    def named(name):
+        dest = tmp_path / name / "index.parquet"
+        dest.parent.mkdir()
+        _gps, summary = index_collection.join_metadata(manifest, bucket, spec, frame, columns, dest, account=None)
+        return summary.get("crs")
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = named("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = named("fork")
+
+    assert made == [at, "B" * MAX_CRS_LABEL_CHARACTERS]
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.metadata")]
+
+
 def _table_files(folder, texts):
     """A source's CSV files, *texts* by relpath, read with a ``;`` between
     values, each named by a sensor and a day its template captures, as the

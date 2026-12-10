@@ -25,6 +25,12 @@ MAX_REASON_CHARACTERS = 400
 #: The most coordinate systems a collection's block names.
 MAX_CRS_LABELS = 8
 
+#: The most characters of each coordinate system a collection's block names,
+#: as many as the index keeps of a raster's ``crs`` text: a label past them
+#: is cut there. The block's summary is what the read answers beside the
+#: index it writes, in one line of the answer's headers.
+MAX_CRS_LABEL_CHARACTERS = 500
+
 
 def read_table(path, relpath: str, name: str):
     """The metadata table at *path*, which the resource *name*'s source
@@ -170,7 +176,8 @@ def summary(frame, kind: str) -> dict:
     whose details could not be read (``probeErrors``), for frames how many
     sequences (``sequences``), for audio its seconds in all
     (``totalSeconds``), the coordinate systems of its rasters (``crs``, at
-    most :data:`MAX_CRS_LABELS`, :func:`crs_labels`) and the box of its
+    most :data:`MAX_CRS_LABELS`, each cut at
+    :data:`MAX_CRS_LABEL_CHARACTERS`, :func:`crs_labels`) and the box of its
     footprints or positions (``bounds``, :func:`bounds`), each of the last
     four when its rows give it."""
     counts: dict[str, int] = {}
@@ -184,7 +191,7 @@ def summary(frame, kind: str) -> dict:
         said["sequences"] = int(frame["sequence"].nunique())
     if kind == "audio" and "duration_s" in frame.columns and frame["duration_s"].notna().any():
         said["totalSeconds"] = round(float(frame["duration_s"].fillna(0).sum()), 3)
-    labels = crs_labels(frame)
+    labels = list(dict.fromkeys(label[:MAX_CRS_LABEL_CHARACTERS] for label in crs_labels(frame)))
     if labels:
         said["crs"] = labels[:MAX_CRS_LABELS]
     box = bounds(frame)
