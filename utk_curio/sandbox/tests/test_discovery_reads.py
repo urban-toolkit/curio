@@ -4,14 +4,16 @@ at most every read slot but one, so a view's read is served while they run.
 With isolation on, each is made in a child of its own, what it makes with
 isolation off, and the backend's process parses none of the files it reads.
 
-The first test needs no zygote; the others take a sandbox whose isolation is
-on (``read_children`` in conftest.py).
+The first two tests need no zygote; the others take a sandbox whose isolation
+is on (``read_children`` in conftest.py).
 """
 from __future__ import annotations
 
 import json
 import threading
 from types import SimpleNamespace
+
+import pytest
 
 #: Every kind of read a Discovery job asks the sandbox for.
 DISCOVERY_KINDS = (
@@ -281,6 +283,77 @@ def test_a_sources_table_files_are_combined_in_a_readers_process(read_children, 
     assert made[:2] == (3, ("t", "value", "unit", "sensor", "day", "source_file"))
     assert made == made_here
     assert asked == ["discovery.combine"], f"the backend asked the sandbox for {asked}"
+    assert read_children.reads() == ["discovery.combine"], "no child combined the files"
+
+
+#: The most bytes one line of an answer's headers holds when the backend
+#: reads the answer (``http.client``'s limit).
+HEADER_LINE_BYTES = 65_536
+
+
+def _wide_files(folder, fmt):
+    """Two files of a source in *fmt*, ``csv`` or ``geojson``, each of one
+    row of 320 columns whose names run to 244 characters, as the Discovery
+    Catalog finds them: ``(resource, files, the column names)``."""
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from utk_curio.backend.app.discovery.domain.manifest import ResourceSpec
+    from utk_curio.backend.app.discovery.domain.templates import compile_template
+
+    names = [f"{'a_column_whose_name_runs_long_' * 8}{index:04d}" for index in range(320)]
+    spec = ResourceSpec(
+        id="wide", name="Wide", kind="table", format=fmt, template=compile_template(f"{{part}}.{fmt}"),
+        options={"delimiter": ","} if fmt == "csv" else {},
+    )
+    files = []
+    for part in ("east", "north"):
+        path = folder / f"{part}.{fmt}"
+        if fmt == "csv":
+            path.write_text(",".join(names) + "\n" + ",".join("1" for _name in names) + "\n", encoding="utf-8")
+        else:
+            gpd.GeoDataFrame(
+                {name: [1] for name in names}, geometry=[Point(-87.63, 41.88)], crs="EPSG:4326",
+            ).to_file(path, driver="GeoJSON")
+        files.append(SimpleNamespace(relpath=path.name, values={"part": part}, size=path.stat().st_size, path=path))
+    return spec, files, names
+
+
+@pytest.mark.parametrize("fmt", ["csv", "geojson"])
+def test_a_combine_whose_column_names_run_past_a_header_line_is_answered(read_children, monkeypatch, fmt):
+    """With isolation on, files whose column names together run past one
+    line of an answer's headers (:data:`HEADER_LINE_BYTES`) are combined in
+    a child, asked over the sandbox's own HTTP: the answer that travels in a
+    header beside the file the read made holds the rows alone, and the table
+    names each column."""
+    import pyarrow.parquet as pq
+    from werkzeug.serving import make_server
+
+    from utk_curio.backend.app.discovery.application import combine_tables
+    from utk_curio.backend.app.execution import sandbox_client
+    from utk_curio.sandbox.app import api
+
+    spec, files, names = _wide_files(read_children.folder, fmt)
+    assert len(json.dumps(names)) > HEADER_LINE_BYTES
+    work = read_children.folder / "work"
+    work.mkdir()
+    server = make_server("127.0.0.1", 0, api.app, threaded=True)
+    serving = threading.Thread(target=server.serve_forever, daemon=True)
+    serving.start()
+    monkeypatch.setattr(sandbox_client, "api_address", "http://127.0.0.1")
+    monkeypatch.setattr(sandbox_client, "api_port", server.server_port)
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    try:
+        made = combine_tables.combine(
+            spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+            account=None,
+        )
+    finally:
+        server.shutdown()
+        serving.join(timeout=30)
+
+    assert made.rows == 2
+    assert tuple(pq.read_schema(made.path).names)[:len(names)] == tuple(names)
     assert read_children.reads() == ["discovery.combine"], "no child combined the files"
 
 
