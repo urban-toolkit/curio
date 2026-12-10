@@ -713,7 +713,7 @@ def _no_lock_can_be_taken_on_an_accounts_libraries(user_key: str) -> None:
     folder belongs, in pip's own folder (``pip_runner._pip_state``): its
     lock's open (``file_locks.interprocess_lock``) meets EISDIR, so the lock
     pip's runs into that folder take (``pip_runner.holding_tree``) cannot be
-    taken. Every other lock of pip's is taken as before."""
+    taken. The locks of pip's other folders are taken as before."""
     import hashlib
 
     from utk_curio.backend.app.packages.infrastructure import pip_runner
@@ -796,9 +796,10 @@ class TestALibraryFolderWhoseLockCannotBeTaken:
         self, client, user_and_token, isolated, launch_tree, monkeypatch,
     ):
         """``POST /api/packages/libraries``: 502 naming pip, as for a failed
-        install, with nothing installed and the library not on the account's
-        list. pip's own install into the folder is the real one, which takes
-        the folder's lock too; only what it would install is stood in for."""
+        install; pip installs no library, and the library is not on the
+        account's list. pip's own install into the folder is the real one,
+        which takes the folder's lock too; only what it would install is
+        stood in for."""
         from utk_curio.backend.app.packages.infrastructure import pip_runner
 
         installs: list = []
