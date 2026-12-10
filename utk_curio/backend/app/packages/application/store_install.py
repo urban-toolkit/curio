@@ -62,6 +62,13 @@ from utk_curio.backend.app.packages.application.provisioning import InstallOutco
 log = logging.getLogger(__name__)
 
 
+#: What :func:`remove_package` raises, with 503, when the lock of the
+#: package's dependency overlay cannot be taken
+#: (``backend_runtime.holding_the_overlay``): it takes that lock before it
+#: changes the package, so the package stays as it was, for a later removal.
+PACKAGE_NOT_REMOVED = "{dir_name} was not removed: the folder of its dependency overlay could not be locked: {error}"
+
+
 _STAGING_PREFIX = "stage-"
 
 
@@ -418,14 +425,22 @@ def take_back_copy(user_key: str, dir_name: str) -> bool:
     add's to take back, with its backend residue and its seed record. Unlike
     :func:`uninstall_package` it leaves no tombstone: nobody uninstalled the
     package, so the seeder may copy it in again when the examples come to
-    need it. Returns ``True`` if anything was deleted."""
+    need it. Returns ``True`` if anything was deleted.
+
+    The package's dependency overlay is held from before the copy goes
+    (``backend_runtime.holding_the_overlay``): when its lock cannot be taken,
+    the ``OSError`` goes on before the copy changes, and the take-off of a
+    guest package keeps it in its record for a later start
+    (``guest_packages._take_off``, ``test_user_node_envs.py``'s
+    ``TestAnOverlayWhoseLockCannotBeTaken``)."""
     target = package_dir(user_key, dir_name)
-    with package_seed_lock(user_key):  # memo dev/99: the seeder's lock
-        removed = target.exists()
-        if removed:
-            shutil.rmtree(target)
-        seed_state.clear(user_key, dir_name)
-    packages_backend_runtime.remove_backend_residue(user_key, dir_name)
+    with packages_backend_runtime.holding_the_overlay(user_key, dir_name):
+        with package_seed_lock(user_key):  # memo dev/99: the seeder's lock
+            removed = target.exists()
+            if removed:
+                shutil.rmtree(target)
+            seed_state.clear(user_key, dir_name)
+        packages_backend_runtime.remove_backend_residue(user_key, dir_name)
     return removed
 
 
@@ -671,7 +686,10 @@ def _copy_one_from_catalog(user_key: str, dir_name: str, *, libraries: bool = Tr
 def _take_back(user_key: str, dir_name: str) -> None:
     """Remove a copy an install made, with its backend residue and its seed
     record. Best-effort: a cleanup failure is logged, and the failure that
-    asked for the cleanup is the one the caller raises."""
+    asked for the cleanup is the one the caller raises. An overlay whose
+    lock cannot be taken stays, and the pin and the seed record still go
+    (``backend_runtime.remove_backend_residue``, ``test_user_node_envs.py``'s
+    ``TestAnOverlayWhoseLockCannotBeTaken``)."""
     try:
         shutil.rmtree(package_dir(user_key, dir_name), ignore_errors=True)
         packages_backend_runtime.remove_backend_residue(user_key, dir_name)
@@ -818,14 +836,27 @@ def remove_package(user_key: str, dir_name: str) -> None:
     package's last dataflow takes them back, and a copy in the account's tree
     that only the package needed, in front of an image library that meets
     every range left, goes too, as the next start would take it
-    (``libraries.take_back_after_a_removal``)."""
+    (``libraries.take_back_after_a_removal``).
+
+    The package's dependency overlay is held from before its files go
+    (``backend_runtime.holding_the_overlay``): when its lock cannot be
+    taken, a 503 (:data:`PACKAGE_NOT_REMOVED`) says so, and the package, its
+    residue and its libraries stay for a later removal, which takes back
+    those libraries (``test_user_node_envs.py``'s
+    ``TestAnOverlayWhoseLockCannotBeTaken``)."""
     if dir_name.startswith(f"{BUILTIN_PACKAGE_ID}@"):
         raise PackageServiceError(f"{BUILTIN_PACKAGE_ID} is built-in and cannot be uninstalled", 400)
     # Read before its files go.
     its_libraries = packages_libraries.node_libraries_of(user_key, dir_name)
-    if not uninstall_package(user_key, dir_name):
-        raise PackageServiceError("package not installed", 404)
-    packages_backend_runtime.remove_backend_residue(user_key, dir_name)
+    with contextlib.ExitStack() as held:
+        hold = packages_backend_runtime.holding_the_overlay(user_key, dir_name)
+        try:
+            held.enter_context(hold)
+        except OSError as exc:
+            raise PackageServiceError(PACKAGE_NOT_REMOVED.format(dir_name=dir_name, error=exc), 503) from exc
+        if not uninstall_package(user_key, dir_name):
+            raise PackageServiceError("package not installed", 404)
+        packages_backend_runtime.remove_backend_residue(user_key, dir_name)
     packages_libraries.take_back_after_a_removal(user_key, its_libraries)
 
 

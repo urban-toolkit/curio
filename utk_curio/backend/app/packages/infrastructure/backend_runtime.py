@@ -381,8 +381,12 @@ def build_overlay(user_key: str, dir_name: str, deps: dict,
     (``file_locks.interprocess_lock``), fails the build as pip failing does,
     :class:`~.pip_runner.PipInstallError`, which says why: a store install
     then takes back its copy (``test_user_node_envs.py``'s
-    ``TestAnOverlayWhoseLockCannotBeTaken``). What the build itself raises
-    goes on as it is."""
+    ``TestAnOverlayWhoseLockCannotBeTaken``). So does an ``OSError`` of
+    emptying the overlay's folder or of making it, as where a file or a link
+    to a folder stands in its place: an Apply then puts back the version it
+    replaced and rolls back its journal (``test_build_promotion.py``'s
+    ``TestPipAtApply``). What the rest of the build raises goes on as it
+    is."""
     overlay = overlay_dir_for(user_key, dir_name)
     with contextlib.ExitStack() as held:
         try:
@@ -398,9 +402,17 @@ def _build_overlay(user_key: str, dir_name: str, deps: dict, on_line) -> dict[st
     import shutil
 
     overlay = overlay_dir_for(user_key, dir_name)
-    if overlay.is_dir():
-        shutil.rmtree(overlay)
-    overlay.mkdir(parents=True, exist_ok=True)
+    try:
+        if overlay.is_dir():
+            shutil.rmtree(overlay)
+    except OSError as exc:
+        raise pip_runner.PipInstallError(
+            f"the folder of this package's dependency overlay could not be emptied: {exc}") from exc
+    try:
+        overlay.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise pip_runner.PipInstallError(
+            f"the folder of this package's dependency overlay could not be made: {exc}") from exc
     try:
         with pip_runner.for_account(user_key):
             report = pip_runner.install_python_deps_to_target(
@@ -420,6 +432,23 @@ def _build_overlay(user_key: str, dir_name: str, deps: dict, on_line) -> dict[st
     return {"libs": list(report.installed), "bytes": size}
 
 
+def holding_the_overlay(user_key: str, dir_name: str) -> contextlib.AbstractContextManager:
+    """Hold the dependency overlay of the account *user_key*'s package
+    *dir_name* as a build of it holds it (:func:`build_overlay`), for a
+    removal of the package that takes it before its first change:
+    ``store_install.remove_package``, ``store_install.take_back_copy`` and
+    ``prune.prune_unreferenced_packages``. An ``OSError`` of taking its lock,
+    as one where the lock's file opens (``file_locks.interprocess_lock``),
+    goes on as it is, and the removal stops before it changes the package
+    (``test_user_node_envs.py``'s ``TestAnOverlayWhoseLockCannotBeTaken``).
+    A thread that holds it already holds it on (``pip_runner.holding_tree``),
+    as :func:`remove_backend_residue` does inside such a removal. A malformed
+    *dir_name* raises ``PackageIdError`` (``store.package_dir``) before the
+    lock is taken."""
+    package_dir(user_key, dir_name)
+    return pip_runner.holding_tree(overlay_dir_for(user_key, dir_name))
+
+
 def remove_backend_residue(user_key: str, dir_name: str) -> dict[str, bool]:
     """dev/97: the uninstall sweep dev/91 §6.7 promised — overlay, data dir,
     and pin entry go; the invocation LEDGER deliberately survives (append-only
@@ -428,7 +457,14 @@ def remove_backend_residue(user_key: str, dir_name: str) -> dict[str, bool]:
 
     The overlay goes holding its tree, as a pip run into it does
     (``pip_runner.holding_tree``), so it is never removed while a build of it
-    writes it."""
+    writes it. When that lock cannot be taken (an ``OSError``, as one where
+    the lock's file opens), the overlay stays, as one whose removal fails
+    does, and the data dir and the pin go on as the other items do: a store
+    add's take-back (``store_install._take_back``) then clears the package's
+    seed record too (``test_user_node_envs.py``'s
+    ``TestAnOverlayWhoseLockCannotBeTaken``). A removal of an installed
+    package takes the lock before it changes the package
+    (:func:`holding_the_overlay`), and its call here holds it on."""
     import shutil
 
     removed = {"overlay": False, "dataDir": False, "pin": False}
@@ -442,8 +478,13 @@ def remove_backend_residue(user_key: str, dir_name: str) -> dict[str, bool]:
                 log.warning("backend residue: could not remove %s", path, exc_info=True)
 
     overlay = overlay_dir_for(user_key, dir_name)
-    with pip_runner.holding_tree(overlay):
-        _remove("overlay", overlay)
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(pip_runner.holding_tree(overlay))
+        except OSError:
+            log.warning("backend residue: could not lock %s, which stays", overlay, exc_info=True)
+        else:
+            _remove("overlay", overlay)
     _remove("dataDir", _data_dir(user_key, dir_name))
     pins_path = _pins_path(user_key)
     try:
