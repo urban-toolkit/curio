@@ -935,6 +935,55 @@ def test_an_import_whose_layer_cannot_be_read_now_answers_503_and_imports_nothin
     assert asked == ([("post", "/read", "import." + suffix.replace(".", "_"))] if isolation == "on" else [])
 
 
+def _a_layer_read_runs_out_of_memory(patched, layer) -> None:
+    """The read of the layer *layer* of an imported file
+    (``geo_open.vector``) raises ``MemoryError``, as an allocation past a
+    read's memory budget does; a read of another layer is made as it was.
+    *patched* takes this back."""
+    from utk_curio.sandbox.reads import geo_open
+
+    real_vector = geo_open.vector
+
+    def vector(path, **options):
+        if options.get("layer") == layer:
+            raise MemoryError()
+        return real_vector(path, **options)
+
+    patched.setattr(geo_open, "vector", vector)
+
+
+@pytest.mark.parametrize("isolation", ["off", "on"])
+@pytest.mark.parametrize("suffix, layer", [("gpkg", "lookup"), ("osm.pbf", "lines")])
+def test_an_import_whose_layer_runs_out_of_memory_answers_503_and_imports_nothing(
+    client, user_and_token, tmp_path, monkeypatch, sandbox_calls, isolation, suffix, layer,
+):
+    """An import of a GeoPackage or an OpenStreetMap extract whose read of
+    one of its layers raises ``MemoryError``, with isolation on or off,
+    answers 503 in words that say so, as a read that cannot be made now,
+    and imports none of the file's layers."""
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork" if isolation == "on" else "off")
+    if suffix == "gpkg":
+        upload = _two_layer_geopackage(tmp_path / "chicago.gpkg").read_bytes()
+    else:
+        upload = (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes()
+    _a_layer_read_runs_out_of_memory(monkeypatch, layer)
+    before = _catalog_ids(client, token)
+    sandbox_calls.clear()
+
+    res = client.post(
+        "/api/datasets/import", headers=auth_headers(token),
+        data={"file": (io.BytesIO(upload), f"chicago.{suffix}")}, content_type="multipart/form-data",
+    )
+    asked = _reads(sandbox_calls)
+
+    assert res.status_code == 503, res.get_data(as_text=True)
+    assert res.get_json()["error"] == f"The layer {layer} could not be read now: out of memory"
+    assert _catalog_ids(client, token) == before
+    assert asked == ([("post", "/read", "import." + suffix.replace(".", "_"))] if isolation == "on" else [])
+
+
 @pytest.mark.parametrize("isolation", ["off", "on"])
 @pytest.mark.parametrize("suffix, layer", [("gpkg", "lookup"), ("osm.pbf", "lines")])
 def test_an_import_whose_layer_does_not_read_for_another_reason_leaves_it_out(

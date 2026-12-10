@@ -12,12 +12,22 @@ Each Parquet file and the file of layers are the read's own: an error of
 their write that carries its number refuses the read as one that cannot be
 made now, 503 (``reads.written_now``), while an error of the file imported
 keeps its answer. A layer whose read meets an open that cannot be made now,
-raised with its number (``reads.CANNOT_OPEN_NOW``), refuses the read the
-same way, and no layer of the file is imported; a layer whose read fails
-otherwise is left out, with a line in the log (:func:`gpkg_layers`,
-:func:`osm_pbf_layers`;
-``test_an_import_whose_layer_cannot_be_read_now_answers_503_and_imports_nothing``
-and ``test_an_import_whose_layer_does_not_read_for_another_reason_leaves_it_out``).
+raised with its number (``reads.CANNOT_OPEN_NOW``), or raises
+``MemoryError``, refuses the read the same way, and no layer of the file is
+imported
+(``test_an_import_whose_layer_cannot_be_read_now_answers_503_and_imports_nothing``,
+``test_an_import_whose_layer_runs_out_of_memory_answers_503_and_imports_nothing``).
+A layer whose read fails otherwise is left out, with a line in the log:
+the ``except Exception`` of the layer loop in :func:`gpkg_layers` and in
+:func:`osm_pbf_layers` takes every other error
+(``test_an_import_whose_layer_does_not_read_for_another_reason_leaves_it_out``).
+GDAL's errors carry no number, so a layer GDAL cannot read now, out of open
+files or of memory inside GDAL, is left out too. An import that names the
+file's source (``discoverySource``) records it on each layer it imports,
+with the file's ``contentSha256``, so a later add of the same file from
+that source, or an import of it that names the source, answers that it is
+already present (``test_remote_import_provenance.py``'s
+``test_the_same_bytes_from_a_remote_origin_answer_with_the_first``).
 """
 from __future__ import annotations
 
@@ -39,6 +49,16 @@ def _refused(message):
     return ReadRefused(422, "not-importable", message)
 
 
+def _out_of_memory(layer):
+    """The refusal of an import whose read of its layer *layer* raised
+    ``MemoryError``: a read that cannot be made now, 503
+    ``runner-unavailable``, as an ``ENOMEM`` under a read's address-space
+    cap is (``reads.refusal_of``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    return ReadRefused(503, "runner-unavailable", f"The layer {layer} could not be read now: out of memory")
+
+
 def gpkg_layers(src, folder) -> list:
     """Each layer of the GeoPackage at *src* as Parquet in *folder*: a
     spatial layer as GeoParquet in EPSG:4326 (:func:`_to_wgs84`), an
@@ -47,7 +67,8 @@ def gpkg_layers(src, folder) -> list:
     is left out, and so is one whose read fails, which the log names, but
     for an open that cannot be made now, raised with its number
     (``reads.CANNOT_OPEN_NOW``), which refuses the read 503
-    (``reads.refusal_of``). Refused 422 when the file's layers cannot be
+    (``reads.refusal_of``), and a ``MemoryError``, which refuses it 503 too
+    (:func:`_out_of_memory`). Refused 422 when the file's layers cannot be
     listed, whatever ``geo_open.layers`` raises, or none of them is
     importable."""
     from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, geo_open, written_now
@@ -64,6 +85,8 @@ def gpkg_layers(src, folder) -> list:
         except Exception as exc:  # noqa: BLE001 - skip a single unreadable layer
             if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
                 raise  # the read cannot be made now: no layer is imported
+            if isinstance(exc, MemoryError):
+                raise _out_of_memory(name) from exc
             logger.warning("Skipping unreadable GeoPackage layer %s", name, exc_info=True)
             continue
         if len(frame) == 0:
@@ -108,8 +131,9 @@ def osm_pbf_layers(src, folder) -> list:
     lines, multipolygons, ...) as GeoParquet in *folder*, declared in
     EPSG:4326 when GDAL names no coordinate system, as every OSM layer is.
     ``[(name, file, features, True)]``; a layer whose read fails is left
-    out, with a debug line in the log, but an open that cannot be made now
-    refuses the read 503, as it does in :func:`gpkg_layers`. Refused 422
+    out, with a debug line in the log, but an open that cannot be made now,
+    or a ``MemoryError``, refuses the read 503, as it does in
+    :func:`gpkg_layers`. Refused 422
     when the file's layers cannot be listed, whatever ``geo_open.layers``
     raises, or no layer has features."""
     from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, geo_open, written_now
@@ -128,6 +152,8 @@ def osm_pbf_layers(src, folder) -> list:
         except Exception as exc:  # noqa: BLE001 - skip a single unreadable layer
             if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
                 raise  # the read cannot be made now: no layer is imported
+            if isinstance(exc, MemoryError):
+                raise _out_of_memory(name) from exc
             logger.debug("Skipping unreadable OSM layer %s", name, exc_info=True)
             continue
         if len(gdf) == 0:

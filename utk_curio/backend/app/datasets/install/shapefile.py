@@ -32,7 +32,12 @@ def shapefile_to_parquet(shp: Path, dest: Path, *, account) -> int:
     *account* (``reads.read``), which its caller names: a file a Discovery
     job adds serves no request. A shapefile that
     cannot be read, or whose read could not be made, raises
-    :class:`ShapefileError` in the reader's own words; a read refused 503,
+    :class:`ShapefileError` in the reader's own words: the ``except`` of its
+    read here raises so each refusal but a 503, one of 500 or above among
+    them, and an answer of the sandbox that broke off on its way
+    (``sandbox_client.SandboxTransportError``), which a zipped shapefile's
+    import in the Data Catalog answers 400 in words that hold them
+    (``archives.convert_shapefile``); a read refused 503,
     one that cannot be made now, its read inbox folder or copies among them
     (``reads.in_the_inbox``), is raised as it is, since it says nothing of
     the shapefile. The read inbox folder goes once the read is done; one
