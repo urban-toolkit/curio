@@ -16,11 +16,11 @@ SUPPORTED_FORMATS = {
     "csv", "geojson", "json", "parquet", "geotiff", "shp", "onnx", "netcdf", "bundle", "collection",
 }
 
-#: The most bytes of a dataset's manifest.json Curio reads
-#: (:func:`_read_manifest_json`) and writes (:func:`manifest_json`): twice the
-#: 16 MiB a bundle's ``bundle.json`` may take (``protocol.MAX_MANIFEST_BYTES``),
-#: whose parts a node's bundle lists again in its manifest
-#: (``schema.bundleParts``).
+#: The most bytes of a dataset's manifest.json its loads read
+#: (:func:`_read_manifest_json`) and Curio writes (:func:`manifest_json`): twice
+#: the 16 MiB a bundle's ``bundle.json`` may take
+#: (``protocol.MAX_MANIFEST_BYTES``), whose parts a node's bundle lists again
+#: in its manifest (``schema.bundleParts``).
 MAX_DATASET_MANIFEST_BYTES = 32 * 1024 * 1024
 
 
