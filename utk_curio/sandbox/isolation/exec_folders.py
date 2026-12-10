@@ -1458,20 +1458,22 @@ def folders_in(path, *, account=None) -> list[str]:
 
 
 def statuses(folder: Folder, *, budget=None):
-    """Each entry of *folder* still there when it is read, as ``(name,
-    status)``, its status read without following a link and without opening
-    it, one entry at a time while *folder* is open (:meth:`Folder.scan`), so
-    no folder is held whole. *budget*, a list of one number, counts the
-    entries read, so listings and walks may share it: it is looked at
-    before each entry is read, so a spent one, below zero, lists nothing,
-    and the listing ends once it is spent. A folder that cannot be listed
-    gives what it gave until then."""
+    """Each entry of *folder* whose status can be read when it is read, as
+    ``(name, status)``, its status read without following a link and
+    without opening it, one entry at a time while *folder* is open
+    (:meth:`Folder.scan`), so no folder is held whole: an entry gone since
+    it was listed, and one whose status cannot be read for another reason,
+    refused among them, are left out. *budget*, a list of one number,
+    counts the entries read, so listings and walks may share it: it is
+    looked at before each entry is read, so a spent one, below zero, lists
+    nothing, and the listing ends once it is spent. A folder that cannot be
+    listed gives what it gave until then."""
     with contextlib.closing(_listed(folder, budget)) as listing:
         for entry in listing:
             try:
                 status = entry.stat(follow_symlinks=False)
             except OSError:
-                continue  # gone since it was listed
+                continue  # gone since it was listed, or its status cannot be read: left out
             yield entry.name, status
 
 
