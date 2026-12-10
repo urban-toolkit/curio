@@ -1707,8 +1707,8 @@ def _grounding_context(
             )
         result = verify.verify_external_source(url, budget=budget, page_budget=pages)
         if not (result.get("budgetSpent") or result.get("notMadeNow")):
-            # Cut off by its budget, or its lookup not made now, it found
-            # nothing of the URL: a later probe asks again.
+            # Cut off by its budget, or its lookup or its connection not made
+            # now, it found nothing of the URL: a later probe asks again.
             cache[url] = result
         if result.get("status") == "verified":
             loop_ctx.setdefault("_verified_urls", {})[url] = result

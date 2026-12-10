@@ -3063,6 +3063,61 @@ class TestRunEgressBudget:
         assert third.probe(url)["status"] == "verified"
         assert asked == [url] and budget.used == 0, asked
 
+    def test_a_probe_whose_connection_cannot_be_made_now_is_asked_again_by_the_next_loop(
+        self, tmp_curio, monkeypatch,
+    ):
+        """A probe whose connection to its URL this process cannot make now,
+        its socket not made out of open files, as requests raises that
+        failure, gets no answer, unreachable, marked ``notMadeNow``: no loop
+        keeps it (``_probe_cache``), so the next loop probes the URL again
+        and gets its answer, which the loop after it reads without asking."""
+        import errno
+        import os
+
+        import requests
+
+        from utk_curio.backend.app.agents.application.solve import verified_loop
+        from utk_curio.backend.app.agents.infrastructure import egress
+        from utk_curio.backend.app.common import egress_policy
+
+        url = "https://files.example.org/api/v1/rows"
+        asked: list[str] = []
+        out_of_files = [True]
+
+        def _request(method, url, **kw):
+            asked.append(url)
+            if out_of_files[0]:
+                try:
+                    raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+                except OSError as unmade:
+                    raise requests.exceptions.ConnectionError(unmade)
+            return 200, {"Content-Type": "application/json"}, b'{"ok": true}', None
+
+        monkeypatch.setattr(egress_policy, "_default_resolver", lambda host: ["93.184.216.34"])
+        monkeypatch.setattr(egress, "_default_request", _request)
+        shared: dict = {"granted": [], "manifest": None}
+        base = {"catalog_paths": {}, "catalog_ids": {}, "verified": {}, "secrets": {}, "texts": [],
+                "models": {}, "keys": KEY}
+
+        def _a_loop():
+            loop_ctx = verified_loop.VerifiedRounds._loop_grounding_ctx(shared)
+            ctx = packages_grounding._grounding_context(KEY, PID, loop_ctx, node_type=None, base=base)
+            return loop_ctx["_egress_budget"], ctx
+
+        _budget, first = _a_loop()
+        unmade = first.probe(url)
+        assert unmade["status"] == "unreachable" and unmade.get("notMadeNow") is True, unmade
+        assert os.strerror(errno.EMFILE) in unmade["detail"], unmade
+        assert asked == [url] and url not in shared["_probe_cache"], shared["_probe_cache"]
+        out_of_files[0] = False
+        budget, second = _a_loop()
+        answer = second.probe(url)
+        assert answer["status"] == "verified" and "notMadeNow" not in answer, answer
+        assert asked == [url, url] and budget.used == 1, asked
+        budget, third = _a_loop()
+        assert third.probe(url)["status"] == "verified"
+        assert asked == [url, url] and budget.used == 0, asked
+
 
 class TestAttemptTrailCarriesTheCodeAndTheBound:
     """dev/127: the owner could see three truncated tracebacks and no code, and

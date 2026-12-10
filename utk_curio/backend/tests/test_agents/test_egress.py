@@ -2590,6 +2590,37 @@ class TestEveryConnectionIsWatchedOrRefused:
         finally:
             deadline.stop()
 
+    @pytest.mark.parametrize("error, not_now", [("EMFILE", True), ("ENOMEM", True), ("EBADF", False)])
+    def test_a_connection_its_deadline_cannot_watch_now_says_so(self, error, not_now):
+        """A connection whose socket cannot be duplicated now, out of open
+        files or memory, is refused carrying the number of its error
+        (``not_opened_now``), which a probe reads as finding nothing of its
+        URL (``verify.verify_endpoint``'s ``notMadeNow``); one that cannot be
+        duplicated for a reason of its own carries none."""
+        import errno
+        import os
+
+        number = getattr(errno, error)
+
+        class _Undupable:
+            def dup(self):
+                raise OSError(number, os.strerror(number))
+
+            def shutdown(self, how):
+                pass
+
+            def close(self):
+                pass
+
+        deadline = egress.Deadline(60)
+        try:
+            with pytest.raises(egress.EgressRefused, match="deadline") as refused:
+                deadline.watch(_Undupable())
+        finally:
+            deadline.stop()
+
+        assert refused.value.not_opened_now == (number if not_now else None)
+
 
 class TestThePolicysRefusalKeepsItsReason:
     """A hop the address policy refuses says the policy's reason, though the
