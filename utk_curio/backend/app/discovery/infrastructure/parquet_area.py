@@ -318,8 +318,8 @@ def _check_boxes(remote: RemoteParquet) -> None:
 def _written(folder: Path, index: int, data: bytes) -> Path:
     """*data*, bytes of a remote file, written in the read inbox folder
     *folder* as its file *index*, which a read's process may read
-    (``0644``). The file is this process's own: one it cannot write, for any
-    reason, is refused as a read that cannot be made now is, 503
+    (``0644``). The file is this process's own: one it cannot write, an
+    ``OSError``, is refused as a read that cannot be made now is, 503
     (``reads._made_here``)."""
     from utk_curio.backend.app import reads
 
