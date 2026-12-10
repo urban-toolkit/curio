@@ -703,6 +703,7 @@ class TestTheMountDown:
             if body["sources"][0]["status"] != "scanning":
                 break
             time.sleep(0.05)
+        assert body["sources"][0]["status"] != "scanning", body
         rig.down()
 
         res = client.get(f"/api/discovery/sources/{SOURCE}/thumbnails/0/walks", headers=auth)
