@@ -843,12 +843,17 @@ def _node_create_widgets(entry: dict, raw: object, template_widgets: list) -> tu
     bounds and is judged as the node will hold it, as a planned node's is
     (``widget_grammar.parse_widgets``). A widget of another name is placed by
     a node's code or spec, so a node with neither, a Simple View, takes only
-    its template's (``widget_grammar.PLACES_WIDGETS``)."""
+    its template's (``widget_grammar.PLACES_WIDGETS``), and so does a node
+    whose template holds no widgets (``hasWidgets``), a Map Editor, which has
+    no Widgets tab."""
     widgets, problems = widget_grammar.parse_widgets(raw, "params.widgets", template_widgets)
     if problems:
         return [], problems
+    label = entry.get('label') or entry.get('id')
+    if (raw and entry.get("contentKind") in widget_grammar.PLACES_WIDGETS and not entry.get("hasWidgets")
+            and widget_grammar.undeclared(widgets, template_widgets)):
+        return [], [agent_text.message("mint.widgets-not-held", label=label)]
     if raw and entry.get("contentKind") not in widget_grammar.PLACES_WIDGETS:
-        label = entry.get('label') or entry.get('id')
         if not template_widgets:
             return [], [agent_text.message("mint.widgets-not-placeable", label=label)]
         others = widget_grammar.undeclared(widgets, template_widgets)

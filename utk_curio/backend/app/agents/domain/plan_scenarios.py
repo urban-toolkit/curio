@@ -16,10 +16,11 @@ A plan's ``scenarios`` list holds three kinds of entry:
   template declares, which the mint judges.
   A duplicate copies the nodes this plan adds; a scenario already on the
   canvas is copied there by ``scenario.duplicate``;
-* an **addition**, ``{"scenario", "nodes"}``: the plan's new nodes, by their
-  refs, put in the box of a scenario already in the dataflow, named by its id
-  or its name, which the mint finds (``proposals/plan_scenarios.resolve``).
-  One entry adds to a scenario.
+* an **addition**, ``{"scenario", "nodes"}``: nodes put in the box of a
+  scenario already in the dataflow, named by its id or its name, which the
+  mint finds (``proposals/plan_scenarios.resolve``): the plan's new nodes, by
+  their refs, and nodes already on the canvas, by their ids, which keep their
+  code and connections and move into the box. One entry adds to a scenario.
 
 A selection or a duplicate may carry a ``color`` and a ``description``. A
 node belongs to one scenario at most. No two scenarios' names read alike,
@@ -236,10 +237,11 @@ def _duplicate(entry: dict, where: str, plan: dict, by_name: dict, field_error: 
     return [copies[m] for m in source["nodes"]], values, []
 
 
-def _addition(entry: dict, where: str, plan: dict, removed: set, owner: dict, added_to: set,
+def _addition(entry: dict, where: str, removed: set, owner: dict, added_to: set,
               field_error: FieldError) -> tuple[dict | None, list[str]]:
-    """An addition: the scenario it names, as written, and the plan's nodes it
-    puts there; or the errors that stop it."""
+    """An addition: the scenario it names, as written, and the nodes it puts
+    there, the plan's by their refs and the canvas's by their ids, which the
+    mint finds; or the errors that stop it."""
     extra = sorted(set(entry) - set(ADDITION_KEYS))
     if extra:
         return None, [agent_text.message("scenario.addition-keys", where=where, extra=", ".join(extra))]
@@ -250,11 +252,6 @@ def _addition(entry: dict, where: str, plan: dict, removed: set, owner: dict, ad
     if labels.scenario_key(target) in added_to:
         return None, [agent_text.message("scenario.added-twice", where=where, scenario=repr(target))]
     members, errors = _members(entry, where, removed, owner, field_error)
-    refs = {n["ref"] for n in plan["nodes"]}
-    errors += [
-        agent_text.message("scenario.addition-not-a-ref", here=f"{where}.nodes", member=repr(member))
-        for member in members if member not in refs
-    ]
     if errors:
         return None, errors
     added_to.add(labels.scenario_key(target))
@@ -290,7 +287,7 @@ def parse_scenarios(raw: object, plan: dict, removed: set, field_error: FieldErr
             ))
             continue
         if entry.get("scenario") is not None:
-            addition, found = _addition(entry, where, plan, removed, owner, added_to, field_error)
+            addition, found = _addition(entry, where, removed, owner, added_to, field_error)
             if found:
                 errors.extend(found)
                 continue

@@ -403,6 +403,22 @@ someone removed {gone} while the plan landed, so the plan stopped there: {left} 
 
 someone removed {gone} before the plan could join it, so nothing changed: read the dataflow again and plan from what it holds now
 
+## change.plan-set-joined
+
+{name} joined the set {set}, whose outcomes it feeds.
+
+## change.plan-set-joined-new-node
+
+{name} joined the set {set}, whose outcomes it feeds: its new node holds no code yet, so the set's outcomes show nothing of it until Solve writes that code. Tell the user so.
+
+## change.plan-set-joined-new-nodes
+
+{name} joined the set {set}, whose outcomes it feeds: its {count} new nodes hold no code yet, so the set's outcomes show nothing of it until Solve writes their code. Tell the user so.
+
+## change.plan-took
+
+It took {nodes}, on the canvas already, into the box of {scenario}, keeping their code and connections.
+
 ## change.scenario-duplicated
 
 the scenario {original} is copied as {name} ({scenario_id}), for everyone in the dataflow; the user can undo it from this chat. Its nodes, each copy's id by its original's: {nodes}. Its connections, each copy's id by its original's: {edges}. Plan the changes in the copy with these ids
@@ -418,6 +434,10 @@ params.widgets: a {label} node cannot hold widgets; a widget is placed in a node
 ## mint.widgets-not-declared
 
 params.widgets: a {label} node holds only its template's widgets ({widgets}), which it reads itself; any other widget ({others}) is placed in a node's code or spec
+
+## mint.widgets-not-held
+
+params.widgets: a {label} node holds no widgets: it has no Widgets tab, so no one could set a widget on it. Put the widget on a step of its own: a node of a type that holds widgets, whose code places it and changes the rows on their way into or out of this node
 
 ## mint.starter-is-content
 
@@ -587,6 +607,10 @@ plan node {ref} ({label}) cannot hold widgets: a widget is placed in a node's co
 
 plan node {ref} ({label}) holds only its template's widgets ({widgets}), which it reads itself; any other widget ({others}) is placed in a node's code or spec
 
+## plan.widgets-not-held
+
+plan node {ref} ({label}) holds no widgets: a {label} node has no Widgets tab, so no one could set a widget on it. Put the widget on a step of its own: a node of a type that holds widgets, whose code places it and changes the rows on their way into or out of {ref}, with the connection it takes over moved onto it
+
 ## plan.scenario-name-taken
 
 scenarios[{index}] {name}: the dataflow already has a scenario named {held}: each scenario needs its own name
@@ -598,6 +622,14 @@ scenarios[{index}] {name}: {member} is neither a ref of this plan nor an existin
 ## plan.scenario-member-taken
 
 scenarios[{index}] {name}: {member} is already in the scenario {owner}: a node belongs to one scenario
+
+## plan.scenario-member-shared
+
+scenarios[{index}] {name}: {member} is in the shared context or outcomes of {scenarios}: a node other scenarios read or feed stays outside every box
+
+## plan.scenario-sets-many
+
+scenarios[{index}] {name} feeds the shared outcomes of the sets {sets}, and a scenario joins one set: connect its nodes to the outcomes of one of them only
 
 ## plan.scenario-unknown
 
@@ -926,10 +958,6 @@ scenarios has {count} entries (max {scenarios_max})
 ## scenario.added-twice
 
 {where}.scenario {scenario} names a scenario an earlier entry adds nodes to: give them all in one entry
-
-## scenario.addition-not-a-ref
-
-{here} {member} is not a node this plan adds: an entry that names a scenario on the canvas puts this plan's new nodes in it
 
 ## scenario-duplicate.unknown-params
 

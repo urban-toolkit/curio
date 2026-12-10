@@ -68,8 +68,12 @@ export interface AgentPlanScenario {
   /** A duplicate: the scenario it copies, and the widget values its copies change. */
   duplicateOf?: string;
   values?: Record<string, Record<string, unknown>>;
-  /** A scenario already on the canvas, which the plan's new nodes join. */
+  /** A scenario already on the canvas, which the nodes listed join: the
+   *  plan's new ones, and any on the canvas already, which move into its box. */
   onCanvas?: boolean;
+  /** A new scenario that feeds the shared outcomes of a set on the canvas:
+   *  the name of the set it joins. */
+  set?: string;
 }
 
 /** #662: a scenario an apply saved, as `dataflow.scenarios` holds it. */
