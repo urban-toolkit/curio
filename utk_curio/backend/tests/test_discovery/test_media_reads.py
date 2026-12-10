@@ -139,6 +139,37 @@ def _the_sandbox_cannot_be_asked(monkeypatch) -> None:
     monkeypatch.setattr(sandbox_client, "sandbox_request", unanswered)
 
 
+def _refusals_break_off(monkeypatch) -> None:
+    """Each refusal the sandbox's ``/read`` answers, any status but 200, as
+    the stand-in a test put in place of the backend's client answers it
+    (``sandbox_reads.answered_here``), breaks off after its first 8 bytes,
+    as a stream cut short does: reading its words raises ``requests``' error
+    for it, as for a body urllib3 reads cut short
+    (``sandbox_reads.BROKEN_OFF``). Other answers are as they were."""
+    import requests
+    import urllib3
+
+    from utk_curio.backend.app.execution import sandbox_client
+
+    class CutShort(io.BytesIO):
+        def stream(self, amt=None, decode_content=None):
+            yield self.read(8)
+            raise urllib3.exceptions.ProtocolError(sandbox_reads.BROKEN_OFF)
+
+    answered = sandbox_client.sandbox_request
+
+    def answer(method, path, **kwargs):
+        response = answered(method, path, **kwargs)
+        if path != "/read" or response.status_code == 200:
+            return response
+        broken = requests.models.Response()
+        broken.status_code, broken.headers, broken.url = response.status_code, response.headers, response.url
+        broken.raw = CutShort(response.content)
+        return broken
+
+    monkeypatch.setattr(sandbox_client, "sandbox_request", answer)
+
+
 #: How a read the sandbox makes with its isolation on cannot be made now:
 #: its folder is not made, the zygote refuses to start its process, its
 #: process cannot be confined, which ends it with status 3 before it reads,
@@ -417,6 +448,28 @@ def test_a_thumbnail_whose_picture_breaks_off_on_its_way_answers_503(
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
     asked = sandbox_reads.answered_here(monkeypatch)
     sandbox_reads.files_sent_break_off(monkeypatch)
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert res.status_code == 503, res.data[:300]
+    assert "cannot be drawn now: the sandbox did not answer" in res.get_json()["error"], res.data[:300]
+    assert asked == ["media.thumbnail"], f"the reads the sandbox was asked for: {asked}"
+
+
+def test_a_thumbnail_whose_refusal_breaks_off_on_its_way_answers_503(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch,
+):
+    """With isolation on, a thumbnail whose read the sandbox cannot make
+    now, its folder not made, and whose refusal then breaks off on its way
+    to the backend, as a stream cut short does, answers 503, as one the
+    sandbox cannot be asked for, and not 415: it can be drawn later."""
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
+    )
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    asked = sandbox_reads.answered_here(monkeypatch)
+    _reads_not_made_now(monkeypatch, tmp_path, "no-folder")
+    _refusals_break_off(monkeypatch)
 
     res = _thumbnail(client, auth, dataset, row)
 
