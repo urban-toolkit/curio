@@ -8,10 +8,11 @@ isolation off. It moves an Autark workspace's positions into longitude and
 latitude itself, asking nothing, as with isolation off.
 
 An Export of GeoJSON or of a zip, and a preview, whose folder, this
-process's own, cannot be made, whose read cannot be made now, or whose file
-the read made cannot be opened now to be read back or sent, is answered as a
-read that cannot be made now: 503, or a preview that shows the refusal's
-words. An error of another reason keeps its answer.
+process's own, cannot be made, whose read cannot be made now or cannot write
+what it makes in its own folder, or whose file the read made cannot be
+opened now to be read back or sent, is answered as a read that cannot be
+made now: 503, or a preview that shows the refusal's words. An error of
+another reason keeps its answer.
 
 The sandbox here is this process's: a recording client stands in for the
 backend's HTTP client and answers each call with the sandbox's own route, run
@@ -901,6 +902,28 @@ def _folders_named_made_with_no_room(patched, named, number) -> None:
     patched.setattr(tempfile, "mkdtemp", mkdtemp)
 
 
+def _the_reads_file_unwritten(patched, name, number) -> None:
+    """The file *name* a read writes in its own folder (``kinds.py``) meets
+    the error *number* as its bytes are written; every other file is opened
+    as it was. *patched* takes this back."""
+    import builtins
+    import os
+
+    from utk_curio.sandbox.reads import kinds
+
+    class Unwritten(io.BytesIO):
+        def write(self, _data):
+            raise OSError(number, os.strerror(number))
+
+    def opened(path, mode="r", *args, **kwargs):
+        if isinstance(path, (str, os.PathLike)) and Path(path).name == name and "w" in mode:
+            return Unwritten()
+        return builtins.open(path, mode, *args, **kwargs)
+
+    # The module's own name is looked up before the builtin.
+    patched.setattr(kinds, "open", opened, raising=False)
+
+
 #: The download of the live output :func:`_a_geo_table_kept_live` keeps.
 GEO_TABLES_DOWNLOAD = "/api/datasets/computed.stops/download"
 
@@ -930,9 +953,9 @@ def _geojson_export_meets(patched, failing, number) -> None:
     """A GeoParquet dataset's Export (``export._geojson_of``) meets the
     error *number* where *failing* says: ``its-folder``, as the folder its
     GeoJSON is written to is made; ``its-file``, as its read opens the
-    dataset's file (``geo_open.geoframe``); ``its-read-back``, as the
-    GeoJSON the read wrote is opened to be read back. *patched* takes this
-    back."""
+    dataset's file (``geo_open.geoframe``); ``its-write``, as its read
+    writes the GeoJSON in its own folder; ``its-read-back``, as the GeoJSON
+    the read wrote is opened to be read back. *patched* takes this back."""
     import os
 
     from utk_curio.sandbox.reads import geo_open
@@ -944,6 +967,8 @@ def _geojson_export_meets(patched, failing, number) -> None:
             raise OSError(number, os.strerror(number))
 
         patched.setattr(geo_open, "geoframe", geoframe)
+    elif failing == "its-write":
+        _the_reads_file_unwritten(patched, "export.geojson", number)
     else:
         real_read_bytes = Path.read_bytes
 
@@ -960,6 +985,7 @@ def _geojson_export_meets(patched, failing, number) -> None:
 GEOJSON_NOT_MADE_NOW = {
     "its-folder": ("ENOSPC", "Could not make a folder for this read"),
     "its-file": ("EMFILE", "A file of this read could not be opened now"),
+    "its-write": ("ENOSPC", "What this read made could not be written now"),
     "its-read-back": ("EMFILE", "What this read made could not be opened now"),
 }
 
@@ -974,8 +1000,9 @@ def test_a_geojson_export_whose_read_cannot_be_made_now_answers_503(
     folder, and sends no CSV: when the folder this process writes its
     GeoJSON to cannot be made, for any reason, here out of room, which asks
     no read; when the read's open of the dataset's file cannot be made now,
-    out of open files; and when the GeoJSON the read wrote cannot be opened
-    now to be read back. None says anything of the dataset."""
+    out of open files; when the read cannot write the GeoJSON in its own
+    folder, here out of room; and when the GeoJSON the read wrote cannot be
+    opened now to be read back. None says anything of the dataset."""
     import errno
     import os
 
@@ -1061,14 +1088,18 @@ def _a_bundle_kept_live(client, token) -> tuple[str, dict]:
 def _zip_export_meets(patched, failing, number) -> None:
     """A zip's Export (``bundle_export._zip_target``) meets the error
     *number* where *failing* says: ``its-folder``, as the folder the zip is
-    written to is made; ``its-send``, as the download opens the zip to send
-    it. *patched* takes this back."""
+    written to is made; ``its-write``, as its read makes the folder it
+    writes the zip's parts in, in its own folder; ``its-send``, as the
+    download opens the zip to send it. *patched* takes this back."""
     import os
 
     from utk_curio.backend.app.datasets import routes
 
     if failing == "its-folder":
         _folders_named_made_with_no_room(patched, "curio-export-", number)
+        return
+    if failing == "its-write":
+        _folders_named_made_with_no_room(patched, ".bundle-", number)
         return
     real_send_file = routes.send_file
 
@@ -1085,6 +1116,7 @@ def _zip_export_meets(patched, failing, number) -> None:
 #: answer, 503, says first.
 ZIP_NOT_MADE_NOW = {
     "its-folder": ("ENOSPC", "Could not make a folder for this read"),
+    "its-write": ("ENOSPC", "What this read made could not be written now"),
     "its-send": ("EMFILE", "What this read made could not be opened now"),
 }
 
@@ -1097,9 +1129,10 @@ def test_a_zip_export_whose_read_cannot_be_made_now_answers_503_and_leaves_nothi
     """With isolation on and off, the Export of a node's live output of
     several parts, a zip, answers 503 in words that say why and name no
     folder when the folder this process writes the zip to cannot be made,
-    for any reason, here out of room, which asks no read, and when the
-    download cannot open the zip now to send it, out of open files; and no
-    folder of the zip is left."""
+    for any reason, here out of room, which asks no read, when the read
+    cannot make the folder it writes the zip's parts in, here out of room,
+    and when the download cannot open the zip now to send it, out of open
+    files; and no folder of the zip is left."""
     import errno
     import os
     import tempfile
@@ -1154,6 +1187,7 @@ def _preview_meets(patched, failing, number) -> None:
     """A dataset's preview made by a read (``preview._json_page``,
     ``preview._geo_page``) meets the error *number* where *failing* says:
     ``its-folder``, as the folder its page is written to is made;
+    ``its-write``, as its read writes the page in its own folder;
     ``its-read-back``, as that page is opened to be read back. *patched*
     takes this back."""
     import builtins
@@ -1163,6 +1197,9 @@ def _preview_meets(patched, failing, number) -> None:
 
     if failing == "its-folder":
         _folders_named_made_with_no_room(patched, "curio-preview-", number)
+        return
+    if failing == "its-write":
+        _the_reads_file_unwritten(patched, "preview.json", number)
         return
 
     def opened(path, mode="r", *args, **kwargs):
@@ -1177,6 +1214,7 @@ def _preview_meets(patched, failing, number) -> None:
 #: the refusal it shows says first.
 PREVIEW_NOT_MADE_NOW = {
     "its-folder": ("ENOSPC", "Could not make a folder for this read"),
+    "its-write": ("ENOSPC", "What this read made could not be written now"),
     "its-read-back": ("EMFILE", "What this read made could not be opened now"),
 }
 
@@ -1189,7 +1227,8 @@ def test_a_preview_whose_read_cannot_be_made_now_shows_its_refusals_words(
 ):
     """With isolation on and off, the preview of a GeoParquet file or of a
     JSON dataset whose folder, this process's own, cannot be made, for any
-    reason, here out of room, which asks no read, or whose page cannot be
+    reason, here out of room, which asks no read, whose read cannot write
+    its page in its own folder, here out of room, or whose page cannot be
     opened now to be read back, out of open files, shows no rows and the
     refusal's words, which say why and name no folder."""
     import errno

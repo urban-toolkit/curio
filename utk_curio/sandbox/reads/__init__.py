@@ -354,6 +354,27 @@ def not_opened_now(name, error) -> ReadRefused:
     return ReadRefused(503, "runner-unavailable", f"{name} could not be opened now: {error.strerror or error}")
 
 
+@contextlib.contextmanager
+def written_now(what="What this read made"):
+    """A block that writes a file a read makes in its own folder, the file
+    its kind answers with or one it makes on the way. An error of it that
+    carries its number, as Python's, Arrow's and a zip's do, out of room or
+    an input or output error among them, says nothing of the files the read
+    was to read, whatever it is: the read is refused as one that cannot be
+    made now, 503 ``runner-unavailable``, in words that say *what* could not
+    be written, and why. An error with no number, as GDAL's is, may be of a
+    file the write copies from: it is raised as it is, and the read answers
+    as that error says (:func:`refusal_of`)."""
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno is None:
+            raise
+        raise ReadRefused(
+            503, "runner-unavailable", f"{what} could not be written now: {exc.strerror or exc}",
+        ) from exc
+
+
 def read_result(folder) -> dict:
     """The manifest a read's child left in *folder*, read and checked as
     hostile input (``protocol.parse_read_result``). Raises

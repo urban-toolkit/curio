@@ -7,6 +7,11 @@ backend's importers (``backend/app/datasets/install/``) take what they write.
 A read of several layers writes them in one file (:func:`pack_layers`): a
 line of JSON that lists each layer, then each layer's Parquet in that order,
 which :func:`unpack_layers` reads back.
+
+Each Parquet file and the file of layers are the read's own: an error of
+their write that carries its number refuses the read as one that cannot be
+made now, 503 (``reads.written_now``), while an error of the file imported
+keeps its answer.
 """
 from __future__ import annotations
 
@@ -35,7 +40,7 @@ def gpkg_layers(src, folder) -> list:
     ``[(name, file, features, has geometry)]``; a layer that does not read,
     or holds no rows, is left out. Refused when the file is not a readable
     GeoPackage or holds nothing importable."""
-    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.reads import geo_open, written_now
 
     try:
         listed = [(str(name), geom) for name, geom in geo_open.layers(src)]
@@ -56,7 +61,8 @@ def gpkg_layers(src, folder) -> list:
         if has_geometry:
             frame = _to_wgs84(frame, name)
         out = os.path.join(folder, f"layer-{index}.parquet")
-        frame.to_parquet(out)
+        with written_now():
+            frame.to_parquet(out)
         layers.append((name, out, int(len(frame)), bool(has_geometry)))
 
     if not layers:
@@ -92,7 +98,7 @@ def osm_pbf_layers(src, folder) -> list:
     ``[(name, file, features, True)]``; a layer that does not read is left
     out. Refused when the file is not a readable extract or has no
     features in any layer."""
-    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.reads import geo_open, written_now
 
     try:
         names = [name for name, _geom in geo_open.layers(src)]
@@ -113,7 +119,8 @@ def osm_pbf_layers(src, folder) -> list:
         if gdf.crs is None:
             gdf = geo_open.with_crs(gdf, "EPSG:4326")
         out = os.path.join(folder, f"layer-{index}.parquet")
-        gdf.to_parquet(out)
+        with written_now():
+            gdf.to_parquet(out)
         layers.append((name, out, int(len(gdf)), True))
 
     if not layers:
@@ -125,12 +132,13 @@ def shapefile_parquet(shp, dest) -> int:
     """The shapefile at *shp*, with the ``.dbf`` and ``.shx`` beside it and
     its ``.prj`` and ``.cpg`` when they are there, as GeoParquet in EPSG:4326
     at *dest*; how many features it holds."""
-    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.reads import geo_open, written_now
 
     frame = geo_open.vector(shp)
     if frame.crs is not None and frame.crs.to_epsg() != 4326:
         frame = geo_open.in_crs(frame, 4326)
-    frame.to_parquet(dest)
+    with written_now():
+        frame.to_parquet(dest)
     return int(len(frame))
 
 
@@ -139,17 +147,21 @@ def pack_layers(layers, path) -> None:
     one file *path*: a line of JSON that lists each layer's ``name``, the
     ``bytes`` of its file, its ``features`` and whether it has a
     ``geometry``, then each file's bytes in that order. Each file is
-    removed once it is in."""
-    listing = [
-        {"name": str(name), "bytes": os.path.getsize(file), "features": int(features), "geometry": bool(geometry)}
-        for name, file, features, geometry in layers
-    ]
-    with open(path, "wb") as target:
-        target.write(json.dumps(listing).encode("utf-8") + b"\n")
-        for _name, file, _features, _geometry in layers:
-            with open(file, "rb") as source:
-                shutil.copyfileobj(source, target, 1 << 20)
-            os.remove(file)
+    removed once it is in. Every one of these files is the read's own
+    (``reads.written_now``)."""
+    from utk_curio.sandbox.reads import written_now
+
+    with written_now():
+        listing = [
+            {"name": str(name), "bytes": os.path.getsize(file), "features": int(features), "geometry": bool(geometry)}
+            for name, file, features, geometry in layers
+        ]
+        with open(path, "wb") as target:
+            target.write(json.dumps(listing).encode("utf-8") + b"\n")
+            for _name, file, _features, _geometry in layers:
+                with open(file, "rb") as source:
+                    shutil.copyfileobj(source, target, 1 << 20)
+                os.remove(file)
 
 
 def unpack_layers(path) -> list:

@@ -60,11 +60,13 @@ def combine_geo(paths, name: str, captures, files, dest) -> tuple[int, list[str]
     file's entry in *files* (``{relpath, values}``, in the order of *paths*)
     gives it, and its file's ``relpath``. *name* is the resource's, for the
     refusal of files in two coordinate systems (``reads.ReadRefused``, 422,
-    ``crs-mismatch``). Returns the table's rows and its columns."""
+    ``crs-mismatch``). Returns the table's rows and its columns. The table
+    at *dest* is the read's own: an error of its write that carries its
+    number refuses the read 503 (``reads.written_now``)."""
     import geopandas as gpd
     import pandas as pd
 
-    from utk_curio.sandbox.reads import ReadRefused, geo_open
+    from utk_curio.sandbox.reads import ReadRefused, geo_open, written_now
 
     if len(files) != len(paths):
         raise ValueError(f"{len(paths)} files to combine, and {len(files)} entries naming them")
@@ -88,5 +90,6 @@ def combine_geo(paths, name: str, captures, files, dest) -> tuple[int, list[str]
     combined = gpd.GeoDataFrame(pd.concat(frames, ignore_index=True), crs=crs)
     if combined.crs is not None and combined.crs.to_epsg() != 4326:
         combined = geo_open.in_crs(combined, 4326)
-    combined.to_parquet(dest)
+    with written_now():
+        combined.to_parquet(dest)
     return len(combined), [str(column) for column in combined.columns]
