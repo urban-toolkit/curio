@@ -4,11 +4,11 @@
 parser reads: one past it is refused in words, none of it parsed, where it
 was read whole. The text Curio writes of a manifest (``manifest_json``)
 refuses one past it too: a manifest written, a manifest its counts are
-patched into and a manifest a copy carries are left as they were; an
-import whose manifest would pass it is refused in words, the account's
-store left as it was, and so is a kept output's new title, its manifest
-left as it was; and a publish whose manifest would pass it is refused in
-words before it writes.
+patched into and a manifest a copy carries are left as they were. An
+import, a node's new output or bundle, an older computed install, a kept
+output's new title and a publish whose manifest would pass it are refused
+in words: the import leaves the account's store as it was, the installs
+the output their folder held, and the publish the catalog.
 """
 
 from __future__ import annotations
@@ -180,6 +180,88 @@ def test_a_kept_outputs_title_that_would_take_its_manifest_past_32_mib_is_refuse
         f"Failed to update computed dataset manifest: {WRITE_PAST}", 400,
     )
     assert kept.name == "Stops"
+
+
+def test_a_node_outputs_new_manifest_past_32_mib_is_refused_and_its_held_output_stays(app, user_and_token):
+    """A node's new output whose manifest would pass the cap is refused in
+    words, 400, before it is written: the folder keeps the output it held,
+    its manifest and its data file."""
+    from utk_curio.backend.app.datasets.install.installer import InstallerError, install_computed_file_for_node
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    user, _token = user_and_token
+    with app.app_context():
+        user_key = _user_dir_key(user)
+        held = install_computed_file_for_node(
+            user_key, b'{"v": 1}', "a.json", "json", node_id="n1", dataflow_id="flow-1", title="Stops",
+        )
+
+        with pytest.raises(InstallerError) as refused:
+            install_computed_file_for_node(
+                user_key, b'{"v": 2}', "b.json", "json", node_id="n1", dataflow_id="flow-1", title="x" * CAP,
+            )
+
+        kept = load_dataset_manifest(held.dest)
+    assert (str(refused.value), refused.value.status) == (
+        f"Failed to create computed dataset manifest: {WRITE_PAST}", 400,
+    )
+    assert (kept.name, kept.data_file) == ("Stops", "data/a.json")
+    assert (held.dest / "data" / "a.json").read_bytes() == b'{"v": 1}'
+    assert not (held.dest / "data" / "b.json").exists()
+
+
+def test_a_bundles_new_manifest_past_32_mib_is_refused_and_its_held_bundle_stays(app, user_and_token, tmp_path):
+    """A node's new bundle whose manifest would pass the cap is refused in
+    words, 400, before its parts or its ``bundle.json`` are written: the
+    folder keeps the bundle it held."""
+    from utk_curio.backend.app.datasets.install.bundle import BundlePart, install_computed_bundle_for_node
+    from utk_curio.backend.app.datasets.install.installer import InstallerError
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    part = tmp_path / "part.json"
+    part.write_text('{"k": "v"}', encoding="utf-8")
+
+    def install(user_key, parent, title):
+        return install_computed_bundle_for_node(
+            user_key,
+            [BundlePart(index=0, artifact_id="a1", kind="dict", format="json", label="Part", source_path=part)],
+            node_id="n-bundle", parent_artifact_id=parent, dataflow_id="flow-1", title=title,
+        )
+
+    user, _token = user_and_token
+    with app.app_context():
+        user_key = _user_dir_key(user)
+        held = install(user_key, "parent-1", "Parts")
+
+        with pytest.raises(InstallerError) as refused:
+            install(user_key, "parent-2", "x" * CAP)
+
+        kept = load_dataset_manifest(held.dest)
+        bundle = json.loads((held.dest / "data" / "bundle.json").read_text(encoding="utf-8"))
+    assert (str(refused.value), refused.value.status) == (f"Failed to create bundle manifest: {WRITE_PAST}", 400)
+    assert (kept.name, bundle["parentArtifactId"]) == ("Parts", "parent-1")
+
+
+def test_an_older_computed_installs_manifest_past_32_mib_is_refused_and_its_held_install_stays(app, user_and_token):
+    """``installer.install_computed_file`` asked to replace the install it
+    holds with one whose manifest would pass the cap is refused in words,
+    400, before it writes: the install it held stays."""
+    from utk_curio.backend.app.datasets.install.installer import InstallerError, install_computed_file
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    user, _token = user_and_token
+    with app.app_context():
+        user_key = _user_dir_key(user)
+        held = install_computed_file(user_key, b"{}", "b.json", "json", title="Held")
+
+        with pytest.raises(InstallerError) as refused:
+            install_computed_file(user_key, b"{}", "b.json", "json", title="x" * CAP, replace=True)
+
+        kept = load_dataset_manifest(held.dest)
+    assert (str(refused.value), refused.value.status) == (
+        f"Failed to create computed dataset manifest: {WRITE_PAST}", 400,
+    )
+    assert kept.name == "Held"
 
 
 def test_a_publish_whose_manifest_would_pass_32_mib_is_refused_in_words_before_it_writes(tmp_path, monkeypatch):

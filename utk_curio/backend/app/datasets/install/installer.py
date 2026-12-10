@@ -581,6 +581,18 @@ def _holds_data(
     return False
 
 
+def _refuse_a_large_manifest(manifest: DatasetManifest, what: str) -> None:
+    """Refuse in words, :class:`InstallerError`, an install whose *manifest*
+    would take more than ``manifest.MAX_DATASET_MANIFEST_BYTES``, which its
+    read refuses (``manifest.manifest_json``). Asked before the install
+    writes anything, so the folder keeps the output it held. *what* names
+    the dataset in the words."""
+    try:
+        manifest_text(manifest)
+    except ManifestError as exc:
+        raise InstallerError(f"Failed to create {what} manifest: {exc}") from exc
+
+
 def keep_installed_output(user_key: str, dest: Path, manifest: DatasetManifest) -> InstallResult:
     """Keep the output a dataset folder already holds, under *manifest*.
 
@@ -786,6 +798,7 @@ def install_computed_file_for_node(
         return keep_installed_output(user_key, dest, manifest_obj)
     if source_path is None and file_bytes is None:
         raise InstallerError("install_computed_file_for_node requires file_bytes or source_path")
+    _refuse_a_large_manifest(manifest_obj, "computed dataset")
 
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside
@@ -804,10 +817,8 @@ def install_computed_file_for_node(
         # Read with its decode sidecar, which names its columns of JSON.
         media_records.write_record(data_path)
 
+        replace_manifest(manifest_obj, dest)
         try:
-            # A manifest past what its read takes is refused unwritten
-            # (``manifest.manifest_json``), and answered as its read's refusal is.
-            replace_manifest(manifest_obj, dest)
             manifest = load_dataset_manifest(dest)
         except ManifestError as exc:
             shutil.rmtree(dest, ignore_errors=True)
@@ -861,13 +872,7 @@ def install_computed_file(
             )
         shutil.rmtree(dest, ignore_errors=True)
 
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / "data").mkdir(exist_ok=True)
-
     safe_filename = _validate_store_filename(safe_filename)
-    data_path = dest / "data" / safe_filename
-    data_path.write_bytes(file_bytes)
-
     now = _dated_now()
     display_title = title or title_from_filename(safe_filename)
     manifest_obj = DatasetManifest(
@@ -888,10 +893,16 @@ def install_computed_file(
         feature_count=None,
         schema=None,
     )
+    _refuse_a_large_manifest(manifest_obj, "computed dataset")
+
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "data").mkdir(exist_ok=True)
+
+    data_path = dest / "data" / safe_filename
+    data_path.write_bytes(file_bytes)
+    write_manifest(manifest_obj, dest)
+
     try:
-        # A manifest past what its read takes is refused unwritten
-        # (``manifest.manifest_json``), and answered as its read's refusal is.
-        write_manifest(manifest_obj, dest)
         manifest = load_dataset_manifest(dest)
     except ManifestError as exc:
         shutil.rmtree(dest, ignore_errors=True)
