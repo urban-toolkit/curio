@@ -19,10 +19,12 @@ process ended without a result: :class:`ReadStopped` when it was stopped,
 over its memory budget among others. A read that cannot be made now is
 refused 503 ``runner-unavailable``, as a read is when the zygote cannot
 start (``api._read_isolation``): it says nothing of the files the read was
-to read. That is a read whose folder is not made, or one of whose files
+to read. That is a read whose folder is not made, one of whose files
 cannot be taken open now (:func:`held_file`; :data:`CANNOT_OPEN_NOW`: out
-of open files or memory, or a bucket's mount gone), with isolation on as
-with it off, and with isolation on, one whose process is not made or not
+of open files or memory, or a bucket's mount gone), or whose kind meets
+such an error as it opens a file, raised with its number, as Python and
+Arrow raise one (:func:`refusal_of`), with isolation on as with it off,
+and with isolation on, one whose process is not made or not
 confined, or whose result cannot be opened now. A route that sends a file
 a read made answers so too when it cannot open that file now
 (``api._streamed``).
@@ -337,8 +339,9 @@ def _open_result(folder, name, most):
 #: The errors of an open that cannot be made now, which asking again later
 #: can make: out of open files (``EMFILE``, ``ENFILE``) or of memory
 #: (``ENOMEM``), or a bucket's mount gone (``ENOTCONN``). A read whose file
-#: it takes open (:func:`open_held`), whose result (:func:`read_result`), or
-#: whose file it made, opened to be sent (``api._streamed``), meets one is
+#: it takes open (:func:`open_held`), whose kind as it opens a file
+#: (:func:`refusal_of`), whose result (:func:`read_result`), or whose file
+#: it made, opened to be sent (``api._streamed``), meets one is
 #: refused 503 ``runner-unavailable``, as one whose folder cannot be made
 #: now is (:func:`_read_in_a_child`): it says nothing of the file.
 CANNOT_OPEN_NOW = frozenset({errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOTCONN})
@@ -413,9 +416,18 @@ def run_kind(kind, values, options, folder, files=()) -> dict:
 
 
 def refusal_of(exc, folders=()) -> dict:
-    """What a read that raised *exc* answers: 422 ``unreadable`` with GDAL's
-    words for a raster rasterio could not read, else 500 with the error;
-    its words naming no folder of *folders* (:func:`without_folders`)."""
+    """What a read that raised *exc* answers: 503 ``runner-unavailable`` for
+    an open that cannot be made now (:data:`CANNOT_OPEN_NOW`), raised with
+    its number, as Python and Arrow raise one, which says nothing of the
+    file (:func:`not_opened_now`); 422 ``unreadable`` with GDAL's words for
+    a raster rasterio could not read; else 500 with the error. Its words
+    name no folder of *folders* (:func:`without_folders`)."""
+    if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
+        named = os.path.basename(os.fsdecode(exc.filename)) if isinstance(
+            exc.filename, (str, bytes, os.PathLike)) else ""
+        refused = not_opened_now(named or "A file of this read", exc)
+        return {"status": refused.status, "code": refused.code, "message": without_folders(str(refused), folders),
+                "meta": None}
     words = without_folders(str(exc), folders)
     if type(exc).__module__.split(".")[0] == "rasterio":
         return {"status": 422, "code": "unreadable", "message": f"This raster could not be read: {words}", "meta": None}
@@ -635,7 +647,11 @@ def _staged(inputs, folder):
     are, bytes the read was handed as the file they are written to
     (:func:`_write_bytes_file`), and the name of each stored raster by the
     file staged for it. A geo table asked for by its first rows is staged
-    whole, and its spec says how many its child reads (:func:`_rebuilt`)."""
+    whole, and its spec says how many its child reads (:func:`_rebuilt`). A
+    file named by its path that cannot be opened now, or whose folder or
+    copy here cannot be made, refuses the read 503 ``runner-unavailable``
+    (``staging.stage_dataset_paths``); one that is not there, or that cannot
+    be staged for any other reason, 404."""
     from pathlib import Path
 
     from utk_curio.sandbox.isolation import runner
@@ -643,7 +659,7 @@ def _staged(inputs, folder):
 
     names = {}
     files = {f"in_{index}": item["path"] for index, item in enumerate(inputs) if "path" in item}
-    staged_files = staging.stage_dataset_paths(files, folder) if files else {}
+    staged_files = staging.stage_dataset_paths(files, folder, for_a_read=True) if files else {}
     specs = []
     for index, item in enumerate(inputs):
         slot = f"in_{index}"

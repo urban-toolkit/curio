@@ -66,9 +66,10 @@ class EgressRefused(ValueError):
     reason; and Discovery's transport's, made without a source's key.
 
     ``not_opened_now`` is the number of the error of a lookup this process
-    could not make now (:func:`not_looked_up_now`), which holds no words of
-    it, and which a refusal made again from its words keeps; None for any
-    other.
+    could not make now (:func:`not_looked_up_now`), or of a connection's
+    socket it could not duplicate now to watch its deadline (egress's
+    ``Deadline.watch``), which holds no words of it, and which a refusal made
+    again from its words keeps; None for any other.
     """
 
     host: str | None = None

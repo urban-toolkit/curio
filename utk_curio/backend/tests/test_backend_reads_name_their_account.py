@@ -24,22 +24,24 @@ functions :data:`NAMES_NONE` lists pass it, each with why. A function
 :data:`REQUEST_SERVED` lists may call ``reads.read`` with no account, and
 name the request's account, ``reads.FOR_THE_REQUEST``, as one it hands on:
 only a request calls it, and its read is made for the account signed in to
-that request (``reads._made_for``). No other function names that account
-but the two of ``reads`` that keep it (:data:`NAMES_THE_REQUEST`,
-:func:`request_named`). A client's call whose path is no constant is
-made only in a function :data:`OTHER_PATHS` lists, and a read route is read
-by a URL the call writes out (:func:`_reads_by_url`) only in a function
-:data:`BY_URL` lists.
+that request (``reads._made_for``). The scan finds no other function that
+names that account but the two of ``reads`` that keep it
+(:data:`NAMES_THE_REQUEST`, :func:`request_named`). A client's call whose
+path is no constant is made only in a function :data:`OTHER_PATHS` lists,
+and a read route is read by a URL the call writes out
+(:func:`_reads_by_url`) only in a function :data:`BY_URL` lists.
 
 A function is found by its name: through an import of it or of its module,
 with ``as`` or not, or through its module's dotted name after
 ``import a.b``, at the module's top or in a function, or as the module's
-own. A read made by a call of a method through ``self`` or an object is
-not checked: the scan finds a method that hands its account on to a read,
-but checks no such call of it, so no function but ``reads.read`` takes the
-request's account by default (:func:`request_defaults`), and none but those
-:data:`REQUEST_SERVED` lists names it (:func:`request_named`). The scan does
-not follow ``getattr``, ``importlib`` or a function handed on as a value.
+own; never through a star import or a module held in a name. A read made
+by a call of a method through ``self`` or another object is not checked:
+the scan finds a method that hands its account on to a read, but checks no
+such call of it, so the scan finds no function but ``reads.read`` that
+takes the request's account by default (:func:`request_defaults`), and
+none but ``reads``' own two and those :data:`REQUEST_SERVED` lists that
+names it (:func:`request_named`). The scan does not follow ``getattr``,
+``importlib`` or a function handed on as a value.
 
 The sandbox makes three reads of its own that name no account, each made
 as a read no account asked for (the sandbox's ``runner.read_identity``):
@@ -132,8 +134,8 @@ FOR_THE_REQUEST = "utk_curio.backend.app.reads.FOR_THE_REQUEST"
 REQUEST_BY_DEFAULT = READS
 
 #: The functions of ``reads`` that name the request's account, each with why:
-#: no other function names it but those :data:`REQUEST_SERVED` lists
-#: (:func:`request_named`).
+#: the scan finds no other function that names it but those
+#: :data:`REQUEST_SERVED` lists (:func:`request_named`).
 NAMES_THE_REQUEST = {
     REQUEST_BY_DEFAULT: "takes it as its account by default",
     "utk_curio.backend.app.reads._made_for": "tells it from an account its caller names",

@@ -223,11 +223,20 @@ class Deadline:
         """Shut *sock*'s connection at the deadline, through a duplicate of
         the socket: TLS takes over the socket itself, so a handshake still in
         progress ends then too. A socket that cannot be duplicated is
-        refused: the deadline could not end its connection."""
+        refused: the deadline could not end its connection. One that cannot
+        be duplicated now, out of open files or memory, carries the number of
+        its error (``not_opened_now``, ``reads.cannot_open_now``), as a
+        lookup's refusal does."""
         try:
             held = sock.dup()
         except Exception as exc:  # noqa: BLE001 - any socket the deadline cannot hold is refused
-            raise EgressRefused(f"the connection could not be watched for its deadline ({exc}): refused") from None
+            from utk_curio.backend.app import reads
+
+            unopened = reads.cannot_open_now(exc)
+            raise EgressRefused(
+                f"the connection could not be watched for its deadline ({exc}): refused",
+                not_opened_now=unopened.errno if unopened is not None else None,
+            ) from None
         with self._lock:
             if not self._shut:
                 self._watched.append(held)

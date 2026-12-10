@@ -332,14 +332,18 @@ def geo_geojson(values, options, folder):
     GeoJSON, its object columns decoded first (``restore_parquet_sidecar``),
     answered ``{"geo": true}``. A file geopandas does not read, or that has
     no active geometry column, is answered ``{"geo": false}`` with no file:
-    Export writes it as CSV."""
-    from utk_curio.sandbox.reads import GEOJSON_FILE, geo_open
+    Export writes it as CSV. A file that cannot be opened now
+    (``reads.CANNOT_OPEN_NOW``) says nothing of it: that error is raised, as
+    a read that cannot be made now (``reads.refusal_of``)."""
+    from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, GEOJSON_FILE, geo_open
     from utk_curio.sandbox.util.codec import active_geometry_name
     from utk_curio.sandbox.util.parsers import finite_geojson, restore_parquet_sidecar
 
     try:
         frame = geo_open.geoframe(values[0])
-    except Exception:  # noqa: BLE001 - not geospatial, no geo metadata: Export writes CSV
+    except Exception as exc:  # noqa: BLE001 - not geospatial, no geo metadata: Export writes CSV
+        if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
+            raise
         return {"geo": False}, []
     # A GeoParquet file can still have no *active* geometry column. There is
     # no GeoJSON to write in that case (``to_json`` would raise).
@@ -506,11 +510,15 @@ def media_thumbnail(values, options, folder):
     pixels on a side, written as a JPEG. A file with no such picture is
     refused, 415 ``no-picture``, and one that cannot be drawn, whose bytes
     are not a format its kind may be among them, 415 ``undrawable``, each in
-    words a page shows."""
+    words a page shows. A picture drawn that cannot be written is refused as
+    a read that cannot be made now, 503 ``runner-unavailable``
+    (``media.write_thumbnail``)."""
     from utk_curio.sandbox.reads import ReadRefused, media
 
     try:
         media.write_thumbnail(str(options.get("kind") or ""), values[0], os.path.join(folder, media.THUMBNAIL_FILE))
+    except ReadRefused:
+        raise
     except media.Unavailable as exc:
         raise ReadRefused(415, "no-picture", str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 - a file that cannot be decoded is the read's answer

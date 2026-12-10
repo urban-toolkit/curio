@@ -78,8 +78,9 @@ def read(kind, files, options=None, *, into=None, account=FOR_THE_REQUEST, owner
     Raises ``reads.ReadRefused`` with the status and words a read answered
     with, 503 ``runner-unavailable`` for one that could not be made now
     (:func:`not_made_now`), among them one whose file this process could
-    not open now to copy it to *into* (:func:`made_file_opened_now`); for
-    one that ended without a result,
+    not open now to copy it (:func:`made_file_opened_now`), and one whose
+    copy at *into*, this process's own, it could not make or write, for any
+    reason (:class:`_CopiedHere`); for one that ended without a result,
     ``reads.ReadFailed`` when this process made it, and
     ``reads.ReadRefused``, 500 ``read-stopped`` or ``read-failed``, when the
     sandbox did (:func:`ended_without_a_result` tells either); and
@@ -124,8 +125,9 @@ def not_made_now(failed) -> bool:
     them, the answer of a read whose folder could not be made, or one of
     whose files could not be taken open now
     (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files among the
-    reasons), and the refusal of one whose file, or the copy of it, this
-    process could not open now (:func:`made_file_opened_now`), with
+    reasons), and the refusal of one whose file this process could not open
+    now (:func:`made_file_opened_now`), or whose copy of it, this process's
+    own, it could not make or write (:class:`_CopiedHere`), with
     isolation on as with it off, and with isolation on, of one whose process
     the sandbox could not make or confine, or whose result or the file it
     made it could not open now. It says nothing of the files the read was
@@ -144,13 +146,15 @@ def cannot_open_now(exc: BaseException) -> OSError | None:
     bucket's mount gone) that *exc* is, or that it was raised from, during,
     or with among its arguments, as a bucket raises its transport's error
     and the transport its connection's (the walk egress's ``_in_chain``
-    makes); or, made again of its number, one that a failure of that chain
-    keeps as its ``not_opened_now``, as a failure made without the words
-    and the chain of what a request that sent a source's key met keeps it
-    (egress's ``_keys_kept_out``, ``transport.DiscoveryTransportError``),
-    and as the address check's refusal of a lookup this process could not
-    make now carries it (``egress_policy.not_looked_up_now``); None when
-    there is none. This process's fetch of a file that meets one
+    makes), each step of the walk following one of them: the cause, else
+    the context, else the first error among the arguments; or, made again
+    of its number, one that a failure of that walk keeps as its
+    ``not_opened_now``, as a download's failure made again without the key
+    its request sent keeps it (egress's ``_keys_kept_out``,
+    ``transport.DiscoveryTransportError``), and as the address check's
+    refusal of a lookup this process could not make now carries it
+    (``egress_policy.not_looked_up_now``); None when there is none. This
+    process's fetch of a file that meets one
     says nothing of the file: an add fails on it
     (``index_collection._probed``), and a thumbnail answers 503
     (``media._fetched``)."""
@@ -203,13 +207,13 @@ def _made_for(kind, account, owners=()) -> tuple:
 def _read_here(kind, files, options, into):
     """:func:`read` with isolation off: the sandbox's own read, made in this
     process (``sandbox/reads``), the file it made copied to *into*
-    (:func:`made_file_opened_now`)."""
+    (:func:`made_file_opened_now`, :class:`_CopiedHere`)."""
     from utk_curio.sandbox import reads
 
     result = reads.read(kind, [_input_of(entry) for entry in files], options)
     try:
         if into is not None and result.files:
-            with made_file_opened_now(), result.open(result.files[0]) as source, open(into, "wb") as target:
+            with made_file_opened_now(), result.open(result.files[0]) as source, _CopiedHere(into) as target:
                 shutil.copyfileobj(source, target, CHUNK_BYTES)
         return result.json
     finally:
@@ -219,9 +223,10 @@ def _read_here(kind, files, options, into):
 @contextlib.contextmanager
 def made_file_opened_now():
     """A block that opens the file a read made, or this process's copy of
-    it, and reads or writes it: an error of an open that cannot be made now
-    (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files or memory) is
-    raised as a read that cannot be made now is, 503 ``runner-unavailable``
+    it, and reads it: an error of an open that cannot be made now
+    (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files or memory, or with
+    a bucket's mount gone) is raised as a read that cannot be made now is,
+    503 ``runner-unavailable``
     (``reads.not_opened_now``), as the sandbox answers for a file a read
     made that it cannot open now to send (``api._streamed``): it says
     nothing of the files the read was to read. Any other error is raised as
@@ -236,10 +241,52 @@ def made_file_opened_now():
         raise not_opened_now("What this read made", unopened) from unopened
 
 
+@contextlib.contextmanager
+def _made_here(words):
+    """A block that makes or writes a folder or a file of this process's own
+    for a read: its copy of the file a read made (:class:`_CopiedHere`), and
+    a read inbox folder with the copies and the upload written there
+    (:func:`in_the_inbox`, :func:`converted_layers`). Any error of it, for
+    any reason, says nothing of the files the read was to read: it is raised
+    as a read that cannot be made now is, 503 ``runner-unavailable``, in
+    *words* that say what could not be made, and why."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    try:
+        yield
+    except OSError as exc:
+        raise ReadRefused(503, "runner-unavailable", f"{words}: {exc.strerror or exc}") from exc
+
+
+class _CopiedHere:
+    """A copy this process writes at *path*, opened with *mode*, the target
+    of a block that copies into it (``shutil.copyfileobj``): its open, each
+    of its writes and its close are this process's own, so any error of
+    theirs, for any reason, is raised in *words* as a read that cannot be
+    made now is (:func:`_made_here`). An error of the block's own, of the
+    file it copies from among them, is raised as it is."""
+
+    def __init__(self, path, words="What this read made could not be copied here", mode="wb"):
+        self._words = words
+        with _made_here(words):
+            self._file = open(path, mode)
+
+    def write(self, part):
+        with _made_here(self._words):
+            return self._file.write(part)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_raised):
+        with _made_here(self._words):
+            self._file.close()
+
+
 def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
     """:func:`read` with isolation on: the sandbox's ``/read``, made for
     *account* and *owners* (:func:`_made_for`), the file it sends written to
-    *into* (:func:`made_file_opened_now`)."""
+    *into* (:class:`_CopiedHere`)."""
     from utk_curio.backend.app.execution import sandbox_client
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
@@ -261,7 +308,7 @@ def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
             return _json_of(response).get("json")
         if into is None:
             raise ReadFailed("This read wrote a file that nothing asked for.")
-        with made_file_opened_now(), open(into, "wb") as target:
+        with _CopiedHere(into) as target:
             for chunk in response.iter_content(CHUNK_BYTES):
                 target.write(chunk)
         return json.loads(response.headers[ANSWER_HEADER] or "null")
@@ -330,12 +377,26 @@ def empty_the_inbox() -> None:
     shutil.rmtree(curio_root() / "read-inbox", ignore_errors=True)
 
 
+def removal_logged(_function, path, error) -> None:
+    """``shutil.rmtree``'s *onexc* for a read inbox folder its read is done
+    with: what cannot be removed now, *path*, stays, and the log says so,
+    with *error*. The next start's :func:`empty_the_inbox` removes it."""
+    logger.warning(
+        "The read inbox's %s could not be removed now (%s); the next start empties the inbox.", path, error,
+    )
+
+
 def in_the_inbox(groups) -> tuple[Path | None, list[Path]]:
     """A new inbox folder (:func:`inbox_folder`) holding a copy of each
     group of files *groups* lists, a group's files in a folder of their own
     under their own names, which a read's process may read; and the copy of
     each group's first file. A link is refused (``reads.ReadRefused``, 403),
-    not followed (:func:`_copy_unfollowed`).
+    not followed (:func:`_copy_unfollowed`). A folder this process cannot
+    make there, for any reason, is refused as a read that cannot be made now
+    is, 503 (:func:`_made_here`), as are a copy it cannot make or write and a
+    file it cannot open now (:func:`_copy_unfollowed`). The folder of a copy
+    that failed goes; one that cannot be removed stays, and the log names it
+    (:func:`removal_logged`).
 
     With isolation off this process makes the read, of the files where they
     are: no folder (None) and each group's first file, a link refused as
@@ -348,17 +409,19 @@ def in_the_inbox(groups) -> tuple[Path | None, list[Path]]:
             if path.is_symlink():
                 raise ReadRefused(403, "a-link", f"{path.name} is a link, which a read does not follow.")
         return None, [Path(group[0]) for group in groups]
-    folder = inbox_folder()
+    with _made_here("Could not make a folder for this read"):
+        folder = inbox_folder()
     firsts = []
     try:
         for index, group in enumerate(groups):
             place = folder / f"{index:06d}"
-            place.mkdir()
+            with _made_here("Could not make a folder for this read"):
+                place.mkdir()
             for path in map(Path, group):
                 _copy_unfollowed(path, place / path.name)
             firsts.append(place / Path(group[0]).name)
     except BaseException:
-        shutil.rmtree(folder, ignore_errors=True)
+        shutil.rmtree(folder, onexc=removal_logged)
         raise
     return folder, firsts
 
@@ -368,11 +431,17 @@ def _copy_unfollowed(path: Path, target: Path) -> None:
     process may read (``0644``), from the file *path* opens without
     following a link (``exec_folders.open_regular_file``): one that is a
     link when it is opened is refused (``reads.ReadRefused``, 403), as is
-    one that is no regular file."""
+    one that is no regular file. One that cannot be opened now
+    (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files or memory, or a
+    bucket's mount gone) is refused as a read that cannot be made now, 503
+    (``reads.not_opened_now``); any other error of its open or its read is
+    the file's own, raised as it is. The copy is this process's own: one it
+    cannot make or write, for any reason, is refused 503 too
+    (:class:`_CopiedHere`, :func:`_made_here`)."""
     import errno
 
     from utk_curio.sandbox.isolation.exec_folders import NotARegularFile, open_regular_file
-    from utk_curio.sandbox.reads import ReadRefused
+    from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, ReadRefused, not_opened_now
 
     try:
         source = open_regular_file(path)
@@ -381,10 +450,14 @@ def _copy_unfollowed(path: Path, target: Path) -> None:
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise ReadRefused(403, "a-link", f"{path.name} is a link, which a read does not follow.") from exc
+        if exc.errno in CANNOT_OPEN_NOW:
+            raise not_opened_now(path.name, exc) from exc
         raise
-    with source, open(target, "xb") as copy:
+    words = f"Could not make a copy of {path.name} for this read"
+    with source, _CopiedHere(target, words, mode="xb") as copy:
         shutil.copyfileobj(source, copy, CHUNK_BYTES)
-    os.chmod(target, 0o644)
+    with _made_here(words):
+        os.chmod(target, 0o644)
 
 
 def converted_layers(kind, blob, name, *, account) -> list:
@@ -393,19 +466,28 @@ def converted_layers(kind, blob, name, *, account) -> list:
     geometry)]`` (``imports.unpack_layers``), the read made for *account*
     as :func:`read` makes it, which its caller names: an import a
     Discovery job adds serves no request. Raises as :func:`read` does, and
-    ``ValueError`` for a converted file that does not read."""
+    ``ValueError`` for a converted file that does not read. The folder and
+    the upload written there are this process's own: one it cannot make or
+    write, for any reason, is refused as a read that cannot be made now is,
+    503 (:func:`_made_here`), and so is a converted file it cannot open now
+    (:func:`made_file_opened_now`). The folder goes once the read is done;
+    one that cannot be removed stays, and the log names it
+    (:func:`removal_logged`)."""
     from utk_curio.sandbox.reads.imports import unpack_layers
 
-    folder = inbox_folder()
+    with _made_here("Could not make a folder for this read"):
+        folder = inbox_folder()
     try:
         source = folder / name
-        source.write_bytes(blob)
-        os.chmod(source, 0o644)
+        with _made_here(f"Could not make a copy of {name} for this read"):
+            source.write_bytes(blob)
+            os.chmod(source, 0o644)
         target = folder / "layers"
         read(kind, [source], into=target, account=account)
-        return unpack_layers(target)
+        with made_file_opened_now():
+            return unpack_layers(target)
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        shutil.rmtree(folder, onexc=removal_logged)
 
 
 def _json_of(response) -> dict:

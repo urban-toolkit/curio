@@ -63,7 +63,8 @@ class DiscoveryTransportError(ProviderError):
     says no answer came before the request's deadline: what a source's check
     reads (``application/source_checks.py``), never this error's text.
     *not_opened_now* is the number of the error of an open this process
-    could not make now that the request met, out of open files or memory
+    could not make now that a download met
+    (:meth:`HttpDiscoveryTransport.download`), out of open files or memory
     (``reads.cannot_open_now``), which holds no words of it, and so outlasts
     a source's key taken out of the failure; None for any other."""
 

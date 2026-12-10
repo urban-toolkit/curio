@@ -653,6 +653,33 @@ class TestIndexingOneFileAtATime:
         assert (refused.value.status, refused.value.code) == (503, "runner-unavailable"), str(refused.value)
         assert str(refused.value) == f"a.jpg could not be opened now: {os.strerror(number)}"
 
+    @pytest.mark.parametrize("error", ["ENOSPC", "EDQUOT", "EIO"])
+    def test_an_add_whose_copy_of_a_files_first_bytes_cannot_be_written_fails(
+        self, app, discovery_dir, monkeypatch, error,
+    ):
+        """An add of a bucket's image whose first bytes were fetched, and
+        whose copy of them for the read cannot be written, for any reason,
+        out of room or of its quota or an input or output error, fails as an
+        add whose read cannot be made now does, 503 ``runner-unavailable``,
+        and writes no row: that copy is this process's own, and its failure
+        says nothing of the file."""
+        import errno
+
+        from utk_curio.backend.app.discovery.application import index_collection
+        from utk_curio.backend.app.discovery.application.scan import MatchedFile
+        from utk_curio.sandbox.reads import ReadRefused
+
+        number = getattr(errno, error)
+        manifest = a_bucket(discovery_dir)
+        provider = _fetching(manifest, "in-its-copy-here", number, monkeypatch)
+        files = [MatchedFile(relpath="a.jpg", size=len(JPEG), mtime=1.0, values={})]
+
+        with pytest.raises(ReadRefused) as refused:
+            index_collection.build_rows(manifest, provider, manifest.resources[0], files, account=None)
+
+        assert (refused.value.status, refused.value.code) == (503, "runner-unavailable"), str(refused.value)
+        assert str(refused.value) == f"Could not make a copy of a.jpg for this read: {os.strerror(number)}"
+
     @pytest.mark.parametrize("met, error", [
         ("in-its-connection", "ECONNREFUSED"), ("in-its-read", "EACCES"), ("in-its-read", "EIO"),
     ])

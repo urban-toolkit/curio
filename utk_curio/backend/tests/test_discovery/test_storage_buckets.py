@@ -194,21 +194,28 @@ def _a_fetch_that_meets(met, number, monkeypatch):
     (``S3Storage`` over ``HttpDiscoveryTransport``); ``in-its-connection``,
     a connection that cannot be made, raised as requests raises it, through
     that transport too; ``in-its-read``, the bucket's read of the file
-    (``S3Storage.open``), as of one in its mount; ``in-its-copy-here``, the
-    file its bytes are written to for the read that draws it, in a read
-    inbox folder of its own (``media._fetched``)."""
+    (``S3Storage.open``), as of one in its mount; ``in-its-folder``, the
+    read inbox folder its bytes are written into (``reads.inbox_folder``);
+    ``in-its-copy-here``, the file its bytes are written to for the read
+    that draws it, in that folder (``media._fetched``)."""
     import os
     import tempfile
 
     import requests
 
+    from utk_curio.backend.app import reads
     from utk_curio.backend.app.agents.infrastructure import egress
     from utk_curio.backend.app.common import egress_policy
     from utk_curio.backend.app.discovery.infrastructure import transport
     from utk_curio.backend.app.discovery.providers.s3 import S3Storage
 
     unopened = OSError(number, os.strerror(number))
-    if met == "in-its-lookup":
+    if met == "in-its-folder":
+        def no_folder():
+            raise unopened
+
+        monkeypatch.setattr(reads, "inbox_folder", no_folder)
+    elif met == "in-its-lookup":
         def unlooked(_host):
             # As Python raises a lookup's error of the system: the error's own number.
             raise OSError(number, os.strerror(number))
@@ -239,6 +246,28 @@ def _a_fetch_that_meets(met, number, monkeypatch):
             return real_named_temporary_file(*args, **kwargs)
 
         monkeypatch.setattr(tempfile, "NamedTemporaryFile", unwritten)
+
+
+def _read_inbox_folders_not_removed(monkeypatch) -> list:
+    """The removal of each read inbox folder (``reads.inbox_folder``) once
+    its read is done meets the folder as busy, so the folder stays; every
+    other removal, the files a folder holds among them, goes on. The list
+    returned names each folder whose removal was refused, in its order."""
+    import errno
+    import os
+
+    refused, real_rmdir = [], os.rmdir
+
+    def rmdir(path, *args, **kwargs):
+        # shutil.rmtree removes a folder's top by its whole path, what it holds by names.
+        named = os.fspath(path)
+        if os.path.isabs(named) and os.path.basename(os.path.dirname(named)) == "read-inbox":
+            refused.append(named)
+            raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), named)
+        return real_rmdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "rmdir", rmdir)
+    return refused
 
 
 class TestABucket:
@@ -372,8 +401,37 @@ class TestABucket:
         words = res.get_json()["error"]
         assert "cannot be drawn now" in words and os.strerror(number) in words, words
 
+    @pytest.mark.parametrize("met, error", [
+        ("in-its-folder", "ENOSPC"), ("in-its-folder", "EACCES"), ("in-its-copy-here", "ENOSPC"),
+        ("in-its-copy-here", "EIO"),
+    ])
+    @pytest.mark.parametrize("thumbnail_of", ["a-collections-file", "a-sample"])
+    def test_a_thumbnail_whose_fetched_copy_cannot_be_made_answers_503(
+        self, client, auth, app, bucket_corpus, monkeypatch, thumbnail_of, met, error,
+    ):
+        """The thumbnail of a bucket's file that is not on this machine, of a
+        collection added from the bucket or of a sample of its listing, whose
+        read inbox folder, or the copy of the file's bytes written there for
+        the read that draws it, this server cannot make or write, for any
+        reason, out of room, a folder it may not write or an input or output
+        error, answers 503, as a thumbnail that cannot be drawn now: that
+        folder and that copy are the server's own, and their failure says
+        nothing of the file, which can be drawn later."""
+        import errno
+        import os
+
+        number = getattr(errno, error)
+        url = _a_thumbnails_url(client, auth, thumbnail_of)
+        _a_fetch_that_meets(met, number, monkeypatch)
+
+        res = client.get(url, headers=auth)
+
+        assert res.status_code == 503, res.get_data(as_text=True)
+        words = res.get_json()["error"]
+        assert "cannot be drawn now" in words and os.strerror(number) in words, words
+
     @pytest.mark.parametrize("met, error, status", [
-        ("in-its-connection", "ECONNREFUSED", 404), ("in-its-read", "EACCES", 415), ("in-its-copy-here", "EIO", 415),
+        ("in-its-connection", "ECONNREFUSED", 404), ("in-its-read", "EACCES", 415),
     ])
     @pytest.mark.parametrize("thumbnail_of", ["a-collections-file", "a-sample"])
     def test_any_other_failure_of_a_thumbnails_fetch_answers_404_or_415(
@@ -381,10 +439,10 @@ class TestABucket:
     ):
         """Any other failure of the fetch of a thumbnail's file answers as
         that failure does: a refused connection, 404, as a file its bucket
-        did not serve; a permission or an input or output error, in the
-        bucket's read of the file or in the copy of its bytes here, 415, as
-        a file that could not be drawn. Only an open that cannot be made now
-        answers 503."""
+        did not serve; a permission error in the bucket's read of the file,
+        415, as a file that could not be drawn. Only an open that cannot be
+        made now answers 503, and so does a failure of the folder or the
+        copy this server writes the file's bytes into."""
         import errno
         import os
 
@@ -397,6 +455,124 @@ class TestABucket:
         assert res.status_code == status, res.get_data(as_text=True)
         words = res.get_json()["error"]
         assert os.strerror(number) in words, words
+
+    @pytest.mark.parametrize("error", ["ENOSPC", "EDQUOT", "EIO"])
+    @pytest.mark.parametrize("made", ["its-folder", "its-copy"])
+    def test_an_add_whose_copy_of_a_files_first_bytes_cannot_be_made_fails_and_adds_nothing(
+        self, client, auth, app, bucket_corpus, monkeypatch, made, error,
+    ):
+        """An add of a bucket's images whose read inbox folder, or the copy
+        of a file's first bytes written there for the read of its details,
+        this server cannot make or write, for any reason, out of room or of
+        its quota or an input or output error, fails as an add whose read
+        cannot be made now does, in words that say so, and adds no dataset:
+        that folder and that copy are the server's own, their failure says
+        nothing of the files, and adding again reads them."""
+        import errno
+        import os
+
+        from utk_curio.backend.app import reads
+        from utk_curio.backend.app.discovery.application import index_collection
+
+        number = getattr(errno, error)
+
+        def unmade(*_args):
+            raise OSError(number, os.strerror(number))
+
+        if made == "its-folder":
+            monkeypatch.setattr(reads, "inbox_folder", unmade)
+        else:
+            monkeypatch.setattr(index_collection, "_written", unmade)
+
+        job = add(client, auth, "source.example.bucket@1", "pics")
+
+        assert job["status"] == "failed", job
+        assert "Could not make a copy of" in job["error"] and os.strerror(number) in job["error"], job["error"]
+        listed = client.get("/api/datasets/catalog", headers=auth).get_json()["items"]
+        added = [
+            item for item in listed
+            if (item.get("discoverySource") or {}).get("sourceId") == "source.example.bucket@1"
+        ]
+        assert added == [], f"a failed add added {added}"
+
+    def test_a_thumbnails_read_folders_that_cannot_be_removed_stay_and_the_log_names_them(
+        self, client, auth, app, bucket_corpus, monkeypatch, caplog,
+    ):
+        """A sample's thumbnail of a bucket's raster that is not on this
+        machine, fetched into a read inbox folder and drawn into another
+        (``media._held_source``, ``media._draw``), whose two folders cannot
+        be removed once its read is done, is drawn all the same, and the log
+        names each folder left in the inbox, which the next start empties
+        (``reads.empty_the_inbox``)."""
+        import logging
+
+        from utk_curio.backend.app import reads
+
+        listing(client, auth, "source.example.bucket@1")
+        refused = _read_inbox_folders_not_removed(monkeypatch)
+        caplog.set_level(logging.WARNING, logger=reads.__name__)
+
+        res = client.get("/api/discovery/sources/source.example.bucket@1/thumbnails/0/tiles", headers=auth)
+
+        assert res.status_code == 200, res.get_data(as_text=True)
+        assert len(refused) == 2, refused
+        logged = [record.getMessage() for record in caplog.records if record.name == reads.__name__]
+        for folder in refused:
+            assert any(folder in line for line in logged), (folder, logged)
+
+    def test_an_adds_read_folder_that_cannot_be_removed_stays_and_the_log_names_it(
+        self, client, auth, app, bucket_corpus, monkeypatch, caplog,
+    ):
+        """An add of a bucket's images that are not on this machine, whose
+        files' first bytes are copied into a read inbox folder for the read
+        of their details (``index_collection._probed``), whose folder cannot
+        be removed once that read is done, adds them all the same, and the
+        log names the folder left in the inbox, which the next start empties
+        (``reads.empty_the_inbox``)."""
+        import logging
+
+        from utk_curio.backend.app import reads
+
+        refused = _read_inbox_folders_not_removed(monkeypatch)
+        caplog.set_level(logging.WARNING, logger=reads.__name__)
+
+        job = add(client, auth, "source.example.bucket@1", "pics")
+
+        assert job["status"] == "completed", job.get("error")
+        assert len(refused) == 1, refused
+        logged = [record.getMessage() for record in caplog.records if record.name == reads.__name__]
+        assert any(refused[0] in line for line in logged), (refused, logged)
+
+    @pytest.mark.parametrize("error", ["ENOSPC", "EACCES"])
+    def test_a_samples_thumbnail_whose_cache_folder_cannot_be_made_answers_503(
+        self, client, auth, app, bucket_corpus, monkeypatch, error,
+    ):
+        """A sample's thumbnail of a bucket's raster, whose folder in the
+        source's cache of its samples' thumbnails (``media.sample_thumbnail``)
+        cannot be made, for any reason, out of room or a folder it may not
+        write, answers 503 in words that say so and name no folder: that
+        folder is the server's own, and its failure says nothing of the file,
+        which can be drawn later."""
+        import errno
+        import os
+
+        number = getattr(errno, error)
+        listing(client, auth, "source.example.bucket@1")
+        real_mkdir = Path.mkdir
+
+        def mkdir(self, *args, **kwargs):
+            if self.name == "samples" and "discovery-cache" in self.parts:
+                raise OSError(number, os.strerror(number), str(self))
+            return real_mkdir(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "mkdir", mkdir)
+
+        res = client.get("/api/discovery/sources/source.example.bucket@1/thumbnails/0/tiles", headers=auth)
+
+        assert res.status_code == 503, res.get_data(as_text=True)
+        words = res.get_json()["error"]
+        assert "cannot be drawn now: its picture could not be kept" in words, words
+        assert os.strerror(number) in words and "discovery-cache" not in words, words
 
     def test_its_tables_combine_like_a_folders(self, client, auth, app, bucket_corpus):
         import pandas as pd

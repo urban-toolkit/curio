@@ -165,9 +165,11 @@ def _probed(provider, files: list[MatchedFile], kinds: list[str], *, account) ->
     (``reads.not_made_now``), such as one the sandbox could not start or
     confine, says nothing of the files, so the add fails with it, and adding
     again reads them. The add fails so too, 503 ``runner-unavailable``, when
-    this process's own fetch of a file's first bytes, or the copy it writes
-    of them, meets an open that cannot be made now: out of open files or
-    memory, or a bucket's mount gone (``reads.cannot_open_now``)."""
+    this process's own fetch of a file's first bytes meets an open that
+    cannot be made now: out of open files or memory, or a bucket's mount
+    gone (``reads.cannot_open_now``); and when the read inbox folder, or the
+    copy of those bytes it writes there, cannot be made or written, for any
+    reason (:func:`_not_copied`)."""
     from utk_curio.sandbox.reads import ReadRefused, not_opened_now
 
     out: list[dict[str, Any]] = [{} for _ in files]
@@ -189,10 +191,15 @@ def _probed(provider, files: list[MatchedFile], kinds: list[str], *, account) ->
                 else:
                     with provider.open(found.relpath, byte_range=(0, PROBE_BYTES)) as handle:
                         head = handle.read()
-                    inbox = inbox or reads.inbox_folder()
-                    entry = reads.held_file(_written(inbox, head), inbox)
+                    try:
+                        inbox = inbox or reads.inbox_folder()
+                        entry = reads.held_file(_written(inbox, head), inbox)
+                    except OSError as exc:
+                        raise _not_copied(found.relpath, exc) from exc
                     if len(head) >= PROBE_BYTES:
                         cut.add(index)
+            except ReadRefused:
+                raise  # the folder or the copy this process makes: it says nothing of the file
             except Exception as exc:  # noqa: BLE001 - one file must not stop the rest
                 unopened = reads.cannot_open_now(exc)
                 if unopened is not None:
@@ -216,7 +223,7 @@ def _probed(provider, files: list[MatchedFile], kinds: list[str], *, account) ->
             out[index] = details
     finally:
         if inbox is not None:
-            shutil.rmtree(inbox, ignore_errors=True)
+            shutil.rmtree(inbox, onexc=reads.removal_logged)
     return out
 
 
@@ -226,6 +233,24 @@ def _written(folder: Path, head: bytes) -> Path:
     with tempfile.NamedTemporaryFile(dir=folder, prefix="head-", delete=False) as handle:
         handle.write(head)
     return Path(handle.name)
+
+
+def _not_copied(relpath: str, error: OSError):
+    """The refusal of a read whose read inbox folder, or the copy of the
+    first bytes of its file *relpath* written there (:func:`_written`),
+    this process could not make or write, meeting *error*: both are this
+    process's own, so any error says nothing of the file, 503
+    ``runner-unavailable``, as a read whose folder the sandbox cannot make
+    is refused. An open that cannot be made now says so
+    (``reads.not_opened_now``)."""
+    from utk_curio.sandbox.reads import ReadRefused, not_opened_now
+
+    unopened = reads.cannot_open_now(error)
+    if unopened is not None:
+        return not_opened_now(relpath, unopened)
+    return ReadRefused(
+        503, "runner-unavailable", f"Could not make a copy of {relpath} for this read: {error.strerror or error}",
+    )
 
 
 #: The statuses of a read's refusal that one of its files can cause: a read

@@ -318,6 +318,28 @@ def _the_picture_not_opened(patched, how, number) -> None:
         patched.setattr(Path, "read_bytes", read_bytes)
 
 
+def _its_copy_not_written(patched, number) -> None:
+    """The copy this process keeps of the picture a thumbnail's read drew
+    (``reads.read``'s *into*, :data:`KEPT_PICTURE`) is opened, and each
+    write of it meets the error *number*; every other file is opened as it
+    was. *patched* takes this back."""
+    import builtins
+
+    from utk_curio.backend.app import reads as backend_reads
+
+    class Unwritten(io.BytesIO):
+        def write(self, _data):
+            raise OSError(number, os.strerror(number))
+
+    def opened(path, *args, **kwargs):
+        if os.path.basename(os.fspath(path)) == KEPT_PICTURE:
+            return Unwritten()
+        return builtins.open(path, *args, **kwargs)
+
+    # The module's own name is looked up before the builtin.
+    patched.setattr(backend_reads, "open", opened, raising=False)
+
+
 # ── thumbnails ─────────────────────────────────────────────────────────────
 
 
@@ -493,14 +515,16 @@ def test_a_thumbnail_whose_read_cannot_be_made_here_now_answers_503(
     assert "cannot be drawn now" in res.get_data(as_text=True), res.data[:300]
 
 
-@pytest.mark.parametrize("how", PICTURE_NOT_OPENED)
+@pytest.mark.parametrize("how", ("no-descriptor-for-the-picture", "no-descriptor-to-read-it-back"))
 def test_a_thumbnail_whose_picture_cannot_be_opened_for_a_reason_of_its_own_answers_415(
     client, auth, app, discovery_dir, tmp_path, monkeypatch, how,
 ):
-    """With isolation off, a thumbnail whose picture, or the copy this
-    process keeps of it, cannot be opened for a reason of its own, an input
-    or output error, answers 415, as a picture that could not be drawn: only
-    an open that cannot be made now answers 503."""
+    """With isolation off, a thumbnail whose picture cannot be opened for a
+    reason of its own, an input or output error, to be copied here or, once
+    copied, to be read back, answers 415, as a picture that could not be
+    drawn: only an open that cannot be made now answers 503. The copy itself
+    is the server's own, and any error of its making answers 503
+    (``test_a_thumbnail_whose_copy_of_its_picture_cannot_be_made_here_answers_503``)."""
     import errno
 
     dataset, row = _a_collection(
@@ -513,6 +537,374 @@ def test_a_thumbnail_whose_picture_cannot_be_opened_for_a_reason_of_its_own_answ
 
     assert res.status_code == 415, res.data[:300]
     assert os.strerror(errno.EIO) in res.get_data(as_text=True), res.data[:300]
+
+
+#: Where the copy this process keeps of the picture a thumbnail's read drew
+#: (``reads.read``'s *into*) meets an error: its open, an input or output
+#: error, or its write, out of room or an input or output error.
+COPY_NOT_MADE = (("its-open", "EIO"), ("its-write", "ENOSPC"), ("its-write", "EIO"))
+
+
+@pytest.mark.parametrize("isolation", ["on", "off"])
+@pytest.mark.parametrize("where, error", COPY_NOT_MADE)
+def test_a_thumbnail_whose_copy_of_its_picture_cannot_be_made_here_answers_503(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, isolation, where, error,
+):
+    """A thumbnail whose read drew its picture, and whose copy of that
+    picture this process keeps cannot be opened or written, for any reason,
+    out of room or an input or output error, answers 503 in words that say
+    so, with isolation on as with it off: that copy is the server's own, and
+    its failure says nothing of the file, which can be drawn later."""
+    import errno
+
+    number = getattr(errno, error)
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
+    )
+    if isolation == "on":
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        sandbox_reads.answered_here(monkeypatch)
+    else:
+        monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    if where == "its-open":
+        _the_picture_not_opened(monkeypatch, "no-descriptor-for-its-copy", number)
+    else:
+        _its_copy_not_written(monkeypatch, number)
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert res.status_code == 503, res.data[:300]
+    words = res.get_json()["error"]
+    assert "cannot be drawn now: What this read made could not be copied here" in words, words
+    assert os.strerror(number) in words, words
+
+
+def _a_derived_picture(client, auth, discovery_dir, folder, user) -> dict:
+    """A green picture a run derived from a collection's picture, written in
+    the run's own folder of *user*'s media folder (``curio_derived_file``):
+    its row, whose ``thumbnail`` URL names it."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.util.collections import make_collection_helpers
+
+    dataset, row = _a_collection(client, auth, discovery_dir, folder, "images", {"files/green.png": _a_picture()})
+    runs = media_dirs.derived_root(str(user.id), kept=media_dirs.kept_media_name("a run of the picture"))
+    derived = make_collection_helpers(None, {}, str(runs))["curio_derived_file"](
+        dataset["id"], row["file_id"], 0, "png", kind="image",
+    )
+    Path(derived["path"]).write_bytes(_a_picture())
+    return derived
+
+
+def _media_walks_meet(patched, number, *, after=0) -> None:
+    """Each walk of the backend's to a file in a media folder
+    (``media_dirs.media_folder``) after the first *after* meets the error
+    *number* as it opens the folder it starts from
+    (``exec_folders.open_base``); every other opening of a folder, the
+    read's own among them, is made as it was. *patched* takes this back."""
+    import threading
+
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation import exec_folders
+
+    walking = threading.local()
+    walks = []
+    real_media_folder, real_open_base = media_dirs.media_folder, exec_folders.open_base
+
+    def media_folder(*args, **kwargs):
+        walks.append(args)
+        walking.now = len(walks) > after
+        try:
+            return real_media_folder(*args, **kwargs)
+        finally:
+            walking.now = False
+
+    def open_base(*args, **kwargs):
+        if getattr(walking, "now", False):
+            raise OSError(number, os.strerror(number), os.fspath(args[0]))
+        return real_open_base(*args, **kwargs)
+
+    patched.setattr(media_dirs, "media_folder", media_folder)
+    patched.setattr(exec_folders, "open_base", open_base)
+
+
+#: The backend's walks to a picture a run derived, by how many walks come
+#: before it: the walk that finds the file, then the thumbnail's own.
+LOOK_UPS = {"its-look-up": 0, "the-thumbnails-look-up": 1}
+
+
+@pytest.mark.parametrize("where", sorted(LOOK_UPS))
+def test_a_thumbnail_whose_file_cannot_be_looked_up_now_answers_503(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, where,
+):
+    """With isolation off, a thumbnail of a picture a run derived, whose
+    look-up by descriptor in its media folder meets an open that cannot be
+    made now, out of open files, as the walk that finds the file or the
+    thumbnail's own walk to it opens its first folder, answers 503 in words
+    that say it cannot be drawn now and name no folder: it can be drawn
+    later."""
+    import errno
+
+    user, _token = user_and_token
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    derived = _a_derived_picture(client, auth, discovery_dir, tmp_path / "f", user)
+    _media_walks_meet(monkeypatch, errno.EMFILE, after=LOOK_UPS[where])
+
+    res = client.get(derived["thumbnail"], headers=auth)
+
+    assert res.status_code == 503, res.data[:300]
+    assert res.get_json() == {"error": f"This file cannot be drawn now: {os.strerror(errno.EMFILE)}"}
+
+
+@pytest.mark.parametrize("error", ("EACCES", "EIO"))
+def test_a_thumbnail_whose_file_cannot_be_looked_up_for_a_reason_of_its_own_keeps_its_answer(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, error,
+):
+    """With isolation off, a thumbnail of a picture a run derived, whose
+    look-up in its media folder meets an error that is not of an open that
+    cannot be made now, a folder it may not open or an input or output
+    error, keeps its answer, 500 in the error's words: only an open that
+    cannot be made now answers 503."""
+    import errno
+
+    user, _token = user_and_token
+    number = getattr(errno, error)
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    derived = _a_derived_picture(client, auth, discovery_dir, tmp_path / "f", user)
+    _media_walks_meet(monkeypatch, number)
+
+    res = client.get(derived["thumbnail"], headers=auth)
+
+    assert res.status_code == 500, res.data[:300]
+    assert os.strerror(number) in res.get_json()["error"], res.data[:300]
+
+
+#: The backend's walks to a picture a run derived, asked for itself, by how
+#: many walks come before it: the walk that finds the file, then the open
+#: that serves it (``media.original``).
+OPENS = {"its-look-up": 0, "its-open": 1}
+
+
+def _asked_for_itself(client, auth, derived, route):
+    """The answer to a request for the file *derived* names itself, as
+    *route* asks for it: ``its-original``, the file served; ``its-link``,
+    a link to it, which opens it to check what it will serve."""
+    if route == "its-original":
+        return client.get(derived["image_url"], headers=auth)
+    path, query = derived["image_url"].split("?", 1)
+    return client.post(f"{path}/link?{query}", headers=auth)
+
+
+@pytest.mark.parametrize("route", ["its-original", "its-link"])
+@pytest.mark.parametrize("where", sorted(OPENS))
+def test_a_file_whose_look_up_or_open_cannot_be_made_now_answers_503(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, where, route,
+):
+    """With isolation off, a picture a run derived, asked for itself or for
+    a link to it, whose look-up by descriptor in its media folder, or the
+    open that serves it, meets an open that cannot be made now, out of open
+    files, as its walk opens its first folder, answers 503 in words that say
+    it cannot be opened now and name no folder: it can be served later."""
+    import errno
+
+    user, _token = user_and_token
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    derived = _a_derived_picture(client, auth, discovery_dir, tmp_path / "f", user)
+    _media_walks_meet(monkeypatch, errno.EMFILE, after=OPENS[where])
+
+    res = _asked_for_itself(client, auth, derived, route)
+
+    assert res.status_code == 503, res.data[:300]
+    assert res.get_json() == {"error": f"This file cannot be opened now: {os.strerror(errno.EMFILE)}"}
+
+
+@pytest.mark.parametrize("route", ["its-original", "its-link"])
+@pytest.mark.parametrize("error", ("EACCES", "EIO"))
+def test_a_file_whose_look_up_fails_for_a_reason_of_its_own_keeps_its_answer(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, error, route,
+):
+    """With isolation off, a picture a run derived, asked for itself or for
+    a link to it, whose look-up in its media folder meets an error that is
+    not of an open that cannot be made now, a folder it may not open or an
+    input or output error, keeps its answer, 500 in the error's words: only
+    an open that cannot be made now answers 503."""
+    import errno
+
+    user, _token = user_and_token
+    number = getattr(errno, error)
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    derived = _a_derived_picture(client, auth, discovery_dir, tmp_path / "f", user)
+    _media_walks_meet(monkeypatch, number)
+
+    res = _asked_for_itself(client, auth, derived, route)
+
+    assert res.status_code == 500, res.data[:300]
+    assert os.strerror(number) in res.get_json()["error"], res.data[:300]
+
+
+def _the_reads_picture_not_written(patched, number) -> None:
+    """The file a thumbnail's read writes the picture it drew into
+    (``media.write_thumbnail``) meets the error *number*: ``EMFILE`` as it
+    is opened, any other as it is written; every other file is opened as it
+    was. *patched* takes this back."""
+    import builtins
+    import errno
+
+    from utk_curio.sandbox.reads import media
+
+    class Unwritten(io.BytesIO):
+        def write(self, _data):
+            raise OSError(number, os.strerror(number))
+
+    def opened(path, *args, **kwargs):
+        if os.path.basename(os.fspath(path)) != media.THUMBNAIL_FILE:
+            return builtins.open(path, *args, **kwargs)
+        if number == errno.EMFILE:
+            raise OSError(number, os.strerror(number), os.fspath(path))
+        return Unwritten()
+
+    # The module's own name is looked up before the builtin.
+    patched.setattr(media, "open", opened, raising=False)
+
+
+@pytest.mark.parametrize("error", ("EMFILE", "ENOSPC", "EIO"))
+def test_a_thumbnail_whose_read_cannot_write_its_picture_answers_503(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, error,
+):
+    """With isolation off, a thumbnail whose read drew its picture and
+    cannot open or write the file it writes it into, for any reason, out of
+    open files or room or an input or output error, answers 503 in words
+    that say so: that file is the read's own, and its failure says nothing
+    of the file drawn, which can be drawn later."""
+    import errno
+
+    number = getattr(errno, error)
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
+    )
+    _the_reads_picture_not_written(monkeypatch, number)
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert res.status_code == 503, res.data[:300]
+    words = res.get_json()["error"]
+    assert "cannot be drawn now: The picture this read drew could not be written now" in words, words
+    assert os.strerror(number) in words, words
+
+
+def test_a_thumbnail_of_a_file_that_is_no_picture_answers_415_whatever_its_write_would_meet(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch,
+):
+    """With isolation off, a thumbnail of a file whose bytes are no picture
+    answers 415, saying it could not be drawn, though the file its read
+    would write its picture into has no room: the drawing fails before the
+    read writes anything, and that failure is the file's own."""
+    import errno
+
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/broken.png": b"not a picture"},
+    )
+    _the_reads_picture_not_written(monkeypatch, errno.ENOSPC)
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert res.status_code == 415, res.data[:300]
+    assert "could not be drawn" in res.get_json()["error"], res.data[:300]
+
+
+#: Where the folder and the file the backend keeps a thumbnail's picture in,
+#: in its media cache, meet an error: the folder as it is made, out of room;
+#: the file as it is made, out of open files or an input or output error, or
+#: as it is written, out of room.
+PICTURE_NOT_KEPT = (
+    ("its-folder", "ENOSPC"), ("its-file-made", "EMFILE"), ("its-file-made", "EIO"), ("its-write", "ENOSPC"),
+)
+
+
+@pytest.mark.parametrize("where, error", PICTURE_NOT_KEPT)
+def test_a_thumbnail_whose_picture_cannot_be_kept_answers_503(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, where, error,
+):
+    """With isolation off, a thumbnail whose picture was drawn and whose
+    folder or file in the backend's media cache cannot be made or written,
+    for any reason, answers 503 in words that say so and name no folder,
+    and leaves no part of the picture there: that folder and that file are
+    the server's own, and their failure says nothing of the file drawn,
+    which can be drawn later."""
+    import errno
+    import tempfile
+
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.tests._support import full_disk
+
+    user, _token = user_and_token
+    number = getattr(errno, error)
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
+    )
+    cache = media_dirs.media_cache_dir(str(user.id), dataset["id"])
+    if where == "its-folder":
+        real_mkdir = Path.mkdir
+
+        def mkdir(self, *args, **kwargs):
+            if "media-cache" in self.parts:
+                raise OSError(number, os.strerror(number), str(self))
+            return real_mkdir(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "mkdir", mkdir)
+    elif where == "its-file-made":
+        real_mkstemp = tempfile.mkstemp
+
+        def mkstemp(*args, **kwargs):
+            if os.path.realpath(os.fspath(kwargs.get("dir") or "")) == os.path.realpath(cache):
+                raise OSError(number, os.strerror(number), os.fspath(kwargs["dir"]))
+            return real_mkstemp(*args, **kwargs)
+
+        monkeypatch.setattr(tempfile, "mkstemp", mkstemp)
+    else:
+        full_disk.NoRoom(monkeypatch).fill(cache)
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert res.status_code == 503, res.data[:300]
+    words = res.get_json()["error"]
+    assert "cannot be drawn now: its picture could not be kept" in words, words
+    assert os.strerror(number) in words and str(cache) not in words, words
+    assert not list(cache.glob("*.part")), "a part of the picture was left in the media cache"
+
+
+@pytest.mark.parametrize("error", ("ENOSPC", "EACCES"))
+def test_a_thumbnail_whose_read_inbox_folder_cannot_be_made_answers_503(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, error,
+):
+    """With isolation off, a thumbnail whose read inbox folder, which the
+    picture its read draws is copied into, cannot be made, for any reason,
+    out of room or a folder it may not write, answers 503 in words that say
+    so: that folder is the server's own, and its failure says nothing of the
+    file, which can be drawn later."""
+    import errno
+
+    from utk_curio.backend.app import reads
+
+    number = getattr(errno, error)
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
+    )
+
+    def no_folder():
+        raise OSError(number, os.strerror(number), "read-inbox")
+
+    monkeypatch.setattr(reads, "inbox_folder", no_folder)
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert res.status_code == 503, res.data[:300]
+    words = res.get_json()["error"]
+    assert "cannot be drawn now: no folder could be made for its read" in words, words
+    assert os.strerror(number) in words, words
 
 
 # ── what a collection's files say of themselves ────────────────────────────

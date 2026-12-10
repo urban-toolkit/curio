@@ -9,6 +9,7 @@ import shutil
 from flask import Blueprint, g, jsonify, request, send_file
 
 from utk_curio.common.sent_files import folder_removed_once_open
+from utk_curio.sandbox.reads import ReadRefused
 
 from utk_curio.backend.app.datasets.schemas.requests import (
     normalize_live_outputs_list,
@@ -34,8 +35,10 @@ def _map_catalog_errors(fn):
     """Translate service-layer exceptions into JSON error responses.
 
     Centralizes the mapping every catalog route shares: catalog/project errors
-    carry their own status (default 400); a missing dataflow is 404. Applied
-    below ``require_auth`` so auth failures are not swallowed here.
+    carry their own status (default 400); a missing dataflow is 404; a read
+    refused 503, one that cannot be made now (``reads.ReadRefused``), an
+    import's read inbox folder or copies among them, is 503 in its words.
+    Applied below ``require_auth`` so auth failures are not swallowed here.
     """
 
     @functools.wraps(fn)
@@ -46,6 +49,10 @@ def _map_catalog_errors(fn):
             return _error(str(exc), getattr(exc, "status", 400))
         except NotFoundError:
             return _error("Dataflow not found", 404)
+        except ReadRefused as exc:
+            if exc.status != 503:
+                raise
+            return _error(str(exc), 503)
 
     return wrapper
 
