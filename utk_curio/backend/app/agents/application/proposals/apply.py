@@ -234,8 +234,12 @@ def _why_refused(user_key: str, project_id: str, node_id: str, before, declared:
     """What the model is told when the write of node *node_id*'s code, read
     as *before*, with the widgets it declares (*declared*) was refused, the
     node read again: it was removed, or it took a widget of a name the code
-    declares while it still held *before*, or else it took other code."""
-    now = _node_in(dataflow_docs.live(user_key, project_id) or {}, node_id)
+    declares while it still held *before*, or else it took other code, which
+    is also what it is told when the dataflow cannot be read again."""
+    try:
+        now = _node_in(dataflow_docs.live(user_key, project_id) or {}, node_id)
+    except Exception:  # the refusal stands: nothing landed, and the model reads the node again
+        return agent_text.message("change.changed-meanwhile", node_id=repr(node_id))
     if now is None:
         return agent_text.message("change.node-removed-meanwhile", node_id=repr(node_id))
     metadata = now.get("metadata") if isinstance(now.get("metadata"), dict) else {}
@@ -270,7 +274,10 @@ def land_settings(user_key: str, project_id: str, loop_ctx: dict, spec: dict, pr
     """``node.settings.write``, landed: the settings it names, each written
     into the saved node as the node stores it once picked, as the agent's
     change, with a point of the history of its own. The canvas makes the same
-    change through the node's own setters."""
+    change through the node's own setters. The node must still stand
+    (``dataflow_docs.write``'s ``standing``): one removed after the mint read
+    it is refused, nothing lands, the change is not kept, and the model is
+    told the node was removed."""
     attachment_id = loop_ctx.get("attachment_id")
     node_id = proposal["nodeId"]
     settings = proposal.get("settings") or {}
@@ -285,8 +292,15 @@ def land_settings(user_key: str, project_id: str, loop_ctx: dict, spec: dict, pr
         basisAfter=agents_changes.settings_basis(node, settings),
     )
     agents_changes.keep(spec, attachment_id, change)
-    dataflow_docs.write(user_key, project_id, spec, agents_changes.actor(user_key, spec, loop_ctx, "apply"),
-                        point={"kind": history.AGENT, "what": ""})
+
+    def _removed_meanwhile(_refused: tuple) -> None:
+        agents_changes.forget(spec, attachment_id, change["changeId"])
+
+    written = dataflow_docs.write(user_key, project_id, spec, agents_changes.actor(user_key, spec, loop_ctx, "apply"),
+                                  point={"kind": history.AGENT, "what": ""}, on_refused=_removed_meanwhile,
+                                  standing=(node_id,))
+    if written.refused:
+        return "refused", agent_text.message("change.node-removed-meanwhile", node_id=repr(node_id)), None
     agents_changes.landed(loop_ctx, change, {"kind": "node-settings-applied", "nodeId": node_id, "settings": settings})
     lines = [proposal.get("nodeName") or f"node {node_id}", *(proposal.get("settingLines") or [])]
     return (agents_changes.LANDED, agent_text.message("change.settings-written", node_id=repr(node_id)),

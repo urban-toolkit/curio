@@ -86,7 +86,10 @@ from utk_curio.backend.app.agents.domain import widget_grammar
 log = logging.getLogger(__name__)
 
 #: Why a node Solve wrote keeps its own code: it took other code, someone's
-#: edit, after the wave read it (``dataflow_docs.write``'s refusal).
+#: edit, after the wave read it (``dataflow_docs.write``'s refusal). A node
+#: given widgets that took a widget of a declared name, or was removed, in
+#: the instant between the persist's read and its write is refused there too,
+#: and reads the same.
 CHANGED_MEANWHILE = "its code changed while Solve worked on it; that code stays"
 #: Why a node Solve solved is left as it was: it took a widget of a name its
 #: code declares, someone's, after Solve judged the declaration
@@ -805,8 +808,8 @@ class SolveBatch:
         refused, judged as a verified round's are
         (``widget_grammar.content_widgets``) against the node's template as
         the mint reads it (``resolve_template``). A reply that declares none
-        reads no template."""
-        if declared is None:
+        (``widget_grammar.declares_none``) reads no template."""
+        if widget_grammar.declares_none(declared):
             return [], []
         entry, _err = _pkg_services.resolve_template(self.user_key, self.project_id, node.get("type"))
         entry = entry or {"id": node.get("type")}
@@ -1116,7 +1119,9 @@ class SolveBatch:
                            ended: dict | None = None) -> None:
         """The nodes whose code the dataflow kept (``dataflow_docs.write``):
         each took other code after this persist read it, someone's edit, which
-        stays. Each is skipped, as a node that holds content is
+        stays, or, for a node given widgets (``tied``), took a widget of a
+        declared name or was removed in that instant, which reads the same
+        (:data:`CHANGED_MEANWHILE`). Each is skipped, as a node that holds content is
         (:meth:`apply_contents`), and says why, on the plan's ledger too when
         this persist keeps the Solve's reasons (*session*). Nothing built it,
         so what its Dataset Finder's record waited for still waits: the record

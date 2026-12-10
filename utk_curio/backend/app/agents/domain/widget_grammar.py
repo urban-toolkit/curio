@@ -359,6 +359,14 @@ def template_problems(written: list[dict], declared: list[dict], where: str) -> 
     return problems
 
 
+def declares_none(raw: object) -> bool:
+    """Whether *raw*, the widgets a content reply declares beside its code
+    (``content.declared_widgets``), declares none: no ``widgets``, or an
+    empty list. A reply that declares none is judged on nothing, and reads no
+    template's widgets."""
+    return raw is None or raw == []
+
+
 def content_widgets(entry: dict, raw: object, held: list, template_widgets: list) -> tuple[list, list[str]]:
     """The widgets new code of a node of *entry*'s template (a roster row)
     declares beside *held*, those the node holds, or why they are refused:
@@ -369,8 +377,9 @@ def content_widgets(entry: dict, raw: object, held: list, template_widgets: list
     document check reads only the widgets its node holds: either is told so
     before any widget's form is judged. A name the node holds is refused,
     since its code reads that one; and the node holds no more than
-    :data:`MAX_WIDGETS` in all. *raw* None, or an empty list, declares none."""
-    if raw is None or raw == []:
+    :data:`MAX_WIDGETS` in all. *raw* None, or an empty list, declares none
+    (:func:`declares_none`)."""
+    if declares_none(raw):
         return [], []
     label = entry.get("label") or entry.get("id")
     if not entry.get("hasWidgets"):

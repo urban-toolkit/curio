@@ -663,8 +663,8 @@ def _conclude(user_key, project_id, attachment_id, session_id, spec, node, label
                 f"Validated {label!r}: its {document} document is valid, but {held_by} is editing the node, "
                 "so nothing was written."
                 if held_by else
-                f"Validated {label!r}: its {document} document is valid, but the node gained content "
-                "meanwhile, so nothing was written."
+                f"Validated {label!r}: its {document} document is valid, but the node changed meanwhile, "
+                "so nothing was written: it gained content, or was removed."
             )
         elif _change_over_content(user_key, project_id, attachment_id, session_id, node_id, outcome, done,
                                   grounding_base, parts, executed=False, asker=asker, room_asker=room_asker):
