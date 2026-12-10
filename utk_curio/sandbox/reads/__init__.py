@@ -104,6 +104,31 @@ class ReadStopped(ReadFailed):
     :data:`READ_DEATH_WORDS` gives, which name no folder."""
 
 
+#: The most bytes of the JSON of a read's answer beside the file it made, as
+#: the sandbox's ``/read`` sends it to the backend: in one header line
+#: (``api.READ_ANSWER_HEADER``), which http.client, the backend's reader of
+#: it, holds to 65,536 bytes, the header's name, ``: `` and the line's end
+#: among them. ``json.dumps`` writes ASCII, a byte a character.
+MAX_ANSWER_BESIDE_A_FILE = 65_536 - len("X-Curio-Read: \r\n")
+
+
+def answer_beside_a_file(answer) -> str:
+    """The JSON of *answer*, the answer of a read beside the file it made,
+    as ``/read`` sends it (``api.read_for_the_backend``). One that takes more
+    than :data:`MAX_ANSWER_BESIDE_A_FILE` is refused, 400 ``too-large``, in
+    words; the backend's read with isolation off holds its answer to it too
+    (``backend/app/reads._read_here``)."""
+    import json
+
+    text = json.dumps(answer)
+    if len(text) > MAX_ANSWER_BESIDE_A_FILE:
+        raise ReadRefused(400, "too-large", (
+            f"This read's answer takes more than {MAX_ANSWER_BESIDE_A_FILE:,} bytes, "
+            "more than the sandbox sends beside the file it made."
+        ))
+    return text
+
+
 def artifact(art_id, *, session_id=None, saved_path=None, rows=None) -> dict:
     """An input: the stored output *art_id*, read under *session_id*, or a
     dataflow's saved output from its own file, *saved_path*, which only the

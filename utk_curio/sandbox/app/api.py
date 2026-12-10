@@ -1543,7 +1543,10 @@ def read_for_the_backend():
     isolation is on, else in this one (``reads.read``).
 
     Answers ``{json}``, the read's answer, or the file the read wrote,
-    streamed, with its answer in the ``X-Curio-Read`` header. A read that
+    streamed, with its answer in the ``X-Curio-Read`` header, which holds at
+    most ``reads.MAX_ANSWER_BESIDE_A_FILE`` bytes of it: a longer one is
+    refused, 400 ``too-large``, and the file is not sent
+    (``reads.answer_beside_a_file``). A read that
     answered with a refusal is answered with its status and ``{error,
     message, meta}``; one that ended without a result, 500 ``read-failed``,
     or ``read-stopped`` when its process was stopped. A file outside
@@ -1585,9 +1588,12 @@ def read_for_the_backend():
         result.close()
         return jsonify({'json': result.json})
     name = result.files[0]
-    return _streamed(
-        result, name, mimetype=result.media_type(name), headers={READ_ANSWER_HEADER: json.dumps(result.json)},
-    )
+    try:
+        answer = reads.answer_beside_a_file(result.json)
+    except reads.ReadRefused as refused:
+        result.close()
+        return jsonify({'error': refused.code, 'message': str(refused), 'meta': refused.meta}), refused.status
+    return _streamed(result, name, mimetype=result.media_type(name), headers={READ_ANSWER_HEADER: answer})
 
 
 def _named_file(kind, entry):

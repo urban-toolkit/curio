@@ -212,11 +212,15 @@ def _made_for(kind, account, owners=()) -> tuple:
 def _read_here(kind, files, options, into):
     """:func:`read` with isolation off: the sandbox's own read, made in this
     process (``sandbox/reads``), the file it made copied to *into*
-    (:func:`made_file_opened_now`, :class:`_CopiedHere`)."""
+    (:func:`made_file_opened_now`, :class:`_CopiedHere`). The answer of a
+    read that made a file is held to what the sandbox's ``/read`` sends
+    beside one, as with isolation on (``reads.answer_beside_a_file``)."""
     from utk_curio.sandbox import reads
 
     result = reads.read(kind, [_input_of(entry) for entry in files], options)
     try:
+        if result.files:
+            reads.answer_beside_a_file(result.json)
         if into is not None and result.files:
             with made_file_opened_now(), result.open(result.files[0]) as source, _CopiedHere(into) as target:
                 shutil.copyfileobj(source, target, CHUNK_BYTES)
