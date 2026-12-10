@@ -116,10 +116,9 @@ CODE = {
      "<!doctype html>\n<html><head>\n<meta chars"): "the HTML of a package preview",
     ("utk_curio/backend/app/packages/infrastructure/bounded_exec.py", "<module>",
      "\nimport json, os, resource, sys\nspec = j"): "the Python a bounded build step runs",
+    # pip_runner's two probes, _PROBE_SRC and _TARGET_PROBE_SRC, start with these 40 characters.
     ("utk_curio/backend/app/packages/infrastructure/pip_runner.py", "<module>",
-     "\nimport importlib, json, sys\nmapping = j"): "the Python pip's probe runs",
-    ("utk_curio/backend/app/packages/infrastructure/pip_runner.py", "<module>",
-     "\nimport importlib, json, re, sys\nfrom im"): "the Python pip's probe runs",
+     "\nimport os, sys\nanswer = os.fdopen(os.du"): "the Python pip's probe runs",
     ("utk_curio/cli/backend_group.py", "nginx_config",
      "# The router of a start of  backend proc"): "nginx's config, which the launcher writes for the router",
     ("utk_curio/sandbox/util/db.py", "_init_db_locked",

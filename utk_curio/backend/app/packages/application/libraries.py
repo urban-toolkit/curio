@@ -254,7 +254,8 @@ def install_user_library(user_key: str, name: str, version: str):
     :func:`provisioning.provision_python_deps` follows: the calling user's own
     tree under isolation, the shared interpreter without it. Raises what pip
     raises - the route turns a bad requirement into a 400 and a failed install
-    into a 502. A tree that cannot be made is a failed install too.
+    into a 502. A tree that cannot be made, or whose lock cannot be taken
+    (``provisioning.holding_the_tree``), is a failed install too.
     """
     deps = {name: version}
     if not packages_backend_runtime.per_user_node_envs():
@@ -264,7 +265,8 @@ def install_user_library(user_key: str, name: str, version: str):
     except OSError as exc:
         raise PipInstallError(f"the folder of this account's libraries could not be made: {exc}") from exc
     with target_lock(user_key, packages_provisioning.NODE_OVERLAY_LOCK), \
-            packages_pip_runner.for_account(user_key):
+            packages_pip_runner.for_account(user_key), \
+            packages_provisioning.holding_the_tree(overlay):
         # In front of the image's libraries, which win where they meet the
         # version asked: only what the image lacks goes into the tree.
         return packages_pip_runner.install_python_deps_to_target(deps, str(overlay), in_front=True)
