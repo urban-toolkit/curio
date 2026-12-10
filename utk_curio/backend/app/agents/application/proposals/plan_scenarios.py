@@ -11,7 +11,8 @@ what needs the saved dataflow:
   (``widget_grammar.template_problems``); a duplicate's values are judged
   against the widgets the node it copies will hold, its template's among
   them; an existing node a selection names is in the dataflow and in no other
-  scenario; a scenario
+  scenario; an addition names a scenario of the dataflow, by its id or its
+  name (:func:`resolve`); a new scenario
   takes a name that reads as none of the dataflow's, case and runs of spaces
   aside (:func:`name_taken`), since scenario chips color and order scenarios
   by name; each scenario takes its color, as a scenario made on the canvas
@@ -24,7 +25,8 @@ what needs the saved dataflow:
   (``metadata.copiedFrom``); a scenario is saved once all its nodes exist,
   by the whole-plan apply and the per-node one alike, and checked against the
   dataflow's scenarios, their nodes and their names, again then, since the
-  plan's shape digest covers ids only.
+  plan's shape digest covers ids only; an addition's nodes join its scenario
+  then, while it is still there.
 """
 from __future__ import annotations
 
@@ -42,6 +44,58 @@ def existing_scenarios(spec: dict) -> list[dict]:
     dataflow = spec.get("dataflow") or {}
     node_ids = [n.get("id") for n in dataflow.get("nodes") or [] if isinstance(n, dict)]
     return normalize_scenarios(dataflow.get("scenarios"), node_ids)
+
+
+def find_scenario(scenarios: list, wanted: str) -> tuple[dict | None, list[dict]]:
+    """The scenario of *scenarios* that *wanted* names: by its id, else by its
+    name as the agents read one, case and runs of spaces aside
+    (``labels.scenario_key``); and, when no one scenario has that name, every
+    scenario that has it. ``scenario.duplicate`` and a plan's addition find
+    the scenario they name by it."""
+    by_id = next((s for s in scenarios if s["id"] == wanted), None)
+    if by_id is not None:
+        return by_id, []
+    named = [s for s in scenarios if labels.scenario_key(s["name"]) == labels.scenario_key(wanted)]
+    return (named[0], []) if len(named) == 1 else (None, named)
+
+
+def listed(scenarios: list) -> str:
+    """*scenarios*, each by its name and its id, as a refusal names them."""
+    return ", ".join(f"{s['name']!r} ({s['id']})" for s in scenarios) or "none"
+
+
+def is_addition(entry: dict) -> bool:
+    """Whether the plan's scenario entry *entry* puts the plan's nodes in a
+    scenario already in the dataflow (``domain/plan_scenarios.py``)."""
+    return bool(entry.get("scenario"))
+
+
+def resolve(plan: dict, scenarios: list) -> list[str]:
+    """Find the scenario each of the plan's additions names among the
+    dataflow's *scenarios*, and write it into the entry: ``scenario`` its id,
+    with its ``name`` and ``color``, as the plan's card and its checks read a
+    scenario. The errors: an addition that names no scenario of the dataflow,
+    or one an earlier addition names."""
+    errors: list[str] = []
+    found_ids: set = set()
+    for index, entry in enumerate(plan.get("scenarios") or []):
+        if not is_addition(entry):
+            continue
+        target, alike = find_scenario(scenarios, entry["scenario"])
+        if target is None:
+            errors.append(agent_text.message(
+                "plan.scenario-unknown", index=index, scenario=repr(entry["scenario"]),
+                scenarios=listed(alike or scenarios),
+            ))
+            continue
+        if target["id"] in found_ids:
+            errors.append(agent_text.message(
+                "plan.scenario-added-twice", index=index, scenario=repr(entry["scenario"]), name=repr(target["name"]),
+            ))
+            continue
+        found_ids.add(target["id"])
+        entry.update(scenario=target["id"], name=target["name"], color=target["color"])
+    return errors
 
 
 def mint_errors(plan: dict, available: dict, existing_nodes: dict, scenarios: list, *,
@@ -84,7 +138,8 @@ def mint_errors(plan: dict, available: dict, existing_nodes: dict, scenarios: li
     owner = {member: s["name"] for s in scenarios for member in s["nodes"]}
     refs = {n["ref"] for n in plan["nodes"]}
     for index, scenario in enumerate(plan.get("scenarios") or []):
-        held = name_taken(scenario["name"], scenarios)
+        # An addition's name is its scenario's, on the canvas; its nodes are the plan's own.
+        held = None if is_addition(scenario) else name_taken(scenario["name"], scenarios)
         if held is not None:
             errors.append(agent_text.message(
                 "plan.scenario-name-taken", index=index, name=repr(scenario['name']), held=repr(held),
@@ -197,6 +252,9 @@ def display_scenarios(plan: dict, existing_nodes: dict, *, names: dict | None = 
         for key in ("description", "duplicateOf", "values"):
             if scenario.get(key):
                 row[key] = scenario[key]
+        if is_addition(scenario):
+            # A scenario already on the canvas, which the plan's new nodes join.
+            row["onCanvas"] = True
         rows.append(row)
     return rows
 
@@ -208,6 +266,8 @@ def preview_lines(plan: dict) -> list[str]:
     for scenario in plan.get("scenarios") or []:
         nodes = ", ".join(titles.get(m, m) for m in scenario["nodes"])
         copied = f" (a copy of {scenario['duplicateOf']})" if scenario.get("duplicateOf") else ""
+        if is_addition(scenario):
+            copied = " (on the canvas)"
         lines.append(f"Scenario {scenario['name']}{copied}: {nodes}")
     return lines
 
@@ -264,7 +324,9 @@ def apply_scenarios(spec: dict, proposal: dict, ref_to_id: dict, *, final: bool)
     """Save each plan scenario whose nodes all exist now and that is not saved
     yet, and answer the ones saved. A scenario that would take a node another
     scenario holds, or a name another scenario has, is refused, and so, when
-    *final* (the whole-plan apply), is one whose nodes are not all there."""
+    *final* (the whole-plan apply), is one whose nodes are not all there. An
+    addition puts its nodes in its scenario, which must still be there, and is
+    answered by :func:`joined_ids`, not among the ones saved."""
     plan = proposal.get("plan") or {}
     planned = plan.get("scenarios") or []
     if not planned:
@@ -276,6 +338,7 @@ def apply_scenarios(spec: dict, proposal: dict, ref_to_id: dict, *, final: bool)
     current = existing_scenarios(spec)
     owner = {m: s["name"] for s in current for m in s["nodes"]}
     created: list[dict] = []
+    joined = False
     for index, scenario in enumerate(planned):
         key = str(index)
         if states.get(key) in ("applied", "refused"):
@@ -284,6 +347,17 @@ def apply_scenarios(spec: dict, proposal: dict, ref_to_id: dict, *, final: bool)
         if not all(m in node_ids for m in members):
             if final:
                 states[key] = "refused"
+            continue
+        if is_addition(scenario):
+            target = next((s for s in current if s["id"] == scenario["scenario"]), None)
+            if target is None or any(m in owner for m in members):
+                states[key] = "refused"
+                continue
+            target["nodes"] = [*target["nodes"], *members]
+            owner.update({m: target["name"] for m in members})
+            states[key] = "applied"
+            saved_ids[key] = target["id"]
+            joined = True
             continue
         if any(m in owner for m in members) or name_taken(scenario["name"], current) is not None:
             states[key] = "refused"
@@ -297,11 +371,21 @@ def apply_scenarios(spec: dict, proposal: dict, ref_to_id: dict, *, final: bool)
         states[key] = "applied"
         saved_ids[key] = entry["id"]
         created.append(entry)
-    if created:
+    if created or joined:
         # Each goes in a set, with its context and outcomes, as the plan's
         # write lands (``dataflow_docs._write``).
         dataflow["scenarios"] = current
     return created
+
+
+def joined_ids(proposal: dict) -> list[str]:
+    """The scenarios already in the dataflow that the plan's additions put
+    its nodes in, by id, once each landed."""
+    states = proposal.get("scenarioStates") or {}
+    saved_ids = proposal.get("appliedScenarioIds") or {}
+    planned = (proposal.get("plan") or {}).get("scenarios") or []
+    return [saved_ids[str(i)] for i, scenario in enumerate(planned)
+            if is_addition(scenario) and states.get(str(i)) == "applied" and str(i) in saved_ids]
 
 
 def all_saved(proposal: dict) -> bool:

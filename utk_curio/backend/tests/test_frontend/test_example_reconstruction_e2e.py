@@ -43,6 +43,7 @@ from utk_curio.backend.app.agents.evaluation.fixtures import (
     FIXTURE_ROOT,
     load_fixture,
 )
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED
 from utk_curio.backend.tests._support.ui_test_package import UI_TEST_NODE_LABEL, UI_TEST_PACKAGE
 
 from .utils import (
@@ -202,8 +203,9 @@ def _script_the_oracle(session, project_id: str, *, solve_content: bool = True) 
         FIXTURE.expected, example=example, origins=graph.origins,
         only_executable=False,
     )
+    # The plan, then the Builder's answer once the plan's result came back.
     script_agent_replies(
-        session["backend"], plan.as_reply(),
+        session["backend"], plan.as_reply(), PLAN_LANDED,
         by_intent=dict(contents) if solve_content else None,
         dataflow=project_id,
     )

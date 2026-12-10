@@ -1,7 +1,7 @@
 """The scenarios part of a Dataflow Builder plan (#662).
 
 A scenario is a named selection of a dataflow's nodes (``dataflow.scenarios``).
-A plan's ``scenarios`` list holds two kinds of entry:
+A plan's ``scenarios`` list holds three kinds of entry:
 
 * a **selection**, ``{"name", "nodes"}``: its nodes are refs of this plan or
   ids of nodes already in the dataflow;
@@ -14,16 +14,20 @@ A plan's ``scenarios`` list holds two kinds of entry:
   context. ``values`` sets a copy's widget values, keyed by the copy's ref:
   a widget the plan declares on the node it copies, or one that node's
   template declares, which the mint judges.
-  A duplicate copies the nodes this plan adds; a node already on the canvas
-  is duplicated on the canvas.
+  A duplicate copies the nodes this plan adds; a scenario already on the
+  canvas is copied there by ``scenario.duplicate``;
+* an **addition**, ``{"scenario", "nodes"}``: the plan's new nodes, by their
+  refs, put in the box of a scenario already in the dataflow, named by its id
+  or its name, which the mint finds (``proposals/plan_scenarios.resolve``).
+  One entry adds to a scenario.
 
-Either kind may carry a ``color`` and a ``description``. A node belongs to one
-scenario at most. No two scenarios' names read alike, case and runs of spaces
-aside, which is how a duplicate's ``duplicateOf`` finds the scenario it
-copies too (``labels.scenario_key``). Parsing expands each duplicate into the
-plan, so the plan's card names every node and connection it adds, and each
-copy carries ``copyOf``, the ref it was copied from, which the apply records
-at ``metadata.copiedFrom``.
+A selection or a duplicate may carry a ``color`` and a ``description``. A
+node belongs to one scenario at most. No two scenarios' names read alike,
+case and runs of spaces aside, which is how a duplicate's ``duplicateOf``
+finds the scenario it copies too (``labels.scenario_key``). Parsing expands
+each duplicate into the plan, so the plan's card names every node and
+connection it adds, and each copy carries ``copyOf``, the ref it was copied
+from, which the apply records at ``metadata.copiedFrom``.
 """
 from __future__ import annotations
 
@@ -42,7 +46,9 @@ DESCRIPTION_MAX_CHARS = 300
 _MEMBER_MAX_CHARS = 64
 _MEMBERS_MAX = 200
 #: The keys an entry may carry.
-SCENARIO_KEYS = ("name", "nodes", "duplicateOf", "copies", "values", "description", "color")
+SCENARIO_KEYS = ("name", "nodes", "duplicateOf", "copies", "values", "description", "color", "scenario")
+#: The keys an addition carries: the scenario it adds to and the plan's nodes it puts there.
+ADDITION_KEYS = ("scenario", "nodes")
 #: A scenario's color. ``COLOR_RE`` in ``projects/scenarios.py`` (a test keeps
 #: them equal; that package is not imported here, which would pull in Flask).
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -230,6 +236,31 @@ def _duplicate(entry: dict, where: str, plan: dict, by_name: dict, field_error: 
     return [copies[m] for m in source["nodes"]], values, []
 
 
+def _addition(entry: dict, where: str, plan: dict, removed: set, owner: dict, added_to: set,
+              field_error: FieldError) -> tuple[dict | None, list[str]]:
+    """An addition: the scenario it names, as written, and the plan's nodes it
+    puts there; or the errors that stop it."""
+    extra = sorted(set(entry) - set(ADDITION_KEYS))
+    if extra:
+        return None, [agent_text.message("scenario.addition-keys", where=where, extra=", ".join(extra))]
+    err = field_error(f"{where}.scenario", entry.get("scenario"), NAME_MAX_CHARS)
+    if err:
+        return None, [err]
+    target = str(entry["scenario"]).strip()
+    if labels.scenario_key(target) in added_to:
+        return None, [agent_text.message("scenario.added-twice", where=where, scenario=repr(target))]
+    members, errors = _members(entry, where, removed, owner, field_error)
+    refs = {n["ref"] for n in plan["nodes"]}
+    errors += [
+        agent_text.message("scenario.addition-not-a-ref", here=f"{where}.nodes", member=repr(member))
+        for member in members if member not in refs
+    ]
+    if errors:
+        return None, errors
+    added_to.add(labels.scenario_key(target))
+    return {"scenario": target, "nodes": members}, []
+
+
 def parse_scenarios(raw: object, plan: dict, removed: set, field_error: FieldError,
                     ref_max: int) -> list[str]:
     """Read *raw*, a plan's ``scenarios``, into ``plan["scenarios"]`` (absent
@@ -245,6 +276,7 @@ def parse_scenarios(raw: object, plan: dict, removed: set, field_error: FieldErr
     kept: list[dict] = []
     by_name: dict[str, dict] = {}
     owner: dict[str, str] = {}
+    added_to: set = set()
     for index, entry in enumerate(raw):
         where = f"scenarios[{index}]"
         if not isinstance(entry, dict):
@@ -256,6 +288,15 @@ def parse_scenarios(raw: object, plan: dict, removed: set, field_error: FieldErr
                 "scenario.unknown-keys", where=where, unknown=', '.join(unknown),
                 scenario_keys=', '.join(SCENARIO_KEYS),
             ))
+            continue
+        if entry.get("scenario") is not None:
+            addition, found = _addition(entry, where, plan, removed, owner, added_to, field_error)
+            if found:
+                errors.extend(found)
+                continue
+            for member in addition["nodes"]:
+                owner[member] = addition["scenario"]
+            kept.append(addition)
             continue
         err = field_error(f"{where}.name", entry.get("name"), NAME_MAX_CHARS)
         if err:

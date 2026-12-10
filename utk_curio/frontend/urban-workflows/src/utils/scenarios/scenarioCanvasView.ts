@@ -148,7 +148,14 @@ export function scenarioCanvasView<N extends Node, E extends Edge>(
   const fixed = new Set(marked?.context ?? []);
   const outcomeMarks = new Set(marked?.outcomes ?? []);
 
-  const groups = sharedGroups(nodes, active, memberOf, options.sets ?? []);
+  // Each scenario's lists as a save keeps them, read as the In project tab
+  // reads them (`scenarioParts`): an outcomes list no save filled yet holds
+  // what the scenario feeds, as soon as it feeds it.
+  const kept = active.map((scenario) => {
+    const { context, outcomes } = scenarioParts(scenario, nodes, edges, active);
+    return { ...scenario, context, outcomes };
+  });
+  const groups = sharedGroups(nodes, kept, memberOf, options.sets ?? []);
   const groupOf = new Map<string, SharedGroup>();
   for (const group of groups) {
     if (group.collapsed) group.nodes.forEach((id) => groupOf.set(id, group));
@@ -215,7 +222,7 @@ export function scenarioCanvasView<N extends Node, E extends Edge>(
     boxes,
     frames,
     standIns,
-    dots: membershipDots(active, live, memberOf),
+    dots: membershipDots(kept, live, memberOf),
     sets: setOutlines(active, groups),
     groups,
   };

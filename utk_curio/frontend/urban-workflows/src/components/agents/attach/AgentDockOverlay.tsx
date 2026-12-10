@@ -66,7 +66,7 @@ export const AgentDockOverlay: React.FC = () => {
   const ctx = useAgentAttachmentsContext();
   // dev/129 (porting dev/111): `outputs` rides along so nodeContext's
   // current_output can name the artifact a node produced.
-  const { workflowGoal, setWorkflowGoal, workflowNameRef, outputs, scenarios } = useFlowContext();
+  const { workflowGoal, setWorkflowGoal, workflowNameRef, outputs } = useFlowContext();
   // The dataflow these agents work on: on an invited editor's canvas, the one
   // its link opened, which the flow state does not name.
   const dataflowId = ctx?.dataflowId ?? null;
@@ -226,7 +226,8 @@ export const AgentDockOverlay: React.FC = () => {
               onRetryHistory={() => ctx.hydrateSession(shown.attachmentId)}
               onSend={(message) =>
                 // Grounded context (memo dev/44): composed from the LIVE
-                // canvas on every send — unsaved nodes included, never stale.
+                // canvas on every send. The dataflow's graph is not in it:
+                // the server adds that from the dataflow as it is now.
                 ctx.sendMessage(
                   shown.attachmentId,
                   message,
@@ -236,7 +237,6 @@ export const AgentDockOverlay: React.FC = () => {
                     workflowName: workflowNameRef.current,
                     workflowGoal,
                     outputs,
-                    scenarios,
                   }),
                 )
               }

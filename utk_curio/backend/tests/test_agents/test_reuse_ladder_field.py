@@ -10,20 +10,18 @@ Live sequence and why each step lost before dev/105:
   round 3  package.install "curio.notes"        — REFUSED (bare id; the mint
            exact-matched the dirName and pointed at packages.catalog, a tool
            the Researcher does not hold) — the last round spent
-  → MAX_TOOL_ROUNDS reached; the AUTHOR rung was unreachable; the model said
-    "not in the catalog" (false) and answered in chat.
+  → the turn's tool rounds were spent; the AUTHOR rung was unreachable; the
+    model said "not in the catalog" (false) and answered in chat.
 
 Variant A (the live project): the note package sits in the store, not
 enlisted. The replay must mint ONE package.install proposal pinned to the
-canonical dirName, add no node, and leave rounds to spare.
+canonical dirName, add no node, and answer.
 Variant B (no note template anywhere): the same two misses, then the AUTHOR
 delegation — which sat at round 4 before commit 2 and now lands at round 2.
 """
 from __future__ import annotations
 
 import json
-
-from utk_curio.backend.app.agents.application import tool_rounds as agent_services
 
 from .test_delegate_draft_mint import (
     _auth,
@@ -282,13 +280,12 @@ class TestFieldReplay:
     ):
         from utk_curio.backend.app.projects.services import _user_dir_key
 
-        assert agent_services.MAX_TOOL_ROUNDS == 3
         user, token = user_and_token
         pid = _project(client, token)
         att_id, calls = _setup(client, token, pid, monkeypatch, replies=[
-            _read_canvas(),            # round 1 — productive
-            _create_on_the_postit(),   # refused: free correction 1
-            _install_bare_id(),        # round 2 — RESOLVES to curio.notes@1 and mints
+            _read_canvas(),            # round 1: productive
+            _create_on_the_postit(),   # round 2: refused, a correction
+            _install_bare_id(),        # round 3: RESOLVES to curio.notes@1 and mints
             "Cool roofs run cooler in Chicago; the notes await your review above.",
         ])
         _field_store(_user_dir_key(user), pid, with_notes=True)
@@ -296,6 +293,8 @@ class TestFieldReplay:
 
         run = _run(client, token, pid, att_id)
         assert run.status_code == 200, run.get_data(as_text=True)
+        # The model was asked four times: three calls, then its answer.
+        assert len(calls) == 4, len(calls)
         parts = run.get_json()["content"]
 
         proposals = [p for p in parts if p["type"] == "proposal"]
@@ -307,7 +306,7 @@ class TestFieldReplay:
         read_result, refusal, install_result = _results(calls)
         assert read_result.startswith("[tool result] dataflow.read: ok")
         assert "does not hold authored content" in refusal
-        assert "No further tool calls" not in refusal  # the refusal was free
+        assert refusal.startswith("[tool result] node.create: refused"), refusal
         assert "proposal" in install_result and "not in the Nodes Catalog" not in install_result
         # And the roster itself said nothing listed renders a note, and named the rung.
         system = calls[0][0]["content"]
@@ -318,14 +317,14 @@ class TestFieldReplay:
 
         execution = _execution(client, token, pid, att_id)
         assert [c["status"] for c in execution["toolCalls"]] == ["ok", "refused", "proposed"]
-        assert execution["refusedRounds"] == 1
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("answer", 4), execution
         assert execution["status"] == "ok"
 
-    def test_no_note_template_anywhere_reaches_the_author_rung_within_budget(
+    def test_no_note_template_anywhere_reaches_the_author_rung(
         self, client, user_and_token, tmp_curio, monkeypatch
     ):
-        """Before commit 2 this delegation sat at round 4 of 3 — the ladder's
-        last rung was unreachable after two misses by construction."""
+        """Two misses, then the ladder's last rung: the AUTHOR delegation,
+        whose draft the turn proposes before it answers."""
         from utk_curio.backend.app.projects.services import _user_dir_key
 
         user, token = user_and_token
@@ -333,9 +332,9 @@ class TestFieldReplay:
         child_reply = "```json\n" + json.dumps({"packageDraft": _draft()}) + "\n```"
         att_id, calls = _setup(client, token, pid, monkeypatch, replies=[
             _read_canvas(),            # round 1
-            _create_on_the_postit(),   # refused: free correction 1
-            _install_bare_id(),        # refused (no such package): free correction 2
-            _delegate_tail(),          # round 2 — AUTHOR
+            _create_on_the_postit(),   # round 2: refused, a correction
+            _install_bare_id(),        # round 3: refused (no such package), a correction
+            _delegate_tail(),          # round 4: AUTHOR
             child_reply,               # CHILD (the writing mode): the draft
             "Proposed — review the package above.",
         ])
@@ -359,10 +358,11 @@ class TestFieldReplay:
         assert "does not hold authored content" in refusal
         assert "not in the Nodes Catalog" in miss
         assert "packages.catalog" not in miss
-        assert "No further tool calls" not in miss
+        assert miss.startswith("[tool result] package.install: refused"), miss
         assert delegated.startswith("[delegate result] agent.curio.node-builder@1 (node.kind.author): ok")
 
         execution = _execution(client, token, pid, att_id)
         assert [c["status"] for c in execution["toolCalls"]] == ["ok", "refused", "refused"]
-        assert execution["refusedRounds"] == 2
+        # The parent's model answered five times: four calls, then its answer.
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("answer", 5), execution
         assert len(execution["delegations"]) == 1

@@ -15,7 +15,7 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 | Tool | In an agent's details | What it does | Kind | Used by |
 |---|---|---|---|---|
 | `dataflow.read` | Read the dataflow | Reads the dataflow: its nodes, their connections, each node's last run and the scenarios, with the nodes' code left out unless the agent asks for it | Reads | Researcher, Node Builder, Dataset Finder, Dataflow Builder |
-| `node.read` | Read a node | Reads one node whole, its code included | Reads | Researcher, Node Builder |
+| `node.read` | Read a node | Reads one node whole, its code included | Reads | Researcher, Node Builder, Dataflow Builder |
 | `node.runtime.read` | Read a node's last run | Reads how a node's last run ended: its status, the end of its error and of what it printed, and whether its code changed since | Reads | Researcher, Node Builder, Dataflow Builder |
 | `node.history.read` | Read a node's history | Lists a node's runs and edits, newest first, as its Provenance drawer does, and reads one entry's code | Reads | Node Builder, Dataflow Builder |
 | `catalog.search` | Search the Data Catalog | Searches the datasets of your Data Catalog, each with the line node code loads it by | Reads | Node Builder, Dataset Finder |
@@ -32,7 +32,8 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 | `node.content.write` | Write a node's content | Replaces a node's code or spec | Changes | Node Builder |
 | `node.settings.write` | Change a node's settings | Sets a node's settings, such as a widget's value, a Data Pool's modes or a Simple View's image column, as the node's own controls do | Changes | Node Builder, Dataflow Builder |
 | `node.create` | Add a node | Adds one node to the canvas, a note among them | Changes | Researcher, Node Builder, Dataflow Builder |
-| `dataflow.plan.write` | Write a plan | Changes the dataflow by a plan, which adds nodes, connections and scenarios and removes nodes and connections, checked whole and landing as one change | Changes | Dataflow Builder |
+| `dataflow.plan.write` | Write a plan | Changes the dataflow by a plan, which adds nodes, connections and scenarios, can put its new nodes in a scenario already on the canvas, and removes nodes and connections, checked whole and landing as one change | Changes | Dataflow Builder |
+| `scenario.duplicate` | Duplicate a scenario | Copies one scenario of the dataflow as a new scenario of its set, as Duplicate scenario on its card does: its nodes with their code, widgets and settings, and their connections, with any widget values the agent gives the copies | Changes | Dataflow Builder |
 | `dataset.install` | Propose adding a dataset | Proposes adding a dataset of your Data Catalog to this dataflow | Proposes | Dataset Finder |
 | `package.install` | Propose a package install | Proposes adding a Node Catalog package to this dataflow, through the package's install review | Proposes | Researcher, Node Builder |
 | `package.draft.apply` | Propose a package draft | Proposes a new node package, or a change to one, built and shown for review with its code, its libraries and a preview | Proposes | Researcher, Node Builder, Dataflow Builder |

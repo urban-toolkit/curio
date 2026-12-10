@@ -473,6 +473,7 @@ const FlowProvider = ({
         workflowCategories: workflowOps.workflowCategories, autoRun: workflowOps.autoRun,
         loadedDataflowRef: workflowOps.loadedDataflowRef,
         takeDataflowFields: workflowOps.takeDataflowFields,
+        takeFilledOutcomes: workflowOps.takeFilledOutcomes,
         quietly: workflowOps.quietly,
         markNodeStale: workflowOps.markNodeStale,
         addNode, onConnect, onEdgesDelete, onNodesDelete, onNodesChange,

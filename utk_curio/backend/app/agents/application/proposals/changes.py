@@ -1,14 +1,15 @@
 """An agent's change to the dataflow: made at once, as a person's edit is, and undone by kind.
 
 A mutate tool that changes the dataflow lands as soon as its checks pass:
-``node.content.write``, ``node.settings.write``, ``node.create`` and
-``dataflow.plan.write``, and the runtime's own writes of them (a delegated
-node's code, notes, a validated node's code). Each lands through the
-dataflow's doc (``dataflow_docs.write``), the agent the origin of its
-transaction, so every tab bound to the doc gets it at once and the history
-records it as the agent's (``collaboration/history.py``: "Node Builder, asked by
-Ana"). A node's code or settings and a new node are one write; a plan is one
-write a step, each under the change's id (``plans._land_dataflow_plan``). A new
+``node.content.write``, ``node.settings.write``, ``node.create``,
+``dataflow.plan.write`` and ``scenario.duplicate``, and the runtime's own
+writes of them (a delegated node's code, notes, a validated node's code). Each
+lands through the dataflow's doc (``dataflow_docs.write``), the agent the
+origin of its transaction, so every tab bound to the doc gets it at once and
+the history records it as the agent's (``collaboration/history.py``: "Node
+Builder, asked by Ana"). A node's code or settings, a new node and a scenario's
+copy are one write; a plan is one write a step, each under the change's id
+(``plans._land_dataflow_plan``). A new
 node is dragged in from its template's tile as a person drags it, and lands as
 the drop ends, the agent's one action then (``in_the_room.act``). A tab no doc
 binds takes the change from the run's stream (:func:`take_landed`), playing
@@ -31,6 +32,9 @@ history's checked writes:
   code (``history.write_code``);
 * a new node goes, with its connections, only while it holds what the agent
   gave it;
+* a scenario's copy goes, its nodes with their connections and its scenario,
+  only while each copy holds the code it was given and the scenario holds no
+  other node (``duplicates.undo``);
 * settings get their old values back, as a new point, only while they hold
   what the agent set;
 * a plan puts back the dataflow as its first write found it
@@ -71,6 +75,7 @@ from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application.proposals import apply as agents_apply
+from utk_curio.backend.app.agents.application.proposals import duplicates as agents_duplicates
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import node_settings
@@ -84,12 +89,13 @@ from utk_curio.backend.app.projects import saved_joins
 from utk_curio.common import shared_constants
 
 #: The kinds of change, by the tool that makes each.
-CONTENT, SETTINGS, NODE, PLAN = "content", "settings", "node", "plan"
+CONTENT, SETTINGS, NODE, PLAN, SCENARIO = "content", "settings", "node", "plan", "scenario"
 KIND_OF_TOOL = {
     "node.content.write": CONTENT,
     "node.settings.write": SETTINGS,
     "node.create": NODE,
     "dataflow.plan.write": PLAN,
+    "scenario.duplicate": SCENARIO,
 }
 #: The tools whose work lands as the agent's change, as
 #: ``src/contracts/agentChanges.json`` names them, which the review card reads
@@ -132,9 +138,9 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     """Land the change *proposal* holds, which its mint checked against
     *spec*, the dataflow it read; *part* is what its card shows. Waits first
     while a person holds a node it changes. A node's content or settings land
-    held by the change's agent in the room (:func:`_land_held`); a new node
-    and a plan land as that agent's actions, one at a time, each new node
-    dragged in (:func:`_land_played`). Returns the tool's ``(status, text
+    held by the change's agent in the room (:func:`_land_held`); a new node,
+    a plan and a scenario's copy land as that agent's actions, one at a time,
+    each new node dragged in (:func:`_land_played`). Returns the tool's ``(status, text
     for the model, the change's card)``: :data:`LANDED`, or ``refused`` with
     no card when nothing changed."""
     kind = KIND_OF_TOOL[proposal["tool"]]
@@ -142,7 +148,8 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
         return _land_held(user_key, project_id, loop_ctx, spec, proposal, part, agents_apply.land_content)
     if kind == SETTINGS:
         return _land_held(user_key, project_id, loop_ctx, spec, proposal, part, agents_apply.land_settings)
-    lander = agents_apply.land_node if kind == NODE else agents_plans._land_dataflow_plan
+    lander = {NODE: agents_apply.land_node, PLAN: agents_plans._land_dataflow_plan,
+              SCENARIO: agents_duplicates.land}[kind]
     return _land_played(user_key, project_id, loop_ctx, spec, proposal, part, lander)
 
 
@@ -411,7 +418,8 @@ def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, use
             return {"attachmentId": attachment_id, "changeId": change_id, "status": APPLIED, "canvas": [],
                     "typed": asks.typed}
     else:
-        undo_kind = {CONTENT: _undo_content, NODE: _undo_node, SETTINGS: _undo_settings}[change["kind"]]
+        undo_kind = {CONTENT: _undo_content, NODE: _undo_node, SETTINGS: _undo_settings,
+                     SCENARIO: agents_duplicates.undo}[change["kind"]]
         canvas = undo_kind(user_key, project_id, attachment_id, change, by, label)
     fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
     fresh_record = agents_spec_reads._record_or_404(fresh, attachment_id)

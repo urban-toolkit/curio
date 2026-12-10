@@ -389,9 +389,21 @@ class TestSession:
             )
         second = calls[1]
         assert second[0]["role"] == "system"
-        assert [(m["role"], m["content"]) for m in second[1:]] == [
-            ("user", "q1"), ("assistant", "a1"), ("user", "q2"),
-        ]
+        # The prior exchange, then the context the server frames of the
+        # dataflow's graph (the Researcher reads dataflowContext), then the
+        # message.
+        assert [(m["role"], m["content"]) for m in second[1:3]] == [("user", "q1"), ("assistant", "a1")]
+        assert second[3]["role"] == "user" and second[3]["content"].startswith(self._graph_head())
+        assert [(m["role"], m["content"]) for m in second[4:]] == [("user", "q2")]
+
+    @staticmethod
+    def _graph_head():
+        """How the context of a run on the dataflow's graph starts: the
+        canvas context's frame, then the graph's."""
+        from utk_curio.backend.app.agents.application.turns import canvas_context
+        from utk_curio.backend.app.agents.application.turns import policy as agents_policy
+
+        return f"{agents_policy.context_frame()}\n{canvas_context.graph_frame()}\n"
 
     def test_provider_error_persists_marker_and_is_excluded_from_context(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
         calls = []
@@ -420,9 +432,11 @@ class TestSession:
             f"/api/agents/projects/{alice_project}/attachments/{att_id}/run",
             json={"message": "q2"}, headers=_auth(token),
         )
-        assert [(m["role"], m["content"]) for m in calls[1][1:]] == [
-            ("user", "q1"), ("user", "q2"),
-        ]
+        # The prior message alone, then the context of the dataflow's graph,
+        # then the message.
+        assert [(m["role"], m["content"]) for m in calls[1][1:2]] == [("user", "q1")]
+        assert calls[1][2]["role"] == "user" and calls[1][2]["content"].startswith(self._graph_head())
+        assert [(m["role"], m["content"]) for m in calls[1][3:]] == [("user", "q2")]
 
     def test_clear_session_keeps_attachment(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
         self._mock_provider(monkeypatch, ["a1"])

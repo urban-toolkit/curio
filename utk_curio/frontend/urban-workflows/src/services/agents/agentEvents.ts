@@ -100,8 +100,20 @@ type AgentCanvasMutationBody =
       }>;
       removedNodeIds?: string[];
       removedEdgeIds?: string[];
-      /** #662: the scenarios the plan saved, joined to the canvas's. */
+      /** #662: the scenarios the plan saved, joined to the canvas's: a new
+       *  one added, one already there (the plan put nodes in its box, or a
+       *  copy of it, or its Undo put it back) taking the place of the canvas's. */
       scenarios?: AgentAppliedScenario[];
+      /** On an Undo's mutation, the scenarios the plan saved, which leave. */
+      removedScenarioIds?: string[];
+      /** Outcomes lists by scenario id, each set on the canvas's scenario of
+       *  that id, which keeps everything else as it is: on a plan's step, an
+       *  empty list its connections filled or a list its removals cut, of a
+       *  scenario it did not save or put nodes in, which it changed in
+       *  nothing else; on the Undo's mutation of a plan that did not write
+       *  the scenarios, the lists it gave back as they were before the plan,
+       *  as its write holds them. */
+      scenarioOutcomes?: Record<string, string[]>;
       /** The dataflow's goal: the one the plan gave a dataflow that had
        *  none, which a canvas takes while its own goal is still empty or
        *  only whitespace, or the one its Undo put back. */
@@ -111,12 +123,14 @@ type AgentCanvasMutationBody =
       goalSet?: string;
     }
   | {
-      /** Nodes and connections that leave: a node an agent added, undone.
-       * Idempotent per plan id. */
+      /** Nodes and connections that leave: a node an agent added, undone,
+       * or a scenario it copied, with its nodes. Idempotent per plan id. */
       kind: "plan-removals";
       planId: string;
       removedNodeIds: string[];
       removedEdgeIds: string[];
+      /** The scenarios that leave with them: a copy of one, undone. */
+      removedScenarioIds?: string[];
     }
   | {
       /** dev/89: an applied package draft — the promoted package's dirName

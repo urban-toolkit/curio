@@ -33,6 +33,7 @@ from utk_curio.backend.app.agents.evaluation.fixtures import (
 )
 from utk_curio.backend.tests.test_agents._reconstruction_driver import (
     DATASET_FINDER_COORD,
+    PLAN_LANDED,
     RESEARCHER_COORD,
     InProcessDriver,
     oracle_attempt,
@@ -65,6 +66,23 @@ def _example(fixture):
 def _driver(client, user_and_token, monkeypatch):
     user, token = user_and_token
     return InProcessDriver(client, user, token, monkeypatch)
+
+
+#: What a Researcher or a Dataset Finder answers once the install it proposed
+#: is back, waiting for review: a turn ends on its answer.
+PROPOSED = "I proposed it for your review: apply it to add it to the dataflow."
+
+
+def _after(tool: str, messages) -> bool:
+    """Whether the request *messages* ends with the result of a *tool* call,
+    which the model then answers, as a model reads its request."""
+    last = list(messages)[-1:] or [{}]
+    return str(last[0].get("content") or "").startswith(f"[tool result] {tool}: ")
+
+
+def _ended_by(driver) -> str | None:
+    """What ended the driver's attachment's last turn (its record's ``endedBy``)."""
+    return (driver.session_turns()[-1].get("execution") or {}).get("endedBy")
 
 
 class TestReachability:
@@ -586,8 +604,10 @@ class TestResolutionModePackageTemplates:
             if driver.delegate_inputs(messages).get("intent"):
                 return base(messages, 1)          # a per-node content request
             if phase["name"] == "enlist":
-                return enlist
-            return plan.as_reply()
+                # The install, then, once its proposal is back, the answer.
+                return PROPOSED if _after("package.install", messages) else enlist
+            # The plan, then, once its result is back, the answer.
+            return PLAN_LANDED if _after("dataflow.plan.write", messages) else plan.as_reply()
 
         driver.script(responder)
         driver.fake_sandbox()
@@ -598,8 +618,10 @@ class TestResolutionModePackageTemplates:
         first = driver.run_turn(
             "the image segmentation template is installed on my account but not in this project"
         )
+        assert (_ended_by(driver), first.reply) == ("answer", f"That package is installed but not enlisted here.\n\n{PROPOSED}")
         install = first.proposal_of("package.install")
         assert install, [p.get("tool") for p in first.proposals]
+        assert [p.get("tool") for p in first.proposals] == ["package.install"]
         assert not first.proposal_of("package.draft.apply"), (
             "a template that already exists is never a reason to author a package"
         )
@@ -616,9 +638,17 @@ class TestResolutionModePackageTemplates:
 
         phase["name"] = "plan"
         driver.with_attachment(dfb)
+        calls_before = len(driver.calls)
         second = driver.run_turn("go ahead with the plan")
-        # The plan landed with the reply, as the agent's change.
+        # The plan landed with the reply, as the agent's change; its result
+        # went back to the model, as a native call's does, and the turn ended
+        # on the model's next reply, its answer.
         assert second.plan_change, second.reply[:200]
+        turn_calls = driver.calls[calls_before:]
+        assert len(turn_calls) == 2, [str(call[-1].get("content"))[:80] for call in turn_calls]
+        landed = str(turn_calls[1][-1]["content"])
+        assert landed.startswith("[tool result] dataflow.plan.write: applied\n"), landed[:200]
+        assert (_ended_by(driver), second.reply) == ("answer", f"Here is the plan.\n\n{PLAN_LANDED}")
         driver.solve()
         spec = driver.read_spec()
         built = {
@@ -845,13 +875,17 @@ class TestResolutionModePackageDependencies:
             })
             + "\n```"
         )
-        driver.script(lambda messages, index: enlist)
+        # The install, then, once its proposal is back, the answer.
+        driver.script(lambda messages, index: PROPOSED if _after("package.install", messages) else enlist)
         driver.fake_sandbox()
         turn = driver.run_turn(
             "compute the thermal comfort index for Milan; the library is not installed"
         )
+        assert (_ended_by(driver), turn.reply) == (
+            "answer", f"The thermal comfort library belongs to a package.\n\n{PROPOSED}")
         proposal = turn.proposal_of("package.install")
         assert proposal, [p.get("tool") for p in turn.proposals]
+        assert [p.get("tool") for p in turn.proposals] == ["package.install"]
         assert not turn.proposal_of("package.draft.apply")
         applied = driver.apply(proposal)
         assert applied.get("status") == "applied", applied
@@ -918,11 +952,14 @@ class TestResolutionModeDataset:
             })
             + "\n```"
         )
-        driver.script(lambda messages, index: install)
+        # The install, then, once its proposal is back, the answer.
+        driver.script(lambda messages, index: PROPOSED if _after("dataset.install", messages) else install)
         driver.fake_sandbox()
         turn = driver.run_turn(fixture.prompt)
+        assert (_ended_by(driver), turn.reply) == ("answer", f"That dataset is in the catalog.\n\n{PROPOSED}")
         proposal = turn.proposal_of("dataset.install")
         assert proposal, [p.get("tool") for p in turn.proposals]
+        assert [p.get("tool") for p in turn.proposals] == ["dataset.install"]
         applied = driver.apply_under_policy(turn, required=fixture.required)
         assert applied and applied[0][1].get("status") == "applied", applied
         refs = driver.read_spec()["dataflow"].get("datasets") or []
@@ -948,9 +985,12 @@ class TestResolutionModeDataset:
             })
             + "\n```"
         )
-        driver.script(lambda messages, index: install)
+        # The install, then, once its proposal is back, the answer.
+        driver.script(lambda messages, index: PROPOSED if _after("dataset.install", messages) else install)
         driver.fake_sandbox()
         turn = driver.run_turn(ONE.prompt)
+        assert (_ended_by(driver), turn.reply) == ("answer", f"Try this one.\n\n{PROPOSED}")
+        assert [p.get("tool") for p in turn.proposals] == ["dataset.install"]
         applied = driver.apply_under_policy(turn, required=ONE.required)
         assert applied == []
         assert ("dataset.install", other) in driver.left_pending

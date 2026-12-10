@@ -343,7 +343,7 @@ class TestNativeCalls:
         )
         with pytest.raises(ValueError, match="offered no tool"):
             testing_provider.run_scripted_turn([])
-        with pytest.raises(ValueError, match="last round"):
+        with pytest.raises(ValueError, match="asked for no tool call"):
             testing_provider.run_scripted_turn([], tools=self.TOOLS, tool_choice="none")
 
     def test_an_error_entry_fails_the_call_uncharged(self):

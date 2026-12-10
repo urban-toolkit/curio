@@ -4,8 +4,8 @@ Covers: order-deterministic current-project-only resolution; the missing-
 specialist ``project.install`` proposal (`REQ-ORCH-001`); the child run's own
 prompts/record/ledger pair with ``parentExecutionId``; structural depth-1
 (child output never parsed, no tail instruction in the child system turn);
-child failure never failing the parent; SSE event ordering; the shared round
-budget.
+child failure never failing the parent; SSE event ordering; delegate rounds
+that run until the turn answers, as tool rounds do.
 """
 
 from __future__ import annotations
@@ -599,9 +599,10 @@ class TestDelegationTailAndBudget:
         _run(client, token, pid, att_id, message="hello")
         assert "delegateRequest" not in calls[0][0]["content"]
 
-    def test_delegate_rounds_share_the_tool_round_budget(self, client, user_and_token, tmp_curio, monkeypatch):
-        # MAX_TOOL_ROUNDS = 3 (dev/73): three delegates run, a fourth dangling
-        # request is dropped, text kept (one shared bound, no second knob).
+    def test_a_fourth_delegation_runs_and_the_turn_ends_on_its_answer(self, client, user_and_token, tmp_curio, monkeypatch):
+        # No round cap: every delegation the turn asks for runs, as every tool
+        # call does, the text before the fourth stays, and the reply with no
+        # request after it ends the turn.
         user, token = user_and_token
         pid = _project(client, token)
         att_id, calls = _setup(
@@ -614,19 +615,23 @@ class TestDelegationTailAndBudget:
                 _delegate_tail(inputs='{"intent": "third"}'),
                 "child says C",
                 "Final text.\n" + _delegate_tail(inputs='{"intent": "fourth"}'),
+                "child says D",
+                "All four ran.",
             ],
         )
         r = _run(client, token, pid, att_id)
         assert r.status_code == 200
         body = r.get_json()
-        assert body["reply"].startswith("Final text.")
-        # 7 provider calls: parent, child, ×3 — no 8th.
-        assert len(calls) == 7
+        assert body["reply"].startswith("Final text."), body["reply"]
+        assert body["reply"].endswith("All four ran."), body["reply"]
+        # 9 provider calls: parent and child four times, then the answer; no 10th.
+        assert len(calls) == 9
         turns = client.get(
             f"/api/agents/projects/{pid}/attachments/{att_id}/session", headers=_auth(token)
         ).get_json()["turns"]
         execution = next(t["execution"] for t in reversed(turns) if t.get("execution"))
-        assert len(execution["delegations"]) == 3
+        assert len(execution["delegations"]) == 4
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("answer", 5), execution
 
     def test_a_delegation_block_a_brace_short_gets_a_correction_round_then_delegates(
         self, client, user_and_token, tmp_curio, monkeypatch,
@@ -662,19 +667,24 @@ class TestDelegationTailAndBudget:
         part = next(p for p in body["content"] if p["type"] == "delegation")
         assert (part["capability"], part["status"]) == ("node.content.generate", "ok"), part
 
-    def test_a_delegation_block_still_broken_at_the_cap_is_dropped_with_a_card(
+    def test_a_delegation_block_still_broken_after_rounds_that_change_nothing_is_dropped_with_a_card(
         self, client, user_and_token, tmp_curio, monkeypatch,
     ):
-        """The shared MAX_TOOL_ROUNDS correction rounds, then the cap: the
-        block is dropped and a card says the delegation was not made, as a tool
-        request's card says the request was not made."""
+        """A correction changes nothing, and four rounds in a row that change
+        nothing end the turn: the block is dropped, the reply is the line that
+        says why the turn ended, and a card says the delegation was not made,
+        as a tool request's card says the request was not made."""
+        from utk_curio.backend.app.agents.application.turns import policy
+        from utk_curio.backend.app.agents.domain import agent_text
+
         user, token = user_and_token
         pid = _project(client, token)
         broken = _delegate_tail()[: -len("}\n```")] + "\n```"
         att_id, calls = _setup(client, token, pid, monkeypatch, replies=[broken])
         body = _run(client, token, pid, att_id).get_json()
         assert "delegateRequest" not in body["reply"], body["reply"]
-        assert len(calls) == 4, len(calls)  # three correction rounds, then the cap
+        assert body["reply"] == agent_text.message("turn.ended-unchanged", rounds=policy.UNCHANGED_ROUNDS), body["reply"]
+        assert len(calls) == policy.UNCHANGED_ROUNDS == 4, len(calls)  # four rounds that changed nothing, then the end
         card = next(p for p in body["content"] if p["type"] == "card")
         assert card["title"] == "Delegation not made", card
         assert "not valid JSON" in card["lines"][0], card
@@ -1340,7 +1350,10 @@ class TestChatContentReviewMint:
         assert (landed["tool"], landed["attachmentId"]) == ("node.content.write", entry["attachmentId"])
         assert self._n1(user, pid) == "df.median()"
 
-    def test_mutate_request_dangling_at_the_cap_is_a_visible_cutoff(self, client, user_and_token, tmp_curio, monkeypatch):
+    def test_a_mutate_request_after_three_reads_runs_with_no_cap_to_cut_it(self, client, user_and_token, tmp_curio, monkeypatch):
+        """No round cap cuts a turn: a write the agent asks for after three
+        reads runs and lands, the text before it stays, and the turn ends on
+        the reply after it."""
         user, token = user_and_token
         pid = _project(client, token)
         write_tail = (
@@ -1352,16 +1365,19 @@ class TestChatContentReviewMint:
             replies=[
                 self.READ_TAIL, self.READ_TAIL, self.READ_TAIL,
                 "All set, writing it now.\n" + write_tail,
+                "Written.",
             ],
         )
         att_id = self._attach_node(client, token, pid)
         body = _run(client, token, pid, att_id, message="fix it").get_json()
-        assert all(p["type"] not in ("proposal", "change") for p in body["content"])
-        card = next(p for p in body["content"] if p["type"] == "card")
-        assert card["title"] == "Request cut off"
-        assert "node.content.write" in card["lines"][0]
-        assert body["reply"].endswith("All set, writing it now.")
-        assert self._n1(user, pid) == "print(1)"
+        assert not [p for p in body["content"] if p["type"] == "proposal"], body["content"]
+        [change] = [p for p in body["content"] if p["type"] == "change"]
+        assert not [p for p in body["content"] if p["type"] == "card"], body["content"]
+        assert (change["tool"], change["nodeId"], change["status"]) == ("node.content.write", "n1", "applied"), change
+        assert body["reply"].startswith("All set, writing it now."), body["reply"]
+        assert body["reply"].endswith("Written."), body["reply"]
+        assert len(calls) == 5, len(calls)
+        assert self._n1(user, pid) == "print(9)"
 
     def test_unusable_generated_content_is_an_honest_refusal(self, client, user_and_token, tmp_curio, monkeypatch):
         user, token = user_and_token

@@ -64,6 +64,9 @@
       "id": "dataflow.read"
     },
     {
+      "id": "node.read"
+    },
+    {
       "id": "dataflow.plan.write"
     },
     {
@@ -77,6 +80,9 @@
     },
     {
       "id": "node.settings.write"
+    },
+    {
+      "id": "scenario.duplicate"
     },
     {
       "id": "examples.read"

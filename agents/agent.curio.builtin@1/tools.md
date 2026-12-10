@@ -8,7 +8,7 @@ is the `ref` of each entry of `nodes`, and `widgets[]` an entry of `widgets`). T
 
 ## dataflow.read
 
-Read the project's saved dataflow, structure-first: every node (id, type, goal, content length, widgets, selection tags, what a Data Pool or a Simple View is set to when it is not its default, and "pinned": true for a tile of the dataflow's dashboard) and ALL edges, plus each node's last runtime status and the dataflow's scenarios, each with its scenario set, its scenario-specific nodes, its shared context and its shared outcomes. A scenario the user dragged in from another project names its source: that project's and that scenario's names, or the status "project-gone" or "scenario-gone" when that project, or that scenario in it, no longer exists. Node content is elided: use node.read for one node's content, or params {"include": ["content"]} for the full spec (large).
+Read the dataflow as it is now, structure-first: every node (id, type, title, goal, content length, widgets, selection tags, what a Data Pool or a Simple View is set to when it is not its default, and "pinned": true for a tile of the dataflow's dashboard) and ALL edges, plus each node's last runtime status and the dataflow's scenarios, each with its scenario set, its scenario-specific nodes, its shared context and its shared outcomes. A scenario the user dragged in from another project names its source: that project's and that scenario's names, or the status "project-gone" or "scenario-gone" when that project, or that scenario in it, no longer exists. Node content is elided: use node.read for one node's content, or params {"include": ["content"]} for the full spec (large).
 
 ### Parameters
 
@@ -36,7 +36,7 @@ Read one node's LAST execution outcome: status, error traceback tail, stdout tai
 
 ## node.read
 
-Read one node from the saved spec. Params: {"nodeId": "..."} (defaults to the node this agent is attached to).
+Read one node whole, its code included, from the dataflow as it is now. Params: {"nodeId": "..."} (defaults to the node this agent is attached to).
 
 ## node.history.read
 
@@ -157,11 +157,12 @@ Change the dataflow graph: the arguments are the plan, which lands step by step;
 - nodes.expects: The input or output this step expects, in one line.
 - edges.from: A ref from this plan, or an existing node's id.
 - edges.to: A ref from this plan, or an existing node's id.
-- edges.toHandle: The target's input circle: in, in_1, in_2, ... Data edges only.
+- edges.toHandle: The target's input circle: in, in_1, in_2, ... Data edges only. A circle takes one connection, so one that holds a connection is named only once removeEdges frees it; an edge that names none takes the next free one.
 - edges.fromView: Interaction edges only: the id of the map or plot of the from node, an Autark node of several views, whose selection alone the edge carries; leave it out for the whole node.
 - edges.toView: Interaction edges only: the id of the map or plot of the to node, an Autark node of several views, that alone receives the selection; leave it out for the whole node.
-- scenarios.name: The scenario's name.
-- scenarios.nodes: A selection's nodes: refs of this plan or existing node ids.
+- scenarios.name: A new scenario's name.
+- scenarios.nodes: A selection's nodes: refs of this plan or existing node ids. With scenario, the plan's new nodes, by ref, to put in that scenario.
+- scenarios.scenario: A scenario of the dataflow, by its id or its name, whose box takes the nodes this entry lists, the plan's new nodes; give it with nodes alone.
 - scenarios.duplicateOf: A duplicate: the name of a scenario earlier in this list, whose nodes it copies.
 - scenarios.copies: A duplicate: each node of that scenario to the ref its copy takes.
 - scenarios.values: A duplicate: a copy's ref to the widget values it changes, {name: value}, each as JSON.
@@ -201,6 +202,16 @@ Add ONE new node to the canvas. Params: {"nodeType": "<packageId>/<templateId>",
 - content: The node's content: empty for a node that holds none, such as a {{template.label:curio.builtin/data-pool}}.
 - title: The node's name, shown in its header; without one, it is its template's label. A note's title is its heading.
 - goal: The node's purpose, in one line.
+
+## scenario.duplicate
+
+Duplicate ONE scenario of the dataflow, as Duplicate scenario on its card does: its nodes are copied below them with their code, widgets and settings, each connection between them is copied, and each one into them from the shared context is wired into the copy too. The copy is a new scenario of the same set with the same shared context, named "Scenario N" in the next free color unless you name it, and it feeds no node yet. Params: {"scenario": "<id or name>", "name": "<new name>", "values": {"<original node id>": {"<widget name>": <value>}}}: name and values are optional. The copy lands at once, for everyone in the dataflow, and the user can undo it from the chat. The result gives the new scenario's id, and the id of each copy and of each copied connection by its original's id, for a plan that changes the copy: each copy holds its original's code, which there is no need to read.
+
+### Parameters
+
+- scenario: The scenario to copy: its id, or its name as dataflow.read lists it.
+- name: The copy's name, one no scenario of the dataflow has; "Scenario N" when absent.
+- values: The copies' new widget values, {"<original node id>": {"<widget name>": <value>}}: a widget the node has, and a value its type and options take, as JSON.
 
 ## package.draft.apply
 

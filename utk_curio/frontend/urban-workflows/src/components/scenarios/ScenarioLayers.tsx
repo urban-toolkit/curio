@@ -3,6 +3,8 @@ import { internalsSymbol, useStore, type ReactFlowState, type Rect } from "react
 
 import { colorForCategory } from "../../constants/nodeCategoryPalette";
 import type { SharedKind } from "../../utils/scenarios/scenarioModel";
+// A box's measures, which Duplicate scenario puts a collapsed copy's box by.
+import { CARD_GAP, CARD_HEIGHT, SCENARIO_BOX_HEADER, cardsHeight } from "../../utils/scenarios/duplicateScenario";
 import type { DrawnCursor, ViewTransform } from "../../providers/collab/cursors";
 import type {
   MembershipDots,
@@ -16,13 +18,8 @@ import styles from "./ScenarioLayers.module.css";
 
 /** A collapsed box, a scenario's or a shared group's: its width, and its cards. */
 export const BOX_WIDTH = 260;
-/** A scenario box's header: the scenario's name, and how to open it. */
-const SCENARIO_BOX_HEADER = 58;
 /** A shared group's box has its title over it, as its frame does, and how to open it in it. */
 const GROUP_BOX_HEADER = 34;
-const CARD_HEIGHT = 58;
-const CARD_GAP = 8;
-const BOX_PAD = 10;
 /** Half a card's port, which sits on the box's edge. */
 const PORT_RADIUS = 6;
 /** Room a frame leaves around its scenario's nodes. */
@@ -54,19 +51,9 @@ export interface BoxLayout {
  * at its card's port, so the box and the edges read this one layout.
  */
 function cardsLayout(rows: readonly string[], header: number): BoxLayout {
-  const layout: BoxLayout = { width: BOX_WIDTH, height: 0, rows: new Map() };
-  let y = header;
-  for (const id of rows) {
-    layout.rows.set(id, y);
-    y += CARD_HEIGHT + CARD_GAP;
-  }
-  layout.height = y - (rows.length ? CARD_GAP : 0) + BOX_PAD;
+  const layout: BoxLayout = { width: BOX_WIDTH, height: cardsHeight(rows.length, header), rows: new Map() };
+  rows.forEach((id, k) => layout.rows.set(id, header + k * (CARD_HEIGHT + CARD_GAP)));
   return layout;
-}
-
-/** How tall a collapsed scenario's box of *nodeIds* is. */
-export function scenarioBoxHeight(nodeIds: readonly string[]): number {
-  return cardsLayout(nodeIds, SCENARIO_BOX_HEADER).height;
 }
 
 /** A collapsed scenario's box: its own nodes. */

@@ -25,6 +25,7 @@ import threading
 
 import pytest
 
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED
 from utk_curio.backend.tests.test_agents.test_agent_changes import (
     _ask,
     _by_id,
@@ -424,7 +425,8 @@ def test_two_agents_queues_play_side_by_side_each_in_its_own_order(file_backed, 
     builder = _attach(client, token, project, NB, target={"kind": "node", "targetId": "sum"})
     before = _opened(user, project)
     replies = {
-        "planner": ["Here.\n" + _plan_tail(PLAN)],
+        # The plan, then the planner's answer once its result came back.
+        "planner": ["Here.\n" + _plan_tail(PLAN), PLAN_LANDED],
         "builder": [_tail("node.create", nodeType=CA, content="return 'one'", title="One"),
                     _tail("node.create", nodeType=CA, content="return 'two'", title="Two"), "Added two."],
     }

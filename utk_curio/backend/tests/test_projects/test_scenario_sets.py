@@ -119,7 +119,10 @@ def test_a_context_node_in_a_box_is_a_problem():
     ]
 
 
-def test_a_save_keeps_what_the_person_finalized(app, db, user_and_token):
+def test_a_save_keeps_the_set_and_context_the_person_finalized_and_fills_empty_outcomes(app, db, user_and_token):
+    """The set and the context the person finalized are kept; an outcomes
+    list left empty is filled from what its scenario feeds, as every save
+    fills it, so a list emptied while its scenario feeds a chart comes back."""
     user, _ = user_and_token
     spec = _spec()
     spec["dataflow"]["scenarioSets"] = [{"id": "heights", "name": "Building heights"}]
@@ -128,7 +131,9 @@ def test_a_save_keeps_what_the_person_finalized(app, db, user_and_token):
     detail = services.save_project(user, ProjectCreate(name="Mine", spec=spec, outputs=[]))
     df = storage.read_spec(str(user.id), detail.id)["dataflow"]
     assert df["scenarioSets"] == [{"id": "heights", "name": "Building heights"}]
-    assert [s["outcomes"] for s in df["scenarios"]] == [[], []]
+    assert [(s["set"], s["context"], s["outcomes"]) for s in df["scenarios"]] == [
+        ("heights", ["load"], ["chart"]), ("heights", ["load"], ["chart"]),
+    ]
 
 
 def test_a_save_without_the_scenarios_keeps_the_sets(app, db, user_and_token):

@@ -42,9 +42,9 @@ _TOOLS = {
         "Propose a package draft",
     ],
     "agent.curio.dataflow-builder": [
-        "Read the dataflow", "Read a node's last run", "Read a node's history", "Read worked examples",
+        "Read the dataflow", "Read a node", "Read a node's last run", "Read a node's history", "Read worked examples",
         "Search the Scenario Catalog", "Write a plan", "Add a node", "Change a node's settings",
-        "Propose a package draft",
+        "Duplicate a scenario", "Propose a package draft",
     ],
     "agent.curio.dataset-finder": [
         "Search the Data Catalog", "List the data portals", "Search the data portals",
@@ -168,8 +168,9 @@ class TestTools:
         _, token = user_and_token
         tools = _cards(client, token)["agent.curio.dataflow-builder"]["tools"]
         assert [t["id"] for t in tools] == [
-            "dataflow.read", "node.runtime.read", "node.history.read", "examples.read", "scenarios.search",
-            "dataflow.plan.write", "node.create", "node.settings.write", "package.draft.apply",
+            "dataflow.read", "node.read", "node.runtime.read", "node.history.read", "examples.read",
+            "scenarios.search", "dataflow.plan.write", "node.create", "node.settings.write", "scenario.duplicate",
+            "package.draft.apply",
         ]
 
     def test_every_tool_contract_has_one_label_and_an_install_says_it_is_a_proposal(self):
