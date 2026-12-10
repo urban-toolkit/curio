@@ -660,9 +660,10 @@ KINDS.update({
 def _the_files_own_answer():
     """A block that reads a dataset's file: an error of it is the file's
     own, refused 422 in its words, ``not-utf-8`` for text that is not
-    UTF-8 and ``unreadable`` for another, so a read refused with a 5xx
-    status says nothing of the file (``backend/app/reads.not_made_now``).
-    A refusal of the read's own, and an open that cannot be made now
+    UTF-8 and ``unreadable`` for another, so the backend tells it from a
+    read refused with a 5xx status, one that can be made again later
+    (``backend/app/reads.not_made_now``). A refusal of the read's own, and
+    an open that cannot be made now
     (``reads.CANNOT_OPEN_NOW``), which ``reads.refusal_of`` answers 503,
     are raised as they are."""
     from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, ReadRefused

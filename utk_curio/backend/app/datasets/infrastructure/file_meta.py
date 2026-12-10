@@ -46,8 +46,8 @@ def json_zlib_bytes(path: Path) -> bytes:
 class NotCountedNow(Exception):
     """The read that counts a dataset's rows could not be made now: the
     sandbox could not be asked, or refused it as a read that cannot be made
-    now (``reads.not_made_now``). It says nothing of the file, which a later
-    count can count (``LocalDatasetRepository.list_items``)."""
+    now (``reads.not_made_now``). The count can be asked again later, as
+    ``LocalDatasetRepository.list_items`` asks it at its next listing."""
 
 
 def counted(path: Path, fmt: str, *, account=FOR_THE_REQUEST) -> tuple[int | None, int | None]:

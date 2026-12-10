@@ -631,7 +631,8 @@ def point_paths_at(data_file: Path, target_key: str, *, account=FOR_THE_REQUEST)
     The file's schema is read here, from a footer of at most
     ``saved_rows.MAX_FOOTER_BYTES`` (``saved_rows.holds_text_paths``): a
     file with no ``path`` column of text is left as it is, its rows not
-    read. Any other is read by the read ``carry.paths``, made for *account*
+    read. A file with one, or whose footer is past that cap, is read by the
+    read ``carry.paths``, made for *account*
     as ``reads.read`` makes it, which writes the table with its paths
     pointed; that table is put in place of the file as a new file renamed
     over it (:func:`_replaced`). What the read raises is raised; a folder of

@@ -277,7 +277,7 @@ def test_a_copys_paths_are_pointed_by_a_read_and_its_rows_are_not_read_here(app,
     """With isolation on, a copy's Parquet table whose schema has a ``path``
     column of text has its paths pointed at the account it goes into by the
     read ``carry.paths``: a path in a run's own folder at the same file of
-    that account's copy of the folder, any other left as it was. A table
+    that account's copy of the folder, a path elsewhere left as it was. A table
     with no such column asks no read and is left as it is. The backend reads
     none of the rows."""
     import pyarrow as pa

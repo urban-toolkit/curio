@@ -8,9 +8,9 @@ read answers as the same function answers with isolation off. A saved
 output's media URLs are read at the run's memory budget.
 
 Each test takes a sandbox whose isolation is on (``read_children`` in
-conftest.py), whose zygote notes what each child it forks reads. Nothing this
-change adds is imported before a test reads, so a checkout without it fails
-each test on its own.
+conftest.py), whose zygote notes what each child it forks reads. Names main
+lacks are looked up inside the tests, so the module imports there and each
+test fails on its own.
 """
 from __future__ import annotations
 
