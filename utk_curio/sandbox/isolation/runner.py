@@ -488,8 +488,11 @@ def execute_read(request, *, config, descriptors=()):
     takes open, sent with its request. Returns None when the child ended as
     it should, its result in its scratch directory (``reads.read_result``);
     else what a read whose child died answers (``reads.READ_DEATH_WORDS``),
+    or one whose child could not write its result
+    (``child.RESULT_NOT_WRITTEN``, ``reads.RESULT_NOT_WRITTEN_WORDS``),
     counted in the monitor as a node run's death is."""
-    from utk_curio.sandbox.reads import READ_DEATH_WORDS
+    from utk_curio.sandbox.isolation.child import RESULT_NOT_WRITTEN
+    from utk_curio.sandbox.reads import READ_DEATH_WORDS, RESULT_NOT_WRITTEN_WORDS
 
     client = supervisor.ZygoteClient(config.socket_path)
     handed = {"descriptors": list(descriptors)} if descriptors else {}
@@ -500,15 +503,15 @@ def execute_read(request, *, config, descriptors=()):
     if not (timed_out or exit_code not in (0, None) or signal_number is not None):
         return None
     memory = getattr(client, "memory", None)
-    sentence = supervisor.describe_death(
-        exit_code, signal_number, timed_out, wall_timeout=config.wall_timeout, limits=request["limits"],
-        memory=memory, words=READ_DEATH_WORDS,
-    )
-    metrics.record_child_death(
-        supervisor.classify_child_death(exit_code, signal_number, timed_out, memory=memory),
-        detail=sentence,
-        context={"read": request["read"]["kind"]},
-    )
+    reason = supervisor.classify_child_death(exit_code, signal_number, timed_out, memory=memory)
+    if reason == "exit" and exit_code == RESULT_NOT_WRITTEN:
+        sentence = RESULT_NOT_WRITTEN_WORDS
+    else:
+        sentence = supervisor.describe_death(
+            exit_code, signal_number, timed_out, wall_timeout=config.wall_timeout, limits=request["limits"],
+            memory=memory, words=READ_DEATH_WORDS,
+        )
+    metrics.record_child_death(reason, detail=sentence, context={"read": request["read"]["kind"]})
     return sentence
 
 

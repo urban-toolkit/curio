@@ -522,20 +522,15 @@ def write_thumbnail(kind: str, source, path) -> None:
     pixels on a side. The picture is drawn first, then written: a file the
     read makes and cannot open or write, for any reason, says nothing of the
     file, and refuses the read as one that cannot be made now, 503
-    ``runner-unavailable`` (``reads.ReadRefused``)."""
-    from utk_curio.sandbox.reads import ReadRefused
+    ``runner-unavailable`` (``reads.written_now``)."""
+    from utk_curio.sandbox.reads import written_now
 
     picture = drawn(kind, source)
     picture.thumbnail((THUMB_EDGE, THUMB_EDGE))
     made = io.BytesIO()
     picture.convert("RGB").save(made, "JPEG", quality=JPEG_QUALITY)
-    try:
-        with open(path, "wb") as target:
-            target.write(made.getbuffer())
-    except OSError as exc:
-        raise ReadRefused(
-            503, "runner-unavailable", f"The picture this read drew could not be written now: {exc.strerror or exc}",
-        ) from exc
+    with written_now("The picture this read drew"), open(path, "wb") as target:
+        target.write(made.getbuffer())
 
 
 def drawn(kind: str, source):

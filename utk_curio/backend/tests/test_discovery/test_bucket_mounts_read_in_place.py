@@ -681,7 +681,7 @@ class TestTheMountDown:
         assert (status["bucketHost"], status["mountProblem"], status["cachedFiles"]) == (HOST, DOWN, 0)
         for variant in ("original", "poster"):
             res = _media(client, auth, walks["id"], video, variant)
-            assert res.status_code == 415, res.get_data(as_text=True)
+            assert res.status_code == 503, res.get_data(as_text=True)
             assert res.get_json()["error"] == f"{WALKS[0]} cannot be read now: {DOWN}"
         # A photo's preview is drawn from the bucket over HTTP, as before mounts.
         thumb = _media(client, auth, photos["id"], _file_ids(photos)[PHOTO], "thumb")
@@ -694,12 +694,29 @@ class TestTheMountDown:
             load()
         assert _objects(user) == []
 
+    def test_a_source_pages_thumbnail_of_a_video_answers_503_while_the_mount_is_down(self, client, auth, app, rig):
+        """A sample of a source's row, listed while its bucket was mounted:
+        once the mount is down, its thumbnail cannot be drawn now, in words
+        that say why."""
+        for _ in range(100):
+            body = client.get(f"/api/discovery/sources/{SOURCE}/search", headers=auth).get_json()
+            if body["sources"][0]["status"] != "scanning":
+                break
+            time.sleep(0.05)
+        assert body["sources"][0]["status"] != "scanning", body
+        rig.down()
+
+        res = client.get(f"/api/discovery/sources/{SOURCE}/thumbnails/0/walks", headers=auth)
+
+        assert res.status_code == 503, res.get_data(as_text=True)
+        assert res.get_json()["error"] in {f"{name} cannot be read now: {DOWN}" for name in WALKS}, res.get_json()
+
     def test_a_host_the_check_refuses_gives_the_host_and_the_reason_wherever_its_files_are_read(
         self, client, auth, app, rig, user_and_token, monkeypatch, caplog,
     ):
         """A mounted bucket whose host's name then gives an address the
         address check refuses, once its mount is looked at again: the
-        collection's ``mountProblem``, a file's 415, Cache files' refusal and
+        collection's ``mountProblem``, a file's 503, Cache files' refusal and
         the node's collection entry name the host and the check's reason,
         and the server's log names the address."""
         from utk_curio.backend.app.discovery.application import bucket_mount_sources as sources_module
@@ -722,7 +739,7 @@ class TestTheMountDown:
         )]
 
         assert not [text for text in texts if "10.213.17.43" in text], texts
-        assert (media.status_code, cache.status_code) == (415, 400)
+        assert (media.status_code, cache.status_code) == (503, 400)
         assert all(HOST in text and "non-public address" in text for text in texts), texts
         assert any(HOST in record.getMessage() and "10.213.17.43" in record.getMessage()
                    for record in caplog.records)

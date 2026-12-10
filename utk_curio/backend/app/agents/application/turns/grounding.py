@@ -1619,6 +1619,38 @@ def _grounding_catalog(project_id: str, base: dict | None) -> tuple[dict, dict, 
     return by_path, by_id, items is not None, _catalog_reader(project_id)
 
 
+def _grounding_hints(user_key: str, project_id: str, loop_ctx: dict, verified: dict, secrets: dict) -> list[str]:
+    """The corrective routes the gate names in a refusal
+    (``GroundingContext.hints``), in this order: the Data Catalog's search
+    when the run holds it; another agent's search for datasets when the
+    run's agent offers it (:func:`_delegates_discovery`), else a URL
+    verified this run when *verified* holds one; synthetic data; and how to
+    use the run's saved connection keys, six at most
+    (:func:`_grounding_context`)."""
+    hints: list[str] = []
+    if "catalog.search" in (loop_ctx.get("granted") or []):
+        hints.append(agent_text.message("grounding.hint-catalog-search"))
+    if _delegates_discovery(user_key, project_id, loop_ctx.get("manifest")):
+        hints.append(
+            agent_text.message("grounding.hint-discover")
+        )
+    elif verified:
+        hints.append(agent_text.message("grounding.hint-verified-url"))
+    hints.append(
+        agent_text.message("grounding.hint-synthetic")
+    )
+    if secrets:
+        hints.append(
+            agent_text.message(
+                "grounding.hint-connection-key",
+                use_lines="; ".join(
+                ref.use_line for ref in list(secrets.values())[:6]
+            ),
+            )
+        )
+    return hints
+
+
 def _grounding_context(
     user_key: str,
     project_id: str,
@@ -1720,27 +1752,7 @@ def _grounding_context(
             verified[url] = result
         return result
 
-    hints: list[str] = []
-    if "catalog.search" in (loop_ctx.get("granted") or []):
-        hints.append(agent_text.message("grounding.hint-catalog-search"))
-    if _delegates_discovery(user_key, project_id, loop_ctx.get("manifest")):
-        hints.append(
-            agent_text.message("grounding.hint-discover")
-        )
-    elif verified:
-        hints.append(agent_text.message("grounding.hint-verified-url"))
-    hints.append(
-        agent_text.message("grounding.hint-synthetic")
-    )
-    if secrets:
-        hints.append(
-            agent_text.message(
-                "grounding.hint-connection-key",
-                use_lines="; ".join(
-                ref.use_line for ref in list(secrets.values())[:6]
-            ),
-            )
-        )
+    hints = _grounding_hints(user_key, project_id, loop_ctx, verified, secrets)
     secret_values = _exec_secrets_resolver(keys)
     ctx = source_grounding.GroundingContext(
         catalog_paths=catalog_paths,

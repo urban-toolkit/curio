@@ -7,6 +7,17 @@ backend's importers (``backend/app/datasets/install/``) take what they write.
 A read of several layers writes them in one file (:func:`pack_layers`): a
 line of JSON that lists each layer, then each layer's Parquet in that order,
 which :func:`unpack_layers` reads back.
+
+Each Parquet file and the file of layers are the read's own: an error of
+their write that carries its number refuses the read as one that cannot be
+made now, 503 (``reads.written_now``), while an error of the file imported
+keeps its answer. A layer whose read meets an open that cannot be made now,
+raised with its number (``reads.CANNOT_OPEN_NOW``), refuses the read the
+same way, and no layer of the file is imported; a layer whose read fails
+otherwise is left out, with a line in the log (:func:`gpkg_layers`,
+:func:`osm_pbf_layers`; ``test_reads_in_the_sandbox.py``'s
+``test_an_import_whose_layer_cannot_be_read_now_answers_503_and_imports_nothing``
+and ``test_an_import_whose_layer_does_not_read_for_another_reason_leaves_it_out``).
 """
 from __future__ import annotations
 
@@ -32,10 +43,14 @@ def gpkg_layers(src, folder) -> list:
     """Each layer of the GeoPackage at *src* as Parquet in *folder*: a
     spatial layer as GeoParquet in EPSG:4326 (:func:`_to_wgs84`), an
     attribute-only table as plain Parquet, kept rather than dropped.
-    ``[(name, file, features, has geometry)]``; a layer that does not read,
-    or holds no rows, is left out. Refused when the file is not a readable
-    GeoPackage or holds nothing importable."""
-    from utk_curio.sandbox.reads import geo_open
+    ``[(name, file, features, has geometry)]``; a layer that holds no rows
+    is left out, and so is one whose read fails, which the log names, but
+    for an open that cannot be made now, raised with its number
+    (``reads.CANNOT_OPEN_NOW``), which refuses the read 503
+    (``reads.refusal_of``). Refused 422 when the file's layers cannot be
+    listed, whatever ``geo_open.layers`` raises, or none of them is
+    importable."""
+    from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, geo_open, written_now
 
     try:
         listed = [(str(name), geom) for name, geom in geo_open.layers(src)]
@@ -46,7 +61,9 @@ def gpkg_layers(src, folder) -> list:
     for index, (name, geom_type) in enumerate(listed):
         try:
             frame = geo_open.vector(src, layer=name, engine="pyogrio")
-        except Exception:  # noqa: BLE001 - skip a single unreadable layer
+        except Exception as exc:  # noqa: BLE001 - skip a single unreadable layer
+            if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
+                raise  # the read cannot be made now: no layer is imported
             logger.warning("Skipping unreadable GeoPackage layer %s", name, exc_info=True)
             continue
         if len(frame) == 0:
@@ -56,7 +73,8 @@ def gpkg_layers(src, folder) -> list:
         if has_geometry:
             frame = _to_wgs84(frame, name)
         out = os.path.join(folder, f"layer-{index}.parquet")
-        frame.to_parquet(out)
+        with written_now():
+            frame.to_parquet(out)
         layers.append((name, out, int(len(frame)), bool(has_geometry)))
 
     if not layers:
@@ -89,10 +107,12 @@ def osm_pbf_layers(src, folder) -> list:
     """Each non-empty layer of the OpenStreetMap extract at *src* (points,
     lines, multipolygons, ...) as GeoParquet in *folder*, declared in
     EPSG:4326 when GDAL names no coordinate system, as every OSM layer is.
-    ``[(name, file, features, True)]``; a layer that does not read is left
-    out. Refused when the file is not a readable extract or has no
-    features in any layer."""
-    from utk_curio.sandbox.reads import geo_open
+    ``[(name, file, features, True)]``; a layer whose read fails is left
+    out, with a debug line in the log, but an open that cannot be made now
+    refuses the read 503, as it does in :func:`gpkg_layers`. Refused 422
+    when the file's layers cannot be listed, whatever ``geo_open.layers``
+    raises, or no layer has features."""
+    from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, geo_open, written_now
 
     try:
         names = [name for name, _geom in geo_open.layers(src)]
@@ -105,7 +125,9 @@ def osm_pbf_layers(src, folder) -> list:
     for index, name in enumerate(names):
         try:
             gdf = geo_open.vector(src, layer=name, engine="pyogrio")
-        except Exception:  # noqa: BLE001 - skip a single unreadable layer
+        except Exception as exc:  # noqa: BLE001 - skip a single unreadable layer
+            if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
+                raise  # the read cannot be made now: no layer is imported
             logger.debug("Skipping unreadable OSM layer %s", name, exc_info=True)
             continue
         if len(gdf) == 0:
@@ -113,7 +135,8 @@ def osm_pbf_layers(src, folder) -> list:
         if gdf.crs is None:
             gdf = geo_open.with_crs(gdf, "EPSG:4326")
         out = os.path.join(folder, f"layer-{index}.parquet")
-        gdf.to_parquet(out)
+        with written_now():
+            gdf.to_parquet(out)
         layers.append((name, out, int(len(gdf)), True))
 
     if not layers:
@@ -125,12 +148,13 @@ def shapefile_parquet(shp, dest) -> int:
     """The shapefile at *shp*, with the ``.dbf`` and ``.shx`` beside it and
     its ``.prj`` and ``.cpg`` when they are there, as GeoParquet in EPSG:4326
     at *dest*; how many features it holds."""
-    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.reads import geo_open, written_now
 
     frame = geo_open.vector(shp)
     if frame.crs is not None and frame.crs.to_epsg() != 4326:
         frame = geo_open.in_crs(frame, 4326)
-    frame.to_parquet(dest)
+    with written_now():
+        frame.to_parquet(dest)
     return int(len(frame))
 
 
@@ -139,17 +163,21 @@ def pack_layers(layers, path) -> None:
     one file *path*: a line of JSON that lists each layer's ``name``, the
     ``bytes`` of its file, its ``features`` and whether it has a
     ``geometry``, then each file's bytes in that order. Each file is
-    removed once it is in."""
-    listing = [
-        {"name": str(name), "bytes": os.path.getsize(file), "features": int(features), "geometry": bool(geometry)}
-        for name, file, features, geometry in layers
-    ]
-    with open(path, "wb") as target:
-        target.write(json.dumps(listing).encode("utf-8") + b"\n")
-        for _name, file, _features, _geometry in layers:
-            with open(file, "rb") as source:
-                shutil.copyfileobj(source, target, 1 << 20)
-            os.remove(file)
+    removed once it is in. Every one of these files is the read's own
+    (``reads.written_now``)."""
+    from utk_curio.sandbox.reads import written_now
+
+    with written_now():
+        listing = [
+            {"name": str(name), "bytes": os.path.getsize(file), "features": int(features), "geometry": bool(geometry)}
+            for name, file, features, geometry in layers
+        ]
+        with open(path, "wb") as target:
+            target.write(json.dumps(listing).encode("utf-8") + b"\n")
+            for _name, file, _features, _geometry in layers:
+                with open(file, "rb") as source:
+                    shutil.copyfileobj(source, target, 1 << 20)
+                os.remove(file)
 
 
 def unpack_layers(path) -> list:

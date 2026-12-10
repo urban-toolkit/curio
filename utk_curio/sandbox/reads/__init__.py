@@ -21,13 +21,19 @@ refused 503 ``runner-unavailable``, as a read is when the zygote cannot
 start (``api._read_isolation``): it says nothing of the files the read was
 to read. That is a read whose folder is not made, one of whose files
 cannot be taken open now (:func:`held_file`; :data:`CANNOT_OPEN_NOW`: out
-of open files or memory, or a bucket's mount gone), or whose kind meets
+of open files or memory, or a bucket's mount gone), or whose file named
+by its path cannot be staged now (``staging.stage_dataset_paths``,
+:func:`_staged`), or whose kind meets
 such an error as it opens a file, raised with its number, as Python and
-Arrow raise one (:func:`refusal_of`), with isolation on as with it off,
-and with isolation on, one whose process is not made or not
-confined, or whose result cannot be opened now. A route that sends a file
-a read made answers so too when it cannot open that file now
-(``api._streamed``).
+Arrow raise one (:func:`refusal_of`), or meets any error that carries its
+number as it writes a file of its own, the bytes it was handed among them
+(:func:`written_now`), with isolation on as with it off, and with isolation
+on, one whose process is not made, not confined or cannot write its result,
+or whose result cannot be opened now. A route
+that sends a file a read made answers so too when it cannot open that file
+now (``api._streamed``). GDAL's and DuckDB's errors carry no number: an
+open or a write made inside them answers as its error says, 422 for a
+raster's and 500 for any other (:func:`refusal_of`).
 """
 from __future__ import annotations
 
@@ -339,11 +345,16 @@ def _open_result(folder, name, most):
 #: The errors of an open that cannot be made now, which asking again later
 #: can make: out of open files (``EMFILE``, ``ENFILE``) or of memory
 #: (``ENOMEM``), or a bucket's mount gone (``ENOTCONN``). A read whose file
-#: it takes open (:func:`open_held`), whose kind as it opens a file
-#: (:func:`refusal_of`), whose result (:func:`read_result`), or whose file
-#: it made, opened to be sent (``api._streamed``), meets one is
-#: refused 503 ``runner-unavailable``, as one whose folder cannot be made
-#: now is (:func:`_read_in_a_child`): it says nothing of the file.
+#: it takes open (:func:`open_held`), whose file named by its path as it is
+#: staged (``staging.stage_dataset_paths``, :func:`_staged`), whose kind as
+#: it opens a file (:func:`refusal_of`), whose result (:func:`read_result`),
+#: or whose file it made, opened to be sent (``api._streamed``), meets one
+#: is refused 503 ``runner-unavailable``, as one whose folder cannot be made
+#: now is (:func:`_read_in_a_child`): it says nothing of the file. With
+#: isolation on, a read's process with no cgroup of its own is held to its
+#: memory budget by an address-space cap (``RLIMIT_AS``): an ``ENOMEM`` its
+#: kind meets under that cap, as on a file too large for its budget, is
+#: refused so too (:func:`refusal_of`), at each ask.
 CANNOT_OPEN_NOW = frozenset({errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOTCONN})
 
 
@@ -352,6 +363,27 @@ def not_opened_now(name, error) -> ReadRefused:
     :data:`CANNOT_OPEN_NOW`, as it opened: 503 ``runner-unavailable``,
     saying why."""
     return ReadRefused(503, "runner-unavailable", f"{name} could not be opened now: {error.strerror or error}")
+
+
+@contextlib.contextmanager
+def written_now(what="What this read made"):
+    """A block that writes a file a read makes in its own folder, the file
+    its kind answers with or one it makes on the way. An error of it that
+    carries its number, as Python's, Arrow's and a zip's do, out of room or
+    an input or output error among them, says nothing of the files the read
+    was to read, whatever it is: the read is refused as one that cannot be
+    made now, 503 ``runner-unavailable``, in words that say *what* could not
+    be written, and why. An error with no number, as GDAL's is, may be of a
+    file the write copies from: it is raised as it is, and the read answers
+    as that error says (:func:`refusal_of`)."""
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno is None:
+            raise
+        raise ReadRefused(
+            503, "runner-unavailable", f"{what} could not be written now: {exc.strerror or exc}",
+        ) from exc
 
 
 def read_result(folder) -> dict:
@@ -577,9 +609,11 @@ def _loaded(item, folder, slot):
 def _write_bytes_file(data, folder, slot) -> str:
     """The name of the file that holds the bytes *data* a read was handed
     (:func:`bytes_file`) as its *slot*, written into the read's own
-    *folder*, a name no other file there has."""
+    *folder*, a name no other file there has. The file is the read's own:
+    an error of its write that carries its number refuses the read 503
+    (:func:`written_now`)."""
     name = f"{slot}.bytes"
-    with open(os.path.join(folder, name), "xb") as handle:
+    with written_now("The bytes this read was handed"), open(os.path.join(folder, name), "xb") as handle:
         handle.write(data)
     return name
 
@@ -593,8 +627,9 @@ def _read_in_a_child(kind, inputs, options, config, identity) -> ReadResult:
     (:func:`_child_identity`), the system account of the account it is made
     for where each account runs as one of its own, else None. A read whose
     folder or process cannot be made, whose process the sandbox could not
-    confine (the death :data:`READ_DEATH_WORDS` calls ``refused``), or whose
-    result cannot be opened now (:func:`read_result`), is refused 503
+    confine (the death :data:`READ_DEATH_WORDS` calls ``refused``) or could
+    not write its result (:data:`RESULT_NOT_WRITTEN_WORDS`), or whose result
+    cannot be opened now (:func:`read_result`), is refused 503
     ``runner-unavailable`` in words that say why: it cannot be made now, and
     asking again later can make it."""
     from utk_curio.sandbox.isolation import protocol, runner, supervisor
@@ -630,7 +665,7 @@ def _read_in_a_child(kind, inputs, options, config, identity) -> ReadResult:
             raise ReadRefused(
                 503, "runner-unavailable", f"This read could not be made in a process of its own: {exc}",
             ) from exc
-        if died == READ_DEATH_WORDS["refused"]:
+        if died in (READ_DEATH_WORDS["refused"], RESULT_NOT_WRITTEN_WORDS):
             raise ReadRefused(503, "runner-unavailable", died)
         if died is not None:
             raise ReadStopped(died)
@@ -725,6 +760,12 @@ READ_DEATH_WORDS = {
     "exit": "This read ended with status {exit_code} without a result.",
     "unknown": "This read ended without a result.",
 }
+
+#: What a read whose child could not write its result answers
+#: (``child.RESULT_NOT_WRITTEN``, ``runner.execute_read``): refused 503
+#: ``runner-unavailable`` (:func:`_read_in_a_child`), since the result is the
+#: read's own, and asking again later can make it.
+RESULT_NOT_WRITTEN_WORDS = "This read's result could not be written now."
 
 
 # ---------------------------------------------------------------------------

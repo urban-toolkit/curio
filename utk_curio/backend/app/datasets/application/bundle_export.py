@@ -24,7 +24,9 @@ The read ``bundle.zip`` writes the zip (``backend/app/reads.py``), in a
 process of the sandbox's own when isolation is on, each part read only when
 the zip writes it. The zip is kept in a folder of its own, which goes as soon
 as the download's response holds the zip open (``cleanup``); a part the zip
-cannot hold, or one that is gone, is refused and leaves nothing.
+cannot hold, or one that is gone, is refused and leaves nothing. A folder
+this process cannot make, or a zip the download cannot open now, is refused
+as a read that cannot be made now, 503, and leaves nothing either.
 """
 
 from __future__ import annotations
@@ -45,12 +47,16 @@ ZIP_MIMETYPE = "application/zip"
 def _zip_target(title: str, options: dict[str, Any], files: list[str]) -> dict[str, Any]:
     """Write the zip the read ``bundle.zip`` makes of *files* with *options*,
     as ``download_target`` answers: the file, its name ``<title>.zip``, and
-    the folder to remove as soon as the download's response holds it open."""
+    the folder to remove as soon as the download's response holds it open.
+    That folder is this process's own: one it cannot make, for any reason,
+    is refused as a read that cannot be made now, 503 ``runner-unavailable``
+    (``reads._made_here``)."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
-    folder = Path(tempfile.mkdtemp(prefix="curio-export-"))
+    with reads._made_here("Could not make a folder for this read"):
+        folder = Path(tempfile.mkdtemp(prefix="curio-export-"))
     path = folder / "export.zip"
     done = False
     try:

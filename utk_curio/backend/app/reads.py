@@ -77,15 +77,18 @@ def read(kind, files, options=None, *, into=None, account=FOR_THE_REQUEST, owner
 
     Raises ``reads.ReadRefused`` with the status and words a read answered
     with, 503 ``runner-unavailable`` for one that could not be made now
-    (:func:`not_made_now`), among them one whose file this process could
-    not open now to copy it (:func:`made_file_opened_now`), and one whose
+    (:func:`not_made_now`), among them one whose kind could not write what
+    it makes in its own folder (``sandbox/reads.written_now``), one whose
+    file this process could not open now to copy it
+    (:func:`made_file_opened_now`), and one whose
     copy at *into*, this process's own, it could not make or write, for any
     reason (:class:`_CopiedHere`); for one that ended without a result,
     ``reads.ReadFailed`` when this process made it, and
     ``reads.ReadRefused``, 500 ``read-stopped`` or ``read-failed``, when the
     sandbox did (:func:`ended_without_a_result` tells either); and
     ``sandbox_client.SandboxTransportError`` when the sandbox could not be
-    asked."""
+    asked, or the file it sends broke off on its way
+    (:func:`_read_by_the_sandbox`)."""
     from utk_curio.backend.app.discovery.infrastructure.media_dirs import isolation_on
 
     options = dict(options or {})
@@ -122,8 +125,9 @@ def not_made_now(failed) -> bool:
     be made now, which asking again later can make: the sandbox's refusal
     with a 5xx status but for a read that ended without a result
     (:func:`ended_without_a_result`), so 503 ``runner-unavailable`` among
-    them, the answer of a read whose folder could not be made, or one of
-    whose files could not be taken open now
+    them, the answer of a read whose folder could not be made, whose kind
+    could not write what it makes there (``sandbox/reads.written_now``), or
+    one of whose files could not be taken open now
     (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files among the
     reasons), and the refusal of one whose file this process could not open
     now (:func:`made_file_opened_now`), or whose copy of it, this process's
@@ -223,7 +227,7 @@ def _read_here(kind, files, options, into):
 @contextlib.contextmanager
 def made_file_opened_now():
     """A block that opens the file a read made, or this process's copy of
-    it, and reads it: an error of an open that cannot be made now
+    it, and reads it or sends it: an error of an open that cannot be made now
     (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files or memory, or with
     a bucket's mount gone) is raised as a read that cannot be made now is,
     503 ``runner-unavailable``
@@ -244,9 +248,12 @@ def made_file_opened_now():
 @contextlib.contextmanager
 def _made_here(words):
     """A block that makes or writes a folder or a file of this process's own
-    for a read: its copy of the file a read made (:class:`_CopiedHere`), and
-    a read inbox folder with the copies and the upload written there
-    (:func:`in_the_inbox`, :func:`converted_layers`). Any error of it, for
+    for a read: its copy of the file a read made (:class:`_CopiedHere`), the
+    folder an Export or a preview makes for that copy
+    (``export._geojson_of``, ``bundle_export._zip_target``,
+    ``preview._json_page``, ``preview._geo_page``), and a read inbox folder
+    with the copies and the upload written there (:func:`in_the_inbox`,
+    :func:`converted_layers`). Any error of it, for
     any reason, says nothing of the files the read was to read: it is raised
     as a read that cannot be made now is, 503 ``runner-unavailable``, in
     *words* that say what could not be made, and why."""
@@ -264,7 +271,8 @@ class _CopiedHere:
     of its writes and its close are this process's own, so any error of
     theirs, for any reason, is raised in *words* as a read that cannot be
     made now is (:func:`_made_here`). An error of the block's own, of the
-    file it copies from among them, is raised as it is."""
+    file it copies from among them, is raised as it is, unless the copy's
+    close then fails too, whose error is raised in its place, in *words*."""
 
     def __init__(self, path, words="What this read made could not be copied here", mode="wb"):
         self._words = words
@@ -286,7 +294,16 @@ class _CopiedHere:
 def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
     """:func:`read` with isolation on: the sandbox's ``/read``, made for
     *account* and *owners* (:func:`_made_for`), the file it sends written to
-    *into* (:class:`_CopiedHere`)."""
+    *into* (:class:`_CopiedHere`). A stream of that file that breaks, cut
+    short or past its time, raises ``sandbox_client.SandboxTransportError``,
+    502 ``sandbox_unreachable``, as a sandbox that could not be asked does:
+    a thumbnail answers 503 for it, and Export's zip 500 in words that say
+    the dataset could not be exported (``test_media_reads.py``'s
+    ``test_a_thumbnail_whose_picture_breaks_off_on_its_way_answers_503`` and
+    ``test_reads_in_the_sandbox.py``'s
+    ``test_a_zip_export_whose_stream_breaks_off_answers_500_in_its_words``)."""
+    import requests
+
     from utk_curio.backend.app.execution import sandbox_client
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
@@ -309,8 +326,16 @@ def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
         if into is None:
             raise ReadFailed("This read wrote a file that nothing asked for.")
         with _CopiedHere(into) as target:
-            for chunk in response.iter_content(CHUNK_BYTES):
-                target.write(chunk)
+            try:
+                for chunk in response.iter_content(CHUNK_BYTES):
+                    target.write(chunk)
+            except requests.RequestException as broken:
+                logger.warning("The sandbox's answer to the read %s broke off: %s", kind, broken)
+                raise sandbox_client.SandboxTransportError({
+                    "error": "sandbox_unreachable",
+                    "message": "The sandbox's answer to this read broke off. Check that the sandbox process is running.",
+                    "path": "/read",
+                }, 502) from broken
         return json.loads(response.headers[ANSWER_HEADER] or "null")
     finally:
         response.close()

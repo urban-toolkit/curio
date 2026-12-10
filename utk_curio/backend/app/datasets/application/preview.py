@@ -70,7 +70,12 @@ def _json_page(
     in a process of its own, when isolation is on. It reads up to
     ``file_meta.MAX_PARSED_COUNT_BYTES`` of the file's JSON, and refuses a
     file that holds more, and a page that holds more than
-    :data:`MAX_PAGE_BYTES` of JSON (``reads.ReadRefused``, ``too-large``)."""
+    :data:`MAX_PAGE_BYTES` of JSON (``reads.ReadRefused``, ``too-large``).
+    The folder the page is written to is this process's own: one it cannot
+    make, for any reason, is refused as a read that cannot be made now, 503
+    ``runner-unavailable`` (``reads._made_here``), and so is the page when
+    it cannot be opened now to be read back
+    (``reads.made_file_opened_now``)."""
     import shutil
     import tempfile
 
@@ -78,7 +83,8 @@ def _json_page(
     from utk_curio.backend.app.datasets.infrastructure import file_meta
     from utk_curio.sandbox.reads import ReadRefused, kinds
 
-    folder = Path(tempfile.mkdtemp(prefix="curio-preview-"))
+    with reads._made_here("Could not make a folder for this read"):
+        folder = Path(tempfile.mkdtemp(prefix="curio-preview-"))
     try:
         target = folder / "preview.json"
         reads.read(
@@ -88,10 +94,11 @@ def _json_page(
             },
             into=target, account=account, owners=owners,
         )
-        if target.stat().st_size > MAX_PAGE_BYTES:
-            raise ReadRefused(400, "too-large", kinds.page_past_the_limit(MAX_PAGE_BYTES))
-        with open(target, encoding="utf-8") as handle:
-            return json.load(handle)
+        with reads.made_file_opened_now():
+            if target.stat().st_size > MAX_PAGE_BYTES:
+                raise ReadRefused(400, "too-large", kinds.page_past_the_limit(MAX_PAGE_BYTES))
+            with open(target, encoding="utf-8") as handle:
+                return json.load(handle)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -282,20 +289,25 @@ def _geo_page(
     its ``schema``, made by the read ``geo.preview``
     (``backend/app/reads.py``) for *account* and *owners*, as
     ``reads.read`` takes them: by the sandbox, in a process of its own,
-    when isolation is on."""
+    when isolation is on. The folder the page is written to is this
+    process's own: one it cannot make, for any reason, is refused as a read
+    that cannot be made now, 503 ``runner-unavailable``
+    (``reads._made_here``), and so is the page when it cannot be opened now
+    to be read back (``reads.made_file_opened_now``)."""
     import shutil
     import tempfile
 
     from utk_curio.backend.app import reads
 
-    folder = Path(tempfile.mkdtemp(prefix="curio-preview-"))
+    with reads._made_here("Could not make a folder for this read"):
+        folder = Path(tempfile.mkdtemp(prefix="curio-preview-"))
     try:
         target = folder / "preview.json"
         reads.read(
             "geo.preview", [path], {"rowLimit": row_limit, "offset": offset, "collection": collection},
             into=target, account=account, owners=owners,
         )
-        with open(target, encoding="utf-8") as handle:
+        with reads.made_file_opened_now(), open(target, encoding="utf-8") as handle:
             page = json.load(handle)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -345,7 +357,12 @@ class DatasetPreviewService:
         on a thread that serves no request names. *fmt* is how the
         dataset is read (``parquet``, ``csv``, ``geojson`` or ``json``), else
         the file's suffix says. None for any other format, or for a file that
-        cannot be read."""
+        is not there or cannot be read. A JSON file whose read is refused
+        raises the refusal (``reads.ReadRefused``), with its status and
+        words, 503 for a read that cannot be made now: never rows the file
+        holds none of."""
+        from utk_curio.sandbox.reads import ReadRefused
+
         path = Path(path)
         fmt = str(fmt or path.suffix.lstrip(".")).lower()
         try:
@@ -354,11 +371,17 @@ class DatasetPreviewService:
             elif fmt == "csv":
                 rows = _first_csv_rows(path, limit)
             elif fmt in ("geojson", "json"):
-                rows = _json_safe(self._dispatch(
+                page = self._dispatch(
                     {"path": str(path), "format": fmt}, row_limit=limit, account=account, owners=owners,
-                )).get("rows")
+                    raising=True,
+                )
+                if page.get("unsupported"):
+                    return None
+                rows = _json_safe(page).get("rows")
             else:
                 return None
+        except ReadRefused:
+            raise
         except Exception:  # noqa: BLE001 - a file that cannot be read says nothing of its rows
             logger.warning("Could not read the first rows of %s", path, exc_info=True)
             return None
@@ -377,9 +400,12 @@ class DatasetPreviewService:
         collection: dict[str, Any] | None = None,
         account,
         owners=(),
+        raising=False,
     ) -> dict[str, Any]:
         """The preview of *item*, by its format, each read of it made for
-        *account* and *owners*, as ``reads.read`` takes them."""
+        *account* and *owners*, as ``reads.read`` takes them. With
+        *raising*, a JSON file's page that cannot be read raises why
+        (:meth:`_preview_json`)."""
         path_value = item.get("path")
         if not path_value or str(path_value).startswith("curio://"):
             return {
@@ -421,6 +447,7 @@ class DatasetPreviewService:
         if fmt == "json":
             return self._preview_json(
                 path, row_limit, offset, item, part_index=part_index, account=account, owners=owners,
+                raising=raising,
             )
         if fmt == "geojson":
             return self._preview_geojson(path, row_limit, offset, item)
@@ -792,16 +819,20 @@ class DatasetPreviewService:
         *,
         account,
         owners=(),
+        raising=False,
     ) -> dict[str, Any]:
         """A page of the JSON file at *path*, as the read ``json.preview``
         makes it for *account* and *owners* (:func:`_json_page`): computed
         dict/list outputs (``.json.zlib``) decompress transparently, up to
-        the size ``file_meta.MAX_PARSED_COUNT_BYTES`` names."""
+        the size ``file_meta.MAX_PARSED_COUNT_BYTES`` names. A page that
+        cannot be read shows why, or with *raising* raises it."""
         from utk_curio.sandbox.reads import ReadRefused
 
         try:
             page = _json_page(path, row_limit, offset, part_index, account=account, owners=owners)
         except Exception as exc:  # noqa: BLE001
+            if raising:
+                raise
             return {
                 "schema": item.get("schema") or {"fields": []},
                 "rows": [],

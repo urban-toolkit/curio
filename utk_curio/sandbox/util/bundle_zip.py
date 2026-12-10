@@ -78,13 +78,16 @@ class PartRefused(ValueError):
 @dataclass(frozen=True)
 class Part:
     """One part of a zip: its place, its label, its key in a dict, and its
-    value, or *read*, which reads the value when the zip writes it."""
+    value, or *read*, which reads the value when the zip writes it; and
+    *opened*, which opens the file of a GeoTIFF the value is, given its
+    path, as the zip copies it (``exports.write``)."""
 
     index: int
     label: str
     value: Any = None
     key: str | None = None
     read: Callable[[], Any] | None = None
+    opened: Callable[[str], Any] | None = None
 
 
 def kind_label(index: int, kind: str) -> str:
@@ -272,7 +275,7 @@ def _write_part(archive: zipfile.ZipFile, work: str, part: Part, stem: str) -> d
         if kind in FILE_KINDS:
             name = f"{stem}.{FILE_KINDS[kind]}"
             written = os.path.join(work, name)
-            write(value, written)
+            write(value, written, opened=part.opened)
             _add_file(archive, written, name)
             os.remove(written)
             entry.update(kind=kind, file=name)

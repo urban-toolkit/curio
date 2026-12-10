@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import shutil
@@ -37,7 +38,9 @@ def _map_catalog_errors(fn):
     Centralizes the mapping every catalog route shares: catalog/project errors
     carry their own status (default 400); a missing dataflow is 404; a read
     refused 503, one that cannot be made now (``reads.ReadRefused``), an
-    import's read inbox folder or copies among them, is 503 in its words.
+    import's read inbox folder or copies, and an Export's folder, its
+    GeoJSON's read and its zip opened to be sent among them, is 503 in its
+    words.
     Applied below ``require_auth`` so auth failures are not swallowed here.
     """
 
@@ -176,7 +179,11 @@ def download_dataset(dataset_id: str):
         )
     # A zip of a dataset's parts is written for this download alone, in a
     # folder of its own (``cleanup``), which goes as soon as the response
-    # holds the zip open. A dataset's own file has no such folder.
+    # holds the zip open. A dataset's own file has no such folder. The zip
+    # is what a read made: one that cannot be opened now is refused 503
+    # (``reads.made_file_opened_now``); a dataset's own file opens as it is.
+    from utk_curio.backend.app import reads
+
     cleanup = target.get("cleanup")
 
     def remove() -> None:
@@ -184,12 +191,13 @@ def download_dataset(dataset_id: str):
             shutil.rmtree(cleanup, ignore_errors=True)
 
     try:
-        response = send_file(
-            target["path"],
-            as_attachment=True,
-            download_name=target["download_name"],
-            mimetype=target.get("mimetype"),
-        )
+        with reads.made_file_opened_now() if cleanup else contextlib.nullcontext():
+            response = send_file(
+                target["path"],
+                as_attachment=True,
+                download_name=target["download_name"],
+                mimetype=target.get("mimetype"),
+            )
     except Exception:
         remove()
         raise

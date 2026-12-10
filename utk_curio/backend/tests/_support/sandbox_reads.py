@@ -62,3 +62,33 @@ def answered_here(monkeypatch) -> list:
     monkeypatch.setattr(geo_open, "require", require)
     monkeypatch.setattr(sandbox_client, "sandbox_request", answer)
     return kinds
+
+
+#: What requests raises for a stream cut short, as the tests' streams break.
+BROKEN_OFF = "Connection broken: IncompleteRead(8 bytes read, 1 more expected)"
+
+
+def files_sent_break_off(monkeypatch) -> None:
+    """Each file the sandbox's ``/read`` sends, as the stand-in a test put
+    in place of the backend's client answers it (:func:`answered_here`, or
+    the test's own), breaks off after its first 8 bytes, as a stream cut
+    short does: reading on raises ``requests``' error for it,
+    :data:`BROKEN_OFF`. Other answers are as they were."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.execution import sandbox_client
+
+    answered = sandbox_client.sandbox_request
+
+    def answer(method, path, **kwargs):
+        response = answered(method, path, **kwargs)
+        if path == "/read" and reads.ANSWER_HEADER in response.headers:
+            sent = response.content
+
+            def broken_off(chunk_size=1, decode_unicode=False):
+                yield sent[:8]
+                raise requests.exceptions.ChunkedEncodingError(BROKEN_OFF)
+
+            response.iter_content = broken_off
+        return response
+
+    monkeypatch.setattr(sandbox_client, "sandbox_request", answer)

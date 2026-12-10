@@ -26,10 +26,15 @@ a file it names by its path that cannot be staged now is refused 503, one
 that cannot be opened for a reason of its own 404, while a node run's is
 left out of its mapping; with isolation off, such a read whose open of its
 file cannot be made now is refused 503, while any other error of that open
-keeps its answer. The tests from
+keeps its answer, and a read whose kind cannot write a file or a folder of
+its own is refused 503, while an error of a zip's part's read, or of the
+open of a GeoTIFF it copies, keeps the answer of its file, and a write made
+inside GDAL or DuckDB the answer its error gives; a read whose bytes it was
+handed cannot be written is refused 503, with isolation on or off, and so
+is one whose process cannot write its result. The tests from
 test_a_route_that_would_open_a_raster_itself_answers_an_error to
-test_a_read_by_path_whose_open_fails_for_a_reason_of_its_own_keeps_its_answer_with_isolation_off
-need no zygote.
+test_a_read_whose_process_cannot_write_its_result_is_refused_503 need no
+zygote.
 
 The last tests take each route that reads a node's list or dict output: with
 isolation on, none parses any of it in the server's own process, and each
@@ -1621,6 +1626,473 @@ def test_a_read_by_path_whose_open_fails_for_a_reason_of_its_own_keeps_its_answe
     else:
         failed = OSError(number, os.strerror(number), "rows.json")
         assert answered == (500, type(failed).__name__, str(failed))
+
+
+def _a_stored_geo_table(folder):
+    """A geo table in the store, read as ``/get`` reads it: the read's
+    inputs and options."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    art_id = save_to_duckdb(_a_geo_table())
+    return [reads.artifact(art_id)], {"filename": art_id}
+
+
+def _a_javascript_nodes_input(folder):
+    """A JavaScript node's one input, a table in the store: the read's
+    inputs and options."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    table_id = save_to_duckdb(_a_table(), session_id="mine")
+    return [reads.node_input([{"path": table_id}], "outputs", session_id="mine")], {
+        "slots": [0], "dataType": "outputs",
+    }
+
+
+def _a_javascript_nodes_features(folder):
+    """A JavaScript node's stored dict, a FeatureCollection, which it saves
+    as a geo table of its own, written by Arrow: the read's inputs and
+    options."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    art_id = save_to_duckdb(json.loads(_a_geo_table().to_json()), session_id="mine")
+    return [reads.artifact(art_id, session_id="mine")], {}
+
+
+def _a_javascript_nodes_result_line(folder):
+    """A JavaScript node's result line of another layout than its wrapper
+    writes, which holds a value: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    return [reads.bytes_file(b'{"value": [1, 2], "success": true, "logs": []}')], {}
+
+
+def _a_geoparquet_file(folder):
+    """A GeoParquet file of two points: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "stops.parquet"
+    _a_geo_table().to_parquet(path)
+    return [reads.file(path)], {}
+
+
+def _a_json_file(folder):
+    """A JSON dataset of two rows: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "rows.json"
+    path.write_text('[{"stop": "alpha"}, {"stop": "beta"}]', encoding="utf-8")
+    return [reads.file(path)], {}
+
+
+def _a_layer_group_of_a_table(folder):
+    """A layer group of one layer, a CSV table, ``trees.csv``, whose Export
+    is a zip: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "trees.csv"
+    _a_table().to_csv(path, index=False)
+    return [reads.file(path)], {"of": "layers", "layers": [{"name": "trees", "format": "csv"}]}
+
+
+def _a_geopackage(folder):
+    """A GeoPackage of one layer of two points: the read's inputs and
+    options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "stops.gpkg"
+    _a_geo_table().to_file(path, driver="GPKG", layer="stops")
+    return [reads.file(path)], {}
+
+
+def _an_openstreetmap_extract(folder):
+    """The OpenStreetMap extract the examples read, ``back_bay.osm.pbf``:
+    the read's inputs and options."""
+    import pathlib
+
+    from utk_curio.sandbox import reads
+
+    data = pathlib.Path(__file__).resolve().parents[3] / "docs" / "examples" / "data"
+    return [reads.file(data / "back_bay.osm.pbf")], {}
+
+
+def _a_shapefile(folder):
+    """A shapefile of two points, with the files beside it: the read's
+    inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "stops.shp"
+    _a_geo_table().to_file(path)
+    return [reads.file(path)], {}
+
+
+def _a_discovery_sources_geo_file(folder):
+    """A Discovery source's one geo file, a GeoJSON of two points, to
+    combine: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "stops.geojson"
+    _a_geo_table().to_file(path, driver="GeoJSON")
+    return [reads.file(path)], {
+        "name": "stops", "captures": [], "files": [{"relpath": "stops.geojson", "values": {}}],
+    }
+
+
+def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
+    """The read *kind* of what *made* makes in *workspace*, made with
+    isolation off, so in this process, whose write of a file or a folder
+    of its own named *name* (a pattern) meets the error *number*: a file
+    Python writes as its bytes are written, a folder as it is made, and a
+    Parquet file as Arrow writes its bytes, in Arrow's words. Every other
+    file and folder is written as it was. Returns the status, code and
+    words of the refusal it raised, else its answer."""
+    import builtins
+    import fnmatch
+    import io
+    import tempfile
+
+    import geopandas as gpd
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import imports, kinds
+
+    monkeypatch.setattr(api, "_isolation_state", False)
+    inputs, options = made(workspace)
+
+    def named(path):
+        return isinstance(path, (str, os.PathLike)) and fnmatch.fnmatch(os.path.basename(os.fspath(path)), name)
+
+    class Unwritten(io.BytesIO):
+        def write(self, _data):
+            raise OSError(number, os.strerror(number))
+
+    def opened(path, mode="r", *args, **kwargs):
+        if named(path) and "w" in mode:
+            return Unwritten()
+        return builtins.open(path, mode, *args, **kwargs)
+
+    real_mkdtemp, real_to_parquet = tempfile.mkdtemp, gpd.GeoDataFrame.to_parquet
+
+    def mkdtemp(*args, **kwargs):
+        prefix = kwargs.get("prefix", args[1] if len(args) > 1 else None)
+        if isinstance(prefix, str) and fnmatch.fnmatch(prefix, name):
+            raise OSError(number, os.strerror(number))
+        return real_mkdtemp(*args, **kwargs)
+
+    def to_parquet(self, path, *args, **kwargs):
+        if named(path):
+            raise OSError(number, f"Error writing bytes to file. Detail: [errno {number}] {os.strerror(number)}")
+        return real_to_parquet(self, path, *args, **kwargs)
+
+    # Each module's own name is looked up before the builtin.
+    monkeypatch.setattr(kinds, "open", opened, raising=False)
+    monkeypatch.setattr(imports, "open", opened, raising=False)
+    monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
+    monkeypatch.setattr(gpd.GeoDataFrame, "to_parquet", to_parquet)
+    try:
+        result = reads.read(kind, inputs, options)
+    except reads.ReadRefused as refused:
+        return refused.status, refused.code, str(refused)
+    try:
+        return result.json
+    finally:
+        result.close()
+
+
+#: Each read that writes a file or a folder of its own: its kind, what it
+#: reads, the name of what it writes, and whether Arrow writes it.
+READS_THAT_WRITE = [
+    pytest.param("artifact.envelope", _a_stored_geo_table, "envelope.json", False, id="artifact.envelope"),
+    pytest.param("js.inputs", _a_javascript_nodes_input, "inputs.json", False, id="js.inputs"),
+    pytest.param("js.dataset", _a_javascript_nodes_features, "out.parquet", True, id="js.dataset"),
+    pytest.param("js.result", _a_javascript_nodes_result_line, "value.json", False, id="js.result"),
+    pytest.param("geo.preview", _a_geoparquet_file, "preview.json", False, id="geo.preview"),
+    pytest.param("json.preview", _a_json_file, "preview.json", False, id="json.preview"),
+    pytest.param("geo.geojson", _a_geoparquet_file, "export.geojson", False, id="geo.geojson"),
+    pytest.param("bundle.zip", _a_layer_group_of_a_table, ".bundle-", False, id="bundle.zip"),
+    pytest.param("import.gpkg", _a_geopackage, "layer-*.parquet", True, id="import.gpkg-a-layer"),
+    pytest.param("import.gpkg", _a_geopackage, "layers", False, id="import.gpkg-its-layers"),
+    pytest.param("import.osm_pbf", _an_openstreetmap_extract, "layer-*.parquet", True, id="import.osm_pbf"),
+    pytest.param("import.shapefile", _a_shapefile, "import.parquet", True, id="import.shapefile"),
+    pytest.param(
+        "discovery.combine", _a_discovery_sources_geo_file, "combined.parquet", True, id="discovery.combine",
+    ),
+]
+
+
+@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+@pytest.mark.parametrize("kind, made, name, by_arrow", READS_THAT_WRITE)
+def test_a_read_whose_own_file_cannot_be_written_is_refused_503_with_isolation_off(
+    workspace, monkeypatch, kind, made, name, by_arrow, error,
+):
+    """With isolation off, a read whose kind cannot write a file of its own
+    in the read's folder, or make a folder there, the file it answers with
+    or one it makes on the way, out of room or for an input or output
+    error, is refused as a read that cannot be made now, 503
+    ``runner-unavailable``, in words that say so and why: what the read
+    writes is its own, and its failure says nothing of the files the read
+    was to read, which asking again can read."""
+    import errno
+
+    number = getattr(errno, error)
+
+    answered = _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number)
+
+    why = os.strerror(number)
+    if by_arrow:
+        why = f"Error writing bytes to file. Detail: [errno {number}] {why}"
+    assert answered == (503, "runner-unavailable", f"What this read made could not be written now: {why}")
+
+
+@pytest.mark.parametrize("error", ["EIO", "EMFILE"])
+def test_a_zip_whose_part_cannot_be_read_keeps_the_answer_of_its_file_with_isolation_off(
+    workspace, monkeypatch, error,
+):
+    """With isolation off, a zip whose part's file cannot be read as the
+    zip is written keeps the answer of that file, not of the zip's own
+    write: 500 with the error for an input or output error, and 503 only
+    for an open that cannot be made now, each in words that name no
+    folder."""
+    import errno
+
+    import pandas as pd
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+
+    number = getattr(errno, error)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    inputs, options = _a_layer_group_of_a_table(workspace)
+
+    def read_csv(path, *_args, **_kwargs):
+        raise OSError(number, os.strerror(number), str(path))
+
+    monkeypatch.setattr(pd, "read_csv", read_csv)
+    with pytest.raises(reads.ReadRefused) as refused:
+        reads.read("bundle.zip", inputs, options)
+
+    answered = (refused.value.status, refused.value.code, str(refused.value))
+    if error == "EIO":
+        assert answered == (500, "OSError", f"[Errno {number}] {os.strerror(number)}: 'trees.csv'")
+    else:
+        assert answered == (503, "runner-unavailable", f"trees.csv could not be opened now: {os.strerror(number)}")
+
+
+def _a_layer_group_of_a_geotiff(folder):
+    """A layer group of one layer, a GeoTIFF, ``cells.tif``, which its zip
+    holds as it is, copied from its file: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    return [reads.file(_cells_tif(folder / "cells.tif"))], {
+        "of": "layers", "layers": [{"name": "cells", "format": "geotiff"}],
+    }
+
+
+@pytest.mark.parametrize("where, error", [("its-open", "EIO"), ("its-copy", "ENOSPC")])
+def test_a_zips_geotiff_keeps_the_answer_of_its_file_at_its_open_and_is_the_zips_write_as_it_is_copied_with_isolation_off(
+    workspace, monkeypatch, where, error,
+):
+    """With isolation off, a zip that holds a GeoTIFF as it is copies it from
+    its file as the zip is written. An error of that file's open keeps the
+    answer of the file, 500 with the error for an input or output error;
+    one of the copy, once the file is open, is the zip's own write, 503
+    ``runner-unavailable``, as each of its writes is."""
+    import builtins
+    import errno
+    import io
+    import shutil
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import kinds
+    from utk_curio.sandbox.util import exports
+
+    number = getattr(errno, error)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    inputs, options = _a_layer_group_of_a_geotiff(workspace)
+    named = os.path.realpath(workspace / "cells.tif")
+
+    class Unwritten(io.BytesIO):
+        def write(self, _data):
+            raise OSError(number, os.strerror(number))
+
+    def opened(path, mode="r", *args, **kwargs):
+        if isinstance(path, (str, os.PathLike)):
+            real = os.path.realpath(path)
+            if where == "its-open" and real == named and "r" in mode:
+                raise OSError(number, os.strerror(number), os.fspath(path))
+            if where == "its-copy" and real != named and os.path.basename(real) == "cells.tif" and "w" in mode:
+                return Unwritten()
+        return builtins.open(path, mode, *args, **kwargs)
+
+    # Each module's own name is looked up before the builtin: the GeoTIFF's
+    # open and its copy's, made by the read or by shutil.
+    monkeypatch.setattr(kinds, "open", opened, raising=False)
+    monkeypatch.setattr(exports, "open", opened, raising=False)
+    monkeypatch.setattr(shutil, "open", opened, raising=False)
+    with pytest.raises(reads.ReadRefused) as refused:
+        reads.read("bundle.zip", inputs, options)
+
+    answered = (refused.value.status, refused.value.code, str(refused.value))
+    if where == "its-open":
+        assert answered == (500, "OSError", f"[Errno {number}] {os.strerror(number)}: 'cells.tif'")
+    else:
+        assert answered == (
+            503, "runner-unavailable", f"What this read made could not be written now: {os.strerror(number)}",
+        )
+
+
+def _a_layer_group_of_a_raster(folder):
+    """A layer group of one layer, a raster whose cells come from another
+    GeoTIFF (:data:`LAYER`), which its zip holds as a GeoTIFF GDAL writes:
+    the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    source = _cells_tif(folder / "cells.tif")
+    layer = folder / "layer.vrt"
+    layer.write_text(LAYER.format(source=escape(str(source))), encoding="utf-8")
+    return [reads.file(layer)], {"of": "layers", "layers": [{"name": "cells", "format": "geotiff"}]}
+
+
+def _a_javascript_nodes_list_of_objects(folder):
+    """A JavaScript node's stored list of objects, which it saves as a
+    table of its own, written by DuckDB: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    art_id = save_to_duckdb([{"stop": "alpha"}, {"stop": "beta"}], session_id="mine")
+    return [reads.artifact(art_id, session_id="mine")], {}
+
+
+@pytest.mark.parametrize("by", ["gdal", "duckdb"])
+def test_a_write_made_inside_gdal_or_duckdb_keeps_the_answer_its_error_gives_with_isolation_off(
+    workspace, monkeypatch, by,
+):
+    """With isolation off, a read's write made inside GDAL or DuckDB, whose
+    errors carry no number, keeps the answer its error gives, whatever it
+    says: a raster a zip holds that GDAL could not write, 422 with GDAL's
+    words, and a JavaScript node's table DuckDB could not write, 500 with
+    its error. Only an error that carries its number, as Python's and
+    Arrow's do, refuses the read 503."""
+    import duckdb
+    import rasterio.errors
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util import codec
+
+    monkeypatch.setattr(api, "_isolation_state", False)
+    if by == "gdal":
+        kind, (inputs, options) = "bundle.zip", _a_layer_group_of_a_raster(workspace)
+        said = "Free disk space available is 0 bytes, whereas 1024 are at least necessary."
+
+        def copy_raster(*_args, **_kwargs):
+            raise rasterio.errors.RasterioIOError(said)
+
+        monkeypatch.setattr(geo_open, "copy_raster", copy_raster)
+        expected = (422, "unreadable", f"This raster could not be read: {said}")
+    else:
+        kind, (inputs, options) = "js.dataset", _a_javascript_nodes_list_of_objects(workspace)
+        said = 'IO Error: Could not write file "out.parquet": No space left on device'
+
+        def write_dataframe_parquet(*_args, **_kwargs):
+            raise duckdb.IOException(said)
+
+        monkeypatch.setattr(codec, "_write_dataframe_parquet", write_dataframe_parquet)
+        expected = (500, "IOException", said)
+
+    with pytest.raises(reads.ReadRefused) as refused:
+        reads.read(kind, inputs, options)
+
+    assert (refused.value.status, refused.value.code, str(refused.value)) == expected
+
+
+@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+@pytest.mark.parametrize("isolation", ["off", "on"])
+def test_the_bytes_a_read_is_handed_that_cannot_be_written_refuse_it_503(workspace, monkeypatch, isolation, error):
+    """The bytes a read is handed, which no file holds, are written into the
+    read's own folder as a file of their own, with isolation on before its
+    process is made, as with it off. A write of theirs that fails, out of
+    room or for an input or output error, refuses the read as one that
+    cannot be made now, 503 ``runner-unavailable``, in words that say so and
+    why: the file is the read's own, and asking again can write it."""
+    import builtins
+    import errno
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.isolation import runner
+
+    number = getattr(errno, error)
+    monkeypatch.setattr(api, "_isolation_state", False)
+
+    def opened(path, mode="r", *args, **kwargs):
+        if isinstance(path, (str, os.PathLike)) and os.fspath(path).endswith(".bytes") and "x" in mode:
+            raise OSError(number, os.strerror(number), os.fspath(path))
+        return builtins.open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(reads, "open", opened, raising=False)
+    config = None if isolation == "off" else runner.IsolationConfig(
+        socket_path=str(workspace / "exec.sock"), limits={}, wall_timeout=5,
+    )
+    with pytest.raises(reads.ReadRefused) as refused:
+        reads.read("js.result", *_a_javascript_nodes_result_line(workspace), isolation=config)
+
+    assert (refused.value.status, refused.value.code, str(refused.value)) == (
+        503, "runner-unavailable", f"The bytes this read was handed could not be written now: {os.strerror(number)}",
+    )
+
+
+@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+def test_a_read_whose_process_cannot_write_its_result_is_refused_503(workspace, monkeypatch, error):
+    """With isolation on, a read whose process cannot write its result, out
+    of room or for an input or output error, is refused as a read that
+    cannot be made now, 503 ``runner-unavailable``, in words that say so:
+    the result is the read's own, and asking again later can make it. The
+    read's process runs here, as the zygote's child does once confined, and
+    the status it exits with is the one the zygote reports."""
+    import builtins
+    import errno
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.isolation import child, runner, supervisor
+
+    number = getattr(errno, error)
+    statuses = []
+
+    def exited(status):
+        statuses.append(status)
+        raise SystemExit(status)
+
+    def opened(path, mode="r", *args, **kwargs):
+        named = isinstance(path, (str, os.PathLike)) and os.path.basename(os.fspath(path))
+        if named and named.startswith(child.RESULT_FILENAME) and "w" in mode:
+            raise OSError(number, os.strerror(number), os.fspath(path))
+        return builtins.open(path, mode, *args, **kwargs)
+
+    def run(self, request, *, wall_timeout, descriptors=()):
+        with pytest.raises(SystemExit):
+            child.main(request, dict)
+        return statuses[0], None, False
+
+    monkeypatch.setattr(child, "confine", lambda **_kwargs: None)
+    monkeypatch.setattr(child, "point_numba_at_scratch", lambda _folder: None)
+    monkeypatch.setattr(child, "run_read", lambda _read, _folder: {"ok": True, "json": {}, "files": []})
+    monkeypatch.setattr(child, "open", opened, raising=False)
+    monkeypatch.setattr(os, "_exit", exited)
+    monkeypatch.setattr(supervisor.ZygoteClient, "run", run)
+    config = runner.IsolationConfig(socket_path=str(workspace / "exec.sock"), limits={}, wall_timeout=5)
+
+    with pytest.raises(reads.ReadRefused) as refused:
+        reads.read("js.result", *_a_javascript_nodes_result_line(workspace), isolation=config)
+
+    assert (refused.value.status, refused.value.code, str(refused.value)) == (
+        503, "runner-unavailable", "This read's result could not be written now.",
+    )
 
 
 # ---------------------------------------------------------------------------
