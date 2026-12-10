@@ -330,6 +330,15 @@ def empty_the_inbox() -> None:
     shutil.rmtree(curio_root() / "read-inbox", ignore_errors=True)
 
 
+def removal_logged(_function, path, error) -> None:
+    """``shutil.rmtree``'s *onexc* for a read inbox folder its read is done
+    with: what cannot be removed now, *path*, stays, and the log says so,
+    with *error*. The next start's :func:`empty_the_inbox` removes it."""
+    logger.warning(
+        "The read inbox's %s could not be removed now (%s); the next start empties the inbox.", path, error,
+    )
+
+
 def in_the_inbox(groups) -> tuple[Path | None, list[Path]]:
     """A new inbox folder (:func:`inbox_folder`) holding a copy of each
     group of files *groups* lists, a group's files in a folder of their own

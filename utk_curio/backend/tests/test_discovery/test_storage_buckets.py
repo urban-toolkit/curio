@@ -248,6 +248,28 @@ def _a_fetch_that_meets(met, number, monkeypatch):
         monkeypatch.setattr(tempfile, "NamedTemporaryFile", unwritten)
 
 
+def _read_inbox_folders_not_removed(monkeypatch) -> list:
+    """The removal of each read inbox folder (``reads.inbox_folder``) once
+    its read is done meets the folder as busy, so the folder stays; every
+    other removal, the files a folder holds among them, goes on. The list
+    returned names each folder whose removal was refused, in its order."""
+    import errno
+    import os
+
+    refused, real_rmdir = [], os.rmdir
+
+    def rmdir(path, *args, **kwargs):
+        # shutil.rmtree removes a folder's top by its whole path, what it holds by names.
+        named = os.fspath(path)
+        if os.path.isabs(named) and os.path.basename(os.path.dirname(named)) == "read-inbox":
+            refused.append(named)
+            raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), named)
+        return real_rmdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "rmdir", rmdir)
+    return refused
+
+
 class TestABucket:
     def test_listing_follows_the_continuation_token(self, client, auth, app, bucket_corpus):
         rows = {r["resourceId"]: r for r in listing(client, auth, "source.example.bucket@1")["resources"]}
@@ -472,6 +494,54 @@ class TestABucket:
             if (item.get("discoverySource") or {}).get("sourceId") == "source.example.bucket@1"
         ]
         assert added == [], f"a failed add added {added}"
+
+    def test_a_thumbnails_read_folders_that_cannot_be_removed_stay_and_the_log_names_them(
+        self, client, auth, app, bucket_corpus, monkeypatch, caplog,
+    ):
+        """A sample's thumbnail of a bucket's raster that is not on this
+        machine, fetched into a read inbox folder and drawn into another
+        (``media._held_source``, ``media._draw``), whose two folders cannot
+        be removed once its read is done, is drawn all the same, and the log
+        names each folder left in the inbox, which the next start empties
+        (``reads.empty_the_inbox``)."""
+        import logging
+
+        from utk_curio.backend.app import reads
+
+        listing(client, auth, "source.example.bucket@1")
+        refused = _read_inbox_folders_not_removed(monkeypatch)
+        caplog.set_level(logging.WARNING, logger=reads.__name__)
+
+        res = client.get("/api/discovery/sources/source.example.bucket@1/thumbnails/0/tiles", headers=auth)
+
+        assert res.status_code == 200, res.get_data(as_text=True)
+        assert len(refused) == 2, refused
+        logged = [record.getMessage() for record in caplog.records if record.name == reads.__name__]
+        for folder in refused:
+            assert any(folder in line for line in logged), (folder, logged)
+
+    def test_an_adds_read_folder_that_cannot_be_removed_stays_and_the_log_names_it(
+        self, client, auth, app, bucket_corpus, monkeypatch, caplog,
+    ):
+        """An add of a bucket's images that are not on this machine, whose
+        files' first bytes are copied into a read inbox folder for the read
+        of their details (``index_collection._probed``), whose folder cannot
+        be removed once that read is done, adds them all the same, and the
+        log names the folder left in the inbox, which the next start empties
+        (``reads.empty_the_inbox``)."""
+        import logging
+
+        from utk_curio.backend.app import reads
+
+        refused = _read_inbox_folders_not_removed(monkeypatch)
+        caplog.set_level(logging.WARNING, logger=reads.__name__)
+
+        job = add(client, auth, "source.example.bucket@1", "pics")
+
+        assert job["status"] == "completed", job.get("error")
+        assert len(refused) == 1, refused
+        logged = [record.getMessage() for record in caplog.records if record.name == reads.__name__]
+        assert any(refused[0] in line for line in logged), (refused, logged)
 
     def test_its_tables_combine_like_a_folders(self, client, auth, app, bucket_corpus):
         import pandas as pd

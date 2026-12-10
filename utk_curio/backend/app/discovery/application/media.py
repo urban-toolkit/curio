@@ -551,7 +551,7 @@ def _held_source(found: Located):
     try:
         yield reads.held_file(_fetched(found, folder), folder)
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        shutil.rmtree(folder, onexc=reads.removal_logged)
 
 
 def _held_in_media(found: Located):
@@ -644,7 +644,7 @@ def _draw(found: Located, variant: str, *, account) -> bytes:
         except SandboxTransportError:
             raise DrawingUnavailable(f"{found.row.relpath} cannot be drawn now: the sandbox did not answer") from None
         finally:
-            shutil.rmtree(folder, ignore_errors=True)
+            shutil.rmtree(folder, onexc=reads.removal_logged)
     if not picture.startswith(JPEG_START):
         raise MediaUnavailable(f"{found.row.relpath} could not be drawn: the picture drawn is not a JPEG")
     return picture

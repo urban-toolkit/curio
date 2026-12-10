@@ -223,7 +223,7 @@ def _probed(provider, files: list[MatchedFile], kinds: list[str], *, account) ->
             out[index] = details
     finally:
         if inbox is not None:
-            shutil.rmtree(inbox, ignore_errors=True)
+            shutil.rmtree(inbox, onexc=reads.removal_logged)
     return out
 
 
