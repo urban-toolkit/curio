@@ -11,6 +11,8 @@ const mockApplyNodeSettings = jest.fn();
 const mockOnEdgesChange = jest.fn();
 const mockHandOverAlongEdges = jest.fn();
 const mockApplyReviewedRemovals = jest.fn();
+// The canvas's own node changes, a node an applied plan moves among them.
+const mockOnNodesChange = jest.fn();
 // #662: the canvas's scenarios, which an applied plan's join.
 const mockSetScenarios = jest.fn();
 const mockScenarios = {
@@ -25,6 +27,7 @@ jest.mock("../../providers/FlowProvider", () => ({
     onEdgesChange: mockOnEdgesChange,
     handOverAlongEdges: mockHandOverAlongEdges,
     applyReviewedRemovals: mockApplyReviewedRemovals,
+    onNodesChange: mockOnNodesChange,
     scenarios: mockScenarios.current,
     setScenarios: mockSetScenarios,
     dataflowDoc: { bound: () => mockBound.current },
@@ -746,6 +749,65 @@ describe("a plan that only fills a scenario's outcomes, landing on a canvas no d
     expect(mockOnEdgesChange.mock.calls[0][0][0].item).toMatchObject({ id: "e-plot", source: "n1", target: "plot" });
     expect(mockSetScenarios).toHaveBeenCalledTimes(1);
     expect(mockSetScenarios).toHaveBeenCalledWith([own, { ...renamed, outcomes: ["plot"] }]);
+  });
+});
+
+describe("a plan that takes nodes on the canvas into a scenario's box, on a canvas no doc binds", () => {
+  // The plan's last step puts "height", a node on the canvas already, in the
+  // copy's box and moves it below the box's nodes; its Undo moves it back.
+  const moving = (planId: string, step?: number): AgentCanvasMutation => ({
+    kind: "graph-created",
+    planId,
+    ...(typeof step === "number" ? { step } : {}),
+    nodes: [],
+    edges: [],
+    movedNodes: [
+      { id: "height", x: 1290, y: 2680 },
+      { id: "gone", x: 0, y: 0 },
+    ],
+  });
+
+  it("moves each node it took to its place in the box, through the canvas's own node changes; the doc moves it on a canvas it binds", () => {
+    mockGetNodes.mockReturnValue([{ id: "height" }, { id: "n1" }]);
+    render(<Host />);
+    // On a canvas the doc binds, the doc brings the move: nothing moves here.
+    mockBound.current = true;
+    act(() => {
+      notifyAgentChangesLanded(moving("plan-bound", 0));
+    });
+    expect(mockOnNodesChange).not.toHaveBeenCalled();
+    mockBound.current = false;
+    act(() => {
+      notifyAgentChangesLanded(moving("plan-take", 0));
+    });
+    // A node no longer on the canvas is not moved.
+    expect(mockOnNodesChange).toHaveBeenCalledTimes(1);
+    expect(mockOnNodesChange).toHaveBeenCalledWith([
+      { type: "position", id: "height", position: { x: 1290, y: 2680 } },
+    ]);
+    expect(mockCreateCodeNode).not.toHaveBeenCalled();
+  });
+
+  it("the plan's Undo moves each back to where it was, and a plan that takes no node moves none", () => {
+    mockGetNodes.mockReturnValue([{ id: "height" }]);
+    render(<Host />);
+    act(() => notifyAgentCanvasMutation({ kind: "graph-created", planId: "plan-still", nodes: [], edges: [] }));
+    expect(mockOnNodesChange).not.toHaveBeenCalled();
+    act(() =>
+      notifyAgentCanvasMutation({
+        kind: "graph-created",
+        planId: "undo:c7",
+        nodes: [],
+        edges: [],
+        removedNodeIds: [],
+        removedEdgeIds: [],
+        movedNodes: [{ id: "height", x: 6020, y: 900 }],
+      }),
+    );
+    expect(mockOnNodesChange).toHaveBeenCalledTimes(1);
+    expect(mockOnNodesChange).toHaveBeenCalledWith([
+      { type: "position", id: "height", position: { x: 6020, y: 900 } },
+    ]);
   });
 });
 
