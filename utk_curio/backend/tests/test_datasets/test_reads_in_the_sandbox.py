@@ -766,7 +766,8 @@ def test_a_shapefile_import_whose_read_inbox_copy_cannot_be_made_answers_503(
         monkeypatch.setattr(exec_folders, "open_regular_file", open_regular_file)
         expected = f"data.shp could not be opened now: {os.strerror(number)}"
     else:
-        _read_inbox_copies_not_made(monkeypatch, number, met_at="its-open" if failing == "its-copys-open" else "its-write")
+        met_at = "its-open" if failing == "its-copys-open" else "its-write"
+        _read_inbox_copies_not_made(monkeypatch, number, met_at=met_at)
         expected = f"Could not make a copy of data.shp for this read: {os.strerror(number)}"
 
     res = client.post(
