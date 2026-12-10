@@ -663,8 +663,8 @@ def _the_files_own_answer():
     UTF-8 and ``unreadable`` for another, so the backend tells it from a
     read refused with a 5xx status, one that can be made again later
     (``backend/app/reads.not_made_now``). A refusal of the read's own, and
-    an open that cannot be made now
-    (``reads.CANNOT_OPEN_NOW``), which ``reads.refusal_of`` answers 503,
+    an open that cannot be made now (``reads.CANNOT_OPEN_NOW``) for
+    another reason than memory, which ``reads.refusal_of`` answers 503,
     are raised as they are. An error that ran out of memory, a
     ``MemoryError`` (:func:`_ran_out_of_memory`) or an ``ENOMEM`` raised
     with its number (``reads.out_of_memory_by_number``), as a read's process
