@@ -32,9 +32,10 @@ In each function it reaches, it counts each reference, called or not, to:
   ``backend/app/discovery`` and those they reach outside the backend's other
   features (:data:`JSON_FOLDERS`), each parse of a file's text with ``json``:
   ``json.load``, and ``json.loads`` of what a ``read_text``, ``read_bytes`` or
-  ``read`` call gives, decoded or not, in the same call or through a name
-  assigned from one in the same function. A JSON text from a request or
-  from memory is not a file's.
+  ``read`` call gives, or of a name the same function assigns that to (by
+  ``=``, an annotated ``=`` or ``:=``), decoded or not, or of a conditional
+  expression either of whose values is one of these. A JSON text from a
+  request or from memory is not a file's.
 
 A reference counts through a module's own name, an alias of it or of the
 reader, and an import of the reader by itself (:data:`FORMS`); a type
@@ -198,10 +199,6 @@ ALLOWED = {
         1, (CURIO,), "an account's list of its default datasets",
     ),
     ("backend/app/datasets/domain/manifest.py", "_read_manifest_json"): Parse(1, (CURIO,), _MANIFEST),
-    ("backend/app/datasets/infrastructure/file_meta.py", "count_file"): Parse(
-        2, (PERSON, NODE, OUTSIDE), "a dataset's file, its rows counted at import, publish, install and copy",
-        to_go="B: moves into a read (dataset.count)",
-    ),
     ("backend/app/datasets/infrastructure/file_meta.py", "patch_manifest_file"): Parse(1, (CURIO,), _MANIFEST),
     ("backend/app/datasets/infrastructure/file_meta.py", "read_file_meta"): Parse(
         1, (CURIO,), "a dataset file's counts, which Curio writes beside it",
@@ -222,31 +219,14 @@ ALLOWED = {
         1, (CURIO,), _INDEX, caps=("DEFAULT_MAX_FILES",), checked_in=INDEX_ROWS,
     ),
     ("backend/app/datasets/install/carry.py", "_write_carried_manifest"): Parse(1, (CURIO,), _MANIFEST),
-    ("backend/app/datasets/install/carry.py", "point_paths_at"): Parse(
-        1, (PERSON, NODE), "a carried dataset's Parquet file",
-        to_go="B: its schema read in place within a 16 MiB footer, and a table whose rows name paths "
-              "rewritten in a read (carry.paths)",
-    ),
     ("backend/app/datasets/install/installer.py", "_holds_whole_output"): Parse(
         1, (CURIO,), _BUNDLE_JSON, caps=("MAX_MANIFEST_BYTES",), checked_in=BUNDLE_WRITERS,
     ),
     ("backend/app/datasets/install/media_grants.py", "_accounts_done"): Parse(
         1, (CURIO,), "the record of the accounts whose grants are made",
     ),
-    ("backend/app/datasets/install/media_records.py", "_encoded_columns"): Parse(
-        1, (CURIO,), "a Parquet file's decode sidecar, which Curio writes beside it",
-    ),
     ("backend/app/datasets/install/media_records.py", "_read_record"): Parse(
         1, (CURIO,), "a saved output's media record, which Curio writes beside it",
-    ),
-    ("backend/app/datasets/install/media_records.py", "_refs_in_parquet"): Parse(
-        1, (PERSON, NODE), "a saved output's or a carried dataset's Parquet file",
-        to_go="B: in place within the caps its footer gives (16 MiB of footer, 64 MiB of text a row "
-              "group), and past them in a read",
-    ),
-    ("backend/app/datasets/install/media_records.py", "refs_in_file"): Parse(
-        1, (PERSON, NODE), "a saved output's or a carried dataset's JSON",
-        to_go="B: parsed only when its bytes can hold a media URL, and then in a read (media.refs)",
     ),
     ("backend/app/datasets/repositories/installed.py", "_manifest_id"): Parse(1, (CURIO,), _MANIFEST),
     ("backend/app/datasets/seed.py", "example_dep_dataset_dirs"): Parse(
@@ -261,55 +241,15 @@ ALLOWED = {
     ("backend/app/discovery/application/cache_collection.py", "record_details"): Parse(
         2, (CURIO,), _INDEX, caps=("DEFAULT_MAX_FILES",), checked_in=INDEX_ROWS,
     ),
-    ("backend/app/discovery/application/combine_tables.py", "<module>"): Parse(
-        4, (OUTSIDE, PERSON), "the readers a combine names for its files",
-        to_go="C: moves into a read with a node run's budget",
-    ),
-    ("backend/app/discovery/application/combine_tables.py", "_combine_with_duckdb"): Parse(
-        2, (OUTSIDE, PERSON), "the files a combine joins", to_go="C: moves into a read with a node run's budget",
-    ),
-    ("backend/app/discovery/application/gtfs.py", "_columns"): Parse(
-        1, (OUTSIDE,), "a GTFS feed's tables", to_go="C: moves into a read with a node run's budget",
-    ),
-    ("backend/app/discovery/application/gtfs.py", "_shapes"): Parse(
-        1, (OUTSIDE,), "a GTFS feed's tables", to_go="C: moves into a read with a node run's budget",
-    ),
-    ("backend/app/discovery/application/gtfs.py", "_stops"): Parse(
-        2, (OUTSIDE,), "a GTFS feed's tables", to_go="C: moves into a read with a node run's budget",
-    ),
-    ("backend/app/discovery/application/gtfs.py", "_table"): Parse(
-        2, (OUTSIDE,), "a GTFS feed's tables", to_go="C: moves into a read with a node run's budget",
-    ),
-    ("backend/app/discovery/application/index_collection.py", "_read_metadata_table"): Parse(
-        4, (OUTSIDE,), "a collection's metadata table", to_go="C: moves into a read with a node run's budget",
-    ),
     ("backend/app/discovery/application/media.py", "_IndexCache.rows"): Parse(
         1, (CURIO,), _INDEX, caps=("DEFAULT_MAX_FILES",), checked_in=INDEX_ROWS,
     ),
-    ("backend/app/discovery/application/model_acquire.py", "ModelAcquire._package_manifest.read"): Parse(
-        1, (OUTSIDE,), "a model's config.json from Hugging Face", to_go="C: stays in place under a 16 MiB cap",
-    ),
-    ("backend/app/discovery/application/service_acquire.py", "ServiceAcquire.acquire"): Parse(
-        1, (OUTSIDE,), "an OpenStreetMap layer's GeoJSON", to_go="C: moves into a read with a node run's budget",
+    ("backend/app/discovery/application/model_acquire.py", "read_config"): Parse(
+        1, (OUTSIDE,), "a model's config.json or preprocessor_config.json from Hugging Face",
+        caps=("MAX_CONFIG_BYTES",),
     ),
     ("backend/app/discovery/domain/manifest.py", "load_source_manifest_from_dir"): Parse(
         1, (CURIO,), "a Discovery source's manifest.json, which Curio ships",
-    ),
-    ("backend/app/discovery/infrastructure/parquet_area.py", "_row_boxes.from_geometries"): Parse(
-        1, (OUTSIDE,), "a remote GeoParquet file's geometries",
-        to_go="C: moves into a read with a node run's budget",
-    ),
-    ("backend/app/discovery/infrastructure/parquet_area.py", "combined_geo"): Parse(
-        1, (OUTSIDE,), "a remote GeoParquet file's footer", to_go="C: moves into a read with a node run's budget",
-    ),
-    ("backend/app/discovery/infrastructure/parquet_area.py", "with_geo"): Parse(
-        1, (OUTSIDE,), "a remote GeoParquet file", to_go="C: moves into a read with a node run's budget",
-    ),
-    ("backend/app/discovery/infrastructure/remote_parquet.py", "RemoteParquet.metadata"): Parse(
-        1, (OUTSIDE,), "a remote Parquet file's footer", to_go="C: moves into a read with a node run's budget",
-    ),
-    ("backend/app/discovery/infrastructure/remote_parquet.py", "RemoteParquet.read_row_group"): Parse(
-        1, (OUTSIDE,), "a remote Parquet file's row group", to_go="C: moves into a read with a node run's budget",
     ),
     ("backend/app/discovery/infrastructure/transport.py", "FixtureDiscoveryTransport.__init__"): Parse(
         1, (CURIO,), "the recorded answers a test rig's Discovery Catalog reads",
@@ -343,6 +283,19 @@ ALLOWED = {
         "a saved output's Parquet file, read in the backend's process only where it writes the sandbox's "
         "store (db._writer_process): elsewhere sandbox_artifacts.wrapped_names asks the sandbox",
     ),
+    ("sandbox/util/saved_rows.py", "_encoded_columns"): Parse(
+        1, (CURIO,), "a Parquet file's decode sidecar, which Curio writes beside it", caps=("MAX_SIDECAR_BYTES",),
+    ),
+    ("sandbox/util/saved_rows.py", "holds_text_paths"): Parse(
+        1, (PERSON, NODE), "a carried dataset's Parquet file, its schema", caps=("MAX_FOOTER_BYTES",),
+    ),
+    ("sandbox/util/saved_rows.py", "refs_in_parquet"): Parse(
+        2, (PERSON, NODE), "a saved output's or a carried dataset's Parquet file, its footer and its text columns",
+        caps=("MAX_FOOTER_BYTES", "MAX_TEXT_GROUP_BYTES"),
+    ),
+    ("sandbox/util/staging.py", "_wrapper_refs"): Parse(
+        1, (NODE,), "a node's stored JSON, told as an input's outputs wrapper", caps=("WRAPPER_PARSED_HERE",),
+    ),
     ("shipped.py", "_named_in"): Parse(1, (CURIO,), "a shipped dataset's or model's manifest.json"),
 }
 
@@ -365,6 +318,21 @@ FORMS = {
     "json-loads-of-read-text": "import json\n\ndef f(path):\n    return json.loads(path.read_text())\n",
     "json-loads-of-decoded-bytes": "import json\n\ndef f(handle):\n    return json.loads(handle.read().decode())\n",
     "json-loads-of-a-name": "import json\n\ndef f(path):\n    raw = path.read_bytes()\n    return json.loads(raw)\n",
+    "json-loads-of-a-decoded-name": (
+        "import json\n\ndef f(handle):\n    raw = handle.read(1024)\n    return json.loads(raw.decode('utf-8'))\n"
+    ),
+    "json-loads-of-an-annotated-name": (
+        "import json\n\ndef f(path):\n    raw: bytes = path.read_bytes()\n    return json.loads(raw)\n"
+    ),
+    "json-loads-of-a-walrus-name": (
+        "import json\n\ndef f(handle):\n    if (raw := handle.read()):\n        return json.loads(raw)\n    return None\n"
+    ),
+    "json-loads-of-either-read": (
+        "import json\n\ndef f(path, text, whole):\n    return json.loads(path.read_text() if whole else text)\n"
+    ),
+    "json-loads-of-a-name-either-read": (
+        "import json\n\ndef f(path, text, whole):\n    raw = text if whole else path.read_bytes()\n    return json.loads(raw)\n"
+    ),
 }
 
 #: Each form the scan does not count, in a function ``f`` of a module of
@@ -376,6 +344,7 @@ NOT_COUNTED = {
     "annotation": "import pyarrow.parquet as pq\n\ndef f(handle: pq.ParquetFile) -> pq.ParquetFile:\n    return handle\n",
     "json-of-a-request": "import json\n\ndef f(request):\n    return json.loads(request.data)\n",
     "json-of-text-in-memory": "import json\n\ndef f(text):\n    return json.loads(text)\n",
+    "json-of-either-text-in-memory": "import json\n\ndef f(text, other, whole):\n    return json.loads(text if whole else other)\n",
 }
 
 
@@ -545,15 +514,33 @@ def _reached(package: _Package, starts, *, into=lambda path: True) -> dict:
 
 def _is_read(node, assigned=frozenset()) -> bool:
     """Whether *node* is a file's text or bytes: a ``read_text``,
-    ``read_bytes`` or ``read`` call, decoded or not, or a name in
-    *assigned*."""
+    ``read_bytes`` or ``read`` call or a name in *assigned*, decoded or
+    not, or a conditional expression either of whose values is one."""
     if isinstance(node, ast.Name):
         return node.id in assigned
+    if isinstance(node, ast.IfExp):
+        return _is_read(node.body, assigned) or _is_read(node.orelse, assigned)
     if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
         return False
     if node.func.attr == "decode":
-        return _is_read(node.func.value)
+        return _is_read(node.func.value, assigned)
     return node.func.attr in READ_CALLS
+
+
+def _assigned_reads(nodes) -> set[str]:
+    """The names *nodes* assign a file's text or bytes to (:func:`_is_read`),
+    by ``=``, an annotated ``=`` or ``:=``."""
+    assigned = set()
+    for node in nodes:
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
+            targets = [node.target]
+        else:
+            continue
+        if node.value is not None and _is_read(node.value):
+            assigned.update(target.id for target in targets if isinstance(target, ast.Name))
+    return assigned
 
 
 def _parses(module: _Module, unit: str, *, with_json: bool) -> list[tuple[str, int]]:
@@ -568,13 +555,7 @@ def _parses(module: _Module, unit: str, *, with_json: bool) -> list[tuple[str, i
             )
             if isinstance(mode, ast.Constant) and mode.value in WRITING_MODES:
                 written.add(id(node.func))
-    assigned = {
-        target.id
-        for node in nodes
-        if isinstance(node, ast.Assign) and _is_read(node.value)
-        for target in node.targets
-        if isinstance(target, ast.Name)
-    }
+    assigned = _assigned_reads(nodes)
     found = []
     for node in nodes:
         if id(node) in module.annotations or id(node) in written:
