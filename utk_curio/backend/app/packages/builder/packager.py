@@ -30,6 +30,7 @@ import zipfile
 from pathlib import Path
 from typing import IO, Any, Mapping
 
+from utk_curio.backend.app.common import safe_archive
 from utk_curio.backend.app.packages.repositories import staging as build_staging
 from utk_curio.backend.app.packages.builder.compiler import BUNDLE_ARCHIVE_PATH
 from utk_curio.backend.app.packages.builder.deps import DependencyReport
@@ -137,7 +138,9 @@ def validate_archive(archive: bytes | IO[bytes]) -> PackageManifest:
     """Prove the produced archive installs: the installer's own extraction
     guards + manifest validation, on a throwaway directory (dev/89 §3.8 —
     the same path Apply uses, so 'validated' and 'installable' cannot drift).
-    *archive* is its bytes, or a binary stream read from its start."""
+    *archive* is its bytes, or a binary stream read from its start, opened
+    once its list of members takes at most
+    ``safe_archive.MAX_ZIP_DIRECTORY_BYTES`` (``safe_archive.open_zip``)."""
     if isinstance(archive, (bytes, bytearray)):
         source: IO[bytes] = io.BytesIO(archive)
     else:
@@ -146,10 +149,10 @@ def validate_archive(archive: bytes | IO[bytes]) -> PackageManifest:
     side = Path(tempfile.mkdtemp(prefix="curio-build-validate-"))
     try:
         try:
-            with zipfile.ZipFile(source, mode="r") as zf:
+            with safe_archive.open_zip(source) as zf:
                 _extract_into(zf, side)
             return load_package_manifest_from_dir(side)
-        except (InstallerError, zipfile.BadZipFile) as exc:
+        except (InstallerError, safe_archive.ArchiveRefused, zipfile.BadZipFile) as exc:
             raise PackagerError(f"built archive failed install validation: {exc}") from exc
     finally:
         shutil.rmtree(side, ignore_errors=True)

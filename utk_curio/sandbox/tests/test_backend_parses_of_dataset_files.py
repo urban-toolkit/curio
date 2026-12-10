@@ -165,11 +165,10 @@ _MANIFEST = "a dataset's manifest.json, which Curio writes"
 #: Each function that refers to a reader of a file, by its module and its
 #: name in it (nested in another, or a method, after a dot).
 ALLOWED = {
-    ("backend/app/agents/application/skill_lifecycle.py", "_zip_members"): Parse(
-        1, (NO_DATASET,), "a skill's zip a person imports",
-    ),
     ("backend/app/common/safe_archive.py", "open_zip"): Parse(
-        1, (PERSON, OUTSIDE), "a dataset's zip a person imports or the Discovery Catalog downloads",
+        1, (PERSON, OUTSIDE, NO_DATASET),
+        "a dataset's zip a person imports or the Discovery Catalog downloads, a node package's archive a "
+        "person installs or publishes or the package builder checks, and a skill's zip a person imports",
         caps=("MAX_ZIP_DIRECTORY_BYTES",),
     ),
     ("backend/app/common/sink_keys.py", "_read"): Parse(1, (CURIO,), "an account's file of saved keys"),
@@ -317,17 +316,8 @@ ALLOWED = {
     ("backend/app/discovery/service.py", "DiscoveryService.collection_status"): Parse(
         1, (CURIO,), _INDEX, caps=("DEFAULT_MAX_FILES",), checked_in=INDEX_ROWS,
     ),
-    ("backend/app/packages/application/store_install.py", "_open_archive"): Parse(
-        1, (NO_DATASET,), "a node package's archive a person installs",
-    ),
-    ("backend/app/packages/builder/packager.py", "validate_archive"): Parse(
-        1, (NO_DATASET,), "a node package's archive",
-    ),
     ("backend/app/packages/infrastructure/pip_runner.py", "_remove_one_distribution"): Parse(
         1, (NO_DATASET,), "pip's record of the files of a library it installed",
-    ),
-    ("backend/app/packages/repositories/catalog_dir.py", "publish_package_archive_to_catalog_dir"): Parse(
-        1, (NO_DATASET,), "a node package's archive a person publishes",
     ),
     ("sandbox/util/catalog_helpers.py", "listed_bundle_parts"): Parse(
         1, (CURIO,), _BUNDLE_JSON, caps=("MAX_MANIFEST_BYTES",), checked_in=BUNDLE_WRITERS,
