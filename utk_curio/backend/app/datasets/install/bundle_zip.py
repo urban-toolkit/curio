@@ -15,7 +15,9 @@ The zip is opened and read through the shared extractor
 ``safe_archive.MAX_ZIP_DIRECTORY_BYTES``, under the caps a Discovery
 download's archive has (``archives.caps``), and
 ``bundle.json`` must describe exactly what the zip holds, in at most
-:data:`MAX_MANIFEST_BYTES` bytes and :data:`MAX_BUNDLE_PARTS` parts. A member whose name
+:data:`MAX_MANIFEST_BYTES` bytes and :data:`MAX_BUNDLE_PARTS` parts, and the
+``bundle.json`` Curio keeps of it must take at most :data:`MAX_MANIFEST_BYTES`
+too (:func:`install`). A member whose name
 climbs out of the zip or is a link, a part file in a folder, a file it does
 not list, one it lists and the zip does not hold, a file whose extension is
 not its kind's, or a ``bundle.json`` that is not one is refused, saying what
@@ -230,22 +232,31 @@ def unpack(archive: Path, work: Path) -> dict[str, Any]:
 def install(user_key: str, archive: Path, *, title: str, source_updated_at: str | None = None,
             discovery_source: dict | None = None):
     """Add the bundle the zip at *archive* holds to the account's store, as an
-    import (``installer._install_imported``). Raises
+    import (``installer._install_imported``), its ``bundle.json`` written as
+    Curio keeps one: indented, naming the parts as they are stored. One that
+    would take more than :data:`MAX_MANIFEST_BYTES` so is refused, as a
+    node's bundle's is (``bundle._refuse_a_large_bundle_json``). Raises
     :class:`BundleZipRefused` before anything is stored."""
     import tempfile
 
     from utk_curio.backend.app.datasets.install.installer import _install_imported
+    from utk_curio.common.json_zlib import limit_in_words
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         spec = unpack(archive, work)
+        text = json.dumps(spec, indent=2, ensure_ascii=False)
+        if len(text.encode("utf-8")) > MAX_MANIFEST_BYTES:
+            raise BundleZipRefused(
+                f"its bundle.json, as Curio keeps it, would be larger than {limit_in_words(MAX_MANIFEST_BYTES)}"
+            )
 
         def place(data_path: Path) -> None:
             parts = data_path.parent / "parts"
             parts.mkdir()
             for staged in sorted((work / "parts").iterdir()):
                 shutil.move(str(staged), parts / staged.name)
-            data_path.write_text(json.dumps(spec, indent=2, ensure_ascii=False), encoding="utf-8")
+            data_path.write_text(text, encoding="utf-8")
 
         count = len(spec["parts"])
         return _install_imported(

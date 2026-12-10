@@ -151,7 +151,7 @@ class Parse(NamedTuple):
 #: and from an imported zip, each refusing one past 16 MiB.
 BUNDLE_WRITERS = (
     ("backend/app/datasets/install/bundle.py", "_refuse_a_large_bundle_json"),
-    ("backend/app/datasets/install/bundle_zip.py", "unpack"),
+    ("backend/app/datasets/install/bundle_zip.py", "install"),
 )
 
 #: Where a collection's index gets its row cap: the source's manifest, whose

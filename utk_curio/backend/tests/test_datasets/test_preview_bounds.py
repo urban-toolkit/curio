@@ -14,10 +14,12 @@ Catalog's views and a Solve's first rows, and what each shows past it.
 - A bundle zip's ``bundle.json`` is read when it holds at most 16 MiB
   (``protocol.MAX_MANIFEST_BYTES``) and 1,000 parts
   (``bundle_zip.MAX_BUNDLE_PARTS``), and a node's output of several parts
-  is kept as a bundle when its ``bundle.json`` takes at most 16 MiB.
+  is kept as a bundle when its ``bundle.json`` takes at most 16 MiB, as a
+  zip's bundle is imported when the ``bundle.json`` Curio keeps of it does.
 """
 from __future__ import annotations
 
+import io
 import json
 import zipfile
 from pathlib import Path
@@ -364,6 +366,51 @@ def test_a_bundle_zips_bundle_json_lists_at_most_1000_parts(tmp_path):
     assert bundle_zip.MAX_BUNDLE_PARTS == 1_000
     assert len(made["parts"]) == 1_000
     assert str(caught.value) == "its bundle.json lists 1,001 parts, more than the 1,000 Curio imports"
+
+
+def _import_zip(client, token, archive: Path):
+    """The Data Catalog's import of the zip *archive*, under its own name."""
+    return client.post(
+        "/api/datasets/import",
+        headers={"Authorization": f"Bearer {token}"},
+        data={"file": (io.BytesIO(archive.read_bytes()), archive.name)},
+        content_type="multipart/form-data",
+    )
+
+
+def test_a_bundle_zip_is_imported_when_the_bundle_json_kept_of_it_takes_at_most_16_mib(
+    client, user_and_token, tmp_path,
+):
+    """A bundle zip whose ``bundle.json`` takes less than 16 MiB, which its
+    unpacking reads, is kept with the ``bundle.json`` Curio writes of it,
+    indented and naming its parts as they are stored. One whose kept
+    ``bundle.json`` takes 16 MiB is imported; one whose kept one would take a
+    byte more is refused in words that say so, before anything is stored,
+    as a node's bundle is (``bundle._refuse_a_large_bundle_json``)."""
+    from utk_curio.backend.app.datasets.install import bundle_zip
+
+    _user, token = user_and_token
+
+    def labelled(name: str, length: int) -> Path:
+        """A zip of one value whose label takes *length* characters."""
+        part = {"index": 0, "label": "x" * length, "kind": "int", "value": 0}
+        return _bundle_zip(tmp_path / name, {"version": 1, "parts": [part]})
+
+    kept = bundle_zip.unpack(labelled("bare.zip", 0), tmp_path / "bare")
+    bare = len(json.dumps(kept, indent=2, ensure_ascii=False).encode("utf-8"))
+    at, past = labelled("at.zip", 16 * MIB - bare), labelled("past.zip", 16 * MIB - bare + 1)
+
+    imported = _import_zip(client, token, at)
+    refused = _import_zip(client, token, past)
+    items = client.get("/api/datasets/catalog", headers={"Authorization": f"Bearer {token}"}).get_json()["items"]
+
+    with zipfile.ZipFile(past) as packed:
+        assert packed.getinfo("bundle.json").file_size < 16 * MIB
+    assert imported.status_code == 201, imported.get_data(as_text=True)[:500]
+    assert (refused.status_code, refused.get_json()["error"]) == (
+        400, "past.zip cannot be imported as a bundle: its bundle.json, as Curio keeps it, would be larger than 16 MiB.",
+    )
+    assert len([item for item in items if item.get("format") == "bundle" and item.get("origin") == "imported"]) == 1
 
 
 def test_a_bundle_output_is_kept_when_its_bundle_json_takes_at_most_16_mib(app, tmp_path, monkeypatch):
