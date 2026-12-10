@@ -269,7 +269,7 @@ REASONS = {
         "handed to JobStore.finish, a choke",
     ('discovery/service.py', 'DiscoveryService.start_cache._run', 'job_store.jobs.finish( job, "refused", error=f"refused by the egress policy: {exc}", stage_message="Refused", )'):
         "handed to JobStore.finish, a choke",
-    ('discovery/service.py', 'DiscoveryService.start_cache._run', 'job_store.jobs.finish( job, "failed", error=_failure_words(f"{type(exc).__name__}: {exc}", user_key), stage_message="Failed", )'):
+    ('discovery/service.py', 'DiscoveryService.start_cache._run', 'job_store.jobs.finish( job, "failed", error=_failure_words(_failure_text(exc), user_key), stage_message="Failed", )'):
         "handed to JobStore.finish, a choke",
     ('discovery/service.py', '_start', 'job_store.jobs.finish(job, "failed", error=_failure_words(f"{exc}", user_key), stage_message="Failed")'):
         "handed to JobStore.finish, a choke",
