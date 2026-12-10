@@ -6,9 +6,10 @@ was read whole. The text Curio writes of a manifest (``manifest_json``)
 refuses one past it too: a manifest written, a manifest its counts are
 patched into and a manifest a copy carries are left as they were. An
 import, a node's new output or bundle, an older computed install, a kept
-output's new title and a publish whose manifest would pass it are refused
-in words: the import leaves the account's store as it was, the installs
-the output their folder held, and the publish the catalog. A copy of a
+output's new title, a collection's details and a publish whose manifest
+would pass it are refused in words: the import leaves the account's store
+as it was, the installs the output their folder held, the collection its
+manifest, and the publish the catalog. A copy of a
 dataset's folder whose manifest would pass it is refused in the cap's words
 with 400, here and as another backend process answers it, keeping nothing
 of the copy and leaving the copy its store held.
@@ -270,6 +271,27 @@ def test_an_older_computed_installs_manifest_past_32_mib_is_refused_and_its_held
         f"Failed to create computed dataset manifest: {WRITE_PAST}", 400,
     )
     assert kept.name == "Held"
+
+
+def test_a_collections_details_that_would_take_its_manifest_past_32_mib_are_refused_in_words(tmp_path):
+    """What a cache read of a collection's files, merged into its manifest's
+    ``collection`` block (``installer.update_collection``), is refused in
+    words, ``InstallerError`` with 400 as an install past the cap is, where
+    it would take the manifest past the cap: the manifest stays as it was."""
+    from utk_curio.backend.app.datasets.install.installer import InstallerError, update_collection
+
+    folder = _folder(tmp_path)
+    write_manifest(_of_size(CAP - 100, collection={"kind": "images"}), folder)
+    before = (folder / "manifest.json").read_bytes()
+
+    with pytest.raises(InstallerError) as refused:
+        update_collection("a-store", folder, {"details": "x" * 100})
+
+    assert (str(refused.value), refused.value.status) == (
+        f"Failed to update collection manifest: {WRITE_PAST}", 400,
+    )
+    assert (folder / "manifest.json").read_bytes() == before
+    assert [path.name for path in folder.iterdir()] == ["manifest.json"]
 
 
 def test_a_publish_whose_manifest_would_pass_32_mib_is_refused_in_words_before_it_writes(tmp_path, monkeypatch):
