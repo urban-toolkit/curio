@@ -10,11 +10,49 @@ longitude and latitude.
 """
 from __future__ import annotations
 
+import os
 from datetime import date, datetime
 
 #: A column Curio adds whose name a file already uses (a capture, or
 #: ``source_file``) keeps its value under this suffix, so neither is lost.
 COLLISION_SUFFIX = "_from_path"
+
+#: The most memory DuckDB takes in a read of a Discovery job's files, in MB
+#: (:func:`duckdb_for_a_read`).
+DUCKDB_MEMORY_MB = 1024
+#: The least, for a read whose budget is small.
+DUCKDB_MEMORY_FLOOR_MB = 32
+
+
+def duckdb_memory_mb(env=None) -> int:
+    """The memory DuckDB takes in a read of a Discovery job's files, in MB:
+    half the read's budget, a node run's (``CURIO_EXEC_MEMORY_MB``), at most
+    :data:`DUCKDB_MEMORY_MB` and at least :data:`DUCKDB_MEMORY_FLOOR_MB`;
+    :data:`DUCKDB_MEMORY_MB` when no budget is set."""
+    env = os.environ if env is None else env
+    try:
+        budget = int(env.get("CURIO_EXEC_MEMORY_MB") or 0)
+    except (TypeError, ValueError):
+        budget = 0
+    if budget <= 0:
+        return DUCKDB_MEMORY_MB
+    return max(DUCKDB_MEMORY_FLOOR_MB, min(DUCKDB_MEMORY_MB, budget // 2))
+
+
+def duckdb_for_a_read(folder):
+    """A DuckDB connection for a read of a Discovery job's files, which
+    writes into *folder*: its memory :func:`duckdb_memory_mb`, its spill
+    files in *folder*. The caller closes it."""
+    import duckdb
+
+    con = duckdb.connect()
+    try:
+        con.execute("SET memory_limit=?", [f"{duckdb_memory_mb()}MB"])
+        con.execute("SET temp_directory=?", [os.path.join(str(folder), "duckdb")])
+    except BaseException:
+        con.close()
+        raise
+    return con
 
 
 def derived_names(captures, data_columns) -> tuple[dict[str, str], str]:

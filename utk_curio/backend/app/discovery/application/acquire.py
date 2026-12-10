@@ -432,7 +432,7 @@ class DiscoveryAcquire:
         """
         from utk_curio.backend.app.discovery.application import gtfs
 
-        layers = gtfs.convert(_table_names(feed, holds_a_key), work, check=check)
+        layers = gtfs.convert(_table_names(feed, holds_a_key), work, check=check, account=self._read_account())
         # One group per download, never derived from content, so the same feed
         # downloaded again forms its own group.
         group_id = f"{GTFS_GROUP_ID_PREFIX}x{uuid.uuid4().hex[:8]}"

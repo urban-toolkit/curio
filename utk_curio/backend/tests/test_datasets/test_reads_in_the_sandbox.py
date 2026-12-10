@@ -4,8 +4,9 @@ of a layer group, for a Parquet file's preview, its Export, GeoJSON or CSV,
 and its first rows, for the GeoParquet of an imported GeoPackage,
 OpenStreetMap extract or shapefile, for the table a Discovery source's geo
 files combine into, for an area's box in a remote GeoParquet file's
-coordinates, and for the GeoJSON a Discovery add keeps of an OpenStreetMap
-layer, and answers what it answers with isolation off.
+coordinates, for the GeoJSON a Discovery add keeps of an OpenStreetMap
+layer, and for each table of a GTFS feed as Parquet, and answers what it
+answers with isolation off.
 
 An Export of GeoJSON, of CSV or of a zip, and a preview, whose folder, this
 process's own, cannot be made, whose read cannot be made now or cannot write
@@ -622,6 +623,93 @@ def test_an_openstreetmap_layer_that_does_not_parse_fails_its_add_in_the_reads_w
     assert words == "OpenStreetMap: its roads layer could not be read (Expecting value: line 1 column 1 (char 0))"
     assert through_the_sandbox == words
     assert _reads(sandbox_calls) == [("post", "/read", "discovery.osm_layer")]
+
+
+#: A GTFS feed's tables: a stop with no coordinates, a shape of three points
+#: out of sequence order and one of one point, and a route whose id has a
+#: leading zero.
+GTFS_FEED = {
+    "stops": "stop_id,stop_name,stop_lat,stop_lon\n0042,One,41.885737,-87.630886\n0043,Two,41.8857,-87.629\n"
+             "0100,Node,,\n",
+    "shapes": "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\nS01,41.885737,-87.630886,2\n"
+              "S01,41.88574,-87.627835,10\nS01,41.8857,-87.629,5\nS02,41.9,-87.6,1\n",
+    "routes": "route_id,route_short_name,route_type\n007,7,3\n",
+}
+
+
+def _gtfs_tables(folder):
+    """:data:`GTFS_FEED`'s tables as a download unpacks them: each name to
+    its file."""
+    folder.mkdir(parents=True)
+    tables = {}
+    for name, text in GTFS_FEED.items():
+        tables[name] = folder / f"{name}.txt"
+        tables[name].write_text(text, encoding="utf-8")
+    return tables
+
+
+def test_a_gtfs_feeds_tables_are_converted_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """Each table of a GTFS feed is converted through ``/read``, a read per
+    table, into the layers the backend writes with isolation off, in the
+    same order: stops as points with the stop that has no coordinates kept,
+    shapes as lines with the shape of one point left out, and the routes as
+    a table."""
+    from utk_curio.backend.app.discovery.application import gtfs
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    tables = _gtfs_tables(tmp_path / "feed")
+
+    def converted(name):
+        work = tmp_path / name
+        work.mkdir()
+        return [
+            (layer.name, layer.rows, layer.geometry, layer.path.read_bytes())
+            for layer in gtfs.convert(tables, work, account=None)
+        ]
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = converted("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = converted("fork")
+
+    assert [layer[:3] for layer in made] == [("stops", 3, True), ("shapes", 1, True), ("routes", 1, False)]
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.gtfs")] * 3
+
+
+def test_a_gtfs_table_whose_rows_do_not_convert_fails_in_the_same_words_through_the_sandbox(
+    tmp_path, monkeypatch, sandbox_calls,
+):
+    """A table of a feed whose rows DuckDB cannot convert, a line longer than
+    it reads, fails the feed in words that name the table and none of the
+    folders it was read from, the same with isolation on and off."""
+    import os
+
+    from utk_curio.backend.app.discovery.application import gtfs
+    from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    tables = _gtfs_tables(tmp_path / "feed")
+    tables["routes"].write_text("x,y\n" + "1,2\n" * 30000 + "3," + "9" * (2200 * 1024) + "\n", encoding="utf-8")
+
+    def refused(name):
+        work = tmp_path / name
+        work.mkdir()
+        with pytest.raises(UnsupportedFormatError) as caught:
+            gtfs.convert(tables, work, account=None)
+        return str(caught.value)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    words = refused("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = refused("fork")
+
+    assert words.startswith("the GTFS feed's routes.txt could not be converted ("), words[:300]
+    assert not any(folder in words for folder in (str(tmp_path), os.path.realpath(tmp_path), "read-inbox")), (
+        words[:300]
+    )
+    assert through_the_sandbox == words
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.gtfs")] * 3
 
 
 def test_a_layer_groups_zip_is_written_by_the_sandbox(client, user_and_token, tmp_path, monkeypatch, sandbox_calls):

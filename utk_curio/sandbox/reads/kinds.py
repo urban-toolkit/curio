@@ -669,8 +669,24 @@ def discovery_osm_layer(values, options, folder):
     return None, [(OSM_LAYER_FILE, "application/geo+json")]
 
 
+def discovery_gtfs(values, options, folder):
+    """One table of a GTFS feed, *values*' one file, of the name *options*
+    gives it (``name``), as the Data Catalog adds it (``gtfs.table``):
+    written as Parquet and answered with ``layer`` true, its ``rows`` and
+    whether it holds ``geometry``, points or lines; answered with ``layer``
+    false and no file for a ``shapes.txt`` with no line of two points."""
+    from utk_curio.sandbox.reads import GTFS_FILE, gtfs
+
+    made = gtfs.table(values[0], str(options.get("name") or ""), folder, os.path.join(folder, GTFS_FILE))
+    if made is None:
+        return {"layer": False}, []
+    rows, geometry = made
+    return {"layer": True, "rows": rows, "geometry": geometry}, [(GTFS_FILE, "application/vnd.apache.parquet")]
+
+
 # The reads of the files a Discovery job downloads, each with a node run's
 # memory budget (``runner.RUN_BUDGET_READS``).
 KINDS.update({
     "discovery.osm_layer": discovery_osm_layer,
+    "discovery.gtfs": discovery_gtfs,
 })

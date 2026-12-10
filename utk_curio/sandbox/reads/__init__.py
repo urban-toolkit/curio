@@ -75,6 +75,8 @@ COMBINED_FILE = "combined.parquet"
 #: The file ``discovery.osm_layer`` writes: an OpenStreetMap layer as the
 #: GeoJSON a Discovery add keeps.
 OSM_LAYER_FILE = "layer.geojson"
+#: The file ``discovery.gtfs`` writes: a GTFS feed's table as Parquet.
+GTFS_FILE = "table.parquet"
 
 #: How many bytes of a result file are read at a time when it is streamed.
 CHUNK_BYTES = 1 << 20

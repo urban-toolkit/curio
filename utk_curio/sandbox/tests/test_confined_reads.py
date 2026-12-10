@@ -1770,6 +1770,16 @@ def _an_openstreetmap_layer(folder):
     return [reads.file(path)], {"wgs84": False}
 
 
+def _a_gtfs_feeds_stops(folder):
+    """A GTFS feed's ``stops.txt`` of two stops, which its read writes as
+    points: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "stops.txt"
+    path.write_text("stop_id,stop_lat,stop_lon\n0042,41.885737,-87.630886\n0043,41.8857,-87.629\n", encoding="utf-8")
+    return [reads.file(path)], {"name": "stops"}
+
+
 def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     """The read *kind* of what *made* makes in *workspace*, made with
     isolation off, so in this process, whose write of a file or a folder
@@ -1853,6 +1863,7 @@ READS_THAT_WRITE = [
         "discovery.combine", _a_discovery_sources_geo_file, "combined.parquet", True, id="discovery.combine",
     ),
     pytest.param("discovery.osm_layer", _an_openstreetmap_layer, "layer.geojson", False, id="discovery.osm_layer"),
+    pytest.param("discovery.gtfs", _a_gtfs_feeds_stops, "table.parquet", True, id="discovery.gtfs"),
 ]
 
 

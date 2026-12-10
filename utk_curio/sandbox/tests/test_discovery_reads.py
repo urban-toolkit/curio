@@ -37,6 +37,18 @@ def test_every_discovery_read_has_a_node_runs_budget():
     assert runner.read_limits(config, "geo.preview") == {**config.limits, "memory_mb": runner.READ_MEMORY_MB}
 
 
+def test_duckdb_takes_half_a_discovery_reads_budget_up_to_a_gigabyte():
+    """DuckDB's memory in a read of a Discovery job's files is half the
+    read's budget, a node run's (``CURIO_EXEC_MEMORY_MB``), at most 1024 MB
+    and at least 32 MB, and 1024 MB where no budget is set."""
+    from utk_curio.sandbox.reads import combine
+
+    budgets = ("256", "4096", "40", "")
+
+    assert (combine.DUCKDB_MEMORY_MB, combine.DUCKDB_MEMORY_FLOOR_MB) == (1024, 32)
+    assert [combine.duckdb_memory_mb({"CURIO_EXEC_MEMORY_MB": mb}) for mb in budgets] == [128, 1024, 32, 1024]
+
+
 def test_a_views_read_is_served_while_discovery_reads_hold_the_slots_they_may_take(read_children, monkeypatch):
     """With two read slots, a Discovery job's reads take at most one of them
     however many there are: a raster's ``/raster`` is served while two reads
@@ -144,3 +156,56 @@ def test_an_openstreetmap_layer_is_parsed_in_a_readers_process(read_children, mo
     assert json.loads(made)["features"][0]["properties"]["maxspeed"] == 72.42
     assert asked == ["discovery.osm_layer"], f"the backend asked the sandbox for {asked}"
     assert read_children.reads() == ["discovery.osm_layer"], "no child made the layer's GeoJSON"
+
+
+def _calls_of(module, name, monkeypatch):
+    """The calls this process makes from now on of the function *name* of
+    *module*, in a list that grows as it makes one."""
+    real = getattr(module, name)
+    calls = []
+
+    def called(*args, **kwargs):
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, called)
+    return calls
+
+
+def test_a_gtfs_feeds_tables_are_converted_in_readers_processes(read_children, monkeypatch):
+    """With isolation on, each table of a GTFS feed is converted in a child
+    of its own, into the layers made with isolation off: this process
+    converts none of them."""
+    from utk_curio.backend.app.discovery.application import gtfs
+    from utk_curio.sandbox.reads import gtfs as gtfs_read
+    from utk_curio.sandbox.tests.test_confined_reads import _the_backend_asks_this_sandbox
+
+    feed = read_children.folder / "feed"
+    feed.mkdir()
+    tables = {
+        "stops": feed / "stops.txt",
+        "routes": feed / "routes.txt",
+    }
+    tables["stops"].write_text("stop_id,stop_lat,stop_lon\n0042,41.885737,-87.630886\n0100,,\n", encoding="utf-8")
+    tables["routes"].write_text("route_id,route_type\n007,3\n", encoding="utf-8")
+
+    def converted(name):
+        work = read_children.folder / name
+        work.mkdir()
+        return [
+            (layer.name, layer.rows, layer.geometry, layer.path.read_bytes())
+            for layer in gtfs.convert(tables, work, account=None)
+        ]
+
+    made_here = _made_with_isolation_off(monkeypatch, lambda: converted("off"))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    asked = _the_backend_asks_this_sandbox(monkeypatch)
+    converted_here = _calls_of(gtfs_read, "table", monkeypatch)
+
+    made = converted("on")
+
+    assert converted_here == [], "this process converted a table of the feed"
+    assert [layer[:3] for layer in made] == [("stops", 2, True), ("routes", 1, False)]
+    assert made == made_here
+    assert asked == ["discovery.gtfs"] * 2, f"the backend asked the sandbox for {asked}"
+    assert read_children.reads() == ["discovery.gtfs"] * 2, "each table was not converted in a child of its own"
