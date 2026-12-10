@@ -49,9 +49,14 @@ hold no selected test send no results). It fails the run when:
 2. a listed test ran in no job, or only skipped, unless ci_never_run.py's
    KNOWN names it;
 3. a word of ``tests`` selects no test that ran;
-4. a test in the results only skipped, or an e2e test skipped in any job that
-   sent its JUnit (ci_never_run.py's checks, on what ran);
-5. a ``remint_filter`` selected no test at all.
+4. a test in the results only skipped, or any test skipped in any job that
+   sent its results (ci_never_run.py's checks, on what ran);
+5. a ``remint_filter`` selected no test at all;
+6. a word of ``tests`` selects a test that a job deselected by a marker and
+   no job of the run ran, unless KNOWN names it or every job that deselected
+   it gave a reason outside every CI run, which ci_never_run.py's check
+   leaves out too (its NOT_APPLICABLE): the job that runs it (preview-runner,
+   test-exec-user, test-isolated, test-gpu) did not start.
 
 A listing names under ``test-isolated`` the e2e tests only that job's stack
 runs (marked ``no_accounts``, test_frontend/stacks.py), but none when it was
@@ -257,13 +262,22 @@ def selects(word: str, key: str) -> bool:
 
 
 def _never_run():
-    """scripts/ci_never_run.py, for its reading of the results, its KNOWN and its e2e skips."""
+    """scripts/ci_never_run.py, for its reading of the results and records, its KNOWN and its skips."""
     path = Path(__file__).resolve().with_name("ci_never_run.py")
     spec = importlib.util.spec_from_file_location("_ci_never_run", path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
     return module
+
+
+def _never_skipped(never_run, test: str) -> str:
+    """What becomes of *test* where it cannot run, for the error a skip of it is."""
+    if never_run.is_e2e_test(test):
+        return "an e2e test is deselected where its stack cannot run it, never skipped"
+    if never_run.is_jest_test(test):
+        return "a Jest test passes or fails, never skipped"
+    return "a test is deselected where its place cannot run it, never skipped"
 
 
 def _has_results(inputs: Path, job: str) -> bool:
@@ -311,6 +325,26 @@ def check(inputs: Path, listed: dict | None, words, remint_filter: str = "",
                 continue
             how = f"skipped: {next(iter(entry['skipped'].values()), '')}" if entry else "no result"
             errors.append(f"{test}, selected in {job}, did not run ({how})")
+    # A selected test a job left out by a marker, which only another job runs
+    # (its records, ci_never_run.deselections); a listed one is named above.
+    # One every job left out for a reason outside every CI run runs in no
+    # Full stack build either (ci_never_run.outside_every_ci_run).
+    deselected = list(never_run.deselections(inputs))
+    records: dict[str, dict[str, list[str]]] = {}
+    for job, test, reasons in deselected:
+        records.setdefault(test, {})[job] = reasons
+    named = {test for tests in listed.values() for test in tests}
+    for job, test, reasons in deselected:
+        entry = seen.get(test)
+        markers = [reason for reason in reasons if reason.startswith("marker ")]
+        if (entry and entry["ran"]) or excused(test) or test in named or not markers \
+                or never_run.outside_every_ci_run(records[test]) \
+                or not any(selects(word, test) for word in words):
+            continue
+        named.add(test)
+        errors.append(f"{test}, selected, was deselected in {job} ({', '.join(markers)}), and no job "
+                      "of this run ran it, as the job that runs it did not start: run it in a Full "
+                      "stack build without tests")
     for word in words:
         ran = [test for test, entry in seen.items() if entry["ran"] and selects(word, test)]
         if not ran:
@@ -319,9 +353,8 @@ def check(inputs: Path, listed: dict | None, words, remint_filter: str = "",
         if entry["skipped"] and not entry["ran"] and not excused(test) \
                 and not any(test in tests for tests in listed.values()):
             errors.append(f"{test} only skipped ({next(iter(entry['skipped'].values()))})")
-    for test, job, reason in never_run.e2e_skips(seen):
-        errors.append(f"{test} skipped in {job} ({reason}): an e2e test is deselected where its "
-                      "stack cannot run it, never skipped")
+    for test, job, reason in never_run.skips(seen):
+        errors.append(f"{test} skipped in {job} ({reason}): {_never_skipped(never_run, test)}")
     if remint_filter:
         if listed and not any(listed.values()):
             errors.append(f"the remint_filter {remint_filter!r} selects no test")

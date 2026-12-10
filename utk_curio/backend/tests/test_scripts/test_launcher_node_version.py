@@ -31,21 +31,19 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 FRONTEND = REPO_ROOT / "utk_curio" / "frontend" / "urban-workflows"
 
 
+@pytest.mark.checkout
 def test_node_version_declarations_agree():
     """The five places the Node major is written must say the same thing.
 
     The assertions live in ``scripts/check_node_pins.py`` so CI can run them on
-    the checkout: this suite runs inside the container image, which ships
+    the checkout. The unit suite runs inside the container image, which ships
     ``utk_curio/`` and not the Dockerfile, .nvmrc or .node-version around it, so
-    here there is nothing to check and failing would only report the image's
-    layout as a drifted pin. CI also runs this test on the checkout, with
-    ``CURIO_REQUIRE_CHECKOUT=1``.
+    this test is marked ``checkout``, which a run in the image
+    (``CURIO_TEST_PLACE=image``) leaves out (utk_curio/backend/tests/places.py),
+    and CI's preview-runner job runs it on the checkout.
     """
     if not (REPO_ROOT / ".nvmrc").is_file():
-        reason = "the image ships utk_curio/ without the checkout around it"
-        if os.environ.get("CURIO_REQUIRE_CHECKOUT") == "1":
-            pytest.fail(f"CURIO_REQUIRE_CHECKOUT=1, but {reason}")
-        pytest.skip(reason)
+        pytest.fail("no .nvmrc here: this check needs a source checkout", pytrace=False)
 
     path = REPO_ROOT / "scripts" / "check_node_pins.py"
     spec = importlib.util.spec_from_file_location("_scripts_check_node_pins", path)

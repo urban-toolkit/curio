@@ -525,6 +525,7 @@ class TestANodeReachesIt:
 
 
 class TestItShips:
+    @pytest.mark.checkout
     def test_models_ship_as_model_packages_and_no_models_folder_does(self):
         """The models Curio ships are model packages, in ``packages/``: the
         image and the wheel carry ``packages/`` with DDRNet23-Slim's weights,

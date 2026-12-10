@@ -1,11 +1,12 @@
-"""memo dev/98 — the reference preview runner (REAL Playwright/Chromium; the
-A9 real-toolchain rule). Environment-guarded with an honest skip reason: the
-runner is an operator tool, and machines without playwright/chromium skip
-these instead of faking a browser.
+"""memo dev/98: the reference preview runner (REAL Playwright/Chromium; the
+A9 real-toolchain rule), never a faked browser.
 
-CI's ``preview-runner`` job runs them on Linux with
-``CURIO_REQUIRE_PREVIEW_RUNNER=1``, where a missing browser, React build or
-esbuild fails the test instead of skipping it."""
+The tests that drive the runner are marked ``preview_runner``: they need
+Chromium, React's UMD build and esbuild, which CI's ``preview-runner`` job
+installs on Linux. A run in the CI image (``CURIO_TEST_PLACE=image``, the unit
+job's) leaves them out (utk_curio/backend/tests/places.py), and where they
+run, a missing browser, React build or esbuild fails the test, naming what to
+install."""
 
 from __future__ import annotations
 
@@ -36,21 +37,22 @@ PREVIEW_LIMITS = replace(builder_preview.PREVIEW_LIMITS, wall_time_seconds=90.0,
 
 
 def _missing(reason: str) -> None:
-    """Skip for want of a tool, or fail where the run says the tools are there."""
-    if os.environ.get("CURIO_REQUIRE_PREVIEW_RUNNER") == "1":
-        pytest.fail(f"CURIO_REQUIRE_PREVIEW_RUNNER=1, but {reason}")
-    pytest.skip(reason)
+    """Fail for want of a tool, naming the marker that leaves the test out of
+    a run without it."""
+    pytest.fail(f"{reason}. A run without the preview runner's toolchain leaves out "
+                "the tests marked preview_runner (CURIO_TEST_PLACE=image, or -m 'not preview_runner')",
+                pytrace=False)
 
 
 def _require_browser() -> None:
     try:
         import playwright.sync_api  # noqa: F401
     except ImportError:
-        _missing("reference-runner E2E needs the playwright package")
+        _missing("the reference preview runner needs the playwright package")
     try:
         installer._browsers_path()
     except SystemExit as exc:
-        _missing(f"reference-runner E2E skipped: {exc}")
+        _missing(f"the reference preview runner needs Chromium: {exc}")
 
 
 @pytest.fixture()
@@ -108,47 +110,55 @@ _THROWING_BUNDLE = b"""
 """
 
 
-class TestSkipGuard:
-    """#362 — the guard itself, which nothing asserted.
+class TestToolchainGuard:
+    """#362: the guard itself, which nothing asserted.
 
-    ``_require_browser`` is the only reason the four E2E tests below skip
-    rather than hard-fail on a machine without chromium (#278). Drop it, or
-    narrow its ``except``, and they go back to failing - and the suite still
-    looks green on any developer machine that happens to have the browser.
-    These tests fail in that world.
+    ``_require_browser`` is what makes the tests marked ``preview_runner``
+    fail with the remedy on a machine without chromium (#278), rather than
+    error deep in the installer. Drop it, or narrow its ``except``, and they
+    error without saying what to install. These tests fail in that world.
     """
 
-    def test_an_empty_browser_cache_skips_instead_of_erroring(
+    def test_an_empty_browser_cache_fails_naming_the_install_instead_of_erroring(
             self, tmp_path, monkeypatch):
-        pytest.importorskip("playwright.sync_api")
+        import playwright.sync_api  # noqa: F401
+
+        # A run once skipped here unless CURIO_REQUIRE_PREVIEW_RUNNER=1 said
+        # it needed the runner: without that variable it fails all the same.
         monkeypatch.delenv("CURIO_REQUIRE_PREVIEW_RUNNER", raising=False)
         monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "empty"))
-        # Skipped derives from BaseException, so pytest.raises(Exception)
-        # would NOT catch this; pytest.skip.Exception is the public handle.
-        with pytest.raises(pytest.skip.Exception) as exc:
+        # Failed derives from BaseException, so pytest.raises(Exception)
+        # would NOT catch this; pytest.fail.Exception is the public handle.
+        with pytest.raises(pytest.fail.Exception) as exc:
             _require_browser()
-        # The skip has to carry the remedy, not just the fact.
+        # The failure has to carry the remedy, not just the fact, and be
+        # reported as that alone, with no traceback into the installer.
         assert "playwright install chromium" in str(exc.value)
+        assert exc.value.pytrace is False
 
     def test_a_run_that_requires_the_runner_fails_instead_of_skipping(
             self, tmp_path, monkeypatch):
         """CI's preview-runner job: a browser that is not there fails the
-        test, so the job cannot go green on skips."""
-        pytest.importorskip("playwright.sync_api")
-        monkeypatch.setenv("CURIO_REQUIRE_PREVIEW_RUNNER", "1")
+        test, so the job cannot go green on skips, and the failure names the
+        marker a run without the browser leaves out."""
+        import playwright.sync_api  # noqa: F401
+
         monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "empty"))
         with pytest.raises(pytest.fail.Exception) as exc:
             _require_browser()
         assert "playwright install chromium" in str(exc.value)
+        assert "preview_runner" in str(exc.value)
 
     def test_the_refusal_stays_a_systemexit_subclass(self):
         """``_require_browser`` catches ``SystemExit``. Rebase GenerationError
-        on Exception and every guarded test errors instead of skipping, with
-        nothing else in the suite noticing."""
+        on Exception and every guarded test errors with the installer's
+        traceback instead of failing with the remedy, with nothing else in the
+        suite noticing."""
         assert issubclass(installer.GenerationError, SystemExit)
 
 
 class TestGenerator:
+    @pytest.mark.preview_runner
     def test_wrapper_bakes_every_path_and_probes(self, wrapper):
         text = wrapper.read_text(encoding="utf-8")
         assert "PLAYWRIGHT_BROWSERS_PATH=" in text
@@ -164,7 +174,8 @@ class TestGenerator:
         assert "curio-preview-runner/1 playwright/" in probe.stdout
 
     def test_missing_umd_refuses_naming_the_fix(self, tmp_path, monkeypatch):
-        _require_browser()
+        # generate() resolves the React UMD files before the browser cache, so
+        # this refusal needs the playwright package and no browser.
         monkeypatch.setattr(installer, "_node_modules", lambda: tmp_path / "ghost")
         with pytest.raises(SystemExit) as exc:
             installer.generate(tmp_path / "w")
@@ -174,7 +185,8 @@ class TestGenerator:
 
     def test_missing_browser_cache_refuses_naming_the_install(
             self, tmp_path, monkeypatch):
-        pytest.importorskip("playwright.sync_api")
+        import playwright.sync_api  # noqa: F401
+
         # generate() resolves the React UMD files BEFORE the browser cache, so
         # without a node_modules this reaches the wrong refusal and asserts on
         # a message about npm install. That is not hypothetical: CI runs this
@@ -195,6 +207,7 @@ class TestGenerator:
             installer.generate(tmp_path / "w")
         assert "playwright install chromium" in str(exc.value)
 
+    @pytest.mark.preview_runner
     def test_runner_from_env_probes_the_wrapper(self, wrapper, monkeypatch):
         monkeypatch.setenv("CURIO_BUILD_PREVIEW_RUNNER", str(wrapper))
         runner = runner_from_env()
@@ -202,6 +215,7 @@ class TestGenerator:
         assert "curio-preview-runner/1" in runner.version
 
 
+@pytest.mark.preview_runner
 class TestRealPreview:
     def _run(self, wrapper, bundle, monkeypatch):
         monkeypatch.setenv("CURIO_BUILD_PREVIEW_RUNNER", str(wrapper))
@@ -246,6 +260,7 @@ class TestRealPreview:
         assert any("never registered" in r for r in result.reasons)
 
 
+@pytest.mark.preview_runner
 class TestSchemaAgreementWithTheFake:
     def test_reference_report_satisfies_the_fake_pinned_shape(
             self, wrapper, monkeypatch, tmp_path):
@@ -296,16 +311,18 @@ _REAL_ESBUILD = Path(os.environ.get("CURIO_BUILD_ESBUILD")
                      or "/opt/anaconda3/envs/curio-feat/bin/esbuild")
 
 
+@pytest.mark.preview_runner
 class TestFullPipelineWithRealPreview:
-    """dev/98 commit 2 — the WHOLE stack, real: real esbuild compiles the
+    """dev/98 commit 2: the WHOLE stack, real: real esbuild compiles the
     behavior source, the real reference runner renders it in Chromium, and
-    run_build's provenance carries the runner's verdict. Skips honestly when
-    either pinned tool is absent."""
+    run_build's provenance carries the runner's verdict. Fails, naming the
+    tool, when either pinned tool is absent."""
 
     def _require_toolchain(self, monkeypatch):
         _require_browser()
         if not _REAL_ESBUILD.is_file():
-            _missing("real esbuild not installed: full-stack preview skipped")
+            _missing(f"the full-stack preview needs esbuild, and there is none at {_REAL_ESBUILD}: "
+                     "set CURIO_BUILD_ESBUILD to one")
         monkeypatch.setenv("CURIO_BUILD_ESBUILD", str(_REAL_ESBUILD))
 
     def _behavior_request(self, source: str):

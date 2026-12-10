@@ -9,7 +9,6 @@ looks exactly like a clean run.
 from __future__ import annotations
 
 import json
-import os
 import re
 from pathlib import Path
 
@@ -230,25 +229,21 @@ def test_every_provider_we_implement_has_a_shipped_example():
 
 
 def _packaging_file(name: str) -> str:
-    """Read a packaging file from the checkout, or skip.
+    """Read a packaging file from the checkout, or fail naming it.
 
     These checks only mean anything where the source tree is: a built image
-    does not ship its own Dockerfile, and asserting against a file that is
-    legitimately absent tests the environment rather than the packaging. This
-    is the second thing this pair caught, the first being the bug itself.
-
-    CI runs them on the checkout with ``CURIO_REQUIRE_CHECKOUT=1``, where a
-    missing file fails instead.
+    does not ship its own Dockerfile. A test that reads a file the image does
+    not ship is marked ``checkout``, which a run in the image
+    (``CURIO_TEST_PLACE=image``) leaves out (utk_curio/backend/tests/places.py);
+    CI's preview-runner job runs it on the checkout.
     """
     path = SHIPPED_ROOT.parent / name
     if not path.is_file():
-        reason = f"no {name} here - a packaging check needs a source checkout"
-        if os.environ.get("CURIO_REQUIRE_CHECKOUT") == "1":
-            pytest.fail(f"CURIO_REQUIRE_CHECKOUT=1, but {reason}")
-        pytest.skip(reason)
+        pytest.fail(f"no {name} here: a packaging check needs a source checkout", pytrace=False)
     return path.read_text(encoding="utf-8")
 
 
+@pytest.mark.checkout
 def test_the_image_ships_the_catalog():
     """The Dockerfile copies ``discovery/`` into the image.
 
@@ -277,6 +272,7 @@ def test_the_wheel_ships_the_catalog():
     assert "recursive-include discovery" in _packaging_file("MANIFEST.in")
 
 
+@pytest.mark.checkout
 @pytest.mark.parametrize(
     "compose", ["docker/docker-compose.ci.yml", "docker/docker-compose.ci-isolated.yml"]
 )
