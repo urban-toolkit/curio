@@ -1,4 +1,4 @@
-"""OpenStreetMap tags that hold a number, written as numbers (``domain/osm_values.py``).
+"""OpenStreetMap tags that hold a number, written as numbers (``sandbox/reads/osm_values.py``).
 
 Its rule is the one Curio's Autark loaders hand an OpenStreetMap table on by
 (``withOsmNumbers`` in the frontend's ``src/adapters/node/autkDataCompile.ts``),
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from utk_curio.backend.app.discovery.domain.osm_values import (
+from utk_curio.sandbox.reads.osm_values import (
     COUNT_KEYS,
     LENGTH_KEYS,
     NUMERIC_KEYS,

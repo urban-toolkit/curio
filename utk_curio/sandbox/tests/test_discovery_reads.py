@@ -1,12 +1,15 @@
 """The reads of a Discovery job (``runner.DISCOVERY_READS``): each has a node
 run's memory budget, and together with the other reads adds make they take
 at most every read slot but one, so a view's read is served while they run.
+With isolation on, each is made in a child of its own, what it makes with
+isolation off, and the backend's process parses none of the files it reads.
 
 The first test needs no zygote; the others take a sandbox whose isolation is
 on (``read_children`` in conftest.py).
 """
 from __future__ import annotations
 
+import json
 import threading
 from types import SimpleNamespace
 
@@ -95,3 +98,49 @@ def test_a_views_read_is_served_while_discovery_reads_hold_the_slots_they_may_ta
     assert served_while_held == 200, f"the view was not served while the Discovery reads waited: {answers}"
     assert not second_started, "both reads of a Discovery job took one of the two read slots"
     assert (answers.get("area 0"), answers.get("area 1")) == (200, 200), answers
+
+
+def _made_with_isolation_off(monkeypatch, make):
+    """What *make* returns with the backend's and the sandbox's isolation
+    off, made in this process."""
+    from utk_curio.sandbox.app import api
+
+    with monkeypatch.context() as off:
+        off.setenv("CURIO_ISOLATION", "off")
+        off.setattr(api, "_isolation_state", False)
+        return make()
+
+
+def test_an_openstreetmap_layer_is_parsed_in_a_readers_process(read_children, monkeypatch):
+    """With isolation on, the GeoJSON a Discovery add keeps of an
+    OpenStreetMap layer Autark's loader wrote is made in one child, the
+    bytes it makes with isolation off: this process parses none of the
+    layer."""
+    from utk_curio.backend.app.discovery.application.service_acquire import layer_geojson
+    from utk_curio.sandbox.tests.test_confined_reads import _parses_of, _the_backend_asks_this_sandbox
+
+    collection = {"type": "FeatureCollection", "features": [{
+        "type": "Feature", "properties": {"osm_id": index, "highway": "primary", "maxspeed": "45 mph"},
+        "geometry": {"type": "LineString", "coordinates": [[-9754000.0 - index, 5113000.0], [-9755000.0, 5114000.0]]},
+    } for index in range(100)]}
+    folder = read_children.folder / "discovery"
+    folder.mkdir()
+    path = folder / "roads.geojson"
+    path.write_text(json.dumps(collection), encoding="utf-8")
+    layer = SimpleNamespace(layer="roads", path=path, features=100)
+
+    def kept():
+        return layer_geojson(layer, in_wgs84=False, what="OpenStreetMap", account=None)
+
+    made_here = _made_with_isolation_off(monkeypatch, kept)
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    asked = _the_backend_asks_this_sandbox(monkeypatch)
+    parsed = _parses_of(collection, monkeypatch)
+
+    made = kept()
+
+    assert parsed == [], "this process parsed the layer"
+    assert made == made_here
+    assert json.loads(made)["features"][0]["properties"]["maxspeed"] == 72.42
+    assert asked == ["discovery.osm_layer"], f"the backend asked the sandbox for {asked}"
+    assert read_children.reads() == ["discovery.osm_layer"], "no child made the layer's GeoJSON"

@@ -1757,6 +1757,19 @@ def _a_discovery_sources_geo_file(folder):
     }
 
 
+def _an_openstreetmap_layer(folder):
+    """A layer Autark's loader wrote for a Discovery add, a GeoJSON of one
+    road in its workspace's World Mercator: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "roads.geojson"
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": [{
+        "type": "Feature", "properties": {"highway": "primary", "maxspeed": "45 mph"},
+        "geometry": {"type": "LineString", "coordinates": [[-9754000.0, 5113000.0], [-9755000.0, 5114000.0]]},
+    }]}), encoding="utf-8")
+    return [reads.file(path)], {"wgs84": False}
+
+
 def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     """The read *kind* of what *made* makes in *workspace*, made with
     isolation off, so in this process, whose write of a file or a folder
@@ -1839,6 +1852,7 @@ READS_THAT_WRITE = [
     pytest.param(
         "discovery.combine", _a_discovery_sources_geo_file, "combined.parquet", True, id="discovery.combine",
     ),
+    pytest.param("discovery.osm_layer", _an_openstreetmap_layer, "layer.geojson", False, id="discovery.osm_layer"),
 ]
 
 

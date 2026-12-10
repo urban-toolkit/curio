@@ -653,3 +653,24 @@ KINDS.update({
     "media.thumbnail": media_thumbnail,
     "collection.probe": collection_probe,
 })
+
+
+def discovery_osm_layer(values, options, folder):
+    """The OpenStreetMap layer file *values* holds, which Autark's loader
+    wrote for a Discovery add, as the add keeps it
+    (``osm_layers.layer_geojson``): its positions moved to WGS84 unless
+    *options* says the service answered in longitude and latitude
+    (``wgs84``), its numeric tags written as numbers."""
+    from utk_curio.sandbox.reads import OSM_LAYER_FILE, osm_layers, written_now
+
+    blob = osm_layers.layer_geojson(values[0], in_wgs84=bool(options.get("wgs84")))
+    with written_now(), open(os.path.join(folder, OSM_LAYER_FILE), "wb") as target:
+        target.write(blob)
+    return None, [(OSM_LAYER_FILE, "application/geo+json")]
+
+
+# The reads of the files a Discovery job downloads, each with a node run's
+# memory budget (``runner.RUN_BUDGET_READS``).
+KINDS.update({
+    "discovery.osm_layer": discovery_osm_layer,
+})

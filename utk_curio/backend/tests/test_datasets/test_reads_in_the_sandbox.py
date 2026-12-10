@@ -3,10 +3,9 @@ extent, for the zip of a bundle, of a node's live output of several parts or
 of a layer group, for a Parquet file's preview, its Export, GeoJSON or CSV,
 and its first rows, for the GeoParquet of an imported GeoPackage,
 OpenStreetMap extract or shapefile, for the table a Discovery source's geo
-files combine into, and for an area's box in a remote GeoParquet file's
-coordinates, and answers what it answers with isolation off. It moves an
-Autark workspace's positions into longitude and latitude itself, asking
-nothing, as with isolation off.
+files combine into, for an area's box in a remote GeoParquet file's
+coordinates, and for the GeoJSON a Discovery add keeps of an OpenStreetMap
+layer, and answers what it answers with isolation off.
 
 An Export of GeoJSON, of CSV or of a zip, and a preview, whose folder, this
 process's own, cannot be made, whose read cannot be made now or cannot write
@@ -555,28 +554,74 @@ def test_an_area_is_placed_on_a_remote_file_by_the_sandbox(tmp_path, monkeypatch
     assert _reads(sandbox_calls) == [("post", "/read", "discovery.area")] * 2
 
 
-def test_an_autark_workspaces_positions_are_moved_to_longitude_and_latitude_here(monkeypatch, sandbox_calls):
-    """A line in the Autark workspace's World Mercator reads as the same
-    longitudes and latitudes with isolation on as with it off, moved by the
-    backend itself, which asks the sandbox nothing for it."""
-    import copy
+def _an_autark_layer(folder, text):
+    """A layer file Autark's loader wrote for a Discovery add, holding
+    *text*, as the add holds it (``autark_osm.LoadedLayer``)."""
+    from types import SimpleNamespace
 
-    from utk_curio.backend.app.discovery.application.service_acquire import to_wgs84
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "roads.geojson"
+    path.write_text(text, encoding="utf-8")
+    return SimpleNamespace(layer="roads", path=path, features=1)
 
-    collection = {"type": "FeatureCollection", "features": [{
-        "type": "Feature", "properties": {"stop": "alpha"},
+
+def test_an_openstreetmap_layer_is_moved_to_longitude_and_latitude_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """A road in the Autark workspace's World Mercator, its speed as text, is
+    kept through ``/read`` as the GeoJSON the backend keeps with isolation
+    off: its positions in longitude and latitude, its speed a number in
+    km/h, and autk-db's own keys, the collection's ``bbox`` and the
+    feature's ``id``, left out."""
+    import json
+
+    from utk_curio.backend.app.discovery.application.service_acquire import layer_geojson
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    road = {
+        "type": "Feature", "id": "way/301", "properties": {"osm_id": 301, "highway": "primary", "maxspeed": "45 mph"},
         "geometry": {"type": "LineString", "coordinates": [[-9754000.0, 5113000.0], [-9755000.0, 5114000.0]]},
-    }]}
+    }
+    layer = _an_autark_layer(
+        tmp_path / "work", json.dumps({"type": "FeatureCollection", "bbox": [1, 2, 3, 4], "features": [road]}),
+    )
 
     monkeypatch.setenv("CURIO_ISOLATION", "off")
-    made = to_wgs84(copy.deepcopy(collection))
+    made = layer_geojson(layer, in_wgs84=False, what="OpenStreetMap", account=None)
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
-    moved_here = to_wgs84(copy.deepcopy(collection))
+    through_the_sandbox = layer_geojson(layer, in_wgs84=False, what="OpenStreetMap", account=None)
 
-    positions = [value for point in made["features"][0]["geometry"]["coordinates"] for value in point]
+    kept = json.loads(made)
+    (feature,) = kept["features"]
+    positions = [value for point in feature["geometry"]["coordinates"] for value in point]
     assert positions == pytest.approx([-87.6216728, 41.8700048, -87.630656, 41.8767188], abs=1e-7)
-    assert moved_here == made
-    assert sandbox_calls == []
+    assert feature["properties"] == {"osm_id": 301, "highway": "primary", "maxspeed": 72.42}
+    assert sorted(kept) == ["features", "type"] and sorted(feature) == ["geometry", "properties", "type"]
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.osm_layer")]
+
+
+def test_an_openstreetmap_layer_that_does_not_parse_fails_its_add_in_the_reads_words(tmp_path, monkeypatch, sandbox_calls):
+    """A layer file that is not JSON fails its add in words that name the
+    source and the layer, then the parser's, the same with isolation on and
+    off."""
+    from utk_curio.backend.app.discovery.application.service_acquire import layer_geojson
+    from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    layer = _an_autark_layer(tmp_path / "work", "this is not json\n")
+
+    def refused():
+        with pytest.raises(DiscoveryError) as caught:
+            layer_geojson(layer, in_wgs84=False, what="OpenStreetMap", account=None)
+        return str(caught.value)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    words = refused()
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = refused()
+
+    assert words == "OpenStreetMap: its roads layer could not be read (Expecting value: line 1 column 1 (char 0))"
+    assert through_the_sandbox == words
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.osm_layer")]
 
 
 def test_a_layer_groups_zip_is_written_by_the_sandbox(client, user_and_token, tmp_path, monkeypatch, sandbox_calls):

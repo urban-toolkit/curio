@@ -72,6 +72,9 @@ PARQUET_FILE = "import.parquet"
 #: The file ``discovery.combine`` writes: a source's geo files as one
 #: GeoParquet table.
 COMBINED_FILE = "combined.parquet"
+#: The file ``discovery.osm_layer`` writes: an OpenStreetMap layer as the
+#: GeoJSON a Discovery add keeps.
+OSM_LAYER_FILE = "layer.geojson"
 
 #: How many bytes of a result file are read at a time when it is streamed.
 CHUNK_BYTES = 1 << 20
