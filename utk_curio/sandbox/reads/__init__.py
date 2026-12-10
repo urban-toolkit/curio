@@ -83,6 +83,9 @@ INDEX_FILE = "index.parquet"
 #: The file ``discovery.json_lines`` writes: one Parquet part of a JSON
 #: Lines file's rows.
 JSON_LINES_FILE = "part.parquet"
+#: The file ``discovery.parquet_rows`` writes: the rows of remote GeoParquet
+#: files in an area, as GeoParquet.
+AREA_FILE = "area.parquet"
 
 #: How many bytes of a result file are read at a time when it is streamed.
 CHUNK_BYTES = 1 << 20

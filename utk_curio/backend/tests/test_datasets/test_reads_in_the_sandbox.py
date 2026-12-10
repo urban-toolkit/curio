@@ -517,7 +517,7 @@ def _remote(name, crs):
     from types import SimpleNamespace
 
     return SimpleNamespace(
-        url=f"https://data.example/{name}.parquet",
+        url=f"https://data.example/{name}.parquet", footer={},
         geo=lambda: {"primary_column": "geometry", "columns": {"geometry": {"encoding": "WKB", "crs": crs}}},
         requests=[], row_groups_meeting=lambda box: [0], planned_bytes=lambda groups: 0,
     )
@@ -539,7 +539,9 @@ def test_an_area_is_placed_on_a_remote_file_by_the_sandbox(tmp_path, monkeypatch
     area = (-87.64, 41.87, -87.62, 41.89)
 
     def placed():
-        parts = parquet_area.plan([_remote("a", mercator), _remote("b", mercator)], area, bound=1 << 20, what="stops")
+        parts = parquet_area.plan(
+            [_remote("a", mercator), _remote("b", mercator)], area, bound=1 << 20, what="stops", account=None,
+        )
         with pytest.raises(UnsupportedFormatError) as caught:
             parquet_area.area_in(_remote("c", "not a coordinate system"), area)
         return [part.box for part in parts], str(caught.value)

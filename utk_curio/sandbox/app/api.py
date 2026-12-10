@@ -1524,6 +1524,7 @@ BACKEND_READS = frozenset({
     "dataset.extent", "bundle.zip", "geo.preview", "json.preview", "parquet.first_rows", "geo.geojson",
     "import.gpkg", "import.osm_pbf", "import.shapefile", "discovery.combine", "discovery.area",
     "discovery.osm_layer", "discovery.gtfs", "discovery.metadata", "discovery.json_lines",
+    "discovery.parquet_footer", "discovery.parquet_rows",
 })
 #: The reads the backend asks this sandbox for of files it takes open, each
 #: named by its path and the folder it is opened below (:func:`_named_file`):

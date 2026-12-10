@@ -190,10 +190,11 @@ class ServiceAcquire:
         # Autark's layers are in its workspace CRS; a service that answers in
         # longitude and latitude says so.
         in_wgs84 = getattr(service, "crs", geo_open.AUTARK_WORKSPACE_CRS) == "EPSG:4326"
+        # A service whose load makes reads (Overture's) is told the account
+        # they are made for.
+        whose = {"account": self._read_account()} if getattr(service, "reads_for_an_account", False) else {}
         try:
-            layers = service.load(
-                spec, values, work, stage=stage, cancelled=cancelled
-            )
+            layers = service.load(spec, values, work, stage=stage, cancelled=cancelled, **whose)
             filled = [layer for layer in layers if layer.features > 0]
             place = place_label(values)
             tags = spec.tag_entries(values)

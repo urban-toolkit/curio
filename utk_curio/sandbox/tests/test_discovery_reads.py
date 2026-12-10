@@ -316,3 +316,44 @@ def test_a_json_lines_files_parts_are_read_in_readers_processes(read_children, m
     assert made == made_here
     assert asked == ["discovery.json_lines"] * 2, f"the backend asked the sandbox for {asked}"
     assert read_children.reads() == ["discovery.json_lines"] * 2, "each part was not read in a child of its own"
+
+
+def test_a_remote_geoparquet_files_footer_and_rows_are_read_in_readers_processes(read_children, monkeypatch):
+    """With isolation on, the footer of a remote GeoParquet file an area is
+    read from, and the rows of its row groups that meet the area, are read
+    in a child each from the bytes fetched, with the same requests, into the
+    file made with isolation off: this process opens none of the file's
+    bytes as Parquet."""
+    import pyarrow.parquet as pq
+
+    from utk_curio.backend.app.discovery.infrastructure import parquet_area
+    from utk_curio.backend.app.discovery.infrastructure.remote_parquet import RemoteParquet
+    from utk_curio.backend.tests.test_discovery import remote_parquet_fixture as F
+    from utk_curio.sandbox.tests.test_confined_reads import _the_backend_asks_this_sandbox
+
+    path = F.ROOT / "files" / "blocks.parquet"
+
+    def read(name):
+        fetched = F._LocalFiles(path)
+        remote = RemoteParquet(fetched, "https://portal.test/blocks.parquet", path.stat().st_size,
+                               max_footer_bytes=1 << 20)
+        dest = read_children.folder / name / "blocks.parquet"
+        dest.parent.mkdir()
+        parts = parquet_area.plan([remote], F.TEST_BOX, bound=1 << 30, what="blocks", account=None)
+        kept = parquet_area.write(parts, dest, account=None)
+        return kept.rows, kept.geo, dest.read_bytes(), fetched.asked
+
+    made_here = _made_with_isolation_off(monkeypatch, lambda: read("off"))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    asked = _the_backend_asks_this_sandbox(monkeypatch)
+    opened_here = _calls_of(pq, "ParquetFile", monkeypatch)
+
+    made = read("on")
+
+    assert opened_here == [], "this process opened the file's bytes as Parquet"
+    assert made[0] == len(F.INSIDE_BLOCKS)
+    assert made == made_here
+    assert asked == ["discovery.parquet_footer", "discovery.parquet_rows"], f"the backend asked the sandbox for {asked}"
+    assert read_children.reads() == ["discovery.parquet_footer", "discovery.parquet_rows"], (
+        "the footer and the rows were not read in a child each"
+    )

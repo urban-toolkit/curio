@@ -496,18 +496,25 @@ def discovery_combine(values, options, folder):
     ``captures`` and each file's ``relpath`` and ``values`` (``files``):
     table files of the ``format`` *options* gives, a CSV read as its
     ``csv`` options say (``combine.combine_tables``), and geo files when it
-    gives none (``combine.combine_geo``). Answered with its ``rows`` and
-    ``columns``."""
-    from utk_curio.sandbox.reads import COMBINED_FILE, combine
+    gives none (``combine.combine_geo``). Table files *options* gives a
+    ``geo`` for, the parts of remote GeoParquet files an area kept, are
+    written as GeoParquet with that metadata, its geometry column's box
+    ``extent`` (``remote_parquet.with_geo``). Answered with its ``rows``
+    and ``columns``."""
+    from utk_curio.sandbox.reads import COMBINED_FILE, combine, remote_parquet
 
     name, captures, files = str(options.get("name") or ""), options.get("captures") or [], options.get("files") or []
     dest = os.path.join(folder, COMBINED_FILE)
     if options.get("format") is None:
         rows, columns = combine.combine_geo(values, name, captures, files, dest)
-    else:
-        rows, columns = combine.combine_tables(
-            values, name, str(options["format"]), captures, files, dest, csv=options.get("csv"),
-        )
+        return {"rows": rows, "columns": columns}, [(COMBINED_FILE, "application/vnd.apache.parquet")]
+    target = dest if options.get("geo") is None else os.path.join(folder, "combined-rows.parquet")
+    rows, columns = combine.combine_tables(
+        values, name, str(options["format"]), captures, files, target, csv=options.get("csv"),
+    )
+    if target != dest:
+        remote_parquet.with_geo(target, dest, options["geo"], options["extent"])
+        os.unlink(target)
     return {"rows": rows, "columns": columns}, [(COMBINED_FILE, "application/vnd.apache.parquet")]
 
 
@@ -727,6 +734,30 @@ def discovery_json_lines(values, options, folder):
     return answer, ([(JSON_LINES_FILE, "application/vnd.apache.parquet")] if written else [])
 
 
+def discovery_parquet_footer(values, options, folder):
+    """What the footer of a remote Parquet file of *options*' ``size``
+    bytes says, read from the bytes of its end *values* holds, the remote
+    file's own from byte ``start`` on (``remote_parquet.footer``): its
+    ``geo`` metadata, its rows' box columns (``covering``) and each row
+    group's span and box (``groups``). Writes no file."""
+    from utk_curio.sandbox.reads import remote_parquet
+
+    return remote_parquet.footer(values[0], size=int(options["size"]), start=int(options["start"])), []
+
+
+def discovery_parquet_rows(values, options, folder):
+    """The rows of the remote GeoParquet files *options*' ``parts`` name, of
+    the bytes of their footers and row groups *values* holds, that meet each
+    part's area, written as GeoParquet (``remote_parquet.area_rows``):
+    answered with the ``rows`` kept, the ``part`` whose ``geo`` metadata
+    the file carries and the box of the rows kept (``extent``); no file
+    when it kept none."""
+    from utk_curio.sandbox.reads import AREA_FILE, remote_parquet
+
+    answer = remote_parquet.area_rows(values, options, os.path.join(folder, AREA_FILE))
+    return answer, ([(AREA_FILE, "application/vnd.apache.parquet")] if answer["rows"] else [])
+
+
 # The reads of the files a Discovery job downloads, each with a node run's
 # memory budget (``runner.RUN_BUDGET_READS``).
 KINDS.update({
@@ -734,4 +765,6 @@ KINDS.update({
     "discovery.gtfs": discovery_gtfs,
     "discovery.metadata": discovery_metadata,
     "discovery.json_lines": discovery_json_lines,
+    "discovery.parquet_footer": discovery_parquet_footer,
+    "discovery.parquet_rows": discovery_parquet_rows,
 })

@@ -95,6 +95,7 @@ def combine(
     items: Callable[[int, int | None], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
     account,
+    geo: tuple[dict[str, Any], list[float]] | None = None,
 ) -> Combined:
     """Write *files* of *spec* as one table at *dest*.
 
@@ -103,7 +104,10 @@ def combine(
     staged copy. For a JSON Lines file it returns the Parquet parts its rows
     were written to, in line order, which may be none. The files are
     combined by a read made for *account* (``reads.read``), which its caller
-    names: an add a Discovery job makes serves no request.
+    names: an add a Discovery job makes serves no request. Table files
+    given *geo*, ``(metadata, box)``, the parts of remote GeoParquet files
+    an area kept, are written as GeoParquet with that ``geo`` metadata, its
+    geometry column's box made *box* (``parquet_area.combined_geo``).
     """
     check_format(spec)
     staged: list[tuple[Path, Any]] = []
@@ -118,16 +122,18 @@ def combine(
             items(index, len(files))
     if not staged:
         raise NoRows(f"{spec.name}: no line of {'its file' if len(files) == 1 else 'its files'} gave a row")
-    return _combine(spec, staged, dest=dest, account=account)
+    return _combine(spec, staged, dest=dest, account=account, geo=geo)
 
 
-def _combine(spec: ResourceSpec, staged, *, dest: Path, account) -> Combined:
+def _combine(spec: ResourceSpec, staged, *, dest: Path, account, geo=None) -> Combined:
     """The files *staged* combined into one table at *dest*, by the read
     ``discovery.combine`` made for *account*, from a copy of each in the
     read inbox when isolation is on (``reads.in_the_inbox``), a shapefile
     with the files read beside it: table files by DuckDB
     (``combine.combine_tables``), a CSV as the resource's ``delimiter`` and
-    ``header`` say, and geo files into GeoParquet (``combine.combine_geo``).
+    ``header`` say, as GeoParquet with the metadata and box *geo* gives
+    when it gives them, and geo files into GeoParquet
+    (``combine.combine_geo``).
     Files the read cannot read or combine raise :class:`CombineError` in the
     read's words (:data:`COMBINE_REFUSALS`); a read refused 503, one that
     cannot be made now, its read inbox folder or copies among them, is
@@ -156,6 +162,8 @@ def _combine(spec: ResourceSpec, staged, *, dest: Path, account) -> Combined:
         options["format"] = spec.format
         if spec.format == "csv":
             options["csv"] = {"delimiter": spec.options.get("delimiter"), "header": spec.options.get("header", True)}
+        if geo is not None:
+            options["geo"], options["extent"] = geo
     folder = None
     try:
         folder, copies = reads.in_the_inbox(

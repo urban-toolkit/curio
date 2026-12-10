@@ -371,9 +371,11 @@ class StorageAcquire:
         name, title, held, fingerprint, items, stage, cancelled,
     ) -> dict[str, Any]:
         """The rows of a row's GeoParquet *files* in an area: each file's
-        footer, then only its row groups that meet the area
-        (``infrastructure/parquet_area.py``). One file lands as its part;
-        several are combined from their parts as a whole row's files are."""
+        footer, then only its row groups that meet the area, by reads made
+        for the account it adds for (``infrastructure/parquet_area.py``).
+        One file lands as its part; several are combined from their parts as
+        a whole row's files are, into GeoParquet with the metadata the parts
+        share."""
         from utk_curio.backend.app.discovery.application.service_acquire import place_label
         from utk_curio.backend.app.discovery.infrastructure import parquet_area
         from utk_curio.backend.app.discovery.infrastructure.remote_parquet import (
@@ -390,19 +392,23 @@ class StorageAcquire:
             for found in files
         ]
         found_by = {id(remote): found for remote, found in zip(remotes, files)}
-        parts = parquet_area.plan(remotes, area, bound=_file_bound(manifest), what=spec.name)
+        parts = parquet_area.plan(
+            remotes, area, bound=_file_bound(manifest), what=spec.name, account=self._read_account(),
+        )
         with tempfile.TemporaryDirectory(dir=self._tmp_dir()) as tmp:
             work = Path(tmp)
             staged: dict[str, Path] = {}
             rows: dict[str, int] = {}
+            geos: dict[str, dict[str, Any]] = {}
             digest = hashlib.sha256()
             for index, part in enumerate(parts, start=1):
                 found = found_by[id(part.remote)]
                 path = work / f"area-{index:06d}.parquet"
-                kept_rows = parquet_area.write([part], path, stage=stage)
-                if kept_rows:
+                wrote = parquet_area.write([part], path, stage=stage, account=self._read_account())
+                if wrote.rows:
                     staged[found.relpath] = path
-                    rows[found.relpath] = kept_rows
+                    rows[found.relpath] = wrote.rows
+                    geos[found.relpath] = wrote.geo
                     digest.update(f"{found.relpath} {_sha256_of(path)}\n".encode())
                 if items is not None:
                     items(index, len(parts))
@@ -433,16 +439,14 @@ class StorageAcquire:
                     discovery_source=discovery_source, description=f"The rows of {only.relpath} in {place}.",
                     row_count=rows[only.relpath], feature_count=rows[only.relpath],
                 )
-            parts_read = [staged[found.relpath] for found in kept]
-            geo, extent = parquet_area.combined_geo(parts_read, what=spec.name)
-            combined = combine_tables.combine(
-                spec, kept, stage=lambda found, _into, _index: staged[found.relpath],
-                tmp=work, dest=work / "combined.parquet", cancelled=cancelled, account=self._read_account(),
-            )
+            geo, extent = parquet_area.combined_geo([geos[found.relpath] for found in kept], what=spec.name)
             # The combined table, as GeoParquet whatever the combining wrote.
             dest = work / "dataset" / f"{spec.id}.parquet"
             dest.parent.mkdir()
-            parquet_area.with_geo(combined.path, dest, geo, extent)
+            combined = combine_tables.combine(
+                spec, kept, stage=lambda found, _into, _index: staged[found.relpath],
+                tmp=work, dest=dest, cancelled=cancelled, account=self._read_account(), geo=(geo, extent),
+            )
             discovery_source["fields"] = ",".join(spec.template.names)
             return self._install_path(
                 dest, dest.name, "parquet", title=title, discovery_source=discovery_source,
