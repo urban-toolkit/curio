@@ -154,7 +154,45 @@ def test_a_reads_header_names_its_account_then_the_owners_it_reads_for():
     assert accounts.read_for(None) == (None, [])
 
 
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("number, said", [
+    ("EMFILE", "cannot be prepared now"),
+    ("ENOMEM", "cannot be prepared now"),
+    ("EPERM", "is not ready for it"),
+])
+def test_a_run_whose_accounts_folder_cannot_be_prepared_now_says_so(tmp_path, monkeypatch, number, said):
+    """A run whose preparation of its account's folder meets an error of an
+    open that cannot be made now (``reads.CANNOT_OPEN_NOW``), out of open
+    files or out of memory, does not run, in words that say its account's
+    folder cannot be prepared now; one that meets another error, here one
+    of permission, in words that say the folder is not ready for it. Each
+    account runs as a system account of its own here, whatever the platform
+    (``runner.accounts_apply``)."""
+    import errno
+    from types import SimpleNamespace
+
+    from utk_curio.sandbox.isolation import runner, supervisor
+
+    code = getattr(errno, number)
+    error = OSError(code, os.strerror(code))
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_SHARED_DATA", str(tmp_path / "data"))
+    monkeypatch.setattr(runner, "accounts_apply", lambda config: True)
+    prepared = []
+
+    def prepare_account_work_dir(path, uid):
+        prepared.append(uid)
+        raise error
+
+    monkeypatch.setattr(supervisor, "prepare_account_work_dir", prepare_account_work_dir)
+
+    result = runner.execute_isolated(
+        "    return 1\n", "", "curio.builtin/python-computation", "",
+        launch_dir=str(tmp_path), save_dataset=False,
+        config=SimpleNamespace(exec_uid=4242, exec_gid=4242), user_key="41",
+    )
+
+    assert prepared == [2_000_041], prepared
+    assert result["stderr"] == f"This node did not run: its account's folder {said} ({error}).", result
 # The runs, on Linux as the CI image starts the sandbox
 # ---------------------------------------------------------------------------
 
