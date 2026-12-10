@@ -270,9 +270,9 @@ pytest utk_curio/sandbox/tests/
 
 #### Tests that need what one CI job has
 
-No test skips. A test that needs what only some runs have carries a marker,
-and a run that cannot give it that deselects it and writes it, with the reason,
-beside its JUnit as `<stem>.deselected.json`
+No test skips on CI: a test that needs what only some CI jobs have carries a
+marker, and a run that cannot give it that deselects it and writes it, with the
+reason, beside its JUnit as `<stem>.deselected.json`
 (`utk_curio/backend/tests/places.py`). The CI report fails a test that no job
 ran.
 
