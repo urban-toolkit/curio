@@ -519,7 +519,11 @@ class DatasetPreviewService:
         self, bundle_path: Path, row_limit: int, offset: int, item: dict[str, Any], *, account, owners=(),
     ) -> dict[str, Any]:
         """Every part's first page, each read for *account* and *owners*
-        (:meth:`_preview_one_part`)."""
+        (:meth:`_preview_one_part`), so its work grows with the parts the
+        bundle lists: at most 1,000 for a bundle imported from a zip
+        (``bundle_zip.MAX_BUNDLE_PARTS``), and for a node's output as many as
+        its ``bundle.json`` of at most 16 MiB lists
+        (``bundle._refuse_a_large_bundle_json``)."""
         try:
             spec = json.loads(bundle_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
