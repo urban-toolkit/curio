@@ -498,3 +498,77 @@ def test_an_add_whose_look_at_the_hand_over_cannot_be_made_now_says_so_and_asks_
     ), refused
     assert (asked, added) == ([], []), "a refused add asked the service or added a dataset"
     assert was == (0, 0, 0o755) and _owner_and_mode(folder) == was
+
+
+@pytest.mark.parametrize("path", ["a-thumbnail", "a-cache", "an-add"])
+def test_a_folder_the_pass_alone_hands_over_is_told_before_an_open_that_cannot_be_made_now(
+    confined, tmp_path, monkeypatch, path,
+):
+    """While the start's pass is not over, the folder of an account that is
+    the server's own and holds anything is the pass's alone to hand over: a
+    thumbnail's look-ups, a cache of a bucket collection's files and an add
+    of a service's images, each meeting an open that cannot be made now, out
+    of open files, as the walk to that folder starts, answer 503 in words
+    that say an account's files are not ready yet, the hand-over told before
+    that open. The cache fetches nothing, the add asks the service nothing,
+    and the folder stays the server's, as it was."""
+    import errno
+    from types import SimpleNamespace
+
+    from utk_curio.backend.app.discovery.application import cache_collection, media
+    from utk_curio.backend.app.discovery.application.service_acquire import ServiceAcquire
+    from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
+    from utk_curio.sandbox.isolation import exec_folders
+
+    _a_folder_of_the_servers_own()
+    _cached_file(KEY)
+    _the_pass_not_over()
+    folder = _media(KEY).parent
+    was = _owner_and_mode(folder)
+    failing, met, real_open_base = [], [], exec_folders.open_base
+
+    def open_base(*args, **kwargs):
+        if failing:
+            number = failing.pop()
+            met.append(os.fspath(args[0]))
+            raise OSError(number, os.strerror(number), os.fspath(args[0]))
+        return real_open_base(*args, **kwargs)
+
+    monkeypatch.setattr(exec_folders, "open_base", open_base)
+    done = []
+
+    def refused(call):
+        failing.append(errno.EMFILE)
+        return _refusal(call)
+
+    if path == "a-thumbnail":
+        found = media.Located(
+            dataset_id=COLLECTION, row=_row(), local=None, provider=None,
+            held=(KEY, ("objects", COLLECTION, f"{FILE_ID}.jpg")),
+        )
+        said = ("FolderBeingHandedOver", 503, f"This file cannot be read now: {HANDED_OVER_AS_IT_STARTS}.")
+        assert refused(lambda: media._cached(KEY, COLLECTION, _row(), None, to_draw=True)) == said
+        assert refused(lambda: media.thumbnail(SimpleNamespace(user_key=KEY), found)) == said
+    elif path == "a-cache":
+        dataset = _index(tmp_path, ["walks/a.mp4"])
+        said = ("FolderBeingHandedOver", 503, f"These files cannot be cached now: {HANDED_OVER_AS_IT_STARTS}.")
+        assert refused(lambda: cache_collection.cache(KEY, dataset, _Bucket(before=done.append))) == said
+    else:
+        def ask(manifest):
+            done.append(manifest.dir_name)
+            raise AssertionError(f"{manifest.dir_name} was asked")
+
+        acquirer = ServiceAcquire(
+            user_key=KEY, service_for=ask, find_held=lambda *_names: None,
+            install_bytes=lambda *args, **_kwargs: done.append(args),
+            install_path=lambda *args, **_kwargs: done.append(args),
+        )
+        manifest = load_source_manifest(SHIPPED_ROOT / SOURCE)
+        said = ("FolderBeingHandedOver", 503, f"Street-level images cannot be added now: {HANDED_OVER_AS_IT_STARTS}.")
+        assert refused(lambda: acquirer.acquire(manifest, "images", parameters=RECORDED)) == said
+    scratch = os.path.realpath(exec_folders.scratch_base(os.environ["CURIO_SHARED_DATA"]))
+    assert met and {os.path.realpath(at) for at in met} == {scratch}, (
+        f"the open that cannot be made now was met at {met}, not at {scratch}"
+    )
+    assert done == [], f"a refused {path} fetched, asked or added {done}"
+    assert was == (0, 0, 0o755) and _owner_and_mode(folder) == was
