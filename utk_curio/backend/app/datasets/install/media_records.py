@@ -62,11 +62,16 @@ def named_in_file(data_path, *, account=FOR_THE_REQUEST) -> Named:
     made for *account* as ``reads.read`` makes it. A file of another kind
     names none.
 
-    A read that could not be made now (``reads.not_made_now``), a sandbox
-    that could not be asked, and an open here that cannot be made now
+    A read that could not be made now (``reads.not_made_now``), a read that
+    ended without a result (``reads.ended_without_a_result``: its process
+    stopped past its time or memory budget, or its answer refused, one past
+    ``protocol.MAX_MANIFEST_BYTES`` among them), a sandbox that could not be
+    asked, and an open here that cannot be made now
     (``reads.cannot_open_now``) raise what they raised: the install, copy
-    or publish that asked fails, and can be made again. A file that cannot
-    be read for a reason of its own names none, and the log says so."""
+    or publish that asked fails, and the record :func:`write_record` keeps
+    stays as it was (``test_saved_rows_in_place.py``,
+    ``test_saved_rows_reads.py``). A file that cannot be read for a reason
+    of its own names none, and the log says so."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.util import saved_rows
@@ -85,7 +90,10 @@ def named_in_file(data_path, *, account=FOR_THE_REQUEST) -> Named:
                 return NOTHING_NAMED
             return _named(reads.read("media.refs", [path], {"format": "json"}, account=account))
     except Exception as exc:  # noqa: BLE001 - an output Curio cannot read names no file
-        if isinstance(exc, SandboxTransportError) or reads.not_made_now(exc) or reads.cannot_open_now(exc):
+        if (
+            isinstance(exc, SandboxTransportError) or reads.not_made_now(exc) or reads.cannot_open_now(exc)
+            or reads.ended_without_a_result(exc)
+        ):
             raise
         logger.warning("Could not read which files the rows of %s name", path, exc_info=True)
     return NOTHING_NAMED

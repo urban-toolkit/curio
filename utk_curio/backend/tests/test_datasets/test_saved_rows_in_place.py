@@ -225,6 +225,33 @@ def test_a_parquet_output_whose_text_lies_in_lists_is_read_by_a_read(app, tmp_pa
     assert recorded == {RUN}
 
 
+def _raises_and_keeps_the_last_record(tmp_path, monkeypatch, raised):
+    """With isolation on and each read raising *raised*, the record of a
+    saved output's JSON rows that name :data:`URL`, beside which an earlier
+    record lies, raises *raised* itself, and the earlier record is left as
+    it was."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.install import media_records
+
+    data = _output(tmp_path, "rows.json")
+    data.write_text(json.dumps([{"image": URL}]), encoding="utf-8")
+    record = media_records.record_path(data)
+    record.write_text(json.dumps({"folders": ["k" + "f" * 32]}), encoding="utf-8")
+    before = record.read_bytes()
+
+    def not_answered(*_args, **_kwargs):
+        raise raised
+
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    monkeypatch.setattr(reads, "read", not_answered)
+
+    with pytest.raises(type(raised)) as caught:
+        media_records.write_record(data)
+
+    assert caught.value is raised
+    assert record.read_bytes() == before
+
+
 @pytest.mark.parametrize("failure", ["the-sandbox-not-asked", "not-made-now"])
 def test_a_media_record_whose_read_cannot_be_made_now_raises_and_keeps_the_last_record(
     app, tmp_path, monkeypatch, failure,
@@ -234,32 +261,34 @@ def test_a_media_record_whose_read_cannot_be_made_now_raises_and_keeps_the_last_
     raise what the read raised, so the install, copy or publish that asked
     fails and can be made again; the record beside the rows is left as it
     was."""
-    from utk_curio.backend.app import reads
-    from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadRefused
 
-    data = _output(tmp_path, "rows.json")
-    data.write_text(json.dumps([{"image": URL}]), encoding="utf-8")
-    record = media_records.record_path(data)
-    record.write_text(json.dumps({"folders": ["k" + "f" * 32]}), encoding="utf-8")
-    before = record.read_bytes()
     if failure == "the-sandbox-not-asked":
         raised = SandboxTransportError({"error": "unreachable", "message": "The sandbox could not be reached."}, 503)
     else:
         raised = ReadRefused(503, "runner-unavailable", "No read slot is free now.")
+    _raises_and_keeps_the_last_record(tmp_path, monkeypatch, raised)
 
-    def not_now(*_args, **_kwargs):
-        raise raised
 
-    monkeypatch.setenv("CURIO_ISOLATION", "fork")
-    monkeypatch.setattr(reads, "read", not_now)
+@pytest.mark.parametrize("ended", ["read-stopped", "read-failed", "in-this-process"])
+def test_a_media_record_whose_read_ends_without_a_result_raises_and_keeps_the_last_record(
+    app, tmp_path, monkeypatch, ended,
+):
+    """With isolation on, a saved output's rows whose read ended without a
+    result (``reads.ended_without_a_result``), as the sandbox answers one
+    whose process it stopped past its time or memory budget, 500
+    ``read-stopped``, or whose answer it refused, 500 ``read-failed``, or
+    as this process raises one (``reads.ReadFailed``), raise what the read
+    raised, so the install, copy or publish that asked fails; the record
+    beside the rows is left as it was."""
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
-    with pytest.raises(type(raised)) as caught:
-        media_records.write_record(data)
-
-    assert caught.value is raised
-    assert record.read_bytes() == before
+    if ended == "in-this-process":
+        raised = ReadFailed("This read ended without a result.")
+    else:
+        raised = ReadRefused(500, ended, "This read ended without a result.")
+    _raises_and_keeps_the_last_record(tmp_path, monkeypatch, raised)
 
 
 #: Each copy's table, by its case: its columns, given the path of a frame in

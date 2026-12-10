@@ -1365,7 +1365,7 @@ class CatalogMutations:
         whatever becomes of its collections."""
         from utk_curio.backend.app.datasets.install import carry
         from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
-        from utk_curio.sandbox.reads import ReadRefused
+        from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
         user_key = self._paths._user_key()
         folder = carry.held(user_key, dataset_id)
@@ -1375,7 +1375,7 @@ class CatalogMutations:
             named = [cid for cid in carry.collections_named(folder, account=self._read_account())
                      if cid != dataset_id and carry.held(user_key, cid) is not None]
             listed = {ref.get("datasetId") for ref in self.installed.list_refs(dataflow_id)} if named else set()
-        except (OSError, ValueError, ReadRefused, SandboxTransportError):
+        except (OSError, ValueError, ReadFailed, ReadRefused, SandboxTransportError):
             logger.warning("Could not read which collections the rows of %s name", dataset_id, exc_info=True)
             return
         for collection_id in named:
@@ -1438,7 +1438,7 @@ class CatalogMutations:
         # each existing one now does (:meth:`_list_collections_named`).
         from utk_curio.backend.app.datasets.install import carry
         from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
-        from utk_curio.sandbox.reads import ReadRefused
+        from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
         folder = carry.held(user_key, dataset_id)
         if folder is not None:
@@ -1446,7 +1446,7 @@ class CatalogMutations:
                 for collection_id in carry.collections_named(folder, account=self._read_account()):
                     if collection_id != dataset_id and carry.held(user_key, collection_id) is not None:
                         dataset_defaults.add_to_dataset_defaults(user_key, collection_id)
-            except (OSError, ValueError, ReadRefused, SandboxTransportError):
+            except (OSError, ValueError, ReadFailed, ReadRefused, SandboxTransportError):
                 logger.warning("Could not read which collections the rows of %s name", dataset_id, exc_info=True)
 
         return {

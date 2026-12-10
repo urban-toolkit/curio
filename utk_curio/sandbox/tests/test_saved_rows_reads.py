@@ -5,7 +5,8 @@ own while isolation is on: a CSV or GeoJSON dataset's count
 (``media.refs``), and a copy's paths pointed at the account it goes into
 (``carry.paths``). The backend's process parses none of the rows, and each
 read answers as the same function answers with isolation off. A saved
-output's media URLs are read at the run's memory budget.
+output's media URLs are read at the run's memory budget, and a read of them
+whose answer is past the cap of a read's answer fails their record.
 
 Each test takes a sandbox whose isolation is on (``read_children`` in
 conftest.py), whose zygote notes what each child it forks reads. Names main
@@ -178,6 +179,40 @@ def test_a_saved_outputs_media_urls_are_read_in_a_child(read_children, monkeypat
     assert asked == ["media.refs"], asked
     assert read_children.reads() == ["media.refs"], "no child read the rows"
     assert isolated == in_process == media_records.Named(frozenset({RUN}), {COLLECTION: {FILE_ID}})
+
+
+def test_a_saved_outputs_media_urls_whose_answer_is_past_a_reads_cap_raise_and_keep_the_last_record(
+    read_children, monkeypatch,
+):
+    """With isolation on, a saved output's rows whose answer of the read
+    ``media.refs`` is past the cap of a read's answer
+    (``protocol.MAX_MANIFEST_BYTES``, lowered here to 64 bytes) end without a
+    result: the sandbox answers 500 ``read-failed``, and the record raises
+    what the read raised, so the install, copy or publish that asked fails;
+    the record beside the rows is left as it was. With the cap as it was,
+    the same rows are recorded."""
+    from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.sandbox.isolation import protocol
+    from utk_curio.sandbox.reads import ReadRefused
+
+    data = _a_saved_output(read_children.folder, "rows.json")
+    data.write_text(json.dumps([{"image": URL}]), encoding="utf-8")
+    record = media_records.record_path(data)
+    record.write_text(json.dumps({"folders": ["k" + "f" * 32]}), encoding="utf-8")
+    before = record.read_bytes()
+    _the_backends_isolation_on(monkeypatch)
+    cap = protocol.MAX_MANIFEST_BYTES
+    monkeypatch.setattr(protocol, "MAX_MANIFEST_BYTES", 64)
+
+    with pytest.raises(ReadRefused) as caught:
+        media_records.write_record(data)
+    kept = record.read_bytes()
+    monkeypatch.setattr(protocol, "MAX_MANIFEST_BYTES", cap)
+
+    assert (caught.value.status, caught.value.code) == (500, "read-failed"), caught.value
+    assert kept == before
+    assert media_records.write_record(data) == {RUN}
+    assert read_children.reads() == ["media.refs", "media.refs"], "no child read the rows"
 
 
 def test_a_copys_paths_are_pointed_in_a_child(read_children, monkeypatch):
