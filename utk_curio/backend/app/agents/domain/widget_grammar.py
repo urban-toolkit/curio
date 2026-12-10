@@ -362,8 +362,9 @@ def template_problems(written: list[dict], declared: list[dict], where: str) -> 
 def declares_none(raw: object) -> bool:
     """Whether *raw*, the widgets a content reply declares beside its code
     (``content.declared_widgets``), declares none: no ``widgets``, or an
-    empty list. A reply that declares none is judged on nothing, and reads no
-    template's widgets."""
+    empty list. A reply that declares none is judged on nothing, and none of
+    its readers reads its template's widgets for it: a Solve round, the plan's
+    Solve, and the ``node.content.write`` mint its write goes through."""
     return raw is None or raw == []
 
 

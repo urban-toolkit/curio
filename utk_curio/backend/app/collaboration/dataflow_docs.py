@@ -2203,10 +2203,10 @@ class Written(NamedTuple):
     #: writer read it: other code than the writer was handed (and than it
     #: wrote), so the writer's code did not land, nor, for a node *tied*
     #: names, its metadata; for a node *tied* names, a widget of a name the
-    #: writer adds, so nothing of its change landed; and, for a node *tied* or
-    #: *standing* names, its removal. A write to the file alone refuses only
-    #: nodes *tied* or *standing* names, the same way, each left as the file
-    #: holds it, or out (:func:`_without_doc`).
+    #: writer adds, so neither its code nor its metadata landed; and, for a
+    #: node *tied* or *standing* names, its removal. A write to the file alone
+    #: refuses only nodes *tied* or *standing* names, the same way, each left
+    #: as the file holds it, or out (:func:`_without_doc`).
     refused: tuple = ()
     #: The connections the writer drew that did not land: an end of each was
     #: a node someone removed before the write.

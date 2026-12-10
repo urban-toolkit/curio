@@ -656,7 +656,7 @@ def apply_dataflow(doc: Doc, base: dict, target: dict, *, checked: Iterable[str]
     code, a change of that metadata is refused, and the node's id is
     returned too, even where the writer left the code as it was; so is a
     tied node's change that adds a widget of a name the node took since
-    (:func:`tied_change_refused`), and one of a node *tied* or *standing*
+    (:func:`adds_a_taken_widget`), and one of a node *tied* or *standing*
     names that someone removed since, which stays out. A field of
     the dataflow *checked* names, such as its goal, changes the same way as
     code: only while the doc still holds *base*'s value. The names of those

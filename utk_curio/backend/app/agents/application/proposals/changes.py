@@ -25,8 +25,10 @@ state said (``writing``), for a tab no doc binds.
 
 The attachment keeps its changes (``changes``, the last :data:`CHANGES_KEPT`),
 each with what its Undo needs, and the turn carries each one's card (a part of
-type ``change``). Undo (:func:`undo`) is a person's change, by kind, through the
-history's checked writes:
+type ``change``). A change of a node's code or settings whose write is refused
+is not kept, and lets go of none kept before it (:func:`keep`). Undo
+(:func:`undo`) is a person's change, by kind, through the history's checked
+writes:
 
 * a node's code gets its before back, only while the node holds the agent's
   code (``history.write_code``);
@@ -69,6 +71,7 @@ import hashlib
 import json
 import time
 import uuid
+from typing import Callable
 
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
@@ -215,14 +218,20 @@ def new_change(tool: str, summary: str, **fields) -> dict:
             "summary": summary, "status": APPLIED, **fields}
 
 
-def keep(spec: dict, attachment_id: str | None, change: dict) -> None:
+def keep(spec: dict, attachment_id: str | None, change: dict) -> Callable[[], None]:
     """Keep *change* on the attachment that made it, in *spec*, which the
     change's own write writes. A change kept already, such as a plan landing
-    a step at a time, is kept as it is now, where it was."""
+    a step at a time, is kept as it is now, where it was. Returns what puts
+    the attachment's changes back as they were, for a write that is refused,
+    so nothing of it is the dataflow's: the change taken off, and the oldest
+    change, which keeping one more than :data:`CHANGES_KEPT` let go, kept
+    again."""
     record = attachments.get_attachment(spec, attachment_id) if attachment_id else None
     if record is None:
-        return
-    kept = [c for c in record.get("changes") or [] if isinstance(c, dict)]
+        return lambda: None
+    had = "changes" in record
+    was = record.get("changes")
+    kept = [c for c in was or [] if isinstance(c, dict)]
     at = next((i for i, c in enumerate(kept) if c.get("changeId") == change["changeId"]), None)
     if at is None:
         kept.append(change)
@@ -230,13 +239,13 @@ def keep(spec: dict, attachment_id: str | None, change: dict) -> None:
         kept[at] = change
     record["changes"] = kept[-CHANGES_KEPT:]
 
+    def put_back() -> None:
+        if had:
+            record["changes"] = was
+        else:
+            record.pop("changes", None)
 
-def forget(spec: dict, attachment_id: str | None, change_id: str) -> None:
-    """Take the change *change_id* off its attachment, in *spec*: its write
-    was refused, so nothing of it is the dataflow's."""
-    record = attachments.get_attachment(spec, attachment_id) if attachment_id else None
-    if record is not None and isinstance(record.get("changes"), list):
-        record["changes"] = [c for c in record["changes"] if not (isinstance(c, dict) and c.get("changeId") == change_id)]
+    return put_back
 
 
 def actor(user_key: str, spec: dict, loop_ctx: dict, what: str) -> dataflow_docs.Actor:

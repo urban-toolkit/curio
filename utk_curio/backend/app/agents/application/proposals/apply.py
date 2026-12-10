@@ -209,11 +209,11 @@ def land_content(user_key: str, project_id: str, loop_ctx: dict, spec: dict, pro
     change = agents_changes.new_change("node.content.write", proposal["summary"], nodeId=node_id,
                                        before=before, content=node["content"],
                                        **({"widgets": declared} if declared else {}))
-    agents_changes.keep(spec, attachment_id, change)
+    put_back = agents_changes.keep(spec, attachment_id, change)
 
     def _changed_meanwhile(_refused: tuple) -> None:
         restore()
-        agents_changes.forget(spec, attachment_id, change["changeId"])
+        put_back()
 
     written = dataflow_docs.write(user_key, project_id, spec, agents_changes.actor(user_key, spec, loop_ctx, "apply"),
                                   on_refused=_changed_meanwhile, tied=(node_id,))
@@ -291,10 +291,10 @@ def land_settings(user_key: str, project_id: str, loop_ctx: dict, spec: dict, pr
         "node.settings.write", proposal["summary"], nodeId=node_id, settings=settings, undo=undo_steps,
         basisAfter=agents_changes.settings_basis(node, settings),
     )
-    agents_changes.keep(spec, attachment_id, change)
+    put_back = agents_changes.keep(spec, attachment_id, change)
 
     def _removed_meanwhile(_refused: tuple) -> None:
-        agents_changes.forget(spec, attachment_id, change["changeId"])
+        put_back()
 
     written = dataflow_docs.write(user_key, project_id, spec, agents_changes.actor(user_key, spec, loop_ctx, "apply"),
                                   point={"kind": history.AGENT, "what": ""}, on_refused=_removed_meanwhile,
