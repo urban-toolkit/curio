@@ -1,7 +1,7 @@
 """Where the backend's process parses a file's contents, and what bounds each
-parse: :data:`ALLOWED` lists each function that refers to a reader of a
-file, with the number of references it holds, whose bytes they read and the
-constants of the caps that bound them.
+parse: :data:`ALLOWED` lists each function the scan finds referring to a
+reader of a file, with the number of references it holds, whose bytes they
+read and the constants of the caps it names for them.
 
 The scan starts from every function, class body and module body of
 ``utk_curio/backend/app`` and ``utk_curio/common``, their tests left out
