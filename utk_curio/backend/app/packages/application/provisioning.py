@@ -261,16 +261,19 @@ def provision_user_node_deps(
     or whose lock cannot be taken (:func:`holding_the_tree`), fails the
     install as pip failing does, ``PipInstallError``, and each caller answers
     as it does for a failed pip run: the catalog's add, a build's apply and
-    an owner's Apply take back what they did, the libraries dialog, which
-    makes and holds the tree itself (``libraries.install_user_library``),
-    answers 502, and the paths that keep a package's files
-    (:func:`provision_declared_deps`: an upload, the catalog route's install
-    and Update, the wizard's Save and install, a model's download) report it
-    as ``dependencyError``. ``test_user_node_envs.py``'s
-    ``TestALibraryFolderThatCannotBeMade`` and
+    an owner's Apply take back what they did, a repair of a package the
+    store holds (``store_install.install_to_store``) answers 502, the
+    libraries dialog, which makes and holds the tree itself
+    (``libraries.install_user_library``), answers 502, and the paths that
+    keep a package's files (:func:`provision_declared_deps`: an upload, the
+    catalog route's install and Update, the wizard's Save and install, a
+    model's download) report it as ``dependencyError``.
+    ``test_user_node_envs.py``'s ``TestALibraryFolderThatCannotBeMade`` and
     ``TestALibraryFolderWhoseLockCannotBeTaken`` show the catalog's add, a
-    build's apply and the dialog for both, and an upload for a tree that
-    cannot be made.
+    build's apply and the dialog for both, a repair for a lock that cannot
+    be taken, and an upload for a tree that cannot be made; the owner's
+    Apply and the other paths that keep a package's files are from reading
+    the code.
     """
     try:
         overlay = packages_backend_runtime.make_user_node_overlay_dir(user_key)
