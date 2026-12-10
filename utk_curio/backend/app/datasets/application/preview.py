@@ -62,7 +62,7 @@ def _json_page(
     file that holds more, and a page that holds more than
     :data:`MAX_PAGE_BYTES` of JSON (``reads.ReadRefused``, ``too-large``).
     The folder the page is written to is this process's own: one it cannot
-    make, for any reason, is refused as a read that cannot be made now, 503
+    make (an ``OSError``) is refused as a read that cannot be made now, 503
     ``runner-unavailable`` (``reads._made_here``), and so is the page when
     it cannot be opened now to be read back
     (``reads.made_file_opened_now``)."""
@@ -216,7 +216,7 @@ def _geo_page(
     when isolation is on. A page that holds more than :data:`MAX_PAGE_BYTES`
     of JSON is refused (``reads.ReadRefused``, ``too-large``), unparsed.
     The folder the page is written to is this
-    process's own: one it cannot make, for any reason, is refused as a read
+    process's own: one it cannot make (an ``OSError``) is refused as a read
     that cannot be made now, 503 ``runner-unavailable``
     (``reads._made_here``), and so is the page when it cannot be opened now
     to be read back (``reads.made_file_opened_now``)."""
@@ -252,7 +252,7 @@ def _first_rows_page(path: Path, limit: int, *, account, owners=()) -> list[dict
     of its own, when isolation is on. Rows that hold more than
     :data:`MAX_PAGE_BYTES` of JSON are refused (``reads.ReadRefused``,
     ``too-large``), unparsed. The folder they are written to is
-    this process's own: one it cannot make, for any reason, is refused as a
+    this process's own: one it cannot make (an ``OSError``) is refused as a
     read that cannot be made now, 503 ``runner-unavailable``
     (``reads._made_here``), and so are the rows when their file cannot be
     opened now to be read back (``reads.made_file_opened_now``)."""

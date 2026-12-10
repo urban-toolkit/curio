@@ -793,7 +793,7 @@ def _stage_with_companions(source: Path, folder: Path, *, for_a_read: bool = Fal
     (``catalog_helpers.files_read_beside``: a parquet's ``.decode.json``, a
     shapefile's ``.shx``, ``.dbf`` and ``.prj``). A file already staged is
     left as it is. For a read (*for_a_read*), *folder* is this server's own:
-    one it cannot make, for any reason, refuses the read as one that cannot
+    one it cannot make (an ``OSError``) refuses the read as one that cannot
     be made now, 503 ``runner-unavailable``, as the read's own folder is
     (``reads._read_in_a_child``)."""
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside

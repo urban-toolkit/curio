@@ -324,7 +324,7 @@ def _export_of(path: Path) -> tuple[bool, bytes]:
     """``(geo, payload)``: the file the read ``geo.geojson`` writes of the
     Parquet file at *path*, its GeoJSON when it answers that geopandas reads
     geospatial data there (*geo*), else its CSV. The folder it is written to
-    is this process's own: one it cannot make, for any reason, is refused as
+    is this process's own: one it cannot make (an ``OSError``) is refused as
     a read that cannot be made now, 503 ``runner-unavailable``
     (``reads._made_here``), and so is the file when it cannot be opened now
     to be read back (``reads.made_file_opened_now``)."""
