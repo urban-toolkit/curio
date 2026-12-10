@@ -868,10 +868,10 @@ class TestTheCardOffersWhatCanBeDone:
     @pytest.mark.parametrize("again", ["data", "not-made-now"])
     def test_a_link_whose_probe_could_not_be_made_now_is_probed_once_more(self, app, monkeypatch, again):
         """A link whose probe could not be made now, this process out of
-        open files, found nothing of the link: before its row is refused it
-        is probed once more, and a link that answers data this time
-        downloads through Direct URL. One whose probe cannot be made now
-        again is not offered, and is asked no more."""
+        open files, is probed once more before its row is refused, and a
+        link that answers data this time downloads through Direct URL. One
+        whose probe cannot be made now again is not offered, and is asked no
+        more."""
         _the_portals(monkeypatch)
         url = "https://files.example.org/api/v1/rows.json"
         unmade = {"status": "unreachable", "notMadeNow": True,

@@ -1625,7 +1625,7 @@ def _grounding_hints(user_key: str, project_id: str, loop_ctx: dict, verified: d
     when the run holds it; another agent's search for datasets when the
     run's agent offers it (:func:`_delegates_discovery`), else a URL
     verified this run when *verified* holds one; synthetic data; and how to
-    use the connection keys *secrets* names, six at most
+    use the run's saved connection keys, six at most
     (:func:`_grounding_context`)."""
     hints: list[str] = []
     if "catalog.search" in (loop_ctx.get("granted") or []):

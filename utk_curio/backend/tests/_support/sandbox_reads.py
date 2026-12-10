@@ -73,7 +73,7 @@ def files_sent_break_off(monkeypatch) -> None:
     in place of the backend's client answers it (:func:`answered_here`, or
     the test's own), breaks off after its first 8 bytes, as a stream cut
     short does: reading on raises ``requests``' error for it,
-    :data:`BROKEN_OFF`. Every other answer is as it was."""
+    :data:`BROKEN_OFF`. Other answers are as they were."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.execution import sandbox_client
 

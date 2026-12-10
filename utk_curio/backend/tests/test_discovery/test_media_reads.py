@@ -804,10 +804,10 @@ def test_a_thumbnail_whose_read_cannot_write_its_picture_answers_503(
     client, auth, app, discovery_dir, tmp_path, monkeypatch, isolation, error,
 ):
     """A thumbnail whose read drew its picture and cannot open or write the
-    file it writes it into, for any reason, out of open files or room or an
-    input or output error, answers 503 in words that say so, with isolation
-    on as with it off: that file is the read's own, and its failure says
-    nothing of the file drawn, which can be drawn later."""
+    file it writes it into, out of open files or room or an input or output
+    error, answers 503 in words that say so, with isolation on as with it
+    off: that file is the read's own, and the file drawn can be drawn
+    later."""
     import errno
 
     number = getattr(errno, error)

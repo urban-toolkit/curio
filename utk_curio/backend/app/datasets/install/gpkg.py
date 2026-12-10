@@ -101,8 +101,7 @@ def convert_gpkg_layers(gpkg_bytes: bytes, *, account) -> list[GpkgLayer]:
     that say so. A read refused 503, one that cannot be made now, its read
     inbox folder or the upload written there among them
     (``reads.converted_layers``), or a layer's read that meets an open that
-    cannot be made now (``imports.gpkg_layers``), is raised as it is, since
-    it says nothing of the file.
+    cannot be made now (``imports.gpkg_layers``), is raised as it is.
     """
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused

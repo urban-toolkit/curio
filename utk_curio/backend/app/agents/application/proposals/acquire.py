@@ -776,10 +776,10 @@ def _mint_row_acquirable(row: dict, roster: "_LazyRoster", budget=None) -> None:
       https URL the probe read as data, whose content type maps to a format the
       source accepts or which is a zip or a gzip the download unpacks, and
       whose ``resourceId`` is that same URL, so what is downloaded is what was
-      probed. A link whose probe could not be made now (``notMadeNow``),
-      which found nothing of it, is probed once more here, spending
-      *budget*, and the row's access is minted again from that probe
-      (:func:`_probed_again`).
+      probed. A link whose probe could not be made now (``notMadeNow``), a
+      verdict of this process rather than of the link, is probed once more
+      here, spending *budget*, and the row's access is minted again from
+      that probe (:func:`_probed_again`).
 
     A row with a plain link and no coordinate gets one minted here, after
     parsing, so it is never model-supplied and never meets the parser's length
@@ -879,14 +879,13 @@ def _source_describes(dir_name: str, resource_id: str, asker=None, lookups=None)
 def _probed_again(row: dict, url: str, budget=None) -> None:
     """Probe *row*'s link *url* once more when its last probe could not be
     made now (``notMadeNow``: this process was out of open files or memory,
-    or a socket it held was no longer connected), which found nothing of the
-    link, spending *budget*, the run's web budget, when one is given; then
-    mint what can be done with the row again from this probe, as
-    ``mint._mint_row_access`` mints it: its ``verification``, ``access`` and
-    ``accessWhy``, and a manual download's ``downloadSteps``. A probe that
-    cannot be made now again leaves its access unknown, and so does a
-    *budget* with no call left, which asks nothing and leaves the row as its
-    probe left it."""
+    or a socket it held was no longer connected), spending *budget*, the
+    run's web budget, when one is given; then mint what can be done with the
+    row again from this probe, as ``mint._mint_row_access`` mints it: its
+    ``verification``, ``access`` and ``accessWhy``, and a manual download's
+    ``downloadSteps``. A probe that cannot be made now again leaves its
+    access unknown, and so does a *budget* with no call left, with which the
+    link is not probed again and the row stays as its probe left it."""
     verification = row.get("verification")
     if not (isinstance(verification, dict) and verification.get("notMadeNow")):
         return

@@ -13,8 +13,11 @@ their write that carries its number refuses the read as one that cannot be
 made now, 503 (``reads.written_now``), while an error of the file imported
 keeps its answer. A layer whose read meets an open that cannot be made now,
 raised with its number (``reads.CANNOT_OPEN_NOW``), refuses the read the
-same way, so nothing is imported; a layer whose read fails for any other
-reason is left out, with a line in the log.
+same way, and no layer of the file is imported; a layer whose read fails
+otherwise is left out, with a line in the log (:func:`gpkg_layers`,
+:func:`osm_pbf_layers`; ``test_reads_in_the_sandbox.py``'s
+``test_an_import_whose_layer_cannot_be_read_now_answers_503_and_imports_nothing``
+and ``test_an_import_whose_layer_does_not_read_for_another_reason_leaves_it_out``).
 """
 from __future__ import annotations
 
@@ -44,9 +47,9 @@ def gpkg_layers(src, folder) -> list:
     is left out, and so is one whose read fails, which the log names, but
     for an open that cannot be made now, raised with its number
     (``reads.CANNOT_OPEN_NOW``), which refuses the read 503
-    (``reads.refusal_of``), since it says nothing of the layer. Refused 422
-    when the file's layers cannot be listed, for any reason, or none of
-    them is importable."""
+    (``reads.refusal_of``). Refused 422 when the file's layers cannot be
+    listed, whatever ``geo_open.layers`` raises, or none of them is
+    importable."""
     from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, geo_open, written_now
 
     try:
@@ -60,7 +63,7 @@ def gpkg_layers(src, folder) -> list:
             frame = geo_open.vector(src, layer=name, engine="pyogrio")
         except Exception as exc:  # noqa: BLE001 - skip a single unreadable layer
             if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
-                raise  # the read cannot be made now: nothing is imported
+                raise  # the read cannot be made now: no layer is imported
             logger.warning("Skipping unreadable GeoPackage layer %s", name, exc_info=True)
             continue
         if len(frame) == 0:
@@ -107,8 +110,8 @@ def osm_pbf_layers(src, folder) -> list:
     ``[(name, file, features, True)]``; a layer whose read fails is left
     out, with a debug line in the log, but an open that cannot be made now
     refuses the read 503, as it does in :func:`gpkg_layers`. Refused 422
-    when the file's layers cannot be listed, for any reason, or no layer
-    has features."""
+    when the file's layers cannot be listed, whatever ``geo_open.layers``
+    raises, or no layer has features."""
     from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, geo_open, written_now
 
     try:
@@ -124,7 +127,7 @@ def osm_pbf_layers(src, folder) -> list:
             gdf = geo_open.vector(src, layer=name, engine="pyogrio")
         except Exception as exc:  # noqa: BLE001 - skip a single unreadable layer
             if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
-                raise  # the read cannot be made now: nothing is imported
+                raise  # the read cannot be made now: no layer is imported
             logger.debug("Skipping unreadable OSM layer %s", name, exc_info=True)
             continue
         if len(gdf) == 0:
