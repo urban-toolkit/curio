@@ -304,8 +304,6 @@ def test_a_drop_whose_look_cannot_be_made_now_keeps_each_upload_of_a_folder_not_
     one after it: their folders, index rows, cached files and thumbnails
     stay, and the drop names both among those it left, each one's removal
     finding the folder not handed over as it opens it."""
-    import errno
-
     from utk_curio.backend.app.datasets.repositories import index as index_repo
     from utk_curio.backend.app.datasets.repositories import user_store
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
