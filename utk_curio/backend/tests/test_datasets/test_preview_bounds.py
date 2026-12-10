@@ -385,8 +385,9 @@ def test_a_bundle_zip_is_imported_when_the_bundle_json_kept_of_it_takes_at_most_
     unpacking reads, is kept with the ``bundle.json`` Curio writes of it,
     indented and naming its parts as they are stored. One whose kept
     ``bundle.json`` takes 16 MiB is imported; one whose kept one would take a
-    byte more is refused in words that say so, before anything is stored,
-    as a node's bundle is (``bundle._refuse_a_large_bundle_json``)."""
+    byte more is refused in words that say so, as a node's bundle is
+    (``bundle._refuse_a_large_bundle_json``), and the catalog keeps no bundle
+    of it."""
     from utk_curio.backend.app.datasets.install import bundle_zip
 
     _user, token = user_and_token

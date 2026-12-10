@@ -218,11 +218,13 @@ def not_copied_words(error: BaseException) -> str | None:
     not be made: :class:`FilesNotCopied`, an error raised from one, or an
     error in :func:`files_not_copied`'s words with status 500, or 409 where
     they say to try again (:class:`TryAgain`, or an account's folder not its
-    own yet), or 400 where they give the words of a manifest.json past
-    ``manifest.MAX_DATASET_MANIFEST_BYTES``, as the installer raises for any
-    other failure of its copy and as another backend process's answer comes
-    back (``owner_calls``). None for any other error, such as a dataset the
-    shared catalog no longer holds."""
+    own yet), as the installer raises for any other failure of its copy and
+    as another backend process's answer comes back (``owner_calls``), or 400
+    where they give the words of a manifest.json past
+    ``manifest.MAX_DATASET_MANIFEST_BYTES``, as such an answer comes back
+    (``test_a_copy_another_backend_process_refused_past_32_mib_keeps_its_words``).
+    None for any other error, such as a dataset the shared catalog no longer
+    holds."""
     from utk_curio.backend.app.datasets.domain.manifest import _past_the_cap
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
