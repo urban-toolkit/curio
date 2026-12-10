@@ -374,6 +374,61 @@ class TestPipAtApply:
         assert ran == []
         assert (elsewhere / "kept.txt").read_text(encoding="utf-8") == "kept\n"
 
+    def test_after_a_failed_rebuild_the_next_provision_builds_the_prior_versions_overlay_again(
+        self, tmp_curio, manifest_dict, monkeypatch,
+    ):
+        """A prior version with a backend part, whose Apply built its
+        handlers' library ``tinylib`` into its dependency overlay, then an
+        Apply of a build over it whose rebuild of that overlay fails in pip
+        (``backend_runtime.build_overlay``, which empties it first): 502, and
+        the prior version is put back without an overlay. The next provision
+        of the prior version, as ``/workflow-deps/install`` runs it
+        (``workflow_deps.install_workflow_deps``), builds it again."""
+        from pathlib import Path
+
+        from utk_curio.backend.app.packages.application import workflow_deps
+        from utk_curio.backend.app.packages.infrastructure import backend_runtime
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        fails = [False]
+
+        def _install(deps, target_dir, **kw):
+            if fails[0]:
+                raise pip_runner.PipInstallError("no wheel for tinylib")
+            for name in deps:
+                Path(target_dir, f"{name}.py").write_text("X = 1\n", encoding="utf-8")
+            return pip_runner.InstallReport(installed=sorted(deps), skipped=[])
+
+        monkeypatch.setattr(pip_runner, "install_python_deps_to_target", _install)
+        monkeypatch.setattr(pip_runner, "import_failures_in", lambda deps, path, interpreter=None: {})
+        entry = "def handle(payload):\n    return {'ok': True}\n"
+        prior = _stage_backend_build(manifest_dict, entry_src=entry, python_deps={"tinylib": "1.0.0"})
+        promote("guest", target="ai.test.demo@1", artifact_digest=prior)
+        confirm_registry_ready("guest", prior)
+        confirm_nodes_created("guest", prior)
+        base_digest = installed_package_digest("guest", "ai.test.demo@1")
+        overlay = backend_runtime.overlay_dir_for("guest", "ai.test.demo@1")
+        assert (overlay / "tinylib.py").is_file(), "the prior version's Apply built no overlay"
+        digest = _stage_backend_build(manifest_dict, entry_src=entry, python_deps={"tinylib": "1.0.0"},
+                                      version="1.1.0")
+        fails[0] = True
+
+        with pytest.raises(PromotionError) as exc:
+            promote("guest", target="ai.test.demo@1",
+                    artifact_digest=digest, base_digest=base_digest)
+
+        assert exc.value.status == 502
+        assert "restored: no wheel for tinylib" in str(exc.value), exc.value
+        assert load_journal("guest", digest)["status"] == "rolled-back"
+        assert installed_package_digest("guest", "ai.test.demo@1") == base_digest
+        assert not overlay.exists(), "the failed rebuild left an overlay"
+
+        fails[0] = False
+        provisioned = workflow_deps.install_workflow_deps("guest", ["ai.test.demo@1"])
+
+        assert provisioned["installedPackages"] == ["ai.test.demo@1"]
+        assert (overlay / "tinylib.py").is_file(), "the next provision of the prior version built no overlay"
+
 
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
@@ -557,7 +612,7 @@ class TestApplyUnderIsolation:
 
 
 def _stage_backend_build(manifest_dict, *, entry_src, python_deps=None,
-                         warm_python_kind=False, user_key="guest") -> str:
+                         warm_python_kind=False, user_key="guest", version="1.0.0") -> str:
     """A staged backend-bearing archive (dev/97 routing/probe tests)."""
     kinds = [{
         "id": "counter-kind", "label": "Counter", "category": "computation",
@@ -573,7 +628,7 @@ def _stage_backend_build(manifest_dict, *, entry_src, python_deps=None,
             "hasWidgets": False, "hasGrammar": False,
             "inputPorts": [], "outputPorts": [],
         })
-    manifest = manifest_dict(kinds=kinds, python_deps=python_deps)
+    manifest = manifest_dict(kinds=kinds, python_deps=python_deps, version=version)
     manifest["permissions"] = ["server-code"]
     manifest["backend"] = {"entry": "backend/handler.py",
                            "handlers": [{"name": "word-count",
@@ -686,6 +741,72 @@ class TestOverlayRoutingAndPostApplyProbe:
         journal = promote("guest", target="ai.test.demo@1", artifact_digest=digest)
         assert journal["status"] == "awaiting-activation"
         assert journal["overlay"]["libs"] == ["ovl-dep==1.0"]
+
+
+class TestARolledBackCreateLeavesNoBackendResidue:
+    """A create rolled back takes with its package what its Apply and its
+    handlers made: the dependency overlay the Apply built, the data folder
+    its handler's call wrote and the pin of its entry
+    (``promotion._rollback_locked``, ``backend_runtime.remove_backend_residue``),
+    whether the Apply rolls it back itself, as when its post-apply probe
+    fails, or a rollback comes after it."""
+
+    _ENTRY = "import ovl_dep\ndef handle(payload):\n    return {'x': ovl_dep.X}\n"
+
+    @pytest.fixture
+    def overlay_build(self, monkeypatch):
+        """The overlay's build, in place of pip's: a module ``ovl_dep`` in
+        the package's dependency overlay."""
+        from utk_curio.backend.app.packages.infrastructure import backend_runtime
+
+        def _build(user_key, dir_name, deps, on_line=None):
+            overlay = backend_runtime.overlay_dir_for(user_key, dir_name)
+            overlay.mkdir(parents=True, exist_ok=True)
+            (overlay / "ovl_dep.py").write_text("X = 1\n", encoding="utf-8")
+            return {"libs": ["ovl-dep==1.0"], "bytes": 8}
+
+        monkeypatch.setattr(backend_runtime, "build_overlay", _build)
+
+    def test_a_create_whose_post_apply_probe_fails_leaves_no_overlay_or_pin(
+            self, tmp_curio, manifest_dict, overlay_build):
+        from utk_curio.backend.app.packages.infrastructure import backend_runtime
+
+        digest = _stage_backend_build(manifest_dict, entry_src="import not_a_real_module\n" + self._ENTRY,
+                                      python_deps={"ovl-dep": "1.0"})
+
+        with pytest.raises(PromotionError) as exc:
+            promote("guest", target="ai.test.demo@1", artifact_digest=digest)
+
+        assert exc.value.status == 422
+        assert "restored" in str(exc.value), exc.value
+        assert load_journal("guest", digest)["status"] == "rolled-back"
+        assert not package_dir("guest", "ai.test.demo@1").exists()
+        assert not backend_runtime.overlay_dir_for("guest", "ai.test.demo@1").exists(), (
+            "the rolled-back create left the dependency overlay its Apply built")
+        assert backend_runtime.pinned_entry_digest("guest", "ai.test.demo@1") is None, (
+            "the rolled-back create left the pin of its entry")
+
+    def test_a_create_rolled_back_after_its_handler_ran_leaves_no_overlay_data_folder_or_pin(
+            self, tmp_curio, manifest_dict, overlay_build):
+        from utk_curio.backend.app.packages.application.backend_invoke import invoke_backend_handler
+        from utk_curio.backend.app.packages.infrastructure import backend_runtime
+
+        digest = _stage_backend_build(manifest_dict, entry_src=self._ENTRY, python_deps={"ovl-dep": "1.0"})
+        promote("guest", target="ai.test.demo@1", artifact_digest=digest)
+        called = invoke_backend_handler("guest", "ai.test.demo@1", "word-count", {})
+        assert called["reply"]["result"] == {"x": 1}, called
+        data = backend_runtime._data_dir("guest", "ai.test.demo@1")
+        assert data.is_dir(), "the handler's call made no data folder"
+
+        journal = rollback("guest", digest, "registry activation failed")
+
+        assert journal["status"] == "rolled-back", journal["rollback"]
+        assert not package_dir("guest", "ai.test.demo@1").exists()
+        assert not backend_runtime.overlay_dir_for("guest", "ai.test.demo@1").exists(), (
+            "the rolled-back create left the dependency overlay its Apply built")
+        assert not data.exists(), "the rolled-back create left the data folder its handler's call wrote"
+        assert backend_runtime.pinned_entry_digest("guest", "ai.test.demo@1") is None, (
+            "the rolled-back create left the pin of its entry")
 
 
 class TestWhereNodeCodeRunsConfined:
