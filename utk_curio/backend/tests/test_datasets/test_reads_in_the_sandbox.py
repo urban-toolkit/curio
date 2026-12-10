@@ -1421,7 +1421,7 @@ def test_an_import_whose_read_the_sandbox_answers_401_answers_502_in_the_clients
         posted.append(url.rsplit("/", 1)[-1])
         refused = requests.models.Response()
         refused.status_code = 401
-        refused._content = b"{}"
+        refused.raw = io.BytesIO(b"{}")
         return refused
 
     before = _catalog_ids(client, token)
