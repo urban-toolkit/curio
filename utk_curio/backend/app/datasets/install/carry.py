@@ -494,7 +494,7 @@ def _new_file(path, flags) -> int:
 
 def _replaced(path: Path, write, *, create: bool = True) -> None:
     """Write the file *path* as *write* writes into the file it is handed
-    open: a new file renamed over it, never a write into it, since a copy's
+    open: a new file renamed over it, not a write into it, since a copy's
     file may be a second name of its source's (``datasets/install/copy.py``).
     The file is :data:`_FILE_MODE`, and the folders that hold it, made where
     they are not there, ``0755`` by descriptor (``exec_folders.open_base``),
