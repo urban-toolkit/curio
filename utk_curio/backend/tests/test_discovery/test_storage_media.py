@@ -720,7 +720,6 @@ class TestDerivedFiles:
         everything, what went already taken as removed."""
         from pathlib import Path
 
-        from utk_curio.backend.app.datasets.application.mutations import MEDIA_NOT_REMOVED
         from utk_curio.backend.app.datasets.repositories import index as index_repo
         from utk_curio.backend.app.discovery.infrastructure import media_dirs
         from utk_curio.sandbox.isolation import exec_folders
@@ -753,7 +752,10 @@ class TestDerivedFiles:
 
         refused = client.delete(f"/api/datasets/{dataset['id']}", headers=auth)
 
-        assert (refused.status_code, refused.get_json()) == (503, {"error": MEDIA_NOT_REMOVED})
+        assert refused.status_code == 503, refused.get_data(as_text=True)
+        from utk_curio.backend.app.datasets.application.mutations import MEDIA_NOT_REMOVED
+
+        assert refused.get_json() == {"error": MEDIA_NOT_REMOVED}
         assert failed == [dataset["id"]], "no removal of what Curio made from it failed"
         assert Path(dataset["path"]).is_file(), "its data file went"
         assert index_repo.get_by_dir(str(user.id), folder_name) is not None, "its row went"
