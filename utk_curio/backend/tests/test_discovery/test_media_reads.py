@@ -318,6 +318,28 @@ def _the_picture_not_opened(patched, how, number) -> None:
         patched.setattr(Path, "read_bytes", read_bytes)
 
 
+def _its_copy_not_written(patched, number) -> None:
+    """The copy this process keeps of the picture a thumbnail's read drew
+    (``reads.read``'s *into*, :data:`KEPT_PICTURE`) is opened, and each
+    write of it meets the error *number*; every other file is opened as it
+    was. *patched* takes this back."""
+    import builtins
+
+    from utk_curio.backend.app import reads as backend_reads
+
+    class Unwritten(io.BytesIO):
+        def write(self, _data):
+            raise OSError(number, os.strerror(number))
+
+    def opened(path, *args, **kwargs):
+        if os.path.basename(os.fspath(path)) == KEPT_PICTURE:
+            return Unwritten()
+        return builtins.open(path, *args, **kwargs)
+
+    # The module's own name is looked up before the builtin.
+    patched.setattr(backend_reads, "open", opened, raising=False)
+
+
 # ── thumbnails ─────────────────────────────────────────────────────────────
 
 
@@ -493,14 +515,16 @@ def test_a_thumbnail_whose_read_cannot_be_made_here_now_answers_503(
     assert "cannot be drawn now" in res.get_data(as_text=True), res.data[:300]
 
 
-@pytest.mark.parametrize("how", PICTURE_NOT_OPENED)
+@pytest.mark.parametrize("how", ("no-descriptor-for-the-picture", "no-descriptor-to-read-it-back"))
 def test_a_thumbnail_whose_picture_cannot_be_opened_for_a_reason_of_its_own_answers_415(
     client, auth, app, discovery_dir, tmp_path, monkeypatch, how,
 ):
-    """With isolation off, a thumbnail whose picture, or the copy this
-    process keeps of it, cannot be opened for a reason of its own, an input
-    or output error, answers 415, as a picture that could not be drawn: only
-    an open that cannot be made now answers 503."""
+    """With isolation off, a thumbnail whose picture cannot be opened for a
+    reason of its own, an input or output error, to be copied here or, once
+    copied, to be read back, answers 415, as a picture that could not be
+    drawn: only an open that cannot be made now answers 503. The copy itself
+    is the server's own, and any error of its making answers 503
+    (``test_a_thumbnail_whose_copy_of_its_picture_cannot_be_made_here_answers_503``)."""
     import errno
 
     dataset, row = _a_collection(
@@ -513,6 +537,46 @@ def test_a_thumbnail_whose_picture_cannot_be_opened_for_a_reason_of_its_own_answ
 
     assert res.status_code == 415, res.data[:300]
     assert os.strerror(errno.EIO) in res.get_data(as_text=True), res.data[:300]
+
+
+#: Where the copy this process keeps of the picture a thumbnail's read drew
+#: (``reads.read``'s *into*) meets an error: its open, an input or output
+#: error, or its write, out of room or an input or output error.
+COPY_NOT_MADE = (("its-open", "EIO"), ("its-write", "ENOSPC"), ("its-write", "EIO"))
+
+
+@pytest.mark.parametrize("isolation", ["on", "off"])
+@pytest.mark.parametrize("where, error", COPY_NOT_MADE)
+def test_a_thumbnail_whose_copy_of_its_picture_cannot_be_made_here_answers_503(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, isolation, where, error,
+):
+    """A thumbnail whose read drew its picture, and whose copy of that
+    picture this process keeps cannot be opened or written, for any reason,
+    out of room or an input or output error, answers 503 in words that say
+    so, with isolation on as with it off: that copy is the server's own, and
+    its failure says nothing of the file, which can be drawn later."""
+    import errno
+
+    number = getattr(errno, error)
+    dataset, row = _a_collection(
+        client, auth, discovery_dir, tmp_path / "f", "images", {"files/green.png": _a_picture()},
+    )
+    if isolation == "on":
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        sandbox_reads.answered_here(monkeypatch)
+    else:
+        monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    if where == "its-open":
+        _the_picture_not_opened(monkeypatch, "no-descriptor-for-its-copy", number)
+    else:
+        _its_copy_not_written(monkeypatch, number)
+
+    res = _thumbnail(client, auth, dataset, row)
+
+    assert res.status_code == 503, res.data[:300]
+    words = res.get_json()["error"]
+    assert "cannot be drawn now: What this read made could not be copied here" in words, words
+    assert os.strerror(number) in words, words
 
 
 def _a_derived_picture(client, auth, discovery_dir, folder, user) -> dict:
