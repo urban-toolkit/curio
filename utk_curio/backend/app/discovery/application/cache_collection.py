@@ -96,8 +96,11 @@ def objects_dir(user_key: str, dataset_id: str, *, create: bool = True) -> Path:
     (``media_dirs.media_folder``), but in the folder of an account the
     server's start has not handed to its system account yet
     (``exec_folders.NotHandedOver``), where nothing is made: no run of the
-    account runs until the start hands it over
-    (``exec_folders.settle_account_folder``)."""
+    account runs until the start hands it over, for a run's preparation
+    (``exec_folders.prepare_account_work``) is refused there as this is:
+    by ``exec_folders.settle_account_folder`` in a folder of another owner,
+    and by ``exec_folders._left_to_the_pass`` in one of the server's own
+    that holds anything while the start's pass is not over."""
     from utk_curio.sandbox.isolation import exec_folders
 
     if create:
