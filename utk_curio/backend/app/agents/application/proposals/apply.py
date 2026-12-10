@@ -186,17 +186,25 @@ def _writer(user_key: str, spec: dict, loop_ctx: dict) -> str | None:
 
 
 def land_content(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict):
-    """``node.content.write``, landed: one node's code, nothing else, as the
+    """``node.content.write``, landed: one node's code, and the widgets a
+    Solve's code declares beside it (``widgets``), nothing else, as the
     agent's change. Refused when the node took other code after the mint read
-    it, the check a person's put-back has: the node keeps its code."""
+    it, the check a person's put-back has: the node keeps its code, and the
+    widgets land only with the code, in the same write (``tied``). The change
+    keeps the widgets it added, which its Undo takes back out."""
     attachment_id = loop_ctx.get("attachment_id")
     node_id = proposal["nodeId"]
     node = _node_in(spec, node_id)
     before = node.get("content") or ""
     node["content"] = proposal.get("content", "")
+    added = [dict(widget) for widget in proposal.get("widgets") or []]
+    if added:
+        metadata = node.get("metadata") or {}
+        node["metadata"] = {**metadata, "widgets": [*(metadata.get("widgets") or []), *added]}
     restore = _resolve_plan_ledger(spec, node_id)
     change = agents_changes.new_change("node.content.write", proposal["summary"], nodeId=node_id,
-                                       before=before, content=node["content"])
+                                       before=before, content=node["content"],
+                                       **({"widgets": added} if added else {}))
     agents_changes.keep(spec, attachment_id, change)
 
     def _changed_meanwhile(_refused: tuple) -> None:
@@ -204,7 +212,7 @@ def land_content(user_key: str, project_id: str, loop_ctx: dict, spec: dict, pro
         agents_changes.forget(spec, attachment_id, change["changeId"])
 
     written = dataflow_docs.write(user_key, project_id, spec, agents_changes.actor(user_key, spec, loop_ctx, "apply"),
-                                  on_refused=_changed_meanwhile)
+                                  on_refused=_changed_meanwhile, tied=(node_id,) if added else ())
     if written.refused:
         return "refused", agent_text.message("change.changed-meanwhile", node_id=repr(node_id)), None
     writer = _writer(user_key, spec, loop_ctx)

@@ -2265,7 +2265,8 @@ def write(user_key: str, project_id: str, spec: Live, actor: Actor, *,
           point: Optional[dict] = None,
           backfilled: Iterable[str] = (),
           checked: Iterable[str] = (),
-          on_kept: Optional[Callable[[tuple], None]] = None) -> Written:
+          on_kept: Optional[Callable[[tuple], None]] = None,
+          tied: Iterable[str] = ()) -> Written:
     """Write what a writer changed in *spec*, which :func:`live` handed it,
     since then (or since its last write): one short transaction on the
     dataflow's doc, *actor* its origin, under the spec lock (unless this
@@ -2277,8 +2278,10 @@ def write(user_key: str, project_id: str, spec: Live, actor: Actor, *,
       was handed (the check Undo uses). Otherwise the doc keeps its own and the
       node is in :attr:`Written.refused`; *on_refused*, given, is called with
       those ids before the file is written, so the writer can say so in the
-      sections it writes beside the doc. Any other change lands as a person's
-      does.
+      sections it writes beside the doc. The metadata of a node *tied* names,
+      its widgets among it, lands only with that node's code, in the same
+      transaction: refused, the node keeps both. Any other change lands as a
+      person's does.
     * A connection the writer drew lands only where the doc still holds both
       its ends, checked in the same transaction: one to a node someone
       removed after the writer read the dataflow is taken out there, and is
@@ -2336,7 +2339,7 @@ def write(user_key: str, project_id: str, spec: Live, actor: Actor, *,
         return spec.written
     attachments = _attachments_of(spec.base)
     written = _write(user_key, project_id, spec.base, spec, actor, on_refused=on_refused, on_dropped=on_dropped,
-                     point=point, backfilled=backfilled, checked=checked, on_kept=on_kept)
+                     point=point, backfilled=backfilled, checked=checked, on_kept=on_kept, tied=tied)
     spec.base = copy.deepcopy(_writable(spec))
     spec.written = written
     if written.wrote:
@@ -2554,9 +2557,11 @@ def _write(user_key: str, project_id: str, base: dict, mine, actor: Actor, *,
            on_dropped: Optional[Callable[[tuple], None]] = None,
            history: Optional[dict] = None, point: Optional[dict] = None,
            backfilled: Iterable[str] = (), checked: Iterable[str] = (),
-           on_kept: Optional[Callable[[tuple], None]] = None) -> Written:
+           on_kept: Optional[Callable[[tuple], None]] = None, tied: Iterable[str] = ()) -> Written:
     """What :func:`write` and :func:`put` write: the change from *base* to
-    *mine*, under the spec lock. A connection it leaves pointing at a node
+    *mine*, under the spec lock, the nodes *tied* names as :func:`write`
+    says. A write to the file alone (:func:`_without_doc`) takes each node
+    whole, its code with its metadata. A connection it leaves pointing at a node
     the doc no longer holds, one it draws or one a tab drew to a node it
     removes, is taken out in its own transaction
     (:func:`_drop_dangling_connections`). Refused in a process that does not
@@ -2600,7 +2605,7 @@ def _write(user_key: str, project_id: str, base: dict, mine, actor: Actor, *,
                     with entry.doc.transaction(origin=actor):
                         refused = tuple(doc_mapping.apply_dataflow(
                             entry.doc, doc_mapping.owned(_dataflow_of(base)),
-                            doc_mapping.owned(_dataflow_of(theirs)), checked=checked, kept=kept,
+                            doc_mapping.owned(_dataflow_of(theirs)), checked=checked, kept=kept, tied=tied,
                         ))
                         # Checked again here, under the doc's lock, by the rule a
                         # tab's change meets: a node removed after the writer read

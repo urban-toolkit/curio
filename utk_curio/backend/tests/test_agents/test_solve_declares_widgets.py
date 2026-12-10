@@ -40,7 +40,6 @@ from utk_curio.backend.tests.test_agents.test_agent_changes import (
     _tail,
     _undo,
 )
-from utk_curio.backend.tests.test_agents.test_routes_solve import TestStreamedSolve
 from utk_curio.backend.tests.test_agents.test_scenario_duplicate import (
     CROWN_HEIGHTS,
     DAYS_PLOT,
@@ -213,13 +212,21 @@ def _sandbox(monkeypatch, fails: str | None = None) -> list:
     return codes
 
 
+def _events(response) -> list[tuple[str, dict]]:
+    """A streamed Solve's events, read as test_routes_solve reads them, its
+    class imported here so this module collects none of its tests."""
+    from utk_curio.backend.tests.test_agents.test_routes_solve import TestStreamedSolve
+
+    return TestStreamedSolve()._sse_events(response)
+
+
 def _row_solve(client, token, ctx) -> dict:
     """The plan's row Solve of the height step (validate-node, as Build &
     validate runs a row): its last event's payload."""
     r = client.post(f"/api/agents/projects/{ctx['project']}/attachments/{ctx['att']}/validate-node",
                     json={"nodeId": ctx["tower"]}, headers=_auth(token))
     assert r.status_code == 200, r.get_json()
-    events = TestStreamedSolve()._sse_events(r)
+    events = _events(r)
     assert events[-1][0] == "done", events[-1]
     return events[-1][1]
 
@@ -240,7 +247,7 @@ def _solve_this_node(client, token, ctx) -> dict:
     r = client.post(f"/api/agents/projects/{ctx['project']}/attachments/{att}/solve-node",
                     json={"nodeId": ctx["tower"]}, headers=_auth(token))
     assert r.status_code == 200, r.get_json()
-    events = TestStreamedSolve()._sse_events(r)
+    events = _events(r)
     assert events[-1][0] == "done", events[-1]
     return events[-1][1]
 
@@ -351,17 +358,17 @@ class TestTheRowsSolveDeclaresItsWidget:
 
         user, token = user_and_token
         ctx = _after_qwens_turn(client, user, token, monkeypatch)
-        upside_down = {**TOWER_HEIGHT, "options": {"min": 200, "max": 10, "units": "m"}}
+        upside_down = {**TOWER_HEIGHT, "type": "slider", "options": {"min": 200, "max": 10, "units": "m"}}
         words = check_widget_def(widget_with_default(upside_down))
         assert words
-        asked = _builder_writes(monkeypatch, [_declaring(QWEN_CODE, upside_down), _declaring(QWEN_CODE, TOWER_HEIGHT)])
+        _builder_writes(monkeypatch, [_declaring(QWEN_CODE, upside_down), _declaring(QWEN_CODE, TOWER_HEIGHT)])
         codes = _sandbox(monkeypatch)
         done = _row_solve(client, token, ctx)
 
         assert (done["verdict"], done["rounds"]) == ("pass", 2), done.get("attempts")
         assert [a["kind"] for a in done["attempts"]] == ["widgets", "executed"], done["attempts"]
+        assert words in done["attempts"][0]["detail"], done["attempts"][0]
         assert len([c for c in codes if "tower_height" in c]) == 1, codes
-        assert words in _correction(asked, 2)
         assert _widgets(_step(client, token, ctx)) == [TOWER_HEIGHT]
 
     def test_a_declaration_of_a_widget_the_node_holds_is_refused_and_the_code_reads_the_one_it_holds(
@@ -377,7 +384,7 @@ class TestTheRowsSolveDeclaresItsWidget:
                 if node["id"] == ctx["tower"]:
                     node.setdefault("metadata", {})["widgets"] = [dict(held)]
         _person_writes(user, ctx["project"], give_it)
-        asked = _builder_writes(monkeypatch, [_declaring(QWEN_CODE, TOWER_HEIGHT), QWEN_CODE])
+        _builder_writes(monkeypatch, [_declaring(QWEN_CODE, TOWER_HEIGHT), QWEN_CODE])
         codes = _sandbox(monkeypatch)
         done = _row_solve(client, token, ctx)
 
@@ -385,7 +392,7 @@ class TestTheRowsSolveDeclaresItsWidget:
         # Round 2 reads the one it holds, at the person's value.
         assert (done["verdict"], done["rounds"]) == ("pass", 2), done.get("attempts")
         assert [a["kind"] for a in done["attempts"]] == ["widgets", "executed"], done["attempts"]
-        assert "holds a widget of that name already" in _correction(asked, 2)
+        assert "holds a widget of that name already" in done["attempts"][0]["detail"], done["attempts"][0]
         ran = [c for c in codes if "tower_height" in c]
         assert len(ran) == 1 and "tower_height = 70" in ran[0], ran
         step = _step(client, token, ctx)
@@ -510,7 +517,7 @@ class TestWhatADeclarationMayHold:
         entry = self._roster_entry(client, user, token, MAP_EDITOR)
         assert not entry.get("hasWidgets")
         assert mint.content_widgets(entry, [dict(TOWER_HEIGHT)], [], []) == (
-            [], [agent_text.message("mint.widgets-not-held", label=entry.get("label") or entry["id"])],
+            [], [agent_text.message("solve.widgets-not-held", label=entry.get("label") or entry["id"])],
         )
 
     def test_a_python_step_takes_a_new_widget_and_refuses_a_name_it_holds_and_one_past_the_bound(

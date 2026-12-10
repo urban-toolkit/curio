@@ -444,9 +444,22 @@ def marked_undone(record: dict, change_id: str, typed: list[dict]) -> None:
 
 
 def _undo_content(user_key, project_id, attachment_id, change, by, label) -> list[dict]:
+    """The code the change wrote goes, and the node takes back the code it
+    held before, while it still holds what the change wrote. The widgets the
+    change added with its code (``widgets``) go with it, in the same write,
+    and only while each is as the change wrote it, its value among it:
+    otherwise nothing is undone, naming who changed the node."""
+    added = [widget for widget in change.get("widgets") or [] if isinstance(widget, dict)]
+    node = _node(agents_spec_reads._live_spec_or_404(user_key, project_id), change["nodeId"]) if added else None
+    if node is not None:
+        metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
+        held = {widget["name"]: widget for widget in normalize_widgets(metadata.get("widgets"))}
+        if any(held.get(widget["name"]) != widget for widget in normalize_widgets(added)):
+            raise _refused(_last_by(user_key, project_id, change["nodeId"]))
     try:
         history.write_code(user_key, project_id, by, change["nodeId"], expect=change["content"],
-                           code=change["before"], label=label)
+                           code=change["before"], label=label,
+                           drop_widgets=tuple(widget.get("name") for widget in added))
     except history.HistoryError as exc:
         raise AgentServiceError(str(exc), exc.status) from exc
     # The node's history in the tab names the entry as the server's does.

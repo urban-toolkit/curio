@@ -344,7 +344,7 @@ params.content exceeds the content size bound
 ## mint.content-references
 
 {problems}
-Nothing was written. A value another node gives arrives on the input circle its edge reaches (input_0, input_1, ...): read it there, since a widget's chip names only a widget of this node and node.content.write declares none. Otherwise use a widget or selection tag this node has, or ask the user to add one in the node's Widgets tab. A scenario chip goes in the spec of the chart or map that draws it.
+Nothing was written. A value another node gives arrives on the input circle its edge reaches (input_0, input_1, ...): read it there, since a widget's chip names only a widget of this node. Otherwise use a widget or selection tag this node has. A new widget comes with code its node's Solve writes, which declares it, or with a plan's or node.create's "widgets". A scenario chip goes in the spec of the chart or map that draws it.
 
 ## mint.create-references
 
@@ -366,6 +366,14 @@ a new {label} node, {node_id}, is on the canvas, for everyone in the dataflow; t
 ## change.plan-landed
 
 the plan is on the canvas, for everyone in the dataflow; the user can undo it from this chat: {result}
+
+## change.plan-no-widgets
+
+None of its new nodes holds a widget.
+
+## change.plan-widgets
+
+Its new nodes hold these widgets and no others: {widgets}.
 
 ## change.changed-meanwhile
 
@@ -1866,6 +1874,23 @@ This node is pinned to the dashboard, which carries only saved outputs, so its s
 ## solve.attempt-code-truncated
 
 … [truncated: the attempt's code exceeded the trail's bound]
+
+## solve.widgets-refused
+
+{problems}
+Nothing ran. Declare each widget the code reads that this node does not hold: answer with one JSON object whose "content" is the code and whose "widgets" lists each such widget as a plan declares one (name, type, label, default, options), and keep each [!! name !!] in the code. A widget this node holds is read by its name and never declared again.
+
+## solve.widget-undeclared
+
+[!! {widget} !!]: this node holds no widget named {widget}, and your reply declares none
+
+## solve.widget-held
+
+{where} ({widget}): this node holds a widget of that name already, which its code reads as [!! {widget} !!]; leave it out of "widgets"
+
+## solve.widgets-not-held
+
+widgets: a {label} node holds no widgets: it has no Widgets tab, so its code reads none. Answer with the code alone, and read a value it needs from one of its input circles or write it in the code
 
 ## solve.url-evidence-composed
 

@@ -3,9 +3,11 @@
 A node's widgets are named values the user sets in its Widgets tab; its code
 places each one as a ``[!! name !!]`` reference, which a run replaces with the
 value. They are stored at ``metadata.widgets``. An agent declares them on a
-planned node (``dataflow.plan.write``) or a created one (``node.create``), and
-each declaration is checked here, so a wrong one comes back to the model as an
-error it can fix. It changes the values of a node already on the canvas
+planned node (``dataflow.plan.write``), a created one (``node.create``), or
+beside the code a ``node.content.generate`` run writes for a node on the
+canvas, a Solve's among them, which lands with them (``mint.content_widgets``),
+and each declaration is checked here, so a wrong one comes back to the model
+as an error it can fix. It changes the values of a node already on the canvas
 (``node.settings.write``) by name, each checked as the Widgets tab checks a
 value the user sets (:func:`parse_values`). A run would only drop it (``normalize_widgets``), and the
 code's reference would then fail as naming no widget.

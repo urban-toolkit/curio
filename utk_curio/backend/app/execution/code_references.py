@@ -509,6 +509,13 @@ def selection_names_in(code: object) -> list[str]:
     return _names_of_kind_in(code, "selection")
 
 
+def widget_names_in(code: object) -> list[str]:
+    """The names of the widgets *code* reads, each once, in order: each
+    ``[!! name !!]`` that names a widget by a name a widget can have
+    (:data:`WIDGET_NAME_RE`)."""
+    return [name for name in _names_of_kind_in(code, "widget") if WIDGET_NAME_RE.match(name)]
+
+
 def reference_text(inner: str) -> str:
     """The text of a reference to *inner*; ``referenceText`` in ``codeReferences.ts``."""
     return f"[!! {inner} !!]"
