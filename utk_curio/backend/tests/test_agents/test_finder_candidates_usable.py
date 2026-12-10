@@ -865,6 +865,59 @@ class TestTheCardOffersWhatCanBeDone:
         assert (row.get("sourceId"), row.get("resourceId"), row.get("acquirable")) == (DIRECT_URL, url, True), row
         assert described == [], described
 
+    @pytest.mark.parametrize("again", ["data", "not-made-now"])
+    def test_a_link_whose_probe_could_not_be_made_now_is_probed_once_more(self, app, monkeypatch, again):
+        """A link whose probe could not be made now, this process out of
+        open files, found nothing of the link: before its row is refused it
+        is probed once more, and a link that answers data this time
+        downloads through Direct URL. One whose probe cannot be made now
+        again is not offered, and is asked no more."""
+        _the_portals(monkeypatch)
+        url = "https://files.example.org/api/v1/rows.json"
+        unmade = {"status": "unreachable", "notMadeNow": True,
+                  "detail": "[Errno 24] Too many open files", "checkedAt": "now"}
+        probes: list = []
+
+        def _probe(probed, **kwargs):
+            probes.append(probed)
+            return dict(_FETCHED_JSON["verification"] if again == "data" else unmade)
+
+        monkeypatch.setattr(verify, "verify_external_source", _probe)
+        row = {"name": "Rows", "sourceType": "portal", "url": url, "verification": dict(unmade),
+               "access": verify.ACCESS_UNKNOWN}
+        with app.app_context():
+            acquire._mint_row_acquirable(row, agents_roster._LazyRoster(_with_direct_url(CHICAGO_SOURCE)), None)
+
+        offered = (DIRECT_URL, url, True) if again == "data" else (None, None, None)
+        assert (row.get("sourceId"), row.get("resourceId"), row.get("acquirable")) == offered, row
+        assert probes == [url], probes
+        assert row["access"] == (verify.ACCESS_FETCHABLE if again == "data" else verify.ACCESS_UNKNOWN), row
+
+    @pytest.mark.parametrize("probe", ["answered", "no-call-left"])
+    def test_a_link_is_not_probed_again_once_its_probe_answered_or_no_call_is_left(self, app, monkeypatch, probe):
+        """The guard of the one above: a link whose probe answered, here a
+        404, is not probed again, and neither is one whose probe could not be
+        made now once the run's web budget has no call left, which keeps
+        what its probe said. Neither row is offered."""
+        _the_portals(monkeypatch)
+        url = "https://files.example.org/api/v1/rows.json"
+        said = (
+            {"status": "http-error", "httpStatus": 404, "detail": "the endpoint answered 404", "checkedAt": "now"}
+            if probe == "answered" else
+            {"status": "unreachable", "notMadeNow": True, "detail": "[Errno 24] Too many open files", "checkedAt": "now"}
+        )
+        probes: list = []
+        monkeypatch.setattr(verify, "verify_external_source", lambda probed, **kwargs: probes.append(probed) or {})
+        row = {"name": "Rows", "sourceType": "portal", "url": url, "verification": dict(said),
+               "access": verify.ACCESS_UNKNOWN}
+        budget = None if probe == "answered" else egress.CallBudget(0)
+        with app.app_context():
+            acquire._mint_row_acquirable(row, agents_roster._LazyRoster(_with_direct_url(CHICAGO_SOURCE)), budget)
+
+        assert probes == [], probes
+        assert (row.get("sourceId"), row.get("resourceId"), row.get("acquirable")) == (None, None, None), row
+        assert row["verification"] == said, row
+
     @pytest.mark.parametrize("answer", ["rate-limited", "not-reached", "outlasts-the-deadline", "503"])
     @pytest.mark.parametrize("kind", ["copied", "coordinate-and-link", "link"])
     def test_a_describe_that_got_no_answer_leaves_the_portals_coordinate_unconfirmed(
