@@ -682,6 +682,9 @@ def sample_thumbnail(manifest, provider, sample, *, user_key: str | None = None)
     *user_key*'s own media cache for a source that sends a token. Never in the
     source itself. Drawn by a read made for *user_key*'s account
     (``exec_collections.read_account``), or for none for a public source.
+    The cache's folder is this server's own: one it cannot make, for any
+    reason, says nothing of the file, which cannot be drawn now, 503, in
+    words that name no folder, as :func:`_made_for_its_picture`'s do.
     """
     from utk_curio.backend.app.common.user_storage import curio_root
     from utk_curio.backend.app.discovery.application.exec_collections import read_account
@@ -689,13 +692,18 @@ def sample_thumbnail(manifest, provider, sample, *, user_key: str | None = None)
 
     if sample.kind not in DRAWN:
         raise MediaUnavailable("no preview for this file")
-    if user_key is None:
-        folder = curio_root() / "discovery-cache" / manifest.dir_name / "samples"
-        folder.mkdir(parents=True, exist_ok=True)
-    else:
-        source = hashlib.sha1(manifest.dir_name.encode("utf-8")).hexdigest()[:16]
-        folder = media_dirs.media_cache_dir(user_key, "discovery-samples") / source
-        folder.mkdir(parents=True, exist_ok=True)
+    try:
+        if user_key is None:
+            folder = curio_root() / "discovery-cache" / manifest.dir_name / "samples"
+            folder.mkdir(parents=True, exist_ok=True)
+        else:
+            source = hashlib.sha1(manifest.dir_name.encode("utf-8")).hexdigest()[:16]
+            folder = media_dirs.media_cache_dir(user_key, "discovery-samples") / source
+            folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise DrawingUnavailable(
+            f"{sample.relpath} cannot be drawn now: its picture could not be kept: {exc.strerror or exc}"[:200]
+        ) from exc
     stamp = f"{sample.relpath}:{sample.bytes}:{sample.mtime}:{sample.etag or ''}"
     key = hashlib.sha1(stamp.encode()).hexdigest()[:20]
     target = folder / f"{key}.jpg"

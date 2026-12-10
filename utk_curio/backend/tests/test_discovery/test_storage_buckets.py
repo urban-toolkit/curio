@@ -543,6 +543,37 @@ class TestABucket:
         logged = [record.getMessage() for record in caplog.records if record.name == reads.__name__]
         assert any(refused[0] in line for line in logged), (refused, logged)
 
+    @pytest.mark.parametrize("error", ["ENOSPC", "EACCES"])
+    def test_a_samples_thumbnail_whose_cache_folder_cannot_be_made_answers_503(
+        self, client, auth, app, bucket_corpus, monkeypatch, error,
+    ):
+        """A sample's thumbnail of a bucket's raster, whose folder in the
+        source's cache of its samples' thumbnails (``media.sample_thumbnail``)
+        cannot be made, for any reason, out of room or a folder it may not
+        write, answers 503 in words that say so and name no folder: that
+        folder is the server's own, and its failure says nothing of the file,
+        which can be drawn later."""
+        import errno
+        import os
+
+        number = getattr(errno, error)
+        listing(client, auth, "source.example.bucket@1")
+        real_mkdir = Path.mkdir
+
+        def mkdir(self, *args, **kwargs):
+            if self.name == "samples" and "discovery-cache" in self.parts:
+                raise OSError(number, os.strerror(number), str(self))
+            return real_mkdir(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "mkdir", mkdir)
+
+        res = client.get("/api/discovery/sources/source.example.bucket@1/thumbnails/0/tiles", headers=auth)
+
+        assert res.status_code == 503, res.get_data(as_text=True)
+        words = res.get_json()["error"]
+        assert "cannot be drawn now: its picture could not be kept" in words, words
+        assert os.strerror(number) in words and "discovery-cache" not in words, words
+
     def test_its_tables_combine_like_a_folders(self, client, auth, app, bucket_corpus):
         import pandas as pd
 
