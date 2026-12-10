@@ -215,7 +215,10 @@ def import_dataset():
     (``reads.not_imported``), answers with that error's status in its
     words: 502 for an answer that broke off and 504 for one that timed out,
     saying nothing was imported
-    (``test_an_import_whose_sandbox_answer_breaks_off_or_times_out_answers_so_and_imports_nothing``)."""
+    (``test_an_import_whose_sandbox_answer_breaks_off_or_times_out_answers_so_and_imports_nothing``),
+    and 502 in the sandbox's client's words alone for a read the sandbox
+    answered 401
+    (``test_an_import_whose_read_the_sandbox_answers_401_answers_502_in_the_clients_words``)."""
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
 
     file = request.files.get("file")

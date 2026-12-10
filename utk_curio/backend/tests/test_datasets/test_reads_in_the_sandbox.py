@@ -1243,6 +1243,42 @@ def test_a_reads_answer_that_times_out_on_its_way_raises_the_sandboxs_timeout(tm
     assert _reads(sandbox_calls) == [("post", "/read", "import.gpkg")]
 
 
+def test_a_read_whose_answer_sends_no_headers_in_time_raises_the_reads_timeout(tmp_path, monkeypatch):
+    """With isolation on, a read whose answer sends nothing, its headers
+    included, for longer than the read waits raises
+    ``sandbox_client.SandboxTransportError`` as a read whose file timed out
+    on its way does: 504 ``sandbox_timeout`` with the time the read waits,
+    in the words written for a read, which the sandbox's client asked with
+    that time (``reads._timed_out``)."""
+    from utk_curio.backend.app import reads as backend_reads
+    from utk_curio.backend.app.execution import sandbox_client
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    upload = _one_layer_geopackage(tmp_path / "stops.gpkg").read_bytes()
+    asked = []
+
+    def post(url, **kwargs):
+        asked.append((url.rsplit("/", 1)[-1], kwargs.get("timeout")))
+        raise requests.exceptions.ReadTimeout("Read timed out.")
+
+    monkeypatch.setattr(sandbox_client._sandbox_session, "post", post)
+
+    with pytest.raises(sandbox_client.SandboxTransportError) as raised:
+        backend_reads.converted_layers("import.gpkg", upload, "input.gpkg", account=None)
+
+    assert raised.value.status == 504
+    assert raised.value.payload == {
+        "error": "sandbox_timeout",
+        "message": (
+            f"The sandbox's answer to this read timed out: it sent nothing for {backend_reads.TIMEOUT_SECONDS}s."
+        ),
+        "path": "/read",
+        "timeout_seconds": backend_reads.TIMEOUT_SECONDS,
+    }
+    assert asked == [("read", backend_reads.TIMEOUT_SECONDS)]
+
+
 @pytest.mark.parametrize("how", ["breaks-off", "times-out"])
 @pytest.mark.parametrize("suffix", ["gpkg", "osm.pbf", "zip"])
 def test_an_import_whose_sandbox_answer_breaks_off_or_times_out_answers_so_and_imports_nothing(
@@ -1287,6 +1323,54 @@ def test_an_import_whose_sandbox_answer_breaks_off_or_times_out_answers_so_and_i
     assert _catalog_ids(client, token) == before
     kind = {"gpkg": "import.gpkg", "osm.pbf": "import.osm_pbf", "zip": "import.shapefile"}[suffix]
     assert asked == [("post", "/read", kind)]
+
+
+@pytest.mark.parametrize("suffix", ["gpkg", "osm.pbf", "zip"])
+def test_an_import_whose_read_the_sandbox_answers_401_answers_502_in_the_clients_words(
+    client, user_and_token, tmp_path, monkeypatch, suffix,
+):
+    """With isolation on, an import of a GeoPackage, an OpenStreetMap
+    extract or a zipped shapefile whose read the sandbox answers 401 answers
+    502 in the words the sandbox's client raises for that,
+    ``sandbox_unauthorized``, alone: no words ask to try again, which would
+    not help. It imports none of the file."""
+    from utk_curio.backend.app import reads as backend_reads
+    from utk_curio.backend.app.execution import sandbox_client
+
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    if suffix == "gpkg":
+        upload = _two_layer_geopackage(tmp_path / "chicago.gpkg").read_bytes()
+    elif suffix == "osm.pbf":
+        upload = (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes()
+    else:
+        upload = _zipped_roads(tmp_path / "roads.zip").read_bytes()
+    posted = []
+
+    def post(url, **kwargs):
+        posted.append(url.rsplit("/", 1)[-1])
+        refused = requests.models.Response()
+        refused.status_code = 401
+        refused._content = b"{}"
+        return refused
+
+    before = _catalog_ids(client, token)
+    monkeypatch.setattr(sandbox_client._sandbox_session, "post", post)
+
+    res = client.post(
+        "/api/datasets/import", headers=auth_headers(token),
+        data={"file": (io.BytesIO(upload), f"chicago.{suffix}")}, content_type="multipart/form-data",
+    )
+    with pytest.raises(sandbox_client.SandboxTransportError) as refused:
+        sandbox_client.sandbox_request("post", "/read", label="read", timeout=backend_reads.TIMEOUT_SECONDS)
+    asked = list(posted)
+
+    assert (refused.value.status, refused.value.payload["error"]) == (502, "sandbox_unauthorized")
+    assert res.status_code == 502, res.get_data(as_text=True)
+    assert res.get_json()["error"] == str(refused.value)
+    assert asked == ["read", "read"]
+    assert _catalog_ids(client, token) == before
 
 
 @pytest.mark.parametrize("isolation", ["off", "on"])

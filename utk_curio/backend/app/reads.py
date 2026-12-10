@@ -299,11 +299,13 @@ def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
     *into* (:class:`_CopiedHere`). A stream of its answer that breaks, a
     refusal's words, the read's answer or the file it sends, raises
     ``sandbox_client.SandboxTransportError``: one ``except`` of
-    ``requests``' errors here holds every read of the answer. One that sent
-    nothing for :data:`TIMEOUT_SECONDS` raises it as ``sandbox_client``
-    raises a timeout, 504 ``sandbox_timeout`` with ``timeout_seconds``, in
-    words that say it timed out (``sandbox_client.read_timed_out``;
-    ``test_a_reads_answer_that_times_out_on_its_way_raises_the_sandboxs_timeout``);
+    ``requests``' errors here holds every read of the answer. An answer
+    that sent nothing for :data:`TIMEOUT_SECONDS`, on its way or before its
+    headers, raises it as ``sandbox_client`` raises a timeout, 504
+    ``sandbox_timeout`` with ``timeout_seconds``, in words written for a
+    read that say it timed out (:func:`_timed_out`;
+    ``test_a_reads_answer_that_times_out_on_its_way_raises_the_sandboxs_timeout``,
+    ``test_a_read_whose_answer_sends_no_headers_in_time_raises_the_reads_timeout``);
     one cut short, 502 ``sandbox_unreachable``, as a sandbox that could
     not be asked does. A thumbnail answers 503 for a picture or a refusal
     that breaks off, and Export's zip 500 for a zip that breaks off, in
@@ -313,17 +315,22 @@ def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
     ``test_a_zip_export_whose_stream_breaks_off_answers_500_in_its_words``).
     The Data Catalog's import of a GeoPackage, an OpenStreetMap extract or
     a zipped shapefile answers with the error's status, in words that say
-    nothing was imported (:func:`not_imported`)."""
+    nothing was imported when trying again can help (:func:`not_imported`)."""
     import requests
 
     from utk_curio.backend.app.execution import sandbox_client
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
-    response = sandbox_client.sandbox_request(
-        "post", "/read", label=f"read {kind}", timeout=TIMEOUT_SECONDS, stream=True,
-        json={"kind": kind, "files": [_sent(entry) for entry in files], "options": options},
-        account=account, owners=owners,
-    )
+    try:
+        response = sandbox_client.sandbox_request(
+            "post", "/read", label=f"read {kind}", timeout=TIMEOUT_SECONDS, stream=True,
+            json={"kind": kind, "files": [_sent(entry) for entry in files], "options": options},
+            account=account, owners=owners,
+        )
+    except sandbox_client.SandboxTransportError as unanswered:
+        if unanswered.payload.get("error") != "sandbox_timeout":
+            raise
+        raise _timed_out(kind, unanswered) from unanswered
     try:
         if response.status_code != 200:
             refused = _json_of(response)
@@ -343,13 +350,7 @@ def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
         return json.loads(response.headers[ANSWER_HEADER] or "null")
     except requests.RequestException as broken:
         if sandbox_client.read_timed_out(broken):
-            logger.warning("The sandbox's answer to the read %s timed out: %s", kind, broken)
-            raise sandbox_client.SandboxTransportError({
-                "error": "sandbox_timeout",
-                "message": f"The sandbox's answer to this read timed out: it sent nothing for {TIMEOUT_SECONDS}s.",
-                "path": "/read",
-                "timeout_seconds": TIMEOUT_SECONDS,
-            }, 504) from broken
+            raise _timed_out(kind, broken) from broken
         logger.warning("The sandbox's answer to the read %s broke off: %s", kind, broken)
         raise sandbox_client.SandboxTransportError({
             "error": "sandbox_unreachable",
@@ -358,6 +359,24 @@ def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
         }, 502) from broken
     finally:
         response.close()
+
+
+def _timed_out(kind, waited):
+    """What a read of the kind *kind* raises whose answer sent nothing for
+    :data:`TIMEOUT_SECONDS`, before its headers or on its way, *waited*
+    being the error that said so: ``sandbox_client.SandboxTransportError``,
+    504 ``sandbox_timeout`` with ``timeout_seconds``, as ``sandbox_client``
+    raises a timeout, in words written for a read. The log names the read
+    and *waited*."""
+    from utk_curio.backend.app.execution import sandbox_client
+
+    logger.warning("The sandbox's answer to the read %s timed out: %s", kind, waited)
+    return sandbox_client.SandboxTransportError({
+        "error": "sandbox_timeout",
+        "message": f"The sandbox's answer to this read timed out: it sent nothing for {TIMEOUT_SECONDS}s.",
+        "path": "/read",
+        "timeout_seconds": TIMEOUT_SECONDS,
+    }, 504)
 
 
 class HeldFile(NamedTuple):
@@ -536,19 +555,31 @@ def converted_layers(kind, blob, name, *, account) -> tuple:
         shutil.rmtree(folder, onexc=removal_logged)
 
 
+#: The codes of ``sandbox_client.SandboxTransportError`` after which an
+#: import can be tried again (:func:`not_imported`): a sandbox that could not
+#: be reached or an answer that broke off, ``sandbox_unreachable``, and an
+#: answer that timed out, ``sandbox_timeout``.
+TRY_AGAIN = frozenset({"sandbox_unreachable", "sandbox_timeout"})
+
+
 def not_imported(broken):
     """What an import raises whose read the sandbox could not be asked for,
     or whose answer broke off or timed out on its way, *broken*, a
     ``sandbox_client.SandboxTransportError`` (:func:`read`): that error
-    again, with its status and code, in its words and words that say
-    nothing was imported and the import can be tried again
-    (``gpkg.convert_gpkg_layers``, ``osm_pbf.convert_osm_pbf_layers``,
-    ``shapefile.shapefile_to_parquet``)."""
+    again, with its status and code, in its words, then, for a code of
+    :data:`TRY_AGAIN`, words that say nothing was imported and the import
+    can be tried again (``gpkg.convert_gpkg_layers``,
+    ``osm_pbf.convert_osm_pbf_layers``, ``shapefile.shapefile_to_parquet``;
+    ``test_an_import_whose_sandbox_answer_breaks_off_or_times_out_answers_so_and_imports_nothing``).
+    The sandbox's 401, ``sandbox_unauthorized``, keeps the client's words
+    alone
+    (``test_an_import_whose_read_the_sandbox_answers_401_answers_502_in_the_clients_words``)."""
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
 
-    return SandboxTransportError(
-        {**broken.payload, "message": f"{broken} Nothing was imported: try again."}, broken.status,
-    )
+    said = str(broken)
+    if broken.payload.get("error") in TRY_AGAIN:
+        said = f"{said} Nothing was imported: try again."
+    return SandboxTransportError({**broken.payload, "message": said}, broken.status)
 
 
 def _json_of(response) -> dict:

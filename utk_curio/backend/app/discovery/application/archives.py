@@ -295,7 +295,8 @@ def convert_shapefile(shapefile: Shapefile, dest: Path, *, account) -> int:
     read refused 503, one that cannot be made now, is raised as it is, since
     it says nothing of the shapefile, and so is a read the sandbox could not
     be asked for, or whose answer broke off or timed out on its way, in
-    words that say nothing was imported (``shapefile_to_parquet``)."""
+    words that say nothing was imported when trying again can help
+    (``shapefile_to_parquet``)."""
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadRefused
 
