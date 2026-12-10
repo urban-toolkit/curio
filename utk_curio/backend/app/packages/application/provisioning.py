@@ -8,6 +8,7 @@ every caller, and import order between siblings cannot matter.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sys
 from dataclasses import (
@@ -199,6 +200,25 @@ def _overlay_import_failures(user_key: str, dir_name: str, deps):
 NODE_OVERLAY_LOCK = "_node-overlay"
 
 
+@contextlib.contextmanager
+def holding_the_tree(overlay):
+    """Hold *overlay*, an account's node libraries, as pip's runs into it
+    hold it (``pip_runner.holding_tree``), for an install into it:
+    :func:`provision_user_node_deps` and ``libraries.install_user_library``.
+
+    An ``OSError`` of taking its lock, as one where the lock's file opens
+    (``file_locks.interprocess_lock``), fails the install as pip failing
+    does, ``PipInstallError``, which says why (``test_user_node_envs.py``'s
+    ``TestALibraryFolderWhoseLockCannotBeTaken``). What the block it holds
+    raises goes on as it is."""
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(packages_pip_runner.holding_tree(overlay))
+        except OSError as exc:
+            raise PipInstallError(f"the folder of this account's libraries could not be locked: {exc}") from exc
+        yield
+
+
 def provision_user_node_deps(
     user_key: str, py_deps: dict, failures: dict,
 ) -> list[str]:
@@ -237,9 +257,20 @@ def provision_user_node_deps(
     one that gives no answer for a library hands pip that library
     (:func:`_failures_before_an_install`).
 
-    A tree that cannot be made (``backend_runtime.make_user_node_overlay_dir``)
-    fails the install as pip failing does, ``PipInstallError``, so each
-    caller takes back what it did as it does for one.
+    A tree that cannot be made (``backend_runtime.make_user_node_overlay_dir``),
+    or whose lock cannot be taken (:func:`holding_the_tree`), fails the
+    install as pip failing does, ``PipInstallError``, and each caller answers
+    as it does for a failed pip run: the catalog's add, a build's apply and
+    an owner's Apply take back what they did, the libraries dialog, which
+    makes and holds the tree itself (``libraries.install_user_library``),
+    answers 502, and the paths that keep a package's files
+    (:func:`provision_declared_deps`: an upload, the catalog route's install
+    and Update, the wizard's Save and install, a model's download) report it
+    as ``dependencyError``. ``test_user_node_envs.py``'s
+    ``TestALibraryFolderThatCannotBeMade`` and
+    ``TestALibraryFolderWhoseLockCannotBeTaken`` show the catalog's add, a
+    build's apply and the dialog for both, and an upload for a tree that
+    cannot be made.
     """
     try:
         overlay = packages_backend_runtime.make_user_node_overlay_dir(user_key)
@@ -248,7 +279,7 @@ def provision_user_node_deps(
     installed: list[str] = []
     with packages_pip_runner.for_account(user_key):
         with target_lock(user_key, NODE_OVERLAY_LOCK):
-            with packages_pip_runner.holding_tree(overlay):
+            with holding_the_tree(overlay):
                 before = _failures_before_an_install(user_key, py_deps)
                 outside = set(packages_pip_runner.outside_their_ranges_in_front(py_deps, str(overlay)))
                 missing = {name: spec for name, spec in py_deps.items() if name in before or name in outside}
