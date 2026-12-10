@@ -768,10 +768,11 @@ def test_a_models_config_as_large_as_curio_reads_is_read(tmp_path, name):
 @pytest.mark.parametrize("name", ["config.json", "preprocessor_config.json"])
 def test_a_models_config_larger_than_curio_reads_is_refused_in_words(tmp_path, name):
     """A model's config one byte past :data:`model_acquire.MAX_CONFIG_BYTES`
-    is refused in words that say so, and its JSON is not parsed."""
+    is refused in words that say so, before it is parsed: bytes that are no
+    JSON are refused for their size, not as JSON that does not read."""
     from utk_curio.backend.app.discovery.application import model_acquire
 
-    _a_config_of(tmp_path / name, model_acquire.MAX_CONFIG_BYTES + 1)
+    (tmp_path / name).write_bytes(b"{" * (model_acquire.MAX_CONFIG_BYTES + 1))
 
     with pytest.raises(DiscoveryError) as caught:
         model_acquire.read_config(tmp_path, name, "a/b")
