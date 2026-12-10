@@ -1296,9 +1296,10 @@ def test_the_launcher_the_backend_and_the_sandboxs_reads_read_the_testing_flag_b
 ):
     """``CURIO_TESTING`` declares a test rig, or none, alike to the
     launcher's start, the backend's settings and the folders the sandbox's
-    reads take a file from: a word that turns any flag of the environment
-    on declares one, ``on`` among them, whatever its case and the spaces
-    around it, and every other word declares none (``env_flags.testing``).
+    reads take a file from: a word that turns a flag of the backend's
+    settings on declares one, ``on`` among them, whatever its case and the
+    spaces around it, and every other word declares none
+    (``env_flags.testing``).
     The sandbox's reads take a file from the test rig's state folder on a
     test rig alone."""
     from utk_curio.backend import config

@@ -1,5 +1,6 @@
-"""The one rule a flag of the environment is read by, for every process of
-Curio: the launcher, the backend and the sandbox.
+"""The rule the backend's settings read a flag of the environment by
+(``config._env_flag``), and the launcher, the backend and the sandbox's
+reads read ``CURIO_TESTING`` by.
 
 A flag is on when its variable holds a word of :data:`YES`, and off when it
 holds one of :data:`NO`, whatever its case and the spaces around it; a

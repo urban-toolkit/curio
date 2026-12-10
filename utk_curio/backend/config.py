@@ -10,8 +10,9 @@ load_dotenv(os.path.join(basedir, '.flaskenv'))
 
 
 def _env_flag(name: str, default: bool = False) -> bool:
-    """The flag the environment's variable *name* holds, by the one rule
-    every process of Curio reads a flag by (``env_flags.flag``)."""
+    """The flag the environment's variable *name* holds, by the rule the
+    launcher and the sandbox's reads read ``CURIO_TESTING`` by too
+    (``env_flags.flag``)."""
     return env_flags.flag(name, default)
 
 
