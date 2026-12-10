@@ -163,6 +163,41 @@ def test_code_typed_while_the_agent_writes_stays_and_the_write_is_refused(
     assert _nodes(tab)["n1"]["content"] == "# mine\nprint(1)"
 
 
+def test_a_refused_code_write_lets_go_of_none_of_the_changes_kept_before_it(
+    app, client, user_and_token, tmp_curio, alice_project, monkeypatch,
+):
+    """The attachment keeps its last ``changes.CHANGES_KEPT`` changes, and it
+    keeps that many already when alice types in n1 while the agent's write
+    runs: the refused write takes none of them off, the oldest included.
+    Keeping the change before its write let the oldest go, and taking the
+    refused one off after did not bring it back."""
+    from utk_curio.backend.app.agents.application.proposals import apply as agents_apply
+    from utk_curio.backend.app.agents.application.proposals.apply import _resolve_plan_ledger as resolve
+    from utk_curio.backend.tests.test_agents.test_agent_changes import _changes_kept_already, _kept_changes
+
+    user, token = user_and_token
+    att_id, calls, run = _code_writer(client, token, alice_project, monkeypatch)
+    older = _changes_kept_already(user, alice_project, att_id)
+    tab = _tab(app, token, alice_project)
+    typed = []
+
+    def typed_meanwhile(spec, node_id):
+        if not typed:
+            typed.append(True)
+            tab.edit(_typed("n1", "# mine\n"))
+        return resolve(spec, node_id)
+
+    monkeypatch.setattr(agents_apply, "_resolve_plan_ledger", typed_meanwhile)
+
+    resp = run()
+
+    assert typed, "nothing was typed while the write ran"
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    assert not [p for p in resp.get_json()["content"] if p["type"] in ("change", "proposal")]
+    assert "took other code while you worked" in calls[1][-1]["content"], calls[1][-1]["content"]
+    assert _kept_changes(user, alice_project, att_id) == older
+
+
 def test_a_plan_that_lands_reaches_a_tab_in_the_room(app, client, user_and_token, tmp_curio, alice_project,
                                                      monkeypatch):
     user, token = user_and_token

@@ -1,13 +1,18 @@
-"""The storage walk: its cache, its caps, and its refusal to leak a store name.
+"""The storage walk: its cache, its caps, what it cannot read, and its refusal
+to leak a store name.
 
 The cache is the load-bearing part. Without it a page polling every few seconds
 would re-walk the whole state tree on every request, on a public route, which
 is a denial of service anybody could trigger with a browser tab.
 """
 
+import errno
 import os
 
+import pytest
+
 from utk_curio.backend.app.monitor import storage
+from utk_curio.backend.tests._support import folder_links
 
 
 class TestCache:
@@ -126,6 +131,39 @@ class TestResilience:
 
         body = client.get("/api/monitor/storage").get_json()
         assert body["truncated"] is True
+
+    @pytest.mark.parametrize("where", ["a-stores-open", "a-folders-listing", "a-files-details"])
+    def test_a_folder_or_a_file_the_walk_cannot_read_marks_the_measurement_truncated(
+        self, client, state_root, monkeypatch, where,
+    ):
+        """Two stores read whole are measured whole, and the measurement is
+        not truncated. Measured while one store's folder cannot be opened, a
+        folder in it cannot be listed, or the details of its file cannot be
+        read, each refused, the response still answers, with the other store
+        counted and no byte of the one it could not read, and says its
+        measurement is truncated, as it does past the walk's cap of entries."""
+        for name, folder, size in (("alice", "datasets", 2048), ("zqxunread", "zqxfolder", 1024)):
+            inside = state_root / "users" / name / folder
+            inside.mkdir(parents=True)
+            (inside / f"{name}.bin").write_bytes(b"x" * size)
+        storage.reset()
+        whole = client.get("/api/monitor/storage").get_json()
+        assert (whole["truncated"], whole["userStores"]["totalBytes"]) == (False, 2048 + 1024), whole
+        if where == "a-stores-open":
+            met = folder_links.cannot_open(monkeypatch, "zqxunread", errno.EACCES)
+        elif where == "a-folders-listing":
+            met = folder_links.cannot_list(monkeypatch, "zqxfolder", errno.EACCES)
+        else:
+            met = folder_links.unreadable(monkeypatch, "zqxunread.bin")
+        storage.reset()
+
+        response = client.get("/api/monitor/storage")
+
+        body = response.get_json()
+        assert met, "the walk met no folder or file it could not read"
+        assert response.status_code == 200
+        assert (body["userStores"]["count"], body["userStores"]["totalBytes"]) == (2, 2048), body["userStores"]
+        assert body["truncated"] is True, "a measurement that left out what it could not read was not marked truncated"
 
     def test_a_store_deeper_than_the_walk_goes_leaves_the_others_counted(self, client, state_root):
         """A store whose file lies deeper than a walk goes

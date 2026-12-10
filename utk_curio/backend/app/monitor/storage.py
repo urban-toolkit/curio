@@ -31,7 +31,8 @@ TTL_SECONDS = 60
 
 # A public endpoint must not be turned into a denial of service by a
 # pathological tree. Hitting this sets ``truncated`` rather than failing, so
-# the page still reports what it managed to measure.
+# the page still reports what it managed to measure; so does a folder or a
+# file the walk cannot read (``_measure``).
 MAX_ENTRIES = 200_000
 
 # Upper bounds for the store-size histogram, in bytes; the final None is the
@@ -102,6 +103,7 @@ def _roots() -> dict:
 def _walk_everything() -> dict:
     started = time.perf_counter()
     budget = [MAX_ENTRIES]
+    unread = [0]
     truncated = False
     breakdown = []
 
@@ -111,17 +113,17 @@ def _walk_everything() -> dict:
     # walked that holds it, users first.
     seen: set = set()
     for area in AREAS:
-        total, files, hit_cap = _measure(roots[area], budget, seen, account=_account_of(area))
+        total, files, hit_cap = _measure(roots[area], budget, seen, account=_account_of(area), unread=unread)
         truncated = truncated or hit_cap
         breakdown.append({"area": area, "bytes": total, "files": files})
 
-    store_sizes, stores_capped = _user_store_sizes(roots["users"], budget)
+    store_sizes, stores_capped = _user_store_sizes(roots["users"], budget, unread)
     truncated = truncated or stores_capped
 
     return {
         "computedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "walkMs": int((time.perf_counter() - started) * 1000),
-        "truncated": truncated,
+        "truncated": truncated or unread[0] > 0,
         "userStores": _summarise_stores(store_sizes),
         "breakdown": breakdown,
         "disk": _disk(roots["users"]),
@@ -137,12 +139,18 @@ def _account_of(area: str):
     return exec_folders.confined_uid() if area == "exec-scratch" else None
 
 
-def _measure(path: Path, budget: list, seen: set | None = None, *, account=None) -> tuple:
+def _measure(path: Path, budget: list, seen: set | None = None, *, account=None, unread=None) -> tuple:
     """(bytes, files, hit_cap) for one tree, walked by descriptor from *path*
     without following a link (``exec_folders.walk``), *account* as for
     ``exec_folders.open_base``. A missing area is normal (no exec-overlays
     without isolation), and a folder that cannot be read is skipped: neither
-    fails the response.
+    fails the response. With *unread*, a list of one number, the area or a
+    folder in it that cannot be opened or listed, and a file in it whose
+    details cannot be read, for another reason than that it is not there or
+    is not one a walk takes (a link, another filesystem), each count one
+    there (``exec_folders.walk``'s *unread*): the response then says its
+    measurement is truncated, as it does past :data:`MAX_ENTRIES`
+    (``test_a_folder_or_a_file_the_walk_cannot_read_marks_the_measurement_truncated``).
 
     A file with more than one name (a hard link) counts once: *seen* holds the
     ``(device, inode)`` of each such file already counted, here or in a tree
@@ -152,20 +160,24 @@ def _measure(path: Path, budget: list, seen: set | None = None, *, account=None)
 
     try:
         base = exec_folders.open_base(path, account=account)
-    except (OSError, ValueError):
+    except (FileNotFoundError, NotADirectoryError, exec_folders.LinkRefused, ValueError):
+        return 0, 0, False
+    except OSError:
+        if unread is not None:
+            unread[0] += 1  # an area that cannot be opened: its size is not known
         return 0, 0, False
     with base:
-        return _measure_folder(base, budget, seen)
+        return _measure_folder(base, budget, seen, unread)
 
 
-def _measure_folder(folder, budget: list, seen: set | None = None) -> tuple:
+def _measure_folder(folder, budget: list, seen: set | None = None, unread=None) -> tuple:
     """:func:`_measure` of the folder *folder*, open by descriptor."""
     from utk_curio.sandbox.isolation import exec_folders
 
     seen = set() if seen is None else seen
     total = 0
     files = 0
-    for _names, status in exec_folders.walk(folder, budget=budget):
+    for _names, status in exec_folders.walk(folder, budget=budget, unread=unread):
         # Regular files only, read without following a link, so a link into
         # a shared tree is not counted as a copy of it.
         if not stat.S_ISREG(status.st_mode):
@@ -180,16 +192,22 @@ def _measure_folder(folder, budget: list, seen: set | None = None) -> tuple:
     return total, files, budget[0] < 0
 
 
-def _user_store_sizes(users_root: Path, budget: list) -> tuple:
+def _user_store_sizes(users_root: Path, budget: list, unread=None) -> tuple:
     """One size per store directory, each walked by descriptor as the folder
     of stores is read, one entry at a time. The NAMES stay in this
-    function."""
+    function. With *unread*, as :func:`_measure` takes it, the folder of
+    stores, or a store, that cannot be opened or listed, and what a store's
+    walk cannot read, each count one there."""
     from utk_curio.sandbox.isolation import exec_folders
 
     sizes = []
     try:
         users = exec_folders.open_base(users_root)
-    except (OSError, ValueError):
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return [], False
+    except OSError:
+        if unread is not None:
+            unread[0] += 1  # a folder of stores that cannot be opened: their sizes are not known
         return [], False
     with users:
         try:
@@ -198,13 +216,17 @@ def _user_store_sizes(users_root: Path, budget: list) -> tuple:
                     store = users.child(name)
                 except exec_folders.LinkRefused:
                     continue  # no longer a folder there
-                except OSError:
+                except OSError as error:
+                    if unread is not None and not isinstance(error, FileNotFoundError):
+                        unread[0] += 1  # its size is not known
                     sizes.append(0)  # a store that cannot be opened counts as empty
                     continue
                 with store:
                     # Each store counts each of its own files once.
-                    sizes.append(_measure_folder(store, budget, set())[0])
+                    sizes.append(_measure_folder(store, budget, set(), unread)[0])
         except OSError:
+            if unread is not None:
+                unread[0] += 1  # the stores after it are not known
             return sizes, budget[0] < 0  # a folder of stores that cannot be read further adds none
     return sizes, budget[0] < 0
 

@@ -1211,8 +1211,9 @@ def _fix_run_folder(entry_dir: Path, name: str, publisher: str | None, others, f
     The folder is walked whole by descriptor, each file done as the walk
     reads it, so one start does a folder of any size; as an add, it leaves
     out what is more than ``exec_folders.DEPTH`` folders deep. A folder in it
-    the walk cannot open or list counts as left for the next start. A
-    temporary name a stopped start left goes."""
+    the walk cannot open or list, and a file in it whose details the walk
+    cannot read, count as left for the next start (``exec_folders.walk``'s
+    *unread*). A temporary name a stopped start left goes."""
     from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 

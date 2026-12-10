@@ -2,7 +2,9 @@
 server follows none of them: node code confined as a hosted deployment runs
 it, each account's as a system account of its own, the owner changes and
 second names the server makes, recorded by the file or folder they reached,
-and what a folder holds, read without following a link."""
+and what a folder holds, read without following a link. Folders that cannot
+be opened or listed, and entries whose kind or details cannot be read, for
+the tests of what a walk does not read."""
 
 from __future__ import annotations
 
@@ -233,6 +235,93 @@ class Pulled:
         """How many of the entries handed out so far are named one of *names*."""
         wanted = set(names)
         return sum(1 for name in self.names if name in wanted)
+
+
+def cannot_open(monkeypatch, name, number, *, within=None) -> list:
+    """From now on each folder named *name* cannot be opened
+    (``exec_folders.Folder.child``): its open raises ``OSError`` *number*;
+    with *within*, a folder's path, only the one in that folder
+    (:func:`_is_folder`). The paths of the folders whose open was refused, a
+    list that grows as they are."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    opening, met = exec_folders.Folder.child, []
+
+    def child(folder, child_name, **options):
+        if child_name == name and _is_folder(folder.path, within):
+            met.append(folder.at(child_name))
+            raise OSError(number, os.strerror(number), folder.at(child_name))
+        return opening(folder, child_name, **options)
+
+    monkeypatch.setattr(exec_folders.Folder, "child", child)
+    return met
+
+
+def cannot_list(monkeypatch, name, number, *, within=None) -> list:
+    """From now on each folder named *name* cannot be listed
+    (``exec_folders.Folder.scan``): its listing raises ``OSError`` *number*
+    as it starts; with *within*, a folder's path, only the one in that
+    folder (:func:`_is_folder`). The paths of the folders whose listing was
+    refused, a list that grows as they are."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    listing, met = exec_folders.Folder.scan, []
+
+    def scan(folder):
+        if os.path.basename(folder.path) == name and _is_folder(os.path.dirname(folder.path), within):
+            met.append(folder.path)
+            raise OSError(number, os.strerror(number), folder.path)
+        yield from listing(folder)
+
+    monkeypatch.setattr(exec_folders.Folder, "scan", scan)
+    return met
+
+
+def _is_folder(path, within) -> bool:
+    """Whether the folder *path* is the folder *within*, both paths read to
+    their real paths; True when *within* is None."""
+    return within is None or os.path.realpath(path) == os.path.realpath(within)
+
+
+class Unreadable:
+    """A folder's entry as its listing hands it out (``os.DirEntry``), whose
+    call *refused*, ``stat`` for its details or ``is_file`` for its kind,
+    raises ``OSError`` *number* and adds the entry's name to *met*; its
+    other calls and its name are the entry's own (``__getattr__``)."""
+
+    def __init__(self, entry, refused, number, met):
+        self._entry, self._refused, self._number, self._met = entry, refused, number, met
+
+    def __getattr__(self, name):
+        if name != self._refused:
+            return getattr(self._entry, name)
+
+        def refused(*_args, **_kwargs):
+            self._met.append(self._entry.name)
+            raise OSError(self._number, os.strerror(self._number), self._entry.name)
+
+        return refused
+
+
+def unreadable(monkeypatch, name, *, refused="stat", number=errno.EACCES) -> list:
+    """From now on each entry named *name* that a folder's listing hands out
+    (``exec_folders.Folder.scan``) is :class:`Unreadable`: its call
+    *refused* raises ``OSError`` *number*. The names of the entries whose
+    call was refused, a list that grows as they are."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    listed, met = exec_folders.Folder.scan, []
+
+    def scan(folder):
+        listing = listed(folder)
+        try:
+            for entry in listing:
+                yield Unreadable(entry, refused, number, met) if entry.name == name else entry
+        finally:
+            listing.close()
+
+    monkeypatch.setattr(exec_folders.Folder, "scan", scan)
+    return met
 
 
 class _Counted:

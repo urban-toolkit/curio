@@ -82,7 +82,7 @@ export function useAgentProposals(opts: {
   // must still render where none is mounted (a test, an embedded surface).
   const toast = useOptionalToastContext();
   const showToast = useCallback(
-    (message: string, kind: "success" | "error") => {
+    (message: string, kind: "success" | "warning" | "error") => {
       if (toast) toast.showToast(message, kind);
     },
     [toast],

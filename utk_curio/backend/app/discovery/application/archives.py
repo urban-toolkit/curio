@@ -296,13 +296,17 @@ def convert_shapefile(shapefile: Shapefile, dest: Path, *, account) -> int:
     caller names: an archive a Discovery job adds serves no request. A
     shapefile the reader cannot read is refused in the reader's own words; a
     read refused 503, one that cannot be made now, is raised as it is, since
-    it says nothing of the shapefile (``shapefile_to_parquet``)."""
+    it says nothing of the shapefile, and so is a read the sandbox could not
+    be asked for, or whose answer broke off or timed out on its way, in
+    words that say nothing was imported when trying again can help
+    (``shapefile_to_parquet``)."""
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadRefused
 
     try:
         return shapefile_to_parquet(shapefile.path, dest, account=account)
     except Exception as exc:  # noqa: BLE001 - the reader's own words
-        if isinstance(exc, ReadRefused) and exc.status == 503:
+        if (isinstance(exc, ReadRefused) and exc.status == 503) or isinstance(exc, SandboxTransportError):
             raise
         raise UnsupportedFormatError(
             f"the shapefile {shapefile.name!r} could not be read ({exc})"

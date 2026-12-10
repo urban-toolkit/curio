@@ -641,7 +641,8 @@ def _replace_text(text: Text, new: str) -> None:
 
 
 def apply_dataflow(doc: Doc, base: dict, target: dict, *, checked: Iterable[str] = (),
-                   kept: Optional[list[str]] = None) -> list[str]:
+                   kept: Optional[list[str]] = None, tied: Iterable[str] = (),
+                   standing: Iterable[str] = ()) -> list[str]:
     """Make *doc* carry what changed from *base* to *target*, two Trill
     ``dataflow`` objects (their parts outside the doc are left alone), in the
     transaction the caller holds or in one of its own. What the doc changed
@@ -649,13 +650,23 @@ def apply_dataflow(doc: Doc, base: dict, target: dict, *, checked: Iterable[str]
 
     A node's code changes only where the doc still holds *base*'s code; the
     ids of the nodes whose code the doc changed too, and keeps, are returned.
-    A field of the dataflow *checked* names, such as its goal, changes the
-    same way: only while the doc still holds *base*'s value. The names of
-    those the doc changed too, and keeps, are added to *kept*. Only a field
-    the doc holds as one value can be checked. Nothing is written where the
-    doc holds the value already."""
+    The metadata of a node *tied* names, its widgets among it, changes only
+    where the doc then holds *target*'s code for it: what a writer declares
+    with code lands with that code or not at all. Where the doc holds other
+    code, a change of that metadata is refused, and the node's id is
+    returned too, even where the writer left the code as it was; so is a
+    tied node's change that adds a widget of a name the node took since
+    (:func:`adds_a_taken_widget`), and one of a node *tied* or *standing*
+    names that someone removed since, which stays out. A field of
+    the dataflow *checked* names, such as its goal, changes the same way as
+    code: only while the doc still holds *base*'s value. The names of those
+    the doc changed too, and keeps, are added to *kept*. Only a field the
+    doc holds as one value can be checked. Nothing is written where the doc
+    holds the value already."""
     refused: list[str] = []
     checked = frozenset(checked)
+    tied = frozenset(tied)
+    standing = frozenset(standing)
     entry_lists = sorted(name for name in checked if str(_DATAFLOW.get(name, "")).startswith("@"))
     if entry_lists:
         raise ValueError(f"only a field the doc holds as one value can be checked, not {', '.join(entry_lists)}")
@@ -669,11 +680,14 @@ def apply_dataflow(doc: Doc, base: dict, target: dict, *, checked: Iterable[str]
                 continue
             place = _DATAFLOW.get(name)
             if place == NODES:
+                nodes = doc.get("nodes", type=Map)
                 _apply_entries(
-                    fields, name, doc.get("nodes", type=Map), doc.get("nodeOrder", type=Array),
+                    fields, name, nodes, doc.get("nodeOrder", type=Array),
                     old, new, key=_NODE_ID, build=_node_map,
-                    change=lambda entries, node_id, was, now: _change_node(entries[node_id], node_id, was, now, refused),
+                    change=lambda entries, node_id, was, now: _change_node(
+                        entries[node_id], node_id, was, now, refused, tied=node_id in tied),
                 )
+                refused.extend(_named_and_gone(nodes, tied | standing, old, new))
             elif place == EDGES:
                 _apply_entries(
                     fields, name, doc.get("edges", type=Map), doc.get("edgeOrder", type=Array),
@@ -785,7 +799,14 @@ def _change_widget(entries: Map, name: str, was: dict, now: dict) -> None:
     _merge(widget, VALUE_KEY, _field(was, _WIDGET_VALUE), _field(now, _WIDGET_VALUE))
 
 
-def _change_node(node: Any, node_id: str, was: dict, now: dict, refused: list[str]) -> None:
+def _change_node(node: Any, node_id: str, was: dict, now: dict, refused: list[str], *, tied: bool = False) -> None:
+    """The change from *was* to *now* of the node *node* holds. Its code
+    changes as :func:`_change_code` says; *tied*, its metadata changes only
+    where the doc then holds *now*'s code, and a change of it is refused
+    elsewhere, as a code change is, even where the writer left the code as
+    it was. A tied change that adds a widget of a name the node holds by
+    then, one someone gave it after the writer read it, is refused too:
+    neither its code nor its metadata lands, and the node keeps its own."""
     if not isinstance(node, Map):
         return
     for name in dict.fromkeys([*was, *now]):
@@ -803,15 +824,78 @@ def _change_node(node: Any, node_id: str, was: dict, now: dict, refused: list[st
         new = {member: now[field] for member, field in members.items() if field in now}
         if not same(old, new):
             _set(node, group, new or MISSING)
+    if tied and adds_a_taken_widget(_field(was, _NODE_METADATA), _field(now, _NODE_METADATA),
+                                    _metadata_out(node, _keys(node))):
+        refused.append(node_id)  # the node took a widget of a name the writer adds, which stays its own
+        return
     _change_code(node, node_id, _field(was, _CONTENT), _field(now, _CONTENT), refused)
+    if tied and not same(_code_held(node), _field(now, _CONTENT)):
+        if node_id not in refused and not same(_field(was, _NODE_METADATA), _field(now, _NODE_METADATA)):
+            refused.append(node_id)  # the doc holds other code, which the metadata was not written for
+        return
     _change_metadata(node, _field(was, _NODE_METADATA), _field(now, _NODE_METADATA))
+
+
+def _widget_names(metadata: Any) -> set[str]:
+    """The names of the widgets a node's Trill *metadata* lists."""
+    if not isinstance(metadata, dict):
+        return set()
+    return {
+        widget[_WIDGET_NAME]
+        for name, widgets in metadata.items() if _METADATA.get(name) == WIDGETS and isinstance(widgets, list)
+        for widget in widgets if isinstance(widget, dict) and isinstance(widget.get(_WIDGET_NAME), str)
+    }
+
+
+def adds_a_taken_widget(was: Any, now: Any, held: Any) -> bool:
+    """Whether a change of a node's Trill metadata from *was* to *now* adds a
+    widget of a name *held*, the metadata the node holds, lists: one someone
+    gave the node after the writer read it."""
+    return bool((_widget_names(now) - _widget_names(was)) & _widget_names(held))
+
+
+def tied_change_refused(was: Any, now: Any, held: Any) -> bool:
+    """Whether the change of a node *tied* names, from *was* to *now*, two
+    Trill nodes, is refused over *held*, the node as it is held now, as
+    :func:`_change_node` refuses it in the doc: it adds a widget of a name
+    *held* lists, or it changes the node's code or metadata while *held*
+    holds other code than both. A write to the file alone judges it so
+    (``dataflow_docs._without_doc``)."""
+    if adds_a_taken_widget(_field(was, _NODE_METADATA), _field(now, _NODE_METADATA), _field(held, _NODE_METADATA)):
+        return True
+    code = _field(held, _CONTENT)
+    if same(code, _field(was, _CONTENT)) or same(code, _field(now, _CONTENT)):
+        return False
+    return not (same(_field(was, _CONTENT), _field(now, _CONTENT))
+                and same(_field(was, _NODE_METADATA), _field(now, _NODE_METADATA)))
+
+
+def _named_and_gone(nodes: Map, named: frozenset, base: Any, target: Any) -> list[str]:
+    """The nodes *named* (those a write ties, or needs standing) that the
+    writer changed from *base* to *target*, two Trill node lists, and that
+    the doc no longer holds: someone removed each after the writer read it,
+    so nothing of its change landed."""
+    if not named:
+        return []
+    was = dict(_keyed(base, _NODE_ID) or ()) if base is not MISSING else {}
+    now = dict(_keyed(target, _NODE_ID) or ()) if target is not MISSING else {}
+    return [
+        node_id for node_id in sorted(named)
+        if node_id in was and node_id in now and not same(was[node_id], now[node_id]) and node_id not in nodes
+    ]
+
+
+def _code_held(node: Map) -> Any:
+    """The code the node *node* holds, as a dataflow writes it."""
+    held = node[_CONTENT] if _CONTENT in node else MISSING
+    return str(held) if isinstance(held, Text) else (decode(held) if held is not MISSING else MISSING)
 
 
 def _change_code(node: Map, node_id: str, was: Any, now: Any, refused: list[str]) -> None:
     if same(was, now):
         return
     held = node[_CONTENT] if _CONTENT in node else MISSING
-    holds = str(held) if isinstance(held, Text) else (decode(held) if held is not MISSING else MISSING)
+    holds = _code_held(node)
     if not same(holds, was):
         if not same(holds, now):
             refused.append(node_id)  # the doc changed this code too, and keeps it

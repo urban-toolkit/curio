@@ -277,6 +277,10 @@ export interface ReferenceScope {
   inputs: InputScope[];
   /** The node's selection tags, with the ids each holds. None when absent. */
   selections?: SelectionTag[];
+  /** False for a node with no Widgets tab, such as a JavaScript Computation
+   * node: a widget or a selection tag it lacks is then said to have no tab
+   * to add it in. Absent, the node has one. */
+  widgetsTab?: boolean;
 }
 
 export type ParsedReference =
@@ -1068,7 +1072,9 @@ export function referenceProblem(
     }
     const tag = (scope.selections ?? []).find((t) => t.name === parsed.name);
     if (tag === undefined) {
-      return `${reference}: this node has no selection tag named ${parsed.name}. Add it in the Widgets tab.`;
+      return scope.widgetsTab === false
+        ? `${reference}: this node has no selection tag named ${parsed.name}, and no Widgets tab to add one in.`
+        : `${reference}: this node has no selection tag named ${parsed.name}. Add it in the Widgets tab.`;
     }
     if (isOverCap(tag)) return `${reference}: ${overCapText(selectionSize(tag))}`;
     return null;
@@ -1084,14 +1090,18 @@ export function referenceProblem(
     return null;
   }
   if (inner.includes("$")) {
-    return `${reference} is an old widget marker. Add the widget in the node's Widgets tab and drag its tag into the code.`;
+    return scope.widgetsTab === false
+      ? `${reference} is an old widget marker. This node has no Widgets tab to add the widget in: write its value in the code.`
+      : `${reference} is an old widget marker. Add the widget in the node's Widgets tab and drag its tag into the code.`;
   }
   if (!WIDGET_NAME_RE.test(inner)) {
     return `${reference} does not name a widget. Widget names are letters, digits and underscores.`;
   }
   const widget = scope.widgets.find((w) => w.name === inner);
   if (widget === undefined) {
-    return `${reference}: this node has no widget named ${inner}. Add it in the Widgets tab.`;
+    return scope.widgetsTab === false
+      ? `${reference}: this node has no widget named ${inner}, and no Widgets tab to add one in. Read the value from an input, or write it in the code.`
+      : `${reference}: this node has no widget named ${inner}. Add it in the Widgets tab.`;
   }
   // A dataset widget an input picks names the dataset that input's value
   // picks; text that only mentions it, in a comment or a string, writes ""

@@ -773,3 +773,18 @@ class TestDev119ExecutableFlag:
         monkeypatch.setattr(templates, "available_templates",
                             lambda *a, **k: (_ for _ in ()).throw(RuntimeError("store down")))
         assert packages_services.roster_templates(key, alice_project) is None  # callers fall back to legacy
+
+    def test_roster_templates_names_the_templates_with_a_widgets_tab(self, client, user_and_token, alice_project):
+        """A run tells a node with no Widgets tab so (``code_references``),
+        from the same snapshot: a template with one carries ``hasWidgets``,
+        and one without carries nothing more than the runner's contract."""
+        user, _ = user_and_token
+        key = projects_services._user_dir_key(user)
+        _write_package(key, "ai.test.tabs", 1, [
+            {**_template("tabbed", "Tabbed", editor="code"), "hasWidgets": True},
+            _template("bare", "Bare", editor="code", engine="javascript"),
+        ])
+        _lockfile_add(key, alice_project, "ai.test.tabs@1")
+        snap = packages_services.roster_templates(key, alice_project)
+        assert snap["ai.test.tabs/tabbed"]["hasWidgets"] is True
+        assert set(snap["ai.test.tabs/bare"]) == {"executable", "engine", "contentKind"}

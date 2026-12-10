@@ -337,7 +337,8 @@ def _validate_events(
                                                     node_id, label, candidate, done, rounds_used, rounds_trace,
                                                     resolution=resolution, asker=acting_user, room_asker=room_asker,
                                                     intent_texts=(str(node.get("goal") or ""),
-                                                                  str((spec.get("dataflow") or {}).get("task") or "")))
+                                                                  str((spec.get("dataflow") or {}).get("task") or "")),
+                                                    widgets=outcome.get("widgets") or ())
                 checked_code = landed if isinstance(landed, str) else candidate
             elif candidate and done["verdict"] in ("fail", "not-executable"):
                 # Code that failed its check is not written: its attempts, each
@@ -480,10 +481,11 @@ def _trace_card(done: dict, rounds_used: int, rounds_trace: list) -> dict:
 
 def _land_validated(user_key, project_id, attachment_id, session_id, home_attachment_id, home_session_id,
                     node_id, label, candidate, done: dict, rounds_used: int, rounds_trace: list,
-                    *, resolution=None, asker=None, room_asker=None, intent_texts=()):
+                    *, resolution=None, asker=None, room_asker=None, intent_texts=(), widgets=()):
     """Write the code that passed its check into its node, as the agent's
     change with its Undo, through the ``node.content.write`` mint and its
-    checks, at the NODE's agent when it exists (dev/72). Those checks read
+    checks, at the NODE's agent when it exists (dev/72), with the *widgets*
+    it declares, which its run read. Those checks read
     what the round's did: the user's words in the chat that asked,
     *session_id*, and *intent_texts*, the node's goal and the dataflow's
     task. So the code lands as it passed: values the user typed there, a
@@ -508,6 +510,7 @@ def _land_validated(user_key, project_id, attachment_id, session_id, home_attach
     status, text, part = agents_mint._mint_node_content_write(
         user_key, project_id, ctx,
         {"tool": "node.content.write", "params": {"nodeId": node_id, "content": candidate}},
+        widgets=widgets,
     )
     wrote = None
     for landed in agents_changes.take_landed(ctx):

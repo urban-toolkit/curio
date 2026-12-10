@@ -116,6 +116,69 @@ test("a file of several layers is handed on as its group, each layer added to th
   expect(dataset?.groupLayers?.map((layer) => layer.id)).toEqual(["imported.xbuildings", "imported.xroads"]);
 });
 
+// The note of an import that left a layer out, in the words the server
+// writes it (`mutations._left_out_note`).
+const LEFT_OUT = "the layer lookup could not be read and was left out";
+
+// A file of several layers lands as their group; one of a single layer kept,
+// as that layer.
+const LANDED_WITH_A_LAYER_LEFT_OUT: Array<[string, Record<string, unknown>, string]> = [
+  ["of several layers", { groupId: "gpkg.x1a2b3c4d", importedDatasetCount: 2 }, "gpkg.x1a2b3c4d"],
+  ["of one layer it kept", {}, "imported.xparcels"],
+];
+
+test.each(LANDED_WITH_A_LAYER_LEFT_OUT)(
+  "a dropped file whose import left layers out names them in a warning as it lands (%s)",
+  async (_case, answer, handedOn) => {
+    mockApi.importDataset.mockResolvedValue(
+      item("imported.xparcels", { format: "parquet", ...answer, layersLeftOut: ["lookup"], note: LEFT_OUT }),
+    );
+    const layers = ["parcels", "lots"].map((layer) => ({
+      id: `imported.x${layer}`,
+      title: `chicago (${layer})`,
+      uri: `curio://datasets/imported.x${layer}@1`,
+      path: `/store/imported.x${layer}@1/data/${layer}.parquet`,
+      format: "parquet",
+      layerName: layer,
+    }));
+    mockApi.getDataset.mockResolvedValue(
+      item("gpkg.x1a2b3c4d", {
+        title: "chicago",
+        format: "gpkg",
+        path: null,
+        groupLayerIds: layers.map((layer) => layer.id),
+        groupLayers: layers,
+      }),
+    );
+
+    const dataset = await importing([new File(["gpkg"], "chicago.gpkg")]);
+
+    expect(mockShowToast.mock.calls).toEqual([
+      ["Importing chicago.gpkg into the Data Catalog...", "info"],
+      [`Imported chicago.gpkg into the Data Catalog; ${LEFT_OUT}.`, "warning"],
+    ]);
+    expect(dataset?.datasetId).toBe(handedOn);
+  },
+);
+
+// Any other import shows no toast of its own as it lands.
+const LANDED_WHOLE: Array<[string, Record<string, unknown>]> = [
+  ["names no layer", {}],
+  ["names an empty list of layers", { layersLeftOut: [] }],
+];
+
+test.each(LANDED_WHOLE)(
+  "a dropped file whose import %s left out shows no toast as it lands",
+  async (_case, answer) => {
+    mockApi.importDataset.mockResolvedValue(item("imported.xtrees", { title: "trees", ...answer }));
+
+    const dataset = await importing([csv()]);
+
+    expect(dataset).toMatchObject({ datasetId: "imported.xtrees" });
+    expect(mockShowToast.mock.calls).toEqual([["Importing trees.csv into the Data Catalog...", "info"]]);
+  },
+);
+
 test("one file at a time", async () => {
   const dataset = await importing([csv(), csv()]);
 

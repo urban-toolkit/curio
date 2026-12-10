@@ -122,13 +122,15 @@ def _take_off(user_key: str, gone: dict[str, guest_record.GivenPackage]) -> dict
     """Take off the account what the flag gave it of each package in *gone*,
     which it no longer names: the defaults entry the flag wrote, and the store
     copy the flag's add made, unless something else keeps the package
-    (:func:`_kept_for_another_reason`). The copies taken off then get what a
-    removal gets (``libraries.take_back_after_a_removal``). Answers what
-    could not be taken off, for a later start to take off."""
+    (:func:`_kept_for_another_reason`). Each copy taken off then gets what a
+    removal gets (``libraries.take_back_after_a_removal``), holding where
+    node code imports its libraries from, when it has libraries, from before
+    its files go (``libraries.holding_for_a_take_back``): when that lock cannot
+    be taken, the copy and its libraries stay (``test_user_node_envs.py``'s
+    ``TestARemovalWhoseLibrariesCannotBeLocked``). Answers what could not be
+    taken off, for a later start to take off."""
     examples_need: set[str] | None = None
     left: dict[str, guest_record.GivenPackage] = {}
-    taken_off: list[str] = []
-    their_libraries: set[str] = set()
     for dir_name, entry in sorted(gone.items()):
         try:
             if entry.defaults:
@@ -139,20 +141,26 @@ def _take_off(user_key: str, gone: dict[str, guest_record.GivenPackage]) -> dict
                 if not _kept_for_another_reason(user_key, dir_name, examples_need):
                     # Read before its files go.
                     its_libraries = packages_libraries.node_libraries_of(user_key, dir_name)
-                    packages_store_install.take_back_copy(user_key, dir_name)
-                    taken_off.append(dir_name)
-                    their_libraries |= its_libraries
-                    log.info("Took %s off the shared guest's account: --guest-packages no longer names it", dir_name)
+                    with packages_libraries.holding_for_a_take_back(user_key, dir_name, its_libraries):
+                        packages_store_install.take_back_copy(user_key, dir_name)
+                        log.info("Took %s off the shared guest's account: --guest-packages no longer names it",
+                                 dir_name)
+                        _take_back_its_libraries(user_key, dir_name, its_libraries)
         except Exception as exc:  # noqa: BLE001 - one package must stop neither the others nor the start
             log.warning("Could not take %s off the shared guest's account: %s", dir_name, exc)
             left[dir_name] = entry
-    if taken_off:
-        try:
-            packages_libraries.take_back_after_a_removal(user_key, their_libraries)
-        except Exception as exc:  # noqa: BLE001 - the copies are off already, and the start goes on
-            log.warning("Could not take back the libraries of %s, taken off the shared guest's account: %s",
-                        taken_off, exc)
     return left
+
+
+def _take_back_its_libraries(user_key: str, dir_name: str, libraries: set[str]) -> None:
+    """``libraries.take_back_after_a_removal`` of *libraries*, those of
+    *dir_name*, which a start took off the shared guest's account. The copy
+    is off already and the start goes on, so a failure is logged."""
+    try:
+        packages_libraries.take_back_after_a_removal(user_key, libraries)
+    except Exception as exc:  # noqa: BLE001 - the copy is off already, and the start goes on
+        log.warning("Could not take back the libraries of %s, taken off the shared guest's account: %s",
+                    dir_name, exc)
 
 
 def _kept_for_another_reason(user_key: str, dir_name: str, examples_need: set[str]) -> bool:

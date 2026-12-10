@@ -267,6 +267,211 @@ def test_osm_group_card_detail_and_install_all(
     )
 
 
+def test_a_delete_of_a_layer_groups_id_names_its_layers_and_deletes_nothing(
+    client, user_and_token, tmp_path, monkeypatch
+):
+    """``DELETE /api/datasets/<group id>`` of a GeoPackage's two layers
+    answers 404 in words that name each layer to delete by its own id, as the
+    Data Catalog drawer's Delete on the group's card deletes them, and
+    deletes nothing."""
+    import geopandas as gpd
+    import pandas as pd
+    import pyogrio
+    from shapely.geometry import Point
+
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    path = tmp_path / "chicago.gpkg"
+    gpd.GeoDataFrame({"name": ["alpha"]}, geometry=[Point(-87.62, 41.88)], crs="EPSG:4326").to_file(
+        path, layer="stops", driver="GPKG"
+    )
+    pyogrio.write_dataframe(pd.DataFrame({"code": ["a"]}), path, layer="lookup", driver="GPKG", append=True)
+    imp = client.post(
+        "/api/datasets/import",
+        headers={"Authorization": f"Bearer {token}"},
+        data={"file": (io.BytesIO(path.read_bytes()), "chicago.gpkg")},
+        content_type="multipart/form-data",
+    )
+    assert imp.status_code == 201, imp.get_data(as_text=True)
+    group_id = imp.get_json()["groupId"]
+
+    def layers() -> set:
+        listed = client.get("/api/datasets/catalog", headers=_auth(token)).get_json()["items"]
+        return {i["id"] for i in listed if i.get("groupId") == group_id}
+
+    made = layers()
+    deleted = client.delete(f"/api/datasets/{group_id}", headers=_auth(token))
+
+    assert len(made) == 2
+    assert deleted.status_code == 404, deleted.get_data(as_text=True)
+    words = deleted.get_json()["error"]
+    lead = f"{group_id} names a group of layers, not a dataset: delete each of its layers by its own id: "
+    assert words.startswith(lead) and words.endswith("."), words
+    assert set(words[len(lead):-1].split(", ")) == made
+    assert layers() == made
+
+
+def test_a_usage_read_of_a_layer_groups_id_names_its_layers_as_its_delete_does(
+    client, user_and_token, tmp_path, monkeypatch
+):
+    """``GET /api/datasets/<group id>/usage`` of a GeoPackage's two layers
+    answers 404 in words that name each layer to ask the usage of by its own
+    id, the layers ``DELETE /api/datasets/<group id>`` names, as the Data
+    Catalog drawer's usage list on the group's card asks them; each layer's
+    own usage read answers 200."""
+    import geopandas as gpd
+    import pandas as pd
+    import pyogrio
+    from shapely.geometry import Point
+
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    path = tmp_path / "chicago.gpkg"
+    gpd.GeoDataFrame({"name": ["alpha"]}, geometry=[Point(-87.62, 41.88)], crs="EPSG:4326").to_file(
+        path, layer="stops", driver="GPKG"
+    )
+    pyogrio.write_dataframe(pd.DataFrame({"code": ["a"]}), path, layer="lookup", driver="GPKG", append=True)
+    imp = client.post(
+        "/api/datasets/import",
+        headers={"Authorization": f"Bearer {token}"},
+        data={"file": (io.BytesIO(path.read_bytes()), "chicago.gpkg")},
+        content_type="multipart/form-data",
+    )
+    assert imp.status_code == 201, imp.get_data(as_text=True)
+    group_id = imp.get_json()["groupId"]
+    listed = client.get("/api/datasets/catalog", headers=_auth(token)).get_json()["items"]
+    made = {i["id"] for i in listed if i.get("groupId") == group_id}
+
+    usage = client.get(f"/api/datasets/{group_id}/usage", headers=_auth(token))
+    deleted = client.delete(f"/api/datasets/{group_id}", headers=_auth(token))
+    own = {layer: client.get(f"/api/datasets/{layer}/usage", headers=_auth(token)) for layer in made}
+
+    def named(answer, asked: str) -> set:
+        words = answer.get_json()["error"]
+        lead = f"{group_id} names a group of layers, not a dataset: {asked} each of its layers by its own id: "
+        assert words.startswith(lead) and words.endswith("."), words
+        return set(words[len(lead):-1].split(", "))
+
+    assert len(made) == 2
+    assert usage.status_code == 404, usage.get_data(as_text=True)
+    assert named(usage, "ask the usage of") == made
+    assert deleted.status_code == 404, deleted.get_data(as_text=True)
+    assert named(deleted, "delete") == made
+    for layer, answer in own.items():
+        assert answer.status_code == 200, (layer, answer.get_data(as_text=True))
+        assert answer.get_json() == {"dataflows": []}, (layer, answer.get_json())
+
+
+def test_a_delete_of_a_shipped_layer_groups_id_answers_as_any_id_her_store_does_not_hold(
+    client, user_and_token, tmp_path, monkeypatch
+):
+    """``DELETE /api/datasets/<group id>`` of a layer group the Data Catalog
+    ships, none of whose layers is in the account's own store folders,
+    answers 404 as a delete of any id her store does not hold does, and names
+    no layer to delete."""
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    group_id = "osm.shipped"
+    shipped = tmp_path / "catalog"
+    ids = []
+    for name in ("parks", "roads"):
+        dataset_id = f"data.test.shipped-{name}"
+        folder = shipped / f"{dataset_id}@1"
+        (folder / "data").mkdir(parents=True)
+        (folder / "data" / f"{name}.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+        (folder / "manifest.json").write_text(json.dumps({
+            "id": dataset_id,
+            "name": f"Shipped {name}",
+            "version": "1.0.0",
+            "format": "csv",
+            "description": f"The {name} of the example area.",
+            "publisher": "Curio",
+            "license": "MIT",
+            "tags": ["csv"],
+            "dataFile": f"data/{name}.csv",
+            "compatibility": {"major": 1},
+            "sourceLabel": "Curio",
+            "groupId": group_id,
+            "layerName": name,
+        }), encoding="utf-8")
+        ids.append(dataset_id)
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(shipped))
+    listed = client.get("/api/datasets/catalog", headers=_auth(token)).get_json()["items"]
+    assert sorted(i["id"] for i in listed if i.get("groupId") == group_id and i.get("origin") == "hub") == ids
+
+    deleted = client.delete(f"/api/datasets/{group_id}", headers=_auth(token))
+
+    assert deleted.status_code == 404, deleted.get_data(as_text=True)
+    assert deleted.get_json()["error"] == f"Dataset '{group_id}' was not found in your catalog"
+
+
+def test_a_node_whose_code_loads_a_layer_group_by_its_id_uses_each_of_its_layers(
+    client, user_and_token, tmp_path, monkeypatch
+):
+    """A loader whose code loads a GeoPackage's layer group by the group's
+    own id, ``curio_load_data("<group id>")``, which reads each of its
+    layers, uses each layer as a loader that names the layer's own id does:
+    each layer's usage read lists its dataflow once, with the node wired
+    after the loader as its consumer, in code alone (``codeOnly``), as the
+    Data Catalog drawer's Delete and Remove questions and the group card's
+    details read it, and each layer's card counts that consumer. A loader
+    whose code names neither the group's id nor a layer's, but another
+    group's and another dataset's, uses no layer (a control)."""
+    import geopandas as gpd
+    import pandas as pd
+    import pyogrio
+    from shapely.geometry import Point
+
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    path = tmp_path / "chicago.gpkg"
+    gpd.GeoDataFrame({"name": ["alpha"]}, geometry=[Point(-87.62, 41.88)], crs="EPSG:4326").to_file(
+        path, layer="stops", driver="GPKG"
+    )
+    pyogrio.write_dataframe(pd.DataFrame({"code": ["a"]}), path, layer="lookup", driver="GPKG", append=True)
+    imp = client.post(
+        "/api/datasets/import",
+        headers={"Authorization": f"Bearer {token}"},
+        data={"file": (io.BytesIO(path.read_bytes()), "chicago.gpkg")},
+        content_type="multipart/form-data",
+    )
+    assert imp.status_code == 201, imp.get_data(as_text=True)
+    group_id = imp.get_json()["groupId"]
+    for name, code in (
+        ("Loads the group", f'layers = curio_load_data("{group_id}")\n'),
+        ("Loads neither", 'layers = curio_load_data("gpkg.elsewhere")\nparks = curio_load_data("data.other.thing")\n'),
+    ):
+        made = client.post("/api/projects", data=json.dumps({"name": name, "spec": {"dataflow": {
+            "name": name,
+            "nodes": [
+                {"id": "loader", "type": "curio.builtin/data-loading", "x": 0, "y": 0,
+                 "content": code, "metadata": {"keywords": []}},
+                {"id": "plot", "type": "VIS_VEGA", "x": 200, "y": 0},
+            ],
+            "edges": [{"source": "loader", "target": "plot"}],
+            "datasets": [],
+        }}, "outputs": []}), headers=_auth(token))
+        assert made.status_code == 201, made.get_data(as_text=True)
+    listed = client.get("/api/datasets/catalog", headers=_auth(token)).get_json()["items"]
+    counts = {i["id"]: i["consumerNodeCount"] for i in listed if i.get("groupId") == group_id}
+
+    def flows(layer: str) -> list:
+        answer = client.get(f"/api/datasets/{layer}/usage", headers=_auth(token))
+        assert answer.status_code == 200, (layer, answer.get_data(as_text=True))
+        return [(f["dataflowName"], [n["nodeId"] for n in f["nodes"]], f["codeOnly"])
+                for f in answer.get_json()["dataflows"]]
+
+    usage = {layer: flows(layer) for layer in counts}
+
+    assert len(counts) == 2
+    assert not [row for rows in usage.values() for row in rows if row[0] == "Loads neither"], usage
+    assert usage == {layer: [("Loads the group", ["plot"], True)] for layer in counts}
+    assert counts == {layer: 1 for layer in counts}
+
+
 def test_import_pbf_reports_clear_error_when_geo_extras_missing(monkeypatch):
     """Without the geo stack the converter raises a user-facing OsmPbfError
     (surfaced as a 4xx by the route), never a raw ImportError."""

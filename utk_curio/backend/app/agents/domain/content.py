@@ -1785,6 +1785,42 @@ def delegation_instruction(entries: list[tuple[str, str]], *, native_tools: bool
 # model may put around generated code.
 _CONTENT_WRAPPER_KEYS = ("content", "code", "source", "result")
 
+#: The keys of a content reply that declares widgets: the code, or a chart's
+#: or a map's document, and the widgets it reads that its node does not hold.
+DECLARING_KEYS = frozenset({"content", "widgets"})
+
+
+def _declaring(text: str) -> dict | None:
+    """The JSON object *text* is when it holds ``content`` and ``widgets``
+    alone (:data:`DECLARING_KEYS`), else None."""
+    if not (text.startswith("{") and text.endswith("}")):
+        return None
+    try:
+        payload = json.loads(text)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    return payload if isinstance(payload, dict) and set(payload) == DECLARING_KEYS else None
+
+
+def declared_widgets(text: object) -> object:
+    """The widgets a content reply declares beside its content, as written:
+    the value of ``widgets`` when the reply, or the largest fenced block in
+    it, is one JSON object of ``content`` and ``widgets`` alone, as
+    :func:`extract_node_content` finds the content there. None, which
+    declares none, for any other reply."""
+    if not isinstance(text, str):
+        return None
+    current = text.strip()
+    for _ in range(2):
+        payload = _declaring(current)
+        if payload is not None:
+            return payload["widgets"]
+        fences = list(_FENCE_RE.finditer(current))
+        if not fences:
+            return None
+        current = max(fences, key=lambda m: len(m.group(1))).group(1).strip()
+    return None
+
 
 def document_text(value: object) -> str | None:
     """*value* as the text of the JSON document it is, when it is an object
@@ -1820,6 +1856,10 @@ def extract_node_content(text: object, *, document: bool = False) -> str:
     text takes, so the document check judges it as usual. For any other node
     such a value is no content, as every value that is not a text is: a dict
     never lands in a node's code as a dict literal.
+
+    A reply that declares widgets (:func:`declared_widgets`) is one JSON
+    object of ``content`` and ``widgets``: its content is the ``content``,
+    a document given as a value among it.
     """
     if document and isinstance(text, (dict, list)):
         text = document_text(text)
@@ -1832,8 +1872,11 @@ def extract_node_content(text: object, *, document: bool = False) -> str:
         if current.startswith("{") and current.endswith("}"):
             try:
                 payload = json.loads(current)
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, RecursionError):
                 payload = None
+            if (document and isinstance(payload, dict) and set(payload) == DECLARING_KEYS
+                    and isinstance(payload["content"], (dict, list))):
+                return document_text(payload["content"]) or current
             if isinstance(payload, dict):
                 string_fields = [
                     k for k in _CONTENT_WRAPPER_KEYS

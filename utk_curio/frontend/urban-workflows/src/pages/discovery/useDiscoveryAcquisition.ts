@@ -3,6 +3,7 @@ import {
   viewDatasetDetailsToast,
 } from "../../components/datasets/catalog/datasetDetailsContext";
 import { useToastContext } from "../../providers/ToastProvider";
+import { landedToast } from "../../services/datasetCatalog/landedToast";
 import {
   notifyDatasetCatalogRefresh,
   useDiscoveryAcquire,
@@ -72,11 +73,8 @@ export function useDiscoveryAcquisition({
         );
         return;
       }
-      showToast(
-        `${isStorage(job) ? "Added" : "Downloaded"} ${title} to your Data Catalog${job.note ? `; ${job.note}` : ""}.`,
-        job.note ? "warning" : "success",
-        viewDatasetDetailsToast(openDatasetDetails, job.datasetId),
-      );
+      const landed = landedToast(`${isStorage(job) ? "Added" : "Downloaded"} ${title} to your Data Catalog`, job.note);
+      showToast(landed.message, landed.variant, viewDatasetDetailsToast(openDatasetDetails, job.datasetId));
     }
   });
 }

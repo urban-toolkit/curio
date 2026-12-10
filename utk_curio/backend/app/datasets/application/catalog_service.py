@@ -87,6 +87,12 @@ class DatasetCatalogService:
     def dataset_usage(self, *args: Any, **kwargs: Any) -> Any:
         return self._listing.dataset_usage(*args, **kwargs)
 
+    def refuse_a_layer_group(self, dataset_id: str, asked: str) -> None:
+        """404 for what *asked* says of a layer group's id with layers in the
+        account's own store folders, as its delete answers
+        (``CatalogMutations._refuse_a_layer_group``)."""
+        self._mutations._refuse_a_layer_group(dataset_id, asked)
+
     def readable_live_outputs(self, live_outputs: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
         """The live outputs a request sent that its caller may read, all in
         one question; one the caller may not read is left out, as one that

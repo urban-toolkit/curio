@@ -17,7 +17,7 @@ import time
 
 import pytest
 
-from utk_curio.backend.tests._support.folder_links import Pulled
+from utk_curio.backend.tests._support.folder_links import Pulled, unreadable
 from utk_curio.sandbox.isolation import exec_folders
 
 from .test_isolation_staging import _on_a_thread
@@ -998,6 +998,57 @@ def test_a_folder_deeper_than_a_walk_goes_spends_the_budget_only_when_asked(tmp_
     assert max(len(names) for names in left_out) == exec_folders.DEPTH
     assert shared[0] >= 0, "a folder deeper than a walk goes spent a budget walks may share"
     assert spent[0] < 0, "a folder deeper than a walk goes left unspent a budget the walk was asked to spend"
+
+
+#: What a walk of the test's base gives whole, by names and kind.
+WALKED_WHOLE = {
+    (): stat.S_IFDIR, ("a",): stat.S_IFDIR, ("a", "b"): stat.S_IFDIR, ("a", "b", "f.txt"): stat.S_IFREG,
+}
+
+#: Each entry a walk cannot read: its name, the call of it that raises and
+#: its error, and, by descriptor and by path, the names the walk then leaves
+#: out, what it counts unread, and whether it makes that call.
+UNREADABLE = {
+    "a-files-details-refused": ("f.txt", "stat", errno.EACCES, {
+        "descriptor": ({("a", "b", "f.txt")}, 1, True), "path": ({("a", "b", "f.txt")}, 1, True),
+    }),
+    "a-files-kind-refused": ("f.txt", "is_file", errno.EACCES, {
+        "descriptor": ({("a", "b", "f.txt")}, 1, True), "path": ({("a", "b", "f.txt")}, 1, True),
+    }),
+    "a-file-gone": ("f.txt", "stat", errno.ENOENT, {
+        "descriptor": ({("a", "b", "f.txt")}, 0, True), "path": ({("a", "b", "f.txt")}, 0, True),
+    }),
+    "a-folders-details-refused": ("b", "stat", errno.EACCES, {
+        "descriptor": (set(), 0, False), "path": ({("a", "b"), ("a", "b", "f.txt")}, 1, True),
+    }),
+}
+
+
+@pytest.mark.parametrize("by", ["descriptor", "path"])
+@pytest.mark.parametrize("case", list(UNREADABLE))
+def test_a_walk_counts_an_entry_whose_details_it_cannot_read_as_unread(tree, monkeypatch, case, by):
+    """A file of a folder a walk lists whose details or kind it cannot read,
+    refused, is left out and counts one unread, by descriptor and by path;
+    so does a folder whose details it cannot read, with what is in it, by
+    path, as a walk by descriptor reads a folder's details from the folder
+    it opened instead. A file gone since its folder was listed is left out
+    and not counted unread."""
+    name, refused, number, outcomes = UNREADABLE[case]
+    if by == "path":
+        monkeypatch.setenv("CURIO_ISOLATION", "off")
+        monkeypatch.setattr(exec_folders, "BY_DESCRIPTOR", False)
+    met = unreadable(monkeypatch, name, refused=refused, number=number)
+    unread = [0]
+
+    with exec_folders.open_base(tree / "base") as folder:
+        assert (folder.fd is None) == (by == "path")
+        walked = _walked(folder, unread=unread)
+
+    left_out, counted, called = outcomes[by]
+    assert (walked, unread, met) == (
+        {names: kind for names, kind in WALKED_WHOLE.items() if names not in left_out}, [counted],
+        [name] if called else [],
+    )
 
 
 def test_a_folder_is_removed_one_entry_at_a_time_as_it_is_read(tmp_path, monkeypatch):

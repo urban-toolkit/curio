@@ -151,8 +151,13 @@ def dataset_extent(dataset_id: str):
 @require_auth
 @_map_catalog_errors
 def dataset_usage(dataset_id: str):
-    """Dataflows (across the user's projects) that use this dataset."""
-    dataflows = _service().dataset_usage(dataset_id)
+    """Dataflows (across the user's projects) that use this dataset. The id
+    of a layer group with layers in the account's own store folders answers
+    404 naming them, as its delete does
+    (``DatasetCatalogService.refuse_a_layer_group``)."""
+    service = _service()
+    service.refuse_a_layer_group(dataset_id, "ask the usage of")
+    dataflows = service.dataset_usage(dataset_id)
     return jsonify({"dataflows": dataflows}), 200
 
 
@@ -208,16 +213,32 @@ def download_dataset(dataset_id: str):
 @require_auth
 @_map_catalog_errors
 def import_dataset():
+    """Import the uploaded file: 201 with the dataset, 200 with the one the
+    account holds already. An import that raises
+    ``sandbox_client.SandboxTransportError``, its read's sandbox not asked
+    or its answer broken off or timed out on its way
+    (``reads.not_imported``), answers with that error's status in its
+    words: 502 for an answer that broke off and 504 for one that timed out,
+    saying nothing was imported
+    (``test_an_import_whose_sandbox_answer_breaks_off_or_times_out_answers_so_and_imports_nothing``),
+    and 502 in the sandbox's client's words alone for a read the sandbox
+    answered 401
+    (``test_an_import_whose_read_the_sandbox_answers_401_answers_502_in_the_clients_words``)."""
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+
     file = request.files.get("file")
     if file is None:
         return _error("No file part")
-    payload = _service().import_dataset(
-        file,
-        dataflow_id=request.form.get("dataflowId") or request.form.get("projectId"),
-        title=request.form.get("title") or None,
-        source_updated_at=_parse_source_updated_at(request.form.get("sourceUpdatedAt")),
-        discovery_source=_parse_discovery_source(request.form.get("discoverySource")),
-    )
+    try:
+        payload = _service().import_dataset(
+            file,
+            dataflow_id=request.form.get("dataflowId") or request.form.get("projectId"),
+            title=request.form.get("title") or None,
+            source_updated_at=_parse_source_updated_at(request.form.get("sourceUpdatedAt")),
+            discovery_source=_parse_discovery_source(request.form.get("discoverySource")),
+        )
+    except SandboxTransportError as broken:
+        return _error(str(broken), broken.status)
     return jsonify(payload), 200 if payload.get("alreadyPresent") else 201
 
 

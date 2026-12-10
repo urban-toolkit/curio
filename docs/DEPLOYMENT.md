@@ -855,7 +855,10 @@ It has two tabs. **Status**, `/monitor`, shows:
   counts.
 - **Storage** - disk usage across the `.curio` tree, as a distribution over
   user stores plus a per-area breakdown. A file with several names counts
-  once, in the first area that holds it (users, then data).
+  once, in the first area that holds it (users, then data). When the walk
+  reaches its cap of entries, or meets a folder it cannot open or list or a
+  file whose details it cannot read, it counts the rest, and the user
+  stores' caption says **measurement truncated**.
 - **Recent errors** - the last failures from node executions, the sandbox, the
   backend, and the browser.
 

@@ -240,10 +240,12 @@ export function applyDatasetToWidget(data: any, widgetName: string, dataset: Dat
 /**
  * Whether the canvas *nodes* of the dataflow *dataflowId* use *dataset* only
  * through node code, once the dataflow's own ref to it is gone: the code a
- * node runs names it, and no node keeps it, by a binding
- * ({@link nodeBoundDatasetIds}) or by having saved it as its output. A usage
- * read marks a saved dataflow `codeOnly` by the same rule, and the Data
- * Catalog's Remove names this dataflow when it holds (`codeOnlyDataflows`).
+ * node runs names it, or names its layer group (`groupId`), whose
+ * `curio_load_data("<group id>")` reads each of the group's layers, and no
+ * node keeps it, by a binding ({@link nodeBoundDatasetIds}) or by having
+ * saved it as its output. A usage read marks a saved dataflow `codeOnly` by
+ * the same rule, and the Data Catalog's Remove names this dataflow when it
+ * holds (`codeOnlyDataflows`).
  */
 export function canvasLoadsDatasetInCodeOnly(
   nodes: ReadonlyArray<{ id: string; data?: any }>,
@@ -254,7 +256,8 @@ export function canvasLoadsDatasetInCodeOnly(
   const kept = nodes.some(
     ({ id, data }) => (!!producer && id === producer) || nodeBoundDatasetIds(data).includes(dataset.id),
   );
-  return !kept && nodes.some(({ data }) => datasetIdsInCode(currentCode(data)).includes(dataset.id));
+  const names = dataset.groupId ? [dataset.id, dataset.groupId] : [dataset.id];
+  return !kept && nodes.some(({ data }) => datasetIdsInCode(currentCode(data)).some((id) => names.includes(id)));
 }
 
 /**

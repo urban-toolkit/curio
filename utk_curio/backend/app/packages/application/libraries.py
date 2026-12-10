@@ -52,6 +52,7 @@ from utk_curio.backend.app.packages.application import (
 )
 from utk_curio.backend.app.packages.infrastructure.pip_runner import PipInstallError, PipSpecError
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
+from utk_curio.backend.app.packages.domain.errors import PackageServiceError
 
 log = logging.getLogger(__name__)
 
@@ -340,6 +341,42 @@ def _holding_where_nodes_import(user_key: str):
             held.discard(user_key)
 
 
+#: What a removal raises, with 503, when it cannot hold where node code
+#: imports from before what it removes leaves (:func:`holding_for_a_take_back`).
+NOT_REMOVED = "{what} was not removed: {where} could not be locked: {error}"
+
+
+@contextlib.contextmanager
+def holding_for_a_take_back(user_key: str, what: str, libraries):
+    """Hold where *user_key*'s node code imports from
+    (:func:`_holding_where_nodes_import`) for a removal of *what* that takes
+    back *libraries* after it (:func:`take_back_after_a_removal`), from
+    before *what* leaves: the take-back then holds it on, as a thread that
+    holds it already does. With no *libraries* it takes no lock.
+
+    An ``OSError`` of taking its lock, as one where the lock's file opens
+    (``file_locks.interprocess_lock``), raises a ``PackageServiceError``
+    with 503 (:data:`NOT_REMOVED`) before *what* leaves, and *what* stays,
+    with its libraries, for a later removal, which takes them back: Remove
+    from account (``store_install.remove_package``) and a library's Remove
+    in Installed libraries (:func:`remove_standalone_library`) answer it, a
+    prune leaves its packages out (``prune.prune_unreferenced_packages``),
+    and a start's take-off keeps a guest package's copy for a later start
+    (``guest_packages._take_off``), as ``test_user_node_envs.py``'s
+    ``TestARemovalWhoseLibrariesCannotBeLocked`` shows for each."""
+    if not libraries:
+        yield
+        return
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(_holding_where_nodes_import(user_key))
+        except OSError as exc:
+            where = ("the folder of this account's libraries" if packages_backend_runtime.per_user_node_envs()
+                     else "this interpreter's libraries")
+            raise PackageServiceError(NOT_REMOVED.format(what=what, where=where, error=exc), 503) from exc
+        yield
+
+
 def names_to_take_back(user_key: str, names) -> list[str]:
     """The libraries among *names* that may leave where *user_key*'s nodes
     import them from, sorted: those nothing asks for any more, which Curio
@@ -378,32 +415,36 @@ def give_way_to_the_image(user_key: str) -> list[str]:
     A lock owner (memo dev/99): the account's store is walked under its seed
     lock, as :func:`not_asked_for` walks it, and the lock covers the walk
     alone, never the removal after it. The walk comes once the tree's own
-    locks are held (the seed lock is a leaf): a removal's give-way can wait
-    for the tree behind another pip run, and a package an add put into the
-    store meanwhile, before its own pip run, has to count."""
+    locks are held, in the locks' order (an Apply's or a rollback's lock of
+    its package, then where node code imports from, then a package's
+    overlay, then the seed lock, then the pins' lock, the one lock taken
+    under the seed lock), as an add and a removal's take-back hold them
+    (:func:`_holding_where_nodes_import`), which a removal that holds them
+    already holds on: a removal's give-way can wait for the tree behind
+    another pip run, and a package an add put into the store meanwhile,
+    before its own pip run, has to count."""
     if not packages_backend_runtime.per_user_node_envs():
         return []
     overlay = packages_backend_runtime.user_node_overlay_dir(user_key)
     if not overlay.is_dir():
         return []
-    with target_lock(user_key, packages_provisioning.NODE_OVERLAY_LOCK):
-        with packages_pip_runner.holding_tree(overlay):
-            declared: dict[str, list[str]] = {}
-            with package_seed_lock(user_key, shared=True):  # memo dev/99: one consistent walk
-                for package_path in list_user_packages(user_key):
-                    try:
-                        manifest = load_package_manifest(package_path)
-                    except (ManifestError, OSError):
-                        return []
-                    for name, spec in (manifest.python_deps or {}).items():
-                        # By PEP 503 name: two packages may spell one library apart.
-                        declared.setdefault(_canonical(name), []).append(spec)
-            if not declared:
-                return []
-            own = [split_lib_spec(spec)[0] for spec in _load_raw(user_key)["python"]]
-            names = packages_pip_runner.copies_this_interpreter_meets(declared, str(overlay), keep=own)
-            if names:
-                packages_pip_runner.uninstall_python_deps_from_target(names, str(overlay))
+    with _holding_where_nodes_import(user_key):
+        declared: dict[str, list[str]] = {}
+        with package_seed_lock(user_key, shared=True):  # memo dev/99: one consistent walk
+            for package_path in list_user_packages(user_key):
+                try:
+                    manifest = load_package_manifest(package_path)
+                except (ManifestError, OSError):
+                    return []
+                for name, spec in (manifest.python_deps or {}).items():
+                    # By PEP 503 name: two packages may spell one library apart.
+                    declared.setdefault(_canonical(name), []).append(spec)
+        if not declared:
+            return []
+        own = [split_lib_spec(spec)[0] for spec in _load_raw(user_key)["python"]]
+        names = packages_pip_runner.copies_this_interpreter_meets(declared, str(overlay), keep=own)
+        if names:
+            packages_pip_runner.uninstall_python_deps_from_target(names, str(overlay))
     if names:
         log.info("Took %s out of account %s's node libraries: the image's copies meet every range", names, user_key)
     return names
@@ -473,8 +514,14 @@ def take_back_after_a_removal(user_key: str, libraries) -> list[str]:
     (``seeding.seed_dev_packages``), a guest package a start takes off
     (``guest_packages``), and a library's Remove in
     Installed libraries (:func:`remove_standalone_library`). The removal is
-    done already, so a failed uninstall is logged and the libraries stay. The
-    names taken back, sorted."""
+    done already, so a failed uninstall is logged and the libraries stay.
+    Remove from account, the prune, the take-off of a guest package and
+    Installed libraries' Remove take this hold before the package or the
+    library leaves (:func:`holding_for_a_take_back`), and the take-back
+    holds it on. An install over a copy, an applied build once it can no
+    longer roll back and the seeder's refresh do not, so for them a lock
+    that cannot be taken is logged and the libraries stay. The names taken
+    back, sorted."""
     names: list[str] = []
     if libraries:
         try:
@@ -590,12 +637,19 @@ def remove_standalone_library(user_key: str, kind: str, spec: str) -> dict:
     such as one the dialog found already installed, stays. A library a
     package still asks for stays, and under per-user node environments its
     copy in the account's tree goes where the image's meets every range left
-    (:func:`give_way_after_a_removal`)."""
+    (:func:`give_way_after_a_removal`).
+
+    Where node code imports from is held from before the library leaves the
+    list (:func:`holding_for_a_take_back`): when its lock cannot be taken, a
+    503 says so, and the library stays on the list and where it is, for a
+    later Remove, which takes it back (``test_user_node_envs.py``'s
+    ``TestARemovalWhoseLibrariesCannotBeLocked``)."""
     name, _ = split_lib_spec(spec)
     # A malformed name escaped the pip error below and read as a 500 before
     # #309; the route maps PipSpecError to a 400.
     packages_pip_runner.validate_python_requirement(name)
-    # Off the list first: the list is one of what asks for the library.
-    remove_library(user_key, kind, spec)
-    take_back_after_a_removal(user_key, [name])
+    with holding_for_a_take_back(user_key, spec, [name]):
+        # Off the list first: the list is one of what asks for the library.
+        remove_library(user_key, kind, spec)
+        take_back_after_a_removal(user_key, [name])
     return {"standalone": list_standalone(user_key)}

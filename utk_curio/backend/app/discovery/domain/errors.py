@@ -102,10 +102,13 @@ class FolderNotOpenedNow(DiscoveryError):
     the way to it cannot make now (``reads.cannot_open_now``: out of open
     files or memory among them), the look that tells whether the folder was
     handed over among them, in words that say so and name no folder
-    (``cache_collection.reaching``).
+    (``cache_collection.reaching``); and that size when a folder of those
+    files cannot be opened or listed, or a file's details cannot be read
+    (``cache_collection.used_bytes``).
 
     503, as for :class:`FolderBeingHandedOver`: nothing the caller sent was
-    wrong, and asking again later succeeds.
+    wrong, and asking again once what could not be read can be read
+    succeeds.
     """
 
     status = 503

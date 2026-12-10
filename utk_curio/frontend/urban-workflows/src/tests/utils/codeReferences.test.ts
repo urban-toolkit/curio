@@ -32,6 +32,8 @@ type Case = {
   widgets: unknown[];
   inputs?: InputScope[];
   selections?: unknown[];
+  /** False for a node with no Widgets tab, as a JavaScript Computation node. */
+  widgetsTab?: boolean;
   expected: string;
   problems?: string[];
 };
@@ -45,6 +47,7 @@ describe("the shared reference cases", () => {
         inputs: c.inputs ?? [],
         // The table's tags are well formed, as the editor's scope holds them.
         selections: (c.selections ?? []) as SelectionTag[],
+        ...(c.widgetsTab === undefined ? {} : { widgetsTab: c.widgetsTab }),
       },
       c.language,
       c.grammar,

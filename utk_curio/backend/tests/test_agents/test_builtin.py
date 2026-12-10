@@ -1240,7 +1240,10 @@ class TestResearcher:
         # joins the set whose shared outcomes it feeds, the user told its
         # outcomes show nothing of it until Solve writes its code (rule 4;
         # the 12-10 dev check, step 7 of the Builder plan).
-        "f45401f887ef0b093e8b8be2c8f041fc634ec34049538d34b3bc0cba2e1169aa"
+        # 2026-12-10: a plan's result names its new nodes' widgets, and the
+        # Builder tells the user of a widget only when a result names it, an
+        # intent that mentions one declaring none (rule 6; step 10).
+        "28217a2581e5e1967f353b3be5aaee0fa0af075a5b5fa04d9fdea0ee70b94a02"
     )
 
     def test_manifest_surface(self):

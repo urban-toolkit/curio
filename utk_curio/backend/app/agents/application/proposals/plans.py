@@ -2494,6 +2494,27 @@ def _sets_joined_said(spec: dict, created_scenarios: list, created_nodes: list) 
     return said
 
 
+def _widgets_said(created_nodes: list) -> str:
+    """What the plan's new nodes hold of widgets, for the model: each that
+    holds some, by its title, with its widgets' names and labels, and that
+    no other holds one, or that none holds one. A widget a node's intent
+    names but the plan does not declare is none of them, so the model's
+    answer cannot claim it."""
+    if not created_nodes:
+        return ""
+    held = []
+    for node in created_nodes:
+        widgets = [w for w in (node.get("metadata") or {}).get("widgets") or []
+                   if isinstance(w, dict) and w.get("name")]
+        if widgets:
+            name = str(node.get("title") or node.get("id"))
+            held.append(f"{name!r}: " + ", ".join(
+                f"{w['name']} ({w['label']})" if w.get("label") else str(w["name"]) for w in widgets))
+    if not held:
+        return " " + agent_text.message("change.plan-no-widgets")
+    return " " + agent_text.message("change.plan-widgets", widgets="; ".join(held))
+
+
 def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, remove_node_set: set,
                        removed_edge_ids: set, node_runs: dict, attached_results: list,
                        created_scenarios: list = (), joined_scenarios: list = (), *,
@@ -2502,8 +2523,9 @@ def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, rem
     connections (dev/112), the topology verdict the agent needs to confirm a
     fix instead of asserting one, the scenarios it saved (#662), each set on
     the canvas one of them joined, those on the canvas it put new nodes in,
-    and the nodes on the canvas it took into a box (*took*: the nodes, named,
-    and the scenario's name)."""
+    the nodes on the canvas it took into a box (*took*: the nodes, named,
+    and the scenario's name), and, for the model alone, the widgets its new
+    nodes hold (:func:`_widgets_said`)."""
     removed_summary = _removal_phrase(len(remove_node_set), len(removed_edge_ids))
     topology = _topology_clause(spec, templates=templates)
     scenario_summary = (
@@ -2519,7 +2541,8 @@ def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, rem
         scenario_summary += " " + agent_text.message("change.plan-took", nodes=nodes, scenario=repr(scenario))
     text = (
         f"the plan added {count_label(len(created_nodes), 'node')} and "
-        f"{count_label(len(created_edges), 'connection')}{removed_summary}.{scenario_summary} {topology}"
+        f"{count_label(len(created_edges), 'connection')}{removed_summary}.{scenario_summary}"
+        f"{_widgets_said(created_nodes)} {topology}"
     )
     lines = [
         f"+{count_label(len(created_nodes), 'node')} · +{count_label(len(created_edges), 'connection')}"
