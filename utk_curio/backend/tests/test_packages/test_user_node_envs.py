@@ -948,14 +948,17 @@ class TestAnOverlayWhoseLockCannotBeTaken:
     def test_a_prune_leaves_the_package_whole_for_a_later_removal(
         self, in_process, launch_tree, a_dataflow_using, pip_that_installs, uninstall_calls, client, user_and_token,
     ):
-        """Without isolation, Remove from project of the package's last
-        dataflow: the prune leaves the package out, and its copy and its
-        library stay; Remove from account then takes both."""
+        """Without isolation, Remove from project of the last dataflow of a
+        package the account's defaults also name: the prune leaves the
+        package out, and its copy, its defaults entry and its library stay;
+        Remove from account then takes the three."""
         from utk_curio.backend.app.packages import service as packages_service
+        from utk_curio.backend.app.packages.repositories import defaults as defaults_io
         from utk_curio.backend.app.packages.repositories.store import package_dir
 
         remove_from_account = TestRemoveFromAccountTakesBackTheLibrariesOnlyItAskedFor._remove_from_account
         user_key, project_id, manifest = a_dataflow_using("ai.test.tidy", {"curio-prune-probe": ">=1.0"})
+        defaults_io.add_to_defaults(user_key, manifest.dir_name)
         provisioning.provision_python_deps(user_key, manifest.dir_name, manifest)
         assert "curio-prune-probe" in pip_that_installs, "the install never ran pip"
         lock = _no_lock_can_be_taken_on_a_packages_overlay(user_key, manifest.dir_name)
@@ -963,7 +966,9 @@ class TestAnOverlayWhoseLockCannotBeTaken:
         result = packages_service.uninstall_from_project(user_key, project_id, manifest.dir_name)
 
         assert result["pruned"] == [], result
+        assert result["removedFromDefaults"] == [], result
         assert package_dir(user_key, manifest.dir_name).is_dir(), "the prune took the package's copy"
+        assert manifest.dir_name in defaults_io.load_defaults(user_key)
         assert uninstall_calls == []
 
         lock.rmdir()
@@ -972,6 +977,7 @@ class TestAnOverlayWhoseLockCannotBeTaken:
 
         assert removed.status_code == 204, removed.get_data(as_text=True)
         assert not package_dir(user_key, manifest.dir_name).exists()
+        assert manifest.dir_name not in defaults_io.load_defaults(user_key)
         assert uninstall_calls == [("host", ["curio-prune-probe"], None)]
 
     def test_a_guest_packages_take_off_keeps_it_for_a_later_start(
