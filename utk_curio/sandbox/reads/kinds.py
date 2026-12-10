@@ -716,10 +716,11 @@ def discovery_json_lines(values, options, folder):
     """The next part of the rows of the JSON Lines file *values* holds, a
     Discovery source's, as Parquet (``json_lines.part``): the rows of its
     lines from *options*' byte ``offset`` on, the first of them line
-    ``line`` + 1, up to ``rowsPerPart`` rows or the rows of ``bytesPerPart``
-    bytes of lines, a line longer than ``maxLineBytes`` skipped, each line
-    read as the resource's ``options`` say (``json_rows.read_options``), the
-    file named ``relpath`` where a line is skipped. Answered with the byte
+    ``line`` + 1, up to the line that brings the part to ``rowsPerPart`` rows
+    or to the rows of ``bytesPerPart`` bytes of lines, a line longer than
+    ``maxLineBytes`` skipped, each line read as the resource's ``options``
+    say (``json_rows.read_options``), the file named ``relpath`` where a line
+    is skipped. Answered with the byte
     the next part starts at (``offset``, null at the end of the file), the
     last line read (``line``) and what the lines gave and skipped
     (``skipped``, ``json_lines.Skipped.as_json``, each reason and column by

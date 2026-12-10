@@ -2,9 +2,10 @@
 (``reads/kinds.py``), which the backend asks for a part at a time
 (``backend/app/discovery/application/json_lines.py``).
 
-The file is read a line at a time, and its rows are written as Parquet parts
-of at most the rows the read is given, or the rows of the bytes of lines it
-is given, so a file of any size takes the memory of one part. A column with a
+The file is read a line at a time, and its rows are written as Parquet parts,
+each ending at the line that brings it to the rows the read is given, or to
+the rows of the bytes of lines it is given, so a file of any size takes the
+memory of one part. A column with a
 ``type`` is written as that type in every part. Any other column takes its type
 from the part's own values; one whose values in a part are not of one kind
 (numbers and text, true and a number, a whole number past 64 bits) holds them

@@ -4,9 +4,9 @@ Each part is written by a read ``discovery.json_lines``
 (``sandbox/reads/json_lines.py``, through ``backend/app/reads.py``): by the
 sandbox, in a process of its own, when isolation is on, from a copy of the
 file in the read inbox. The read takes the file a line at a time from where
-the part before ended, up to ``ROWS_PER_PART`` rows, or the rows of
-``BYTES_PER_PART`` bytes of lines, so a file of any size takes the memory of
-one part. A column with a ``type`` is written as that type in every part.
+the part before ended, up to the line that brings the part to
+``ROWS_PER_PART`` rows, or to the rows of ``BYTES_PER_PART`` bytes of lines,
+so a file of any size takes the memory of one part. A column with a ``type`` is written as that type in every part.
 Any other column takes its type from the part's own values; one whose values
 in a part are not of one kind (numbers and text, true and a number, a whole
 number past 64 bits) holds them as text there. The parts of every file are
