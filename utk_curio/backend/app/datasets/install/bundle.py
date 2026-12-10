@@ -577,8 +577,10 @@ def install_computed_bundle_for_node(
         bundle_text = json.dumps(bundle_spec, indent=2)
         write_whole(bundle_path, lambda f: f.write_text(bundle_text, encoding="utf-8"))
 
-        replace_manifest(manifest_obj, dest)
         try:
+            # A manifest past what its read takes is refused unwritten
+            # (``manifest.manifest_json``), and answered as its read's refusal is.
+            replace_manifest(manifest_obj, dest)
             manifest = load_dataset_manifest(dest)
         except ManifestError as exc:
             shutil.rmtree(dest, ignore_errors=True)

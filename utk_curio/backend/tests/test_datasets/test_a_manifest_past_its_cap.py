@@ -4,7 +4,8 @@
 parser reads: one past it is refused in words, none of it parsed, where it
 was read whole. The text Curio writes of a manifest (``manifest_json``)
 refuses one past it too: a manifest written, a manifest its counts are
-patched into and a manifest a copy carries are left as they were.
+patched into and a manifest a copy carries are left as they were, and an
+import whose manifest would pass it is refused in words, leaving nothing.
 """
 
 from __future__ import annotations
@@ -119,6 +120,31 @@ def test_a_manifest_a_row_count_would_take_past_32_mib_is_left_as_it_was(tmp_pat
 
     assert len(patched) == CAP - 8
     assert load_dataset_manifest(folder).row_count is None
+
+
+def test_an_import_whose_manifest_would_pass_32_mib_is_refused_and_leaves_nothing(app, user_and_token, tmp_path):
+    """An import whose description would take its manifest past the cap is
+    refused in words, 400, and leaves no folder in the account's store."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
+    from utk_curio.backend.app.datasets.install.installer import InstallerError, install_imported_path
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    user, _token = user_and_token
+    source = tmp_path / "stops.csv"
+    source.write_text("name\nalpha\n", encoding="utf-8")
+    with app.app_context():
+        user_key = _user_dir_key(user)
+        store = user_datasets_dir(user_key)
+        before = sorted(path.name for path in store.iterdir()) if store.is_dir() else []
+
+        with pytest.raises(InstallerError) as refused:
+            install_imported_path(user_key, source, "stops.csv", "csv", description="x" * CAP)
+
+        after = sorted(path.name for path in store.iterdir()) if store.is_dir() else []
+    assert (str(refused.value), refused.value.status) == (
+        f"Failed to create imported dataset manifest: {WRITE_PAST}", 400,
+    )
+    assert after == before
 
 
 def test_a_copys_manifest_that_would_pass_32_mib_is_not_written(tmp_path):

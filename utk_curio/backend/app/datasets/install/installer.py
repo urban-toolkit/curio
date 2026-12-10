@@ -797,8 +797,10 @@ def install_computed_file_for_node(
         # Read with its decode sidecar, which names its columns of JSON.
         media_records.write_record(data_path)
 
-        replace_manifest(manifest_obj, dest)
         try:
+            # A manifest past what its read takes is refused unwritten
+            # (``manifest.manifest_json``), and answered as its read's refusal is.
+            replace_manifest(manifest_obj, dest)
             manifest = load_dataset_manifest(dest)
         except ManifestError as exc:
             shutil.rmtree(dest, ignore_errors=True)
@@ -879,9 +881,10 @@ def install_computed_file(
         feature_count=None,
         schema=None,
     )
-    write_manifest(manifest_obj, dest)
-
     try:
+        # A manifest past what its read takes is refused unwritten
+        # (``manifest.manifest_json``), and answered as its read's refusal is.
+        write_manifest(manifest_obj, dest)
         manifest = load_dataset_manifest(dest)
     except ManifestError as exc:
         shutil.rmtree(dest, ignore_errors=True)
@@ -1076,9 +1079,10 @@ def _install_imported(
         discovery_source=discovery_source,
         collection=collection,
     )
-    write_manifest(manifest_obj, dest)
-
     try:
+        # A manifest past what its read takes is refused unwritten
+        # (``manifest.manifest_json``), and answered as its read's refusal is.
+        write_manifest(manifest_obj, dest)
         manifest = load_dataset_manifest(dest)
     except ManifestError as exc:
         shutil.rmtree(dest, ignore_errors=True)
