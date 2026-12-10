@@ -722,17 +722,20 @@ def discovery_json_lines(values, options, folder):
     file named ``relpath`` where a line is skipped. Answered with the byte
     the next part starts at (``offset``, null at the end of the file), the
     last line read (``line``) and what the lines gave and skipped
-    (``skipped``, ``json_lines.Skipped.as_json``); no file when they gave no
-    row."""
+    (``skipped``, ``json_lines.Skipped.as_json``, each reason and column by
+    its place, ``json_lines.Places``); no file when they gave no row."""
     from utk_curio.sandbox.reads import JSON_LINES_FILE, json_lines, json_rows
 
+    rows = json_rows.read_options(options.get("options") or {})
+    max_line_bytes = int(options["maxLineBytes"])
     offset, line, skipped, written = json_lines.part(
-        values[0], str(options.get("relpath") or ""), json_rows.read_options(options.get("options") or {}),
+        values[0], str(options.get("relpath") or ""), rows,
         os.path.join(folder, JSON_LINES_FILE), offset=int(options["offset"]), line=int(options["line"]),
         rows_per_part=int(options["rowsPerPart"]), bytes_per_part=int(options["bytesPerPart"]),
-        max_line_bytes=int(options["maxLineBytes"]),
+        max_line_bytes=max_line_bytes,
     )
-    answer = {"offset": offset, "line": line, "skipped": skipped.as_json()}
+    places = json_lines.Places.of(rows, max_line_bytes)
+    answer = {"offset": offset, "line": line, "skipped": skipped.as_json(places)}
     return answer, ([(JSON_LINES_FILE, "application/vnd.apache.parquet")] if written else [])
 
 

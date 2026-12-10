@@ -331,6 +331,56 @@ class TestReadingAFileInParts:
             f"1 value left empty: 1 of n not a whole number (first at line 2 of {relpath})"
         )
 
+    def test_a_parts_answer_names_each_reason_and_column_by_its_place(self, tmp_path, monkeypatch):
+        """What a part's read answers names each reason a line was skipped
+        for and each column a value was left empty in by its place among
+        those the table's options give, not by the options' paths and names,
+        and the add says each in words: a line too long, not UTF-8 text, not
+        JSON or not a JSON object, a ``parse`` field that is not JSON text and
+        an ``unpack`` path that holds no list or object."""
+        monkeypatch.setattr(json_lines, "MAX_LINE_BYTES", 64)
+        answers = []
+        real = json_lines.reads.read
+
+        def recording(kind, *args, **kwargs):
+            answer = real(kind, *args, **kwargs)
+            answers.append(answer)
+            return answer
+
+        monkeypatch.setattr(json_lines.reads, "read", recording)
+        column = "a_column_whose_name_runs_long_" * 4
+        options = {
+            "parse": ["value"],
+            "columns": {column: {"path": "n", "type": "int"}},
+            "unpack": [{"path": "items", "columns": {"m": "m"}}],
+        }
+        path = tmp_path / "a.jsonl"
+        path.write_bytes(
+            b'{"n": "x", "items": [{"m": 1}]}\n'
+            b'{"value": "{", "items": []}\n'
+            b'{"items": 3}\n'
+            b'[1]\n'
+            b'{"n":\n'
+            b'{"s": "\xff"}\n'
+            b'{"n": "' + b"9" * 80 + b'"}\n'
+        )
+        skipped = json_lines.Skipped()
+
+        json_lines.read(path, "a.jsonl", options, tmp_path, "part", skipped, account=None)
+
+        assert len(answers) == 1
+        named = answers[0]["skipped"]
+        assert [type(reason) for reason, _count, _first in named["reasons"]] == [int] * 6, named["reasons"]
+        assert [type(place) for place, _reason, _count, _first in named["empties"]] == [int], named["empties"]
+        assert column not in json.dumps(answers[0]) and "items" not in json.dumps(answers[0])
+        assert skipped.note() == (
+            "6 of 7 lines skipped: 1 value is not JSON text (first at line 2 of a.jsonl); "
+            "1 no list or object at items (first at line 3 of a.jsonl); "
+            "1 not a JSON object (first at line 4 of a.jsonl); 1 not JSON (first at line 5 of a.jsonl); "
+            "1 not UTF-8 text (first at line 6 of a.jsonl); 1 longer than 64 bytes (first at line 7 of a.jsonl). "
+            f"1 value left empty: 1 of {column} not a whole number (first at line 1 of a.jsonl)"
+        )
+
 
 class TestFromABucket:
     """A bucket's file is copied under the download limit, as every bucket

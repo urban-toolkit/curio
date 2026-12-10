@@ -357,6 +357,57 @@ def test_a_combine_whose_column_names_run_past_a_header_line_is_answered(read_ch
     assert read_children.reads() == ["discovery.combine"], "no child combined the files"
 
 
+def test_a_json_lines_part_whose_columns_run_to_their_bounds_is_answered(read_children, monkeypatch):
+    """With isolation on, a JSON Lines file read as options that type as
+    many columns as a row keeps, each named as long as a name may be, whose
+    values leave every column empty for both of its reasons, is read in a
+    child, asked over the sandbox's own HTTP: the answer that travels in a
+    header beside the part names each column by its place, and the add says
+    each by its name."""
+    from werkzeug.serving import make_server
+
+    from utk_curio.backend.app.discovery.application import json_lines
+    from utk_curio.backend.app.execution import sandbox_client
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import json_rows
+
+    names = [f"{'n' * (json_rows.MAX_NAME_CHARS - 4)}{index:04d}" for index in range(json_rows.MAX_COLUMNS)]
+    reasons = ("not a whole number", "a whole number past 64 bits")
+    assert len(json.dumps([[name, reason, 1, 1] for name in names for reason in reasons])) > HEADER_LINE_BYTES
+    folder = read_children.folder / "source"
+    folder.mkdir()
+    path = folder / "wide.jsonl"
+    path.write_text(
+        json.dumps({name: "x" for name in names}) + "\n" + json.dumps({name: "9" * 20 for name in names}) + "\n",
+        encoding="utf-8",
+    )
+    work = read_children.folder / "work"
+    work.mkdir()
+    skipped = json_lines.Skipped()
+    server = make_server("127.0.0.1", 0, api.app, threaded=True)
+    serving = threading.Thread(target=server.serve_forever, daemon=True)
+    serving.start()
+    monkeypatch.setattr(sandbox_client, "api_address", "http://127.0.0.1")
+    monkeypatch.setattr(sandbox_client, "api_port", server.server_port)
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    try:
+        parts = json_lines.read(
+            path, "wide.jsonl", {"columns": {name: {"path": name, "type": "int"} for name in names}}, work, "part",
+            skipped, account=None,
+        )
+    finally:
+        server.shutdown()
+        serving.join(timeout=30)
+
+    assert [part.name for part in parts] == ["part-00001.parquet"]
+    assert skipped.rows == 2
+    assert skipped.note() == f"{2 * len(names)} values left empty: " + "; ".join(
+        [f"1 of {name} {reasons[0]} (first at line 1 of wide.jsonl)" for name in names]
+        + [f"1 of {name} {reasons[1]} (first at line 2 of wide.jsonl)" for name in names]
+    )
+    assert read_children.reads() == ["discovery.json_lines"], "no child read the file's lines"
+
+
 def test_a_json_lines_files_parts_are_read_in_readers_processes(read_children, monkeypatch):
     """With isolation on, each Parquet part of a JSON Lines file's rows is
     read in a child of its own, into the parts made with isolation off: this

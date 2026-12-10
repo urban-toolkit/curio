@@ -67,31 +67,40 @@ class Skipped:
                 self.first_empty[key] = other.first_empty[key]
             self.empties[key] += count
 
-    def as_json(self) -> dict:
-        """What a read of one file's lines answers of it: each reason's first
-        line by its number alone, the file's path being the asker's own
-        (:meth:`from_json`)."""
+    def as_json(self, places: "Places") -> dict:
+        """What a read of one file's lines answers of it: each reason a line
+        was skipped for and each column a value was left empty in by its
+        place in *places* (one not there by its words), and each
+        reason's first line by its number alone, the file's path being the
+        asker's own (:meth:`from_json`)."""
+        reasons = _places_of(places.reasons)
+        columns = _places_of(places.columns)
         return {
             "lines": self.lines,
             "rows": self.rows,
-            "reasons": [[reason, count, self.first[reason][0]] for reason, count in self.counts.items()],
+            "reasons": [
+                [reasons.get(reason, reason), count, self.first[reason][0]] for reason, count in self.counts.items()
+            ],
             "empties": [
-                [column, reason, count, self.first_empty[(column, reason)][0]]
+                [columns.get(column, column), reason, count, self.first_empty[(column, reason)][0]]
                 for (column, reason), count in self.empties.items()
             ],
         }
 
     @classmethod
-    def from_json(cls, answer: dict, relpath: str) -> "Skipped":
+    def from_json(cls, answer: dict, relpath: str, places: "Places") -> "Skipped":
         """The counts a read of the file at *relpath* answered
-        (:meth:`as_json`)."""
+        (:meth:`as_json`), each reason and column it named by its place in
+        *places* put back in words."""
         skipped = cls(lines=int(answer["lines"]), rows=int(answer["rows"]))
-        for reason, count, first in answer["reasons"]:
-            skipped.counts[str(reason)] = int(count)
-            skipped.first[str(reason)] = (int(first), relpath)
-        for column, reason, count, first in answer["empties"]:
-            skipped.empties[(str(column), str(reason))] = int(count)
-            skipped.first_empty[(str(column), str(reason))] = (int(first), relpath)
+        for named, count, first in answer["reasons"]:
+            reason = _word(places.reasons, named)
+            skipped.counts[reason] = int(count)
+            skipped.first[reason] = (int(first), relpath)
+        for named, reason, count, first in answer["empties"]:
+            key = (_word(places.columns, named), str(reason))
+            skipped.empties[key] = int(count)
+            skipped.first_empty[key] = (int(first), relpath)
         return skipped
 
     @property
@@ -123,6 +132,44 @@ def _where(first: tuple[int, str]) -> str:
     a/b.jsonl``."""
     number, relpath = first
     return f"line {number:,} of {relpath}"
+
+
+@dataclass(frozen=True)
+class Places:
+    """What a read's answer names by its place (:meth:`Skipped.as_json`):
+    the reasons a line is skipped for and the columns a row holds, which the
+    read and its asker build alike from the table's options (:meth:`of`).
+    An answer beside a part the read wrote travels in one header line, so it
+    holds a number where the options' paths and names would be."""
+
+    reasons: tuple[str, ...]
+    columns: tuple[str, ...]
+
+    @classmethod
+    def of(cls, rows, max_line_bytes: int) -> "Places":
+        """The places for the lines of a table whose options read as *rows*
+        (``json_rows.LineRows``), a line longer than *max_line_bytes* being
+        skipped."""
+        from utk_curio.sandbox.reads import json_rows
+
+        return cls(reasons=(_too_long(max_line_bytes), *json_rows.skip_reasons(rows)), columns=rows.names or ())
+
+
+def _places_of(words: tuple[str, ...]) -> dict[str, int]:
+    places: dict[str, int] = {}
+    for place, word in enumerate(words):
+        places.setdefault(word, place)
+    return places
+
+
+def _word(words: tuple[str, ...], named) -> str:
+    """What an answer named by its place in *words*, or by its words."""
+    return words[named] if type(named) is int else str(named)
+
+
+def _too_long(max_line_bytes: int) -> str:
+    """Why a line longer than *max_line_bytes* is skipped."""
+    return f"longer than {_size(max_line_bytes)}"
 
 
 def part(
@@ -165,7 +212,7 @@ def part(
                 while text and not text.endswith(b"\n"):
                     text = handle.readline(max_line_bytes + 1)
                 skipped.lines += 1
-                skipped.skip(f"longer than {_size(max_line_bytes)}", number, relpath)
+                skipped.skip(_too_long(max_line_bytes), number, relpath)
                 continue
             if not text.strip():
                 continue

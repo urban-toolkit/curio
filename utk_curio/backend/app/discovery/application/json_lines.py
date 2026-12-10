@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from utk_curio.backend.app import reads
-from utk_curio.sandbox.reads.json_lines import Skipped
+from utk_curio.sandbox.reads.json_lines import Places, Skipped
 
 #: Rows held before a part is written.
 ROWS_PER_PART = 100_000
@@ -95,8 +95,9 @@ def read(
 
     from utk_curio.backend.app.discovery.application.combine_tables import CombineError
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
-    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused, json_rows
 
+    places = Places.of(json_rows.read_options(options), MAX_LINE_BYTES)
     parts: list[Path] = []
     folder = None
     try:
@@ -117,7 +118,7 @@ def read(
                 "bytesPerPart": BYTES_PER_PART,
                 "maxLineBytes": MAX_LINE_BYTES,
             }, into=part, account=account)
-            skipped.add(Skipped.from_json(answer["skipped"], relpath))
+            skipped.add(Skipped.from_json(answer["skipped"], relpath, places))
             offset = None if answer["offset"] is None else int(answer["offset"])
             line = int(answer["line"])
             if part.exists():
