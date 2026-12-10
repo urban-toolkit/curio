@@ -30,6 +30,14 @@ function that holds none.
 No module's text loads DuckDB's spatial extension (:data:`SPATIAL`), which
 reads files with GDAL too.
 
+The modules of the Data Catalog's Export, preview and extent, and of the
+first rows the agents read of a dataset (:data:`DATASET_ROUTES`), refer to
+none of the readers of a Parquet file :data:`PARQUET_READERS` lists, in the
+same forms: the sandbox's reads ``geo.geojson``, ``geo.preview`` and
+``parquet.first_rows`` read a Parquet dataset's file for them
+(``backend/app/reads.py``). :func:`test_the_parquet_scan_finds_every_form`
+checks each form.
+
 It does not follow a module reached through ``importlib``, ``__import__``,
 ``sys.modules`` or ``getattr``, nor code that ``eval`` or ``exec`` runs.
 """
@@ -203,6 +211,56 @@ FORMS = {
     ),
 }
 
+#: The readers of a Parquet file's rows or of its key, by the name each is
+#: imported from: pandas', pyarrow's and geopandas', and the sandbox's own
+#: functions that read one.
+PARQUET_READERS = frozenset({
+    "pandas.read_parquet",
+    "pyarrow.parquet.ParquetFile",
+    "pyarrow.parquet.ParquetDataset",
+    "pyarrow.parquet.read_table",
+    "pyarrow.parquet.read_pandas",
+    "pyarrow.parquet.read_metadata",
+    "pyarrow.parquet.read_schema",
+    "pyarrow.dataset.dataset",
+    "geopandas.read_parquet",
+    "utk_curio.sandbox.util.parsers.parquet_is_geo",
+    "utk_curio.sandbox.util.parsers.geoparquet_frame",
+    "utk_curio.sandbox.util.parsers.load_dataset_parquet",
+    "utk_curio.sandbox.util.parsers.restore_parquet_sidecar",
+    "utk_curio.sandbox.util.parsers._read_parquet_sidecar_meta",
+    "utk_curio.sandbox.util.tabular_preview.load_parquet_frame",
+    "utk_curio.sandbox.util.tabular_preview.preview_parquet_file",
+    "utk_curio.sandbox.util.tabular_preview.first_parquet_rows",
+    "utk_curio.sandbox.util.tabular_preview.parquet_null_counts",
+})
+
+#: The backend's modules of the Data Catalog's Export (a zip, GeoJSON or
+#: CSV), its preview and its extent, and of the first rows the agents read
+#: of a dataset (``DatasetPreviewService.first_rows``).
+DATASET_ROUTES = (
+    "backend/app/datasets/application/bundle_export.py",
+    "backend/app/datasets/application/export.py",
+    "backend/app/datasets/application/extent.py",
+    "backend/app/datasets/application/listing.py",
+    "backend/app/datasets/application/preview.py",
+)
+
+#: Each form of a reference to a reader of a Parquet file the scan finds, in
+#: a function ``f``.
+PARQUET_FORMS = {
+    "pandas": "import pandas as pd\n\ndef f(path):\n    return pd.read_parquet(path)\n",
+    "pyarrow": "import pyarrow.parquet as pq\n\ndef f(path):\n    return pq.ParquetFile(path)\n",
+    "pyarrow-module-name": "import pyarrow.parquet\n\ndef f(path):\n    return pyarrow.parquet.read_table(path)\n",
+    "a-sandbox-function": (
+        "from utk_curio.sandbox.util.parsers import parquet_is_geo\n\ndef f(path):\n    return parquet_is_geo(path)\n"
+    ),
+    "a-sandbox-module": (
+        "from utk_curio.sandbox.util import tabular_preview\n\n"
+        "def f(path):\n    return tabular_preview.preview_parquet_file(path)\n"
+    ),
+}
+
 
 def _bindings(tree):
     """What each name in *tree* may stand for, by every import that binds it
@@ -242,10 +300,16 @@ def _refers_to_a_reader(node, bound):
     return any(name in READERS or name in CRS_CLASSES for name in _qualified(node, bound))
 
 
-def _references(source, module):
+def _refers_to_a_parquet_reader(node, bound):
+    return any(name in PARQUET_READERS for name in _qualified(node, bound))
+
+
+def _references(source, module, refers=_refers_to_a_reader):
     """How many references to a reader each function of *source* holds, by
     ``(module, function)``: the function named with those it is nested in,
-    and ``<module>`` for references outside any function."""
+    and ``<module>`` for references outside any function. *refers* tells a
+    reference to a reader: by default to a raster's, a dataset's or a
+    coordinate system's (:func:`_refers_to_a_reader`)."""
     tree = ast.parse(source)
     bound = _bindings(tree)
     found = Counter()
@@ -255,7 +319,7 @@ def _references(source, module):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 visit(child, [*scope, child.name])
                 continue
-            if isinstance(child, (ast.Name, ast.Attribute)) and _refers_to_a_reader(child, bound):
+            if isinstance(child, (ast.Name, ast.Attribute)) and refers(child, bound):
                 found[module, ".".join(scope) or "<module>"] += 1
             visit(child, scope)
 
@@ -309,6 +373,25 @@ def test_rasters_and_coordinate_systems_are_opened_only_in_listed_functions():
         if found.get(function, 0) != listed.get(function, 0)
     )
     assert dict(found) == listed, f"(function, references found, references listed): {differ}"
+
+
+@pytest.mark.parametrize("form", list(PARQUET_FORMS))
+def test_the_parquet_scan_finds_every_form(form):
+    assert _references(PARQUET_FORMS[form], "form.py", _refers_to_a_parquet_reader) == {("form.py", "f"): 1}
+
+
+def test_the_dataset_routes_read_no_parquet_file_in_the_backend():
+    """The Data Catalog's Export, preview and extent, and the first rows the
+    agents read of a dataset, read a Parquet dataset's file by the sandbox's
+    reads: no function of their modules refers to a reader of a Parquet
+    file :data:`PARQUET_READERS` lists."""
+    modules = {path.relative_to(PACKAGE).as_posix(): path for path in _server_modules()}
+    found = Counter()
+    for module in DATASET_ROUTES:
+        assert module in modules, f"the scan must reach {module}"
+        found.update(_references(modules[module].read_text(encoding="utf-8"), module, _refers_to_a_parquet_reader))
+
+    assert dict(found) == {}, f"(module, function): references to a reader of a Parquet file: {dict(found)}"
 
 
 def test_no_server_module_loads_duckdbs_spatial_extension():

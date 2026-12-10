@@ -1,13 +1,14 @@
 """With isolation on, the backend asks the sandbox's ``/read`` for a dataset's
 extent, for the zip of a bundle, of a node's live output of several parts or
-of a layer group, for a GeoParquet file's preview and GeoJSON, for the
-GeoParquet of an imported GeoPackage, OpenStreetMap extract or shapefile, for
-the table a Discovery source's geo files combine into, and for an area's box
-in a remote GeoParquet file's coordinates, and answers what it answers with
-isolation off. It moves an Autark workspace's positions into longitude and
-latitude itself, asking nothing, as with isolation off.
+of a layer group, for a Parquet file's preview, its Export, GeoJSON or CSV,
+and its first rows, for the GeoParquet of an imported GeoPackage,
+OpenStreetMap extract or shapefile, for the table a Discovery source's geo
+files combine into, and for an area's box in a remote GeoParquet file's
+coordinates, and answers what it answers with isolation off. It moves an
+Autark workspace's positions into longitude and latitude itself, asking
+nothing, as with isolation off.
 
-An Export of GeoJSON or of a zip, and a preview, whose folder, this
+An Export of GeoJSON, of CSV or of a zip, and a preview, whose folder, this
 process's own, cannot be made, whose read cannot be made now or cannot write
 what it makes in its own folder, or whose file the read made cannot be
 opened now to be read back or sent, is answered as a read that cannot be
@@ -230,6 +231,74 @@ def test_a_geojson_export_is_written_by_the_sandbox(tmp_path, monkeypatch, sandb
     assert [feature["properties"]["riders"] for feature in json.loads(made[0])["features"]] == [1200.5, None, 830.0]
     assert through_the_sandbox == made
     assert _reads(sandbox_calls) == [("post", "/read", "geo.geojson")]
+
+
+def _trips(tmp_path):
+    """A Parquet file of three trips, a table that is no geo table, in the
+    Data Catalog's folder of the folder the servers started from: a count
+    missing and one infinite, and a day missing."""
+    import datetime
+
+    import pandas as pd
+
+    (tmp_path / "datasets").mkdir()
+    path = tmp_path / "datasets" / "trips.parquet"
+    pd.DataFrame({
+        "borough": ["Bronx", "Queens", "Kings"], "riders": [12.0, float("nan"), float("inf")],
+        "day": [datetime.date(2024, 1, 1), datetime.date(2024, 1, 2), None],
+    }).to_parquet(path)
+    return path
+
+
+#: The kind of read each case below asks ``/read`` for.
+PLAIN_PARQUET_READS = {"export": "geo.geojson", "preview": "geo.preview", "first-rows": "parquet.first_rows"}
+
+
+@pytest.mark.parametrize("of", list(PLAIN_PARQUET_READS))
+def test_a_plain_parquet_files_export_preview_and_first_rows_are_read_by_the_sandbox(
+    tmp_path, monkeypatch, sandbox_calls, of,
+):
+    """A Parquet file that holds no geo table is read through ``/read`` for
+    its Export, its CSV (``kinds.geo_geojson``), for a page of its preview,
+    with the null counts its fields name (``kinds.geo_preview``), and for
+    the first rows the agents read (``kinds.parquet_first_rows``), which
+    reach the backend as JSON, a date as its text and an infinity as itself:
+    each is what the backend reads with isolation off."""
+    from utk_curio.backend.app.datasets.application.export import _serialize_parquet_for_export
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    path = _trips(tmp_path)
+
+    def read():
+        if of == "export":
+            return _serialize_parquet_for_export(path)
+        if of == "preview":
+            return DatasetPreviewService().preview({"path": str(path), "format": "parquet"}, row_limit=2, offset=1)
+        return DatasetPreviewService().first_rows(path, "parquet", limit=3, account=None)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = read()
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = read()
+
+    if of == "export":
+        assert made[1:] == (".csv", "text/csv")
+        assert made[0].decode("utf-8").splitlines()[0] == "borough,riders,day"
+    elif of == "preview":
+        assert made.get("unsupported") is not True, made
+        assert (made["totalRows"], [row["borough"] for row in made["rows"]]) == (3, ["Queens", "Kings"])
+        assert [(field["name"], field.get("nullable")) for field in made["schema"]["fields"]] == [
+            ("borough", False), ("riders", True), ("day", True),
+        ]
+    else:
+        assert made == [
+            {"borough": "Bronx", "riders": 12.0, "day": "2024-01-01"},
+            {"borough": "Queens", "riders": None, "day": "2024-01-02"},
+            {"borough": "Kings", "riders": float("inf"), "day": None},
+        ]
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", PLAIN_PARQUET_READS[of])]
 
 
 def test_a_geopackage_import_is_converted_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
@@ -950,7 +1019,7 @@ def _a_geo_table_kept_live(token) -> dict:
 
 
 def _geojson_export_meets(patched, failing, number) -> None:
-    """A GeoParquet dataset's Export (``export._geojson_of``) meets the
+    """A GeoParquet dataset's Export (``export._export_of``) meets the
     error *number* where *failing* says: ``its-folder``, as the folder its
     GeoJSON is written to is made; ``its-file``, as its read opens the
     dataset's file (``geo_open.geoframe``); ``its-write``, as its read
@@ -973,7 +1042,7 @@ def _geojson_export_meets(patched, failing, number) -> None:
         real_read_bytes = Path.read_bytes
 
         def read_bytes(self):
-            if self.name == "export.geojson" and self.parent.name.startswith("curio-export-"):
+            if self.name == "export" and self.parent.name.startswith("curio-export-"):
                 raise OSError(number, os.strerror(number), str(self))
             return real_read_bytes(self)
 
@@ -1055,6 +1124,79 @@ def test_a_geojson_export_that_fails_for_a_reason_of_its_own_keeps_its_500(
     assert res.get_json()["error"].startswith(f"Could not serialize parquet dataset for export: {said}"), (
         res.get_json()
     )
+
+
+#: The download of the live output :func:`_a_table_kept_live` keeps.
+TABLES_DOWNLOAD = "/api/datasets/computed.trips/download"
+
+
+def _a_table_kept_live(token) -> dict:
+    """A node's live output of two trips, a table that is no geo table, whose
+    Export is its CSV: the query its download (:data:`TABLES_DOWNLOAD`) names
+    it in."""
+    import base64
+    import json
+
+    import pandas as pd
+
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    trips = pd.DataFrame({"borough": ["Bronx", "Queens"], "riders": [12, 7]})
+    art_id = save_to_duckdb(trips, node_id="trips", session_id=token)
+    entry = {"node_id": "trips", "filename": art_id, "data_type": "dataframe"}
+    return {"liveOutputs": base64.b64encode(json.dumps([entry]).encode()).decode()}
+
+
+def _csv_export_meets(patched, failing, number) -> None:
+    """The Export of a Parquet dataset that holds no geo table, its CSV
+    (``kinds._csv_of``), meets the error *number* where *failing* says, as a
+    GeoParquet dataset's does (:func:`_geojson_export_meets`): ``its-file``,
+    as its read opens the dataset's file with pandas; ``its-write``, as its
+    read writes the CSV in its own folder. *patched* takes this back."""
+    import os
+
+    import pandas as pd
+
+    if failing == "its-file":
+        def read_parquet(*_args, **_kwargs):
+            raise OSError(number, os.strerror(number))
+
+        patched.setattr(pd, "read_parquet", read_parquet)
+    elif failing == "its-write":
+        _the_reads_file_unwritten(patched, "export.csv", number)
+    else:
+        _geojson_export_meets(patched, failing, number)
+
+
+@pytest.mark.parametrize("isolation", ["off", "fork"])
+@pytest.mark.parametrize("failing", list(GEOJSON_NOT_MADE_NOW))
+def test_a_csv_export_whose_read_cannot_be_made_now_answers_503(
+    client, user_and_token, monkeypatch, sandbox_calls, failing, isolation,
+):
+    """With isolation on and off, the Export of a Parquet dataset that holds
+    no geo table, which the read ``geo.geojson`` writes as CSV, answers 503
+    where a GeoParquet dataset's does, in the same words
+    (:func:`test_a_geojson_export_whose_read_cannot_be_made_now_answers_503`):
+    the folder this process writes the CSV to is made with no room, the
+    read's open of the dataset's file meets too many open files, the read
+    writes the CSV with no room, or the CSV is read back with too many open
+    files."""
+    import errno
+    import os
+
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_ISOLATION", isolation)
+    query = _a_table_kept_live(token)
+    error, said = GEOJSON_NOT_MADE_NOW[failing]
+    number = getattr(errno, error)
+    _csv_export_meets(monkeypatch, failing, number)
+
+    res = client.get(TABLES_DOWNLOAD, headers=auth_headers(token), query_string=query)
+
+    assert res.status_code == 503, res.get_data(as_text=True)
+    assert res.get_json()["error"] == f"{said}: {os.strerror(number)}"
+    if failing == "its-folder":
+        assert _reads(sandbox_calls) == []
 
 
 def _a_bundle_kept_live(client, token) -> tuple[str, dict]:

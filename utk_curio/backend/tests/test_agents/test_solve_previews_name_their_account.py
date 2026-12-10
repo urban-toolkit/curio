@@ -194,6 +194,41 @@ def test_the_first_rows_a_solves_rounds_read_of_a_json_dataset_are_read_for_the_
     assert [[column["name"] for column in summary["columns"]] for summary in summaries] == [["area", "count"]]
 
 
+@pytest.mark.parametrize("acting, expected", [
+    (None, KEY),
+    (EDITOR, f"77,{KEY}"),
+], ids=["the-account-it-works-for", "an-editor-the-owner-invited"])
+def test_the_first_rows_a_solves_rounds_read_of_a_parquet_dataset_are_read_for_the_account_its_runs_run_for(
+    app, tmp_curio, monkeypatch, acting, expected,
+):
+    """The rows a round's null-column check reads of a Parquet dataset its
+    code reads, by the read ``parquet.first_rows`` on a thread that serves
+    no request, as a Solve's pool reads them, name the account the rounds'
+    runs run for and the owners they read for, and hold the dataset's
+    rows."""
+    import pandas as pd
+
+    from utk_curio.backend.app.agents.application.solve.verified_loop import VerifiedRounds
+
+    data = tmp_curio / "datasets" / "counts.parquet"
+    data.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"area": ["Loop", "Pilsen"], "count": [1, 2]}).to_parquet(data)
+    heard = _heard_by_the_sandbox(monkeypatch)
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    rounds = object.__new__(VerifiedRounds)
+    rounds.user_key, rounds.project_id, rounds.acting_user = KEY, PID, acting
+    rounds.node = {"id": "n1", "type": PY, "title": "Counts", "goal": "load the counts", "content": ""}
+    rounds.candidate = 'import pandas as pd\nreturn pd.read_parquet(curio_data_path("imported.xcounts"))'
+    rounds.dataset_paths = {"imported.xcounts": str(data)}
+    rounds.dataset_formats = {"imported.xcounts": {"format": "parquet"}}
+    rounds.grounding_base = {"keys": KEY}
+
+    summaries = _on_a_thread_of_its_own(app, rounds._datasets_read)
+
+    assert heard == [expected]
+    assert [[column["name"] for column in summary["columns"]] for summary in summaries] == [["area", "count"]]
+
+
 def test_a_json_dataset_a_solves_rounds_cannot_read_now_is_described_by_none_of_its_rows_and_the_log_says_why(
     app, tmp_curio, monkeypatch, caplog,
 ):

@@ -1678,6 +1678,23 @@ def _a_geoparquet_file(folder):
     return [reads.file(path)], {}
 
 
+def _a_parquet_file(folder):
+    """A Parquet file of a table that is no geo table, whose Export is its
+    CSV: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "trees.parquet"
+    _a_table().to_parquet(path)
+    return [reads.file(path)], {}
+
+
+def _a_parquet_files_first_rows(folder):
+    """The first row of a Parquet file of a table, as the agents read it:
+    the read's inputs and options."""
+    inputs, _options = _a_parquet_file(folder)
+    return inputs, {"limit": 1}
+
+
 def _a_json_file(folder):
     """A JSON dataset of two rows: the read's inputs and options."""
     from utk_curio.sandbox import reads
@@ -1812,6 +1829,8 @@ READS_THAT_WRITE = [
     pytest.param("geo.preview", _a_geoparquet_file, "preview.json", False, id="geo.preview"),
     pytest.param("json.preview", _a_json_file, "preview.json", False, id="json.preview"),
     pytest.param("geo.geojson", _a_geoparquet_file, "export.geojson", False, id="geo.geojson"),
+    pytest.param("geo.geojson", _a_parquet_file, "export.csv", False, id="geo.geojson-a-table"),
+    pytest.param("parquet.first_rows", _a_parquet_files_first_rows, "first_rows.json", False, id="parquet.first_rows"),
     pytest.param("bundle.zip", _a_layer_group_of_a_table, ".bundle-", False, id="bundle.zip"),
     pytest.param("import.gpkg", _a_geopackage, "layer-*.parquet", True, id="import.gpkg-a-layer"),
     pytest.param("import.gpkg", _a_geopackage, "layers", False, id="import.gpkg-its-layers"),
