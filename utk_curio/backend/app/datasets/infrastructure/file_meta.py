@@ -2,24 +2,27 @@
 
 from __future__ import annotations
 
-import csv
 import json
 import logging
 from pathlib import Path
 from typing import Any
 
+from utk_curio.backend.app.reads import FOR_THE_REQUEST
 from utk_curio.common import json_zlib
-from utk_curio.common.json_bytes import json_items
 
 logger = logging.getLogger(__name__)
 
 #: GeoJSON is counted by parsing the whole document, and JSON by reading its
-#: bytes whole (:func:`json_items`), so a file above this size is left
+#: bytes whole (``json_bytes.json_items``), so a file above this size is left
 #: uncounted rather than loaded into memory. CSV streams and has no such
 #: bound. A dict or list output's ``.json.zlib`` is read as at most this much
 #: JSON (:func:`json_zlib_bytes`). The size is the one every read of such a
 #: file in a server reads with (``json_zlib.MAX_JSON_BYTES``).
 MAX_PARSED_COUNT_BYTES = json_zlib.MAX_JSON_BYTES
+
+#: The formats whose rows the read ``dataset.count`` counts
+#: (``sandbox/reads/counts.py``).
+COUNTED_FORMATS = frozenset({"csv", "json", "geojson"})
 
 #: A ``.json.zlib`` file holds more JSON than :data:`MAX_PARSED_COUNT_BYTES`
 #: (``common/json_zlib.py``). ``limit`` names that size in words.
@@ -40,57 +43,55 @@ def json_zlib_bytes(path: Path) -> bytes:
     return json_zlib.decompressed(path, MAX_PARSED_COUNT_BYTES)
 
 
-def _json_rows(path: Path) -> int | None:
-    """How many rows the JSON file at *path* holds (:func:`json_items`). A
-    dict or list output is kept compressed, as ``<id>.json.zlib``: up to
-    :data:`MAX_PARSED_COUNT_BYTES` of it is read decompressed
-    (:func:`json_zlib_bytes`); any other file is read as it is, up to that
-    much too. A larger one is not counted."""
-    if path.name.endswith(".json.zlib"):
-        return json_items(json_zlib_bytes(path))
-    with path.open("rb") as fh:
-        text = fh.read(MAX_PARSED_COUNT_BYTES + 1)
-    return None if len(text) > MAX_PARSED_COUNT_BYTES else json_items(text)
+class NotCountedNow(Exception):
+    """The read that counts a dataset's rows could not be made now: the
+    sandbox could not be asked, or refused it as a read that cannot be made
+    now (``reads.not_made_now``). It says nothing of the file, which a later
+    count can count (``LocalDatasetRepository.list_items``)."""
 
 
-def count_file(path: Path, fmt: str) -> tuple[int | None, int | None]:
-    """Return (row_count, feature_count) for a local dataset file.
+def counted(path: Path, fmt: str, *, account=FOR_THE_REQUEST) -> tuple[int | None, int | None]:
+    """``(row_count, feature_count)`` of the dataset file *path* of the
+    format *fmt*, counted by the read ``dataset.count``
+    (``sandbox/reads/counts.py``), made for *account* as ``reads.read``
+    makes it: a CSV file's rows, its header left out; a JSON file's rows; a
+    GeoJSON file's features. A JSON or GeoJSON file past
+    :data:`MAX_PARSED_COUNT_BYTES` is not read, nor is a file of another
+    format: ``(None, None)``. A file the read cannot count is ``(None,
+    None)`` too, and the log says why, in words that say so of a file that
+    is not UTF-8. Raises :class:`NotCountedNow` for a read that could not be
+    made now."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import ReadRefused
 
-    Both values may be None if the format is unsupported or the file cannot
-    be read.  For CSV the header row is excluded from the count.  For GeoJSON
-    only the feature array length is returned as feature_count.
-    """
+    if fmt not in COUNTED_FORMATS:
+        return None, None
     try:
         if fmt in ("json", "geojson") and path.stat().st_size > MAX_PARSED_COUNT_BYTES:
             return None, None
-        if fmt == "csv":
-            with path.open("r", encoding="utf-8-sig", newline="") as fh:
-                reader = csv.reader(fh)
-                next(reader, None)
-                count = sum(1 for _ in reader)
-            return count, None
-        if fmt == "json":
-            rows = _json_rows(path)
-            if rows is None:
-                logger.warning("Could not count rows for %s (format=json): it holds no JSON it can count", path)
-            return rows, None
-        if fmt == "geojson":
-            with path.open("r", encoding="utf-8") as fh:
-                data = json.load(fh)
-            features = data.get("features", []) if isinstance(data, dict) else []
-            return None, len(features)
-    except UnicodeDecodeError as exc:
-        # Imports are transcoded to UTF-8 on the way in (#280), so this is now
-        # a file that arrived some other way. Warn rather than debug: a dataset
-        # with no row count and no stated reason is what sent #280's reporter
-        # looking at the wrong thing.
-        logger.warning(
-            "Could not count rows/features for %s (format=%s): it is not UTF-8 "
-            "(%s). Re-import it so it is normalised on the way in.",
-            path,
-            fmt,
-            exc,
+        answer = reads.read(
+            "dataset.count", [path], {"format": fmt, "maxJsonBytes": MAX_PARSED_COUNT_BYTES}, account=account,
         )
+    except SandboxTransportError as exc:
+        raise NotCountedNow(str(exc)) from exc
+    except ReadRefused as exc:
+        if reads.not_made_now(exc):
+            raise NotCountedNow(str(exc)) from exc
+        if exc.code == "not-utf-8":
+            # Imports are transcoded to UTF-8 on the way in (#280), so this is now
+            # a file that arrived some other way. Warn rather than debug: a dataset
+            # with no row count and no stated reason is what sent #280's reporter
+            # looking at the wrong thing.
+            logger.warning(
+                "Could not count rows/features for %s (format=%s): it is not UTF-8 "
+                "(%s). Re-import it so it is normalised on the way in.",
+                path,
+                fmt,
+                exc,
+            )
+            return None, None
+        logger.warning("Could not count rows/features for %s (format=%s): %s", path, fmt, exc)
         return None, None
     except Exception:
         logger.warning(
@@ -100,7 +101,33 @@ def count_file(path: Path, fmt: str) -> tuple[int | None, int | None]:
             exc_info=True,
         )
         return None, None
-    return None, None
+    rows, features = _counts_in(answer)
+    if fmt == "json" and rows is None:
+        logger.warning("Could not count rows for %s (format=json): it holds no JSON it can count", path)
+    return rows, features
+
+
+def _counts_in(answer) -> tuple[int | None, int | None]:
+    """``(rows, features)`` of the answer of ``dataset.count``, each a
+    count of zero or more, else None."""
+    answer = answer if isinstance(answer, dict) else {}
+    return tuple(  # type: ignore[return-value]
+        value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+        for value in (answer.get("rows"), answer.get("features"))
+    )
+
+
+def count_file(path: Path, fmt: str, *, account=FOR_THE_REQUEST) -> tuple[int | None, int | None]:
+    """``(row_count, feature_count)`` for a local dataset file, as
+    :func:`counted` counts it for *account*; ``(None, None)`` for a read
+    that could not be made now, which the log names. For CSV the header row
+    is excluded from the count. For GeoJSON only the feature array length
+    is returned as feature_count."""
+    try:
+        return counted(path, fmt, account=account)
+    except NotCountedNow as exc:
+        logger.warning("Could not count rows/features for %s (format=%s) now: %s", path, fmt, exc)
+        return None, None
 
 
 # Suffix for the row/feature counts sidecar written next to a dataset file.

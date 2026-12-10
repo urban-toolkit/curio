@@ -12,21 +12,25 @@ folder a saved output records stays as long as the output does
 folders nothing else names (``datasets/application/mutations.py``). The record
 is a file of the dataset's folder, so every copy of the dataset carries it
 (``datasets/install/copy.py``), and it goes with that folder.
+
+The rows are read here only within the caps of ``sandbox/reads/saved_rows.py``:
+a Parquet file's footer, a row group's text and its decode sidecar, and a JSON
+file whose bytes cannot name a media URL. Past them the read ``media.refs``
+reads them (:func:`named_in_file`).
 """
 from __future__ import annotations
 
 import json
 import logging
 from pathlib import Path
+from typing import NamedTuple
+
+from utk_curio.backend.app.reads import FOR_THE_REQUEST
 
 logger = logging.getLogger(__name__)
 
 #: What a data file's record of its rows' folders is named after it.
 MEDIA_SIDECAR_SUFFIX = ".media.json"
-
-#: The suffix of a parquet file's decode sidecar, which names its object
-#: columns stored as JSON text (``codec.PARQUET_DECODE_SIDECAR_SUFFIX``).
-_DECODE_SIDECAR_SUFFIX = ".decode.json"
 
 
 def record_path(data_path) -> Path:
@@ -35,138 +39,98 @@ def record_path(data_path) -> Path:
     return data_path.with_name(data_path.name + MEDIA_SIDECAR_SUFFIX)
 
 
-def _refs_in(value) -> set[tuple]:
-    """``(collection, file id, run's folder or None)`` of each media URL
-    anywhere in *value*."""
-    from utk_curio.sandbox.util.collections import media_refs
+class Named(NamedTuple):
+    """What the rows of a saved output's data file name: *folders*, the
+    runs' folders their media URLs name, and *files*, each collection's
+    files they name, by the id of the file each is or was derived from."""
 
-    return {tuple(ref) for ref in media_refs(value)}
-
-
-def _encoded_columns(data_path: Path) -> set[str]:
-    """The columns of the parquet file *data_path* stored as JSON text, as
-    its decode sidecar names them."""
-    sidecar = data_path.with_name(data_path.name + _DECODE_SIDECAR_SUFFIX)
-    try:
-        payload = json.loads(sidecar.read_text(encoding="utf-8")) if sidecar.is_file() else None
-    except (OSError, ValueError):
-        return set()
-    named = payload.get("encoded_object_columns") if isinstance(payload, dict) else None
-    return {str(name) for name in named} if isinstance(named, list) else set()
+    folders: frozenset
+    files: dict
 
 
-#: What every media URL starts with (``collections.media_url``): a value
-#: without it names no file, and is not parsed.
-_MEDIA_URL_START = "/api/datasets/"
+#: The rows of a file that name no media URL.
+NOTHING_NAMED = Named(frozenset(), {})
 
 
-def _holds_text(kind) -> bool:
-    """Whether a column of the Arrow type *kind* holds text anywhere: a
-    string, or a list, struct, map or dictionary of them. A binary column, a
-    feature's geometry among them, and a column of numbers hold no URL."""
-    import pyarrow as pa
+def named_in_file(data_path, *, account=FOR_THE_REQUEST) -> Named:
+    """What the rows of the data file *data_path* name (:class:`Named`):
+    a Parquet file's, read here within the caps
+    ``saved_rows.refs_in_parquet`` holds it to, and a JSON file's, of which
+    a file whose bytes cannot name a media URL is not parsed
+    (``saved_rows.may_name_media``). A Parquet file past those caps and a
+    JSON file whose bytes can name one are read by the read ``media.refs``,
+    made for *account* as ``reads.read`` makes it. A file of another kind
+    names none.
 
-    if pa.types.is_string(kind) or pa.types.is_large_string(kind):
-        return True
-    if pa.types.is_dictionary(kind):
-        return _holds_text(kind.value_type)
-    if pa.types.is_map(kind):
-        return _holds_text(kind.key_type) or _holds_text(kind.item_type)
-    if pa.types.is_list(kind) or pa.types.is_large_list(kind) or pa.types.is_fixed_size_list(kind):
-        return _holds_text(kind.value_type)
-    if pa.types.is_struct(kind):
-        return any(_holds_text(kind.field(i).type) for i in range(kind.num_fields))
-    return False
+    A read that could not be made now (``reads.not_made_now``), a sandbox
+    that could not be asked, and an open here that cannot be made now
+    (``reads.cannot_open_now``) raise what they raised: the install, copy
+    or publish that asked fails, and can be made again. A file that cannot
+    be read for a reason of its own names none, and the log says so."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import saved_rows
 
-
-def _refs_in_column(column, *, encoded: bool) -> set[tuple]:
-    """The media URLs one batch of one column holds (:func:`_refs_in`): a
-    text column's values, the JSON they hold when *encoded*, or a nested
-    column's values. Only the values that hold a media URL are read in
-    Python."""
-    import pyarrow as pa
-    import pyarrow.compute as pc
-
-    from utk_curio.sandbox.util.collections import media_ref
-
-    if pa.types.is_dictionary(column.type):
-        column = column.cast(column.type.value_type)
-    if not (pa.types.is_string(column.type) or pa.types.is_large_string(column.type)):
-        return _refs_in(column.to_pylist())
-    # JSON text holds a URL anywhere, a list's or a dict's; a URL column's
-    # value is the URL.
-    holds = pc.match_substring(column, _MEDIA_URL_START) if encoded else pc.starts_with(column, _MEDIA_URL_START)
-    found: set[tuple] = set()
-    for value in pc.unique(pc.filter(column, holds)).to_pylist():
-        if not isinstance(value, str):
-            continue
-        if encoded:
-            try:
-                found |= _refs_in(json.loads(value))
-            except ValueError:
-                found |= _refs_in(value)
-            continue
-        ref = media_ref(value)
-        if ref is not None:
-            found.add(tuple(ref))
-    return found
-
-
-def _refs_in_parquet(data_path: Path) -> set[tuple]:
-    """The media URLs the rows of a parquet file hold: its text columns'
-    (the JSON its object columns hold, decoded), and its nested columns' that
-    hold text, read a batch at a time."""
-    import pyarrow.parquet as pq
-
-    parquet = pq.ParquetFile(data_path)
-    try:
-        wanted = [field.name for field in parquet.schema_arrow if _holds_text(field.type)]
-        if not wanted:
-            return set()
-        encoded = _encoded_columns(data_path)
-        found: set[tuple] = set()
-        for batch in parquet.iter_batches(columns=wanted):
-            for name, column in zip(batch.schema.names, batch.columns):
-                found |= _refs_in_column(column, encoded=name in encoded)
-        return found
-    finally:
-        parquet.close()
-
-
-def refs_in_file(data_path) -> set[tuple]:
-    """``(collection, file id, run's folder or None)`` of each media URL the
-    rows of the data file *data_path* hold: a parquet file's
-    (:func:`_refs_in_parquet`), or a JSON file's, read whole. Any other file
-    holds none. A file that cannot be read holds none, and says so in the
-    log."""
     path = Path(data_path)
     suffix = path.suffix.lower()
     try:
         if suffix == ".parquet":
-            return _refs_in_parquet(path)
+            try:
+                refs = saved_rows.refs_in_parquet(path)
+            except saved_rows.PastTheCaps:
+                return _named(reads.read("media.refs", [path], {"format": "parquet"}, account=account))
+            return _named(saved_rows.named(refs))
         if suffix == ".json":
-            return _refs_in(json.loads(path.read_text(encoding="utf-8")))
-    except Exception:  # noqa: BLE001 - an output Curio cannot read names no file
+            if not saved_rows.may_name_media(path):
+                return NOTHING_NAMED
+            return _named(reads.read("media.refs", [path], {"format": "json"}, account=account))
+    except Exception as exc:  # noqa: BLE001 - an output Curio cannot read names no file
+        if isinstance(exc, SandboxTransportError) or reads.not_made_now(exc) or reads.cannot_open_now(exc):
+            raise
         logger.warning("Could not read which files the rows of %s name", path, exc_info=True)
-    return set()
+    return NOTHING_NAMED
 
 
-def folders_in_file(data_path) -> set[str]:
+def _named(answer) -> Named:
+    """The :class:`Named` that the grouped answer *answer* gives
+    (``saved_rows.named``), each run's folder, collection and file checked
+    as a media URL names them (``collections.media_ref``): one of another
+    shape is left out."""
+    from utk_curio.sandbox.util.collections import KEPT_NAME_RE, media_ref
+
+    answer = answer if isinstance(answer, dict) else {}
+    folders = answer.get("folders")
+    files = answer.get("files")
+    kept = frozenset(
+        name for name in (folders if isinstance(folders, list) else [])
+        if isinstance(name, str) and KEPT_NAME_RE.match(name)
+    )
+    named: dict = {}
+    for collection, ids in (files.items() if isinstance(files, dict) else []):
+        for file_id in (ids if isinstance(ids, list) else []):
+            ref = media_ref(f"/api/datasets/{collection}/media/{file_id}") if isinstance(file_id, str) else None
+            if ref is not None and ref[0] == collection and ref[1] == file_id:
+                named.setdefault(collection, set()).add(file_id)
+    return Named(kept, named)
+
+
+def folders_in_file(data_path, *, account=FOR_THE_REQUEST) -> set[str]:
     """The runs' folders the rows of the data file *data_path* name
-    (:func:`refs_in_file`)."""
-    return {kept for _dataset, _file, kept in refs_in_file(data_path) if kept}
+    (:func:`named_in_file`, its read made for *account*)."""
+    return set(named_in_file(data_path, account=account).folders)
 
 
-def write_record(data_path) -> set[str]:
+def write_record(data_path, *, account=FOR_THE_REQUEST) -> set[str]:
     """Record beside the data file *data_path* the runs' folders its rows
-    name (:func:`folders_in_file`), or remove its record when they name
-    none; the folders. Where each account runs as a system account of its
-    own, the folders are then opened to the editors the account whose store
-    holds the file invited (``media_grants.open_to_invited_editors``)."""
+    name (:func:`folders_in_file`, its read made for *account*), or remove
+    its record when they name none; the folders. Where each account runs as
+    a system account of its own, the folders are then opened to the editors
+    the account whose store holds the file invited
+    (``media_grants.open_to_invited_editors``)."""
     from utk_curio.backend.app.datasets.install import media_grants
     from utk_curio.backend.app.datasets.install.installer import write_whole
 
-    folders = folders_in_file(data_path)
+    folders = folders_in_file(data_path, account=account)
     record = record_path(data_path)
     if not folders:
         record.unlink(missing_ok=True)
