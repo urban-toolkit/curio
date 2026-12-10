@@ -20,9 +20,11 @@ twin asserts for a Python node.
 
 Like its twin, it keeps its own literals, so widening hardening's lists cannot
 quietly widen these tests, and it imports nothing from the project. It is
-skipped unless ``CURIO_LIVE_SANDBOX_URL`` names a running sandbox, so it is
-inert in the unit run and does something only in the ``test-exec-user`` job,
-through ``/execJs`` with the sandbox's token.
+marked ``exec_user_stack``, which a run leaves out unless
+``CURIO_LIVE_SANDBOX_URL`` names a running sandbox
+(``utk_curio/backend/tests/places.py``), so the unit run deselects it, and
+only the ``test-exec-user`` job runs it, through ``/execJs`` with the
+sandbox's token.
 """
 
 import hashlib
@@ -67,10 +69,7 @@ ZYGOTE_SOCKET = LAUNCH_DIR + "/.curio/exec-zygote.sock"
 #: where duckdb-wasm looks for them (``node_runtime.duckdb_extensions_dir``).
 VENDORED_EXTENSIONS = LAUNCH_DIR + "/vendor/duckdb-extensions"
 
-pytestmark = pytest.mark.skipif(
-    not BASE_URL,
-    reason="CURIO_LIVE_SANDBOX_URL is unset; this suite needs a live stack with an execution user",
-)
+pytestmark = pytest.mark.exec_user_stack
 
 
 def _request(path, payload=None, *, timeout=180):

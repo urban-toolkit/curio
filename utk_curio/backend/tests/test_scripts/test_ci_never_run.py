@@ -1,10 +1,11 @@
 """``scripts/ci_never_run.py``: a test no job ran fails the run, and so does
-an e2e test that skipped.
+a test that skipped.
 
 The ci-report job runs it over every job's JUnit results and the records of
-the tests each e2e job deselected (test_frontend/stacks.py). These build those
-by hand. Its ``--compare`` mode lists what differs between two runs' results,
-test by test, and the tests at the end build two runs for it.
+the tests each run deselected (test_frontend/stacks.py for the e2e suite,
+places.py for every other test). These build those by hand. Its
+``--compare`` mode lists what differs between two runs' results, test by
+test, and the tests at the end build two runs for it.
 """
 from __future__ import annotations
 
@@ -53,13 +54,22 @@ def _record(root, job, deselected, file="e2e.deselected.json"):
                                            "deselected": deselected}), encoding="utf-8")
 
 
+def _place_record(root, job, deselected, file="results.deselected.json"):
+    """Another run's record of the tests it deselected, as places.py writes it."""
+    folder = root / f"ci-inputs-{job}"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / file).write_text(json.dumps({"place": "image", "unit_part": None,
+                                           "deselected": deselected}), encoding="utf-8")
+
+
 def _check(root, capsys, *jobs):
     code = ci_never_run.main([str(root), *jobs])
     return code, capsys.readouterr().out
 
 
 def test_a_test_another_job_ran_passes(tmp_path, capsys):
-    _job(tmp_path, "unit", _case("tests.test_a", "test_x", skipped="needs auth"))
+    _job(tmp_path, "unit", _case("tests.test_a", "test_y"))
+    _place_record(tmp_path, "unit", {"tests.test_a::test_x": ["marker preview_runner"]})
     _job(tmp_path, "gpu", _case("tests.test_a", "test_x"))
     code, out = _check(tmp_path, capsys, "unit", "gpu")
     assert code == 0, out
@@ -78,33 +88,52 @@ def test_a_test_every_job_skipped_fails_and_is_named(tmp_path, capsys):
 def test_ids_match_across_the_gpu_suffix_and_the_long_class_name(tmp_path, capsys):
     """The GPU runner appends ``@<module>``; a run from the repository root
     names the class from ``utk_curio.backend``."""
-    _job(tmp_path, "unit", _case("tests.test_a", "test_x[chromium]", skipped="no GPU"),
-         _case("tests.test_b", "test_z", skipped="no checkout"))
+    _job(tmp_path, "unit", _case("tests.test_c", "test_w"))
+    _place_record(tmp_path, "unit", {"tests.test_a::test_x[chromium]": ["marker cuda"],
+                                     "tests.test_b::test_z": ["marker checkout"]})
     _job(tmp_path, "gpu", _case("tests.test_a", "test_x[chromium]@test_a"))
     _job(tmp_path, "host", _case("utk_curio.backend.tests.test_b", "test_z"))
     code, out = _check(tmp_path, capsys, "unit", "gpu", "host")
     assert code == 0, out
+    assert "ran in no job" not in out
 
 
 def test_a_known_test_is_a_notice(tmp_path, capsys):
-    """A known e2e test that every e2e job deselected by its marker, and a
-    known sandbox test that its job skipped, ran nowhere, as KNOWN says."""
-    e2e = ("tests.test_frontend.test_no_project_menu::"
-           "test_file_menu_hides_project_entries_in_no_project_mode[chromium]")
-    sandbox = sorted(test for test in ci_never_run.KNOWN if test.startswith("utk_curio.sandbox."))[0]
-    assert e2e in ci_never_run.KNOWN
+    """Two known e2e tests that every e2e job deselected by its markers ran
+    nowhere, as KNOWN says."""
+    no_project = ("tests.test_frontend.test_no_project_menu::"
+                  "test_file_menu_hides_project_entries_in_no_project_mode[chromium]")
+    tour = "tests.test_frontend.test_feature_tour_video::test_record_feature_tour[chromium]"
+    assert {no_project, tour} <= ci_never_run.KNOWN
     _job(tmp_path, "test-gpu", _case("tests.test_frontend.test_a", "test_x[chromium]"), file="e2e.xml")
-    _record(tmp_path, "test-gpu", {e2e: ["marker no_project", "runner desktop"]})
+    _record(tmp_path, "test-gpu", {no_project: ["marker no_project", "runner desktop"], tour: ["marker tour"]})
     _job(tmp_path, "test-isolated", _case("tests.test_frontend.test_a", "test_x[chromium]"), file="e2e.xml")
-    _record(tmp_path, "test-isolated", {e2e: ["marker no_project"]})
-    classname, name = sandbox.split("::")
-    _job(tmp_path, "unit-sandbox", _case(classname, name, skipped="not Windows"))
-    code, out = _check(tmp_path, capsys, "test-gpu", "test-isolated", "unit-sandbox")
+    _record(tmp_path, "test-isolated", {no_project: ["marker no_project"], tour: ["marker tour"]})
+    code, out = _check(tmp_path, capsys, "test-gpu", "test-isolated")
     assert code == 0, out
-    assert f"::notice::ran in no job: {e2e} (deselected: marker no_project, runner desktop)" in out
-    assert f"::notice::ran in no job: {sandbox} (not Windows)" in out
+    assert f"::notice::ran in no job: {no_project} (deselected: marker no_project, runner desktop)" in out
+    assert f"::notice::ran in no job: {tour} (deselected: marker tour)" in out
     assert "::error::" not in out
     assert "OK: every test ran in some job, except 2 known" in out
+
+
+def test_a_test_that_skipped_fails_the_run_though_another_job_ran_it(tmp_path, capsys):
+    """A unit or sandbox test is deselected where its place cannot run it, and
+    a Jest test passes or fails: a skip of either fails the run, and is
+    counted apart from the e2e suite's."""
+    _job(tmp_path, "unit-backend-2", _case("tests.test_a", "test_x", skipped="no chromium"), file="backend-2.xml")
+    _place_record(tmp_path, "unit-backend-2", {}, file="backend-2.deselected.json")
+    _job(tmp_path, "preview-runner", _case("tests.test_a", "test_x"), file="preview-runner.xml")
+    _jest(tmp_path, "jest", ("opens", "passed"), ("closes", "skipped"))
+    code, out = _check(tmp_path, capsys, "unit-backend-2", "preview-runner")
+    assert code == 1, out
+    assert ("::error::tests.test_a::test_x skipped in unit-backend-2 (no chromium): a test is deselected "
+            "where its place cannot run it, and fails where it runs, never skipped (places.py)") in out
+    assert ("::error::src/tests/a.test.ts::the panel > closes skipped in jest (skipped): a Jest test "
+            "passes or fails, never skipped") in out
+    assert "2 other skip(s)" in out
+    assert "e2e skip(s)" not in out
+    assert "ran in no job: tests.test_a::test_x" not in out
 
 
 def test_an_e2e_test_that_skips_fails_the_run_whatever_its_reason(tmp_path, capsys):
@@ -179,25 +208,52 @@ def test_an_e2e_job_without_its_record_fails_the_run(tmp_path, capsys):
     assert "unit/" not in out
 
 
-def test_a_record_outside_an_e2e_job_is_not_read(tmp_path, capsys):
-    """Only an e2e job's record says where a test runs: one a unit job's
-    results hold, written by a collection a unit test made, is left alone."""
-    test = "tests.test_frontend.test_a::test_gone[chromium]"
+def test_a_record_speaks_only_for_its_own_suites_tests(tmp_path, capsys):
+    """An e2e run's record says where an e2e test runs, and any other run's
+    where any other test runs. An entry of the other suite's, as a collection
+    a test made with its job's --junitxml would write, is left alone."""
+    e2e = "tests.test_frontend.test_a::test_gone[chromium]"
     _job(tmp_path, "unit-backend-3", _case("tests.test_b", "test_z"), file="backend-3.xml")
-    _record(tmp_path, "unit-backend-3", {test: ["marker accounts"]}, file="backend-3.deselected.json")
-    code, out = _check(tmp_path, capsys, "unit-backend-3")
-    assert code == 0, out
+    _place_record(tmp_path, "unit-backend-3",
+                  {e2e: ["marker accounts"], "tests.test_b::test_elsewhere": ["marker checkout"]},
+                  file="backend-3.deselected.json")
+    _job(tmp_path, "test-gpu", _case("tests.test_frontend.test_a", "test_x[chromium]"), file="e2e.xml")
+    _record(tmp_path, "test-gpu", {"tests.test_b::test_unread": ["marker checkout"]})
+    assert list(ci_never_run.deselections(tmp_path)) == [
+        ("unit-backend-3", "tests.test_b::test_elsewhere", ["marker checkout"])]
+    code, out = _check(tmp_path, capsys, "unit-backend-3", "test-gpu")
+    assert code == 1, out
+    assert "::error::ran in no job: tests.test_b::test_elsewhere (deselected: marker checkout)" in out
     assert "test_gone" not in out
-    assert list(ci_never_run.deselections(tmp_path)) == []
+    assert "test_unread" not in out
+
+
+def test_a_unit_job_without_its_record_fails_the_run(tmp_path, capsys):
+    """A unit job deselects the tests only another job can run: each of its
+    JUnit files needs its record, a repeated run's too. Another job's needs
+    none."""
+    _job(tmp_path, "unit-backend-3", _case("tests.test_b", "test_z"), file="backend-3.xml")
+    _place_record(tmp_path, "unit-backend-3", {}, file="backend-3.deselected.json")
+    _job(tmp_path, "unit-backend-3", _case("tests.test_b", "test_z"), file="backend-3.run2.xml")
+    _job(tmp_path, "unit-sandbox", _case("tests.test_s", "test_s"), file="sandbox.xml")
+    _job(tmp_path, "preview-runner", _case("tests.test_p", "test_p"), file="preview-runner.xml")
+    code, out = _check(tmp_path, capsys, "unit-backend-3", "unit-sandbox", "preview-runner")
+    assert code == 1, out
+    assert "::error::unit-backend-3/backend-3.run2.xml has no .deselected.json beside it" in out
+    assert "::error::unit-sandbox/sandbox.xml has no .deselected.json beside it" in out
+    assert "unit-backend-3/backend-3.xml" not in out
+    assert "preview-runner/" not in out
 
 
 def test_it_names_the_reasons_outside_every_ci_run_as_stacks_does():
-    """The script cannot import stacks.py (it runs where pytest may not be),
-    so it names the same reasons itself."""
+    """The script cannot import selection.py or stacks.py (it runs where
+    pytest may not be), so it names the same reasons and record itself."""
+    from utk_curio.backend.tests import selection
     from utk_curio.backend.tests.test_frontend import stacks
 
     assert tuple(ci_never_run.NOT_APPLICABLE) == tuple(stacks.NOT_APPLICABLE)
-    assert ci_never_run.RECORD == ".deselected.json"
+    assert tuple(ci_never_run.NOT_APPLICABLE) == tuple(selection.NOT_APPLICABLE)
+    assert ci_never_run.RECORD == selection.RECORD == ".deselected.json"
 
 
 def test_a_skip_for_an_outside_site_fails_the_run(tmp_path, capsys):

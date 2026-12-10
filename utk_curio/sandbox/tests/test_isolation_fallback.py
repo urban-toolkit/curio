@@ -269,15 +269,23 @@ class TestExecStillWorksWhenIsolationIsUnavailable(unittest.TestCase):
         return response
 
     def test_requesting_fork_on_an_unsupported_platform_still_runs_the_node(self):
-        if sys.platform.startswith("linux"):
-            self.skipTest("this asserts the *unsupported* platform path")
-        with unittest.mock.patch.dict("os.environ", {"CURIO_ISOLATION": "fork",
-                                                     "CURIO_NO_AUTH": "1"}):
-            response = self._post()
-        self.assertEqual(response.status_code, 200, response.data)
-        body = response.get_json()
-        self.assertEqual(body["stderr"], "")
-        self.assertEqual(body["output"]["dataType"], "int")
+        """On Windows and on macOS, as their capabilities read: the host stands
+        in for each through the capabilities ``resolve_mode`` reads, so CI's
+        Linux runs the fallback too."""
+        for capabilities in (WINDOWS, MACOS):
+            with self.subTest(platform=capabilities["platform"]):
+                self._api._isolation_state = None
+                mode.reset_warning_state()
+                with unittest.mock.patch.object(mode, "capabilities", return_value=capabilities), \
+                        unittest.mock.patch.dict("os.environ", {"CURIO_ISOLATION": "fork",
+                                                                "CURIO_NO_AUTH": "1"}):
+                    response = self._post()
+                self.assertEqual(response.status_code, 200, response.data)
+                body = response.get_json()
+                self.assertEqual(body["stderr"], "")
+                self.assertEqual(body["output"]["dataType"], "int")
+                # It resolved off, so the node ran in process.
+                self.assertIs(self._api._isolation_state, False)
 
     def test_the_default_path_is_unaffected(self):
         with unittest.mock.patch.dict("os.environ", {}, clear=False):

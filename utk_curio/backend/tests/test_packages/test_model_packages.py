@@ -865,6 +865,7 @@ def test_the_wheel_leaves_local_relief_out(monkeypatch):
     assert listed.files == []
 
 
+@pytest.mark.checkout
 def test_the_image_copies_local_relief():
     from utk_curio.backend.tests.test_discovery.test_shipped_sources import _packaging_file
 

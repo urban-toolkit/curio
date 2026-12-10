@@ -242,6 +242,30 @@ class CollectionsAtOnceTest(unittest.TestCase):
                              dict.fromkeys(collection.STATE_PATHS, "unset"))
             self.assertEqual(env["LOG_TO_STDOUT"], "1")
 
+    def test_a_collection_writes_nothing_over_the_jobs_junit(self):
+        """CI's unit job names its JUnit in PYTEST_ADDOPTS, and a run that
+        writes JUnit writes its record of what it deselected beside it
+        (places.py). A collection leaves the variable out, so it writes
+        neither over the job's own."""
+        with tempfile.TemporaryDirectory() as folder:
+            suite = Path(folder) / "suite"
+            suite.mkdir()
+            (suite / "conftest.py").write_text(textwrap.dedent('''
+                import os
+
+                print("addopts::" + os.environ.get("PYTEST_ADDOPTS", "unset"))
+            '''), encoding="utf-8")
+            (suite / "test_mod.py").write_text("def test_one():\n    pass\n", encoding="utf-8")
+            junit = Path(folder) / "job.xml"
+            argv = [sys.executable, "-m", "pytest", ".", "--collect-only", "-q", "-s",
+                    "-p", "no:cacheprovider"]
+            with unittest.mock.patch.dict(os.environ, {"PYTEST_ADDOPTS": f"--junitxml={junit}"}):
+                found = collection.collect(argv, suite, {})
+            written = sorted(path.name for path in Path(folder).iterdir())
+        self.assertIn("addopts::unset", found)
+        self.assertTrue(any("test_mod.py::test_one" in line for line in found), found)
+        self.assertEqual(written, ["suite"], "a collection wrote beside the job's JUnit")
+
 
 class NoBackendTestIsLostTest(unittest.TestCase):
     PARTS = parts.BACKEND_UNIT_PARTS
