@@ -665,7 +665,10 @@ def _the_files_own_answer():
     (``backend/app/reads.not_made_now``). A refusal of the read's own, and
     an open that cannot be made now
     (``reads.CANNOT_OPEN_NOW``), which ``reads.refusal_of`` answers 503,
-    are raised as they are."""
+    are raised as they are. An error that ran out of memory
+    (:func:`_ran_out_of_memory`), as a read's process does past its
+    address-space cap (``RLIMIT_AS``), says nothing of the file either: it
+    is refused 503 ``runner-unavailable`` (:func:`_out_of_memory`)."""
     from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, ReadRefused
 
     try:
@@ -677,7 +680,35 @@ def _the_files_own_answer():
     except Exception as exc:  # noqa: BLE001 - a file that cannot be read is the read's answer
         if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
             raise
+        if _ran_out_of_memory(exc):
+            raise _out_of_memory() from exc
         raise ReadRefused(422, "unreadable", _words_of(exc)) from exc
+
+
+def _ran_out_of_memory(exc) -> bool:
+    """Whether *exc*, or an error it was raised from or while handling,
+    ran out of memory: Python's ``MemoryError``, Arrow's
+    ``ArrowMemoryError`` among them."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, MemoryError):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
+def _out_of_memory():
+    """The refusal of a read that ran out of memory as it read a dataset's
+    file (:func:`_ran_out_of_memory`): a read that cannot be made now, 503
+    ``runner-unavailable``, as an ``ENOMEM`` under a read's address-space
+    cap is (``reads.refusal_of``), its ``meta`` marked
+    (``reads.OUT_OF_MEMORY``)."""
+    from utk_curio.sandbox.reads import OUT_OF_MEMORY, ReadRefused
+
+    return ReadRefused(
+        503, "runner-unavailable", "The dataset's file could not be read now: out of memory", {OUT_OF_MEMORY: True},
+    )
 
 
 def _words_of(exc) -> str:

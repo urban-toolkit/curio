@@ -83,13 +83,22 @@ GDAL_CACHE_MB = 256
 
 class ReadRefused(Exception):
     """A read answered with a refusal: its HTTP status, a code, the words a
-    page shows, and what it read of the value, when anything."""
+    page shows, and its ``meta``, when it has one: what it read of the
+    value, or, for a read that ran out of memory as it read a dataset's
+    file, :data:`OUT_OF_MEMORY` (``kinds._the_files_own_answer``)."""
 
     def __init__(self, status: int, code: str, message: str, meta=None):
         super().__init__(message)
         self.status = status
         self.code = code
         self.meta = meta
+
+
+#: The key of the ``meta`` of the refusal of a read that ran out of memory
+#: as it read a dataset's file, ``{"outOfMemory": true}``
+#: (``kinds._the_files_own_answer``), by which the backend tells it from
+#: another read that cannot be made now (``backend/app/reads.ran_out_of_memory``).
+OUT_OF_MEMORY = "outOfMemory"
 
 
 class ReadFailed(Exception):
