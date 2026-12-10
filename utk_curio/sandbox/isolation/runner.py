@@ -457,8 +457,12 @@ READ_MEMORY_MB = 1024
 #: for, whose own process parses that input at the run's budget, and for the
 #: backend's ask of the same before a run (``/artifacts/wraps``)
 #: (``test_confined_reads.py``'s
-#: ``test_a_python_nodes_input_that_names_outputs_is_read_at_the_runs_budget``).
-RUN_BUDGET_READS = frozenset({"json.wrapper"})
+#: ``test_a_python_nodes_input_that_names_outputs_is_read_at_the_runs_budget``);
+#: and the media URLs a saved output's rows hold (``media.refs``), whose
+#: JSON a run's process held whole as it wrote it
+#: (``test_saved_rows_reads.py``'s
+#: ``test_a_saved_outputs_media_urls_are_read_at_the_runs_budget``).
+RUN_BUDGET_READS = frozenset({"json.wrapper", "media.refs"})
 
 
 def read_limits(config, kind=None):

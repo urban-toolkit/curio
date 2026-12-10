@@ -781,6 +781,7 @@ def install_computed_file_for_node(
         raise InstallerError("install_computed_file_for_node requires file_bytes or source_path")
 
     from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside
 
     # A new output goes in beside the one the folder holds, the manifest then
@@ -794,8 +795,9 @@ def install_computed_file_for_node(
         else:
             write_whole(data_path, lambda partial: partial.write_bytes(file_bytes))
         write_decode_sidecar(data_path, decode_sidecar)
-        # Read with its decode sidecar, which names its columns of JSON.
-        media_records.write_record(data_path)
+        # Read with its decode sidecar, which names its columns of JSON, for
+        # the account whose runs wrote the output.
+        media_records.write_record(data_path, account=read_account(user_key))
 
         replace_manifest(manifest_obj, dest)
         try:

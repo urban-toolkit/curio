@@ -12,7 +12,13 @@ from werkzeug.utils import secure_filename
 from utk_curio.backend.app.datasets.domain.catalog_item import format_for_path, item_from_file
 from utk_curio.backend.app.datasets.domain.constants import SIDECAR_SUFFIXES, SUPPORTED_SUFFIXES
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
-from utk_curio.backend.app.datasets.infrastructure.file_meta import count_file, meta_path, write_file_meta
+from utk_curio.backend.app.datasets.infrastructure.file_meta import (
+    NotCountedNow,
+    count_file,
+    counted,
+    meta_path,
+    write_file_meta,
+)
 from utk_curio.common.data_roots import data_root_dirs
 
 
@@ -43,8 +49,7 @@ class LocalDatasetRepository:
                 # Lazily generate the sidecar for pre-existing files that have
                 # never been imported through save_import.
                 if not meta_path(path).exists():
-                    row_count, feature_count = count_file(path, fmt)
-                    write_file_meta(path, row_count, feature_count)
+                    self._count_once(path, fmt)
                 item = item_from_file(path, source_label=source_label)
                 if item is None or item["id"] in seen:
                     continue
@@ -52,6 +57,18 @@ class LocalDatasetRepository:
                 seen.add(item["id"])
 
         return items
+
+    @staticmethod
+    def _count_once(path: Path, fmt: str) -> None:
+        """Count the rows of the file *path* (``file_meta.counted``) and
+        write them in its sidecar, which later listings read. A count whose
+        read could not be made now writes no sidecar, so the next listing
+        counts the file again (``file_meta.NotCountedNow``)."""
+        try:
+            row_count, feature_count = counted(path, fmt)
+        except NotCountedNow:
+            return
+        write_file_meta(path, row_count, feature_count)
 
     def save_import(self, file: FileStorage) -> dict[str, Any]:
         filename = secure_filename(file.filename or "")

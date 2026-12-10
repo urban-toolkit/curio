@@ -2,9 +2,13 @@
 zip of a dataset of several parts, a page of a Parquet file's rows, its first
 rows and its Export, GeoJSON or CSV, a page of a JSON file's rows, an
 imported GeoPackage's, OpenStreetMap extract's or shapefile's
-GeoParquet, and the table a Discovery source's geo files combine into; and
-the box an area makes in the coordinate system a remote GeoParquet file
-names.
+GeoParquet, and the table a Discovery source's geo files combine into; the
+box an area makes in the coordinate system a remote GeoParquet file names;
+and, as the Data Catalog imports, publishes, installs and copies a dataset,
+the rows of a CSV, JSON or GeoJSON file it counts (``dataset.count``), the
+media URLs a saved output's rows hold (``media.refs``) and a copy's Parquet
+table with its paths pointed at the account it goes into
+(``carry.paths``).
 
 With isolation on (``media_dirs.isolation_on``) the sandbox makes each, in a
 process of its own (its ``POST /read``); with it off, this process makes it.

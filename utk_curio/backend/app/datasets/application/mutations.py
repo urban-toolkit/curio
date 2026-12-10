@@ -532,7 +532,7 @@ class CatalogMutations:
 
         # Compute row/feature counts and patch the manifest if they were missing.
         data_path = result.dest / result.manifest.data_file
-        row_count, feature_count = count_file(data_path, fmt)
+        row_count, feature_count = count_file(data_path, fmt, account=self._read_account())
         if row_count is None and row_count_override is not None:
             row_count = row_count_override
         # count_file doesn't parse parquet; use a caller-supplied count if given.
@@ -815,7 +815,7 @@ class CatalogMutations:
 
         if local_path is not None:
             fmt = item.get("format", "")
-            row_count, feature_count = count_file(local_path, fmt)
+            row_count, feature_count = count_file(local_path, fmt, account=self._read_account())
             if row_count is not None and item.get("rowCount") is None:
                 item["rowCount"] = row_count
             if feature_count is not None and item.get("featureCount") is None:
@@ -1132,7 +1132,7 @@ class CatalogMutations:
                     write_decode_sidecar(inst_data_path, decode_sidecar)
 
                 # Compute row/feature counts and patch the sidecar.
-                row_count, feature_count = count_file(inst_data_path, fmt)
+                row_count, feature_count = count_file(inst_data_path, fmt, account=self._read_account())
                 if (result.manifest.row_count is None and row_count is not None) or (
                     result.manifest.feature_count is None and feature_count is not None
                 ):
@@ -1267,7 +1267,7 @@ class CatalogMutations:
         # the hub manifest didn't include them (older catalog entries, etc.)
         if item.get("rowCount") is None and item.get("featureCount") is None:
             fmt = item.get("format", "")
-            row_count, feature_count = count_file(data_path, fmt)
+            row_count, feature_count = count_file(data_path, fmt, account=self._read_account())
             if row_count is not None:
                 item["rowCount"] = row_count
             if feature_count is not None:
@@ -1364,16 +1364,18 @@ class CatalogMutations:
         the rows name as the account does. Best-effort: the dataset is listed
         whatever becomes of its collections."""
         from utk_curio.backend.app.datasets.install import carry
+        from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+        from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
         user_key = self._paths._user_key()
         folder = carry.held(user_key, dataset_id)
         if folder is None:
             return
         try:
-            named = [cid for cid in carry.collections_named(folder)
+            named = [cid for cid in carry.collections_named(folder, account=self._read_account())
                      if cid != dataset_id and carry.held(user_key, cid) is not None]
             listed = {ref.get("datasetId") for ref in self.installed.list_refs(dataflow_id)} if named else set()
-        except (OSError, ValueError):
+        except (OSError, ValueError, ReadFailed, ReadRefused, SandboxTransportError):
             logger.warning("Could not read which collections the rows of %s name", dataset_id, exc_info=True)
             return
         for collection_id in named:
@@ -1435,14 +1437,16 @@ class CatalogMutations:
         # A dataflow made later lists the collections its rows name too, as
         # each existing one now does (:meth:`_list_collections_named`).
         from utk_curio.backend.app.datasets.install import carry
+        from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+        from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
         folder = carry.held(user_key, dataset_id)
         if folder is not None:
             try:
-                for collection_id in carry.collections_named(folder):
+                for collection_id in carry.collections_named(folder, account=self._read_account()):
                     if collection_id != dataset_id and carry.held(user_key, collection_id) is not None:
                         dataset_defaults.add_to_dataset_defaults(user_key, collection_id)
-            except (OSError, ValueError):
+            except (OSError, ValueError, ReadFailed, ReadRefused, SandboxTransportError):
                 logger.warning("Could not read which collections the rows of %s name", dataset_id, exc_info=True)
 
         return {

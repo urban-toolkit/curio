@@ -17,7 +17,10 @@ and Save a copy and Apply a copy of its own of each file, handed over as the
 folder's other files are (``media_dirs.media_folder``). It puts each collection
 they name that the shared catalog does not hold in the target's store under
 its own id, with only the files they name; and it points each row's ``path``
-at the target's copy of its file (:func:`point_paths_at`). Each collection
+at the target's copy of its file, in the read ``carry.paths`` for a table
+whose schema has a ``path`` column of text (:func:`point_paths_at`). The
+rows are read for the target account, as ``media_records.named_in_file``
+reads them (:func:`_needs`). Each collection
 it makes waits beside its store folder until the rest is done, then goes in
 place by a rename (:func:`_place_staged`), so the store holds none a copy
 could still take back. Its caller holds the install lock of each collection
@@ -59,6 +62,7 @@ from pathlib import Path
 from typing import Iterable
 
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+from utk_curio.backend.app.reads import FOR_THE_REQUEST
 
 logger = logging.getLogger(__name__)
 
@@ -70,9 +74,6 @@ COLLECTIONS = "collections"
 #: The lock file of an account's store that one copy into it at a time holds.
 _LOCK_NAME = ".carry.lock"
 _LOCK_NAMESPACE = "carried-files"
-#: A path in a run's own folder, ``<media>/kept/<name>/<the file>``: the
-#: folder's name and the file's place in it.
-_RUN_FILE_RE = re.compile(r"^.*[/\\]kept[/\\](k[0-9a-f]{32})[/\\](.+)$")
 #: In the folder of the companions: written once a start made every file
 #: publishing kept a fixed copy (:func:`fixed_copies_at_start`).
 _FIXED_MARK = ".fixed-copies"
@@ -398,13 +399,14 @@ def held(user_key: str, dataset_id: str) -> Path | None:
     return _held(user_datasets_dir(user_key), dataset_id)
 
 
-def collections_named(folder: Path) -> list[str]:
+def collections_named(folder: Path, *, account=FOR_THE_REQUEST) -> list[str]:
     """The ids of the collections the rows of the dataset folder *folder*
-    name that the shared catalog does not hold: those a copy into another
-    account carries (:func:`into_account`), and a dataflow that lists the
-    dataset lists with it, so its editors read their files
-    (``mutations.install_dataset``)."""
-    return sorted(dataset_id for dataset_id in _needs(_data_files(folder)).files if not _shared(dataset_id))
+    name that the shared catalog does not hold, its rows read for *account*
+    (:func:`_needs`): those a copy into another account carries
+    (:func:`into_account`), and a dataflow that lists the dataset lists with
+    it, so its editors read their files (``mutations.install_dataset``)."""
+    needs = _needs(_data_files(folder), account=account)
+    return sorted(dataset_id for dataset_id in needs.files if not _shared(dataset_id))
 
 
 def _shared(dataset_id: str) -> bool:
@@ -428,19 +430,19 @@ def _data_files(folder: Path) -> list[Path]:
     return [file for file in files if file.is_file()]
 
 
-def _needs(data_files: Iterable[Path]) -> _Needs:
+def _needs(data_files: Iterable[Path], *, account) -> _Needs:
     """What the rows of *data_files* need: the runs' folders their media
     URLs name, and each collection's files, a derived file by the file it was
-    derived from."""
+    derived from, as ``media_records.named_in_file`` reads them, its read
+    made for *account*."""
     from utk_curio.backend.app.datasets.install import media_records
 
     needs = _Needs()
     for file in data_files:
-        for dataset_id, file_id, kept in media_records.refs_in_file(file):
-            if kept:
-                needs.folders.add(kept)
-            if dataset_id and file_id:
-                needs.files.setdefault(dataset_id, set()).add(str(file_id).split("@", 1)[0])
+        named = media_records.named_in_file(file, account=account)
+        needs.folders |= named.folders
+        for dataset_id, file_ids in named.files.items():
+            needs.files.setdefault(dataset_id, set()).update(file_ids)
     return needs
 
 
@@ -490,26 +492,33 @@ def _new_file(path, flags) -> int:
             os.close(fd)
 
 
-def _write_over(path: Path, table, *, create: bool = True) -> None:
-    """Write the Arrow *table* as the parquet file *path*: a new file renamed
-    over it, never a write into it, since a copy's file may be a second name
-    of its source's (``datasets/install/copy.py``). The file is
-    :data:`_FILE_MODE`, and the folders that hold it, made where they are
-    not there, ``0755`` by descriptor (``exec_folders.open_base``), whatever
-    the creation mask. Not *create*, the folder that holds it is not made
-    again: where it is gone, the write raises ``FileNotFoundError``."""
-    import pyarrow.parquet as pq
-
+def _replaced(path: Path, write, *, create: bool = True) -> None:
+    """Write the file *path* as *write* writes into the file it is handed
+    open: a new file renamed over it, not a write into it, since a copy's
+    file may be a second name of its source's (``datasets/install/copy.py``).
+    The file is :data:`_FILE_MODE`, and the folders that hold it, made where
+    they are not there, ``0755`` by descriptor (``exec_folders.open_base``),
+    whatever the creation mask. Not *create*, the folder that holds it is
+    not made again: where it is gone, the write raises
+    ``FileNotFoundError``."""
     from utk_curio.sandbox.isolation import exec_folders
 
     exec_folders.open_base(path.parent, create=create).close()
     partial = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.partial")
     try:
         with open(partial, "xb", opener=_new_file) as handle:
-            pq.write_table(table, handle)
+            write(handle)
         os.replace(partial, path)
     finally:
         partial.unlink(missing_ok=True)
+
+
+def _write_over(path: Path, table, *, create: bool = True) -> None:
+    """Write the Arrow *table* as the parquet file *path*, a new file renamed
+    over it (:func:`_replaced`)."""
+    import pyarrow.parquet as pq
+
+    _replaced(path, lambda handle: pq.write_table(table, handle), create=create)
 
 
 def _only(table, wanted) -> object:
@@ -610,80 +619,59 @@ def _second_name(index: Path) -> Path | None:
     return earlier
 
 
-def point_paths_at(data_file: Path, target_key: str) -> bool:
+def point_paths_at(data_file: Path, target_key: str, *, account=FOR_THE_REQUEST) -> bool:
     """Point each ``path`` value of the parquet file *data_file* that lies in
     a run's own folder (``<media>/kept/<name>/...``) at the same file of that
     folder in the media folder of the account *target_key*, which holds the
     copy's files under the same names: a node of that account reading a row
-    opens its own copy (:func:`_run_file_in`). A value whose place leaves
+    opens its own copy (``saved_rows.pointed``). A value whose place leaves
     the run's folder, or holds a name that is not a plain one, is left as it
-    was. Written as a new file renamed over it (:func:`_write_over`).
-    Whether it changed."""
-    import pyarrow as pa
-    import pyarrow.parquet as pq
+    was. Whether it changed.
+
+    The file's schema is read here, from a footer of at most
+    ``saved_rows.MAX_FOOTER_BYTES`` (``saved_rows.holds_text_paths``): a
+    file with no ``path`` column of text is left as it is, its rows not
+    read. A file with one, or whose footer is past that cap, is read by the
+    read ``carry.paths``, made for *account* as ``reads.read`` makes it,
+    which writes the table with its paths pointed; that table is put in
+    place of the file as a new file renamed over it (:func:`_replaced`). What the read raises is raised; a folder of
+    this process's own it cannot make for the read, and the table the read
+    wrote when it cannot be opened now (``reads.made_file_opened_now``), are
+    refused as a read that cannot be made now, 503 ``runner-unavailable``."""
+    from utk_curio.backend.app import reads
+    from utk_curio.sandbox.util import saved_rows
 
     if data_file.suffix.lower() != ".parquet" or not data_file.is_file():
         return False
-    table = pq.read_table(data_file)
-    if "path" not in table.column_names:
+    if saved_rows.holds_text_paths(data_file) is False:
         return False
-    at = table.column_names.index("path")
-    column = table.column(at)
-    if not (pa.types.is_string(column.type) or pa.types.is_large_string(column.type)):
-        return False
-    changed = False
-    values = []
-    for value in column.to_pylist():
-        found = _RUN_FILE_RE.match(value) if isinstance(value, str) else None
-        if found is not None:
-            moved = _run_file_in(target_key, found.group(1), found.group(2))
-            if moved is not None and moved != value:
-                value, changed = moved, True
-        values.append(value)
-    if not changed:
-        return False
-    metadata = table.schema.metadata
-    table = table.set_column(at, table.schema.field(at), pa.array(values, type=column.type))
-    _write_over(data_file, table.replace_schema_metadata(metadata))
-    return True
-
-
-def _run_file_in(target_key: str, kept: str, place: str) -> str | None:
-    """The path of the file at *place* in the run's folder *kept* in the
-    media folder of the account *target_key* (``media_dirs.derived_root``),
-    for its node to open, named with no filesystem call
-    (``exec_folders.path_for_child``). *place* is the file's place below the
-    folder (:func:`_names_in`); None when it leaves the folder, or one of its
-    names is not a plain one."""
-    from utk_curio.backend.app.discovery.infrastructure import media_dirs
-    from utk_curio.sandbox.isolation import exec_folders
-
-    names = _names_in(place)
-    if names is None:
-        return None  # a place outside the run's folder: the value is left as it was
+    with reads._made_here("Could not make a folder for this read"):
+        folder = reads.inbox_folder()
     try:
-        return exec_folders.path_for_child(media_dirs.derived_root(target_key, kept=kept), *names)
-    except exec_folders.LinkRefused:  # the value is left as it was
-        return None
+        made = folder / saved_rows.PATHS_FILE
+        answer = reads.read(
+            "carry.paths", [data_file], {"keptFolder": _kept_folder(target_key)}, into=made, account=account,
+        )
+        if not (isinstance(answer, dict) and answer.get("changed") is True):
+            return False
+        with reads.made_file_opened_now():
+            table = open(made, "rb")
+        with table:
+            _replaced(data_file, lambda handle: shutil.copyfileobj(table, handle, reads.CHUNK_BYTES))
+        return True
+    finally:
+        shutil.rmtree(folder, onexc=reads.removal_logged)
 
 
-def _names_in(place: str) -> list | None:
-    """The names of *place*, a file's place below a folder, one below the
-    other: ``/`` between them, or this system's own separator (``os.sep``,
-    ``os.altsep``), an empty or a ``.`` name left out, and a ``..`` taking
-    off the name before it. None when a ``..`` would leave the folder."""
-    for separator in (os.sep, os.altsep):
-        if separator and separator != "/":
-            place = place.replace(separator, "/")
-    names: list = []
-    for name in place.split("/"):
-        if name == "..":
-            if not names:
-                return None
-            names.pop()
-        elif name not in ("", "."):
-            names.append(name)
-    return names
+def _kept_folder(target_key: str) -> str:
+    """The folder of the runs' folders in the media folder of the account
+    *target_key*, the one ``media_dirs.derived_root`` names each run's own
+    in, named with no filesystem call, for the read ``carry.paths`` to point
+    a copy's rows at."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.util.collections import KEPT_MEDIA
+
+    return str(media_dirs.media_work_root(target_key) / KEPT_MEDIA)
 
 
 def to_hold(source, target_key: str, folders: Iterable[Path]) -> list[Path]:
@@ -695,10 +683,14 @@ def to_hold(source, target_key: str, folders: Iterable[Path]) -> list[Path]:
     lock of each while carry copies, with those of its own folders
     (``installer.install_locks``). They are read with no lock held, so they
     can change before the locks are taken: carry reads them again under its
-    store's lock (:class:`NotHeld`). Empty where the rows cannot be read:
+    store's lock (:class:`NotHeld`). The rows are read for the account
+    *target_key* (:func:`_needs`). Empty where the rows cannot be read:
     carry says why under the locks."""
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
+
     try:
-        needs = _needs([file for folder in folders for file in _data_files(Path(folder))])
+        files = [file for folder in folders for file in _data_files(Path(folder))]
+        needs = _needs(files, account=read_account(target_key))
         return [target for _collection, target, _wanted in _collections(source, target_key, needs)]
     except Exception:  # noqa: BLE001 - carry reads the rows again under the locks, and says why
         return []
@@ -782,11 +774,14 @@ def _bring_in(source, target_key: str, folders: list, held: frozenset, name: str
     from utk_curio.backend.app.common.file_locks import exclusive_lock
     from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
     from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
+    # The rows are the account's copies: read for it.
+    account = read_account(target_key)
     data_files = [file for folder in folders for file in _data_files(folder)]
-    needs = _needs(data_files)
+    needs = _needs(data_files, account=account)
     if not needs.folders and not needs.files:
         return
     store = user_datasets_dir(target_key)
@@ -807,7 +802,7 @@ def _bring_in(source, target_key: str, folders: list, held: frozenset, name: str
             for collection, target, wanted in collections:
                 _carry_collection(collection, target, wanted, put)
             for file in data_files:
-                point_paths_at(file, target_key)
+                point_paths_at(file, target_key, account=account)
             # Last, once nothing else is left to copy: each collection it
             # made goes in place, by a rename, which needs no room.
             _place_staged(target_key, put)
@@ -887,7 +882,8 @@ def publish(publisher_key: str | None, entry: Path, *, name: str | None = None) 
     """Keep for the published dataset *entry*, a folder of the shared
     catalog, what its rows need beyond its table, in its companion
     (:func:`companion`): every data file's record of the runs' folders its
-    rows name (``media_records.write_record``), those folders copied from the
+    rows name (``media_records.write_record``, its rows read for the account
+    *publisher_key*, or for none with no publisher), those folders copied from the
     media folder of the account *publisher_key*, each file a fixed copy, the
     server's own at ``exec_folders.FIXED_MODE``, read by descriptor, and each
     collection the rows name that the shared catalog does not hold, with
@@ -902,17 +898,20 @@ def publish(publisher_key: str | None, entry: Path, *, name: str | None = None) 
     them, are 0755 by descriptor whatever the creation mask
     (``exec_folders.open_base``)."""
     from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
     staging = None
+    # The rows are read for the publisher, and for no account with none.
+    account = read_account(publisher_key)
     try:
         target = companion(entry.name)
         staging = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.partial")
         data_files = _data_files(entry)
         for file in data_files:
-            media_records.write_record(file)
-        needs = _needs(data_files) if publisher_key else _Needs()
+            media_records.write_record(file, account=account)
+        needs = _needs(data_files, account=account) if publisher_key else _Needs()
         source = Account(publisher_key) if publisher_key else None
         if needs.folders:
             with exec_folders.open_base(staging / KEPT_MEDIA, create=True) as kept:

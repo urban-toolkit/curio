@@ -20,6 +20,7 @@ whose errors carry no number: they keep the answer GDAL's words give.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 
@@ -674,4 +675,112 @@ def _size_of(source) -> int:
 KINDS.update({
     "media.thumbnail": media_thumbnail,
     "collection.probe": collection_probe,
+})
+
+
+@contextlib.contextmanager
+def _the_files_own_answer():
+    """A block that reads a dataset's file: an error of it is the file's
+    own, refused 422 in its words, ``not-utf-8`` for text that is not
+    UTF-8 and ``unreadable`` for another, so the backend tells it from a
+    read refused with a 5xx status, one that can be made again later
+    (``backend/app/reads.not_made_now``). A refusal of the read's own, and
+    an open that cannot be made now
+    (``reads.CANNOT_OPEN_NOW``), which ``reads.refusal_of`` answers 503,
+    are raised as they are."""
+    from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, ReadRefused
+
+    try:
+        yield
+    except ReadRefused:
+        raise
+    except UnicodeDecodeError as exc:
+        raise ReadRefused(422, "not-utf-8", _words_of(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 - a file that cannot be read is the read's answer
+        if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
+            raise
+        raise ReadRefused(422, "unreadable", _words_of(exc)) from exc
+
+
+def _words_of(exc) -> str:
+    """The words of the error *exc*, at most 200 characters, else its
+    name."""
+    return (str(exc).strip() or type(exc).__name__)[:200]
+
+
+def dataset_count(values, options, folder):
+    """The rows of the dataset file *values* holds, of the format ``format``
+    names (``csv``, ``json`` or ``geojson``), counted as ``counts.counted``
+    counts them, at most ``maxJsonBytes`` of its JSON read: answered
+    ``{rows, features}``. A file that cannot be counted is refused as
+    :func:`_the_files_own_answer` says."""
+    from utk_curio.sandbox.reads import ReadRefused, counts
+
+    most = options.get("maxJsonBytes")
+    if not isinstance(most, int) or isinstance(most, bool) or most < 0:
+        raise ReadRefused(400, "bad-read", "a count names the most JSON it reads")
+    with _the_files_own_answer():
+        rows, features = counts.counted(values[0], str(options.get("format") or ""), most)
+    return {"rows": rows, "features": features}, []
+
+
+def media_refs(values, options, folder):
+    """The media URLs the rows of a saved output's data file, *values*' one
+    file, hold, of the format ``format`` names: a JSON file's, parsed whole
+    (``saved_rows.refs_in_json``), or a Parquet file's, a batch of rows at a
+    time (``saved_rows.refs_in_parquet``), answered as ``saved_rows.named``
+    groups them, ``{folders, files}``. A file that does not read as its
+    format is refused as :func:`_the_files_own_answer` says."""
+    from utk_curio.sandbox.reads import ReadRefused
+    from utk_curio.sandbox.util import saved_rows
+
+    fmt = options.get("format")
+    if fmt not in ("json", "parquet"):
+        raise ReadRefused(400, "bad-read", "a read of a saved output's media names its format")
+    with _the_files_own_answer():
+        if fmt == "json":
+            refs = saved_rows.refs_in_json(values[0])
+        else:
+            refs = saved_rows.refs_in_parquet(values[0], capped=False)
+    return saved_rows.named(refs), []
+
+
+def carry_paths(values, options, folder):
+    """The carried Parquet table *values* holds, with each ``path`` value
+    that lies in a run's own folder pointed at the same file of the folder
+    of runs' folders ``keptFolder`` names, in the media folder of the
+    account a copy goes into (``saved_rows.pointed``): written as
+    ``paths.parquet`` a row group at a time (``saved_rows.write_pointed``),
+    answered ``{"changed": true}``. A table whose paths change none of them,
+    or that has no ``path`` column of text, is answered ``{"changed":
+    false}`` with no file. A table that cannot be read is refused as
+    :func:`_the_files_own_answer` says; a file of its own it cannot write,
+    503 (``reads.written_now``)."""
+    from utk_curio.sandbox.reads import ReadRefused, written_now
+    from utk_curio.sandbox.util import saved_rows
+
+    kept_folder = options.get("keptFolder")
+    if not isinstance(kept_folder, str) or not os.path.isabs(kept_folder):
+        raise ReadRefused(400, "bad-read", "a read that points a copy's paths names the folder they point into")
+    with _the_files_own_answer():
+        if not saved_rows.paths_to_point(values[0], kept_folder):
+            return {"changed": False}, []
+    with written_now():
+        handle = open(os.path.join(folder, saved_rows.PATHS_FILE), "wb")
+    try:
+        with _the_files_own_answer():
+            saved_rows.write_pointed(values[0], kept_folder, handle)
+    finally:
+        with written_now():
+            handle.close()
+    return {"changed": True}, [(saved_rows.PATHS_FILE, "application/vnd.apache.parquet")]
+
+
+# The reads of a dataset's file the Data Catalog makes as it imports, saves,
+# publishes, installs and copies one: its rows, the media URLs they hold,
+# and a carried table's paths.
+KINDS.update({
+    "dataset.count": dataset_count,
+    "media.refs": media_refs,
+    "carry.paths": carry_paths,
 })

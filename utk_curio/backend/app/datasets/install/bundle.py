@@ -530,6 +530,7 @@ def install_computed_bundle_for_node(
         return keep_installed_output(user_key, dest, manifest_obj)
 
     from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside, listed_bundle_parts
 
     # As a single output (``installer.install_computed_file_for_node``): the
@@ -571,7 +572,7 @@ def install_computed_bundle_for_node(
                     indent=2,
                 )
                 write_whole(dest_file, lambda f: f.write_text(placeholder, encoding="utf-8"))
-            media_records.write_record(dest_file)
+            media_records.write_record(dest_file, account=read_account(user_key))
 
         bundle_path = dest / "data" / "bundle.json"
         bundle_text = json.dumps(bundle_spec, indent=2)
