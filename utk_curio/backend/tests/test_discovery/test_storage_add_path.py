@@ -658,8 +658,9 @@ class TestIndexingOneFileAtATime:
         self, app, discovery_dir, monkeypatch, error,
     ):
         """An add of a bucket's image whose first bytes were fetched, and
-        whose copy of them for the read cannot be written, for any reason,
-        out of room or of its quota or an input or output error, fails as an
+        whose copy of them for the read cannot be written, an ``OSError``
+        whatever its number, out of room or of its quota or an input or
+        output error, fails as an
         add whose read cannot be made now does, 503 ``runner-unavailable``,
         and writes no row: that copy is this process's own, and its failure
         says nothing of the file."""

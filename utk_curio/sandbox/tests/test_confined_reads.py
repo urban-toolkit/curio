@@ -1479,9 +1479,9 @@ def test_a_reads_file_that_cannot_be_staged_now_refuses_it_503(workspace, monkey
     its process by a copy, is refused as a read that cannot be made now, 503
     ``runner-unavailable``, in words that say why, when the file cannot be
     opened now, out of open files or memory, or a bucket's mount gone, and
-    when its copy, the server's own, cannot be made or written, for any
-    reason: neither says anything of the file, and asking again can read
-    it."""
+    when its copy, the server's own, cannot be made or written, an
+    ``OSError`` whatever its number: neither says anything of the file, and
+    asking again can read it."""
     import errno
 
     number = getattr(errno, error)
