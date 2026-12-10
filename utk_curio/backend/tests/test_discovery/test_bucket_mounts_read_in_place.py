@@ -573,6 +573,38 @@ class TestMedia:
         assert res.status_code == 200, res.get_data(as_text=True)
         assert res.mimetype == "image/jpeg"
 
+    @pytest.mark.parametrize("mount", ["down", "up"])
+    def test_a_picture_past_the_bound_answers_503_while_the_mount_is_down_and_415_while_it_is_up(
+        self, client, auth, app, rig, monkeypatch, mount,
+    ):
+        """A photo of a mounted bucket that is not on this machine, its mount
+        down or the photo not in it, larger than the bound of its picture's
+        fetch over HTTP (``media.MAX_REMOTE_THUMB_SOURCE_BYTES``), is not
+        fetched: its thumbnail answers 503 in words that say why while the
+        mount is down, and 415 in words that say it was not found in its
+        bucket while the mount is up. Of the bound's size, it is fetched and
+        drawn."""
+        from utk_curio.backend.app.discovery.application import media
+
+        photos = _add(client, auth, SOURCE, "photos")
+        file_id = _file_ids(photos)[PHOTO]
+        size = len(bucket_files()[PHOTO])
+        if mount == "down":
+            rig.down()
+        else:
+            (rig.folder() / PHOTO).unlink()
+        monkeypatch.setattr(media, "MAX_REMOTE_THUMB_SOURCE_BYTES", size - 1)
+
+        past = _media(client, auth, photos["id"], file_id, "thumb")
+
+        assert (past.status_code, past.get_json()["error"]) == (
+            (503, f"{PHOTO} cannot be read now: {DOWN}") if mount == "down"
+            else (415, f"{PHOTO} was not found in its bucket")
+        )
+        monkeypatch.setattr(media, "MAX_REMOTE_THUMB_SOURCE_BYTES", size)
+        drawn = _media(client, auth, photos["id"], file_id, "thumb")
+        assert drawn.status_code == 200 and drawn.mimetype == "image/jpeg", drawn.get_data(as_text=True)
+
 
 # ── Cache files and the details ─────────────────────────────────────────────
 
