@@ -101,9 +101,8 @@ class FilesNotCopied(DatasetCatalogError):
     account's files are not ready yet and that the server hands each account
     its files as it starts. An open on the way that cannot be made now
     (``reads.cannot_open_now``: out of open files among them) gets 500, its
-    words naming that reason, in a folder not handed over too: its error
-    tells nothing of the folder's owner, and a later copy whose opens are
-    made tells the hand-over with 409
+    words naming that reason, in a folder not handed over too; a later copy
+    whose opens are made tells the hand-over with 409
     (``test_an_add_into_an_account_not_handed_over_yet_says_so_and_puts_nothing``).
     *reason* is that reason alone, for words of a caller's own, or None
     where the error gives none."""

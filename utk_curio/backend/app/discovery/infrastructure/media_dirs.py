@@ -186,7 +186,7 @@ def forget_media(user_key: str, dataset_id: str) -> None:
             media = held.enter_context(media_folder(user_key))
         except exec_folders.NotHandedOver:
             raise  # not the account's own yet: its thumbnails stay too
-        except (FileNotFoundError, exec_folders.LinkRefused):  # nothing to remove there
+        except (FileNotFoundError, exec_folders.LinkRefused):  # no media folder to remove in
             media = None
         thumbnails = users_base() / key / "media-cache" / segment
         shutil.rmtree(thumbnails, ignore_errors=True)

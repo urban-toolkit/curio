@@ -142,12 +142,12 @@ def cached_count(user_key: str, dataset_id: str) -> tuple[int, int]:
     :data:`CACHED_ENTRIES` entries, the files among the first
     :data:`CACHED_ENTRIES` entries read count. While the account's folder is
     not its own yet, the server's start not having handed it over, it
-    raises :class:`FolderBeingHandedOver` (503), in words that say so: its
-    files are never counted as none. Both are 0 too when an open on the way
-    cannot be made now (``reads.cannot_open_now``: out of open files among
-    them): the collection's panel reads them (``service.collection_status``),
-    and a cache it then offers skips each file it finds cached
-    (:func:`_cache`)."""
+    raises :class:`FolderBeingHandedOver` (503), in words that say so,
+    rather than count its files as none. Both are 0, though, when an open on
+    the way cannot be made now (``reads.cannot_open_now``: out of open files
+    among them), whether or not the folder was handed over: the collection's
+    panel reads them (``service.collection_status``), and a cache it then
+    offers skips each file it finds cached (:func:`_cache`)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:

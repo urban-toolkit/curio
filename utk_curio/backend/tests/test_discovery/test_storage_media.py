@@ -778,9 +778,9 @@ class TestDerivedFiles:
         a file in place without raising, here a frame a node derived from it
         that its unlink leaves, or its thumbnails' folder that its removal
         leaves, keeps the collection whole, its data file, its row and that
-        file, and the delete answers 503 in words that say nothing of it was
-        deleted. Once the file can go, the next delete removes the
-        collection, its frame and its thumbnails."""
+        file, and the delete answers 503 in the words of
+        ``MEDIA_NOT_REMOVED``. Once the file can go, the next delete removes
+        the collection, its frame and its thumbnails."""
         import shutil
         from pathlib import Path
 
@@ -822,7 +822,7 @@ class TestDerivedFiles:
         assert (refused.status_code, refused.get_json()) == (503, {"error": MEDIA_NOT_REMOVED}), (
             refused.get_data(as_text=True)
         )
-        assert held, "nothing Curio made from it stayed in place"
+        assert held, "no file Curio made from it stayed in place"
         assert Path(dataset["path"]).is_file(), "its data file went"
         assert index_repo.get_by_dir(str(user.id), folder_name) is not None, "its row went"
         assert frame.is_file(), "the frame a node derived from it went"
