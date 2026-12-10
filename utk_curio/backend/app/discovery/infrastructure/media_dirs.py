@@ -631,10 +631,8 @@ def kept_bytes(user_key: str | None, names) -> int | None:
     (``test_a_runs_size_is_not_known_when_a_folder_cannot_be_opened_or_listed``):
     ``kept.keep`` counts None as more than ``kept.MAX_KEPT_BYTES``, so a
     viewer's step whose run's folder is not read whole keeps no output
-    (``test_a_runs_folder_holding_a_folder_that_cannot_be_listed_counts_past_the_dashboards_budget``),
-    and the owner's and an editor's runs keep theirs, which their days
-    bound (``kept._FOR_THEIR_DAYS``). 0 too in a folder not handed
-    to its system account yet (``exec_folders.NotHandedOver``), read as one
+    (``test_a_runs_folder_holding_a_folder_that_cannot_be_listed_counts_past_the_dashboards_budget``).
+    0 too in a folder not handed to its system account yet (``exec_folders.NotHandedOver``), read as one
     with no such folder
     (``test_a_cached_file_in_an_account_not_handed_over_yet_reads_as_not_there_to_the_media_folders_helpers``):
     its callers size the folder of a run that ran
