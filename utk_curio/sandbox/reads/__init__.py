@@ -21,7 +21,9 @@ refused 503 ``runner-unavailable``, as a read is when the zygote cannot
 start (``api._read_isolation``): it says nothing of the files the read was
 to read. That is a read whose folder is not made, one of whose files
 cannot be taken open now (:func:`held_file`; :data:`CANNOT_OPEN_NOW`: out
-of open files or memory, or a bucket's mount gone), or whose kind meets
+of open files or memory, or a bucket's mount gone), or whose file named
+by its path cannot be staged now (``staging.stage_dataset_paths``,
+:func:`_staged`), or whose kind meets
 such an error as it opens a file, raised with its number, as Python and
 Arrow raise one (:func:`refusal_of`), or meets any error that carries its
 number as it writes a file of its own, the bytes it was handed among them
@@ -343,11 +345,16 @@ def _open_result(folder, name, most):
 #: The errors of an open that cannot be made now, which asking again later
 #: can make: out of open files (``EMFILE``, ``ENFILE``) or of memory
 #: (``ENOMEM``), or a bucket's mount gone (``ENOTCONN``). A read whose file
-#: it takes open (:func:`open_held`), whose kind as it opens a file
-#: (:func:`refusal_of`), whose result (:func:`read_result`), or whose file
-#: it made, opened to be sent (``api._streamed``), meets one is
-#: refused 503 ``runner-unavailable``, as one whose folder cannot be made
-#: now is (:func:`_read_in_a_child`): it says nothing of the file.
+#: it takes open (:func:`open_held`), whose file named by its path as it is
+#: staged (``staging.stage_dataset_paths``, :func:`_staged`), whose kind as
+#: it opens a file (:func:`refusal_of`), whose result (:func:`read_result`),
+#: or whose file it made, opened to be sent (``api._streamed``), meets one
+#: is refused 503 ``runner-unavailable``, as one whose folder cannot be made
+#: now is (:func:`_read_in_a_child`): it says nothing of the file. With
+#: isolation on, a read's process with no cgroup of its own is held to its
+#: memory budget by an address-space cap (``RLIMIT_AS``): an ``ENOMEM`` its
+#: kind meets under that cap, as on a file too large for its budget, is
+#: refused so too (:func:`refusal_of`), at each ask.
 CANNOT_OPEN_NOW = frozenset({errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOTCONN})
 
 

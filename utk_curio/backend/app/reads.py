@@ -271,7 +271,8 @@ class _CopiedHere:
     of its writes and its close are this process's own, so any error of
     theirs, for any reason, is raised in *words* as a read that cannot be
     made now is (:func:`_made_here`). An error of the block's own, of the
-    file it copies from among them, is raised as it is."""
+    file it copies from among them, is raised as it is, unless the copy's
+    close then fails too, whose error is raised in its place, in *words*."""
 
     def __init__(self, path, words="What this read made could not be copied here", mode="wb"):
         self._words = words

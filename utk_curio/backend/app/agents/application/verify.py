@@ -222,11 +222,14 @@ def _refine_with(provider_module):
     *budget*, whose later rows' describes come after the rows' probes; a
     caller with a budget and no allowance gives each probe its own
     (:data:`_PAGE_PROBE_CALLS`). A page that answers no 2xx (it refuses
-    robots, times out, or the allowance is spent) leaves the verdict the
-    metadata gave, with ``linkUnchecked`` saying why, a link no code fetches
-    (:func:`classify_access`), and reads Web page all the same (``webPage``):
-    its link is a page by its URL, unless it names a data file
-    (:func:`_names_a_data_file`), which keeps the metadata's verdict.
+    robots, times out, its probe cannot be made now, or the allowance is
+    spent) leaves the verdict the metadata gave, with ``linkUnchecked``
+    saying why, a link no code fetches (:func:`classify_access`), and reads
+    Web page all the same (``webPage``): its link is a page by its URL,
+    unless it names a data file (:func:`_names_a_data_file`), which keeps
+    the metadata's verdict. That verdict carries no ``notMadeNow``, so the
+    grounding gate keeps it for the run, as it keeps one whose page probe
+    the allowance cut off.
     """
 
     def _refine(url: str, *, request_fn=None, resolver=None, budget=None, page_budget=None,
