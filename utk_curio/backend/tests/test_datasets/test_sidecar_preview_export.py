@@ -196,6 +196,36 @@ def test_the_first_rows_of_a_json_dataset_whose_read_cannot_be_made_now_are_its_
     )
 
 
+def test_the_first_rows_of_a_parquet_dataset_whose_read_cannot_be_made_now_are_its_refusal(tmp_path, monkeypatch):
+    """The first rows of a Parquet dataset whose read cannot be made now,
+    here as the folder its rows are written to cannot be made, are not rows
+    it holds none of: the read's refusal is raised, 503
+    ``runner-unavailable`` in its words, for the caller to tell."""
+    import errno
+    import os
+    import tempfile
+
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+    from utk_curio.sandbox.reads import ReadRefused
+
+    path = tmp_path / "counts.parquet"
+    pd.DataFrame({"area": ["Loop", "Pilsen"], "count": [1, 2]}).to_parquet(path)
+    real_mkdtemp = tempfile.mkdtemp
+
+    def mkdtemp(*args, **kwargs):
+        if kwargs.get("prefix") == "curio-preview-":
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return real_mkdtemp(*args, **kwargs)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
+    with pytest.raises(ReadRefused) as refused:
+        DatasetPreviewService().first_rows(path, "parquet", limit=2, account=None)
+
+    assert (refused.value.status, refused.value.code, str(refused.value)) == (
+        503, "runner-unavailable", f"Could not make a folder for this read: {os.strerror(errno.ENOSPC)}",
+    )
+
+
 def test_the_first_rows_of_a_json_dataset_that_is_not_there_are_none(tmp_path):
     """A JSON dataset whose file is not there has no first rows to read:
     they are None, as for a file that cannot be read, not rows it holds
