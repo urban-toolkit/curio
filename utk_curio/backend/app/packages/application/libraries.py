@@ -415,11 +415,14 @@ def give_way_to_the_image(user_key: str) -> list[str]:
     A lock owner (memo dev/99): the account's store is walked under its seed
     lock, as :func:`not_asked_for` walks it, and the lock covers the walk
     alone, never the removal after it. The walk comes once the tree's own
-    locks are held (the seed lock is a leaf), as an add and a removal's
-    take-back hold them (:func:`_holding_where_nodes_import`), which a
-    removal that holds them already holds on: a removal's give-way can wait
-    for the tree behind another pip run, and a package an add put into the
-    store meanwhile, before its own pip run, has to count."""
+    locks are held, in the locks' order (an Apply's or a rollback's lock of
+    its package, then where node code imports from, then a package's
+    overlay, then the seed lock, then the pins' lock, the one lock taken
+    under the seed lock), as an add and a removal's take-back hold them
+    (:func:`_holding_where_nodes_import`), which a removal that holds them
+    already holds on: a removal's give-way can wait for the tree behind
+    another pip run, and a package an add put into the store meanwhile,
+    before its own pip run, has to count."""
     if not packages_backend_runtime.per_user_node_envs():
         return []
     overlay = packages_backend_runtime.user_node_overlay_dir(user_key)
@@ -515,10 +518,10 @@ def take_back_after_a_removal(user_key: str, libraries) -> list[str]:
     Remove from account, the prune, the take-off of a guest package and
     Installed libraries' Remove take this hold before the package or the
     library leaves (:func:`holding_for_a_take_back`), and the take-back
-    holds it on. An
-    install over a copy, an applied build once it can no longer roll back
-    and the seeder's refresh do not, so for them a lock that cannot be taken
-    is logged and the libraries stay. The names taken back, sorted."""
+    holds it on. An install over a copy, an applied build once it can no
+    longer roll back and the seeder's refresh do not, so for them a lock
+    that cannot be taken is logged and the libraries stay. The names taken
+    back, sorted."""
     names: list[str] = []
     if libraries:
         try:
