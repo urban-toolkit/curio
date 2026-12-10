@@ -37,6 +37,7 @@ from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
 from utk_curio.backend.app.datasets.infrastructure.data_size import data_size_bytes
 from utk_curio.backend.app.datasets.infrastructure.file_meta import (
     JsonTooLarge,
+    count_and_keep,
     count_file,
     json_zlib_bytes,
     patch_manifest_file,
@@ -1131,13 +1132,14 @@ class CatalogMutations:
                 if decode_sidecar is not None:
                     write_decode_sidecar(inst_data_path, decode_sidecar)
 
-                # Compute row/feature counts and patch the sidecar.
-                row_count, feature_count = count_file(inst_data_path, fmt, account=self._read_account())
-                if (result.manifest.row_count is None and row_count is not None) or (
-                    result.manifest.feature_count is None and feature_count is not None
-                ):
-                    patch_manifest_file(result.dest / "manifest.json", row_count, feature_count)
-                    write_file_meta(inst_data_path, row_count, feature_count)
+                # Count its rows once and keep the counts in its manifest under
+                # the folder's install lock, as the store's listing does; a count
+                # whose read could not be made now is owed, and the store's
+                # listing makes it (``file_meta.count_and_keep``).
+                counts = count_and_keep(
+                    result.dest, result.manifest.data_file, fmt, account=self._read_account(), owe=True,
+                )
+                row_count, feature_count = counts or (None, None)
 
                 from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
 

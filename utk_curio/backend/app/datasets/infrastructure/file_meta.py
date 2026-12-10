@@ -234,9 +234,10 @@ COUNT_OWED = "countOwed"
 
 def mark_count_owed(data_path: Path) -> None:
     """Keep in the counts sidecar of the dataset file *data_path* that its
-    count is owed (:data:`COUNT_OWED`): its count was not kept, so the
-    store's listing counts the file (``UserDatasetRepository._counted_once``).
-    Best-effort, as :func:`write_file_meta`."""
+    count is owed (:data:`COUNT_OWED`): its count was not made now, or not
+    kept, so the store's listing counts the file
+    (``UserDatasetRepository._counted_once``), a node's output among them,
+    which it counts only so. Best-effort, as :func:`write_file_meta`."""
     try:
         meta_path(data_path).write_text(json.dumps({COUNT_OWED: True}), encoding="utf-8")
     except Exception:
@@ -264,18 +265,27 @@ def file_identity(path: Path) -> tuple | None:
     return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns
 
 
-def count_and_keep(folder: Path, data_file: str, fmt: str, *, account) -> tuple[int | None, int | None] | None:
+def count_and_keep(
+    folder: Path, data_file: str, fmt: str, *, account, owe: bool = False,
+) -> tuple[int | None, int | None] | None:
     """Count the rows of the data file *data_file* of the store's folder
     *folder* once (:func:`count_once`, made for *account*) and keep the
     counts in its manifest (:func:`keep_counts`): the counts, each None
-    where the file gives none. None where the read could not be made now,
-    which keeps nothing, and where the counts were not kept. The store's
-    listing counts an import with no count so
-    (``UserDatasetRepository._counted_once``)."""
+    where the file gives none, and ``(None, None)``, with nothing counted or
+    kept, for a format the read does not count (:data:`COUNTED_FORMATS`).
+    None where the read could not be made now, which keeps nothing but,
+    with *owe*, that the count is owed (:func:`mark_count_owed`), and where
+    the counts were not kept. The store's listing counts a dataset so
+    (``UserDatasetRepository._counted_once``), and so does the Install of a
+    node's output, with *owe* (``CatalogMutations.install_dataset``)."""
+    if fmt not in COUNTED_FORMATS:
+        return None, None
     data_path = folder / data_file
     counted = file_identity(data_path)
     counts = count_once(data_path, fmt, account=account)
     if counts is None:
+        if owe:
+            mark_count_owed(data_path)
         return None
     if (counts[0] is not None or counts[1] is not None) and not keep_counts(folder, data_file, counted, counts):
         return None

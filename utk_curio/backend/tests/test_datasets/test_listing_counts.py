@@ -1,9 +1,11 @@
 """A listing of the Data Catalog that finds a dataset file with no count of
 its rows counts it once and keeps the count (``file_meta.count_once``): the
 store's listing, an import whose manifest holds no count, as an import whose
-count could not be made as it was imported is left, for the account whose
-store it is, the count then kept in the import's manifest
-(``UserDatasetRepository._counted_once``); the listing of Workspace data, a
+count could not be made as it was imported is left, and a node's output
+whose count is owed, as an Install of it whose count could not be made
+leaves it, for the account whose store it is, the count then kept in the
+dataset's manifest (``UserDatasetRepository._counted_once``), a play's
+output left uncounted; the listing of Workspace data, a
 file with no counts sidecar, for no account, its files no account's own
 (``LocalDatasetRepository.list_items``). A count whose read could not be
 made now keeps nothing, so the next listing counts the file again; a count
@@ -38,6 +40,9 @@ CSV = b"stop,riders\nalpha,1\nbeta,2\n"
 
 #: A CSV file of three rows, the data file of an import's folder made anew.
 CSV_OF_THREE = CSV + b"gamma,3\n"
+
+#: A node's list output of two rows.
+ROWS = [{"stop": "alpha", "riders": 1}, {"stop": "beta", "riders": 2}]
 
 #: A CSV file that is not UTF-8, whose rows the read ``dataset.count``
 #: cannot count.
@@ -362,6 +367,70 @@ def test_a_store_listing_that_finds_the_folders_install_lock_held_waits_for_noth
     assert [item.get("rowCount") for item in held + after] == [None, 2], (held, after)
     assert during == before, during
     assert json.loads(manifest.read_text(encoding="utf-8")).get("rowCount") == 2
+
+
+def test_a_node_outputs_install_whose_count_could_not_be_made_is_counted_once_by_the_next_listing_and_kept(
+    client, user_and_token, monkeypatch,
+):
+    """An Install of a node's output, a list of two rows, whose read of its
+    rows could not be made now, 503, lists no count, and leaves its count
+    owed. The next listing of the Data Catalog counts its rows, once, and
+    keeps the count in its manifest: that listing and the one after it give
+    the count, and the one after it does not count the file again."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import (
+        auth_headers,
+        create_project,
+        store_sandbox_artifact,
+    )
+    from utk_curio.sandbox.reads import ReadRefused
+
+    user, bearer = user_and_token
+    project_id = create_project(client, bearer, name="Stops counted later")
+    art_id = store_sandbox_artifact(ROWS, node_id="py-1")
+    dataset_id = computed_dataset_id("py-1", project_id)
+    read = reads.read
+    _counts_asked(monkeypatch, read, ReadRefused(503, "runner-unavailable", "No read slot is free now."))
+    installed = client.post(f"/api/dataflows/{project_id}/datasets/install", data=json.dumps({
+        "datasetId": dataset_id,
+        "sourceItem": {
+            "id": dataset_id, "origin": "computed", "uri": f"curio://outputs/{art_id}",
+            "producerNodeId": "py-1", "format": "json", "title": "Stops",
+        },
+    }), headers=auth_headers(bearer))
+    assert installed.status_code == 200, installed.get_data(as_text=True)
+    assert installed.get_json().get("rowCount") is None, installed.get_json()
+
+    asked = _counts_asked(monkeypatch, read)
+    first = _listed(client, bearer, dataset_id)
+    second = _listed(client, bearer, dataset_id)
+
+    manifest = dataset_dir(_user_dir_key(user), f"{dataset_id}@1") / "manifest.json"
+    kept = json.loads(manifest.read_text(encoding="utf-8")).get("rowCount")
+    assert [first.get("rowCount"), second.get("rowCount")] == [2, 2], (first, second)
+    assert asked.count(Path(first["path"]).resolve()) == 1, asked
+    assert kept == 2, manifest.read_text(encoding="utf-8")
+
+
+def test_a_plays_output_is_listed_with_no_count_and_its_rows_are_not_counted(app, user_and_token, monkeypatch):
+    """A node's output a play saved to the store, whose manifest holds no
+    count and whose count no Install left owed, lists with no count: the
+    store's listing makes no read of its rows."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.datasets.install.installer import install_computed_file_for_node
+    from utk_curio.backend.app.datasets.repositories.user_store import UserDatasetRepository
+
+    user, _bearer = user_and_token
+    install_computed_file_for_node(str(user.id), CSV, "stops.csv", "csv", node_id="count", dataflow_id="streets")
+    asked = _counts_asked(monkeypatch, reads.read)
+
+    items = UserDatasetRepository(user).list_items()
+
+    assert [item.get("rowCount") for item in items] == [None], items
+    assert asked == [], asked
 
 
 def test_a_manifest_patch_a_full_disk_stops_leaves_the_manifest_as_it_was_and_nothing_beside_it(
