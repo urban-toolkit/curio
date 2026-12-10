@@ -2228,7 +2228,7 @@ class CatalogMutations:
         if self.user is None:
             raise DatasetCatalogError("Authorization required", 401)
         self._refuse_hosted_guest("delete datasets")
-        self._refuse_a_layer_group(dataset_id)
+        self._refuse_a_layer_group(dataset_id, "delete")
         from utk_curio.backend.app.datasets.infrastructure.storage import (
             list_user_datasets,
             user_datasets_dir,
@@ -2419,13 +2419,16 @@ class CatalogMutations:
             "failedDirs": failed_dirs,
         }
 
-    def _refuse_a_layer_group(self, dataset_id: str) -> None:
-        """Refuse the delete of *dataset_id* when it is the id of a layer group
-        with layers in the account's own store folders (``imported.``,
-        ``computed.``), which a delete of each one's own id deletes, as the
-        Data Catalog drawer's Delete on the group's card deletes them: with
-        404, in words that name each of those layers
-        (``test_a_delete_of_a_layer_groups_id_names_its_layers_and_deletes_nothing``).
+    def _refuse_a_layer_group(self, dataset_id: str, asked: str) -> None:
+        """Refuse what *asked* says, "delete" (:meth:`delete_dataset`) or "ask
+        the usage of" (``GET /api/datasets/<id>/usage``), of *dataset_id* when
+        it is the id of a layer group with layers in the account's own store
+        folders (``imported.``, ``computed.``), which a request of each one's
+        own id answers, as the Data Catalog drawer's Delete and usage list on
+        the group's card ask them: with 404, in words that name each of those
+        layers, to *asked* each by its own id
+        (``test_a_delete_of_a_layer_groups_id_names_its_layers_and_deletes_nothing``,
+        ``test_a_usage_read_of_a_layer_groups_id_names_its_layers_as_its_delete_does``).
         A layer group's id names no dataset of the store. A group with no
         such layer, a group Curio ships among them, goes on as any id does
         (``test_a_delete_of_a_shipped_layer_groups_id_answers_as_any_id_her_store_does_not_hold``)."""
@@ -2440,7 +2443,7 @@ class CatalogMutations:
         if layers:
             raise DatasetCatalogError(
                 f"{dataset_id} names a group of layers, not a dataset: "
-                f"delete each of its layers by its own id: {', '.join(layers)}.",
+                f"{asked} each of its layers by its own id: {', '.join(layers)}.",
                 404,
             )
 

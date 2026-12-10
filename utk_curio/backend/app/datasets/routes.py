@@ -151,8 +151,13 @@ def dataset_extent(dataset_id: str):
 @require_auth
 @_map_catalog_errors
 def dataset_usage(dataset_id: str):
-    """Dataflows (across the user's projects) that use this dataset."""
-    dataflows = _service().dataset_usage(dataset_id)
+    """Dataflows (across the user's projects) that use this dataset. The id
+    of a layer group with layers in the account's own store folders answers
+    404 naming them, as its delete does
+    (``DatasetCatalogService.refuse_a_layer_group``)."""
+    service = _service()
+    service.refuse_a_layer_group(dataset_id, "ask the usage of")
+    dataflows = service.dataset_usage(dataset_id)
     return jsonify({"dataflows": dataflows}), 200
 
 

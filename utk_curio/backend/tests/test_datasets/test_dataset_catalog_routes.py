@@ -312,6 +312,58 @@ def test_a_delete_of_a_layer_groups_id_names_its_layers_and_deletes_nothing(
     assert layers() == made
 
 
+def test_a_usage_read_of_a_layer_groups_id_names_its_layers_as_its_delete_does(
+    client, user_and_token, tmp_path, monkeypatch
+):
+    """``GET /api/datasets/<group id>/usage`` of a GeoPackage's two layers
+    answers 404 in words that name each layer to ask the usage of by its own
+    id, the layers ``DELETE /api/datasets/<group id>`` names, as the Data
+    Catalog drawer's usage list on the group's card asks them; each layer's
+    own usage read answers 200."""
+    import geopandas as gpd
+    import pandas as pd
+    import pyogrio
+    from shapely.geometry import Point
+
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    path = tmp_path / "chicago.gpkg"
+    gpd.GeoDataFrame({"name": ["alpha"]}, geometry=[Point(-87.62, 41.88)], crs="EPSG:4326").to_file(
+        path, layer="stops", driver="GPKG"
+    )
+    pyogrio.write_dataframe(pd.DataFrame({"code": ["a"]}), path, layer="lookup", driver="GPKG", append=True)
+    imp = client.post(
+        "/api/datasets/import",
+        headers={"Authorization": f"Bearer {token}"},
+        data={"file": (io.BytesIO(path.read_bytes()), "chicago.gpkg")},
+        content_type="multipart/form-data",
+    )
+    assert imp.status_code == 201, imp.get_data(as_text=True)
+    group_id = imp.get_json()["groupId"]
+    listed = client.get("/api/datasets/catalog", headers=_auth(token)).get_json()["items"]
+    made = {i["id"] for i in listed if i.get("groupId") == group_id}
+
+    usage = client.get(f"/api/datasets/{group_id}/usage", headers=_auth(token))
+    deleted = client.delete(f"/api/datasets/{group_id}", headers=_auth(token))
+    own = {layer: client.get(f"/api/datasets/{layer}/usage", headers=_auth(token)) for layer in made}
+
+    def named(answer, asked: str) -> set:
+        words = answer.get_json()["error"]
+        lead = f"{group_id} names a group of layers, not a dataset: {asked} each of its layers by its own id: "
+        assert words.startswith(lead) and words.endswith("."), words
+        return set(words[len(lead):-1].split(", "))
+
+    assert len(made) == 2
+    assert usage.status_code == 404, usage.get_data(as_text=True)
+    assert named(usage, "ask the usage of") == made
+    assert deleted.status_code == 404, deleted.get_data(as_text=True)
+    assert named(deleted, "delete") == made
+    for layer, answer in own.items():
+        assert answer.status_code == 200, (layer, answer.get_data(as_text=True))
+        assert answer.get_json() == {"dataflows": []}, (layer, answer.get_json())
+
+
 def test_a_delete_of_a_shipped_layer_groups_id_answers_as_any_id_her_store_does_not_hold(
     client, user_and_token, tmp_path, monkeypatch
 ):
