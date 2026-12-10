@@ -15,9 +15,11 @@ Overture's files, a Direct URL link and a bucket row are read the same way:
    own with the box of the rows kept.
 
 The reads are made through ``backend/app/reads.py``: by the sandbox, in a
-process of its own, when isolation is on, from the bytes fetched, which this
-process writes into a read inbox folder (``reads.inbox_folder``) and no other
-code of its own parses (``sandbox/reads/remote_parquet.py``).
+process of its own, when isolation is on, else in this process
+(``sandbox/reads/remote_parquet.py``), from the bytes fetched, which this
+process writes into a read inbox folder (``reads.inbox_folder``). Of those
+bytes, the code here reads a file's last 8 alone, its footer's length and
+Parquet's magic (``RemoteParquet.fetch_footer``).
 
 The area is a box in longitude and latitude. A file in another coordinate
 system is read with the box moved into it, and keeps its own.

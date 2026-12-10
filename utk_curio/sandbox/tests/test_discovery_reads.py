@@ -333,7 +333,7 @@ def test_a_remote_geoparquet_files_footer_and_rows_are_read_in_readers_processes
     from utk_curio.backend.tests.test_discovery import remote_parquet_fixture as F
     from utk_curio.sandbox.tests.test_confined_reads import _the_backend_asks_this_sandbox
 
-    path = F.ROOT / "files" / "blocks.parquet"
+    path = F.FIXTURES / "remote_parquet" / "files" / "blocks.parquet"
 
     def read(name):
         fetched = F._LocalFiles(path)
