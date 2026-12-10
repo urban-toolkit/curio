@@ -1,6 +1,7 @@
 """The reads the backend makes of a dataset's files: a dataset's extent, the
-zip of a dataset of several parts, a page of a GeoParquet file's rows and its
-GeoJSON, an imported GeoPackage's, OpenStreetMap extract's or shapefile's
+zip of a dataset of several parts, a page of a Parquet file's rows, its first
+rows and its Export, GeoJSON or CSV, a page of a JSON file's rows, an
+imported GeoPackage's, OpenStreetMap extract's or shapefile's
 GeoParquet, and the table a Discovery source's geo files combine into; and
 the box an area makes in the coordinate system a remote GeoParquet file
 names.
@@ -248,9 +249,10 @@ def made_file_opened_now():
 def _made_here(words):
     """A block that makes or writes a folder or a file of this process's own
     for a read: its copy of the file a read made (:class:`_CopiedHere`), the
-    folder an Export or a preview makes for that copy
-    (``export._geojson_of``, ``bundle_export._zip_target``,
-    ``preview._json_page``, ``preview._geo_page``), and a read inbox folder
+    folder an Export, a preview or the agents' first rows make for that copy
+    (``export._export_of``, ``bundle_export._zip_target``,
+    ``preview._json_page``, ``preview._geo_page``,
+    ``preview._first_rows_page``), and a read inbox folder
     with the copies and the upload written there (:func:`in_the_inbox`,
     :func:`converted_layers`). Any error of it, for
     any reason, says nothing of the files the read was to read: it is raised

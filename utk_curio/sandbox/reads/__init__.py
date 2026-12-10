@@ -52,10 +52,16 @@ RESULT_VALUE_FILE = "value.json"
 #: The file ``bundle.zip`` writes.
 ZIP_FILE = "bundle.zip"
 #: The file ``geo.preview`` and ``json.preview`` write: a page of a
-#: GeoParquet file's rows, or of a JSON file's, as JSON.
+#: Parquet file's rows, or of a JSON file's, as JSON.
 PREVIEW_FILE = "preview.json"
+#: The file ``parquet.first_rows`` writes: a Parquet file's first rows, as
+#: JSON.
+FIRST_ROWS_FILE = "first_rows.json"
 #: The file ``geo.geojson`` writes: a GeoParquet file as GeoJSON.
 GEOJSON_FILE = "export.geojson"
+#: The file ``geo.geojson`` writes of a Parquet file it reads as no geo
+#: table: its CSV.
+CSV_FILE = "export.csv"
 #: The file ``import.gpkg`` and ``import.osm_pbf`` write: each layer's
 #: Parquet, listed first (``imports.pack_layers``).
 LAYERS_FILE = "layers"

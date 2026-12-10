@@ -273,23 +273,28 @@ def bundle_zip(values, options, folder):
 
 
 def geo_preview(values, options, folder):
-    """A page of the GeoParquet file *values* holds, as the Data Catalog's
-    preview shows it (``tabular_preview.preview_parquet_file``): ``rowLimit``
-    rows from ``offset``, a collection's index (``collection``: its ``id``
-    and ``entry``) with its rows as node code gets them. Written as JSON,
-    ``{rows, totalRows, schema}``, as the sandbox's routes write JSON
+    """A page of the Parquet file *values* holds, GeoParquet or not, as the
+    Data Catalog's preview shows it (``tabular_preview.preview_parquet_file``):
+    ``rowLimit`` rows from ``offset``, a collection's index (``collection``:
+    its ``id`` and ``entry``) with its rows as node code gets them, and the
+    null counts the file's statistics hold
+    (``tabular_preview.parquet_null_counts``). Written as JSON, ``{rows,
+    totalRows, schema, nullCounts}``, as the sandbox's routes write JSON
     (``envelopes.envelope_json``)."""
     from pathlib import Path
 
     from utk_curio.sandbox.reads import PREVIEW_FILE, written_now
     from utk_curio.sandbox.util import envelopes
-    from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
+    from utk_curio.sandbox.util.tabular_preview import parquet_null_counts, preview_parquet_file
 
     rows, total, parsed = preview_parquet_file(
         Path(values[0]), row_limit=options.get("rowLimit", 50), offset=options.get("offset", 0),
         collection=options.get("collection"),
     )
-    page = {"rows": rows, "totalRows": total, "schema": parsed.get("schema") or {}}
+    page = {
+        "rows": rows, "totalRows": total, "schema": parsed.get("schema") or {},
+        "nullCounts": parquet_null_counts(Path(values[0])),
+    }
     with written_now(), open(os.path.join(folder, PREVIEW_FILE), "w", encoding="utf-8") as handle:
         handle.write(envelopes.envelope_json(page))
     return None, [(PREVIEW_FILE, "application/json")]
@@ -362,28 +367,31 @@ def _json_text(path, limit) -> str:
 
 
 def geo_geojson(values, options, folder):
-    """The Data Catalog's Export of the GeoParquet file *values* holds: its
-    GeoJSON, its object columns decoded first (``restore_parquet_sidecar``),
-    answered ``{"geo": true}``. A file geopandas does not read, or that has
-    no active geometry column, is answered ``{"geo": false}`` with no file:
-    Export writes it as CSV. A file that cannot be opened now
-    (``reads.CANNOT_OPEN_NOW``) says nothing of it: that error is raised, as
-    a read that cannot be made now (``reads.refusal_of``)."""
+    """The Data Catalog's Export of the Parquet file *values* holds. A
+    GeoParquet file (``parsers.parquet_is_geo``) is written as its GeoJSON,
+    its object columns decoded first (``restore_parquet_sidecar``), answered
+    ``{"geo": true}``. A file that is not GeoParquet, that geopandas does
+    not read, or that has no active geometry column is written as CSV
+    (:func:`_csv_of`), answered ``{"geo": false}``. A file that cannot be
+    opened now (``reads.CANNOT_OPEN_NOW``) says nothing of it: that error is
+    raised, as a read that cannot be made now (``reads.refusal_of``)."""
     from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, GEOJSON_FILE, geo_open, written_now
     from utk_curio.sandbox.util.codec import active_geometry_name
-    from utk_curio.sandbox.util.parsers import finite_geojson, restore_parquet_sidecar
+    from utk_curio.sandbox.util.parsers import finite_geojson, parquet_is_geo, restore_parquet_sidecar
 
+    if not parquet_is_geo(values[0]):
+        return _csv_of(values[0], folder)
     try:
         frame = geo_open.geoframe(values[0])
     except Exception as exc:  # noqa: BLE001 - not geospatial, no geo metadata: Export writes CSV
         if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
             raise
-        return {"geo": False}, []
+        return _csv_of(values[0], folder)
     # A GeoParquet file can still have no *active* geometry column. There is
     # no GeoJSON to write in that case (``to_json`` would raise).
     active = active_geometry_name(frame)
     if active is None:
-        return {"geo": False}, []
+        return _csv_of(values[0], folder)
     # Decode JSON-encoded object columns (the <file>.decode.json sidecar) so
     # list/dict properties export as real values, not double-encoded strings.
     frame = restore_parquet_sidecar(frame, values[0], geometry_col=active)
@@ -401,6 +409,52 @@ def geo_geojson(values, options, folder):
     with written_now(), open(os.path.join(folder, GEOJSON_FILE), "w", encoding="utf-8") as handle:
         handle.write(text)
     return {"geo": True}, [(GEOJSON_FILE, "application/geo+json")]
+
+
+def _csv_of(path, folder):
+    """Export's CSV of the Parquet file at *path*, read as a plain table,
+    its object columns decoded first (``restore_parquet_sidecar``). A table
+    Curio stored keeps its index (``codec._index_as_stored``): its levels
+    are columns of the CSV, as the preview shows them
+    (``exports.write_csv``). Written in *folder*, answered
+    ``{"geo": false}``."""
+    import pandas as pd
+
+    from utk_curio.sandbox.reads import CSV_FILE, written_now
+    from utk_curio.sandbox.util.exports import write_csv
+    from utk_curio.sandbox.util.parsers import restore_parquet_sidecar
+
+    text = write_csv(restore_parquet_sidecar(pd.read_parquet(path), path))
+    with written_now(), open(os.path.join(folder, CSV_FILE), "wb") as handle:
+        handle.write(text.encode("utf-8"))
+    return {"geo": False}, [(CSV_FILE, "text/csv")]
+
+
+def parquet_first_rows(values, options, folder):
+    """The first ``limit`` rows of the Parquet file *values* holds, as the
+    agents sample a dataset (``tabular_preview.first_parquet_rows``).
+    Written as JSON, ``{rows}``: a value JSON holds as itself, NaN and an
+    infinity among them, and each other value as :func:`_value_as_json`
+    gives it."""
+    from pathlib import Path
+
+    from utk_curio.sandbox.reads import FIRST_ROWS_FILE, written_now
+    from utk_curio.sandbox.util.tabular_preview import first_parquet_rows
+
+    rows = first_parquet_rows(Path(values[0]), int(options["limit"]))
+    text = json.dumps({"rows": rows}, default=_value_as_json)
+    with written_now(), open(os.path.join(folder, FIRST_ROWS_FILE), "w", encoding="utf-8") as handle:
+        handle.write(text)
+    return None, [(FIRST_ROWS_FILE, "application/json")]
+
+
+def _value_as_json(value):
+    """A value of a Parquet file's first rows that JSON does not hold, as
+    their JSON writes it: pandas' own missing value as null, else its text,
+    as the agents show a cell (``upstream_schema._kept``)."""
+    import pandas as pd
+
+    return None if value is pd.NA or value is pd.NaT else str(value)
 
 
 def import_gpkg(values, options, folder):
@@ -527,6 +581,7 @@ KINDS = {
     "bundle.zip": bundle_zip,
     "geo.preview": geo_preview,
     "json.preview": json_preview,
+    "parquet.first_rows": parquet_first_rows,
     "geo.geojson": geo_geojson,
     "import.gpkg": import_gpkg,
     "import.osm_pbf": import_osm_pbf,
