@@ -149,11 +149,16 @@ def patch_manifest_file(
     row_count: int | None,
     feature_count: int | None,
 ) -> None:
-    """Write rowCount/featureCount into an existing manifest.json on disk, as
-    ``manifest.manifest_json`` writes one: a manifest the counts would take
-    past ``manifest.MAX_DATASET_MANIFEST_BYTES`` is left as it was."""
+    """Write rowCount/featureCount into an existing manifest.json on disk, a
+    dataset folder's, read as a dataset's manifest is
+    (``manifest._read_manifest_json``) and written as
+    ``manifest.manifest_json`` writes one: a manifest past
+    ``manifest.MAX_DATASET_MANIFEST_BYTES``, or that the counts would take
+    past it, is left as it was, unparsed when it is past it already."""
+    from utk_curio.backend.app.datasets.domain.manifest import _read_manifest_json, manifest_json
+
     try:
-        raw: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
+        raw: dict[str, Any] = _read_manifest_json(manifest_path.parent)
         changed = False
         if row_count is not None and raw.get("rowCount") is None:
             raw["rowCount"] = row_count
@@ -162,8 +167,6 @@ def patch_manifest_file(
             raw["featureCount"] = feature_count
             changed = True
         if changed:
-            from utk_curio.backend.app.datasets.domain.manifest import manifest_json
-
             manifest_path.write_text(manifest_json(raw), encoding="utf-8")
     except Exception:
         logger.debug(

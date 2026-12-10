@@ -2,7 +2,9 @@
 
 ``manifest.MAX_DATASET_MANIFEST_BYTES`` is the most of a manifest.json the
 parser reads: one past it is refused in words, none of it parsed, where it
-was read whole. The text Curio writes of a manifest (``manifest_json``)
+was read whole, and so is one a copy of a collection carries; one gets no
+counts patched in and gives its folder no dataset id, none of it parsed
+either. The text Curio writes of a manifest (``manifest_json``)
 refuses one past it too: a manifest written, a manifest its counts are
 patched into and a manifest a copy carries are left as they were. An
 import, a node's new output or bundle, an older computed install, a kept
@@ -60,6 +62,25 @@ def _folder(tmp_path: Path) -> Path:
 def _files_of(folder: Path) -> dict[str, bytes]:
     """Each file under *folder*, by its path in it, with its bytes."""
     return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+def _a_byte_past_the_cap(folder: Path, **changes) -> bytes:
+    """A manifest of 32 MiB, the shipped one with *changes*, written in
+    *folder*, then a line break, which keeps it JSON: its bytes."""
+    write_manifest(_of_size(CAP, **changes), folder)
+    with open(folder / "manifest.json", "ab") as handle:
+        handle.write(b"\n")
+    return (folder / "manifest.json").read_bytes()
+
+
+def _no_parse_from_here(monkeypatch) -> None:
+    """Fail the test at any parse of a JSON text from here on: ``json.load``
+    calls ``json.loads`` too."""
+
+    def _parsed(*_args, **_kwargs):
+        pytest.fail("a manifest.json past the cap was parsed")
+
+    monkeypatch.setattr(json, "loads", _parsed)
 
 
 def test_the_cap_is_32_mib():
@@ -132,6 +153,21 @@ def test_a_manifest_a_row_count_would_take_past_32_mib_is_left_as_it_was(tmp_pat
 
     assert len(patched) == CAP - 8
     assert load_dataset_manifest(folder).row_count is None
+
+
+def test_a_manifest_past_32_mib_gets_no_counts_and_is_not_parsed(tmp_path, monkeypatch):
+    """A manifest.json past the cap that counts would be patched into is
+    read as a dataset's manifest is (``manifest._read_manifest_json``): it
+    is left as it was, none of it parsed."""
+    from utk_curio.backend.app.datasets.infrastructure.file_meta import patch_manifest_file
+
+    folder = _folder(tmp_path)
+    before = _a_byte_past_the_cap(folder, row_count=None, feature_count=None)
+    _no_parse_from_here(monkeypatch)
+
+    patch_manifest_file(folder / "manifest.json", 10**12, None)
+
+    assert (folder / "manifest.json").read_bytes() == before
 
 
 def test_an_import_whose_manifest_would_pass_32_mib_is_refused_and_leaves_the_store_as_it_was(
@@ -335,6 +371,48 @@ def test_a_copys_manifest_that_would_pass_32_mib_is_not_written(tmp_path):
 
     assert str(refused.value) == WRITE_PAST
     assert not target.exists()
+
+
+def test_a_copys_manifest_past_32_mib_is_refused_before_it_is_parsed(tmp_path, monkeypatch):
+    """A copy of a collection reads the manifest.json it carries as a
+    dataset's manifest is read: one past the cap is refused in its words,
+    none of it parsed, and the copy's is not written."""
+    from utk_curio.backend.app.datasets.install.carry import _write_carried_manifest
+
+    folder = _folder(tmp_path)
+    _a_byte_past_the_cap(folder)
+    target = tmp_path / "copy" / "manifest.json"
+    target.parent.mkdir()
+    _no_parse_from_here(monkeypatch)
+
+    with pytest.raises(ManifestError) as refused:
+        _write_carried_manifest(folder / "manifest.json", target)
+
+    assert str(refused.value) == READ_PAST
+    assert not target.exists()
+
+
+def test_a_folders_dataset_id_is_not_read_from_a_manifest_past_32_mib(tmp_path, monkeypatch):
+    """The id a store gives the dataset of a folder its index leaves out is
+    read from the folder's manifest.json as a dataset's manifest is read
+    (``installed.folder_id``): the manifest's id at the cap, and none past
+    it, none of it parsed."""
+    from utk_curio.backend.app.datasets.infrastructure import storage
+    from utk_curio.backend.app.datasets.repositories.installed import folder_id
+
+    shipped_id = load_dataset_manifest(SHIPPED).id
+    monkeypatch.setattr(storage, "dataset_dir", lambda _store, folder: tmp_path / folder)
+    at = _folder(tmp_path)
+    write_manifest(_of_size(CAP), at)
+    past = tmp_path / "past"
+    past.mkdir()
+    _a_byte_past_the_cap(past)
+
+    found_at = folder_id("a-store", at.name, {})
+    _no_parse_from_here(monkeypatch)
+    found_past = folder_id("a-store", past.name, {})
+
+    assert (found_at, found_past) == (shipped_id, None)
 
 
 def test_a_folder_copy_whose_manifest_would_pass_32_mib_is_refused_in_the_caps_words(tmp_path):

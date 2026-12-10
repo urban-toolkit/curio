@@ -203,7 +203,6 @@ ALLOWED = {
         2, (PERSON, NODE, OUTSIDE), "a dataset's file, its rows counted at import, publish, install and copy",
         to_go="B: moves into a read (dataset.count)",
     ),
-    ("backend/app/datasets/infrastructure/file_meta.py", "patch_manifest_file"): Parse(1, (CURIO,), _MANIFEST),
     ("backend/app/datasets/infrastructure/file_meta.py", "read_file_meta"): Parse(
         1, (CURIO,), "a dataset file's counts, which Curio writes beside it",
     ),
@@ -222,7 +221,6 @@ ALLOWED = {
     ("backend/app/datasets/install/carry.py", "_rows_of"): Parse(
         1, (CURIO,), _INDEX, caps=("DEFAULT_MAX_FILES",), checked_in=INDEX_ROWS,
     ),
-    ("backend/app/datasets/install/carry.py", "_write_carried_manifest"): Parse(1, (CURIO,), _MANIFEST),
     ("backend/app/datasets/install/carry.py", "point_paths_at"): Parse(
         1, (PERSON, NODE), "a carried dataset's Parquet file",
         to_go="B: its schema read in place within a 16 MiB footer, and a table whose rows name paths "
@@ -249,7 +247,6 @@ ALLOWED = {
         1, (PERSON, NODE), "a saved output's or a carried dataset's JSON",
         to_go="B: parsed only when its bytes can hold a media URL, and then in a read (media.refs)",
     ),
-    ("backend/app/datasets/repositories/installed.py", "_manifest_id"): Parse(1, (CURIO,), _MANIFEST),
     ("backend/app/datasets/seed.py", "example_dep_dataset_dirs"): Parse(
         1, (CURIO,), "a shipped example's dataflow",
     ),

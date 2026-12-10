@@ -554,18 +554,19 @@ def _rows_of(index: Path, wanted: set[str]):
 
 
 def _write_carried_manifest(source: Path, target: Path) -> None:
-    """The collection manifest *source* written to *target* as a part of its
-    resource (``discoverySource.narrowed``), as a narrowed add's is: it lists
-    only the files the rows name, so the account's own add of the resource
-    from the Discovery Catalog never takes it for the whole resource
-    (``user_store.find_by_discovery_resource``). Its text is
-    ``manifest.manifest_json``'s, which refuses one past
-    ``manifest.MAX_DATASET_MANIFEST_BYTES`` before *target* is made."""
-    import json
+    """The collection manifest *source*, the manifest.json of a collection's
+    folder, written to *target* as a part of its resource
+    (``discoverySource.narrowed``), as a narrowed add's is: it lists only the
+    files the rows name, so the account's own add of the resource from the
+    Discovery Catalog never takes it for the whole resource
+    (``user_store.find_by_discovery_resource``). It is read as a dataset's
+    manifest is, one past ``manifest.MAX_DATASET_MANIFEST_BYTES`` refused
+    unparsed (``manifest._read_manifest_json``), and its text is
+    ``manifest.manifest_json``'s, which refuses one past that cap before
+    *target* is made."""
+    from utk_curio.backend.app.datasets.domain.manifest import _read_manifest_json, manifest_json
 
-    from utk_curio.backend.app.datasets.domain.manifest import manifest_json
-
-    manifest = json.loads(source.read_text(encoding="utf-8"))
+    manifest = _read_manifest_json(source.parent)
     discovered = manifest.get("discoverySource")
     if isinstance(discovered, dict):
         manifest["discoverySource"] = {**discovered, "narrowed": True}
