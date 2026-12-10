@@ -12,7 +12,8 @@ Catalog's views and a Solve's first rows, and what each shows past it.
   short shows why in words.
 - A bundle zip's ``bundle.json`` is read when it holds at most 16 MiB
   (``protocol.MAX_MANIFEST_BYTES``) and 1,000 parts
-  (``bundle_zip.MAX_BUNDLE_PARTS``).
+  (``bundle_zip.MAX_BUNDLE_PARTS``), and a node's output of several parts
+  is kept as a bundle when its ``bundle.json`` takes at most 16 MiB.
 """
 from __future__ import annotations
 
@@ -314,3 +315,35 @@ def test_a_bundle_zips_bundle_json_lists_at_most_1000_parts(tmp_path):
     assert bundle_zip.MAX_BUNDLE_PARTS == 1_000
     assert len(made["parts"]) == 1_000
     assert str(caught.value) == "its bundle.json lists 1,001 parts, more than the 1,000 Curio imports"
+
+
+def test_a_bundle_output_is_kept_when_its_bundle_json_takes_at_most_16_mib(app, tmp_path, monkeypatch):
+    """A node's output of several parts is kept as a bundle when its
+    ``bundle.json`` takes 16 MiB; one whose ``bundle.json`` would take a
+    byte more is refused in words that say so, and none of it is written."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.install.bundle import BundlePart, install_computed_bundle_for_node
+    from utk_curio.backend.app.datasets.install.installer import InstallerError, computed_dataset_id
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    source = tmp_path / "part0.json"
+    source.write_text(json.dumps({"k": "v"}), encoding="utf-8")
+
+    def install(node_id: str, label: str):
+        part = BundlePart(index=0, artifact_id="a1", kind="dict", format="json", label=label, source_path=source)
+        return install_computed_bundle_for_node(
+            "1", [part], node_id=node_id, parent_artifact_id="parent-1", dataflow_id="flow-a",
+        )
+
+    small = install("n-small", "")
+    pad = 16 * MIB - (small.dest / "data" / "bundle.json").stat().st_size
+    at = install("n-at", "x" * pad)
+    with pytest.raises(InstallerError) as caught:
+        install("n-past", "x" * (pad + 1))
+
+    assert (at.dest / "data" / "bundle.json").stat().st_size == 16 * MIB
+    assert str(caught.value) == (
+        "This output's parts take more than 16 MiB to list in its bundle.json, more than a bundle keeps."
+    )
+    past = dataset_dir("1", f"{computed_dataset_id('n-past', 'flow-a')}@1")
+    assert not (past / "data" / "bundle.json").exists()
