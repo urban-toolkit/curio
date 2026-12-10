@@ -355,6 +355,39 @@ describe("useDatasetCatalogDrawer refresh flow (#178)", () => {
   });
 });
 
+// A layer group's card names no dataset of the store: its Delete and its
+// Remove's question take each of its layers, as its Add to project adds each
+// (onInstall above).
+const groupLayerNames = ["parcels", "lots", "lookup"];
+const group = {
+  id: "gpkg.xdeadbeef",
+  title: "chicago",
+  origin: "imported" as const,
+  format: "gpkg" as const,
+  uri: "curio://gpkg/gpkg.xdeadbeef",
+  consumerNodeIds: [],
+  tags: ["gpkg", "geopackage"],
+  updatedAt: "2026-01-01T00:00:00Z",
+  installed: true,
+  groupLayerIds: ["imported.xaaa", "imported.xbbb", "imported.xccc"],
+  groupLayers: ["imported.xaaa", "imported.xbbb", "imported.xccc"].map((id, at) => ({
+    id,
+    title: `chicago (${groupLayerNames[at]})`,
+    uri: `curio://datasets/${id}@1`,
+    format: "parquet" as const,
+    layerName: groupLayerNames[at],
+  })),
+};
+
+/** This dataflow's refs to the group's layers and to one other dataset, as
+ *  the drawer's last change to the refs leaves them. */
+function refsLeft(): unknown {
+  const [update] = mockSetDataflowDatasets.mock.calls.at(-1)!;
+  return update(
+    ["imported.xaaa", "imported.xbbb", "imported.xccc", "imported.xother"].map((datasetId) => ({ datasetId })),
+  );
+}
+
 describe("useDatasetCatalogDrawer.onDelete confirm dialog (#177)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -536,29 +569,6 @@ describe("useDatasetCatalogDrawer.onDelete confirm dialog (#177)", () => {
     deleteSpy.mockRestore();
   });
 
-  // A layer group's card names no dataset of the store: its Delete deletes
-  // each of its layers, as its Add to project adds each (onInstall above).
-  const group = {
-    id: "gpkg.xdeadbeef",
-    title: "chicago",
-    origin: "imported" as const,
-    format: "gpkg" as const,
-    uri: "curio://gpkg/gpkg.xdeadbeef",
-    consumerNodeIds: [],
-    tags: ["gpkg", "geopackage"],
-    updatedAt: "2026-01-01T00:00:00Z",
-    groupLayerIds: ["imported.xaaa", "imported.xbbb", "imported.xccc"],
-  };
-
-  /** This dataflow's refs to the group's layers and to one other dataset, as
-   *  the drawer's last change to the refs leaves them. */
-  function refsLeft(): unknown {
-    const [update] = mockSetDataflowDatasets.mock.calls.at(-1)!;
-    return update(
-      ["imported.xaaa", "imported.xbbb", "imported.xccc", "imported.xother"].map((datasetId) => ({ datasetId })),
-    );
-  }
-
   it("deletes each layer of a layer group's card by its own id, after a question that counts each dataflow and node once", async () => {
     const usage: Record<string, unknown[]> = {
       "imported.xaaa": [
@@ -632,6 +642,72 @@ describe("useDatasetCatalogDrawer.onDelete confirm dialog (#177)", () => {
 
     usageSpy.mockRestore();
     deleteSpy.mockRestore();
+  });
+});
+
+describe("useDatasetCatalogDrawer.onUninstall on a layer group's card", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockCatalogItems = [];
+  });
+
+  /** The usage row of the dataflow *dataflowId*, one node of which uses the layer. */
+  const row = (dataflowId: string) => ({
+    dataflowId,
+    dataflowName: dataflowId,
+    nodeCount: 1,
+    nodes: [{ nodeId: "n1" }],
+    codeOnly: false,
+  });
+
+  // Each case: the layers another dataflow uses, then what the question says
+  // under its first line and its confirm button.
+  const cases: Array<[string, string[], string, string]> = [
+    [
+      "no other dataflow uses any of its layers",
+      [],
+      "No other dataflow uses it, so the uploaded file is also deleted from your Data Catalog.",
+      "Remove and delete",
+    ],
+    [
+      "another dataflow uses one of its layers",
+      ["imported.xbbb"],
+      "No other dataflow uses its layers parcels and lookup, so they are also deleted from your Data Catalog. " +
+        "Its other layers stay in your Data Catalog and in any other dataflow using them.",
+      "Remove and delete",
+    ],
+    [
+      "another dataflow uses two of its layers",
+      ["imported.xaaa", "imported.xbbb"],
+      "No other dataflow uses its layer lookup, so it is also deleted from your Data Catalog. " +
+        "Its other layers stay in your Data Catalog and in any other dataflow using them.",
+      "Remove and delete",
+    ],
+    [
+      "another dataflow uses each of its layers",
+      ["imported.xaaa", "imported.xbbb", "imported.xccc"],
+      "The dataset stays in your Data Catalog and in any other dataflow using it.",
+      "Remove",
+    ],
+  ];
+
+  it.each(cases)("asks the usage of each layer when %s, and says what its Remove deletes", async (_when, usedElsewhere, words, label) => {
+    // This dataflow uses each layer; the backend deletes a layer's upload
+    // when no other dataflow uses it.
+    const usageSpy = jest
+      .spyOn(datasetCatalogApi, "datasetUsage")
+      .mockImplementation(async (id) => [row("flow-1"), ...(usedElsewhere.includes(id) ? [row("flow-2")] : [])] as never);
+
+    const { result } = renderHook(() => useDatasetCatalogDrawer(true));
+    await act(async () => {
+      await result.current.onUninstall(group as never);
+    });
+
+    expect(new Set(usageSpy.mock.calls.map((call) => call[0]))).toEqual(new Set(group.groupLayerIds));
+    expect(String(result.current.confirmAction?.body ?? "")).toBe(`Remove chicago from this project?\n\n${words}`);
+    expect(result.current.confirmAction?.confirmLabel).toBe(label);
+
+    usageSpy.mockRestore();
   });
 });
 
