@@ -556,6 +556,7 @@ def _mint_dataflow_plan(
         plan, available, existing_nodes, scenarios,
         starters=_content_starters(user_key, project_id, plan["nodes"]),
         declared=_declared_widgets(user_key, project_id, plan["nodes"]),
+        reading=plan_scenarios.scenarios_the_removals_leave(plan, dataflow),
     ) + set_errors
     if scenario_errors:
         return "refused", "\n- ".join([agent_text.message("plan.widgets-scenarios-invalid")] + scenario_errors), None

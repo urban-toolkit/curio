@@ -33,11 +33,13 @@ from pathlib import Path
 import pytest
 
 from utk_curio.backend.tests.test_agents.test_agent_changes import (
+    DFB,
     _ask,
     _by_id,
     _person_writes,
     _plan_tail,
     _saved,
+    _setup,
     _tail,
     _undo,
 )
@@ -568,3 +570,52 @@ class TestAPlanTakesANodeOnTheCanvasIntoABox:
                 "'Without the proposed building' and 'With the proposed building'") in told, told
         assert not [p for p in body["content"] if p["type"] == "change"]
         assert _graph(_live(user, project)) == _graph(before)
+
+    @pytest.mark.parametrize("removed", ["A", "P2"])
+    def test_a_box_takes_no_node_the_lists_hold_once_the_plans_removals_are_written(
+        self, client, user_and_token, tmp_curio, monkeypatch, removed,
+    ):
+        """Set Two's scenario Second, on P2, feeds A and B, and its outcomes
+        list keeps A alone. A plan's new box reads the scenarios' lists as the
+        plan's removals' write leaves them, as the set it joins is read. A
+        plan that removes A, which fills Second's list again with B, may not
+        box B: the last write would leave Second no outcomes. A plan that
+        removes P2, Second's box, which empties Second's lists, may box A,
+        which no list holds then."""
+        user, token = user_and_token
+        nodes = [{"id": node_id, "type": CA, "title": title, "goal": title, "content": "return 1", "x": 300 * k, "y": 0}
+                 for k, (node_id, title) in enumerate([("L", "Load"), ("P1", "First step"), ("O1", "First outcome"),
+                                                       ("P2", "Second step"), ("A", "Outcome A"), ("B", "Outcome B")])]
+        edges = [{"id": f"e{k}", "source": s, "target": t, "sourceHandle": "out", "targetHandle": "in"}
+                 for k, (s, t) in enumerate([("L", "P1"), ("P1", "O1"), ("L", "P2"), ("P2", "A"), ("P2", "B")])]
+        project, att = _setup(client, user, token, coord=DFB, nodes=nodes, edges=edges)
+        _person_writes(user, project, lambda flow: flow.update(
+            scenarioSets=[{"id": "set1", "name": "One"}, {"id": "set2", "name": "Two"}],
+            scenarios=[
+                {"id": "s1", "name": "First", "color": "#2a9d8f", "nodes": ["P1"], "set": "set1",
+                 "context": ["L"], "outcomes": ["O1"]},
+                {"id": "s2", "name": "Second", "color": "#e76f51", "nodes": ["P2"], "set": "set2",
+                 "context": ["L"], "outcomes": ["A"]},
+            ]))
+        before = _live(user, project)
+        assert {s["name"]: s["outcomes"] for s in before["scenarios"]} == {"First": ["O1"], "Second": ["A"]}
+        boxed = "B" if removed == "A" else "A"
+        plan = {
+            "goal": f"count what {boxed} gives",
+            "nodes": [{"ref": "x", "nodeType": CA, "title": f"Count {boxed}", "intent": f"count what {boxed} gives"}],
+            "edges": [{"from": boxed, "to": "x"}],
+            "removeNodes": [removed],
+            "scenarios": [{"name": "Box", "nodes": [boxed, "x"]}],
+        }
+        body, calls = _ask(client, token, project, att, monkeypatch, [_said(plan), "Done."],
+                           message=f"put {boxed} in a scenario of its own")
+        told = _told(calls)
+        if removed == "A":
+            assert "scenarios[0] 'Box': 'B' is in the shared context or outcomes of 'Second'" in told, told
+            assert not [p for p in body["content"] if p["type"] == "change"]
+            assert _graph(_live(user, project)) == _graph(before)
+            return
+        assert "is in the shared context or outcomes of" not in told, told
+        _landed_plan(body)
+        [box] = [s for s in _saved(client, token, project)["scenarios"] if s["name"] == "Box"]
+        assert "A" in box["nodes"] and len(box["nodes"]) == 2

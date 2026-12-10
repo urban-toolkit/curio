@@ -105,11 +105,15 @@ def resolve(plan: dict, scenarios: list) -> list[str]:
 
 
 def mint_errors(plan: dict, available: dict, existing_nodes: dict, scenarios: list, *,
-                starters: dict | None = None, declared: dict | None = None) -> list[str]:
+                starters: dict | None = None, declared: dict | None = None,
+                reading: list | None = None) -> list[str]:
     """What the saved dataflow refuses in the plan's widgets and scenarios.
     *starters* and *declared* are the refs' templates' starters and declared
     widgets (``plans._content_starters``, ``plans._declared_widgets``), which
-    a node of each starts with (:func:`created_node_metadata`)."""
+    a node of each starts with (:func:`created_node_metadata`). *reading* is
+    *scenarios* with their shared context and outcomes as the plan's
+    removals' write keeps them (:func:`scenarios_the_removals_leave`), of
+    which no box the plan draws takes a node; *scenarios* when not given."""
     errors: list[str] = []
 
     def template_of(ref: str) -> list:
@@ -169,8 +173,10 @@ def mint_errors(plan: dict, available: dict, existing_nodes: dict, scenarios: li
                 ))
             else:
                 # A node another scenario lists in its shared context or
-                # outcomes stays outside every box, a selection's or an addition's.
-                readers = [repr(s["name"]) for s in scenarios if s["id"] != scenario.get("scenario")
+                # outcomes, once the plan's removals are written, stays
+                # outside every box, a selection's or an addition's.
+                readers = [repr(s["name"]) for s in (scenarios if reading is None else reading)
+                           if s["id"] != scenario.get("scenario")
                            and member in [*(s.get("context") or []), *(s.get("outcomes") or [])]]
                 if readers:
                     errors.append(agent_text.message(
@@ -243,6 +249,15 @@ def _as_the_removals_leave(dataflow: dict, removed: set, cut: set) -> dict:
     }
     normalize_spec_scenarios({"dataflow": flow})
     return flow
+
+
+def scenarios_the_removals_leave(plan: dict, dataflow: dict) -> list[dict]:
+    """The scenarios of *dataflow* as the plan's removals' write leaves them
+    (:func:`_as_the_removals_leave`): their shared context and outcomes as
+    that write keeps them, the lists a box the plan draws may take no node
+    of (:func:`mint_errors`)."""
+    return existing_scenarios({"dataflow": _as_the_removals_leave(
+        dataflow, set(plan.get("removeNodes", [])), set(plan.get("removeEdges", [])))})
 
 
 def sets_joined(plan: dict, dataflow: dict) -> tuple[dict, list[str]]:
@@ -451,7 +466,7 @@ def apply_scenarios(spec: dict, proposal: dict, ref_to_id: dict, *, final: bool)
     *final* (the whole-plan apply), is one whose nodes are not all there. A
     new scenario that feeds the shared outcomes of one set already in the
     dataflow, on the dataflow as it is now, joins that set (:func:`_sets_fed`);
-    any other gets a set of its own as the write lands. An addition puts its
+    any other goes in a new set as the write lands. An addition puts its
     nodes in its scenario, which must still be there, and is answered by
     :func:`joined_ids`, not among the ones saved."""
     plan = proposal.get("plan") or {}
