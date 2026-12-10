@@ -32,7 +32,12 @@ def shapefile_to_parquet(shp: Path, dest: Path, *, account) -> int:
     *account* (``reads.read``), which its caller names: a file a Discovery
     job adds serves no request. A shapefile that
     cannot be read, or whose read could not be made, raises
-    :class:`ShapefileError` in the reader's own words."""
+    :class:`ShapefileError` in the reader's own words; a read refused 503,
+    one that cannot be made now, its read inbox folder or copies among them
+    (``reads.in_the_inbox``), is raised as it is, since it says nothing of
+    the shapefile. The read inbox folder goes once the read is done; one
+    that cannot be removed stays, and the log names it
+    (``reads.removal_logged``)."""
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
     from utk_curio.sandbox.util.catalog_helpers import files_read_beside
@@ -42,8 +47,10 @@ def shapefile_to_parquet(shp: Path, dest: Path, *, account) -> int:
         folder, (copy,) = reads.in_the_inbox([[shp, *files_read_beside(shp)]])
         answer = reads.read("import.shapefile", [copy], into=dest, account=account)
     except (ReadRefused, ReadFailed, SandboxTransportError) as exc:
+        if isinstance(exc, ReadRefused) and exc.status == 503:
+            raise
         raise ShapefileError(str(exc)) from exc
     finally:
         if folder is not None:
-            shutil.rmtree(folder, ignore_errors=True)
+            shutil.rmtree(folder, onexc=reads.removal_logged)
     return int(answer["features"])

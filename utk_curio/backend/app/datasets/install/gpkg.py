@@ -98,7 +98,10 @@ def convert_gpkg_layers(gpkg_bytes: bytes, *, account) -> list[GpkgLayer]:
     serves no request. Raises :class:`GpkgError` when
     the geo stack is unavailable, the file is not a readable GeoPackage, it
     holds nothing importable, or its read could not be made, in the words
-    that say so.
+    that say so. A read refused 503, one that cannot be made now, its read
+    inbox folder or the upload written there among them
+    (``reads.converted_layers``), is raised as it is, since it says nothing
+    of the file.
     """
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
@@ -107,6 +110,8 @@ def convert_gpkg_layers(gpkg_bytes: bytes, *, account) -> list[GpkgLayer]:
     try:
         converted = reads.converted_layers("import.gpkg", gpkg_bytes, "input.gpkg", account=account)
     except (ReadRefused, ReadFailed, SandboxTransportError, ValueError) as exc:
+        if isinstance(exc, ReadRefused) and exc.status == 503:
+            raise
         raise GpkgError(str(exc)) from exc
     return [
         GpkgLayer(name=name, parquet_bytes=data, feature_count=features, has_geometry=geometry)

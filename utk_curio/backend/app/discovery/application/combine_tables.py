@@ -215,9 +215,13 @@ def _combine_geo(spec: ResourceSpec, staged, *, dest: Path, account) -> Combined
     *account*, from a copy of each in the read inbox when isolation is on
     (``reads.in_the_inbox``), a shapefile with the files read beside it.
     Files in two coordinate systems raise :class:`CombineError` in the
-    read's words; any other failure of the read raises it as a combine of
-    table files does, ``<source>: the files could not be combined (<the
-    read's words>)``."""
+    read's words; a read refused 503, one that cannot be made now, its read
+    inbox folder or copies among them, is raised as it is, since it says
+    nothing of the files; any other failure of the read raises it as a
+    combine of table files does, ``<source>: the files could not be combined
+    (<the read's words>)``. The read inbox folder goes once the read is
+    done; one that cannot be removed stays, and the log names it
+    (``reads.removal_logged``)."""
     import shutil
 
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
@@ -240,6 +244,8 @@ def _combine_geo(spec: ResourceSpec, staged, *, dest: Path, account) -> Combined
             ],
         }, into=dest, account=account)
     except ReadRefused as exc:
+        if exc.status == 503:
+            raise
         if exc.code == "crs-mismatch":
             raise CombineError(str(exc)) from exc
         raise CombineError(f"{spec.name}: the files could not be combined ({exc})") from exc
@@ -247,7 +253,7 @@ def _combine_geo(spec: ResourceSpec, staged, *, dest: Path, account) -> Combined
         raise CombineError(f"{spec.name}: the files could not be combined ({exc})") from exc
     finally:
         if folder is not None:
-            shutil.rmtree(folder, ignore_errors=True)
+            shutil.rmtree(folder, onexc=reads.removal_logged)
     return Combined(path=dest, rows=int(answer["rows"]), columns=tuple(answer["columns"]))
 
 

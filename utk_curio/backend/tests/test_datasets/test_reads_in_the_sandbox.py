@@ -600,3 +600,277 @@ def test_what_a_read_left_in_the_inbox_is_gone_once_the_backend_starts(tmp_path,
     create_app(TestConfig, startup_work=True)
 
     assert not (curio_root() / "read-inbox" / "tmpleft").exists()
+
+
+def _one_layer_geopackage(path):
+    """A GeoPackage of one layer of points, ``stops``, at *path*."""
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    gpd.GeoDataFrame(
+        {"name": ["alpha", "beta"]}, geometry=[Point(-87.62, 41.88), Point(-87.63, 41.89)], crs="EPSG:4326",
+    ).to_file(path, layer="stops", driver="GPKG")
+    return path
+
+
+def _zipped_roads(path):
+    """The example shapefile of roads, its parts zipped at *path*."""
+    import zipfile
+
+    with zipfile.ZipFile(path, "w") as packed:
+        for part in sorted((EXAMPLE_DATA / "storage" / "city").glob("roads.*")):
+            packed.write(part, part.name)
+    return path
+
+
+def _read_inbox_folders_made_with_no_room(patched, number) -> None:
+    """Each new folder of the read inbox (``reads.inbox_folder``) meets the
+    error *number* as it is made; every other folder is made as it was.
+    *patched* takes this back."""
+    import os
+    import tempfile
+
+    real_mkdtemp = tempfile.mkdtemp
+
+    def mkdtemp(*args, **kwargs):
+        if Path(kwargs.get("dir") or ".").name == "read-inbox":
+            raise OSError(number, os.strerror(number), str(kwargs["dir"]))
+        return real_mkdtemp(*args, **kwargs)
+
+    patched.setattr(tempfile, "mkdtemp", mkdtemp)
+
+
+def _read_inbox_copies_not_made(patched, number, *, met_at) -> None:
+    """Each copy of a file this process makes in a folder of its own of a
+    read inbox folder (``reads.in_the_inbox``) meets the error *number*
+    where *met_at* says: ``its-open`` or ``its-write``; every other file is
+    opened as it was. *patched* takes this back."""
+    import builtins
+    import os
+
+    from utk_curio.backend.app import reads as backend_reads
+
+    class Unwritten(io.BytesIO):
+        def write(self, _part):
+            raise OSError(number, os.strerror(number))
+
+    def opened(path, mode="r", *args, **kwargs):
+        if Path(path).parent.parent.parent.name == "read-inbox":
+            if met_at == "its-open":
+                raise OSError(number, os.strerror(number), str(path))
+            return Unwritten()
+        return builtins.open(path, mode, *args, **kwargs)
+
+    patched.setattr(backend_reads, "open", opened, raising=False)
+
+
+UPLOAD_NOT_MADE = (
+    ("gpkg", "its-folder"), ("gpkg", "its-copy"), ("gpkg", "its-converted-file"),
+    ("osm.pbf", "its-folder"), ("osm.pbf", "its-copy"),
+)
+
+
+@pytest.mark.parametrize("suffix, failing", UPLOAD_NOT_MADE)
+def test_an_import_whose_read_inbox_folder_or_copy_cannot_be_made_answers_503(
+    client, user_and_token, tmp_path, monkeypatch, suffix, failing,
+):
+    """An import of a GeoPackage or an OpenStreetMap extract whose folder in
+    the read inbox, or the copy of the upload written there, cannot be made,
+    for any reason, here out of room, answers 503 in words that say what
+    could not be made and name no folder: both are the server's own
+    (``reads.converted_layers``), so neither says anything of the file. So
+    does one whose converted file, written there by its read, cannot be
+    opened now to be read back, out of open files."""
+    import builtins
+    import errno
+    import os
+
+    from utk_curio.sandbox.reads import imports
+
+    _user, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    if suffix == "gpkg":
+        upload = _one_layer_geopackage(tmp_path / "chicago.gpkg").read_bytes()
+    else:
+        upload = (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes()
+    if failing == "its-folder":
+        _read_inbox_folders_made_with_no_room(monkeypatch, errno.ENOSPC)
+        expected = f"Could not make a folder for this read: {os.strerror(errno.ENOSPC)}"
+    elif failing == "its-copy":
+        real_write_bytes = Path.write_bytes
+
+        def write_bytes(self, data):
+            if self.parent.parent.name == "read-inbox":
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(self))
+            return real_write_bytes(self, data)
+
+        monkeypatch.setattr(Path, "write_bytes", write_bytes)
+        expected = f"Could not make a copy of input.{suffix} for this read: {os.strerror(errno.ENOSPC)}"
+    else:
+        def opened(path, mode="r", *args, **kwargs):
+            if Path(path).name == "layers" and Path(path).parent.parent.name == "read-inbox":
+                raise OSError(errno.EMFILE, os.strerror(errno.EMFILE), str(path))
+            return builtins.open(path, mode, *args, **kwargs)
+
+        monkeypatch.setattr(imports, "open", opened, raising=False)
+        expected = f"What this read made could not be opened now: {os.strerror(errno.EMFILE)}"
+
+    res = client.post(
+        "/api/datasets/import", headers=auth_headers(token),
+        data={"file": (io.BytesIO(upload), f"chicago.{suffix}")}, content_type="multipart/form-data",
+    )
+
+    assert res.status_code == 503, res.get_data(as_text=True)
+    assert res.get_json()["error"] == expected
+
+
+SHAPEFILE_NOT_COPIED = (
+    ("its-folder", "ENOSPC"), ("its-copys-open", "EACCES"), ("its-copys-write", "ENOSPC"),
+    ("its-files-open", "EMFILE"),
+)
+
+
+@pytest.mark.parametrize("failing, error", SHAPEFILE_NOT_COPIED)
+def test_a_shapefile_import_whose_read_inbox_copy_cannot_be_made_answers_503(
+    client, user_and_token, tmp_path, monkeypatch, sandbox_calls, failing, error,
+):
+    """With isolation on, an import of a zipped shapefile whose folder in
+    the read inbox, or the copy of one of its files there
+    (``reads.in_the_inbox``), cannot be made or written, for any reason,
+    answers 503 in words that say what could not be made and name no
+    folder, and so does one whose file cannot be opened now to be copied,
+    out of open files: none says anything of the shapefile, which no read
+    is asked for."""
+    import errno
+    import os
+
+    from utk_curio.sandbox.isolation import exec_folders
+
+    _user, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    archive = _zipped_roads(tmp_path / "roads.zip")
+    number = getattr(errno, error)
+    if failing == "its-folder":
+        _read_inbox_folders_made_with_no_room(monkeypatch, number)
+        expected = f"Could not make a folder for this read: {os.strerror(number)}"
+    elif failing == "its-files-open":
+        real_open = exec_folders.open_regular_file
+
+        def open_regular_file(path, *args, **kwargs):
+            if Path(path).parent.name == "shapefile":
+                raise OSError(number, os.strerror(number), str(path))
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(exec_folders, "open_regular_file", open_regular_file)
+        expected = f"data.shp could not be opened now: {os.strerror(number)}"
+    else:
+        _read_inbox_copies_not_made(monkeypatch, number, met_at="its-open" if failing == "its-copys-open" else "its-write")
+        expected = f"Could not make a copy of data.shp for this read: {os.strerror(number)}"
+
+    res = client.post(
+        "/api/datasets/import", headers=auth_headers(token),
+        data={"file": (io.BytesIO(archive.read_bytes()), "roads.zip")}, content_type="multipart/form-data",
+    )
+
+    assert res.status_code == 503, res.get_data(as_text=True)
+    assert res.get_json()["error"] == expected
+    assert _reads(sandbox_calls) == []
+
+
+def test_a_combine_whose_read_inbox_copy_cannot_be_written_is_a_read_that_cannot_be_made_now(
+    tmp_path, monkeypatch, sandbox_calls,
+):
+    """With isolation on, a combine of a source's geo files whose copy in
+    the read inbox (``reads.in_the_inbox``) cannot be written, here out of
+    room, is refused as a read that cannot be made now, 503
+    ``runner-unavailable``, in words that say what could not be made and
+    name no folder, not as a combine of files that failed: it says nothing
+    of the files, which no read is asked for."""
+    import errno
+    import os
+
+    from utk_curio.backend.app.discovery.application import combine_tables
+    from utk_curio.sandbox.reads import ReadRefused
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    spec, files = _geo_files(tmp_path / "source")
+    work = tmp_path / "work"
+    work.mkdir()
+    _read_inbox_copies_not_made(monkeypatch, errno.ENOSPC, met_at="its-write")
+
+    with pytest.raises(ReadRefused) as caught:
+        combine_tables.combine(
+            spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+            account=None,
+        )
+
+    assert (caught.value.status, caught.value.code) == (503, "runner-unavailable")
+    assert str(caught.value) in {
+        f"Could not make a copy of {Path(found.relpath).name} for this read: {os.strerror(errno.ENOSPC)}"
+        for found in files
+    }, str(caught.value)
+    assert _reads(sandbox_calls) == []
+
+
+@pytest.mark.parametrize("read", ["a-geopackages-import", "a-shapefiles-import", "a-combine", "a-copy-that-failed"])
+def test_a_read_inbox_folder_that_cannot_be_removed_stays_and_the_log_names_it(
+    tmp_path, monkeypatch, sandbox_calls, caplog, read,
+):
+    """A read inbox folder of an import or a combine (``reads.converted_layers``,
+    ``reads.in_the_inbox``) that cannot be removed once its read is done, or
+    once a copy into it failed, stays, and the log names it once: the next
+    start empties the inbox (``reads.empty_the_inbox``). The read ends as it
+    would have."""
+    import errno
+    import logging
+    import os
+
+    from utk_curio.backend.app import reads as backend_reads
+    from utk_curio.backend.app.datasets.install.gpkg import convert_gpkg_layers
+    from utk_curio.backend.app.discovery.application import archives, combine_tables
+    from utk_curio.sandbox.reads import ReadRefused
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "off" if read == "a-geopackages-import" else "fork")
+    gpkg = _one_layer_geopackage(tmp_path / "chicago.gpkg")
+    archive = _zipped_roads(tmp_path / "roads.zip")
+    spec, files = _geo_files(tmp_path / "source")
+    work = tmp_path / "work"
+    work.mkdir()
+    refused, real_rmdir = [], os.rmdir
+
+    def rmdir(path, *args, **kwargs):
+        # shutil.rmtree removes a folder's top by its whole path, what it holds by names.
+        named = os.fspath(path)
+        if os.path.isabs(named) and os.path.basename(os.path.dirname(named)) == "read-inbox":
+            refused.append(named)
+            raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), named)
+        return real_rmdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "rmdir", rmdir)
+    caplog.set_level(logging.WARNING, logger=backend_reads.__name__)
+
+    if read == "a-geopackages-import":
+        assert [layer.name for layer in convert_gpkg_layers(gpkg.read_bytes(), account=None)] == ["stops"]
+    elif read == "a-shapefiles-import":
+        unpacked = archives.unpack("zip", archive, name="roads.zip", work=work)
+        assert archives.convert_shapefile(unpacked, work / "roads.parquet", account=None) > 0
+    elif read == "a-combine":
+        made = combine_tables.combine(
+            spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+            account=None,
+        )
+        assert made.rows == 4
+    else:
+        _read_inbox_copies_not_made(monkeypatch, errno.ENOSPC, met_at="its-write")
+        with pytest.raises(ReadRefused) as caught:
+            backend_reads.in_the_inbox([[files[0].path]])
+        assert caught.value.status == 503
+
+    assert len(refused) == 1, refused
+    assert Path(refused[0]).is_dir()
+    logged = [record.getMessage() for record in caplog.records if record.name == backend_reads.__name__]
+    assert sum(refused[0] in line for line in logged) == 1, (refused, logged)

@@ -243,12 +243,13 @@ def made_file_opened_now():
 
 @contextlib.contextmanager
 def _made_here(words):
-    """A block that makes or writes a file of this process's own for a
-    read: its copy of the file a read made (:class:`_CopiedHere`). Any
-    error of it, for any reason, says nothing of the files the read was to
-    read: it is raised as a read that cannot be made now is, 503
-    ``runner-unavailable``, in *words* that say what could not be made, and
-    why."""
+    """A block that makes or writes a folder or a file of this process's own
+    for a read: its copy of the file a read made (:class:`_CopiedHere`), and
+    a read inbox folder with the copies and the upload written there
+    (:func:`in_the_inbox`, :func:`converted_layers`). Any error of it, for
+    any reason, says nothing of the files the read was to read: it is raised
+    as a read that cannot be made now is, 503 ``runner-unavailable``, in
+    *words* that say what could not be made, and why."""
     from utk_curio.sandbox.reads import ReadRefused
 
     try:
@@ -390,7 +391,12 @@ def in_the_inbox(groups) -> tuple[Path | None, list[Path]]:
     group of files *groups* lists, a group's files in a folder of their own
     under their own names, which a read's process may read; and the copy of
     each group's first file. A link is refused (``reads.ReadRefused``, 403),
-    not followed (:func:`_copy_unfollowed`).
+    not followed (:func:`_copy_unfollowed`). A folder this process cannot
+    make there, for any reason, is refused as a read that cannot be made now
+    is, 503 (:func:`_made_here`), as are a copy it cannot make or write and a
+    file it cannot open now (:func:`_copy_unfollowed`). The folder of a copy
+    that failed goes; one that cannot be removed stays, and the log names it
+    (:func:`removal_logged`).
 
     With isolation off this process makes the read, of the files where they
     are: no folder (None) and each group's first file, a link refused as
@@ -403,17 +409,19 @@ def in_the_inbox(groups) -> tuple[Path | None, list[Path]]:
             if path.is_symlink():
                 raise ReadRefused(403, "a-link", f"{path.name} is a link, which a read does not follow.")
         return None, [Path(group[0]) for group in groups]
-    folder = inbox_folder()
+    with _made_here("Could not make a folder for this read"):
+        folder = inbox_folder()
     firsts = []
     try:
         for index, group in enumerate(groups):
             place = folder / f"{index:06d}"
-            place.mkdir()
+            with _made_here("Could not make a folder for this read"):
+                place.mkdir()
             for path in map(Path, group):
                 _copy_unfollowed(path, place / path.name)
             firsts.append(place / Path(group[0]).name)
     except BaseException:
-        shutil.rmtree(folder, ignore_errors=True)
+        shutil.rmtree(folder, onexc=removal_logged)
         raise
     return folder, firsts
 
@@ -423,11 +431,17 @@ def _copy_unfollowed(path: Path, target: Path) -> None:
     process may read (``0644``), from the file *path* opens without
     following a link (``exec_folders.open_regular_file``): one that is a
     link when it is opened is refused (``reads.ReadRefused``, 403), as is
-    one that is no regular file."""
+    one that is no regular file. One that cannot be opened now
+    (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files or memory, or a
+    bucket's mount gone) is refused as a read that cannot be made now, 503
+    (``reads.not_opened_now``); any other error of its open or its read is
+    the file's own, raised as it is. The copy is this process's own: one it
+    cannot make or write, for any reason, is refused 503 too
+    (:class:`_CopiedHere`, :func:`_made_here`)."""
     import errno
 
     from utk_curio.sandbox.isolation.exec_folders import NotARegularFile, open_regular_file
-    from utk_curio.sandbox.reads import ReadRefused
+    from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, ReadRefused, not_opened_now
 
     try:
         source = open_regular_file(path)
@@ -436,10 +450,14 @@ def _copy_unfollowed(path: Path, target: Path) -> None:
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise ReadRefused(403, "a-link", f"{path.name} is a link, which a read does not follow.") from exc
+        if exc.errno in CANNOT_OPEN_NOW:
+            raise not_opened_now(path.name, exc) from exc
         raise
-    with source, open(target, "xb") as copy:
+    words = f"Could not make a copy of {path.name} for this read"
+    with source, _CopiedHere(target, words, mode="xb") as copy:
         shutil.copyfileobj(source, copy, CHUNK_BYTES)
-    os.chmod(target, 0o644)
+    with _made_here(words):
+        os.chmod(target, 0o644)
 
 
 def converted_layers(kind, blob, name, *, account) -> list:
@@ -448,19 +466,28 @@ def converted_layers(kind, blob, name, *, account) -> list:
     geometry)]`` (``imports.unpack_layers``), the read made for *account*
     as :func:`read` makes it, which its caller names: an import a
     Discovery job adds serves no request. Raises as :func:`read` does, and
-    ``ValueError`` for a converted file that does not read."""
+    ``ValueError`` for a converted file that does not read. The folder and
+    the upload written there are this process's own: one it cannot make or
+    write, for any reason, is refused as a read that cannot be made now is,
+    503 (:func:`_made_here`), and so is a converted file it cannot open now
+    (:func:`made_file_opened_now`). The folder goes once the read is done;
+    one that cannot be removed stays, and the log names it
+    (:func:`removal_logged`)."""
     from utk_curio.sandbox.reads.imports import unpack_layers
 
-    folder = inbox_folder()
+    with _made_here("Could not make a folder for this read"):
+        folder = inbox_folder()
     try:
         source = folder / name
-        source.write_bytes(blob)
-        os.chmod(source, 0o644)
+        with _made_here(f"Could not make a copy of {name} for this read"):
+            source.write_bytes(blob)
+            os.chmod(source, 0o644)
         target = folder / "layers"
         read(kind, [source], into=target, account=account)
-        return unpack_layers(target)
+        with made_file_opened_now():
+            return unpack_layers(target)
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        shutil.rmtree(folder, onexc=removal_logged)
 
 
 def _json_of(response) -> dict:
