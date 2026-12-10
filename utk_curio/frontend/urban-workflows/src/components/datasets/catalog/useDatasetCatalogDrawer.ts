@@ -19,6 +19,7 @@ import {
   endDatasetDrag,
   writeDatasetDragData,
   DatasetCatalogItem,
+  type DatasetDataflowUsageRef,
   DatasetSortMode,
   DATASET_CATALOG_REFRESH_EVENT,
   datasetCatalogApi,
@@ -47,6 +48,39 @@ export interface DatasetConfirmAction {
   destructive: boolean;
   /** Returns the action's promise so callers (and tests) can await it. */
   run: () => Promise<void>;
+}
+
+/** What a card's Delete deletes, each by its own id: a layer group's layers,
+ *  since the group's id names no dataset of the store (its Add to project and
+ *  Remove take each layer too), else the dataset itself. */
+function deletedIds(dataset: DatasetCatalogItem): string[] {
+  const layers = isLayerGroupId(dataset.id) ? dataset.groupLayerIds ?? [] : [];
+  return layers.length > 0 ? layers : [dataset.id];
+}
+
+/** The dataflows that use any of the datasets *ids*, read from the usage of
+ *  each (`datasetUsage`): each dataflow once, with each node that consumes
+ *  any of them once. The usage of one id is that id's own. */
+async function usageOf(ids: readonly string[]): Promise<DatasetDataflowUsageRef[]> {
+  const byFlow = new Map<string, DatasetDataflowUsageRef>();
+  for (const flows of await Promise.all(ids.map((id) => datasetCatalogApi.datasetUsage(id)))) {
+    for (const flow of flows) {
+      const seen = byFlow.get(flow.dataflowId);
+      if (!seen) {
+        byFlow.set(flow.dataflowId, flow);
+        continue;
+      }
+      const known = new Set((seen.nodes ?? []).map((node) => node.nodeId));
+      const nodes = [...(seen.nodes ?? []), ...(flow.nodes ?? []).filter((node) => !known.has(node.nodeId))];
+      byFlow.set(flow.dataflowId, {
+        ...seen,
+        nodes,
+        nodeCount: nodes.length,
+        codeOnly: Boolean(seen.codeOnly && flow.codeOnly),
+      });
+    }
+  }
+  return Array.from(byFlow.values());
 }
 
 export function useDatasetCatalogDrawer(presented: boolean) {
@@ -501,26 +535,40 @@ The dataset stays in your Data Catalog and in any other dataflow using it.`) +
   const performDelete = useCallback(
     async (dataset: DatasetCatalogItem) => {
       const title = datasetDisplayTitle(dataset);
-      setBusyId(dataset.id);
-      try {
-        const result = await datasetCatalogApi.deleteDataset(dataset.id);
-        if (result?.deleted === false) {
-          // Partial failure (#173): refs were stripped but locked files kept
-          // the folder alive — keep the row visible and say so honestly.
-          notifyDatasetCatalogRefresh();
-          showToast(
-            `Could not fully delete ${title}: some of its files are still in use. Close anything using them and try again.`,
-            "error",
-          );
-          return;
-        }
-        const removed = new Set([dataset.id, ...(dataset.groupLayerIds ?? [])].map(String));
+      // A layer group's card deletes each of its layers with the call a
+      // single dataset's Delete makes, one after another (`deletedIds`). The
+      // first that does not go stops the rest; those deleted before it leave
+      // this dataflow and the listing all the same.
+      const gone: string[] = [];
+      const removedFrom = new Set<string>();
+      const forgetGone = () => {
+        const removed = new Set([dataset.id, ...gone].map(String));
         setDataflowDatasets((prev) =>
           prev.filter((row) => !removed.has(String(row?.datasetId || row?.id))),
         );
+      };
+      setBusyId(dataset.id);
+      try {
+        for (const id of deletedIds(dataset)) {
+          const result = await datasetCatalogApi.deleteDataset(id);
+          if (result?.deleted === false) {
+            // Partial failure (#173): refs were stripped but locked files kept
+            // the folder alive, so the row stays and the toast says so.
+            if (gone.length > 0) forgetGone();
+            notifyDatasetCatalogRefresh();
+            showToast(
+              `Could not fully delete ${title}: some of its files are still in use. Close anything using them and try again.`,
+              "error",
+            );
+            return;
+          }
+          gone.push(id);
+          for (const flow of result?.removedFrom ?? []) removedFrom.add(flow);
+        }
+        forgetGone();
         // Single refresh event; this hook's own listener does the reload (#178).
         notifyDatasetCatalogRefresh();
-        const n = result?.removedFrom?.length ?? 0;
+        const n = removedFrom.size;
         showToast(
           n > 0
             ? `Deleted ${title} from your Data Catalog (removed from ${n} project${n === 1 ? "" : "s"}).`
@@ -528,6 +576,10 @@ The dataset stays in your Data Catalog and in any other dataflow using it.`) +
           "success",
         );
       } catch (err) {
+        if (gone.length > 0) {
+          forgetGone();
+          notifyDatasetCatalogRefresh();
+        }
         showToast((err as Error)?.message || "Could not delete dataset.", "error");
       } finally {
         setBusyId(null);
@@ -552,7 +604,9 @@ The dataset stays in your Data Catalog and in any other dataflow using it.`) +
       // the node-count wording only if the usage lookup fails.
       let usageNote = "";
       try {
-        const usage = await datasetCatalogApi.datasetUsage(dataset.id);
+        // The usage of each dataset the Delete deletes (`deletedIds`): a layer
+        // group's layers, each read as a single dataset's is.
+        const usage = await usageOf(deletedIds(dataset));
         if (usage.length > 0) {
           const nodeCount = usage.reduce((sum, u) => sum + (u.nodeCount ?? 0), 0);
           const nodeNote =

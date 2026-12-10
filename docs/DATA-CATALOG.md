@@ -336,7 +336,7 @@ Downloads and files added from the [Discovery Catalog](DISCOVERY-CATALOG.md) are
 
 ### Multi-layer imports: OSM PBF and GeoPackage
 
-A `.pbf` extract is not stored as is. On import, Curio reads every non-empty layer (`points`, `lines`, `multilinestrings`, `multipolygons`, `other_relations`), labels a layer with no CRS as EPSG:4326, and stores **each layer as its own GeoParquet dataset**, titled `<name> (<layer>)`. The layers of one import share a group, which the drawer and palette fold into one **OSM PBF** entry that adds or removes all its layers together. Importing the same extract twice gives you two independent groups.
+A `.pbf` extract is not stored as is. On import, Curio reads every non-empty layer (`points`, `lines`, `multilinestrings`, `multipolygons`, `other_relations`), labels a layer with no CRS as EPSG:4326, and stores **each layer as its own GeoParquet dataset**, titled `<name> (<layer>)`. The layers of one import share a group, which the drawer and palette fold into one **OSM PBF** entry that adds or removes all its layers together. Its **Delete** in the drawer deletes each of its layers in turn, and stops at the first it cannot delete, with a message that says why. Importing the same extract twice gives you two independent groups.
 
 This needs the geospatial extras (`geopandas`, `pyogrio`) and a GDAL build with the OSM driver; Curio says so if either is missing.
 

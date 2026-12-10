@@ -535,6 +535,104 @@ describe("useDatasetCatalogDrawer.onDelete confirm dialog (#177)", () => {
     usageSpy.mockRestore();
     deleteSpy.mockRestore();
   });
+
+  // A layer group's card names no dataset of the store: its Delete deletes
+  // each of its layers, as its Add to project adds each (onInstall above).
+  const group = {
+    id: "gpkg.xdeadbeef",
+    title: "chicago",
+    origin: "imported" as const,
+    format: "gpkg" as const,
+    uri: "curio://gpkg/gpkg.xdeadbeef",
+    consumerNodeIds: [],
+    tags: ["gpkg", "geopackage"],
+    updatedAt: "2026-01-01T00:00:00Z",
+    groupLayerIds: ["imported.xaaa", "imported.xbbb", "imported.xccc"],
+  };
+
+  /** This dataflow's refs to the group's layers and to one other dataset, as
+   *  the drawer's last change to the refs leaves them. */
+  function refsLeft(): unknown {
+    const [update] = mockSetDataflowDatasets.mock.calls.at(-1)!;
+    return update(
+      ["imported.xaaa", "imported.xbbb", "imported.xccc", "imported.xother"].map((datasetId) => ({ datasetId })),
+    );
+  }
+
+  it("deletes each layer of a layer group's card by its own id, after a question that counts each dataflow and node once", async () => {
+    const usage: Record<string, unknown[]> = {
+      "imported.xaaa": [
+        { dataflowId: "a", dataflowName: "A", nodeCount: 1, nodes: [{ nodeId: "n1" }] },
+        { dataflowId: "b", dataflowName: "B", nodeCount: 1, nodes: [{ nodeId: "n2" }] },
+      ],
+      "imported.xbbb": [
+        { dataflowId: "b", dataflowName: "B", nodeCount: 2, nodes: [{ nodeId: "n2" }, { nodeId: "n3" }] },
+      ],
+    };
+    const removedFrom: Record<string, string[]> = { "imported.xaaa": ["a", "b"], "imported.xbbb": ["b"] };
+    const usageSpy = jest
+      .spyOn(datasetCatalogApi, "datasetUsage")
+      .mockImplementation(async (id) => (usage[id] ?? []) as never);
+    const deleteSpy = jest
+      .spyOn(datasetCatalogApi, "deleteDataset")
+      .mockImplementation(async (id) => ({ id, deleted: true, removedFrom: removedFrom[id] ?? [] }));
+
+    const { result } = renderHook(() => useDatasetCatalogDrawer(true));
+    await act(async () => {
+      await result.current.onDelete(group as never);
+    });
+
+    // Each layer's usage, as a single dataset's is read: dataflow B and its
+    // node n2, which use two of them, count once.
+    expect(usageSpy.mock.calls.map((call) => call[0])).toEqual(group.groupLayerIds);
+    expect(String(result.current.confirmAction?.body ?? "")).toContain(
+      "It is used in 2 dataflows (consumed by 3 nodes); its references there will be removed.",
+    );
+
+    await acceptPendingConfirm(result);
+
+    expect(deleteSpy.mock.calls.map((call) => call[0])).toEqual(group.groupLayerIds);
+    expect(mockShowToast).toHaveBeenCalledWith(
+      "Deleted chicago from your Data Catalog (removed from 2 projects).",
+      "success",
+    );
+    expect(refsLeft()).toEqual([{ datasetId: "imported.xother" }]);
+    expect(mockCatalogReload).toHaveBeenCalledTimes(1);
+
+    usageSpy.mockRestore();
+    deleteSpy.mockRestore();
+  });
+
+  it.each([
+    ["keeps a file in use", "Could not fully delete chicago: some of its files are still in use. Close anything using them and try again."],
+    ["is refused", "This dataset cannot be deleted now."],
+  ])("stops at a layer of a group's card whose delete %s, says why, and lets the layers deleted before it go", async (how, words) => {
+    const usageSpy = jest.spyOn(datasetCatalogApi, "datasetUsage").mockResolvedValue([]);
+    const deleteSpy = jest.spyOn(datasetCatalogApi, "deleteDataset").mockImplementation(async (id) => {
+      if (id !== "imported.xbbb") return { id, deleted: true, removedFrom: [] };
+      if (how === "is refused") throw new Error(words);
+      return { id, deleted: false, removedFrom: [], failedDirs: [`${id}@1`] };
+    });
+
+    const { result } = renderHook(() => useDatasetCatalogDrawer(true));
+    await act(async () => {
+      await result.current.onDelete(group as never);
+    });
+    await acceptPendingConfirm(result);
+
+    // The third layer is never sent; the first is gone from this dataflow,
+    // and the listing is read again once.
+    expect(deleteSpy.mock.calls.map((call) => call[0])).toEqual(["imported.xaaa", "imported.xbbb"]);
+    expect(mockShowToast.mock.calls.at(-1)).toEqual([words, "error"]);
+    expect(mockShowToast).not.toHaveBeenCalledWith(expect.stringContaining("Deleted "), "success");
+    expect(refsLeft()).toEqual(
+      ["imported.xbbb", "imported.xccc", "imported.xother"].map((datasetId) => ({ datasetId })),
+    );
+    expect(mockCatalogReload).toHaveBeenCalledTimes(1);
+
+    usageSpy.mockRestore();
+    deleteSpy.mockRestore();
+  });
 });
 
 describe("useDatasetCatalogDrawer visible items (account-level computed)", () => {
