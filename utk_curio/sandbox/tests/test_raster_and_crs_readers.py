@@ -136,7 +136,10 @@ ALLOWED = {
     ("sandbox/reads/geo_open.py", "copy_raster"): (1, "writes an open raster to a file with GDAL"),
     ("sandbox/reads/geo_open.py", "netcdf"): (1, "opens a NetCDF file with xarray"),
     ("sandbox/reads/geo_open.py", "geoframe"): (1, "reads a GeoParquet file as a GeoDataFrame"),
-    ("sandbox/reads/geo_open.py", "vector"): (1, "reads a GeoJSON, shapefile or GeoPackage layer with GDAL"),
+    ("sandbox/reads/geo_open.py", "vector"): (
+        1, "reads a GeoJSON file or a shapefile, a dataset's, an import's or a combine's, or an imported "
+        "GeoPackage's or OpenStreetMap extract's layer, with GDAL",
+    ),
     ("sandbox/reads/geo_open.py", "vector_info"): (
         1, "asks GDAL what a vector file holds, its extent and coordinate system among it",
     ),
@@ -384,7 +387,11 @@ def test_the_dataset_routes_read_no_parquet_file_in_the_backend():
     """The Data Catalog's Export, preview and extent, and the first rows the
     agents read of a dataset, read a Parquet dataset's file by the sandbox's
     reads: no function of their modules refers to a reader of a Parquet
-    file :data:`PARQUET_READERS` lists."""
+    file :data:`PARQUET_READERS` lists. The scan sees the references the
+    modules of :data:`DATASET_ROUTES` hold themselves (:func:`_references`);
+    a reader they reach through a function :data:`PARQUET_READERS` does
+    not list, or that a DuckDB query names in its text, is not one it
+    sees."""
     modules = {path.relative_to(PACKAGE).as_posix(): path for path in _server_modules()}
     found = Counter()
     for module in DATASET_ROUTES:

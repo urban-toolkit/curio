@@ -374,7 +374,10 @@ def geo_geojson(values, options, folder):
     not read, or that has no active geometry column is written as CSV
     (:func:`_csv_of`), answered ``{"geo": false}``. A file that cannot be
     opened now (``reads.CANNOT_OPEN_NOW``) says nothing of it: that error is
-    raised, as a read that cannot be made now (``reads.refusal_of``)."""
+    raised, as a read that cannot be made now (``reads.refusal_of``), but
+    not in the key test (``parsers.parquet_is_geo``), which reads any error
+    as a plain table: a GeoParquet file whose key cannot be read now, but
+    whose table can, is written as CSV."""
     from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, GEOJSON_FILE, geo_open, written_now
     from utk_curio.sandbox.util.codec import active_geometry_name
     from utk_curio.sandbox.util.parsers import finite_geojson, parquet_is_geo, restore_parquet_sidecar
@@ -599,9 +602,9 @@ def media_thumbnail(values, options, folder):
     pixels on a side, written as a JPEG. A file with no such picture is
     refused, 415 ``no-picture``, and one that cannot be drawn, whose bytes
     are not a format its kind may be among them, 415 ``undrawable``, each in
-    words a page shows. A picture drawn that cannot be written is refused as
-    a read that cannot be made now, 503 ``runner-unavailable``
-    (``media.write_thumbnail``)."""
+    words a page shows. A picture drawn that cannot be written, for an error
+    that carries its number, is refused as a read that cannot be made now,
+    503 ``runner-unavailable`` (``media.write_thumbnail``)."""
     from utk_curio.sandbox.reads import ReadRefused, media
 
     try:
