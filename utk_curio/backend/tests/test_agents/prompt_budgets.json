@@ -11,7 +11,7 @@
   "agent.curio.dataflow-planner@1 workflow.keyword.bind": 30600,
   "agent.curio.dataflow-planner@1 workflow.keywords.extract": 24100,
   "agent.curio.dataflow-reader@1 dataflow.explain": 73800,
-  "agent.curio.dataflow-reader@1 workflow.suggest": 83200,
+  "agent.curio.dataflow-reader@1 workflow.suggest": 87700,
   "agent.curio.node-builder@1 chat": 67400,
   "agent.curio.node-builder@1 chat, native tools": 58200,
   "agent.curio.node-builder@1 chat, native tool definitions": 18300,
@@ -32,7 +32,7 @@
   "agent.curio.dataset-finder@1 dataset.discover": 28900,
   "agent.curio.dataset-finder@1 dataset.select": 26000,
   "agent.curio.dataflow-builder@1 chat": 68000,
-  "agent.curio.dataflow-builder@1 chat, native tools": 55300,
+  "agent.curio.dataflow-builder@1 chat, native tools": 58500,
   "agent.curio.dataflow-builder@1 chat, native tool definitions": 23400,
   "agent.curio.dataflow-builder@1 dataflow.orchestrate": 46300,
   "agent.curio.generated-content-evaluator@1 content.quality.evaluate": 24300

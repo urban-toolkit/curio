@@ -279,7 +279,7 @@ class TestAPlanScenarioJoinsTheSetWhoseOutcomesItFeeds:
         assert card["plan"]["scenarios"][0]["set"] == SET_NAME
         told = _told(calls)
         assert "'With another set of buildings' joined the set '1550 Bedford Avenue shade'" in told, told
-        assert "its 10 new nodes hold no code yet" in told, told
+        assert "10 new nodes in it hold no code yet" in told, told
         assert [(s["id"], s["set"]) for s in _played_scenarios(body, card["changeId"])] == [(made["id"], SHADE_SET)]
 
         undone = _undo(client, token, project, att, card["changeId"])
@@ -347,6 +347,63 @@ class TestAPlanScenarioJoinsTheSetWhoseOutcomesItFeeds:
                 "'1550 Bedford Avenue shade' and 'With another set of buildings', and a scenario joins one set") in told, told
         assert not [p for p in body["content"] if p["type"] == "change"]
         assert _graph(_live(user, project)) == _graph(before)
+
+    @pytest.mark.parametrize("to_b", [True, False])
+    def test_the_mint_reads_each_sets_outcomes_as_the_plans_writes_will_keep_them(self, to_b):
+        """Set One's scenario First feeds O1; set Two's scenario Second feeds A
+        and B, and its outcomes list keeps A alone. The plan removes A, so its
+        removals' write fills Second's list again with B, and saves a new
+        scenario whose node feeds O1 and, *to_b*, B. The mint reads each list
+        as the plan's writes will keep it: with B, the scenario feeds both
+        sets' outcomes and the mint refuses it, naming both, where reading
+        the list as it is now would tell the card it joins One while the last
+        write put it in a new set. Without B, the mint and the landing both
+        put it in One."""
+        import copy
+
+        from utk_curio.backend.app.agents.application.proposals import plan_scenarios
+        from utk_curio.backend.app.projects import scenarios as projects_scenarios
+
+        spec = {"dataflow": {
+            "nodes": [{"id": i, "type": CA, "x": 100.0 * k, "y": 0.0, "content": "return 1"}
+                      for k, i in enumerate(["L", "P1", "O1", "P2", "A", "B"])],
+            "edges": [{"id": f"e{k}", "source": s, "target": t, "targetHandle": "in"}
+                      for k, (s, t) in enumerate([("L", "P1"), ("P1", "O1"), ("L", "P2"), ("P2", "A"), ("P2", "B")])],
+            "scenarioSets": [{"id": "set1", "name": "One"}, {"id": "set2", "name": "Two"}],
+            "scenarios": [
+                {"id": "s1", "name": "First", "color": "#2a9d8f", "nodes": ["P1"], "set": "set1",
+                 "context": ["L"], "outcomes": ["O1"]},
+                {"id": "s2", "name": "Second", "color": "#e76f51", "nodes": ["P2"], "set": "set2",
+                 "context": ["L"], "outcomes": ["A"]},
+            ],
+        }}
+        projects_scenarios.normalize_spec_scenarios(spec)
+        assert [s["outcomes"] for s in spec["dataflow"]["scenarios"]] == [["O1"], ["A"]]
+        plan = {"goal": "g", "nodes": [{"ref": "n", "nodeType": CA, "title": "n", "intent": "n"}],
+                "edges": [{"from": "L", "to": "n"}, {"from": "n", "to": "O1", "toHandle": "in_1"},
+                          *([{"from": "n", "to": "B", "toHandle": "in_1"}] if to_b else [])],
+                "removeNodes": ["A"], "removeEdges": [], "scenarios": [{"name": "New", "nodes": ["n"]}]}
+        joins, errors = plan_scenarios.sets_joined(plan, copy.deepcopy(spec["dataflow"]))
+        if to_b:
+            assert (joins, errors) == ({}, [
+                "scenarios[0] 'New' feeds the shared outcomes of the sets 'One' and 'Two', and a scenario joins "
+                "one set: connect its nodes to the outcomes of one of them only"])
+            return
+        assert ({i: x["name"] for i, x in joins.items()}, errors) == ({0: "One"}, [])
+        # The landing: the removals' write, then the node, its connections and the last write.
+        flow = spec["dataflow"]
+        flow["nodes"] = [n for n in flow["nodes"] if n["id"] != "A"]
+        flow["edges"] = [e for e in flow["edges"] if "A" not in (e["source"], e["target"])]
+        projects_scenarios.normalize_spec_scenarios(spec)
+        assert [s["outcomes"] for s in flow["scenarios"]] == [["O1"], ["B"]]
+        flow["nodes"].append({"id": "n-id", "type": CA, "x": 0.0, "y": 0.0})
+        flow["edges"] += [{"id": "p1", "source": "L", "target": "n-id", "targetHandle": "in"},
+                          {"id": "p2", "source": "n-id", "target": "O1", "targetHandle": "in_1"}]
+        plan_scenarios.assign_colors(plan, plan_scenarios.existing_scenarios(spec))
+        [made] = plan_scenarios.apply_scenarios(spec, {"plan": plan}, {"n": "n-id"}, final=True)
+        projects_scenarios.normalize_spec_scenarios(spec)
+        assert {s["name"]: s["set"] for s in flow["scenarios"]} == {"First": "set1", "Second": "set2", "New": "set1"}
+        assert made["set"] == "set1"
 
 
 def _took_the_height_node(client, user, token, monkeypatch, *, plan=None):
@@ -487,3 +544,27 @@ class TestAPlanTakesANodeOnTheCanvasIntoABox:
         [copy_after] = [s for s in _saved(client, token, project)["scenarios"] if s["id"] == read["scenario"]]
         assert read["height"] in copy_after["nodes"]
         assert BUILDINGS not in copy_after["nodes"] and PREPARE not in copy_after["nodes"]
+
+    def test_a_new_scenario_that_boxes_a_node_other_scenarios_read_is_refused(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """A plan's new scenario takes no such node either: a selection of the
+        buildings loader, which every scenario of the set reads, would cut it
+        from their shared context. It is refused, naming them, and nothing
+        lands."""
+        user, token = user_and_token
+        project, att = _example(client, user, token, CROWN_HEIGHTS)
+        before = _live(user, project)
+        plan = {
+            "goal": "the buildings in a scenario of their own",
+            "nodes": [{"ref": "x", "nodeType": CA, "title": "Count the buildings", "intent": "how many there are"}],
+            "edges": [{"from": BUILDINGS, "to": "x"}],
+            "scenarios": [{"name": "Loader box", "nodes": [BUILDINGS, "x"]}],
+        }
+        body, calls = _ask(client, token, project, att, monkeypatch, [_said(plan), "I could not box it."],
+                           message="put the buildings loader in a scenario of its own")
+        told = _told(calls)
+        assert (f"scenarios[0] 'Loader box': {BUILDINGS!r} is in the shared context or outcomes of "
+                "'Without the proposed building' and 'With the proposed building'") in told, told
+        assert not [p for p in body["content"] if p["type"] == "change"]
+        assert _graph(_live(user, project)) == _graph(before)

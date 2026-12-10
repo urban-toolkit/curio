@@ -551,7 +551,7 @@ def _mint_dataflow_plan(
     # #662: widgets and scenarios against the saved dataflow, and the set each
     # new scenario joins; each scenario takes its color here, so the plan's
     # card shows it.
-    joins, set_errors = plan_scenarios.sets_joined(plan, dataflow, scenarios)
+    joins, set_errors = plan_scenarios.sets_joined(plan, dataflow)
     scenario_errors = plan_scenarios.mint_errors(
         plan, available, existing_nodes, scenarios,
         starters=_content_starters(user_key, project_id, plan["nodes"]),
@@ -1147,12 +1147,15 @@ class _PlanSteps:
     def named(self, node_ids) -> str:
         """The nodes *node_ids* by name: a planned node's title, else an
         existing node's name as its canvas shows it, told apart from one of
-        the same name (``told_apart``), else its id."""
+        the same name (``told_apart``), else its id. A node the plan took into
+        a box is named as the canvas showed it before, in no box."""
         titles = self.titles()
+        took = {node_id for _name, taken in self.taken for node_id in taken}
+        boxed = {node_id: name for node_id, name in scenario_names((self.spec or {}).get("dataflow")).items()
+                 if node_id not in took}
         existing = told_apart(
             {n.get("id"): n for n in self.before if isinstance(n, dict)},
-            templates=node_names.template_labels(self.user_key, self.project_id),
-            scenarios=scenario_names((self.spec or {}).get("dataflow")),
+            templates=node_names.template_labels(self.user_key, self.project_id), scenarios=boxed,
         )
         names = [repr(titles.get(i) or existing.get(i) or i) for i in node_ids or ()]
         return ", ".join(names) or "a node"
@@ -1737,7 +1740,7 @@ def _plan_positions(plan: dict, existing_nodes: dict, scenarios: list = ()) -> d
     may inflate it slightly; a stable layout beats a perfectly tight one. The nodes an addition puts
     in a scenario on the canvas (*scenarios*, the dataflow's) go in its box: in rows under its nodes,
     from its left edge, the plan's new ones by their refs and those already on the canvas it takes
-    by their ids, after them."""
+    by their ids, after them in the first column of the new ones."""
     layout_depths = _plan_depths(plan["nodes"], plan["edges"])
     positions: dict[str, dict] = {}
     refs = {n["ref"] for n in plan["nodes"]}
@@ -1751,8 +1754,10 @@ def _plan_positions(plan: dict, existing_nodes: dict, scenarios: list = ()) -> d
         left = min(p["x"] for p in placed)
         below = max(p["y"] + p["height"] for p in placed) + _NODE_V_GUTTER
         joining = [n for n in plan["nodes"] if n["ref"] in entry["nodes"]]
-        joining += [{"ref": m} for m in entry["nodes"] if m not in refs and m in existing_nodes]
-        positions.update(_laid_out(joining, layout_depths, left, below))
+        taken = [m for m in entry["nodes"] if m not in refs and m in existing_nodes]
+        first = min((layout_depths.get(n["ref"], 0) for n in joining), default=0)
+        positions.update(_laid_out([*joining, *({"ref": m} for m in taken)],
+                                   {**layout_depths, **{m: first for m in taken}}, left, below))
     right = _right_edge(existing_nodes.values())
     ys = [n.get("y") for n in existing_nodes.values() if isinstance(n.get("y"), (int, float))]
     layout_base_x = (right + _NODE_H_GUTTER) if right is not None else 80.0
@@ -1832,7 +1837,7 @@ def _plan_review_part(proposal_id: str, plan: dict, existing_nodes: dict, existi
     for index, node in enumerate(plan["nodes"]):
         for words in node_settings.describe(node):
             preview_lines[index] += f" · {words}"
-    preview_lines += plan_scenarios.preview_lines(plan)
+    preview_lines += plan_scenarios.preview_lines(plan, existing_nodes, names=names)
     for node_id in remove_nodes:
         victim = existing_nodes[node_id]
         label = names.get(node_id) or node_label(victim, templates={}) or node_id

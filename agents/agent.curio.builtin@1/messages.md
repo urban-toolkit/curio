@@ -409,15 +409,15 @@ someone removed {gone} before the plan could join it, so nothing changed: read t
 
 ## change.plan-set-joined-new-node
 
-{name} joined the set {set}, whose outcomes it feeds: its new node holds no code yet, so the set's outcomes show nothing of it until Solve writes that code. Tell the user so.
+{name} joined the set {set}, whose outcomes it feeds: one new node in it holds no code yet, so the set's outcomes show nothing of it until Solve writes that code. Tell the user so.
 
 ## change.plan-set-joined-new-nodes
 
-{name} joined the set {set}, whose outcomes it feeds: its {count} new nodes hold no code yet, so the set's outcomes show nothing of it until Solve writes their code. Tell the user so.
+{name} joined the set {set}, whose outcomes it feeds: {count} new nodes in it hold no code yet, so the set's outcomes show nothing of it until Solve writes their code. Tell the user so.
 
 ## change.plan-took
 
-It took {nodes}, on the canvas already, into the box of {scenario}, keeping their code and connections.
+It took {nodes}, on the canvas already, into the box of {scenario}; each keeps its code and connections.
 
 ## change.scenario-duplicated
 
@@ -437,7 +437,7 @@ params.widgets: a {label} node holds only its template's widgets ({widgets}), wh
 
 ## mint.widgets-not-held
 
-params.widgets: a {label} node holds no widgets: it has no Widgets tab, so no one could set a widget on it. Put the widget on a step of its own: a node of a type that holds widgets, whose code places it and changes the rows on their way into or out of this node
+params.widgets: a {label} node holds no widgets: it has no Widgets tab, so no one could change a widget's value there. Put the widget on a step of its own: a node of a type that holds widgets, whose code places it and changes the rows on their way into or out of this node
 
 ## mint.starter-is-content
 
@@ -609,7 +609,7 @@ plan node {ref} ({label}) holds only its template's widgets ({widgets}), which i
 
 ## plan.widgets-not-held
 
-plan node {ref} ({label}) holds no widgets: a {label} node has no Widgets tab, so no one could set a widget on it. Put the widget on a step of its own: a node of a type that holds widgets, whose code places it and changes the rows on their way into or out of {ref}, with the connection it takes over moved onto it
+plan node {ref} ({label}) holds no widgets: a {label} node has no Widgets tab, so no one could change a widget's value there. Put the widget on a step of its own: a node of a type that holds widgets, whose code places it and changes the rows on their way into or out of {ref}, with the connection it takes over moved onto it
 
 ## plan.scenario-name-taken
 
