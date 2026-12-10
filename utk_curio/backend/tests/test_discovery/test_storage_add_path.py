@@ -1129,8 +1129,9 @@ class TestAGeoPackageNotReadWhole:
     def test_a_geopackage_added_whole_is_held_until_each_dataset_it_made_is_deleted(
         self, client, auth, app, discovery_dir, tmp_path, monkeypatch
     ):
-        """A GeoPackage row added whole is held: adding it again answers 200
-        with a dataset the first add made, and starts no job. Once each
+        """A GeoPackage row added whole is held, even with one of its two
+        layers' datasets deleted: adding it again answers 200 with a dataset
+        the first add made that is still there, and starts no job. Once each
         dataset that add made is deleted, each by its own id as the Data
         Catalog drawer's Delete on their card deletes them, adding the row
         again reads the file again, in a job of its own, and makes datasets
@@ -1153,9 +1154,16 @@ class TestAGeoPackageNotReadWhole:
         assert again.get_json()["alreadyPresent"] is True
         assert again.get_json()["dataset"]["id"] in made
 
-        for dataset_id in sorted(made):
-            deleted = client.delete(f"/api/datasets/{dataset_id}", headers=auth)
-            assert deleted.status_code == 200, deleted.get_data(as_text=True)
+        one, other = sorted(made)
+        deleted = client.delete(f"/api/datasets/{one}", headers=auth)
+        assert deleted.status_code == 200, deleted.get_data(as_text=True)
+        still = start(client, auth, "parcels")
+        assert still.status_code == 200, still.get_data(as_text=True)
+        assert still.get_json()["alreadyPresent"] is True
+        assert still.get_json()["dataset"]["id"] == other
+
+        deleted = client.delete(f"/api/datasets/{other}", headers=auth)
+        assert deleted.status_code == 200, deleted.get_data(as_text=True)
         assert catalog_ids() == before
         after = start(client, auth, "parcels")
         assert after.status_code == 202, after.get_data(as_text=True)
