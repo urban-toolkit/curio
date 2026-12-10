@@ -314,8 +314,10 @@ def test_a_parquet_files_first_rows_are_parsed_up_to_16_mib_of_json(tmp_path, mo
 
 def _bundle_zip(path: Path, spec: dict, pad: int = 0) -> Path:
     """A zip at *path* of one ``bundle.json``, *spec* with a key of its own
-    of *pad* characters."""
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as packed:
+    of *pad* characters. Stored, not compressed: 16 MiB of one letter
+    deflates to more than ``archives.MAX_COMPRESSION_RATIO`` times less,
+    which the unpacking refuses."""
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as packed:
         packed.writestr("bundle.json", json.dumps({**spec, "pad": "x" * pad}))
     return path
 
