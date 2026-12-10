@@ -778,9 +778,8 @@ def into_account(
     stopped it, a full disk among the reasons, or the words of a read of
     the rows that was refused, with status 503 where it could not be made
     now, or ended without a result, or that the sandbox could not be asked
-    for, or, with status 409, the folder of the
-    account it copies from or into not being that account's own yet
-    (``exec_folders.NotHandedOver``).
+    for, or, with status 409, the folder of the account it copies from or
+    into not being that account's own yet (``exec_folders.NotHandedOver``).
 
     Its caller holds the install lock of each collection of the store the
     copy relies on, extends or puts (:func:`to_hold`), *held* the folders of
@@ -931,10 +930,9 @@ def publish(publisher_key: str | None, entry: Path, *, name: str | None = None) 
     the entry's own (:func:`_name_of`), with the reason of an ``OSError``
     that stopped it, or the words of a read of the rows that was refused,
     with status 503 where it could not be made now, or ended without a
-    result, or that the sandbox could not be asked for. The
-    folders it makes, the one of every
-    companion among them, are 0755 by descriptor whatever the creation mask
-    (``exec_folders.open_base``)."""
+    result, or that the sandbox could not be asked for. The folders it
+    makes, the one of every companion among them, are 0755 by descriptor
+    whatever the creation mask (``exec_folders.open_base``)."""
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.sandbox.isolation import exec_folders
