@@ -31,8 +31,8 @@ collection it made, and the index of each collection it added rows to, as
 it was (:func:`_take_back`), then raises
 :class:`FilesNotCopied`, whose words say so, with the reason of an
 ``OSError`` that stopped it, a full disk among the reasons, or the words of
-a read of the rows that was refused or ended without a result
-(:func:`files_not_copied`).
+a read of the rows that was refused or ended without a result, or that the
+sandbox could not be asked for (:func:`files_not_copied`).
 
 Every other copy of a dataset's files is one of this module's too: of a
 folder (:func:`copy_folder`), of a file (:func:`copy_file`) and of an open
@@ -154,17 +154,20 @@ def _reason(error: BaseException | None) -> str | None:
     account's files are not ready yet and that the server hands each account
     its files as it starts (``media_dirs.HANDING_OVER``); for a read of the
     rows that was refused or ended without a result (``reads.ReadRefused``,
-    ``reads.ReadFailed``), the words the read gave, with no period at their
-    end; None for any other error, so the words name no path of the
-    server."""
+    ``reads.ReadFailed``), the words the read gave, and for one the sandbox
+    could not be asked for (``sandbox_client.SandboxTransportError``), the
+    words of that error, which never name the sandbox's address, each with
+    no period at their end; None for any other error, so the words name no
+    path of the server."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
     if isinstance(error, NotHeld):
         return _CHANGING
     if _not_handed_over(error):
         return media_dirs.HANDING_OVER
-    if isinstance(error, (ReadRefused, ReadFailed)):
+    if isinstance(error, (ReadRefused, ReadFailed, SandboxTransportError)):
         return str(error).strip().rstrip(".").rstrip() or None
     number = error.errno if isinstance(error, OSError) else None
     if number is None and isinstance(error, shutil.Error):
@@ -751,9 +754,10 @@ def into_account(
     :class:`FilesNotCopied`, naming the dataset *name*, by default the first
     folder's (:func:`_name_of`), with the reason of an ``OSError`` that
     stopped it, a full disk among the reasons, or the words of a read of
-    the rows that was refused or ended without a result, or, with status
-    409, the folder of the account it copies from or into not being that
-    account's own yet (``exec_folders.NotHandedOver``).
+    the rows that was refused or ended without a result, or that the
+    sandbox could not be asked for, or, with status 409, the folder of the
+    account it copies from or into not being that account's own yet
+    (``exec_folders.NotHandedOver``).
 
     Its caller holds the install lock of each collection of the store the
     copy relies on, extends or puts (:func:`to_hold`), *held* the folders of
@@ -903,7 +907,8 @@ def publish(publisher_key: str | None, entry: Path, *, name: str | None = None) 
     raises :class:`FilesNotCopied`, naming the dataset *name*, by default
     the entry's own (:func:`_name_of`), with the reason of an ``OSError``
     that stopped it, or the words of a read of the rows that was refused or
-    ended without a result. The folders it makes, the one of every
+    ended without a result, or that the sandbox could not be asked for. The
+    folders it makes, the one of every
     companion among them, are 0755 by descriptor whatever the creation mask
     (``exec_folders.open_base``)."""
     from utk_curio.backend.app.datasets.install import media_records

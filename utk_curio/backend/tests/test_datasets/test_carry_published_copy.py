@@ -1050,25 +1050,36 @@ def test_a_publish_stopped_by_an_index_it_cannot_read_says_so_and_keeps_nothing(
     assert _held_whole(carry.companion(entry.name)) is None, "a publish that failed kept files for the dataset"
 
 
-@pytest.mark.parametrize("failure", ["refused-as-not-made-now", "ended-without-a-result"])
+@pytest.mark.parametrize(
+    "failure", ["refused-as-not-made-now", "ended-without-a-result", "the-sandbox-could-not-be-asked"],
+)
 @pytest.mark.parametrize("copy", ["into-another-account", "a-publish"])
 def test_a_copy_whose_read_of_the_rows_fails_says_why_in_the_reads_words_and_keeps_nothing(
     confined, tmp_path, monkeypatch, copy, failure,
 ):
     """A copy into another account, or a publish, whose read of the media
     URLs its rows hold (``media.refs``) is refused as a read that cannot be
-    made now, 503, or ends without a result, says that the files could not
-    be copied, with the words of the read as the reason, and keeps nothing
-    of the copy."""
+    made now, 503, ends without a result, or cannot be asked of the sandbox,
+    says that the files could not be copied, with the words of the read, or
+    of the error that says the sandbox could not be asked, as the reason,
+    and keeps nothing of the copy."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
+    unreachable = "Could not reach the sandbox on /read. Check that the sandbox process is running"
     raised, words = {
         "refused-as-not-made-now": (
             ReadRefused(503, "runner-unavailable", "No read slot is free now."), "No read slot is free now",
         ),
         "ended-without-a-result": (ReadFailed("This read ended without a result."), "This read ended without a result"),
+        "the-sandbox-could-not-be-asked": (
+            SandboxTransportError(
+                {"error": "sandbox_unreachable", "message": f"{unreachable}.", "path": "/read"}, 502,
+            ),
+            unreachable,
+        ),
     }[failure]
     read = reads.read
 
