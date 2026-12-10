@@ -384,6 +384,17 @@ class TestItLandsAsAModelPackage:
         job = self._add(client, auth, PICKLE_REPO)
         assert job["status"] == "failed" and "load without running code" in job["error"]
 
+    def test_an_add_whose_config_is_larger_than_curio_reads_fails_saying_so(self, client, auth, live, monkeypatch):
+        """An add whose ``config.json`` is larger than Curio reads
+        (``model_acquire.MAX_CONFIG_BYTES``, made smaller here than the
+        recorded repo's file) fails its job in words that say so."""
+        from utk_curio.backend.app.discovery.application import model_acquire
+
+        monkeypatch.setattr(model_acquire, "MAX_CONFIG_BYTES", 8)
+        job = self._add(client, auth, ONNX_REPO)
+        assert job["status"] == "failed", job
+        assert f"{ONNX_REPO}: its config.json is larger than Curio reads (8 bytes)" in job["error"]
+
     def test_the_same_add_again_asks_nothing(self, client, auth, live, monkeypatch):
         first = self._add(client, auth, ONNX_REPO)["model"]
 
