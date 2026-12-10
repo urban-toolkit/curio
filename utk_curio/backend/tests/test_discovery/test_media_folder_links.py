@@ -652,7 +652,7 @@ def test_a_cache_whose_cached_files_cannot_be_read_whole_fetches_none_of_its_fil
 
 
 @pytest.mark.parametrize("where", ["a-files-details-refused", "its-folder-refused"])
-def test_a_count_that_cannot_read_a_cached_file_or_open_its_folder_reads_fewer_and_a_cache_then_fetches_nothing(
+def test_a_count_that_cannot_read_a_cached_file_or_open_its_folder_reads_fewer_and_a_cache_then_fetches_no_file(
     confined, tmp_path, monkeypatch, where,
 ):
     """A bucket collection of two files, one of them cached, counts that one

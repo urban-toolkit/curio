@@ -157,7 +157,7 @@ def cached_count(user_key: str, dataset_id: str) -> tuple[int, int]:
     none while its open of the folder is refused (:func:`reaching`) or the
     size of the account's cached files cannot be read whole
     (:func:`check_room`)
-    (``test_a_count_that_cannot_read_a_cached_file_or_open_its_folder_reads_fewer_and_a_cache_then_fetches_nothing``)."""
+    (``test_a_count_that_cannot_read_a_cached_file_or_open_its_folder_reads_fewer_and_a_cache_then_fetches_no_file``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
