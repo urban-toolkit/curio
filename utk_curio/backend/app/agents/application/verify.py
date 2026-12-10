@@ -528,7 +528,10 @@ def classify_access(observation: dict | None, url: str | None = None) -> dict:
     if status == "refused":
         return {
             "access": ACCESS_UNKNOWN,
-            "why": ("the egress policy refused the URL, so nothing was observed")[:_ACCESS_WHY_MAX],
+            "why": (
+                "the egress policy refused the URL, or the probe could not be made now, "
+                "or the run's calls were spent, so nothing was observed"
+            )[:_ACCESS_WHY_MAX],
         }
     detail = str(obs.get("detail") or "the URL was never checked")
     return {"access": ACCESS_UNKNOWN, "why": detail[:_ACCESS_WHY_MAX]}

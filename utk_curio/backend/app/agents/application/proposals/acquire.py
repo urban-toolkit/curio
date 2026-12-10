@@ -885,7 +885,12 @@ def _probed_again(row: dict, url: str, budget=None) -> None:
     ``verification``, ``access`` and ``accessWhy``, and a manual download's
     ``downloadSteps``. A probe that cannot be made now again leaves its
     access unknown, and so does a *budget* with no call left, with which the
-    link is not probed again and the row stays as its probe left it."""
+    link is not probed again and the row stays as its probe left it. Given
+    a *budget*, the probe's check of the link's page, for a link a provider
+    family recognizes that is not the family's own data or metadata
+    endpoint, has an allowance of its own (``verify._PAGE_PROBE_CALLS``,
+    given by ``verify._refine_with``), not the run's allowance for its rows'
+    pages (``budgets.RUN_PAGE_PROBE_CALLS``)."""
     verification = row.get("verification")
     if not (isinstance(verification, dict) and verification.get("notMadeNow")):
         return

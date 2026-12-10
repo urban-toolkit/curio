@@ -1192,8 +1192,9 @@ def _verify_candidate_parts(parts: list, loop_ctx: dict | None = None) -> None:
     # MAX_CALLS_PER_RUN bore no relation to what actually went out.
     # dev/114: the budget is the RUN's when a loop context rides along — the
     # grounding gate's mint-time probes and this pass spend the same four
-    # requests — and every verified row is remembered so a same-run
-    # confirmation grounds its URL without re-spending.
+    # requests. With a loop context, every row its first probe verified is
+    # remembered (``_verified_urls``), so a same-run confirmation grounds its
+    # URL without re-spending; one verified when acquire probes it again is not.
     budget = (
         _run_egress_budget(loop_ctx)
         if loop_ctx is not None
@@ -1624,8 +1625,8 @@ def _grounding_hints(user_key: str, project_id: str, loop_ctx: dict, verified: d
     (``GroundingContext.hints``), in this order: the Data Catalog's search
     when the run holds it; another agent's search for datasets when the
     run's agent offers it (:func:`_delegates_discovery`), else a URL
-    verified this run when *verified* holds one; synthetic data; and how to
-    use the run's saved connection keys, six at most
+    verified in this conversation when *verified* holds one; synthetic
+    data; and how to use the run's saved connection keys, six at most
     (:func:`_grounding_context`)."""
     hints: list[str] = []
     if "catalog.search" in (loop_ctx.get("granted") or []):
