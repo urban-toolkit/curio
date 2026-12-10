@@ -336,7 +336,7 @@ Downloads and files added from the [Discovery Catalog](DISCOVERY-CATALOG.md) are
 
 ### Multi-layer imports: OSM PBF and GeoPackage
 
-A `.pbf` extract is not stored as is. On import, Curio reads every non-empty layer (`points`, `lines`, `multilinestrings`, `multipolygons`, `other_relations`), labels a layer with no CRS as EPSG:4326, and stores **each layer as its own GeoParquet dataset**, titled `<name> (<layer>)`. The layers of one import share a group, which the drawer and palette fold into one **OSM PBF** entry that adds or removes all its layers together. Importing the same extract twice gives you two independent groups.
+A `.pbf` extract is not stored as is. On import, Curio reads every non-empty layer (`points`, `lines`, `multilinestrings`, `multipolygons`, `other_relations`), labels a layer with no CRS as EPSG:4326, and stores **each layer as its own GeoParquet dataset**, titled `<name> (<layer>)`. The layers of one import share a group, which the drawer and palette fold into one **OSM PBF** entry that adds or removes all its layers together. Its **Delete** in the drawer deletes each of its layers in turn, and stops at the first it cannot delete, with a message that says why. Importing the same extract twice gives you two independent groups.
 
 This needs the geospatial extras (`geopandas`, `pyogrio`) and a GDAL build with the OSM driver; Curio says so if either is missing.
 
@@ -347,7 +347,7 @@ A `.gpkg` is handled the same way, since a GeoPackage can hold any number of lay
 
 A GeoPackage holding exactly one layer is imported as an ordinary parquet dataset with no group. GeoPackage import needs the same geospatial extras, plus GDAL's GPKG driver.
 
-When **Import** leaves out layers of either that it could not read, a warning when it finishes names them (the first ten, and how many others, when there are more). A file none of whose layers could be read is not imported, and the message names them.
+When **Import**, or the import of a file dropped on the canvas or on a node or picked with **Choose file**, leaves out layers of either that it could not read, a warning when it finishes names them (the first ten, and how many others, when there are more). A file none of whose layers could be read is not imported, and the message names them.
 
 A group whose layers all came from the Discovery Catalog, such as an OpenStreetMap download of several layers, reads as each of its layers does: their format, their tags, and the **Downloaded from** section naming the source.
 

@@ -32,6 +32,7 @@ import {
 import { buildSaveableLiveOutputs } from "../../../utils/saveOutputDataset";
 import { resolveComputedInstallTitle } from "../../../utils/palettePackageFactoryDraft";
 import { addDatasetToDataflow } from "./dataflowDatasetRef";
+import { datasetIdsOf, usageOf } from "./cardDatasets";
 import { useAskTheOwner } from "../useAskTheOwner";
 import { permanentDeletionNotice } from "../../../services/retentionCopy";
 import { codeOnlyDataflows, codeOnlyWarning } from "../../../services/codeOnlyUsage";
@@ -273,7 +274,7 @@ export function useDatasetCatalogDrawer(presented: boolean) {
       setBusyId(dataset.id);
       try {
         const isGroup = isLayerGroupId(dataset.id);
-        const memberIds = isGroup ? dataset.groupLayerIds ?? [] : [dataset.id];
+        const memberIds = datasetIdsOf(dataset);
         for (const memberId of memberIds) {
           try {
             await datasetCatalogApi.uninstallFromDataflow(id, memberId);
@@ -305,7 +306,9 @@ export function useDatasetCatalogDrawer(presented: boolean) {
     [askTheOwner, dataflowId, dataflowIdFor, setDataflowDatasets, showToast, openDetails],
   );
 
-  /** Would removing this from the dataflow also delete it from the account?
+  /** The datasets removing this from the dataflow also deletes from the
+   *  account, each by its own id (`datasetIdsOf`): a layer group's layers,
+   *  each as a single dataset is.
    *
    *  The backend deletes an ``imported.*`` upload's store folder once no other
    *  dataflow references it (``_remove_orphaned_imported_store_dir``).
@@ -313,28 +316,36 @@ export function useDatasetCatalogDrawer(presented: boolean) {
    *  this way. Usage is read BEFORE the removal, so the current dataflow is
    *  still counted - one user means this one and nothing else.
    */
-  const uninstallAlsoDeletes = useCallback(
-    async (dataset: DatasetCatalogItem): Promise<boolean> => {
+  const deletedByRemove = useCallback(
+    async (dataset: DatasetCatalogItem): Promise<string[]> => {
       // An editor's removal deletes nothing from any store, and neither does
       // a hosted guest's, which changes their own copy of the dataflow: the
       // upload stays in the store every guest reads.
-      if (askTheOwner || hostedGuest) return false;
-      const dirName = String(dataset.dirName ?? "");
-      if (!dirName.startsWith("imported.")) return false;
-      if (dataset.origin === "computed" || dataset.origin === "source_node") return false;
-      try {
-        const usage = await datasetCatalogApi.datasetUsage(dataset.id);
-        // Only the usages the backend's gate actually counts. It ignores a
-        // dataflow that names the dataset in node source alone, so counting
-        // those here would promise the file survives while the backend deletes
-        // it - the confirmation has to predict what really happens.
-        return usage.filter((u) => !u.codeOnly).length <= 1;
-      } catch {
-        // If usage cannot be resolved the backend keeps the folder, so the
-        // honest answer is "no deletion" rather than a warning that may be
-        // false. The removal itself is unaffected either way.
-        return false;
-      }
+      if (askTheOwner || hostedGuest) return [];
+      if (dataset.origin === "computed" || dataset.origin === "source_node") return [];
+      // Each one's store folder: the card's own, or a layer's, which the
+      // layer's id names (`<id>@<major>`).
+      const uploads = datasetIdsOf(dataset).filter((id) =>
+        String(id === dataset.id ? dataset.dirName ?? "" : id).startsWith("imported."),
+      );
+      const deletes = await Promise.all(
+        uploads.map(async (id) => {
+          try {
+            const usage = await datasetCatalogApi.datasetUsage(id);
+            // Only the usages the backend's gate actually counts. It ignores a
+            // dataflow that names the dataset in node source alone, so counting
+            // those here would promise the file survives while the backend
+            // deletes it - the confirmation has to predict what really happens.
+            return usage.filter((u) => !u.codeOnly).length <= 1;
+          } catch {
+            // If usage cannot be resolved the backend keeps the folder, so the
+            // honest answer is "no deletion" rather than a warning that may be
+            // false. The removal itself is unaffected either way.
+            return false;
+          }
+        }),
+      );
+      return uploads.filter((_id, at) => deletes[at]);
     },
     [askTheOwner, hostedGuest],
   );
@@ -354,23 +365,27 @@ export function useDatasetCatalogDrawer(presented: boolean) {
    *  what makes its saved row count the dataset as kept.
    */
   const codeOnlyUsers = useCallback(
-    (dataset: DatasetCatalogItem): Promise<string[]> =>
-      codeOnlyDataflows(
+    (dataset: DatasetCatalogItem): Promise<string[]> => {
+      // Each dataset the card stands for (`datasetIdsOf`): a layer group's
+      // layers, each read as a single dataset is.
+      const ids = datasetIdsOf(dataset);
+      return codeOnlyDataflows(
         {
           id: projectId,
           name: projectName,
-          inCodeOnly: canvasLoadsDatasetInCodeOnly(nodes ?? [], dataset, projectId),
+          inCodeOnly: ids.some((id) => canvasLoadsDatasetInCodeOnly(nodes ?? [], { ...dataset, id }, projectId)),
         },
-        () => datasetCatalogApi.datasetUsage(dataset.id),
-      ),
+        () => usageOf(ids),
+      );
+    },
     [nodes, projectId, projectName],
   );
 
   const onUninstall = useCallback(
     async (dataset: DatasetCatalogItem) => {
       const title = datasetDisplayTitle(dataset);
-      const [alsoDeletes, codeUsers] = await Promise.all([
-        uninstallAlsoDeletes(dataset),
+      const [deleted, codeUsers] = await Promise.all([
+        deletedByRemove(dataset),
         codeOnlyUsers(dataset),
       ]);
       // The Model Catalog's Remove says it the same way (`codeOnlyUsage`).
@@ -379,6 +394,15 @@ export function useDatasetCatalogDrawer(presented: boolean) {
         "dataset",
         (several) => `That code is left as it is and will fail the next time ${several ? "those nodes run" : "it runs"}.`,
       );
+      // A layer group whose other layers another dataflow uses names the
+      // layers the Remove deletes.
+      const someLayers = deleted.length > 0 && deleted.length < datasetIdsOf(dataset).length;
+      const names = deleted.map((id) => {
+        const layer = dataset.groupLayers?.find((it) => it.id === id);
+        return layer?.layerName || layer?.title || id;
+      });
+      const layerNames =
+        names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names.join("");
       setConfirmAction({
         title: `Remove ${title}?`,
         body:
@@ -386,7 +410,11 @@ export function useDatasetCatalogDrawer(presented: boolean) {
             ? `Remove ${title} from this dataflow?
 
 The dataset stays in the Data Catalog of the dataflow's owner.`
-            : alsoDeletes
+            : someLayers
+            ? `Remove ${title} from this project?
+
+No other dataflow uses ${deleted.length === 1 ? `its layer ${layerNames}, so it is` : `its layers ${layerNames}, so they are`} also deleted from your Data Catalog. Its other layers stay in your Data Catalog and in any other dataflow using them.`
+            : deleted.length > 0
             ? `Remove ${title} from this project?
 
 No other dataflow uses it, so the uploaded file is also deleted from your Data Catalog.`
@@ -394,12 +422,12 @@ No other dataflow uses it, so the uploaded file is also deleted from your Data C
 
 The dataset stays in your Data Catalog and in any other dataflow using it.`) +
           codeWarning,
-        confirmLabel: alsoDeletes ? "Remove and delete" : "Remove",
+        confirmLabel: deleted.length > 0 ? "Remove and delete" : "Remove",
         destructive: true,
         run: () => performUninstall(dataset),
       });
     },
-    [askTheOwner, codeOnlyUsers, performUninstall, uninstallAlsoDeletes],
+    [askTheOwner, codeOnlyUsers, deletedByRemove, performUninstall],
   );
 
   const onPublish = useCallback(
@@ -501,26 +529,40 @@ The dataset stays in your Data Catalog and in any other dataflow using it.`) +
   const performDelete = useCallback(
     async (dataset: DatasetCatalogItem) => {
       const title = datasetDisplayTitle(dataset);
-      setBusyId(dataset.id);
-      try {
-        const result = await datasetCatalogApi.deleteDataset(dataset.id);
-        if (result?.deleted === false) {
-          // Partial failure (#173): refs were stripped but locked files kept
-          // the folder alive — keep the row visible and say so honestly.
-          notifyDatasetCatalogRefresh();
-          showToast(
-            `Could not fully delete ${title}: some of its files are still in use. Close anything using them and try again.`,
-            "error",
-          );
-          return;
-        }
-        const removed = new Set([dataset.id, ...(dataset.groupLayerIds ?? [])].map(String));
+      // A layer group's card deletes each of its layers with the call a
+      // single dataset's Delete makes, one after another (`datasetIdsOf`). The
+      // first that does not go stops the rest; those deleted before it still
+      // leave this dataflow's refs, and the listing is read again.
+      const gone: string[] = [];
+      const removedFrom = new Set<string>();
+      const forgetGone = () => {
+        const removed = new Set([dataset.id, ...gone].map(String));
         setDataflowDatasets((prev) =>
           prev.filter((row) => !removed.has(String(row?.datasetId || row?.id))),
         );
+      };
+      setBusyId(dataset.id);
+      try {
+        for (const id of datasetIdsOf(dataset)) {
+          const result = await datasetCatalogApi.deleteDataset(id);
+          if (result?.deleted === false) {
+            // Partial failure (#173): refs were stripped but locked files kept
+            // the folder alive, so the row stays and the toast says so.
+            if (gone.length > 0) forgetGone();
+            notifyDatasetCatalogRefresh();
+            showToast(
+              `Could not fully delete ${title}: some of its files are still in use. Close anything using them and try again.`,
+              "error",
+            );
+            return;
+          }
+          gone.push(id);
+          for (const flow of result?.removedFrom ?? []) removedFrom.add(flow);
+        }
+        forgetGone();
         // Single refresh event; this hook's own listener does the reload (#178).
         notifyDatasetCatalogRefresh();
-        const n = result?.removedFrom?.length ?? 0;
+        const n = removedFrom.size;
         showToast(
           n > 0
             ? `Deleted ${title} from your Data Catalog (removed from ${n} project${n === 1 ? "" : "s"}).`
@@ -528,6 +570,10 @@ The dataset stays in your Data Catalog and in any other dataflow using it.`) +
           "success",
         );
       } catch (err) {
+        if (gone.length > 0) {
+          forgetGone();
+          notifyDatasetCatalogRefresh();
+        }
         showToast((err as Error)?.message || "Could not delete dataset.", "error");
       } finally {
         setBusyId(null);
@@ -552,7 +598,9 @@ The dataset stays in your Data Catalog and in any other dataflow using it.`) +
       // the node-count wording only if the usage lookup fails.
       let usageNote = "";
       try {
-        const usage = await datasetCatalogApi.datasetUsage(dataset.id);
+        // The usage of each dataset the Delete deletes (`datasetIdsOf`): a
+        // layer group's layers, each read as a single dataset's is.
+        const usage = await usageOf(datasetIdsOf(dataset));
         if (usage.length > 0) {
           const nodeCount = usage.reduce((sum, u) => sum + (u.nodeCount ?? 0), 0);
           const nodeNote =

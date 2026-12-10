@@ -1054,7 +1054,8 @@ class TestDifferentFilesInOneFolder:
 
 
 class TestAGeoPackageNotReadWhole:
-    """A GeoPackage row whose add leaves a layer out, or fails, says so."""
+    """A GeoPackage row whose add leaves a layer out, or fails, says so; one
+    added whole is held until each dataset it made is deleted."""
 
     @staticmethod
     def geopackage_source(discovery_dir, tmp_path, contents: bytes | None = None) -> None:
@@ -1124,6 +1125,53 @@ class TestAGeoPackageNotReadWhole:
         second = finish(client, auth, again)
         assert second["status"] == "completed" and second["alreadyPresent"] is False
         assert second["dataset"]["id"] != first["dataset"]["id"]
+
+    def test_a_geopackage_added_whole_is_held_until_each_dataset_it_made_is_deleted(
+        self, client, auth, app, discovery_dir, tmp_path, monkeypatch
+    ):
+        """A GeoPackage row added whole is held, even with one of its two
+        layers' datasets deleted: adding it again answers 200 with a dataset
+        the first add made that is still there, and starts no job. Once each
+        dataset that add made is deleted, each by its own id as the Data
+        Catalog drawer's Delete on their card deletes them, adding the row
+        again reads the file again, in a job of its own, and makes datasets
+        of its own."""
+        monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+        self.geopackage_source(discovery_dir, tmp_path)
+
+        def catalog_ids() -> set:
+            listed = client.get("/api/datasets/catalog", headers=auth)
+            assert listed.status_code == 200, listed.get_data(as_text=True)
+            return {item["id"] for item in listed.get_json()["items"]}
+
+        before = catalog_ids()
+        first = added(client, auth, "parcels")
+        made = catalog_ids() - before
+        again = start(client, auth, "parcels")
+
+        assert first["importedDatasetCount"] == len(made) == 2
+        assert again.status_code == 200, again.get_data(as_text=True)
+        assert again.get_json()["alreadyPresent"] is True
+        assert again.get_json()["dataset"]["id"] in made
+
+        one, other = sorted(made)
+        deleted = client.delete(f"/api/datasets/{one}", headers=auth)
+        assert deleted.status_code == 200, deleted.get_data(as_text=True)
+        still = start(client, auth, "parcels")
+        assert still.status_code == 200, still.get_data(as_text=True)
+        assert still.get_json()["alreadyPresent"] is True
+        assert still.get_json()["dataset"]["id"] == other
+
+        deleted = client.delete(f"/api/datasets/{other}", headers=auth)
+        assert deleted.status_code == 200, deleted.get_data(as_text=True)
+        assert catalog_ids() == before
+        after = start(client, auth, "parcels")
+        assert after.status_code == 202, after.get_data(as_text=True)
+        remade = finish(client, auth, after)
+
+        assert remade["status"] == "completed" and remade["alreadyPresent"] is False, remade.get("error")
+        assert remade["dataset"]["id"] not in made
+        assert len(catalog_ids() - before) == 2
 
     @pytest.mark.parametrize("failing, words", [
         ("its-layer-runs-out-of-memory", "The layer lots could not be read now: out of memory"),

@@ -31,6 +31,7 @@ from utk_curio.backend.app.datasets.domain.constants import (
     SUPPORTED_SUFFIXES,
     TEXT_FORMATS,
     ZIPPED_SHAPEFILE_SUFFIXES,
+    account_folder_origin,
     is_layer_group_id,
 )
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
@@ -2220,10 +2221,14 @@ class CatalogMutations:
         Where the delete leaves a folder her store held as it began
         (``failedDirs``, with 200), what Curio made from its files went first
         (``test_a_delete_that_cannot_take_the_install_lock_leaves_her_folder_and_names_it``).
+        A layer group's id names no dataset: a delete of it answers 404 in
+        words that name each of its layers in the account's own store
+        folders, and deletes nothing (:meth:`_refuse_a_layer_group`).
         """
         if self.user is None:
             raise DatasetCatalogError("Authorization required", 401)
         self._refuse_hosted_guest("delete datasets")
+        self._refuse_a_layer_group(dataset_id)
         from utk_curio.backend.app.datasets.infrastructure.storage import (
             list_user_datasets,
             user_datasets_dir,
@@ -2413,6 +2418,31 @@ class CatalogMutations:
             "removedFrom": removed_from,
             "failedDirs": failed_dirs,
         }
+
+    def _refuse_a_layer_group(self, dataset_id: str) -> None:
+        """Refuse the delete of *dataset_id* when it is the id of a layer group
+        with layers in the account's own store folders (``imported.``,
+        ``computed.``), which a delete of each one's own id deletes, as the
+        Data Catalog drawer's Delete on the group's card deletes them: with
+        404, in words that name each of those layers
+        (``test_a_delete_of_a_layer_groups_id_names_its_layers_and_deletes_nothing``).
+        A layer group's id names no dataset of the store. A group with no
+        such layer, a group Curio ships among them, goes on as any id does
+        (``test_a_delete_of_a_shipped_layer_groups_id_answers_as_any_id_her_store_does_not_hold``)."""
+        if not is_layer_group_id(dataset_id):
+            return
+        listed = self._owner.list_catalog(dataflow_id=None, include_hub=True, consumer_counts=False)["items"]
+        layers = [
+            item["id"] for item in listed
+            if item.get("groupId") == dataset_id and item.get("id")
+            and account_folder_origin(item.get("dirName")) is not None
+        ]
+        if layers:
+            raise DatasetCatalogError(
+                f"{dataset_id} names a group of layers, not a dataset: "
+                f"delete each of its layers by its own id: {', '.join(layers)}.",
+                404,
+            )
 
     def _ref_from_item(self, item: dict[str, Any]) -> dict[str, Any]:
         origin = item.get("origin")

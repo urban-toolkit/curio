@@ -250,6 +250,43 @@ describe("the usage list never looks like it repeats itself", () => {
     ]);
     expect(usage.getByText("Used in projects (1)")).toBeInTheDocument();
   });
+
+  test("a layer group's card lists the usage of each of its layers, each project and node once", async () => {
+    const byLayer: Record<string, Array<Record<string, unknown>>> = {
+      "imported.xaaa": [
+        { dataflowId: "aaaaaaaa-1111", dataflowName: "Traffic study", nodeCount: 2, nodes: [
+          { nodeId: "n1", nodeType: "curio.test/loader@1" },
+          { nodeId: "n2", nodeType: "curio.test/chart@1" },
+        ] },
+        { dataflowId: "bbbbbbbb-2222", dataflowName: "Green roofs", nodeCount: 1, nodes: [] },
+      ],
+      "imported.xbbb": [
+        { dataflowId: "aaaaaaaa-1111", dataflowName: "Traffic study", nodeCount: 2, nodes: [
+          { nodeId: "n2", nodeType: "curio.test/chart@1" },
+          { nodeId: "n3", nodeType: "curio.test/map@1" },
+        ] },
+        { dataflowId: "bbbbbbbb-2222", dataflowName: "Green roofs", nodeCount: 1, nodes: [] },
+      ],
+    };
+    const datasetUsage = datasetCatalogApi.datasetUsage as jest.Mock;
+    datasetUsage.mockClear();
+    datasetUsage.mockImplementation(async (id: string) => byLayer[id] ?? []);
+    render(
+      <MemoryRouter>
+        <DatasetDataflowUsageSection datasetId="gpkg.xdeadbeef" groupLayerIds={["imported.xaaa", "imported.xbbb"]} />
+      </MemoryRouter>,
+    );
+    const usage = within(await screen.findByRole("region", { name: "Projects using this dataset" }));
+
+    // Each layer's usage, never the group's id, which names no dataset.
+    expect(new Set(datasetUsage.mock.calls.map((call) => call[0]))).toEqual(
+      new Set(["imported.xaaa", "imported.xbbb"]),
+    );
+    expect(usage.getByText("Used in projects (2)")).toBeInTheDocument();
+    expect(usage.getByText("Consumed by Loader, Chart, Map")).toBeInTheDocument();
+    // Rows that list no nodes keep their count.
+    expect(usage.getByText("Consumed by 1 node")).toBeInTheDocument();
+  });
 });
 
 // ── Every tab is a real content scope ────────────────────────────────────────
