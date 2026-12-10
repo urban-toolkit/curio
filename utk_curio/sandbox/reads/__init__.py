@@ -128,8 +128,8 @@ def json_in_a_header(name: str, value, *, what: str, beside: str) -> str:
     than :func:`most_in_a_header` gives *name* is refused, 400 ``too-large``,
     in words that say *what* takes more than the sandbox sends beside
     *beside*: a read's answer beside the file it made
-    (:func:`answer_beside_a_file`) and a stored table's JSON headers beside
-    its Arrow rows (``api._get_artifact_arrow``)."""
+    (:func:`answer_beside_a_file`), and a stored table's column types and a
+    geo table's metadata beside its Arrow rows (``api._json_header``)."""
     import json
 
     text = json.dumps(value)
