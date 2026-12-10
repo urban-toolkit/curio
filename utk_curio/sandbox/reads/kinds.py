@@ -500,22 +500,24 @@ def discovery_combine(values, options, folder):
     ``geo`` for, the parts of remote GeoParquet files an area kept, are
     written as GeoParquet with that metadata, its geometry column's box
     ``extent`` (``remote_parquet.with_geo``). Answered with its ``rows``
-    and ``columns``."""
+    alone: the answer travels in a header beside the file (``api``'s
+    ``/read``), and a table's column names are as many as its files
+    hold."""
     from utk_curio.sandbox.reads import COMBINED_FILE, combine, remote_parquet
 
     name, captures, files = str(options.get("name") or ""), options.get("captures") or [], options.get("files") or []
     dest = os.path.join(folder, COMBINED_FILE)
     if options.get("format") is None:
-        rows, columns = combine.combine_geo(values, name, captures, files, dest)
-        return {"rows": rows, "columns": columns}, [(COMBINED_FILE, "application/vnd.apache.parquet")]
+        rows, _columns = combine.combine_geo(values, name, captures, files, dest)
+        return {"rows": rows}, [(COMBINED_FILE, "application/vnd.apache.parquet")]
     target = dest if options.get("geo") is None else os.path.join(folder, "combined-rows.parquet")
-    rows, columns = combine.combine_tables(
+    rows, _columns = combine.combine_tables(
         values, name, str(options["format"]), captures, files, target, csv=options.get("csv"),
     )
     if target != dest:
         remote_parquet.with_geo(target, dest, options["geo"], options["extent"])
         os.unlink(target)
-    return {"rows": rows, "columns": columns}, [(COMBINED_FILE, "application/vnd.apache.parquet")]
+    return {"rows": rows}, [(COMBINED_FILE, "application/vnd.apache.parquet")]
 
 
 def discovery_area(values, options, folder):

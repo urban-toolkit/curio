@@ -418,6 +418,8 @@ def test_geo_files_are_combined_by_the_sandbox(tmp_path, monkeypatch, sandbox_ca
     latitude, each row with its file's captures, typed as the template types
     them, and its file's path, a capture whose name a property takes kept
     under its own column."""
+    import pyarrow.parquet as pq
+
     from utk_curio.backend.app.discovery.application import combine_tables
 
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
@@ -430,7 +432,7 @@ def test_geo_files_are_combined_by_the_sandbox(tmp_path, monkeypatch, sandbox_ca
             spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
             account=None,
         )
-        return made.rows, made.columns, made.path.read_bytes()
+        return made.rows, tuple(pq.read_schema(made.path).names), made.path.read_bytes()
 
     monkeypatch.setenv("CURIO_ISOLATION", "off")
     made = combined("off")
@@ -840,6 +842,7 @@ def test_a_sources_table_files_are_combined_by_the_sandbox(tmp_path, monkeypatch
     and its file's path, a capture whose name a file's column takes kept
     under a column of its own, and the files in the order of their paths."""
     import pandas as pd
+    import pyarrow.parquet as pq
 
     from utk_curio.backend.app.discovery.application import combine_tables
 
@@ -856,7 +859,7 @@ def test_a_sources_table_files_are_combined_by_the_sandbox(tmp_path, monkeypatch
             spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
             account=None,
         )
-        return made.rows, made.columns, made.path.read_bytes()
+        return made.rows, tuple(pq.read_schema(made.path).names), made.path.read_bytes()
 
     monkeypatch.setenv("CURIO_ISOLATION", "off")
     made = combined("off")

@@ -260,13 +260,15 @@ def test_a_sources_table_files_are_combined_in_a_readers_process(read_children, 
     })
 
     def combined(name):
+        import pyarrow.parquet as pq
+
         work = read_children.folder / name
         work.mkdir()
         made = combine_tables.combine(
             spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
             account=None,
         )
-        return made.rows, made.columns, made.path.read_bytes()
+        return made.rows, tuple(pq.read_schema(made.path).names), made.path.read_bytes()
 
     made_here = _made_with_isolation_off(monkeypatch, lambda: combined("off"))
     monkeypatch.setenv("CURIO_ISOLATION", "fork")

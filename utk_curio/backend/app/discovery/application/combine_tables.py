@@ -53,7 +53,6 @@ class NoRows(CombineError):
 class Combined:
     path: Path
     rows: int
-    columns: tuple[str, ...]
 
 
 def check_count(files) -> None:
@@ -181,4 +180,4 @@ def _combine(spec: ResourceSpec, staged, *, dest: Path, account, geo=None) -> Co
     finally:
         if folder is not None:
             shutil.rmtree(folder, onexc=reads.removal_logged)
-    return Combined(path=dest, rows=int(answer["rows"]), columns=tuple(answer["columns"]))
+    return Combined(path=dest, rows=int(answer["rows"]))
