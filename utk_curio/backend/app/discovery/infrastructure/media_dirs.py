@@ -105,8 +105,9 @@ def handed_over(user_key: str, *, strict: bool = False) -> bool:
     ``media._looked_up_now``), a look-up that found no file
     (``media._cached``, ``media._locate_derived``), and a delete and a
     start's drop before their removal (``mutations.delete_dataset``,
-    ``user_store.drop_uploads``), which opens the media folder again and
-    raises there for a folder not handed over (:func:`forget_media`). With
+    ``user_store.drop_uploads``), which, when it removes, opens the media
+    folder again and raises there for a folder not handed over
+    (:func:`forget_media`). With
     *strict* its error is raised, for a caller about to act on the folder
     (``service_acquire.ServiceAcquire.acquire``)."""
     from utk_curio.backend.app import reads
@@ -347,7 +348,8 @@ def media_file_status(user_key: str, *names: str) -> os.stat_result | None:
     there
     (``test_a_cached_file_in_an_account_not_handed_over_yet_reads_as_not_there_to_the_media_folders_helpers``):
     a caller that tells them apart asks :func:`handed_over` when it finds no
-    file, as ``media._cached`` and ``media._locate_derived`` do."""
+    file, as ``media._cached`` and ``media._locate_derived`` do, a look that
+    cannot be made now reading there as handed over."""
     from utk_curio.sandbox.isolation import exec_folders
 
     *folders, name = names
@@ -372,7 +374,8 @@ def open_media_file(user_key: str, *names: str):
     (``test_a_cached_file_in_an_account_not_handed_over_yet_reads_as_not_there_to_the_media_folders_helpers``):
     ``media._open_held`` opens a file a look-up found there
     (``Located.held``), which tells that hand-over when it finds no file
-    (``media._cached``, ``media._locate_derived``)."""
+    (``media._cached``, ``media._locate_derived``), a look that cannot be
+    made now reading there as handed over (:func:`handed_over`)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     *folders, name = names
@@ -619,11 +622,17 @@ def kept_bytes(user_key: str | None, names) -> int | None:
     folders below *user_key*'s media folder that lead to it
     (:func:`derived_names`), every level down: read by descriptor, following
     no link (``exec_folders.walk``), so a link and what it leads to count
-    nothing. 0 when there is no such folder, none reached without following
-    a link, or none that can be read. None when it holds more than
+    nothing. 0 when there is no such folder, or none reached without
+    following a link. None when it holds more than
     :data:`RUN_FOLDER_ENTRIES` entries, the most it reads, or a folder more
-    than ``exec_folders.DEPTH`` folders deep. 0 too in a folder not handed
-    to its system account yet (``exec_folders.NotHandedOver``), read as one
+    than ``exec_folders.DEPTH`` folders deep, and when a folder on the way
+    to it, or in it, cannot be opened or listed, out of open files or
+    refused
+    (``test_a_runs_size_is_not_known_when_a_folder_cannot_be_opened_or_listed``):
+    ``kept.keep`` counts None as more than ``kept.MAX_KEPT_BYTES``, so a
+    viewer's step whose run's folder is not read whole keeps no output
+    (``test_a_runs_folder_holding_a_folder_that_cannot_be_listed_counts_past_the_dashboards_budget``).
+    0 too in a folder not handed to its system account yet (``exec_folders.NotHandedOver``), read as one
     with no such folder
     (``test_a_cached_file_in_an_account_not_handed_over_yet_reads_as_not_there_to_the_media_folders_helpers``):
     its callers size the folder of a run that ran
@@ -636,6 +645,7 @@ def kept_bytes(user_key: str | None, names) -> int | None:
     if not user_key or not names:
         return 0
     budget = [RUN_FOLDER_ENTRIES]
+    unread = [0]
     total = 0
     try:
         media = _open_media(user_key)
@@ -646,12 +656,14 @@ def kept_bytes(user_key: str | None, names) -> int | None:
         if folder is None:
             return 0
         with folder:
-            for _names, status in exec_folders.walk(folder, budget=budget, too_deep_spends=True):
+            for _names, status in exec_folders.walk(folder, budget=budget, too_deep_spends=True, unread=unread):
                 if stat.S_ISREG(status.st_mode):
                     total += status.st_size
-    except (OSError, ValueError):  # no account's key, or no folder that can be read
+    except ValueError:  # no account's key
         return 0
-    return None if budget[0] < 0 else total
+    except OSError:  # a folder on the way that cannot be opened: its size is not known
+        return None
+    return None if budget[0] < 0 or unread[0] else total
 
 
 def run_folder_beside(media_dir: str | None) -> str | None:

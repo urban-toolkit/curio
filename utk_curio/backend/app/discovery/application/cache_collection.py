@@ -180,7 +180,10 @@ def used_bytes(user_key: str) -> int | None:
     be made now, are refused with 503 (:func:`reaching`) rather than read as
     no cached files, since :func:`check_room` decides on what this reads
     (``test_the_size_of_the_cached_files_of_an_account_not_handed_over_yet_answers_503``,
-    ``test_a_cache_whose_size_cannot_be_read_now_takes_no_more_files``)."""
+    ``test_a_cache_whose_size_cannot_be_read_now_takes_no_more_files``).
+    A folder below ``objects`` that cannot be opened, and ``objects`` or a
+    folder below it that cannot be listed, are left out of what it reads,
+    with what is in them (``exec_folders.walk``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
@@ -205,8 +208,14 @@ def check_room(user_key: str, needed: int, *, caching: str | None = None) -> Non
     key of a cache or an add that holds its lock (the collection it writes,
     :func:`writing`, or an add's own, :func:`room_for`), *needed* becomes what
     it holds, in the same step, so two started together, in one process or in
-    two, cannot both pass. A cache whose size is not read whole
-    (:func:`used_bytes`) has no room.
+    two, cannot both pass. A cache that holds more than
+    :data:`CACHED_ENTRIES` entries, the most :func:`used_bytes` reads, or a
+    folder more than ``exec_folders.DEPTH`` folders deep, has no room
+    (``test_a_cache_its_size_does_not_read_whole_takes_no_more_files``,
+    ``test_cached_files_deeper_than_a_walk_goes_are_not_left_out_of_the_caches_size``).
+    A folder of its files that cannot be opened or listed is left out of
+    its size, with what is in it (``exec_folders.walk``), and its room is
+    decided on the files read.
     """
     cap = cap_bytes()
     with _room_held(user_key):

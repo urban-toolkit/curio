@@ -4,11 +4,13 @@ media folder only, and a named pipe where a folder belongs holds up none.
 Its runs' folders are listed, and a dataset's files removed from them, one
 entry at a time; a run's folder is dated within a budget of entries, one
 deeper than a walk goes counting as one that holds more, and sized from the
-one folder its names lead to; a gone run's thumbnails are found by its name,
+one folder its names lead to, its size not known when a folder on the way or
+in it cannot be opened or listed; a gone run's thumbnails are found by its name,
 and none goes while the account's folder is not its own yet."""
 
 from __future__ import annotations
 
+import errno
 import os
 import time
 
@@ -359,6 +361,48 @@ def test_a_runs_size_counts_the_folder_its_names_lead_to_only(confined):
 
     assert media_dirs.kept_bytes(KEY, media_dirs.derived_names(kept=RUN)) == len(b"own")
     assert media_dirs.kept_bytes(KEY, media_dirs.derived_names(VISITOR, kept=RUN)) == len(b"the guest's")
+
+
+@pytest.mark.parametrize("where, number", [
+    pytest.param("its-open", errno.EMFILE, id="the-runs-folder-out-of-open-files"),
+    pytest.param("its-open", errno.EACCES, id="the-runs-folder-refused"),
+    pytest.param("a-folders-open", errno.EMFILE, id="a-folder-in-it-out-of-open-files"),
+    pytest.param("a-folders-listing", errno.EACCES, id="a-folder-in-it-refused-its-listing"),
+])
+def test_a_runs_size_is_not_known_when_a_folder_cannot_be_opened_or_listed(confined, monkeypatch, where, number):
+    """A run's folder holding a file, and a folder with a file, is sized
+    whole. Read again while a folder on the way cannot be opened, the run's
+    folder or the one in it, out of open files or refused, or while the
+    folder in it cannot be listed, its size is not known (None): neither 0
+    nor the bytes of the file read."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation import exec_folders
+
+    run = _media() / "kept" / RUN
+    (run / "frames").mkdir(parents=True)
+    (run / "0.png").write_bytes(b"overlay")
+    (run / "frames" / "0.jpg").write_bytes(b"frame")
+    names = media_dirs.derived_names(kept=RUN)
+    assert media_dirs.kept_bytes(KEY, names) == len(b"overlay") + len(b"frame")
+    opening, listing, met = exec_folders.Folder.child, exec_folders.Folder.scan, []
+
+    def child(folder, name, **options):
+        if (where, name) in (("its-open", RUN), ("a-folders-open", "frames")):
+            met.append(name)
+            raise OSError(number, os.strerror(number), folder.at(name))
+        return opening(folder, name, **options)
+
+    def scan(folder):
+        if where == "a-folders-listing" and os.path.basename(folder.path) == "frames":
+            met.append(folder.path)
+            raise OSError(number, os.strerror(number), folder.path)
+        yield from listing(folder)
+
+    monkeypatch.setattr(exec_folders.Folder, "child", child)
+    monkeypatch.setattr(exec_folders.Folder, "scan", scan)
+
+    assert media_dirs.kept_bytes(KEY, names) is None, "a run's folder read in part was given a size"
+    assert met, "the read met no folder it could not open or list"
 
 
 def test_the_thumbnails_of_gone_runs_go_and_no_runs_folder_is_listed(confined, monkeypatch):

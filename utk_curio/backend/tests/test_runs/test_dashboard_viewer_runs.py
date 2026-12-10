@@ -1957,6 +1957,65 @@ class TestWhatAViewersRunDerives:
         assert older[1] not in sandbox.forgotten
         assert folders and not folders[0].exists(), "the run's folder outlived its run"
 
+    def test_a_runs_folder_holding_a_folder_that_cannot_be_listed_counts_past_the_dashboards_budget(
+        self, client, user_and_token, sandbox, saved, monkeypatch,
+    ):
+        """A kept output's size reads its run's folder and the folders in it:
+        one that cannot be listed, here out of open files, leaves the size
+        not known, which counts as more than the dashboard keeps of its
+        viewers' outputs (``MAX_KEPT_BYTES``), not as the bytes of the files
+        read. So the step keeps no output: what it made and its run's folder
+        go at the run's end, and the dataflow's older viewers' outputs stay."""
+        import errno
+        import os
+        from pathlib import Path
+
+        from utk_curio.backend.app.runs import viewer
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+        from utk_curio.sandbox.isolation import exec_folders
+
+        folders, failed, failed_at_keep = [], [], []
+        listing = exec_folders.Folder.scan
+
+        def draw(body):
+            run = Path(body["media_dir"])
+            (run / "frames").mkdir(parents=True)
+            (run / "overlay.png").write_bytes(b"overlay")
+            (run / "frames" / "0.png").write_bytes(b"x" * 400)
+            folders.append(run)
+
+        def scan(folder):
+            # Until the step's output is kept, the folder in its run's folder
+            # cannot be listed; the run's end lists it to remove it.
+            if folders and not failed_at_keep and Path(folder.path).parts[-2:] == (folders[0].name, "frames"):
+                failed.append(folder.path)
+                raise OSError(errno.EMFILE, os.strerror(errno.EMFILE), folder.path)
+            yield from listing(folder)
+
+        real_keep = viewer.keep
+
+        def keep(*args, **kwargs):
+            failed_at_keep.append(len(failed))
+            return real_keep(*args, **kwargs)
+
+        sandbox.derive["grid"] = draw
+        monkeypatch.setattr(exec_folders.Folder, "scan", scan)
+        monkeypatch.setattr(viewer, "keep", keep)
+        pid = _create(client, user_and_token[1])
+        older = _kept_entry(pid, size=100, used_days=3)
+        _month(client, pid)
+
+        assert failed_at_keep and failed_at_keep[0] >= 1, (
+            f"the kept output's size met no folder it could not list ({failed_at_keep[:1]})"
+        )
+        assert {row.id for row in KeptStepOutput.query.filter_by(project_id=pid).all()} == {older[0]}, (
+            "an output whose run's folder held a folder that could not be listed was kept with the size of "
+            "the files read, or an older viewer's output went for it"
+        )
+        assert _session_of(sandbox, "grid") in sandbox.forgotten, "what the step made outlived its run"
+        assert older[1] not in sandbox.forgotten
+        assert folders and not folders[0].exists(), "the run's folder outlived its run"
+
     def test_a_viewers_output_alone_over_the_dashboards_budget_is_not_kept_and_no_other_goes(
         self, client, user_and_token, sandbox, saved, monkeypatch,
     ):
