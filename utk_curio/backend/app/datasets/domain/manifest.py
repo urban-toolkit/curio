@@ -16,6 +16,13 @@ SUPPORTED_FORMATS = {
     "csv", "geojson", "json", "parquet", "geotiff", "shp", "onnx", "netcdf", "bundle", "collection",
 }
 
+#: The most bytes of a dataset's manifest.json Curio reads
+#: (:func:`_read_manifest_json`) and writes (:func:`manifest_json`): twice the
+#: 16 MiB a bundle's ``bundle.json`` may take (``protocol.MAX_MANIFEST_BYTES``),
+#: whose parts a node's bundle lists again in its manifest
+#: (``schema.bundleParts``).
+MAX_DATASET_MANIFEST_BYTES = 32 * 1024 * 1024
+
 
 class ManifestError(ValueError):
     """Raised when a dataset manifest is malformed."""
@@ -325,13 +332,37 @@ def build_manifest_dict(manifest: DatasetManifest) -> dict[str, Any]:
     }
 
 
+def _past_the_cap(verb: str) -> str:
+    """The words a manifest.json of more than
+    :data:`MAX_DATASET_MANIFEST_BYTES` is refused in: *verb* is ``takes`` or
+    ``would take``."""
+    from utk_curio.common.json_zlib import limit_in_words
+
+    return f"manifest.json {verb} more than {limit_in_words(MAX_DATASET_MANIFEST_BYTES)}, more than Curio reads"
+
+
+def manifest_json(raw: dict[str, Any]) -> str:
+    """The text of a manifest.json that holds *raw*: indented by two spaces,
+    its characters as they are. One that would take more than
+    :data:`MAX_DATASET_MANIFEST_BYTES`, which :func:`_read_manifest_json`
+    refuses, raises :class:`ManifestError` in its place."""
+    text = json.dumps(raw, indent=2, ensure_ascii=False)
+    if len(text.encode("utf-8")) > MAX_DATASET_MANIFEST_BYTES:
+        raise ManifestError(_past_the_cap("would take"))
+    return text
+
+
 def manifest_text(manifest: DatasetManifest) -> str:
-    """The text :func:`write_manifest` writes for *manifest*."""
-    return json.dumps(build_manifest_dict(manifest), indent=2, ensure_ascii=False)
+    """The text :func:`write_manifest` writes for *manifest*
+    (:func:`manifest_json`)."""
+    return manifest_json(build_manifest_dict(manifest))
 
 
 def write_manifest(manifest: DatasetManifest, dataset_root: Path) -> None:
-    """Write a complete manifest.json to *dataset_root*, replacing any existing file."""
+    """Write a complete manifest.json to *dataset_root*, replacing any
+    existing file. One whose text would take more than
+    :data:`MAX_DATASET_MANIFEST_BYTES` raises :class:`ManifestError` before
+    the file is opened (:func:`manifest_text`)."""
     manifest_path = dataset_root / "manifest.json"
     manifest_path.write_text(manifest_text(manifest), encoding="utf-8")
 
@@ -353,17 +384,22 @@ _NESTED_TOO_DEEP = "manifest.json is nested too deep to read"
 
 
 def _read_manifest_json(dataset_root: Path) -> dict[str, Any]:
-    """The object in *dataset_root*'s manifest.json, read as UTF-8 JSON."""
+    """The object in *dataset_root*'s manifest.json, read as UTF-8 JSON. A
+    file of more than :data:`MAX_DATASET_MANIFEST_BYTES` is refused in words,
+    unparsed; the read stops a byte past that cap."""
     manifest_path = dataset_root / "manifest.json"
     if not manifest_path.is_file():
         raise ManifestError(f"missing manifest.json in {dataset_root}")
-    try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except ValueError as exc:
-        # Not UTF-8, not JSON, or a number longer than Python reads.
-        raise ManifestError(f"manifest.json is not valid JSON: {exc}") from exc
-    except RecursionError as exc:
-        raise ManifestError(_NESTED_TOO_DEEP) from exc
+    with open(manifest_path, "rb") as handle:
+        if os.fstat(handle.fileno()).st_size > MAX_DATASET_MANIFEST_BYTES:
+            raise ManifestError(_past_the_cap("takes"))
+        try:
+            raw = json.loads(handle.read(MAX_DATASET_MANIFEST_BYTES + 1).decode("utf-8"))
+        except ValueError as exc:
+            # Not UTF-8, not JSON, or a number longer than Python reads.
+            raise ManifestError(f"manifest.json is not valid JSON: {exc}") from exc
+        except RecursionError as exc:
+            raise ManifestError(_NESTED_TOO_DEEP) from exc
     if not isinstance(raw, dict):
         raise ManifestError("manifest.json must be a JSON object")
     return raw

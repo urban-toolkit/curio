@@ -196,7 +196,9 @@ ALLOWED = {
     ("backend/app/datasets/defaults.py", "load_dataset_defaults"): Parse(
         1, (CURIO,), "an account's list of its default datasets",
     ),
-    ("backend/app/datasets/domain/manifest.py", "_read_manifest_json"): Parse(1, (CURIO,), _MANIFEST),
+    ("backend/app/datasets/domain/manifest.py", "_read_manifest_json"): Parse(
+        1, (CURIO,), _MANIFEST, caps=("MAX_DATASET_MANIFEST_BYTES",),
+    ),
     ("backend/app/datasets/infrastructure/file_meta.py", "count_file"): Parse(
         2, (PERSON, NODE, OUTSIDE), "a dataset's file, its rows counted at import, publish, install and copy",
         to_go="B: moves into a read (dataset.count)",

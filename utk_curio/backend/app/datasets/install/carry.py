@@ -535,15 +535,20 @@ def _write_carried_manifest(source: Path, target: Path) -> None:
     resource (``discoverySource.narrowed``), as a narrowed add's is: it lists
     only the files the rows name, so the account's own add of the resource
     from the Discovery Catalog never takes it for the whole resource
-    (``user_store.find_by_discovery_resource``)."""
+    (``user_store.find_by_discovery_resource``). Its text is
+    ``manifest.manifest_json``'s, which refuses one past
+    ``manifest.MAX_DATASET_MANIFEST_BYTES`` before *target* is made."""
     import json
+
+    from utk_curio.backend.app.datasets.domain.manifest import manifest_json
 
     manifest = json.loads(source.read_text(encoding="utf-8"))
     discovered = manifest.get("discoverySource")
     if isinstance(discovered, dict):
         manifest["discoverySource"] = {**discovered, "narrowed": True}
+    text = manifest_json(manifest)
     with open(target, "x", encoding="utf-8", opener=_new_file) as handle:
-        handle.write(json.dumps(manifest, indent=2))
+        handle.write(text)
 
 
 def _carry_collection(source: Path, target: Path, wanted: set[str], put: _Put | None = None) -> bool:
