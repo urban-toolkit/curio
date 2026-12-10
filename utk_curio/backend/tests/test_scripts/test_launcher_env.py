@@ -1283,6 +1283,37 @@ def test_a_preset_testing_env_var_still_counts(monkeypatch):
     assert os.environ["CURIO_NO_AUTH"] == "0"
 
 
+#: Words ``CURIO_TESTING`` may hold, and whether each declares a test rig.
+TESTING_WORDS = [
+    ("1", True), ("true", True), ("yes", True), ("on", True), ("ON", True), (" 1 ", True), ("Yes", True),
+    ("0", False), ("off", False), ("no", False), ("", False), ("maybe", False),
+]
+
+
+@pytest.mark.parametrize("word, rig", TESTING_WORDS)
+def test_the_launcher_the_backend_and_the_sandboxs_reads_read_the_testing_flag_by_one_rule(
+    tmp_path, monkeypatch, word, rig,
+):
+    """``CURIO_TESTING`` declares a test rig, or none, alike to the
+    launcher's start, the backend's settings and the folders the sandbox's
+    reads take a file from: a word that turns any flag of the environment
+    on declares one, ``on`` among them, whatever its case and the spaces
+    around it, and every other word declares none (``env_flags.testing``).
+    The sandbox's reads take a file from the test rig's state folder on a
+    test rig alone."""
+    from utk_curio.backend import config
+    from utk_curio.cli import environment
+    from utk_curio.sandbox import reads
+
+    monkeypatch.setenv("CURIO_TESTING", word)
+    # Put back after the test by _isolate_operator_env, as the state dir's own test does.
+    os.environ["CURIO_STATE_DIR"] = str(tmp_path / "state")
+
+    rigs_own = os.path.realpath(tmp_path / "state" / "test" / "users") in reads.read_folders()
+
+    assert (environment._is_testing(), config._is_testing(), rigs_own) == (rig, rig, rig), word
+
+
 # ── Operator settings that were environment-only (#615) ─────────────────────
 #
 # Each is a curio.py argument now, written the way #614's are: only when the

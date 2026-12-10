@@ -182,11 +182,13 @@ def read_folders() -> list:
     fetched files and of the backend's read inbox, where it writes a file a
     read is made of first (``backend/app/reads.py``), where the server keeps
     its state (``CURIO_STATE_DIR``, its test rig's when ``CURIO_TESTING`` is
-    on), the Data Catalog
+    on, by the rule the launcher and the backend read it by,
+    ``env_flags.testing``), the Data Catalog
     (``CURIO_CATALOG_ROOT``, and the shipped ``datasets/``), and the folders
     of Workspace data and of Curio's sample data
     (``data_roots.data_root_dirs``)."""
     from utk_curio import shipped
+    from utk_curio.common import env_flags
     from utk_curio.common.data_roots import data_root_dirs
     from utk_curio.sandbox.isolation import hardening
     from utk_curio.sandbox.util.parsers import _shared_data_dir
@@ -198,7 +200,7 @@ def read_folders() -> list:
     ]
     state = os.environ.get("CURIO_STATE_DIR") or os.path.join(launch, ".curio")
     states = [state]
-    if os.environ.get("CURIO_TESTING", "").strip().lower() in ("1", "true", "yes"):
+    if env_flags.testing():
         states.append(os.path.join(state, "test"))
     folders += [os.path.join(top, name) for top in states for name in ("users", "fetched", "read-inbox")]
     folders += [str(_shared_data_dir()), str(shipped.path("datasets"))]

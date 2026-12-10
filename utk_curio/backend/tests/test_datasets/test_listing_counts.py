@@ -549,7 +549,7 @@ def test_a_workspace_file_whose_count_runs_out_of_memory_lists_with_no_count_and
     assert meta_path(tmp_path / "data" / "stops.csv").is_file()
 
 
-@pytest.mark.parametrize("rig", ["a-server", "a-test-rig"])
+@pytest.mark.parametrize("rig", ["a-server", "a-test-rig", "a-test-rig-said-on"])
 @pytest.mark.parametrize("state", ["in-the-launch-folder", "named"])
 @pytest.mark.parametrize("catalog", ["shipped", "named"])
 def test_the_folders_the_catalog_counts_files_in_are_ones_the_sandboxs_reads_take_a_file_from(
@@ -565,7 +565,8 @@ def test_the_folders_the_catalog_counts_files_in_are_ones_the_sandboxs_reads_tak
     data and of Curio's sample data, and the shared data folder: with the
     server's state in its launch folder or named (``CURIO_STATE_DIR``), its
     Data Catalog shipped or named (``CURIO_CATALOG_ROOT``), on a server and
-    on a test rig (``CURIO_TESTING``)."""
+    on a test rig (``CURIO_TESTING``), whichever word that flag is turned on
+    by, ``on`` among them."""
     from types import SimpleNamespace
 
     from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
@@ -580,7 +581,7 @@ def test_the_folders_the_catalog_counts_files_in_are_ones_the_sandboxs_reads_tak
         if rig == "a-server":
             inside.delenv("CURIO_TESTING", raising=False)
         else:
-            inside.setenv("CURIO_TESTING", "1")
+            inside.setenv("CURIO_TESTING", "on" if rig == "a-test-rig-said-on" else "1")
         if state == "named":
             inside.setenv("CURIO_STATE_DIR", str(tmp_path / "state"))
         else:
