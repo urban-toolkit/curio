@@ -589,7 +589,9 @@ def keep_installed_output(user_key: str, dest: Path, manifest: DatasetManifest) 
     already there. Installing it again would remove the folder first, and a
     reader that does not take the project's spec lock would find no output
     (#941). The folder stays; its manifest is replaced only when it changed,
-    a renamed node for one.
+    a renamed node for one. A manifest that would take more than
+    ``manifest.MAX_DATASET_MANIFEST_BYTES`` is refused in words,
+    :class:`InstallerError`, the held one left as it was.
 
     The manifest is written under the folder's install lock
     (:func:`output_install_lock`), after reading the folder again: a play
@@ -603,8 +605,13 @@ def keep_installed_output(user_key: str, dest: Path, manifest: DatasetManifest) 
                 held_text = (dest / "manifest.json").read_text(encoding="utf-8")
             except OSError:
                 held_text = None
-            if held_text != manifest_text(manifest):
-                replace_manifest(manifest, dest)
+            try:
+                # A manifest past what its read takes is refused unwritten
+                # (``manifest.manifest_json``), the held one left as it was.
+                if held_text != manifest_text(manifest):
+                    replace_manifest(manifest, dest)
+            except ManifestError as exc:
+                raise InstallerError(f"Failed to update computed dataset manifest: {exc}") from exc
     return _index(
         user_key, InstallResult(manifest=load_dataset_manifest(dest), dest=dest, replaced=False),
     )

@@ -874,7 +874,12 @@ class CatalogMutations:
         item["title"] = publish_title
 
         # ── manifest.json with all fields ─────────────────────────────────────
-        from utk_curio.backend.app.datasets.domain.manifest import DatasetManifest, replace_manifest
+        from utk_curio.backend.app.datasets.domain.manifest import (
+            DatasetManifest,
+            ManifestError,
+            manifest_text,
+            replace_manifest,
+        )
         from utk_curio.backend.app.datasets.install import carry
 
         now = iso_from_timestamp()
@@ -908,6 +913,13 @@ class CatalogMutations:
             upstream_inputs=item.get("upstreamInputs"),
             dataflow_categories=self._declared_dataflow_categories(item),
         )
+        # A manifest past what its read takes, a long description among the
+        # reasons, is refused in words before anything is written
+        # (``manifest.manifest_json``).
+        try:
+            manifest_text(manifest_obj)
+        except ManifestError as refused:
+            raise DatasetCatalogError(str(refused), 400) from refused
 
         # ── Write the entry, whole or not at all ─────────────────────────────
         # Publishing again replaces what the entry held: a node's output is a
