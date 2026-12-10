@@ -202,7 +202,8 @@ def patch_manifest_file(
     so a reader finds the whole manifest, before the counts or with them, as
     a listing of the store finds the one another listing writes
     (``UserDatasetRepository.list_items``). A manifest that cannot be read
-    or written is left as it was."""
+    or written is left as it was, and a folder removed after its manifest
+    was read, as a delete of the dataset removes it, is not made again."""
     from utk_curio.backend.app.datasets.install.installer import write_whole
 
     try:
@@ -216,7 +217,7 @@ def patch_manifest_file(
             changed = True
         if changed:
             text = json.dumps(raw, indent=2, ensure_ascii=False)
-            write_whole(manifest_path, lambda partial: partial.write_text(text, encoding="utf-8"))
+            write_whole(manifest_path, lambda partial: partial.write_text(text, encoding="utf-8"), make_folder=False)
     except Exception:
         logger.debug(
             "Skipping optional manifest patch for %s",

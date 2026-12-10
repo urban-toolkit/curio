@@ -21,6 +21,7 @@ import io
 import json
 import logging
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -240,6 +241,33 @@ def test_a_manifest_patch_a_full_disk_stops_leaves_the_manifest_as_it_was_and_no
 
     assert manifest.read_bytes() == before, manifest.read_bytes()
     assert sorted(path.name for path in tmp_path.iterdir()) == ["manifest.json"]
+
+
+def test_a_manifest_patch_whose_folder_goes_after_its_read_makes_no_folder_again(tmp_path, monkeypatch):
+    """A write of the counts into a manifest whose folder is removed once
+    the manifest is read, as a delete of the dataset removes it, leaves no
+    folder there (``file_meta.patch_manifest_file``): a listing that counts
+    an import as it is deleted brings back no folder that holds a manifest
+    alone."""
+    from utk_curio.backend.app.datasets.infrastructure.file_meta import patch_manifest_file
+
+    folder = tmp_path / "imported.x0123456789ab@1"
+    folder.mkdir()
+    manifest = folder / "manifest.json"
+    manifest.write_text(json.dumps({"id": "imported.x0123456789ab", "name": "Stops"}), encoding="utf-8")
+    read_text = Path.read_text
+
+    def read_then_deleted(self, *args, **kwargs):
+        text = read_text(self, *args, **kwargs)
+        if self == manifest:
+            shutil.rmtree(folder)
+        return text
+
+    monkeypatch.setattr(Path, "read_text", read_then_deleted)
+
+    patch_manifest_file(manifest, 2, None)
+
+    assert not folder.exists(), sorted(path.name for path in folder.iterdir())
 
 
 @pytest.mark.parametrize("where", WHERE)

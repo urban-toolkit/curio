@@ -126,11 +126,14 @@ def _left_out_data_file(dir_name: str, manifest: DatasetManifest, src: Path) -> 
         raise InstallerError(str(exc)) from exc
 
 
-def write_whole(target: Path, write: Callable[[Path], object]) -> None:
+def write_whole(target: Path, write: Callable[[Path], object], *, make_folder: bool = True) -> None:
     """Have *write* make the file at *target* under a temporary name in the
     same folder, then move it into place, so a reader that finds *target*
-    finds all of it, and a write that fails leaves *target* as it was."""
-    target.parent.mkdir(parents=True, exist_ok=True)
+    finds all of it, and a write that fails leaves *target* as it was. With
+    *make_folder* False, a folder of *target* that is not there is not made:
+    the write fails."""
+    if make_folder:
+        target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(f".{target.name}.{uuid.uuid4().hex}.part")
     try:
         write(partial)
