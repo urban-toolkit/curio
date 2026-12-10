@@ -491,16 +491,23 @@ def import_shapefile(values, options, folder):
 
 
 def discovery_combine(values, options, folder):
-    """The table the geo files *values* holds, a Discovery source's, combine
-    into (``combine.combine_geo``), of the resource *options* names
-    (``name``), with its template's ``captures`` and each file's ``relpath``
-    and ``values`` (``files``): answered with its ``rows`` and ``columns``."""
+    """The table the files *values* holds, a Discovery source's, combine
+    into, of the resource *options* names (``name``), with its template's
+    ``captures`` and each file's ``relpath`` and ``values`` (``files``):
+    table files of the ``format`` *options* gives, a CSV read as its
+    ``csv`` options say (``combine.combine_tables``), and geo files when it
+    gives none (``combine.combine_geo``). Answered with its ``rows`` and
+    ``columns``."""
     from utk_curio.sandbox.reads import COMBINED_FILE, combine
 
-    rows, columns = combine.combine_geo(
-        values, str(options.get("name") or ""), options.get("captures") or [], options.get("files") or [],
-        os.path.join(folder, COMBINED_FILE),
-    )
+    name, captures, files = str(options.get("name") or ""), options.get("captures") or [], options.get("files") or []
+    dest = os.path.join(folder, COMBINED_FILE)
+    if options.get("format") is None:
+        rows, columns = combine.combine_geo(values, name, captures, files, dest)
+    else:
+        rows, columns = combine.combine_tables(
+            values, name, str(options["format"]), captures, files, dest, csv=options.get("csv"),
+        )
     return {"rows": rows, "columns": columns}, [(COMBINED_FILE, "application/vnd.apache.parquet")]
 
 
@@ -696,10 +703,35 @@ def discovery_metadata(values, options, folder):
     return answer, [(INDEX_FILE, "application/vnd.apache.parquet")]
 
 
+def discovery_json_lines(values, options, folder):
+    """The next part of the rows of the JSON Lines file *values* holds, a
+    Discovery source's, as Parquet (``json_lines.part``): the rows of its
+    lines from *options*' byte ``offset`` on, the first of them line
+    ``line`` + 1, up to ``rowsPerPart`` rows or the rows of ``bytesPerPart``
+    bytes of lines, a line longer than ``maxLineBytes`` skipped, each line
+    read as the resource's ``options`` say (``json_rows.read_options``), the
+    file named ``relpath`` where a line is skipped. Answered with the byte
+    the next part starts at (``offset``, null at the end of the file), the
+    last line read (``line``) and what the lines gave and skipped
+    (``skipped``, ``json_lines.Skipped.as_json``); no file when they gave no
+    row."""
+    from utk_curio.sandbox.reads import JSON_LINES_FILE, json_lines, json_rows
+
+    offset, line, skipped, written = json_lines.part(
+        values[0], str(options.get("relpath") or ""), json_rows.read_options(options.get("options") or {}),
+        os.path.join(folder, JSON_LINES_FILE), offset=int(options["offset"]), line=int(options["line"]),
+        rows_per_part=int(options["rowsPerPart"]), bytes_per_part=int(options["bytesPerPart"]),
+        max_line_bytes=int(options["maxLineBytes"]),
+    )
+    answer = {"offset": offset, "line": line, "skipped": skipped.as_json()}
+    return answer, ([(JSON_LINES_FILE, "application/vnd.apache.parquet")] if written else [])
+
+
 # The reads of the files a Discovery job downloads, each with a node run's
 # memory budget (``runner.RUN_BUDGET_READS``).
 KINDS.update({
     "discovery.osm_layer": discovery_osm_layer,
     "discovery.gtfs": discovery_gtfs,
     "discovery.metadata": discovery_metadata,
+    "discovery.json_lines": discovery_json_lines,
 })

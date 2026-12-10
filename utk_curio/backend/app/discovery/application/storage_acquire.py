@@ -584,7 +584,8 @@ class StorageAcquire:
                 self._copy(provider, found.relpath, local, _file_bound(manifest), found.size, None, cancelled)
         if lines is not None:
             parts = lines.read(
-                Path(local), found.relpath, into, f"part-{index:06d}", stage=stage, cancelled=cancelled,
+                Path(local), found.relpath, into, f"part-{index:06d}", account=self._read_account(), stage=stage,
+                cancelled=cancelled,
             )
             if copied:
                 # Its rows are in the parts; the next file's copy takes its room.

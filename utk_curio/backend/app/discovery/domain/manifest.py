@@ -29,7 +29,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from utk_curio.backend.app.discovery.domain import json_rows
 from utk_curio.backend.app.discovery.domain import parameters as P
 from utk_curio.backend.app.discovery.domain.limits import max_download_bytes
 from utk_curio.backend.app.discovery.domain.source_id import SourceId
@@ -41,6 +40,7 @@ from utk_curio.backend.app.discovery.domain.templates import (
     TemplateError,
     compile_template,
 )
+from utk_curio.sandbox.reads import json_rows
 from utk_curio.sandbox.util.collections import AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 
 #: Portals: a query API whose datasets are discovered live.
@@ -978,7 +978,7 @@ def _parse_resource(raw: object, *, where: str) -> ResourceSpec:
 
 def _check_table_options(fmt: str | None, options: dict[str, Any], where: str) -> None:
     """Refuse a storage resource's ``options`` its format does not read: a
-    jsonl table's are read here (``domain/json_rows.py``), so a manifest that
+    jsonl table's are read here (``sandbox/reads/json_rows.py``), so a manifest that
     names one wrongly is not listed."""
     try:
         json_rows.check_options(fmt, options)

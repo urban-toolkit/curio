@@ -1800,6 +1800,19 @@ def _a_collections_index_and_its_table(folder):
     }
 
 
+def _a_json_lines_file(folder):
+    """A Discovery source's JSON Lines file of two lines, whose read writes
+    their rows as one Parquet part: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "log.jsonl"
+    path.write_text('{"n": 1}\n{"n": 2}\n', encoding="utf-8")
+    return [reads.file(path)], {
+        "relpath": "log.jsonl", "options": {}, "offset": 0, "line": 0,
+        "rowsPerPart": 100, "bytesPerPart": 1 << 20, "maxLineBytes": 1 << 10,
+    }
+
+
 def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     """The read *kind* of what *made* makes in *workspace*, made with
     isolation off, so in this process, whose write of a file or a folder
@@ -1814,6 +1827,7 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     import tempfile
 
     import geopandas as gpd
+    import pyarrow.parquet as pq
 
     from utk_curio.sandbox import reads
     from utk_curio.sandbox.app import api
@@ -1834,7 +1848,7 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
             return Unwritten()
         return builtins.open(path, mode, *args, **kwargs)
 
-    real_mkdtemp, real_to_parquet = tempfile.mkdtemp, gpd.GeoDataFrame.to_parquet
+    real_mkdtemp, real_to_parquet, real_write_table = tempfile.mkdtemp, gpd.GeoDataFrame.to_parquet, pq.write_table
 
     def mkdtemp(*args, **kwargs):
         prefix = kwargs.get("prefix", args[1] if len(args) > 1 else None)
@@ -1847,11 +1861,17 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
             raise OSError(number, f"Error writing bytes to file. Detail: [errno {number}] {os.strerror(number)}")
         return real_to_parquet(self, path, *args, **kwargs)
 
+    def write_table(table, where, *args, **kwargs):
+        if named(where):
+            raise OSError(number, f"Error writing bytes to file. Detail: [errno {number}] {os.strerror(number)}")
+        return real_write_table(table, where, *args, **kwargs)
+
     # Each module's own name is looked up before the builtin.
     monkeypatch.setattr(kinds, "open", opened, raising=False)
     monkeypatch.setattr(imports, "open", opened, raising=False)
     monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
     monkeypatch.setattr(gpd.GeoDataFrame, "to_parquet", to_parquet)
+    monkeypatch.setattr(pq, "write_table", write_table)
     try:
         result = reads.read(kind, inputs, options)
     except reads.ReadRefused as refused:
@@ -1887,6 +1907,7 @@ READS_THAT_WRITE = [
     pytest.param(
         "discovery.metadata", _a_collections_index_and_its_table, "index.parquet", True, id="discovery.metadata",
     ),
+    pytest.param("discovery.json_lines", _a_json_lines_file, "part.parquet", True, id="discovery.json_lines"),
 ]
 
 

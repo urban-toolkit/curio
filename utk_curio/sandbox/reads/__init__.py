@@ -69,8 +69,8 @@ CSV_FILE = "export.csv"
 LAYERS_FILE = "layers"
 #: The file ``import.shapefile`` writes: the shapefile as GeoParquet.
 PARQUET_FILE = "import.parquet"
-#: The file ``discovery.combine`` writes: a source's geo files as one
-#: GeoParquet table.
+#: The file ``discovery.combine`` writes: a source's files as one Parquet
+#: table, GeoParquet for geo files.
 COMBINED_FILE = "combined.parquet"
 #: The file ``discovery.osm_layer`` writes: an OpenStreetMap layer as the
 #: GeoJSON a Discovery add keeps.
@@ -80,6 +80,9 @@ GTFS_FILE = "table.parquet"
 #: The file ``discovery.metadata`` writes: a collection's index with its
 #: metadata tables joined on.
 INDEX_FILE = "index.parquet"
+#: The file ``discovery.json_lines`` writes: one Parquet part of a JSON
+#: Lines file's rows.
+JSON_LINES_FILE = "part.parquet"
 
 #: How many bytes of a result file are read at a time when it is streamed.
 CHUNK_BYTES = 1 << 20

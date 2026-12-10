@@ -806,6 +806,144 @@ def test_a_metadata_table_that_does_not_read_fails_in_the_same_words_through_the
     assert _reads(sandbox_calls) == [("post", "/read", "discovery.metadata")]
 
 
+def _table_files(folder, texts):
+    """A source's CSV files, *texts* by relpath, read with a ``;`` between
+    values, each named by a sensor and a day its template captures, as the
+    Discovery Catalog finds them: ``(resource, files)``."""
+    from datetime import date
+    from types import SimpleNamespace
+
+    from utk_curio.backend.app.discovery.domain.manifest import ResourceSpec
+    from utk_curio.backend.app.discovery.domain.templates import compile_template
+
+    spec = ResourceSpec(
+        id="readings", name="Readings", kind="table", format="csv",
+        template=compile_template("{sensor}/{day:date}.csv"), options={"delimiter": ";"},
+    )
+    files = []
+    for relpath, text in texts.items():
+        path = folder / relpath
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        sensor, day = relpath.removesuffix(".csv").split("/")
+        values = {"sensor": sensor, "day": date.fromisoformat(day)}
+        files.append(SimpleNamespace(relpath=relpath, values=values, size=path.stat().st_size, path=path))
+    return spec, files
+
+
+def test_a_sources_table_files_are_combined_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """A source's CSV files are combined through ``/read`` into the table the
+    backend writes with isolation off: their columns matched by name, a
+    column a file lacks empty in its rows, each row with its file's captures
+    and its file's path, a capture whose name a file's column takes kept
+    under a column of its own, and the files in the order of their paths."""
+    import pandas as pd
+
+    from utk_curio.backend.app.discovery.application import combine_tables
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    spec, files = _table_files(tmp_path / "source", {
+        "north/2024-01-02.csv": "t;value;day\n1;0.5;tuesday\n2;0.75;tuesday\n",
+        "east/2024-01-01.csv": "t;value;unit\n1;3;mm\n",
+    })
+
+    def combined(name):
+        work = tmp_path / name
+        work.mkdir()
+        made = combine_tables.combine(
+            spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+            account=None,
+        )
+        return made.rows, made.columns, made.path.read_bytes()
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = combined("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = combined("fork")
+
+    table = pd.read_parquet(io.BytesIO(made[2]))
+    assert made[:2] == (3, ("t", "value", "day", "unit", "sensor", "day_from_path", "source_file"))
+    assert list(table["source_file"]) == ["east/2024-01-01.csv", "north/2024-01-02.csv", "north/2024-01-02.csv"]
+    assert table["unit"].isna().tolist() == [False, True, True]
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.combine")]
+
+
+def test_table_files_that_do_not_read_fail_in_the_same_words_through_the_sandbox(
+    tmp_path, monkeypatch, sandbox_calls,
+):
+    """Table files DuckDB cannot read as their format, a Parquet table whose
+    bytes are a CSV's, fail the combine in words that name the resource and
+    none of the folders they were read from, the same with isolation on and
+    off."""
+    import os
+    from dataclasses import replace
+
+    from utk_curio.backend.app.discovery.application import combine_tables
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    spec, files = _table_files(tmp_path / "source", {"north/2024-01-02.csv": "t;value\n1;0.5\n"})
+    spec = replace(spec, format="parquet")
+
+    def refused(name):
+        work = tmp_path / name
+        work.mkdir()
+        with pytest.raises(combine_tables.CombineError) as caught:
+            combine_tables.combine(
+                spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+                account=None,
+            )
+        return str(caught.value)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    words = refused("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = refused("fork")
+
+    assert words.startswith("Readings: the files could not be read as parquet ("), words
+    assert not any(folder in words for folder in (str(tmp_path), os.path.realpath(tmp_path), "read-inbox")), words
+    assert through_the_sandbox == words
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.combine")]
+
+
+def test_a_json_lines_files_rows_are_read_into_parts_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """A JSON Lines file is read through ``/read``, a read for each part,
+    into the Parquet parts the backend writes with isolation off, in line
+    order, and the lines it skipped are counted the same, by the number of
+    their line in the file: a line that is not JSON, and a line longer than
+    a line may be."""
+    from utk_curio.backend.app.discovery.application import json_lines
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setattr(json_lines, "ROWS_PER_PART", 2)
+    monkeypatch.setattr(json_lines, "MAX_LINE_BYTES", 64)
+    path = tmp_path / "source" / "log.jsonl"
+    path.parent.mkdir()
+    path.write_text(
+        '{"n": 1}\n{"n": 2, "tag": "x"}\n{"n":\n{"n": "' + "y" * 80 + '"}\n{"n": 3.5}\n', encoding="utf-8",
+    )
+
+    def read(name):
+        work = tmp_path / name
+        work.mkdir()
+        skipped = json_lines.Skipped()
+        parts = json_lines.read(path, "logs/log.jsonl", {}, work, "part-000001", skipped, account=None)
+        return [(part.name, part.read_bytes()) for part in parts], skipped.note(), skipped.rows
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = read("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = read("fork")
+
+    assert [name for name, _bytes in made[0]] == ["part-000001-00001.parquet", "part-000001-00002.parquet"]
+    assert made[1:] == (
+        "2 of 5 lines skipped: 1 not JSON (first at line 3 of logs/log.jsonl); "
+        "1 longer than 64 bytes (first at line 4 of logs/log.jsonl)", 3,
+    )
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.json_lines")] * 2
+
+
 def test_a_layer_groups_zip_is_written_by_the_sandbox(client, user_and_token, tmp_path, monkeypatch, sandbox_calls):
     """A layer group's Export is written through ``/read``, the zip it gives
     with isolation off."""

@@ -62,7 +62,8 @@ MAX_COLUMNS = 256
 MAX_PATH_CHARS = 256
 MAX_NAME_CHARS = 128
 
-#: Columns a combined table uses while it is made (``combine_tables``) start so.
+#: Columns a combined table uses while it is made (``combine.combine_tables``)
+#: start so.
 RESERVED_PREFIX = "__curio_"
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")

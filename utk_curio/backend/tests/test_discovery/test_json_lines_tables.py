@@ -271,14 +271,37 @@ class TestReadingAFileInParts:
 
     def test_a_cancelled_add_stops_reading(self, tmp_path, monkeypatch):
         from utk_curio.backend.app.discovery.application.storage_acquire import Cancelled
-        from utk_curio.backend.app.discovery.domain import json_rows
 
-        monkeypatch.setattr(json_lines, "LINES_PER_CHECK", 2)
+        asked = []
+        monkeypatch.setattr(json_lines.reads, "read", lambda *args, **kwargs: asked.append(args))
         path = tmp_path / "a.jsonl"
         path.write_text(jsonl(*({"n": n} for n in range(5))), encoding="utf-8")
         with pytest.raises(Cancelled):
-            json_lines.read(path, "a.jsonl", json_rows.read_options({}), tmp_path, "part", json_lines.Skipped(),
+            json_lines.read(path, "a.jsonl", {}, tmp_path, "part", json_lines.Skipped(), account=None,
                             cancelled=lambda: True)
+        assert asked == [] and not list(tmp_path.glob("part*")), "the cancelled add read the file"
+
+    def test_an_add_cancelled_after_a_part_reads_no_further_part(self, tmp_path, monkeypatch):
+        from utk_curio.backend.app.discovery.application.storage_acquire import Cancelled
+
+        monkeypatch.setattr(json_lines, "ROWS_PER_PART", 2)
+        asked = []
+        real = json_lines.reads.read
+
+        def recording(kind, *args, **kwargs):
+            asked.append(kind)
+            return real(kind, *args, **kwargs)
+
+        monkeypatch.setattr(json_lines.reads, "read", recording)
+        looks = iter([False, True])
+        path = tmp_path / "a.jsonl"
+        path.write_text(jsonl(*({"n": n} for n in range(5))), encoding="utf-8")
+        with pytest.raises(Cancelled):
+            json_lines.read(path, "a.jsonl", {}, tmp_path, "part", json_lines.Skipped(), account=None,
+                            cancelled=lambda: next(looks))
+        assert asked == ["discovery.json_lines"]
+        assert [part.name for part in tmp_path.glob("part*")] == ["part-00001.parquet"]
+        assert pd.read_parquet(tmp_path / "part-00001.parquet")["n"].tolist() == [0, 1]
 
 
 class TestFromABucket:

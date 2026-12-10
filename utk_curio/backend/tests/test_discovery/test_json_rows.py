@@ -1,4 +1,4 @@
-"""How a JSON Lines table's lines become rows (``domain/json_rows.py``): the
+"""How a JSON Lines table's lines become rows (``sandbox/reads/json_rows.py``): the
 options a manifest declares, the paths they name, and what each line gives,
 or why it gives none. The real lines are cut, byte for byte, from SAGE-IDOT's
 detections on data.urbantk.org (``data/sage-idot-lines.jsonl``)."""
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from utk_curio.backend.app.discovery.domain import json_rows as R
+from utk_curio.sandbox.reads import json_rows as R
 
 LINES = (Path(__file__).resolve().parent / "data" / "sage-idot-lines.jsonl").read_bytes().split(b"\n")
 

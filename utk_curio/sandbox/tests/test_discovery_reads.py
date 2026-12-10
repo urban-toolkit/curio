@@ -243,3 +243,76 @@ def test_a_collections_metadata_table_is_read_in_a_readers_process(read_children
     assert made == made_here
     assert asked == ["discovery.metadata"], f"the backend asked the sandbox for {asked}"
     assert read_children.reads() == ["discovery.metadata"], "no child joined the table"
+
+
+def test_a_sources_table_files_are_combined_in_a_readers_process(read_children, monkeypatch):
+    """With isolation on, a source's CSV files are read and combined in one
+    child, into the table made with isolation off: this process reads none
+    of the files."""
+    from utk_curio.backend.app.discovery.application import combine_tables
+    from utk_curio.backend.tests.test_datasets.test_reads_in_the_sandbox import _table_files
+    from utk_curio.sandbox.reads import combine
+    from utk_curio.sandbox.tests.test_confined_reads import _the_backend_asks_this_sandbox
+
+    spec, files = _table_files(read_children.folder / "source", {
+        "north/2024-01-02.csv": "t;value\n1;0.5\n2;0.75\n",
+        "east/2024-01-01.csv": "t;value;unit\n1;3;mm\n",
+    })
+
+    def combined(name):
+        work = read_children.folder / name
+        work.mkdir()
+        made = combine_tables.combine(
+            spec, files, stage=lambda found, _into, _index: found.path, tmp=work, dest=work / "combined.parquet",
+            account=None,
+        )
+        return made.rows, made.columns, made.path.read_bytes()
+
+    made_here = _made_with_isolation_off(monkeypatch, lambda: combined("off"))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    asked = _the_backend_asks_this_sandbox(monkeypatch)
+    combined_here = _calls_of(combine, "combine_tables", monkeypatch)
+
+    made = combined("on")
+
+    assert combined_here == [], "this process combined the files"
+    assert made[:2] == (3, ("t", "value", "unit", "sensor", "day", "source_file"))
+    assert made == made_here
+    assert asked == ["discovery.combine"], f"the backend asked the sandbox for {asked}"
+    assert read_children.reads() == ["discovery.combine"], "no child combined the files"
+
+
+def test_a_json_lines_files_parts_are_read_in_readers_processes(read_children, monkeypatch):
+    """With isolation on, each Parquet part of a JSON Lines file's rows is
+    read in a child of its own, into the parts made with isolation off: this
+    process reads none of the file's lines."""
+    from utk_curio.backend.app.discovery.application import json_lines
+    from utk_curio.sandbox.reads import json_lines as json_lines_read
+    from utk_curio.sandbox.tests.test_confined_reads import _the_backend_asks_this_sandbox
+
+    monkeypatch.setattr(json_lines, "ROWS_PER_PART", 2)
+    folder = read_children.folder / "source"
+    folder.mkdir()
+    path = folder / "log.jsonl"
+    path.write_text('{"n": 1}\n{"n": 2}\n{"n":\n{"n": 3, "tag": "x"}\n', encoding="utf-8")
+
+    def read(name):
+        work = read_children.folder / name
+        work.mkdir()
+        skipped = json_lines.Skipped()
+        parts = json_lines.read(path, "logs/log.jsonl", {}, work, "part", skipped, account=None)
+        return [(part.name, part.read_bytes()) for part in parts], skipped.note(), skipped.rows
+
+    made_here = _made_with_isolation_off(monkeypatch, lambda: read("off"))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    asked = _the_backend_asks_this_sandbox(monkeypatch)
+    read_here = _calls_of(json_lines_read, "part", monkeypatch)
+
+    made = read("on")
+
+    assert read_here == [], "this process read the file's lines"
+    assert [name for name, _bytes in made[0]] == ["part-00001.parquet", "part-00002.parquet"]
+    assert made[1:] == ("1 of 4 lines skipped: 1 not JSON (first at line 3 of logs/log.jsonl)", 3)
+    assert made == made_here
+    assert asked == ["discovery.json_lines"] * 2, f"the backend asked the sandbox for {asked}"
+    assert read_children.reads() == ["discovery.json_lines"] * 2, "each part was not read in a child of its own"
