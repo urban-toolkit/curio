@@ -537,8 +537,8 @@ The dataset stays in your Data Catalog and in any other dataflow using it.`) +
       const title = datasetDisplayTitle(dataset);
       // A layer group's card deletes each of its layers with the call a
       // single dataset's Delete makes, one after another (`deletedIds`). The
-      // first that does not go stops the rest; those deleted before it leave
-      // this dataflow and the listing all the same.
+      // first that does not go stops the rest; those deleted before it still
+      // leave this dataflow's refs, and the listing is read again.
       const gone: string[] = [];
       const removedFrom = new Set<string>();
       const forgetGone = () => {
