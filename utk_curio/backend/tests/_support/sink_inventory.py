@@ -207,6 +207,8 @@ REASONS = {
         "writes byte counts by cache key only",
     ('discovery/application/cache_collection.py', '_open_part', 'os.fdopen(fd, "wb")'):
         "a collection file's bytes, through CredentialedTransport.download, a choke, or a mount",
+    ('discovery/application/index_collection.py', '_table_file', 'target.open("wb")'):
+        "a metadata table's bytes, through CredentialedTransport.download, a choke, or a mount",
     ('discovery/application/jobs.py', 'JobStore.cancel', 'job.stage_message = "Cancelling…"'):
         "a fixed word",
     ('discovery/application/media.py', '_render', 'os.fdopen(fd, "wb")'):
@@ -233,6 +235,8 @@ REASONS = {
         "made into the header sent only by CredentialedTransport.json_get, get_page and download, chokes",
     ('discovery/infrastructure/credentials.py', 'key_rows', 'deployment_key(m.auth)'):
         "tests that the operator set a key; its value goes nowhere",
+    ('discovery/infrastructure/parquet_area.py', '_written', 'path.write_bytes(data)'):
+        "bytes of a remote Parquet file through CredentialedTransport.download, a choke",
     ('discovery/providers/google_streetview.py', 'GoogleStreetViewService.load', 'part.open("wb")'):
         "image bytes through CredentialedTransport.download, a choke",
     ('discovery/providers/mapillary.py', 'MapillaryService._download', 'part.open("wb")'):
