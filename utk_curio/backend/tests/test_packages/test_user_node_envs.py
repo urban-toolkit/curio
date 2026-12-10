@@ -920,14 +920,14 @@ class TestAnOverlayWhoseLockCannotBeTaken:
         from utk_curio.backend.app.packages.repositories.store import package_dir
 
         remove_from_account = TestRemoveFromAccountTakesBackTheLibrariesOnlyItAskedFor._remove_from_account
-        user_key, token = _the_account_of(user_and_token)
+        user_key, bearer = _the_account_of(user_and_token)
         manifest = install_package(user_key, manifest_dict(
             "ai.test.tidy", python_deps={"curio-prune-probe": ">=1.0"})).manifest
         provisioning.provision_python_deps(user_key, manifest.dir_name, manifest)
         assert "curio-prune-probe" in pip_that_installs, "the install never ran pip"
         lock = _no_lock_can_be_taken_on_a_packages_overlay(user_key, manifest.dir_name)
 
-        refused = remove_from_account(client, token, manifest.dir_name)
+        refused = remove_from_account(client, bearer, manifest.dir_name)
 
         assert refused.status_code == 503, refused.get_data(as_text=True)
         assert refused.get_json()["error"].startswith(
@@ -937,7 +937,7 @@ class TestAnOverlayWhoseLockCannotBeTaken:
         assert uninstall_calls == []
 
         lock.rmdir()
-        removed = remove_from_account(client, token, manifest.dir_name)
+        removed = remove_from_account(client, bearer, manifest.dir_name)
 
         assert removed.status_code == 204, removed.get_data(as_text=True)
         assert not package_dir(user_key, manifest.dir_name).exists()
@@ -967,8 +967,8 @@ class TestAnOverlayWhoseLockCannotBeTaken:
         assert uninstall_calls == []
 
         lock.rmdir()
-        _, token = _the_account_of(user_and_token)
-        removed = remove_from_account(client, token, manifest.dir_name)
+        _, bearer = _the_account_of(user_and_token)
+        removed = remove_from_account(client, bearer, manifest.dir_name)
 
         assert removed.status_code == 204, removed.get_data(as_text=True)
         assert not package_dir(user_key, manifest.dir_name).exists()
@@ -1005,6 +1005,40 @@ class TestAnOverlayWhoseLockCannotBeTaken:
         assert left == {}
         assert not package_dir("guest", manifest.dir_name).exists()
         assert uninstall_calls == [("host", ["curio-prune-probe"], None)]
+
+
+class TestAnOverlayFolderThatCannotBeMade:
+    """A file where a package's dependency overlay belongs fails the
+    overlay's build as pip failing does, ``PipInstallError``
+    (``backend_runtime.build_overlay``): the catalog's add of a package with
+    a backend part takes back its copy."""
+
+    def test_a_store_install_takes_back_the_copy_it_made(
+        self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        """Its add fails as one whose dependencies failed, saying why, its
+        copy in the store is taken back, and pip is not run."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        manifest = manifest_dict("ai.test.no-overlay-folder", python_deps={"humanize": ""})
+        manifest["permissions"] = ["server-code"]
+        manifest["backend"] = {"entry": "backend/handler.py",
+                               "handlers": [{"name": "word-count", "timeoutClass": "quick"}]}
+        dir_name = _a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest, extra_files={
+            "backend/handler.py": b"def _count(payload):\n    return {}\nHANDLERS = {'word-count': _count}\n",
+        })
+        overlay = rt.overlay_dir_for("7", dir_name)
+        overlay.parent.mkdir(parents=True)
+        overlay.write_text("not a folder\n", encoding="utf-8")
+
+        with pytest.raises(PackageServiceError, match="its dependencies failed: the folder of this package's "
+                                                      "dependency overlay could not be made: "):
+            store_install.install_to_store("7", dir_name)
+
+        assert not package_dir("7", dir_name).exists(), "the package's copy stayed in the store"
+        assert pip_calls == []
 
 
 @pytest.fixture

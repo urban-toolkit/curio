@@ -385,8 +385,10 @@ def build_overlay(user_key: str, dir_name: str, deps: dict,
     emptying the overlay's folder or of making it, as where a file or a link
     to a folder stands in its place: an Apply then puts back the version it
     replaced and rolls back its journal (``test_build_promotion.py``'s
-    ``TestPipAtApply``). What the rest of the build raises goes on as it
-    is."""
+    ``TestPipAtApply``, with a file and with a link), and a store install
+    with a file there takes back its copy (``test_user_node_envs.py``'s
+    ``TestAnOverlayFolderThatCannotBeMade``). What the rest of the build
+    raises goes on as it is."""
     overlay = overlay_dir_for(user_key, dir_name)
     with contextlib.ExitStack() as held:
         try:

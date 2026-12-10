@@ -338,8 +338,8 @@ class TestPipAtApply:
         (``backend_runtime.build_overlay``), with a file, or a link to a folder
         elsewhere, where the overlay's folder belongs: the build can neither
         empty that folder nor make it. 502, the prior version restored and the
-        journal rolled back (``promotion._compensate``), pip installs nothing,
-        and the folder the link names keeps its file."""
+        journal rolled back (``promotion._compensate``), pip not run, and the
+        folder the link names keeps its file."""
         from utk_curio.backend.app.packages.infrastructure import backend_runtime
         from utk_curio.backend.app.packages.infrastructure import pip_runner
 
