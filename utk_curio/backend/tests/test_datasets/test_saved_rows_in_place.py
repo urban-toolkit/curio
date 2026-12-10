@@ -145,7 +145,7 @@ def _a_parquet_output(data):
 
 def _footer_bytes(data):
     """How many bytes the footer of the Parquet file *data* holds."""
-    from utk_curio.sandbox.reads import saved_rows
+    from utk_curio.sandbox.util import saved_rows
 
     with open(data, "rb") as handle:
         return saved_rows.footer_length(handle)
@@ -156,7 +156,7 @@ def _text_group_bytes(data):
     once read, as its footer tells it."""
     import pyarrow.parquet as pq
 
-    from utk_curio.sandbox.reads import saved_rows
+    from utk_curio.sandbox.util import saved_rows
 
     return saved_rows.text_group_bytes(pq.read_metadata(data), {"frame", "cell"})
 
@@ -183,7 +183,7 @@ def test_a_parquet_output_at_a_cap_is_read_here_and_past_it_by_a_read(app, tmp_p
     ``media.refs``, and the backend reads none of its rows. Both name the
     same run's folder and the same collection's file."""
     from utk_curio.backend.app.datasets.install import media_records
-    from utk_curio.sandbox.reads import saved_rows
+    from utk_curio.sandbox.util import saved_rows
 
     data = _a_parquet_output(_output(tmp_path, "rows.parquet"))
     at = CAPS[cap](data)

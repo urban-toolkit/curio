@@ -191,15 +191,16 @@ def _encoded_columns(path, *, capped) -> set:
     none, or one that cannot be read or does not parse. With *capped*, a
     sidecar past :data:`MAX_SIDECAR_BYTES` raises :class:`PastTheCaps`
     unparsed."""
+    most = MAX_SIDECAR_BYTES + 1 if capped else -1
     try:
         with open(str(path) + DECODE_SIDECAR_SUFFIX, "rb") as handle:
-            raw = handle.read(MAX_SIDECAR_BYTES + 1) if capped else handle.read()
+            raw = handle.read(most)
     except OSError:
         return set()
     if capped and len(raw) > MAX_SIDECAR_BYTES:
         raise PastTheCaps(f"its decode sidecar is past {MAX_SIDECAR_BYTES} bytes")
     try:
-        payload = json.loads(raw.decode("utf-8"))
+        payload = json.loads(raw)
     except ValueError:
         return set()
     named = payload.get("encoded_object_columns") if isinstance(payload, dict) else None

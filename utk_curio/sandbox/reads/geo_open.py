@@ -21,7 +21,7 @@ process.
 
 The JSON of a node's list or dict output is parsed by ``util/parsers.py``
 and by the JSON reads of ``reads/kinds.py``, a saved output's rows the read
-``media.refs`` reads among them (``reads/saved_rows.py``), each after
+``media.refs`` reads among them (``util/saved_rows.py``), each after
 :func:`require` of the kind ``json``, and, up to 1 MiB, by
 ``util/staging.py`` to tell an
 outputs wrapper (``staging.WRAPPER_PARSED_HERE``). A GeoJSON dataset the

@@ -639,7 +639,7 @@ def point_paths_at(data_file: Path, target_key: str, *, account=FOR_THE_REQUEST)
     wrote when it cannot be opened now (``reads.made_file_opened_now``), are
     refused as a read that cannot be made now, 503 ``runner-unavailable``."""
     from utk_curio.backend.app import reads
-    from utk_curio.sandbox.reads import saved_rows
+    from utk_curio.sandbox.util import saved_rows
 
     if data_file.suffix.lower() != ".parquet" or not data_file.is_file():
         return False

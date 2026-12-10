@@ -709,7 +709,8 @@ def media_refs(values, options, folder):
     time (``saved_rows.refs_in_parquet``), answered as ``saved_rows.named``
     groups them, ``{folders, files}``. A file that does not read as its
     format is refused as :func:`_the_files_own_answer` says."""
-    from utk_curio.sandbox.reads import ReadRefused, saved_rows
+    from utk_curio.sandbox.reads import ReadRefused
+    from utk_curio.sandbox.util import saved_rows
 
     fmt = options.get("format")
     if fmt not in ("json", "parquet"):
@@ -733,7 +734,8 @@ def carry_paths(values, options, folder):
     false}`` with no file. A table that cannot be read is refused as
     :func:`_the_files_own_answer` says; a file of its own it cannot write,
     503 (``reads.written_now``)."""
-    from utk_curio.sandbox.reads import ReadRefused, saved_rows, written_now
+    from utk_curio.sandbox.reads import ReadRefused, written_now
+    from utk_curio.sandbox.util import saved_rows
 
     kept_folder = options.get("keptFolder")
     if not isinstance(kept_folder, str) or not os.path.isabs(kept_folder):

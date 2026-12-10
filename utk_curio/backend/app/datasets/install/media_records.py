@@ -13,7 +13,7 @@ folders nothing else names (``datasets/application/mutations.py``). The record
 is a file of the dataset's folder, so every copy of the dataset carries it
 (``datasets/install/copy.py``), and it goes with that folder.
 
-The rows are read here only within the caps of ``sandbox/reads/saved_rows.py``:
+The rows are read here only within the caps of ``sandbox/util/saved_rows.py``:
 a Parquet file's footer, a row group's text and its decode sidecar, and a JSON
 file whose bytes cannot name a media URL. Past them the read ``media.refs``
 reads them (:func:`named_in_file`).
@@ -69,7 +69,7 @@ def named_in_file(data_path, *, account=FOR_THE_REQUEST) -> Named:
     be read for a reason of its own names none, and the log says so."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
-    from utk_curio.sandbox.reads import saved_rows
+    from utk_curio.sandbox.util import saved_rows
 
     path = Path(data_path)
     suffix = path.suffix.lower()

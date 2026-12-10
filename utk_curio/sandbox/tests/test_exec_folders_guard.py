@@ -227,7 +227,7 @@ ALLOWED = {
     ("sandbox/reads/__init__.py", "_read_in_a_child"): (
         1, "has a read's folder made, and names it for the read",
     ),
-    ("sandbox/reads/saved_rows.py", "path_in"): (
+    ("sandbox/util/saved_rows.py", "path_in"): (
         1, "names a run's file in an account's media folder for its node, in the rows of that account's copy",
     ),
 }

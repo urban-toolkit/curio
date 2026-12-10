@@ -154,7 +154,7 @@ def test_a_saved_outputs_media_urls_are_read_in_a_child(read_children, monkeypat
     import pyarrow.parquet as pq
 
     from utk_curio.backend.app.datasets.install import media_records
-    from utk_curio.sandbox.reads import saved_rows
+    from utk_curio.sandbox.util import saved_rows
 
     rows = [{"image": URL, "note": MARKER}] + [{"image": None, "note": f"{at:07d}"} for at in range(ROWS - 1)]
     if fmt == "json":
