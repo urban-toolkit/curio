@@ -599,8 +599,11 @@ jobs:
             test -s "$listed/e2e.json"
           fi
           if [ "$BACKEND" = true ]; then
-            # The container writes as root; the listing is handed back.
+            # The container writes as root; the listing is handed back. In the
+            # image, as the unit job: its parts are split after the place's
+            # deselection (tests/places.py).
             docker run --rm --entrypoint bash -e CURIO_TESTS -e OWNER="$(id -u):$(id -g)" \
+              -e CURIO_TEST_PLACE=image \
               -e CURIO_LIST_PARTS=/listed/unit.json -v "$listed:/listed" "$IMAGE" -c \
               'bash scripts/test.sh --backend-only --use-existing --skip-setup; chown -R "$OWNER" /listed' || true
             test -s "$listed/unit.json"
@@ -1266,10 +1269,11 @@ jobs:
       # and as a node in an isolated child, as the system account of an account, under seccomp
       # at the deploy's budget (test_cuda_isolated.py), and the tiny SAM 3 Track Objects runs
       # twice in each of torch's modes, each mode in a process of its own, whose two runs must
-      # agree (test_cuda_sam3.py); only -m cuda selects them. After the e2e
-      # tests, so a failure here never hides theirs, and their browsers have
-      # let go of the GPU's memory by then. Its JUnit joins this job's results,
-      # which ci-report's every-test-ran check reads.
+      # agree (test_cuda_sam3.py); only -m cuda selects them (tests/places.py).
+      # After the e2e tests, so a failure here never hides theirs, and their
+      # browsers have let go of the GPU's memory by then. Its JUnit and its
+      # record of what it deselected join this job's results, which ci-report's
+      # every-test-ran check reads.
       - name: 🧮 Run a model on this runner's GPU through CUDA
         if: ${{ !cancelled() && steps.stack_healthy.outcome == 'success' }}
         shell: bash
@@ -1277,11 +1281,12 @@ jobs:
           set -uo pipefail
           docker compose -p curio-ci exec -T curio nvidia-smi
           status=0
-          docker compose -p curio-ci exec -T curio python -m pytest \
+          docker compose -p curio-ci exec -T -e CURIO_TEST_PLACE=image curio python -m pytest \
             utk_curio/sandbox/tests/test_cuda_mlp.py utk_curio/sandbox/tests/test_cuda_torch.py \
             utk_curio/sandbox/tests/test_cuda_isolated.py utk_curio/sandbox/tests/test_cuda_sam3.py \
             -m cuda -v -s --junitxml=/app/.curio/ci-report/cuda.xml || status=$?
           cp .curio/ci-report/cuda.xml ci-report/cuda.xml || status=1
+          cp .curio/ci-report/cuda.deselected.json ci-report/cuda.deselected.json || status=1
           # Every CUDA test passed, both GPU runs among them: an -m expression
           # that selected none would leave nothing to fail.
           python3 -c '
@@ -1417,6 +1422,10 @@ jobs:
       # JUnit is written inside the container, onto the .curio bind mount: the
       # directory is the container's (root-owned), so the host cannot create it.
       # --skip-setup: the image's build already ran curio.py setup.
+      # CURIO_TEST_PLACE=image: the image ships no checkout around utk_curio/,
+      # so the tests that need one, the preview runner, the exec-user stack or
+      # a GPU are deselected (tests/places.py), each recorded beside the JUnit
+      # in <name>.deselected.json for ci-report, never skipped.
       - name: 🧪 Run the ${{ matrix.name }} unit tests
         if: env.CURIO_CI_HOLDS == 'true'
         # A part holds a sixth of the suite's test time: 72.8 minutes on arcade
@@ -1432,6 +1441,7 @@ jobs:
           if [ -n "${CURIO_TESTS:-}" ]; then extra+=(--allow-empty); fi
           bash scripts/ci_repeat.sh docker compose -p curio-ci exec -T \
             -e CURIO_UNIT_PART="${{ matrix.part }}" \
+            -e CURIO_TEST_PLACE=image \
             -e "CURIO_TESTS=${CURIO_TESTS:-}" \
             -e PYTEST_ADDOPTS=--junitxml=/app/.curio/ci-report/${{ matrix.name }}{run}.xml curio \
             bash scripts/test.sh --${{ matrix.suite }}-only --use-existing --skip-setup "${extra[@]}"
@@ -1444,6 +1454,8 @@ jobs:
           path: |
             .curio/ci-report/${{ matrix.name }}.xml
             .curio/ci-report/${{ matrix.name }}.run*.xml
+            .curio/ci-report/${{ matrix.name }}.deselected.json
+            .curio/ci-report/${{ matrix.name }}.run*.deselected.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -1962,18 +1974,20 @@ jobs:
           python-version: "3.12"
 
       # Only pytest. The suite talks to the sandbox and the backend over HTTP
-      # and imports nothing from the project, deliberately.
+      # and imports nothing from the project, deliberately; the plugin its
+      # conftest registers (tests/places.py) is standard library and pytest.
       - name: 📦 Install pytest
         run: python -m pip install --quiet "pytest==9.0.3"
 
-      # Every test in that module skips when CURIO_LIVE_SANDBOX_URL is unset, so
-      # require that something actually passed.
+      # Every test there is marked exec_user_stack, which a run without
+      # CURIO_LIVE_SANDBOX_URL deselects (tests/places.py), so require it, and
+      # that something actually passed.
       - name: 🔒 Assert the isolation boundary holds under an execution user
         shell: bash
         run: |
           set -euo pipefail
           test -n "${CURIO_LIVE_SANDBOX_URL:-}" \
-            || { echo "::error::CURIO_LIVE_SANDBOX_URL is unset, so the whole suite would skip" >&2; exit 1; }
+            || { echo "::error::CURIO_LIVE_SANDBOX_URL is unset, so the run would deselect the whole suite" >&2; exit 1; }
           mkdir -p ci-report
           python -m pytest utk_curio/sandbox/tests/live -v -ra \
             --junitxml=ci-report/exec-user.xml | tee exec-user-pytest.txt
@@ -2005,10 +2019,11 @@ jobs:
 
   # The reference preview runner (utk_curio/tools/preview_runner.py) renders a
   # built behavior bundle in a real headless Chromium, through the package
-  # builder's bounded worker. Its tests need Chromium, React's UMD build and
-  # esbuild on a Linux host, run by an ordinary user as a deployment runs it,
-  # and no GPU or stack: the unit container has no browser, so there they skip.
-  # CURIO_REQUIRE_PREVIEW_RUNNER=1 fails them instead.
+  # builder's bounded worker. Its tests, marked preview_runner, need Chromium,
+  # React's UMD build and esbuild on a Linux host, run by an ordinary user as a
+  # deployment runs it, and no GPU or stack: the unit container has no browser,
+  # so the unit job deselects them (tests/places.py), and here a missing tool
+  # fails them.
   preview-runner:
     # pick-runners only for its tested_by: on a fork PR, where pick-runners
     # skips, this job still runs (!cancelled(), and the output reads empty).
@@ -2022,8 +2037,6 @@ jobs:
       !inputs.tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      CURIO_REQUIRE_PREVIEW_RUNNER: "1"
     steps:
       - name: 📥 Checkout repository
         uses: actions/checkout@v6
@@ -2069,14 +2082,13 @@ jobs:
           python -m pytest utk_curio/backend/tests/test_packages/test_reference_preview_runner.py \
             -v -ra --junitxml=ci-report/preview-runner.xml
 
-      # These read the Dockerfile, MANIFEST.in, the CI compose files and .nvmrc,
-      # which the image does not ship, so in the unit job they skip. Here is
-      # the checkout, and CURIO_REQUIRE_CHECKOUT=1 fails a missing file.
+      # These read the Dockerfile, MANIFEST.in, the CI compose files and .nvmrc.
+      # The image ships no Dockerfile, compose files or .nvmrc, so the unit job
+      # deselects the tests marked checkout (tests/places.py). Here is the
+      # checkout, where a missing file fails its test.
       - name: 🧪 Run the packaging checks that need the checkout
         if: ${{ !cancelled() }}
         shell: bash
-        env:
-          CURIO_REQUIRE_CHECKOUT: "1"
         run: |
           set -euo pipefail
           tests=utk_curio/backend/tests
@@ -2706,12 +2718,13 @@ jobs:
   # jobs' baselines into one reminted-baselines artifact to review and commit,
   # and on any other run their candidates into candidate-baselines.
   #
-  # And it checks that no e2e test skipped, on whichever runner the split put
-  # it. That every test is collected on exactly one runner is a unit test
-  # (test_e2e_runner_split.py); what only a run can show is a skip after all:
-  # require_webgpu fails a test the browser gives no WebGPU adapter, a
-  # needs_parallel test fails its setup in a run of one shard, and
-  # ci_never_run.py's e2e skip check covers anything left.
+  # And it checks that no test skipped, in any job that sends its results, an
+  # e2e test on whichever runner the split put it. That every e2e test is
+  # collected on exactly one runner is a unit test (test_e2e_runner_split.py);
+  # what only a run can show is a skip after all: require_webgpu fails a test
+  # the browser gives no WebGPU adapter, a needs_parallel test fails its setup
+  # in a run of one shard, and ci_never_run.py's skip check covers anything
+  # left, beside its check that a test some job deselected ran in another.
   ci-report:
     needs: [pick-runners, test-gpu, unit, jest, e2e-desktop, test-isolated, test-exec-user, preview-runner, bucket-mounts, test-desktop-stress]
     if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' }}

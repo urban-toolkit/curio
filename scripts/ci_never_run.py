@@ -10,21 +10,24 @@ it, and so on. A test that no job ran was checked nowhere, however green the
 run looks. This reads every job's results (JUnit, and Jest's JSON) and lists
 the tests no job ran.
 
-An e2e job deselects the tests its stack cannot run (the markers and -m rule
-of utk_curio/backend/tests/test_frontend/stacks.py) and writes, beside its
-JUnit, every test it deselected and why: e2e.xml's record is
-e2e.deselected.json. A test no job ran is one some job skipped, or one every
-e2e job deselected while at least one of them gave only reasons of the stack
-(a marker, the GPU or CPU runner, another part). A test every job deselected
-for a reason outside every CI run (NOT_APPLICABLE: a root opt-in mark, a
-workflow its test does not name, a pick) is outside the check, as a test no
-job collects is. It exits 1:
+A job deselects the tests it cannot run and writes, beside its JUnit, every
+test it deselected and why: an e2e job by the kind of stack it is against
+(the markers and -m rule of utk_curio/backend/tests/test_frontend/stacks.py),
+whose e2e.xml's record is e2e.deselected.json, and every other pytest run by
+where it is (utk_curio/backend/tests/places.py), as unit-backend-3's
+backend-3.deselected.json. A record speaks for the tests of its own suite:
+an e2e record (e2e*.deselected.json) for the e2e tests, every other record for
+every other test. A test no job ran is one some job skipped, or one every job
+that collected it deselected while at least one of them gave only reasons of
+its own (a marker, the GPU or CPU runner, another part). A test every job
+deselected for a reason outside every CI run (NOT_APPLICABLE: a root opt-in
+mark, a workflow its test does not name, a pick) is outside the check, as a
+test no job collects is. It exits 1:
 
-1. for an e2e job that sent JUnit results without that record;
-2. for an e2e test that skipped or xfailed in any job that sends its JUnit to
-   the report (test-gpu-stress's browser tier sends none, and no skip call is
-   left under test_frontend, so nothing skips there today): an e2e test is
-   deselected where its stack cannot run it, and fails where it runs;
+1. for an e2e job's e2e JUnit, or a unit job's JUnit, without that record;
+2. for any test that skipped or xfailed in any job that sends its results to
+   the report, Jest's among them (test-gpu-stress's browser tier sends none):
+   a test is deselected where its job cannot run it, and fails where it runs;
 3. for a test that ran in no job and is not in KNOWN.
 
 KNOWN holds the tests that still run nowhere, each under the reason it gives.
@@ -55,7 +58,7 @@ e2e-desktop-3 to e2e-desktop-11, or from unit-backend-1 to unit-backend-4, is
 no difference. Only each job's first run is read, not the .runN files of a
 `repeat` dispatch. It exits 1 when any list has an entry. A test the before
 run skipped and the after run's same job deselected by a marker is not in
-list 1: it is listed apart, as what a stack that cannot run a test does now.
+list 1: it is listed apart, as what a job that cannot run a test does now.
 """
 
 from __future__ import annotations
@@ -90,16 +93,12 @@ KNOWN = {
     # A stack started with --no-project (CURIO_E2E_STACK=no-project, stacks.py).
     f"{_E2E}test_no_project_menu::test_file_menu_has_no_orphan_divider_in_no_project_mode[chromium]",
     f"{_E2E}test_no_project_menu::test_file_menu_hides_project_entries_in_no_project_mode[chromium]",
-    # A platform without fork isolation, and Windows.
-    "utk_curio.sandbox.tests.test_isolation_fallback.TestExecStillWorksWhenIsolationIsUnavailable"
-    "::test_requesting_fork_on_an_unsupported_platform_still_runs_the_node",
-    "utk_curio.sandbox.tests.test_isolation_hardening.TestWindowsIsANoop::test_harden_reports_that_it_skipped",
 }
 
-#: The record of the tests an e2e run deselected, beside its JUnit (stacks.py).
+#: The record of the tests a run deselected, beside its JUnit (selection.py).
 RECORD = ".deselected.json"
 
-#: Deselection reasons outside every CI run, as stacks.py's NOT_APPLICABLE
+#: Deselection reasons outside every CI run, as selection.py's NOT_APPLICABLE
 #: names them: the root conftest's opt-in marks (video, examples, live_eval),
 #: a test_workflows test's workflow it does not name, and a pick of an opt-in
 #: suite's recordings.
@@ -202,43 +201,73 @@ def is_e2e_job(job: str) -> bool:
     return job in ("test-gpu", "test-isolated") or job.startswith("e2e-desktop-")
 
 
-def deselections(root: Path, first_run_only: bool = False):
-    """(job, test id, reasons) for every test an e2e run recorded as deselected.
+def is_e2e_test(test: str) -> bool:
+    """Whether the test of id *test* is an e2e test (stacks.py judges those)."""
+    return test.startswith(_E2E)
 
-    Only an e2e job's records count: a record another job's results hold (a
-    collection a unit test made with the job's --junitxml, say) says nothing
-    of where a test runs.
+
+def is_jest_test(test: str) -> bool:
+    """Whether the test of id *test* is a Jest test, named by its file's path."""
+    return "/" in test.partition("::")[0]
+
+
+def deselections(root: Path, first_run_only: bool = False):
+    """(job, test id, reasons) for every test a run recorded as deselected.
+
+    A record speaks for the tests of its own suite: an e2e run's record
+    (e2e*.deselected.json, stacks.py) for the e2e tests, any other
+    (places.py) for every other test. An entry of the other suite's, as a
+    collection a test made with its job's --junitxml would write, says
+    nothing of where that test runs.
     """
     for path in sorted(root.glob(f"ci-inputs-*/*{RECORD}")):
-        if first_run_only and REPEAT_RUN.search(path.name[:-len(RECORD)]):
+        stem = path.name[:-len(RECORD)]
+        if first_run_only and REPEAT_RUN.search(stem):
             continue
         job = path.parent.name[len("ci-inputs-"):]
-        if not is_e2e_job(job):
-            continue
+        e2e = stem.startswith("e2e")
         try:
             recorded = json.loads(path.read_text(encoding="utf-8")).get("deselected") or {}
         except (ValueError, OSError):
             continue
         for test, reasons in recorded.items():
-            yield job, test, list(reasons)
+            if is_e2e_test(test) == e2e:
+                yield job, test, list(reasons)
 
 
 def unrecorded(root: Path, jobs) -> list[str]:
-    """The e2e jobs among *jobs* whose e2e JUnit has no record beside it."""
+    """The JUnit files among *jobs*' results that have no record beside them:
+    an e2e job's e2e*.xml (stacks.py), and every one of a unit job's
+    (places.py), which deselects the tests only other jobs can run."""
     missing = []
     for job in jobs:
-        if not is_e2e_job(job):
+        if is_e2e_job(job):
+            pattern = "e2e*.xml"
+        elif job.startswith("unit-"):
+            pattern = "*.xml"
+        else:
             continue
-        for junit in sorted((root / f"ci-inputs-{job}").glob("e2e*.xml")):
+        for junit in sorted((root / f"ci-inputs-{job}").glob(pattern)):
             if not junit.with_name(f"{junit.stem}{RECORD}").is_file():
                 missing.append(f"{job}/{junit.name}")
     return missing
 
 
-def e2e_skips(seen) -> list[tuple[str, str, str]]:
-    """(test, job, reason) for every e2e test a job skipped or xfailed."""
-    return sorted((test, job, reason) for test, entry in seen.items() if test.startswith(_E2E)
+def skips(seen) -> list[tuple[str, str, str]]:
+    """(test, job, reason) for every test a job skipped or xfailed, Jest's among them."""
+    return sorted((test, job, reason) for test, entry in seen.items()
                   for job, reason in entry["skipped"].items())
+
+
+def never_skipped(test: str) -> str:
+    """What becomes of *test* where it cannot run, for the error a skip of it is."""
+    if is_e2e_test(test):
+        return ("an e2e test is deselected where its stack cannot run it, and fails where it "
+                "runs, never skipped (stacks.py)")
+    if is_jest_test(test):
+        return "a Jest test passes or fails, never skipped"
+    return ("a test is deselected where its place cannot run it, and fails where it runs, "
+            "never skipped (places.py)")
 
 
 def never_ran(seen, deselected) -> dict[str, dict[str, str]]:
@@ -356,7 +385,7 @@ def print_comparison(before: Path, after: Path) -> int:
             print(f"   {run}: [{kind}] {test} in {', '.join(jobs)}")
     if found["deselected"]:
         print(f"\nNot a difference: {len(found['deselected'])} test(s) skipped before, "
-              "deselected by a marker after (stacks.py)")
+              "deselected by a marker after (stacks.py, places.py)")
         for (kind, test), reason, reasons in found["deselected"]:
             print(f"   [{kind}] {test}: skipped ({reason}) -> deselected ({', '.join(reasons)})")
     differences = len(only) + len(found["outcome"]) + len(found["reason"]) + len(found["moved"])
@@ -382,14 +411,14 @@ def main(argv) -> int:
 
     failed = False
     for name in unrecorded(root, jobs):
-        print(f"::error::{name} has no {RECORD} beside it (stacks.py): the tests that job "
+        print(f"::error::{name} has no {RECORD} beside it (selection.py): the tests that job "
               "deselected cannot be told from tests no job runs")
         failed = True
     seen = outcomes(root)
-    skips = e2e_skips(seen)
-    for test, job, reason in skips:
-        print(f"::error::{test} skipped in {job} ({reason}): an e2e test is deselected where its "
-              "stack cannot run it, and fails where it runs, never skipped (stacks.py)")
+    skipped = skips(seen)
+    for test, job, reason in skipped:
+        print(f"::error::{test} skipped in {job} ({reason}): {never_skipped(test)}")
+    e2e = sum(1 for test, _, _ in skipped if is_e2e_test(test))
     deselected = defaultdict(dict)
     for job, test, reasons in deselections(root):
         deselected[test][job] = reasons
@@ -408,9 +437,13 @@ def main(argv) -> int:
         print(f"{len(unknown)} test(s) ran in no job. Make each one run in a job "
               "that can run it, or delete it.")
         failed = True
-    if skips:
-        print(f"{len(skips)} e2e skip(s). Mark the test with what its stack needs, or make it "
+    if e2e:
+        print(f"{e2e} e2e skip(s). Mark the test with what its stack needs, or make it "
               "fail (utk_curio/backend/tests/test_frontend/stacks.py).")
+        failed = True
+    if len(skipped) > e2e:
+        print(f"{len(skipped) - e2e} other skip(s). Mark the test with what its job needs, or make "
+              "it fail (utk_curio/backend/tests/places.py); a Jest test passes or fails.")
         failed = True
     if failed:
         return 1
