@@ -305,41 +305,29 @@ def _serialize_parquet_for_export(path: Path) -> tuple[bytes, str, str]:
     sees in the preview, so a GeoDataFrame round-trips to GeoJSON and a plain
     DataFrame to CSV.
 
-    A GeoParquet file's GeoJSON is written by the read ``geo.geojson``
-    (``backend/app/reads.py``): by the sandbox, in a process of its own,
-    when isolation is on; a read that cannot be made now raises its
-    refusal, 503 (:func:`_geojson_of`). One geopandas does not read as
-    geospatial data, such as one with no *active* geometry column, is
-    ordinary tabular data, whose CSV is made in memory.
+    Both are written by the read ``geo.geojson`` (``backend/app/reads.py``,
+    ``kinds.geo_geojson``), which reads the file: by the sandbox, in a
+    process of its own, when isolation is on; a read that cannot be made now
+    raises its refusal, 503 (:func:`_export_of`). One geopandas does not
+    read as geospatial data, such as one with no *active* geometry column,
+    is ordinary tabular data, written as CSV.
 
     Returns ``(payload_bytes, extension, mimetype)``.
     """
-    import pandas as pd
-
-    from utk_curio.sandbox.util.parsers import parquet_is_geo, restore_parquet_sidecar
-
-    if parquet_is_geo(path):
-        geojson = _geojson_of(path)
-        if geojson is not None:
-            return geojson, ".geojson", "application/geo+json"
-
-    from utk_curio.sandbox.util.exports import write_csv
-
-    # A table Curio stored keeps its index (codec._index_as_stored): its
-    # levels are columns of the CSV, as the preview shows them.
-    frame = pd.read_parquet(path)
-    frame = restore_parquet_sidecar(frame, path)
-    return write_csv(frame).encode("utf-8"), ".csv", "text/csv"
+    geo, payload = _export_of(path)
+    if geo:
+        return payload, ".geojson", "application/geo+json"
+    return payload, ".csv", "text/csv"
 
 
-def _geojson_of(path: Path) -> bytes | None:
-    """The GeoJSON the read ``geo.geojson`` writes of the GeoParquet file at
-    *path*, or None when it answers that geopandas reads no geospatial data
-    there. The folder it is written to is this process's own: one it cannot
-    make, for any reason, is refused as a read that cannot be made now, 503
-    ``runner-unavailable`` (``reads._made_here``), and so is the GeoJSON
-    when it cannot be opened now to be read back
-    (``reads.made_file_opened_now``)."""
+def _export_of(path: Path) -> tuple[bool, bytes]:
+    """``(geo, payload)``: the file the read ``geo.geojson`` writes of the
+    Parquet file at *path*, its GeoJSON when it answers that geopandas reads
+    geospatial data there (*geo*), else its CSV. The folder it is written to
+    is this process's own: one it cannot make, for any reason, is refused as
+    a read that cannot be made now, 503 ``runner-unavailable``
+    (``reads._made_here``), and so is the file when it cannot be opened now
+    to be read back (``reads.made_file_opened_now``)."""
     import shutil
     import tempfile
 
@@ -348,12 +336,10 @@ def _geojson_of(path: Path) -> bytes | None:
     with reads._made_here("Could not make a folder for this read"):
         folder = Path(tempfile.mkdtemp(prefix="curio-export-"))
     try:
-        target = folder / "export.geojson"
+        target = folder / "export"
         answer = reads.read("geo.geojson", [path], into=target)
-        if not (isinstance(answer, dict) and answer.get("geo")):
-            return None
         with reads.made_file_opened_now():
-            return target.read_bytes()
+            return bool(isinstance(answer, dict) and answer.get("geo")), target.read_bytes()
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 

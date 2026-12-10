@@ -17,6 +17,28 @@ def _write_dataset(tmp_path, monkeypatch):
     return tmp_path / filename
 
 
+#: The isolation each Export below is made with: off, or on, where the read
+#: that writes it (``geo.geojson``) is asked of the sandbox's ``/read``.
+ISOLATION = pytest.mark.parametrize("isolation", ["off", "on"])
+
+
+def _exported(path, monkeypatch, isolation):
+    """``(payload, extension, mimetype)`` of the Export of the Parquet file
+    at *path* (``listing._serialize_parquet_for_export``), with isolation
+    off, or on, each ``/read`` the backend asks the sandbox for answered by
+    its route in this process (``_support/sandbox_reads.py``)."""
+    from utk_curio.backend.app.datasets.application.listing import _serialize_parquet_for_export
+    from utk_curio.backend.tests._support import sandbox_reads
+
+    with monkeypatch.context() as inside:
+        if isolation == "on":
+            inside.setenv("CURIO_ISOLATION", "fork")
+            sandbox_reads.answered_here(inside)
+        else:
+            inside.delenv("CURIO_ISOLATION", raising=False)
+        return _serialize_parquet_for_export(path)
+
+
 def test_preview_decodes_object_columns(tmp_path, monkeypatch):
     from utk_curio.sandbox.util.tabular_preview import load_parquet_frame
 
@@ -27,13 +49,10 @@ def test_preview_decodes_object_columns(tmp_path, monkeypatch):
     assert frame["tags"].tolist()[1] == ["x", "y"]
 
 
-def test_export_csv_decodes_object_columns(tmp_path, monkeypatch):
-    from utk_curio.backend.app.datasets.application.listing import (
-        _serialize_parquet_for_export,
-    )
-
+@ISOLATION
+def test_export_csv_decodes_object_columns(tmp_path, monkeypatch, isolation):
     path = _write_dataset(tmp_path, monkeypatch)
-    payload, ext, _mime = _serialize_parquet_for_export(path)
+    payload, ext, _mime = _exported(path, monkeypatch, isolation)
     assert ext == ".csv"
     text = payload.decode("utf-8")
     # The dict cell must not appear double-quoted/JSON-escaped as "{""k"":""v""}".
@@ -62,27 +81,22 @@ def test_the_preview_shows_the_index_of_a_saved_table(tmp_path, monkeypatch):
     assert rows == [{"borough": "Bronx", "n": 4}, {"borough": "Queens", "n": 2}]
 
 
-def test_the_export_writes_the_index_of_a_saved_table(tmp_path, monkeypatch):
+@ISOLATION
+def test_the_export_writes_the_index_of_a_saved_table(tmp_path, monkeypatch, isolation):
     """The CSV export writes the index's levels under the names that the
     preview shows."""
-    from utk_curio.backend.app.datasets.application.listing import (
-        _serialize_parquet_for_export,
-    )
-
-    payload, ext, _mime = _serialize_parquet_for_export(_saved_by_borough(tmp_path, monkeypatch))
+    payload, ext, _mime = _exported(_saved_by_borough(tmp_path, monkeypatch), monkeypatch, isolation)
 
     assert ext == ".csv"
     assert payload.decode("utf-8") == "borough,n\nBronx,4\nQueens,2\n"
 
 
-def test_the_export_of_a_saved_pivot_table_has_one_header_row(tmp_path, monkeypatch):
+@ISOLATION
+def test_the_export_of_a_saved_pivot_table_has_one_header_row(tmp_path, monkeypatch, isolation):
     """The labels of a ``pivot_table`` read back as a ``MultiIndex``, and
     pandas writes a header row for each level of it: the catalog's download
     gave ``pd.read_csv`` three rows for one. The CSV names each column as
     the preview shows it."""
-    from utk_curio.backend.app.datasets.application.listing import (
-        _serialize_parquet_for_export,
-    )
     from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
 
     monkeypatch.setattr(parsers, "_shared_data_dir", lambda: tmp_path)
@@ -90,7 +104,7 @@ def test_the_export_of_a_saved_pivot_table_has_one_header_row(tmp_path, monkeypa
     pivot = trips.pivot_table(index="borough", columns="year", values=["value"], aggfunc="sum")
     path = tmp_path / parsers.save_dataset_parquet(pivot, "dataframe")
 
-    payload, _ext, _mime = _serialize_parquet_for_export(path)
+    payload, _ext, _mime = _exported(path, monkeypatch, isolation)
     _rows, _total, parsed = preview_parquet_file(path, row_limit=10)
 
     assert payload.decode("utf-8") == 'borough,"(\'value\', 2023)","(\'value\', 2024)"\nBronx,1,2\n'
@@ -176,6 +190,36 @@ def test_the_first_rows_of_a_json_dataset_whose_read_cannot_be_made_now_are_its_
     monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
     with pytest.raises(ReadRefused) as refused:
         DatasetPreviewService().first_rows(path, "json", limit=2, account=None)
+
+    assert (refused.value.status, refused.value.code, str(refused.value)) == (
+        503, "runner-unavailable", f"Could not make a folder for this read: {os.strerror(errno.ENOSPC)}",
+    )
+
+
+def test_the_first_rows_of_a_parquet_dataset_whose_read_cannot_be_made_now_are_its_refusal(tmp_path, monkeypatch):
+    """The first rows of a Parquet dataset whose read cannot be made now,
+    here as the folder its rows are written to cannot be made, are not rows
+    it holds none of: the read's refusal is raised, 503
+    ``runner-unavailable`` in its words, for the caller to tell."""
+    import errno
+    import os
+    import tempfile
+
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+    from utk_curio.sandbox.reads import ReadRefused
+
+    path = tmp_path / "counts.parquet"
+    pd.DataFrame({"area": ["Loop", "Pilsen"], "count": [1, 2]}).to_parquet(path)
+    real_mkdtemp = tempfile.mkdtemp
+
+    def mkdtemp(*args, **kwargs):
+        if kwargs.get("prefix") == "curio-preview-":
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return real_mkdtemp(*args, **kwargs)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
+    with pytest.raises(ReadRefused) as refused:
+        DatasetPreviewService().first_rows(path, "parquet", limit=2, account=None)
 
     assert (refused.value.status, refused.value.code, str(refused.value)) == (
         503, "runner-unavailable", f"Could not make a folder for this read: {os.strerror(errno.ENOSPC)}",
@@ -559,14 +603,12 @@ def _installed(frame):
     return dataset_dir("1", result.manifest.dir_name) / result.manifest.data_file
 
 
-def test_an_installed_table_keeps_its_index(app):
+@ISOLATION
+def test_an_installed_table_keeps_its_index(app, monkeypatch, isolation):
     """A node's output, installed in the Data Catalog as a run installs it.
     The preview shows the index, the CSV export writes it, and
     ``curio_load_data`` gives it back as the index, labels whose text is
     the same (``1`` and ``"1"``) among them."""
-    from utk_curio.backend.app.datasets.application.listing import (
-        _serialize_parquet_for_export,
-    )
     from utk_curio.sandbox.util.catalog_helpers import read_dataset
     from utk_curio.sandbox.util.tabular_preview import preview_parquet_file
 
@@ -575,7 +617,7 @@ def test_an_installed_table_keeps_its_index(app):
 
     _rows, _total, parsed = preview_parquet_file(path, row_limit=10)
     assert parsed["columns"] == ["borough", "n"]
-    payload, _ext, _mime = _serialize_parquet_for_export(path)
+    payload, _ext, _mime = _exported(path, monkeypatch, isolation)
     assert payload.decode("utf-8") == "borough,n\nBronx,4\nQueens,2\n"
     assert read_dataset(str(path), "parquet").loc["Bronx", "n"] == 4
 
@@ -743,7 +785,8 @@ def test_the_preview_reads_a_geoparquet_whose_geo_key_is_in_its_footer_alone_as_
     ]
 
 
-def test_export_geojson_sends_an_infinity_as_null(tmp_path, monkeypatch):
+@ISOLATION
+def test_export_geojson_sends_an_infinity_as_null(tmp_path, monkeypatch, isolation):
     """A GeoJSON download holds valid JSON, as the preview does: an infinite
     property, in a cell and in a list a cell holds, goes as null, and a
     geometry with an infinite coordinate goes as a null geometry. The text
@@ -752,10 +795,6 @@ def test_export_geojson_sends_an_infinity_as_null(tmp_path, monkeypatch):
 
     import geopandas as gpd
     from shapely.geometry import Point
-
-    from utk_curio.backend.app.datasets.application.listing import (
-        _serialize_parquet_for_export,
-    )
 
     monkeypatch.setattr(parsers, "_shared_data_dir", lambda: tmp_path)
     frame = gpd.GeoDataFrame({
@@ -767,7 +806,7 @@ def test_export_geojson_sends_an_infinity_as_null(tmp_path, monkeypatch):
     filename = parsers.save_dataset_parquet(frame, "geodataframe")
     assert filename is not None
 
-    payload, ext, _mime = _serialize_parquet_for_export(tmp_path / filename)
+    payload, ext, _mime = _exported(tmp_path / filename, monkeypatch, isolation)
 
     assert ext == ".geojson"
 

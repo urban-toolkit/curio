@@ -241,7 +241,7 @@ def geoparquet_frame(path):
 def parquet_is_geo(path) -> bool:
     """Whether the Parquet file at *path* is GeoParquet, by its key alone
     (``tabular_preview.is_geoparquet``); a file pyarrow cannot read is not.
-    The backend asks it of a file whose preview or Export a read makes."""
+    Export's read asks it of the file it exports (``kinds.geo_geojson``)."""
     import pyarrow.parquet as pq
 
     from utk_curio.sandbox.util.tabular_preview import is_geoparquet

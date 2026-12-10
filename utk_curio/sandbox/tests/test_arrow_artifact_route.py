@@ -940,7 +940,7 @@ class NoColumnsTest(ArrowRouteTestCase):
         table with no columns gave it none (``to_dict(orient='records')``),
         so ``input_0.length`` said 0 for 3 rows. It gets an empty record for
         each row, as the agents' sample of its first rows does
-        (``preview._first_parquet_rows``)."""
+        (``tabular_preview.first_parquet_rows``)."""
         from utk_curio.sandbox.util.js_inputs import to_js_value as _to_js_value
 
         for label, (frame, rows) in self.tables().items():

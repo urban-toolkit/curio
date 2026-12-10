@@ -921,9 +921,9 @@ class CatalogListing:
         holds the zip open. A live output is read only if the caller may read
         it, as a single one is.
 
-        A GeoParquet dataset's GeoJSON or a zip whose read cannot be made
-        now (``reads.ReadRefused``, 503) is refused with that status, in the
-        refusal's words, which the route answers.
+        A Parquet dataset's GeoJSON or CSV, or a zip, whose read cannot be
+        made now (``reads.ReadRefused``, 503) is refused with that status, in
+        the refusal's words, which the route answers.
         """
         from utk_curio.backend.app.datasets.application import bundle_export
 

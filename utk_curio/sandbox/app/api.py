@@ -1521,7 +1521,7 @@ def _hosted_guests_run(user_key) -> bool:
 
 #: The reads the backend asks this sandbox for (``backend/app/reads.py``).
 BACKEND_READS = frozenset({
-    "dataset.extent", "bundle.zip", "geo.preview", "json.preview", "geo.geojson",
+    "dataset.extent", "bundle.zip", "geo.preview", "json.preview", "parquet.first_rows", "geo.geojson",
     "import.gpkg", "import.osm_pbf", "import.shapefile", "discovery.combine", "discovery.area",
 })
 #: The reads the backend asks this sandbox for of files it takes open, each

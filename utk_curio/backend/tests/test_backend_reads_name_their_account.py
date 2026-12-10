@@ -96,8 +96,8 @@ BY_URL = {
 REQUEST_SERVED = {
     "utk_curio.backend.app.datasets.application.bundle_export._zip_target":
         "the Data Catalog's Export of a bundle, a layer group or a live output",
-    "utk_curio.backend.app.datasets.application.export._geojson_of":
-        "the Data Catalog's Export of a GeoParquet file as GeoJSON",
+    "utk_curio.backend.app.datasets.application.export._export_of":
+        "the Data Catalog's Export of a Parquet file as GeoJSON or CSV",
     "utk_curio.backend.app.datasets.application.extent.dataset_extent":
         "the Data Catalog's extent of a dataset",
     "utk_curio.backend.app.datasets.application.preview.DatasetPreviewService.preview":
@@ -637,6 +637,7 @@ def test_the_scan_finds_the_relays_a_read_goes_through():
         "utk_curio.backend.app.discovery.application.index_collection.build_rows",
         "utk_curio.backend.app.datasets.application.preview._json_page",
         "utk_curio.backend.app.datasets.application.preview._geo_page",
+        "utk_curio.backend.app.datasets.application.preview._first_rows_page",
         "utk_curio.backend.app.datasets.application.preview.DatasetPreviewService._preview_json",
         "utk_curio.backend.app.datasets.application.preview.DatasetPreviewService._preview_parquet",
     } <= relays

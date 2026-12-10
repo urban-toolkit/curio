@@ -1359,7 +1359,7 @@ def level_holds_labels(parquet_file, column):
     that keeps an index level there as JSON text, holds index labels alone:
     what :func:`_decoded_level` decides of all its values, decided without
     holding them. The agents' first rows of a dataset
-    (``preview._first_parquet_rows``) and the JSON route's read of a stored
+    (``tabular_preview.first_parquet_rows``) and the JSON route's read of a stored
     table's first rows (``parsers.load_tabular_preview_from_duckdb``) ask
     this, and keep the level as its JSON text when it is False, as a reader
     of the whole level does.
