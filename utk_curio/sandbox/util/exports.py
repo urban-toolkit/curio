@@ -148,10 +148,12 @@ def write_csv(frame, path=None):
     return flat.to_csv(path, index=bool(names), index_label=names or None)
 
 
-def write(data, path: str) -> None:
+def write(data, path: str, *, opened=None) -> None:
     """Write *data* to *path*, in the format its kind is written in. A tuple,
     list or dict that holds a table or a raster is a zip of its parts
-    (``bundle_zip``)."""
+    (``bundle_zip``). A GeoTIFF on disk is copied from its file, which
+    *opened* opens, given its path, when given (a zip's part,
+    ``bundle_zip.Part``)."""
     from utk_curio.sandbox.util import bundle_zip
     from utk_curio.sandbox.util.codec import _json_safe_value, detect_kind
 
@@ -169,7 +171,11 @@ def write(data, path: str) -> None:
         # A GeoTIFF already is the file; any other raster (a VRT, a window)
         # is written out as one.
         if getattr(data, "driver", None) == "GTiff" and os.path.isfile(str(data.name)):
-            shutil.copyfile(data.name, path)
+            if opened is None:
+                shutil.copyfile(data.name, path)
+                return
+            with opened(data.name) as source, open(path, "wb") as target:
+                shutil.copyfileobj(source, target, 1024 * 1024)
             return
         from utk_curio.sandbox.reads import geo_open
 

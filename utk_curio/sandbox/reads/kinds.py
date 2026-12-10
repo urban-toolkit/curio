@@ -208,8 +208,9 @@ def bundle_zip(values, options, folder):
     error of their write that carries its number refuses the read 503
     (``reads.written_now``), while an error of a part's read keeps the
     answer of the file it reads (``reads.refusal_of``). A GeoTIFF part is
-    copied from its file as the zip is written: an error of that copy
-    counts as the zip's."""
+    copied from its file as the zip is written: an error of that file's
+    open keeps the answer of the file, and one of the copy from it, once
+    open, counts as the zip's."""
     import dataclasses
     import functools
     import zlib
@@ -245,6 +246,10 @@ def bundle_zip(values, options, folder):
         except OSError as exc:
             raise ReadRefused(**refusal_of(exc)) from exc
 
+    def its_file(name):
+        # The open of a GeoTIFF part's file, as its read is.
+        return its_own(functools.partial(open, name, "rb"))
+
     parts_of = {"saved": lambda: zips.saved_bundle_parts(values[0]), "layers": layers, "live": live}.get(options.get("of"))
     if parts_of is None:
         raise ReadRefused(400, "unknown-zip", f"there is no zip of {options.get('of')!r}")
@@ -252,7 +257,8 @@ def bundle_zip(values, options, folder):
         held_in, parts = parts_of()
         with written_now():
             zips.write_zip(os.path.join(folder, ZIP_FILE), held_in, [
-                part if part.read is None else dataclasses.replace(part, read=functools.partial(its_own, part.read))
+                part if part.read is None
+                else dataclasses.replace(part, read=functools.partial(its_own, part.read), opened=its_file)
                 for part in parts
             ])
     except json_zlib.JsonTooLarge as exc:

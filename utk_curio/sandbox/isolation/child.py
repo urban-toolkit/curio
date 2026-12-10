@@ -68,6 +68,11 @@ from utk_curio.sandbox.util.user_code import compile_user_code
 
 RESULT_FILENAME = "result.json"
 
+#: The status a read's child exits with when it cannot write its result
+#: (:func:`write_result`), for an error that carries its number: the read is
+#: refused as one that cannot be made now (``runner.execute_read``).
+RESULT_NOT_WRITTEN = 5
+
 # How far RLIMIT_CPU's hard limit sits above its soft one, in CPU-seconds. The
 # kernel sends SIGXCPU at the soft limit and SIGKILL at the hard one, checking
 # the hard one first: with the two equal, a node that ran out of CPU time was
@@ -1054,7 +1059,16 @@ def main(request, namespace_factory, *, uid=None, gid=None, require_seccomp=Fals
             manifest = run_read(read, scratch_dir)
         else:
             manifest = run_node(request, namespace_factory)
-        write_result(manifest, scratch_dir)
+        try:
+            write_result(manifest, scratch_dir)
+        except OSError as unwritten:
+            if not isinstance(read, dict) or unwritten.errno is None:
+                raise
+            # A read's result is its own: one it cannot write says nothing of
+            # the files it read. The sandbox log says why.
+            with contextlib.suppress(Exception):
+                print(f"[read] its result could not be written: {unwritten}", file=sys.stderr, flush=True)
+            os._exit(RESULT_NOT_WRITTEN)
     # Whatever escapes the run, a node's sys.exit() included, ends the child
     # here: nothing below a fork may run the zygote's code.
     except BaseException:

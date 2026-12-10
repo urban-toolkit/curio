@@ -27,12 +27,14 @@ that cannot be opened for a reason of its own 404, while a node run's is
 left out of its mapping; with isolation off, such a read whose open of its
 file cannot be made now is refused 503, while any other error of that open
 keeps its answer, and a read whose kind cannot write a file or a folder of
-its own is refused 503, while an error of a zip's part's read keeps the
-answer of its file, and a write made inside GDAL or DuckDB the answer its
-error gives. The tests from
+its own is refused 503, while an error of a zip's part's read, or of the
+open of a GeoTIFF it copies, keeps the answer of its file, and a write made
+inside GDAL or DuckDB the answer its error gives; a read whose bytes it was
+handed cannot be written is refused 503, with isolation on or off, and so
+is one whose process cannot write its result. The tests from
 test_a_route_that_would_open_a_raster_itself_answers_an_error to
-test_a_write_made_inside_gdal_or_duckdb_keeps_the_answer_its_error_gives_with_isolation_off
-need no zygote.
+test_a_read_whose_process_cannot_write_its_result_is_refused_503 need no
+zygote.
 
 The last tests take each route that reads a node's list or dict output: with
 isolation on, none parses any of it in the server's own process, and each
@@ -1879,6 +1881,70 @@ def test_a_zip_whose_part_cannot_be_read_keeps_the_answer_of_its_file_with_isola
         assert answered == (503, "runner-unavailable", f"trees.csv could not be opened now: {os.strerror(number)}")
 
 
+def _a_layer_group_of_a_geotiff(folder):
+    """A layer group of one layer, a GeoTIFF, ``cells.tif``, which its zip
+    holds as it is, copied from its file: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    return [reads.file(_cells_tif(folder / "cells.tif"))], {
+        "of": "layers", "layers": [{"name": "cells", "format": "geotiff"}],
+    }
+
+
+@pytest.mark.parametrize("where, error", [("its-open", "EIO"), ("its-copy", "ENOSPC")])
+def test_a_zips_geotiff_keeps_the_answer_of_its_file_at_its_open_and_is_the_zips_write_as_it_is_copied_with_isolation_off(
+    workspace, monkeypatch, where, error,
+):
+    """With isolation off, a zip that holds a GeoTIFF as it is copies it from
+    its file as the zip is written. An error of that file's open keeps the
+    answer of the file, 500 with the error for an input or output error;
+    one of the copy, once the file is open, is the zip's own write, 503
+    ``runner-unavailable``, as each of its writes is."""
+    import builtins
+    import errno
+    import io
+    import shutil
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import kinds
+    from utk_curio.sandbox.util import exports
+
+    number = getattr(errno, error)
+    monkeypatch.setattr(api, "_isolation_state", False)
+    inputs, options = _a_layer_group_of_a_geotiff(workspace)
+    named = os.path.realpath(workspace / "cells.tif")
+
+    class Unwritten(io.BytesIO):
+        def write(self, _data):
+            raise OSError(number, os.strerror(number))
+
+    def opened(path, mode="r", *args, **kwargs):
+        if isinstance(path, (str, os.PathLike)):
+            real = os.path.realpath(path)
+            if where == "its-open" and real == named and "r" in mode:
+                raise OSError(number, os.strerror(number), os.fspath(path))
+            if where == "its-copy" and real != named and os.path.basename(real) == "cells.tif" and "w" in mode:
+                return Unwritten()
+        return builtins.open(path, mode, *args, **kwargs)
+
+    # Each module's own name is looked up before the builtin: the GeoTIFF's
+    # open and its copy's, made by the read or by shutil.
+    monkeypatch.setattr(kinds, "open", opened, raising=False)
+    monkeypatch.setattr(exports, "open", opened, raising=False)
+    monkeypatch.setattr(shutil, "open", opened, raising=False)
+    with pytest.raises(reads.ReadRefused) as refused:
+        reads.read("bundle.zip", inputs, options)
+
+    answered = (refused.value.status, refused.value.code, str(refused.value))
+    if where == "its-open":
+        assert answered == (500, "OSError", f"[Errno {number}] {os.strerror(number)}: 'cells.tif'")
+    else:
+        assert answered == (
+            503, "runner-unavailable", f"What this read made could not be written now: {os.strerror(number)}",
+        )
+
+
 def _a_layer_group_of_a_raster(folder):
     """A layer group of one layer, a raster whose cells come from another
     GeoTIFF (:data:`LAYER`), which its zip holds as a GeoTIFF GDAL writes:
@@ -1943,6 +2009,90 @@ def test_a_write_made_inside_gdal_or_duckdb_keeps_the_answer_its_error_gives_wit
         reads.read(kind, inputs, options)
 
     assert (refused.value.status, refused.value.code, str(refused.value)) == expected
+
+
+@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+@pytest.mark.parametrize("isolation", ["off", "on"])
+def test_the_bytes_a_read_is_handed_that_cannot_be_written_refuse_it_503(workspace, monkeypatch, isolation, error):
+    """The bytes a read is handed, which no file holds, are written into the
+    read's own folder as a file of their own, with isolation on before its
+    process is made, as with it off. A write of theirs that fails, out of
+    room or for an input or output error, refuses the read as one that
+    cannot be made now, 503 ``runner-unavailable``, in words that say so and
+    why: the file is the read's own, and asking again can write it."""
+    import builtins
+    import errno
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.isolation import runner
+
+    number = getattr(errno, error)
+    monkeypatch.setattr(api, "_isolation_state", False)
+
+    def opened(path, mode="r", *args, **kwargs):
+        if isinstance(path, (str, os.PathLike)) and os.fspath(path).endswith(".bytes") and "x" in mode:
+            raise OSError(number, os.strerror(number), os.fspath(path))
+        return builtins.open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(reads, "open", opened, raising=False)
+    config = None if isolation == "off" else runner.IsolationConfig(
+        socket_path=str(workspace / "exec.sock"), limits={}, wall_timeout=5,
+    )
+    with pytest.raises(reads.ReadRefused) as refused:
+        reads.read("js.result", *_a_javascript_nodes_result_line(workspace), isolation=config)
+
+    assert (refused.value.status, refused.value.code, str(refused.value)) == (
+        503, "runner-unavailable", f"The bytes this read was handed could not be written now: {os.strerror(number)}",
+    )
+
+
+@pytest.mark.parametrize("error", ["ENOSPC", "EIO"])
+def test_a_read_whose_process_cannot_write_its_result_is_refused_503(workspace, monkeypatch, error):
+    """With isolation on, a read whose process cannot write its result, out
+    of room or for an input or output error, is refused as a read that
+    cannot be made now, 503 ``runner-unavailable``, in words that say so:
+    the result is the read's own, and asking again later can make it. The
+    read's process runs here, as the zygote's child does once confined, and
+    the status it exits with is the one the zygote reports."""
+    import builtins
+    import errno
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.isolation import child, runner, supervisor
+
+    number = getattr(errno, error)
+    statuses = []
+
+    def exited(status):
+        statuses.append(status)
+        raise SystemExit(status)
+
+    def opened(path, mode="r", *args, **kwargs):
+        named = isinstance(path, (str, os.PathLike)) and os.path.basename(os.fspath(path))
+        if named and named.startswith(child.RESULT_FILENAME) and "w" in mode:
+            raise OSError(number, os.strerror(number), os.fspath(path))
+        return builtins.open(path, mode, *args, **kwargs)
+
+    def run(self, request, *, wall_timeout, descriptors=()):
+        with pytest.raises(SystemExit):
+            child.main(request, dict)
+        return statuses[0], None, False
+
+    monkeypatch.setattr(child, "confine", lambda **_kwargs: None)
+    monkeypatch.setattr(child, "point_numba_at_scratch", lambda _folder: None)
+    monkeypatch.setattr(child, "run_read", lambda _read, _folder: {"ok": True, "json": {}, "files": []})
+    monkeypatch.setattr(child, "open", opened, raising=False)
+    monkeypatch.setattr(os, "_exit", exited)
+    monkeypatch.setattr(supervisor.ZygoteClient, "run", run)
+    config = runner.IsolationConfig(socket_path=str(workspace / "exec.sock"), limits={}, wall_timeout=5)
+
+    with pytest.raises(reads.ReadRefused) as refused:
+        reads.read("js.result", *_a_javascript_nodes_result_line(workspace), isolation=config)
+
+    assert (refused.value.status, refused.value.code, str(refused.value)) == (
+        503, "runner-unavailable", "This read's result could not be written now.",
+    )
 
 
 # ---------------------------------------------------------------------------

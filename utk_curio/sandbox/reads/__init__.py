@@ -24,9 +24,10 @@ cannot be taken open now (:func:`held_file`; :data:`CANNOT_OPEN_NOW`: out
 of open files or memory, or a bucket's mount gone), or whose kind meets
 such an error as it opens a file, raised with its number, as Python and
 Arrow raise one (:func:`refusal_of`), or meets any error that carries its
-number as it writes a file of its own (:func:`written_now`), with
-isolation on as with it off, and with isolation on, one whose process is
-not made or not confined, or whose result cannot be opened now. A route
+number as it writes a file of its own, the bytes it was handed among them
+(:func:`written_now`), with isolation on as with it off, and with isolation
+on, one whose process is not made, not confined or cannot write its result,
+or whose result cannot be opened now. A route
 that sends a file a read made answers so too when it cannot open that file
 now (``api._streamed``). GDAL's and DuckDB's errors carry no number: an
 open or a write made inside them answers as its error says, 422 for a
@@ -601,9 +602,11 @@ def _loaded(item, folder, slot):
 def _write_bytes_file(data, folder, slot) -> str:
     """The name of the file that holds the bytes *data* a read was handed
     (:func:`bytes_file`) as its *slot*, written into the read's own
-    *folder*, a name no other file there has."""
+    *folder*, a name no other file there has. The file is the read's own:
+    an error of its write that carries its number refuses the read 503
+    (:func:`written_now`)."""
     name = f"{slot}.bytes"
-    with open(os.path.join(folder, name), "xb") as handle:
+    with written_now("The bytes this read was handed"), open(os.path.join(folder, name), "xb") as handle:
         handle.write(data)
     return name
 
@@ -617,8 +620,9 @@ def _read_in_a_child(kind, inputs, options, config, identity) -> ReadResult:
     (:func:`_child_identity`), the system account of the account it is made
     for where each account runs as one of its own, else None. A read whose
     folder or process cannot be made, whose process the sandbox could not
-    confine (the death :data:`READ_DEATH_WORDS` calls ``refused``), or whose
-    result cannot be opened now (:func:`read_result`), is refused 503
+    confine (the death :data:`READ_DEATH_WORDS` calls ``refused``) or could
+    not write its result (:data:`RESULT_NOT_WRITTEN_WORDS`), or whose result
+    cannot be opened now (:func:`read_result`), is refused 503
     ``runner-unavailable`` in words that say why: it cannot be made now, and
     asking again later can make it."""
     from utk_curio.sandbox.isolation import protocol, runner, supervisor
@@ -654,7 +658,7 @@ def _read_in_a_child(kind, inputs, options, config, identity) -> ReadResult:
             raise ReadRefused(
                 503, "runner-unavailable", f"This read could not be made in a process of its own: {exc}",
             ) from exc
-        if died == READ_DEATH_WORDS["refused"]:
+        if died in (READ_DEATH_WORDS["refused"], RESULT_NOT_WRITTEN_WORDS):
             raise ReadRefused(503, "runner-unavailable", died)
         if died is not None:
             raise ReadStopped(died)
@@ -749,6 +753,12 @@ READ_DEATH_WORDS = {
     "exit": "This read ended with status {exit_code} without a result.",
     "unknown": "This read ended without a result.",
 }
+
+#: What a read whose child could not write its result answers
+#: (``child.RESULT_NOT_WRITTEN``, ``runner.execute_read``): refused 503
+#: ``runner-unavailable`` (:func:`_read_in_a_child`), since the result is the
+#: read's own, and asking again later can make it.
+RESULT_NOT_WRITTEN_WORDS = "This read's result could not be written now."
 
 
 # ---------------------------------------------------------------------------
