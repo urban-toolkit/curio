@@ -70,7 +70,9 @@ class MediaUnavailable(DiscoveryError):
 class DrawingUnavailable(DiscoveryError):
     """A picture that cannot be drawn now: the read that draws it could not
     be asked for, or could not be made; or a file that cannot be opened now
-    to be served itself (:func:`_looked_up_now`)."""
+    to be served itself (:func:`_looked_up_now`); or a file of a bucket
+    whose mount is down, for its picture or itself
+    (:attr:`Located.mount_down`)."""
 
     status = 503
 
@@ -137,6 +139,10 @@ class Located:
     #: derived: the store whose media folder holds it, and the folders and
     #: the name below that folder, by which it is opened (:func:`_open_held`).
     held: tuple[str, tuple[str, ...]] | None = None
+    #: Whether :attr:`problem` is a bucket's mount that is down, which the
+    #: server looks at again: a file it refuses for it answers 503
+    #: (:class:`DrawingUnavailable`), not 415.
+    mount_down: bool = False
 
 
 def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None, to_draw: bool = False) -> Located:
@@ -157,7 +163,12 @@ def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None, t
     (``DiscoveryService.collection``) has its cached files read from that
     store's media folder, and nothing else of it. A bucket this deployment
     mounts is read in place (``S3Storage.local_path``), and its copies cached
-    before are not read, also while its mount is down. A file in a media
+    before are not read, also while its mount is down, when a file of it
+    answers 503 in words that say why (:class:`DrawingUnavailable`), but for
+    the thumbnail of an image or a raster, which is fetched
+    (:func:`_held_source`; ``test_bucket_mounts_read_in_place.py``'s
+    ``test_a_collection_added_before_says_why_wherever_its_files_are_read``).
+    A file in a media
     folder is found there by descriptor, following no link: one that is a
     link, or anything else that is not a regular file, is not found. A
     look-up there that cannot be made now answers 503, in words that say the
@@ -192,7 +203,8 @@ def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None, t
             f"{row.relpath} cannot be read now: {mount.reason}" if mount.state == "down"
             else f"{row.relpath} was not found in its bucket"
         )
-        return Located(dataset_id=dataset_id, row=row, local=None, provider=provider, problem=problem)
+        return Located(dataset_id=dataset_id, row=row, local=None, provider=provider, problem=problem,
+                       mount_down=mount.state == "down")
     return _cached(service.collection_store(item), dataset_id, row, provider, to_draw=to_draw)
 
 
@@ -412,6 +424,8 @@ def _open(found: Located):
     if found.held is not None:
         return _open_held(found)
     if found.local is None:
+        if found.mount_down:
+            raise DrawingUnavailable(found.problem)
         raise MediaUnavailable(
             found.problem
             or f"{found.row.relpath} is in a bucket and not on this machine; cache the collection's files first"
@@ -554,7 +568,8 @@ def _held_source(found: Located):
     folder of its own (:func:`_fetched`), which goes once the read is made.
     An image or a raster of a bucket whose mount is down is fetched, as one
     of a bucket that does not mount is; any other file of a bucket that is
-    not on this machine is not drawn."""
+    not on this machine is not drawn: 503 while its bucket's mount is down
+    (:attr:`Located.mount_down`), else 415."""
     from utk_curio.backend.app import reads
 
     if found.held is not None:
@@ -565,6 +580,8 @@ def _held_source(found: Located):
         return
     if (found.provider is None or found.row.kind not in ("image", "frame", "raster")
             or found.row.bytes > MAX_REMOTE_THUMB_SOURCE_BYTES):
+        if found.mount_down:
+            raise DrawingUnavailable(found.problem)
         raise MediaUnavailable(
             found.problem or f"{found.row.relpath} is in a bucket; cache the collection's files to preview it"
         )
@@ -706,7 +723,11 @@ def sample_thumbnail(manifest, provider, sample, *, user_key: str | None = None)
     (``exec_collections.read_account``), or for none for a public source.
     The cache's folder is this server's own: one it cannot make, for any
     reason, says nothing of the file, which cannot be drawn now, 503, in
-    words that name no folder, as :func:`_made_for_its_picture`'s do.
+    words that name no folder, as :func:`_made_for_its_picture`'s do. A
+    sample of a bucket whose mount is down that is not fetched answers 503
+    too, as a collection's file does (:func:`_held_source`;
+    ``test_bucket_mounts_read_in_place.py``'s
+    ``test_a_source_pages_thumbnail_of_a_video_answers_503_while_the_mount_is_down``).
     """
     from utk_curio.backend.app.common.user_storage import curio_root
     from utk_curio.backend.app.discovery.application.exec_collections import read_account
@@ -733,17 +754,19 @@ def sample_thumbnail(manifest, provider, sample, *, user_key: str | None = None)
         return target
     local = provider.local_path(sample.relpath)
     problem = None
+    down = False
     if local is None:
         from utk_curio.backend.app.discovery.application import bucket_mount_sources
 
         mount = bucket_mount_sources.ensure(manifest)
-        if mount.state == "down":
+        down = mount.state == "down"
+        if down:
             problem = f"{sample.relpath} cannot be read now: {mount.reason}"
         elif mount.mounted:
             problem = f"{sample.relpath} was not found in its bucket"
     row = IndexRow(key, sample.relpath, sample.relpath.rsplit(".", 1)[-1].lower(), sample.kind, sample.bytes, "")
     _render(Located(dataset_id="", row=row, local=Path(local) if local else None, provider=provider,
-                    problem=problem), "thumb", target, account=read_account(user_key))
+                    problem=problem, mount_down=down), "thumb", target, account=read_account(user_key))
     return target
 
 
