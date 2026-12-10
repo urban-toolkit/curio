@@ -7,6 +7,12 @@ in a remote GeoParquet file's coordinates, and answers what it answers with
 isolation off. It moves an Autark workspace's positions into longitude and
 latitude itself, asking nothing, as with isolation off.
 
+An Export of GeoJSON or of a zip, and a preview, whose folder, this
+process's own, cannot be made, whose read cannot be made now, or whose file
+the read made cannot be opened now to be read back or sent, is answered as a
+read that cannot be made now: 503, or a preview that shows the refusal's
+words. An error of another reason keeps its answer.
+
 The sandbox here is this process's: a recording client stands in for the
 backend's HTTP client and answers each call with the sandbox's own route, run
 with the sandbox's isolation off, as a sandbox whose zygote this process does
@@ -875,3 +881,338 @@ def test_a_read_inbox_folder_that_cannot_be_removed_stays_and_the_log_names_it(
     assert Path(refused[0]).is_dir()
     logged = [record.getMessage() for record in caplog.records if record.name == backend_reads.__name__]
     assert sum(refused[0] in line for line in logged) == 1, (refused, logged)
+
+
+def _folders_named_made_with_no_room(patched, named, number) -> None:
+    """Each new folder ``tempfile.mkdtemp`` makes whose name starts with
+    *named* meets the error *number* as it is made; every other folder is
+    made as it was. *patched* takes this back."""
+    import os
+    import tempfile
+
+    real_mkdtemp = tempfile.mkdtemp
+
+    def mkdtemp(*args, **kwargs):
+        prefix = kwargs.get("prefix", args[1] if len(args) > 1 else None)
+        if isinstance(prefix, str) and prefix.startswith(named):
+            raise OSError(number, os.strerror(number))
+        return real_mkdtemp(*args, **kwargs)
+
+    patched.setattr(tempfile, "mkdtemp", mkdtemp)
+
+
+#: The download of the live output :func:`_a_geo_table_kept_live` keeps.
+GEO_TABLES_DOWNLOAD = "/api/datasets/computed.stops/download"
+
+
+def _a_geo_table_kept_live(token) -> dict:
+    """A node's live output of two stops, a geo table, whose Export is its
+    GeoJSON: the query its download (:data:`GEO_TABLES_DOWNLOAD`) names it
+    in."""
+    import base64
+    import json
+
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    stops = gpd.GeoDataFrame(
+        {"name": ["Clark/Lake", "Grand"]}, geometry=[Point(-87.631, 41.886), Point(-87.628, 41.891)],
+        crs="EPSG:4326",
+    )
+    art_id = save_to_duckdb(stops, node_id="stops", session_id=token)
+    entry = {"node_id": "stops", "filename": art_id, "data_type": "geodataframe"}
+    return {"liveOutputs": base64.b64encode(json.dumps([entry]).encode()).decode()}
+
+
+def _geojson_export_meets(patched, failing, number) -> None:
+    """A GeoParquet dataset's Export (``export._geojson_of``) meets the
+    error *number* where *failing* says: ``its-folder``, as the folder its
+    GeoJSON is written to is made; ``its-file``, as its read opens the
+    dataset's file (``geo_open.geoframe``); ``its-read-back``, as the
+    GeoJSON the read wrote is opened to be read back. *patched* takes this
+    back."""
+    import os
+
+    from utk_curio.sandbox.reads import geo_open
+
+    if failing == "its-folder":
+        _folders_named_made_with_no_room(patched, "curio-export-", number)
+    elif failing == "its-file":
+        def geoframe(*_args, **_kwargs):
+            raise OSError(number, os.strerror(number))
+
+        patched.setattr(geo_open, "geoframe", geoframe)
+    else:
+        real_read_bytes = Path.read_bytes
+
+        def read_bytes(self):
+            if self.name == "export.geojson" and self.parent.name.startswith("curio-export-"):
+                raise OSError(number, os.strerror(number), str(self))
+            return real_read_bytes(self)
+
+        patched.setattr(Path, "read_bytes", read_bytes)
+
+
+#: Where an Export of a GeoParquet dataset fails, the error it meets there,
+#: and what its answer, 503, says first.
+GEOJSON_NOT_MADE_NOW = {
+    "its-folder": ("ENOSPC", "Could not make a folder for this read"),
+    "its-file": ("EMFILE", "A file of this read could not be opened now"),
+    "its-read-back": ("EMFILE", "What this read made could not be opened now"),
+}
+
+
+@pytest.mark.parametrize("isolation", ["off", "fork"])
+@pytest.mark.parametrize("failing", list(GEOJSON_NOT_MADE_NOW))
+def test_a_geojson_export_whose_read_cannot_be_made_now_answers_503(
+    client, user_and_token, monkeypatch, sandbox_calls, failing, isolation,
+):
+    """With isolation on and off, a GeoParquet dataset's Export whose read
+    cannot be made now answers 503 in words that say why and name no
+    folder, and sends no CSV: when the folder this process writes its
+    GeoJSON to cannot be made, for any reason, here out of room, which asks
+    no read; when the read's open of the dataset's file cannot be made now,
+    out of open files; and when the GeoJSON the read wrote cannot be opened
+    now to be read back. None says anything of the dataset."""
+    import errno
+    import os
+
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_ISOLATION", isolation)
+    query = _a_geo_table_kept_live(token)
+    error, said = GEOJSON_NOT_MADE_NOW[failing]
+    number = getattr(errno, error)
+    _geojson_export_meets(monkeypatch, failing, number)
+
+    res = client.get(GEO_TABLES_DOWNLOAD, headers=auth_headers(token), query_string=query)
+
+    assert res.status_code == 503, res.get_data(as_text=True)
+    assert res.get_json()["error"] == f"{said}: {os.strerror(number)}"
+    if failing == "its-folder":
+        assert _reads(sandbox_calls) == []
+
+
+@pytest.mark.parametrize("isolation", ["off", "fork"])
+@pytest.mark.parametrize("failing", ["its-read-back", "a-refusal-of-its-own"])
+def test_a_geojson_export_that_fails_for_a_reason_of_its_own_keeps_its_500(
+    client, user_and_token, monkeypatch, sandbox_calls, failing, isolation,
+):
+    """With isolation on and off, a GeoParquet dataset's Export whose
+    GeoJSON cannot be read back for a reason of its own, an input or output
+    error, or whose read is refused with another status than 503, keeps its
+    answer: 500, in words that say the dataset could not be exported. Only a
+    read that cannot be made now answers 503."""
+    import errno
+    import os
+
+    import geopandas as gpd
+
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_ISOLATION", isolation)
+    query = _a_geo_table_kept_live(token)
+    if failing == "its-read-back":
+        _geojson_export_meets(monkeypatch, failing, errno.EIO)
+        said = f"[Errno {errno.EIO}] {os.strerror(errno.EIO)}"
+    else:
+        def to_json(self, *_args, **_kwargs):
+            raise ValueError("these stops hold no GeoJSON")
+
+        monkeypatch.setattr(gpd.GeoDataFrame, "to_json", to_json)
+        said = "these stops hold no GeoJSON"
+
+    res = client.get(GEO_TABLES_DOWNLOAD, headers=auth_headers(token), query_string=query)
+
+    assert res.status_code == 500, res.get_data(as_text=True)
+    assert res.get_json()["error"].startswith(f"Could not serialize parquet dataset for export: {said}"), (
+        res.get_json()
+    )
+
+
+def _a_bundle_kept_live(client, token) -> tuple[str, dict]:
+    """A node's live output of a table, a geo table and a number, whose
+    Export is a zip of its parts: its download's route and query."""
+    import base64
+    import json
+
+    import geopandas as gpd
+    import pandas as pd
+    from shapely.geometry import Point
+
+    from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import create_project
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    project_id = create_project(client, token, name="Several outputs")
+    stations = gpd.GeoDataFrame(
+        {"name": ["Clark/Lake", "Grand"]},
+        geometry=[Point(447000, 4637000), Point(447500, 4637800)], crs="EPSG:32616",
+    )
+    trees = pd.DataFrame({"tree": ["oak", "elm"], "height": [10, 12]})
+    live = save_to_duckdb((trees, stations, 3), node_id="live", session_id=token)
+    entry = {"node_id": "live", "filename": live, "data_type": "outputs"}
+    return f"/api/datasets/{computed_dataset_id('live', project_id)}/download", {
+        "dataflowId": project_id,
+        "liveOutputs": base64.b64encode(json.dumps([entry]).encode()).decode(),
+    }
+
+
+def _zip_export_meets(patched, failing, number) -> None:
+    """A zip's Export (``bundle_export._zip_target``) meets the error
+    *number* where *failing* says: ``its-folder``, as the folder the zip is
+    written to is made; ``its-send``, as the download opens the zip to send
+    it. *patched* takes this back."""
+    import os
+
+    from utk_curio.backend.app.datasets import routes
+
+    if failing == "its-folder":
+        _folders_named_made_with_no_room(patched, "curio-export-", number)
+        return
+    real_send_file = routes.send_file
+
+    def send_file(path_or_file, *args, **kwargs):
+        if isinstance(path_or_file, str) and Path(path_or_file).name == "export.zip":
+            raise OSError(number, os.strerror(number), path_or_file)
+        return real_send_file(path_or_file, *args, **kwargs)
+
+    # The route sends with the name it imported.
+    patched.setattr(routes, "send_file", send_file)
+
+
+#: Where a zip's Export fails, the error it meets there, and what its
+#: answer, 503, says first.
+ZIP_NOT_MADE_NOW = {
+    "its-folder": ("ENOSPC", "Could not make a folder for this read"),
+    "its-send": ("EMFILE", "What this read made could not be opened now"),
+}
+
+
+@pytest.mark.parametrize("isolation", ["off", "fork"])
+@pytest.mark.parametrize("failing", list(ZIP_NOT_MADE_NOW))
+def test_a_zip_export_whose_read_cannot_be_made_now_answers_503_and_leaves_nothing(
+    client, user_and_token, tmp_path, monkeypatch, sandbox_calls, failing, isolation,
+):
+    """With isolation on and off, the Export of a node's live output of
+    several parts, a zip, answers 503 in words that say why and name no
+    folder when the folder this process writes the zip to cannot be made,
+    for any reason, here out of room, which asks no read, and when the
+    download cannot open the zip now to send it, out of open files; and no
+    folder of the zip is left."""
+    import errno
+    import os
+    import tempfile
+
+    _, token = user_and_token
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setenv("CURIO_ISOLATION", isolation)
+    download, query = _a_bundle_kept_live(client, token)
+    error, said = ZIP_NOT_MADE_NOW[failing]
+    number = getattr(errno, error)
+    _zip_export_meets(monkeypatch, failing, number)
+
+    res = client.get(download, headers=auth_headers(token), query_string=query)
+
+    assert res.status_code == 503, res.get_data(as_text=True)
+    assert res.get_json()["error"] == f"{said}: {os.strerror(number)}"
+    assert sorted(path.name for path in temp.glob("curio-export-*")) == []
+    if failing == "its-folder":
+        assert _reads(sandbox_calls) == []
+
+
+@pytest.mark.parametrize("isolation", ["off", "fork"])
+def test_a_zip_export_the_download_cannot_open_for_a_reason_of_its_own_keeps_its_500(
+    client, user_and_token, tmp_path, monkeypatch, sandbox_calls, isolation,
+):
+    """With isolation on and off, a zip's Export whose download cannot open
+    the zip for a reason of its own, an input or output error, keeps its
+    answer, 500 with the error, and no folder of the zip is left: only an
+    open that cannot be made now answers 503."""
+    import errno
+    import os
+    import tempfile
+
+    _, token = user_and_token
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setenv("CURIO_ISOLATION", isolation)
+    download, query = _a_bundle_kept_live(client, token)
+    _zip_export_meets(monkeypatch, "its-send", errno.EIO)
+
+    res = client.get(download, headers=auth_headers(token), query_string=query)
+
+    assert res.status_code == 500, res.get_data(as_text=True)
+    assert res.get_json()["error"].startswith(f"[Errno {errno.EIO}] {os.strerror(errno.EIO)}"), res.get_json()
+    assert sorted(path.name for path in temp.glob("curio-export-*")) == []
+
+
+def _preview_meets(patched, failing, number) -> None:
+    """A dataset's preview made by a read (``preview._json_page``,
+    ``preview._geo_page``) meets the error *number* where *failing* says:
+    ``its-folder``, as the folder its page is written to is made;
+    ``its-read-back``, as that page is opened to be read back. *patched*
+    takes this back."""
+    import builtins
+    import os
+
+    from utk_curio.backend.app.datasets.application import preview
+
+    if failing == "its-folder":
+        _folders_named_made_with_no_room(patched, "curio-preview-", number)
+        return
+
+    def opened(path, mode="r", *args, **kwargs):
+        if Path(path).name == "preview.json" and Path(path).parent.name.startswith("curio-preview-"):
+            raise OSError(number, os.strerror(number), str(path))
+        return builtins.open(path, mode, *args, **kwargs)
+
+    patched.setattr(preview, "open", opened, raising=False)
+
+
+#: Where a preview made by a read fails, the error it meets there, and what
+#: the refusal it shows says first.
+PREVIEW_NOT_MADE_NOW = {
+    "its-folder": ("ENOSPC", "Could not make a folder for this read"),
+    "its-read-back": ("EMFILE", "What this read made could not be opened now"),
+}
+
+
+@pytest.mark.parametrize("isolation", ["off", "fork"])
+@pytest.mark.parametrize("of", ["a-geo-table", "a-json-dataset"])
+@pytest.mark.parametrize("failing", list(PREVIEW_NOT_MADE_NOW))
+def test_a_preview_whose_read_cannot_be_made_now_shows_its_refusals_words(
+    tmp_path, monkeypatch, sandbox_calls, failing, of, isolation,
+):
+    """With isolation on and off, the preview of a GeoParquet file or of a
+    JSON dataset whose folder, this process's own, cannot be made, for any
+    reason, here out of room, which asks no read, or whose page cannot be
+    opened now to be read back, out of open files, shows no rows and the
+    refusal's words, which say why and name no folder."""
+    import errno
+    import os
+
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", isolation)
+    if of == "a-geo-table":
+        item, shown = {"path": str(_stops(tmp_path)), "format": "parquet"}, "Could not read parquet preview"
+    else:
+        (tmp_path / "datasets").mkdir()
+        rows = tmp_path / "datasets" / "rows.json"
+        rows.write_text('[{"stop": "alpha"}, {"stop": "beta"}]', encoding="utf-8")
+        item, shown = {"path": str(rows), "format": "json"}, "Could not read JSON preview"
+    error, said = PREVIEW_NOT_MADE_NOW[failing]
+    number = getattr(errno, error)
+    _preview_meets(monkeypatch, failing, number)
+
+    page = DatasetPreviewService().preview(item, row_limit=2)
+
+    assert (page.get("unsupported"), page["rows"]) == (True, []), page
+    assert page["message"] == f"{shown}: {said}: {os.strerror(number)}"
+    if failing == "its-folder":
+        assert _reads(sandbox_calls) == []

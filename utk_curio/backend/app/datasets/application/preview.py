@@ -70,7 +70,12 @@ def _json_page(
     in a process of its own, when isolation is on. It reads up to
     ``file_meta.MAX_PARSED_COUNT_BYTES`` of the file's JSON, and refuses a
     file that holds more, and a page that holds more than
-    :data:`MAX_PAGE_BYTES` of JSON (``reads.ReadRefused``, ``too-large``)."""
+    :data:`MAX_PAGE_BYTES` of JSON (``reads.ReadRefused``, ``too-large``).
+    The folder the page is written to is this process's own: one it cannot
+    make, for any reason, is refused as a read that cannot be made now, 503
+    ``runner-unavailable`` (``reads._made_here``), and so is the page when
+    it cannot be opened now to be read back
+    (``reads.made_file_opened_now``)."""
     import shutil
     import tempfile
 
@@ -78,7 +83,8 @@ def _json_page(
     from utk_curio.backend.app.datasets.infrastructure import file_meta
     from utk_curio.sandbox.reads import ReadRefused, kinds
 
-    folder = Path(tempfile.mkdtemp(prefix="curio-preview-"))
+    with reads._made_here("Could not make a folder for this read"):
+        folder = Path(tempfile.mkdtemp(prefix="curio-preview-"))
     try:
         target = folder / "preview.json"
         reads.read(
@@ -88,10 +94,11 @@ def _json_page(
             },
             into=target, account=account, owners=owners,
         )
-        if target.stat().st_size > MAX_PAGE_BYTES:
-            raise ReadRefused(400, "too-large", kinds.page_past_the_limit(MAX_PAGE_BYTES))
-        with open(target, encoding="utf-8") as handle:
-            return json.load(handle)
+        with reads.made_file_opened_now():
+            if target.stat().st_size > MAX_PAGE_BYTES:
+                raise ReadRefused(400, "too-large", kinds.page_past_the_limit(MAX_PAGE_BYTES))
+            with open(target, encoding="utf-8") as handle:
+                return json.load(handle)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -282,20 +289,25 @@ def _geo_page(
     its ``schema``, made by the read ``geo.preview``
     (``backend/app/reads.py``) for *account* and *owners*, as
     ``reads.read`` takes them: by the sandbox, in a process of its own,
-    when isolation is on."""
+    when isolation is on. The folder the page is written to is this
+    process's own: one it cannot make, for any reason, is refused as a read
+    that cannot be made now, 503 ``runner-unavailable``
+    (``reads._made_here``), and so is the page when it cannot be opened now
+    to be read back (``reads.made_file_opened_now``)."""
     import shutil
     import tempfile
 
     from utk_curio.backend.app import reads
 
-    folder = Path(tempfile.mkdtemp(prefix="curio-preview-"))
+    with reads._made_here("Could not make a folder for this read"):
+        folder = Path(tempfile.mkdtemp(prefix="curio-preview-"))
     try:
         target = folder / "preview.json"
         reads.read(
             "geo.preview", [path], {"rowLimit": row_limit, "offset": offset, "collection": collection},
             into=target, account=account, owners=owners,
         )
-        with open(target, encoding="utf-8") as handle:
+        with reads.made_file_opened_now(), open(target, encoding="utf-8") as handle:
             page = json.load(handle)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
