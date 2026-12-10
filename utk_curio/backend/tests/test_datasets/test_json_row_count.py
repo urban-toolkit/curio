@@ -23,4 +23,4 @@ def test_a_json_dataset_holding_nan_or_infinity_gets_its_row_count(tmp_path, tex
     path = tmp_path / "rows.json"
     path.write_text(text, encoding="utf-8")
 
-    assert count_file(path, "json") == (rows, None)
+    assert count_file(path, "json", account=None) == (rows, None)

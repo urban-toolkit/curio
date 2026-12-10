@@ -109,7 +109,7 @@ class TestTheCounterSaysWhyItFailed:
         bad = tmp_path / "bad.csv"
         bad.write_bytes(b"a,b\n\xff\xfe\x00\x00,2\n")
         with caplog.at_level("WARNING"):
-            rows, features = count_file(bad, "csv")
+            rows, features = count_file(bad, "csv", account=None)
         assert (rows, features) == (None, None)
         assert any("bad.csv" in rec.message or "bad.csv" in str(rec.args)
                    for rec in caplog.records)

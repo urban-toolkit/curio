@@ -196,7 +196,7 @@ def test_a_rows_path_is_pointed_at_the_copy_through_plain_names_only(app, tmp_pa
     data = tmp_path / "rows.parquet"
     pq.write_table(pa.table({"path": [inside, back_inside, outside, not_plain]}), data)
 
-    changed = carry.point_paths_at(data, TO)
+    changed = carry.point_paths_at(data, TO, account=None)
 
     assert changed
     copy = str(media_dirs.derived_root(TO, kept=RUN) / "frames" / COLLECTION / "0.jpg")

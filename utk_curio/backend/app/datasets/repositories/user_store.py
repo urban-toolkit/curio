@@ -244,8 +244,51 @@ class UserDatasetRepository:
             manifest = _manifest_for(dataset_root, rows.get(name))
             if manifest is None or not self._lists(user_key, manifest, name):
                 continue
-            items.append(item_from_manifest(manifest, dataset_root, origin=origin))
+            item = item_from_manifest(manifest, dataset_root, origin=origin)
+            if origin == "imported":
+                self._counted_once(manifest, dataset_root, item)
+            items.append(item)
         return items
+
+    def _counted_once(self, manifest: Any, folder: Any, item: dict[str, Any]) -> None:
+        """Where *manifest*, that of the import in *folder*, holds no count
+        of its rows, give its listed *item* the counts of its data file, as
+        the listing of Workspace data gives a file it has no counts sidecar
+        for: those the sidecar beside the file keeps, else those the read
+        ``dataset.count`` gives once (``file_meta.count_once``), made for the
+        account whose store this is (``exec_collections.read_account_for``),
+        then kept in its manifest (``file_meta.patch_manifest_file``). A
+        count whose read could not be made now keeps nothing, so the next
+        listing counts the file again. An import of a format that read does
+        not count (``file_meta.COUNTED_FORMATS``), or whose data file is not
+        there, is left as it is."""
+        from utk_curio.backend.app.datasets.infrastructure.file_meta import (
+            COUNTED_FORMATS,
+            count_once,
+            meta_path,
+            patch_manifest_file,
+            read_file_meta,
+        )
+        from utk_curio.backend.app.discovery.application.exec_collections import read_account_for
+
+        if manifest.row_count is not None or manifest.feature_count is not None:
+            return
+        if manifest.format not in COUNTED_FORMATS or item.get("path") is None:
+            return
+        data_path = folder / manifest.data_file
+        if meta_path(data_path).exists():
+            row_count, feature_count = read_file_meta(data_path)
+        else:
+            counts = count_once(data_path, manifest.format, account=read_account_for(self.user))
+            if counts is None:
+                return
+            row_count, feature_count = counts
+            if row_count is not None or feature_count is not None:
+                patch_manifest_file(folder / "manifest.json", row_count, feature_count)
+        if row_count is not None:
+            item["rowCount"] = row_count
+        if feature_count is not None:
+            item["featureCount"] = feature_count
 
     def list_dataflow_computed_items(self, dataflow_id: str) -> list[dict[str, Any]]:
         """Account-store computed datasets produced by *dataflow_id*.

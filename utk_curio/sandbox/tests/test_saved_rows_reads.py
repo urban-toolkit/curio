@@ -124,10 +124,10 @@ def test_the_backends_count_of_a_csv_or_geojson_dataset_is_made_in_a_child(read_
     parsed = _parses_holding(MARKER, monkeypatch)
     readers = _csv_readers_made_here(monkeypatch)
 
-    isolated = count_file(path, fmt)
+    isolated = count_file(path, fmt, account=None)
     parsed_here, read_here = list(parsed), list(readers)
     _isolation_off(monkeypatch)
-    in_process = count_file(path, fmt)
+    in_process = count_file(path, fmt, account=None)
 
     assert parsed_here == [], f"this process parsed the dataset, as JSON texts of {parsed_here} characters"
     assert read_here == [], "this process read the dataset's CSV"
@@ -169,10 +169,10 @@ def test_a_saved_outputs_media_urls_are_read_in_a_child(read_children, monkeypat
     parsed = _parses_holding(MARKER, monkeypatch)
     read_here = _parquet_rows_read_here(monkeypatch)
 
-    isolated = media_records.named_in_file(data)
+    isolated = media_records.named_in_file(data, account=None)
     parsed_here, rows_here = list(parsed), list(read_here)
     _isolation_off(monkeypatch)
-    in_process = media_records.named_in_file(data)
+    in_process = media_records.named_in_file(data, account=None)
 
     assert parsed_here == [], f"this process parsed the rows, as JSON texts of {parsed_here} characters"
     assert rows_here == [], f"this process read the rows: {rows_here}"
@@ -205,13 +205,13 @@ def test_a_saved_outputs_media_urls_whose_answer_is_past_a_reads_cap_raise_and_k
     monkeypatch.setattr(protocol, "MAX_MANIFEST_BYTES", 64)
 
     with pytest.raises(ReadRefused) as caught:
-        media_records.write_record(data)
+        media_records.write_record(data, account=None)
     kept = record.read_bytes()
     monkeypatch.setattr(protocol, "MAX_MANIFEST_BYTES", cap)
 
     assert (caught.value.status, caught.value.code) == (500, "read-failed"), caught.value
     assert kept == before
-    assert media_records.write_record(data) == {RUN}
+    assert media_records.write_record(data, account=None) == {RUN}
     assert read_children.reads() == ["media.refs", "media.refs"], "no child read the rows"
 
 
@@ -239,10 +239,10 @@ def test_a_copys_paths_are_pointed_in_a_child(read_children, monkeypatch):
     asked = _the_backends_isolation_on(monkeypatch)
     read_here = _parquet_rows_read_here(monkeypatch)
 
-    isolated = carry.point_paths_at(data, "9")
+    isolated = carry.point_paths_at(data, "9", account=None)
     rows_here = list(read_here)
     _isolation_off(monkeypatch)
-    in_process = carry.point_paths_at(again, "9")
+    in_process = carry.point_paths_at(again, "9", account=None)
 
     assert rows_here == [], f"this process read the table's rows: {rows_here}"
     assert asked == ["carry.paths"], asked
@@ -276,5 +276,5 @@ def test_a_saved_outputs_media_urls_are_read_at_the_runs_budget(read_children, m
     data.write_text(json.dumps([{"image": URL}] + [{}] * EMPTY_DICTS), encoding="utf-8")
     _the_backends_isolation_on(monkeypatch)
 
-    assert media_records.write_record(data) == {RUN}
+    assert media_records.write_record(data, account=None) == {RUN}
     assert read_children.reads() == ["media.refs"], "no child read the output's rows"

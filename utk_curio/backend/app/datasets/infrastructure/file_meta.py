@@ -7,7 +7,6 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from utk_curio.backend.app.reads import FOR_THE_REQUEST
 from utk_curio.common import json_zlib
 
 logger = logging.getLogger(__name__)
@@ -46,11 +45,12 @@ def json_zlib_bytes(path: Path) -> bytes:
 class NotCountedNow(Exception):
     """The read that counts a dataset's rows could not be made now: the
     sandbox could not be asked, or refused it as a read that cannot be made
-    now (``reads.not_made_now``). The count can be asked again later, as
-    ``LocalDatasetRepository.list_items`` asks it at its next listing."""
+    now (``reads.not_made_now``), but for a read that ran out of memory
+    (``reads.ran_out_of_memory``). The count can be asked again later, as a
+    listing asks it at the next (:func:`count_once`)."""
 
 
-def counted(path: Path, fmt: str, *, account=FOR_THE_REQUEST) -> tuple[int | None, int | None]:
+def counted(path: Path, fmt: str, *, account) -> tuple[int | None, int | None]:
     """``(row_count, feature_count)`` of the dataset file *path* of the
     format *fmt*, counted by the read ``dataset.count``
     (``sandbox/reads/counts.py``), made for *account* as ``reads.read``
@@ -59,8 +59,10 @@ def counted(path: Path, fmt: str, *, account=FOR_THE_REQUEST) -> tuple[int | Non
     :data:`MAX_PARSED_COUNT_BYTES` is not read, nor is a file of another
     format: ``(None, None)``. A file the read cannot count is ``(None,
     None)`` too, and the log says why, in words that say so of a file that
-    is not UTF-8. Raises :class:`NotCountedNow` for a read that could not be
-    made now."""
+    is not UTF-8, and so is a file whose read ran out of memory
+    (``reads.ran_out_of_memory``) or ended without a result
+    (``reads.ended_without_a_result``). Raises :class:`NotCountedNow` for
+    any other read that could not be made now."""
     from utk_curio.backend.app import reads
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadRefused
@@ -76,7 +78,7 @@ def counted(path: Path, fmt: str, *, account=FOR_THE_REQUEST) -> tuple[int | Non
     except SandboxTransportError as exc:
         raise NotCountedNow(str(exc)) from exc
     except ReadRefused as exc:
-        if reads.not_made_now(exc):
+        if reads.not_made_now(exc) and not reads.ran_out_of_memory(exc):
             raise NotCountedNow(str(exc)) from exc
         if exc.code == "not-utf-8":
             # Imports are transcoded to UTF-8 on the way in (#280), so this is now
@@ -117,7 +119,7 @@ def _counts_in(answer) -> tuple[int | None, int | None]:
     )
 
 
-def count_file(path: Path, fmt: str, *, account=FOR_THE_REQUEST) -> tuple[int | None, int | None]:
+def count_file(path: Path, fmt: str, *, account) -> tuple[int | None, int | None]:
     """``(row_count, feature_count)`` for a local dataset file, as
     :func:`counted` counts it for *account*; ``(None, None)`` for a read
     that could not be made now, which the log names. For CSV the header row
@@ -128,6 +130,24 @@ def count_file(path: Path, fmt: str, *, account=FOR_THE_REQUEST) -> tuple[int | 
     except NotCountedNow as exc:
         logger.warning("Could not count rows/features for %s (format=%s) now: %s", path, fmt, exc)
         return None, None
+
+
+def count_once(path: Path, fmt: str, *, account) -> tuple[int | None, int | None] | None:
+    """Count the rows of the dataset file *path* of the format *fmt*
+    (:func:`counted`, made for *account*) and keep the counts in its
+    sidecar (:func:`write_file_meta`), which a listing reads from then on in
+    place of counting the file again: ``(row_count, feature_count)``, each
+    None where the file gives none. None, and no sidecar written, for a
+    count whose read could not be made now (:class:`NotCountedNow`), so the
+    next listing counts the file again. The listing of Workspace data
+    (``LocalDatasetRepository.list_items``) and the store's
+    (``UserDatasetRepository.list_items``) count a file so."""
+    try:
+        row_count, feature_count = counted(path, fmt, account=account)
+    except NotCountedNow:
+        return None
+    write_file_meta(path, row_count, feature_count)
+    return row_count, feature_count
 
 
 # Suffix for the row/feature counts sidecar written next to a dataset file.
@@ -176,7 +196,15 @@ def patch_manifest_file(
     row_count: int | None,
     feature_count: int | None,
 ) -> None:
-    """Write rowCount/featureCount into an existing manifest.json on disk."""
+    """Write rowCount/featureCount into an existing manifest.json on disk,
+    each only where it holds none. The manifest is written whole under a
+    temporary name, then moved over the one there (``installer.write_whole``),
+    so a reader finds the whole manifest, before the counts or with them, as
+    a listing of the store finds the one another listing writes
+    (``UserDatasetRepository.list_items``). A manifest that cannot be read
+    or written is left as it was."""
+    from utk_curio.backend.app.datasets.install.installer import write_whole
+
     try:
         raw: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
         changed = False
@@ -187,9 +215,8 @@ def patch_manifest_file(
             raw["featureCount"] = feature_count
             changed = True
         if changed:
-            manifest_path.write_text(
-                json.dumps(raw, indent=2, ensure_ascii=False), encoding="utf-8"
-            )
+            text = json.dumps(raw, indent=2, ensure_ascii=False)
+            write_whole(manifest_path, lambda partial: partial.write_text(text, encoding="utf-8"))
     except Exception:
         logger.debug(
             "Skipping optional manifest patch for %s",
