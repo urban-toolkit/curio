@@ -5,7 +5,7 @@ served and drawn only as the file that was found and checked, opened once.
 Its cached files are counted and sized within a budget of entries, and
 their size is not known while a folder or a file of them cannot be read.
 Counted while a file of them or their folder cannot be read, they read
-fewer, and a cache then started fetches nothing."""
+fewer, and a cache then started fetches no file."""
 
 from __future__ import annotations
 

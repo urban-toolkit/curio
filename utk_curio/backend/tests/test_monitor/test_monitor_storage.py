@@ -140,7 +140,7 @@ class TestResilience:
         not truncated. Measured while one store's folder cannot be opened, a
         folder in it cannot be listed, or the details of its file cannot be
         read, each refused, the response still answers, with the other store
-        counted and nothing of the one it could not read, and says its
+        counted and no byte of the one it could not read, and says its
         measurement is truncated, as it does past the walk's cap of entries."""
         for name, folder, size in (("alice", "datasets", 2048), ("zqxunread", "zqxfolder", 1024)):
             inside = state_root / "users" / name / folder
