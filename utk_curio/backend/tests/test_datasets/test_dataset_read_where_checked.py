@@ -177,9 +177,9 @@ def test_a_publish_copies_the_file_its_check_found_when_a_folder_on_its_path_cha
 
     count_file = mutations.count_file
 
-    def count_after_the_change(path, fmt):
+    def count_after_the_change(path, fmt, **kwargs):
         change()
-        return count_file(path, fmt)
+        return count_file(path, fmt, **kwargs)
 
     monkeypatch.setattr(mutations, "count_file", count_after_the_change)
     published = _publish(client, token, pid)

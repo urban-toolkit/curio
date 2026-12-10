@@ -1757,6 +1757,21 @@ def _a_discovery_sources_geo_file(folder):
     }
 
 
+def _a_carried_table(folder):
+    """A copy's Parquet table whose one ``path`` lies in a run's own folder,
+    to point at the folder of runs' folders of the account it goes into:
+    the read's inputs and options."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from utk_curio.sandbox import reads
+
+    path = folder / "carried.parquet"
+    frame = os.path.join(str(folder), "media", "kept", "k" + "0" * 32, "frames", "0.jpg")
+    pq.write_table(pa.table({"path": [frame]}), path)
+    return [reads.file(path)], {"keptFolder": os.path.join(str(folder), "into", "kept")}
+
+
 def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     """The read *kind* of what *made* makes in *workspace*, made with
     isolation off, so in this process, whose write of a file or a folder
@@ -1839,6 +1854,7 @@ READS_THAT_WRITE = [
     pytest.param(
         "discovery.combine", _a_discovery_sources_geo_file, "combined.parquet", True, id="discovery.combine",
     ),
+    pytest.param("carry.paths", _a_carried_table, "paths.parquet", False, id="carry.paths"),
 ]
 
 
