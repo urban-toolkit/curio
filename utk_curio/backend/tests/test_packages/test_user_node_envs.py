@@ -884,9 +884,10 @@ class TestAnOverlayWhoseLockCannotBeTaken:
     def test_a_store_installs_take_back_takes_the_pin_and_the_seed_record_too(
         self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
     ):
-        """The same add: its take-back also takes the pin of the package's
-        entry and its seed record, which its install recorded, though the
-        overlay's lock still cannot be taken
+        """The same add, with a data folder of the package's handlers there
+        from before: its take-back also takes that folder, the pin of the
+        package's entry and its seed record, which its install recorded,
+        though the overlay's lock still cannot be taken
         (``backend_runtime.remove_backend_residue``)."""
         from utk_curio.backend.app.packages.application import store_install
         from utk_curio.backend.app.packages.domain.errors import PackageServiceError
@@ -899,12 +900,16 @@ class TestAnOverlayWhoseLockCannotBeTaken:
         dir_name = _a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest, extra_files={
             "backend/handler.py": b"def _count(payload):\n    return {}\nHANDLERS = {'word-count': _count}\n",
         })
+        data = rt._data_dir("7", dir_name)
+        data.mkdir(parents=True)
+        (data / "kept.json").write_text("{}\n", encoding="utf-8")
         _no_lock_can_be_taken_on_a_packages_overlay("7", dir_name)
 
         with pytest.raises(PackageServiceError, match="its dependencies failed: "):
             store_install.install_to_store("7", dir_name)
 
         assert rt.pinned_entry_digest("7", dir_name) is None, "the take-back left the pin of the package's entry"
+        assert not data.exists(), "the take-back left the package's data folder"
         assert dir_name not in seed_state.load("7"), "the take-back left the package's seed record"
 
     def test_remove_from_account_answers_503_and_its_retry_takes_the_package_and_its_library(
@@ -946,7 +951,8 @@ class TestAnOverlayWhoseLockCannotBeTaken:
             f"installed for it alone: {uninstall_calls}")
 
     def test_a_prune_leaves_the_package_whole_for_a_later_removal(
-        self, in_process, launch_tree, a_dataflow_using, pip_that_installs, uninstall_calls, client, user_and_token,
+        self, in_process, launch_tree, a_dataflow_using, pip_that_installs, uninstall_calls,
+        client, user_and_token,
     ):
         """Without isolation, Remove from project of the last dataflow of a
         package the account's defaults also name: the prune leaves the

@@ -464,9 +464,11 @@ def remove_backend_residue(user_key: str, dir_name: str) -> dict[str, bool]:
     does, and the data dir and the pin go on as the other items do: a store
     add's take-back (``store_install._take_back``) then clears the package's
     seed record too (``test_user_node_envs.py``'s
-    ``TestAnOverlayWhoseLockCannotBeTaken``). A removal of an installed
-    package takes the lock before it changes the package
-    (:func:`holding_the_overlay`), and its call here holds it on."""
+    ``TestAnOverlayWhoseLockCannotBeTaken``). A package's removal from the
+    account (``store_install.remove_package``), the prune
+    (``prune.prune_unreferenced_packages``) and a guest package's take-off
+    (``store_install.take_back_copy``) take the lock before they change the
+    package (:func:`holding_the_overlay`), and their call here holds it on."""
     import shutil
 
     removed = {"overlay": False, "dataDir": False, "pin": False}
