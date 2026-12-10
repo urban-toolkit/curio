@@ -3,7 +3,8 @@ Catalog's views and a Solve's first rows, and what each shows past it.
 
 - A CSV page reads the file's first 64 MiB (``preview.MAX_CSV_PAGE_BYTES``);
   its total is the row count the dataset's import recorded, and a file with
-  none counts the rows of those bytes.
+  none, a bundle's CSV part among them, counts the rows of those bytes, the
+  least it holds when it holds more (``totalAtLeast``).
 - A CSV file's first rows are read from its first MiB
   (``preview.MAX_CSV_FIRST_ROWS_BYTES``).
 - A page a read wrote, of a Parquet file or its first rows, is parsed only
@@ -113,9 +114,31 @@ def test_a_csv_page_of_a_file_with_no_recorded_count_counts_its_rows(tmp_path):
     )
 
 
-def test_a_bundles_csv_part_counts_its_own_rows(tmp_path):
-    """A bundle's CSV part counts its own rows: the row count the bundle's
-    item records is not the part's."""
+def test_a_csv_page_of_a_file_past_its_cap_with_no_recorded_count_says_its_total_is_the_least(tmp_path, monkeypatch):
+    """A CSV file that holds more than a page reads of it, whose dataset
+    records no row count, totals the rows those bytes hold, and its page
+    says the file holds at least that many (``totalAtLeast``). A file whose
+    import recorded its count, or that a page reads whole, has its total
+    as it is."""
+    path = _stops_csv(tmp_path)
+    service = DatasetPreviewService()
+    # The page reads up to the middle of "gamma,3", which it leaves out.
+    monkeypatch.setattr(preview, "MAX_CSV_PAGE_BYTES", len("name,riders\nalpha,1\nbeta,2\nga"))
+
+    cut = service.preview({"path": str(path), "format": "csv"}, row_limit=6)
+    recorded = service.preview({"path": str(path), "format": "csv", "rowCount": 3}, row_limit=6)
+    monkeypatch.setattr(preview, "MAX_CSV_PAGE_BYTES", 64 * MIB)
+    whole = service.preview({"path": str(path), "format": "csv"}, row_limit=6)
+
+    assert ([row["name"] for row in cut["rows"]], cut["totalRows"], cut.get("totalAtLeast"), cut["truncated"]) == (
+        ["alpha", "beta"], 2, True, True,
+    )
+    assert (recorded["totalRows"], recorded.get("totalAtLeast")) == (3, None)
+    assert (whole["totalRows"], whole.get("totalAtLeast"), whole["truncated"]) == (3, None, False)
+
+
+def _bundle_of_stops(tmp_path) -> Path:
+    """The ``bundle.json`` of a bundle of one CSV part, three stops."""
     folder = tmp_path / "computed.stops@1"
     (folder / "data" / "parts").mkdir(parents=True)
     (folder / "data" / "parts" / "00_dataframe.csv").write_text("name\nalpha\nbeta\ngamma\n", encoding="utf-8")
@@ -123,11 +146,35 @@ def test_a_bundles_csv_part_counts_its_own_rows(tmp_path):
     bundle.write_text(json.dumps({"version": 1, "parts": [
         {"index": 0, "label": "Stops", "kind": "dataframe", "format": "csv", "file": "data/parts/00_dataframe.csv"},
     ]}), encoding="utf-8")
+    return bundle
+
+
+def test_a_bundles_csv_part_counts_its_own_rows(tmp_path):
+    """A bundle's CSV part counts its own rows: the row count the bundle's
+    item records is not the part's."""
+    bundle = _bundle_of_stops(tmp_path)
 
     overview = DatasetPreviewService().preview({"path": str(bundle), "format": "bundle", "rowCount": 99}, row_limit=6)
 
     assert ([row["name"] for row in overview["parts"][0]["rows"]], overview["parts"][0]["totalRows"]) == (
         ["alpha", "beta", "gamma"], 3,
+    )
+
+
+def test_a_bundles_csv_part_past_its_cap_says_its_total_is_the_least(tmp_path, monkeypatch):
+    """A bundle's CSV part that holds more than a page reads of it totals
+    the rows those bytes hold, and says the part holds at least that many
+    (``totalAtLeast``): a bundle records no part's row count."""
+    bundle = _bundle_of_stops(tmp_path)
+    # The page reads up to the middle of "gamma", which it leaves out.
+    monkeypatch.setattr(preview, "MAX_CSV_PAGE_BYTES", len("name\nalpha\nbeta\nga"))
+
+    part = DatasetPreviewService().preview(
+        {"path": str(bundle), "format": "bundle", "rowCount": 99}, row_limit=6,
+    )["parts"][0]
+
+    assert ([row["name"] for row in part["rows"]], part["totalRows"], part.get("totalAtLeast"), part["truncated"]) == (
+        ["alpha", "beta"], 2, True, True,
     )
 
 

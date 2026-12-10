@@ -47,6 +47,7 @@ export const DatasetBundlePreview: React.FC<DatasetBundlePreviewProps> = ({
   const cacheKey = `${activeIndex}:${activePage}`;
   // totalRows is page-independent — always take it from the overview's part.
   const totalRows = basePart?.totalRows ?? 0;
+  const totalAtLeast = basePart?.totalAtLeast === true;
   const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
 
   // Page 1 is already in hand from the overview; later pages come from `fetched`.
@@ -148,6 +149,7 @@ export const DatasetBundlePreview: React.FC<DatasetBundlePreviewProps> = ({
               page={activePage}
               totalPages={totalPages}
               totalRows={totalRows}
+              totalAtLeast={totalAtLeast}
               startRow={startRow}
               endRow={endRow}
               disabled={fetching}

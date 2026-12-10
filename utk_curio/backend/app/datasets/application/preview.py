@@ -679,7 +679,9 @@ class DatasetPreviewService:
         """A page of the CSV file at *path*: *row_limit* rows from *offset*,
         of the file's first :data:`MAX_CSV_PAGE_BYTES` alone
         (:func:`_csv_page`). Its total is *recorded*, the rows the dataset's
-        import counted, else the rows those bytes hold. A page whose first
+        import counted, else the rows those bytes hold, which a page of a file
+        that holds more than those bytes marks as the least it holds
+        (``totalAtLeast``, with ``truncated``). A page whose first
         row lies past them shows no rows and says so, and so does a file
         whose rows there the csv module cannot read, a cell longer than its
         field limit among them, or whose text there does not decode, each
@@ -709,14 +711,18 @@ class DatasetPreviewService:
                 ),
             }
         end = offset + len(rows)
-        return {
+        at_least = recorded is None and cut
+        page = {
             "schema": {"fields": self._infer_fields(rows) if rows else (item.get("schema") or {}).get("fields", [])},
             "rows": rows,
             "rowLimit": row_limit,
             "offset": offset,
             "totalRows": total_rows,
-            "truncated": end < total_rows,
+            "truncated": end < total_rows or at_least,
         }
+        if at_least:
+            page["totalAtLeast"] = True
+        return page
 
     def _preview_layer_table(
         self, layer: dict[str, Any], row_limit: int, offset: int
