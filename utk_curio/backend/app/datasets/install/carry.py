@@ -30,7 +30,8 @@ that cannot finish first takes back all it put: the runs' folders, each
 collection it made, and the index of each collection it added rows to, as
 it was (:func:`_take_back`), then raises
 :class:`FilesNotCopied`, whose words say so, with the reason of an
-``OSError`` that stopped it, a full disk among the reasons
+``OSError`` that stopped it, a full disk among the reasons, or the words of
+a read of the rows that was refused or ended without a result
 (:func:`files_not_copied`).
 
 Every other copy of a dataset's files is one of this module's too: of a
@@ -62,7 +63,6 @@ from pathlib import Path
 from typing import Iterable
 
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
-from utk_curio.backend.app.reads import FOR_THE_REQUEST
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +93,8 @@ _CHANGING = "another action was changing them. Try again"
 
 class FilesNotCopied(DatasetCatalogError):
     """A dataset's files could not be copied, for the reason of the
-    ``OSError`` it is raised from, in the words a route answers with
+    ``OSError`` it is raised from, or the words of the read of the rows it
+    is raised from (:func:`_reason`), in the words a route answers with
     (:func:`files_not_copied`), once the copy took back all it put
     (:func:`into_account`, :func:`publish`, :func:`copy_folder`,
     :func:`copy_file`, :func:`copy_open_file`), with status 500; with 409
@@ -151,14 +152,20 @@ def _reason(error: BaseException | None) -> str | None:
     :class:`NotHeld`, that another action was changing the files, and to try
     again; for an account's folder that is not its own yet, that an
     account's files are not ready yet and that the server hands each account
-    its files as it starts (``media_dirs.HANDING_OVER``); None for any other
-    error, so the words name no path of the server."""
+    its files as it starts (``media_dirs.HANDING_OVER``); for a read of the
+    rows that was refused or ended without a result (``reads.ReadRefused``,
+    ``reads.ReadFailed``), the words the read gave, with no period at their
+    end; None for any other error, so the words name no path of the
+    server."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
     if isinstance(error, NotHeld):
         return _CHANGING
     if _not_handed_over(error):
         return media_dirs.HANDING_OVER
+    if isinstance(error, (ReadRefused, ReadFailed)):
+        return str(error).strip().rstrip(".").rstrip() or None
     number = error.errno if isinstance(error, OSError) else None
     if number is None and isinstance(error, shutil.Error):
         number = _gathered_number(error)
@@ -399,7 +406,7 @@ def held(user_key: str, dataset_id: str) -> Path | None:
     return _held(user_datasets_dir(user_key), dataset_id)
 
 
-def collections_named(folder: Path, *, account=FOR_THE_REQUEST) -> list[str]:
+def collections_named(folder: Path, *, account) -> list[str]:
     """The ids of the collections the rows of the dataset folder *folder*
     name that the shared catalog does not hold, its rows read for *account*
     (:func:`_needs`): those a copy into another account carries
@@ -619,7 +626,7 @@ def _second_name(index: Path) -> Path | None:
     return earlier
 
 
-def point_paths_at(data_file: Path, target_key: str, *, account=FOR_THE_REQUEST) -> bool:
+def point_paths_at(data_file: Path, target_key: str, *, account) -> bool:
     """Point each ``path`` value of the parquet file *data_file* that lies in
     a run's own folder (``<media>/kept/<name>/...``) at the same file of that
     folder in the media folder of the account *target_key*, which holds the
@@ -743,9 +750,10 @@ def into_account(
     first takes back all it put (:func:`_take_back`), then raises
     :class:`FilesNotCopied`, naming the dataset *name*, by default the first
     folder's (:func:`_name_of`), with the reason of an ``OSError`` that
-    stopped it, a full disk among the reasons, or, with status 409, the
-    folder of the account it copies from or into not being that account's
-    own yet (``exec_folders.NotHandedOver``).
+    stopped it, a full disk among the reasons, or the words of a read of
+    the rows that was refused or ended without a result, or, with status
+    409, the folder of the account it copies from or into not being that
+    account's own yet (``exec_folders.NotHandedOver``).
 
     Its caller holds the install lock of each collection of the store the
     copy relies on, extends or puts (:func:`to_hold`), *held* the folders of
@@ -894,8 +902,9 @@ def publish(publisher_key: str | None, entry: Path, *, name: str | None = None) 
     reason, leaves the earlier one as it was, keeps nothing of its own, and
     raises :class:`FilesNotCopied`, naming the dataset *name*, by default
     the entry's own (:func:`_name_of`), with the reason of an ``OSError``
-    that stopped it. The folders it makes, the one of every companion among
-    them, are 0755 by descriptor whatever the creation mask
+    that stopped it, or the words of a read of the rows that was refused or
+    ended without a result. The folders it makes, the one of every
+    companion among them, are 0755 by descriptor whatever the creation mask
     (``exec_folders.open_base``)."""
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.discovery.application.exec_collections import read_account
