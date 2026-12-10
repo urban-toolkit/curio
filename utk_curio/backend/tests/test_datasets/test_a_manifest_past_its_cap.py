@@ -8,7 +8,10 @@ patched into and a manifest a copy carries are left as they were. An
 import, a node's new output or bundle, an older computed install, a kept
 output's new title and a publish whose manifest would pass it are refused
 in words: the import leaves the account's store as it was, the installs
-the output their folder held, and the publish the catalog.
+the output their folder held, and the publish the catalog. A copy of a
+dataset's folder whose manifest would pass it is refused in the cap's words
+with 400, here and as another backend process answers it, keeping nothing
+of the copy and leaving the copy its store held.
 """
 
 from __future__ import annotations
@@ -51,6 +54,11 @@ def _folder(tmp_path: Path) -> Path:
     folder = tmp_path / SHIPPED.name
     folder.mkdir()
     return folder
+
+
+def _files_of(folder: Path) -> dict[str, bytes]:
+    """Each file under *folder*, by its path in it, with its bytes."""
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
 
 
 def test_the_cap_is_32_mib():
@@ -305,3 +313,89 @@ def test_a_copys_manifest_that_would_pass_32_mib_is_not_written(tmp_path):
 
     assert str(refused.value) == WRITE_PAST
     assert not target.exists()
+
+
+def test_a_folder_copy_whose_manifest_would_pass_32_mib_is_refused_in_the_caps_words(tmp_path):
+    """The one copy of a dataset's folder (``carry.copy_folder``), given a
+    manifest to write in the copy that would pass the cap, is refused in the
+    cap's words with 400, as an import past it is: it takes back what it
+    made of the copy, and the folder it copies stays as it was."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    source = _folder(tmp_path)
+    write_manifest(load_dataset_manifest(SHIPPED), source)
+    (source / "data").mkdir()
+    (source / "data" / "rows.csv").write_text("mode,trips\nbus,1\n", encoding="utf-8")
+    held = _files_of(source)
+    target = tmp_path / "store" / SHIPPED.name
+    target.parent.mkdir()
+
+    with pytest.raises(carry.FilesNotCopied) as refused:
+        carry.copy_folder(source, target, "Rows", manifest=_of_size(CAP + 1))
+
+    assert (str(refused.value), refused.value.status, refused.value.reason) == (
+        f"The files of Rows could not be copied: {WRITE_PAST}.", 400, WRITE_PAST,
+    )
+    assert not target.exists()
+    assert _files_of(source) == held
+
+
+def test_a_copy_another_backend_process_refused_past_32_mib_keeps_its_words():
+    """A copy another backend process of the start refused with 400 for a
+    manifest.json past the cap comes back as that process answered it, its
+    words and its status alone (``owner_calls``): those words are said as
+    the copy's (``carry.not_copied_words``), as this process's own refusal's
+    are. A 400 in other words is no copy's."""
+    from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+    from utk_curio.backend.app.datasets.install import carry
+
+    said = [f"The files of Rows could not be copied: {words}." for words in (READ_PAST, WRITE_PAST)]
+
+    assert [carry.not_copied_words(DatasetCatalogError(words, 400)) for words in said] == said
+    assert carry.not_copied_words(DatasetCatalogError("The files of Rows could not be copied.", 400)) is None
+
+
+def test_a_saved_outputs_copy_whose_manifest_would_pass_32_mib_is_refused_and_the_copy_held_stays(
+    app, user_and_token,
+):
+    """A node's saved output copied into another dataflow
+    (``copy.stage_computed_copy``), whose copy's manifest, naming the
+    dataflow it goes to, would pass the cap, is refused in the cap's words
+    with 400: it leaves no staging folder, and the copy the store held of
+    that output stays as it was."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.datasets.install.copy import place_staged_copy, stage_computed_copy
+    from utk_curio.backend.app.datasets.install.installer import install_computed_file_for_node
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    user, _token = user_and_token
+    with app.app_context():
+        key = _user_dir_key(user)
+        source = install_computed_file_for_node(
+            key, b'{"v": 1}', "out.json", "json", node_id="n1", dataflow_id="flow-1", title="Stops",
+        ).dest
+
+        def copy(dataflow_name: str):
+            return stage_computed_copy(
+                key, source.name, target_key=key, node_id="n2", dataflow_id="flow-2", dataflow_name=dataflow_name,
+            )
+
+        held = place_staged_copy(key, copy("Trips")).dest
+        before = _files_of(held)
+        # The output's manifest grown to the cap: its copy's, which names a
+        # dataflow of a thousand characters, would pass it.
+        grown = load_dataset_manifest(source)
+        bare = len(manifest_text(dataclasses.replace(grown, description="")).encode("utf-8"))
+        replace_manifest(dataclasses.replace(grown, description="x" * (CAP - bare)), source)
+        assert (source / "manifest.json").stat().st_size == CAP
+
+        with pytest.raises(carry.FilesNotCopied) as refused:
+            copy("T" * 1000)
+
+        staging = [path.name for path in user_datasets_dir(key).iterdir() if path.name.startswith(".copy-")]
+    assert (str(refused.value), refused.value.status) == (
+        f"The files of Stops could not be copied: {WRITE_PAST}.", 400,
+    )
+    assert _files_of(held) == before
+    assert staging == []

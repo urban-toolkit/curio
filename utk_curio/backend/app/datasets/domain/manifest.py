@@ -28,6 +28,12 @@ class ManifestError(ValueError):
     """Raised when a dataset manifest is malformed."""
 
 
+class ManifestTooLarge(ManifestError):
+    """A manifest.json of more than :data:`MAX_DATASET_MANIFEST_BYTES`, read
+    (:func:`_read_manifest_json`) or about to be written
+    (:func:`manifest_json`), refused in words that name no path."""
+
+
 @dataclass(frozen=True)
 class DatasetManifest:
     id: str
@@ -345,10 +351,10 @@ def manifest_json(raw: dict[str, Any]) -> str:
     """The text of a manifest.json that holds *raw*: indented by two spaces,
     its characters as they are. One that would take more than
     :data:`MAX_DATASET_MANIFEST_BYTES`, which :func:`_read_manifest_json`
-    refuses, raises :class:`ManifestError` in its place."""
+    refuses, raises :class:`ManifestTooLarge` in its place."""
     text = json.dumps(raw, indent=2, ensure_ascii=False)
     if len(text.encode("utf-8")) > MAX_DATASET_MANIFEST_BYTES:
-        raise ManifestError(_past_the_cap("would take"))
+        raise ManifestTooLarge(_past_the_cap("would take"))
     return text
 
 
@@ -386,13 +392,14 @@ _NESTED_TOO_DEEP = "manifest.json is nested too deep to read"
 def _read_manifest_json(dataset_root: Path) -> dict[str, Any]:
     """The object in *dataset_root*'s manifest.json, read as UTF-8 JSON. A
     file of more than :data:`MAX_DATASET_MANIFEST_BYTES` is refused in words,
-    unparsed; the read stops a byte past that cap."""
+    unparsed (:class:`ManifestTooLarge`); the read stops a byte past that
+    cap."""
     manifest_path = dataset_root / "manifest.json"
     if not manifest_path.is_file():
         raise ManifestError(f"missing manifest.json in {dataset_root}")
     with open(manifest_path, "rb") as handle:
         if os.fstat(handle.fileno()).st_size > MAX_DATASET_MANIFEST_BYTES:
-            raise ManifestError(_past_the_cap("takes"))
+            raise ManifestTooLarge(_past_the_cap("takes"))
         try:
             raw = json.loads(handle.read(MAX_DATASET_MANIFEST_BYTES + 1).decode("utf-8"))
         except ValueError as exc:

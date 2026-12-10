@@ -95,8 +95,12 @@ class FilesNotCopied(DatasetCatalogError):
     ``OSError`` it is raised from, in the words a route answers with
     (:func:`files_not_copied`), once the copy took back all it put
     (:func:`into_account`, :func:`publish`, :func:`copy_folder`,
-    :func:`copy_file`, :func:`copy_open_file`), with status 500; with 409
-    where the folder of an account it copies from or into is not that
+    :func:`copy_file`, :func:`copy_open_file`), with status 500; with 400,
+    as an import or a publish past it is refused, where a manifest.json it
+    reads or writes is past ``manifest.MAX_DATASET_MANIFEST_BYTES``
+    (``manifest.ManifestTooLarge``), in the cap's words
+    (``test_a_folder_copy_whose_manifest_would_pass_32_mib_is_refused_in_the_caps_words``);
+    with 409 where the folder of an account it copies from or into is not that
     account's own yet (``exec_folders.NotHandedOver``), whose words say an
     account's files are not ready yet and that the server hands each account
     its files as it starts. An open on the way that cannot be made now
@@ -108,7 +112,8 @@ class FilesNotCopied(DatasetCatalogError):
     where the error gives none."""
 
     def __init__(self, name: str, error: BaseException | None = None):
-        super().__init__(files_not_copied(name, error), 409 if _not_handed_over(error) else 500)
+        status = 409 if _not_handed_over(error) else 400 if _manifest_too_large(error) else 500
+        super().__init__(files_not_copied(name, error), status)
         self.reason = _reason(error)
 
 
@@ -144,11 +149,21 @@ def _not_handed_over(error: BaseException | None) -> bool:
     return isinstance(error, exec_folders.NotHandedOver)
 
 
+def _manifest_too_large(error: BaseException | None) -> bool:
+    """Whether *error* is a manifest.json past
+    ``manifest.MAX_DATASET_MANIFEST_BYTES`` (``manifest.ManifestTooLarge``)."""
+    from utk_curio.backend.app.datasets.domain.manifest import ManifestTooLarge
+
+    return isinstance(error, ManifestTooLarge)
+
+
 def _reason(error: BaseException | None) -> str | None:
     """The reason an ``OSError`` *error* gives by its number, or, for a
     ``shutil.Error``, the first error it gathered that gives one; for a
     :class:`NotHeld`, that another action was changing the files, and to try
-    again; for an account's folder that is not its own yet, that an
+    again; for a manifest.json past ``manifest.MAX_DATASET_MANIFEST_BYTES``
+    (``manifest.ManifestTooLarge``), the cap's words, which name no path;
+    for an account's folder that is not its own yet, that an
     account's files are not ready yet and that the server hands each account
     its files as it starts (``media_dirs.HANDING_OVER``); None for any other
     error, so the words name no path of the server."""
@@ -156,6 +171,8 @@ def _reason(error: BaseException | None) -> str | None:
 
     if isinstance(error, NotHeld):
         return _CHANGING
+    if _manifest_too_large(error):
+        return str(error)
     if _not_handed_over(error):
         return media_dirs.HANDING_OVER
     number = error.errno if isinstance(error, OSError) else None
@@ -201,10 +218,12 @@ def not_copied_words(error: BaseException) -> str | None:
     not be made: :class:`FilesNotCopied`, an error raised from one, or an
     error in :func:`files_not_copied`'s words with status 500, or 409 where
     they say to try again (:class:`TryAgain`, or an account's folder not its
-    own yet), as the installer raises for any other failure of its copy and
-    as another backend process's answer comes back (``owner_calls``). None
-    for any other error, such as a dataset the shared catalog no longer
-    holds."""
+    own yet), or 400 where they give the words of a manifest.json past
+    ``manifest.MAX_DATASET_MANIFEST_BYTES``, as the installer raises for any
+    other failure of its copy and as another backend process's answer comes
+    back (``owner_calls``). None for any other error, such as a dataset the
+    shared catalog no longer holds."""
+    from utk_curio.backend.app.datasets.domain.manifest import _past_the_cap
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
     cause: BaseException | None = error
@@ -215,7 +234,9 @@ def not_copied_words(error: BaseException) -> str | None:
     words = str(error)
     status = getattr(error, "status", None)
     again = words.endswith((f": {_CHANGING}.", f": {media_dirs.HANDING_OVER}."))
-    if (status == 500 or (status == 409 and again)) and _NOT_COPIED_RE.fullmatch(words):
+    too_large = words.endswith(tuple(f": {_past_the_cap(verb)}." for verb in ("takes", "would take")))
+    said = status == 500 or (status == 409 and again) or (status == 400 and too_large)
+    if said and _NOT_COPIED_RE.fullmatch(words):
         return words
     return None
 
@@ -230,7 +251,9 @@ def copy_folder(source, target, name: str, *, copy_function=None, ignore=None, m
     dataset *name*, with the reason of the first ``OSError`` that stopped it:
     ``shutil.copytree`` gathers its files' errors into one ``shutil.Error``,
     which gives none, so a file's is taken as it fails, and a folder's that
-    it could not make from the words it gathered."""
+    it could not make from the words it gathered. A *manifest* whose text
+    would take more than ``manifest.MAX_DATASET_MANIFEST_BYTES`` is refused
+    so, with 400 and the cap's words (``manifest.ManifestTooLarge``)."""
     from utk_curio.backend.app.datasets.domain.manifest import write_manifest
 
     copy = copy_function or shutil.copy2
