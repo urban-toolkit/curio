@@ -193,6 +193,9 @@ def test_a_run_whose_accounts_folder_cannot_be_prepared_now_says_so(tmp_path, mo
 
     assert prepared == [2_000_041], prepared
     assert result["stderr"] == f"This node did not run: its account's folder {said} ({error}).", result
+
+
+# ---------------------------------------------------------------------------
 # The runs, on Linux as the CI image starts the sandbox
 # ---------------------------------------------------------------------------
 
