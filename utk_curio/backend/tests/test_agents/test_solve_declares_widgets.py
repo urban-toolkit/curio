@@ -510,31 +510,31 @@ class TestWhatADeclarationMayHold:
         return entry
 
     def test_a_map_editor_which_holds_no_widgets_is_refused_one(self, client, user_and_token, tmp_curio):
-        from utk_curio.backend.app.agents.application.proposals import mint
         from utk_curio.backend.app.agents.domain import agent_text
+        from utk_curio.backend.app.agents.domain import widget_grammar
 
         user, token = user_and_token
         entry = self._roster_entry(client, user, token, MAP_EDITOR)
         assert not entry.get("hasWidgets")
-        assert mint.content_widgets(entry, [dict(TOWER_HEIGHT)], [], []) == (
+        assert widget_grammar.content_widgets(entry, [dict(TOWER_HEIGHT)], [], []) == (
             [], [agent_text.message("solve.widgets-not-held", label=entry.get("label") or entry["id"])],
         )
 
     def test_a_python_step_takes_a_new_widget_and_refuses_a_name_it_holds_and_one_past_the_bound(
         self, client, user_and_token, tmp_curio,
     ):
-        from utk_curio.backend.app.agents.application.proposals import mint
         from utk_curio.backend.app.agents.domain import widget_grammar
 
         user, token = user_and_token
         entry = self._roster_entry(client, user, token, CA)
-        assert mint.content_widgets(entry, [dict(TOWER_HEIGHT)], [], []) == ([TOWER_HEIGHT], [])
-        assert mint.content_widgets(entry, None, [TOWER_HEIGHT], []) == ([], [])
-        _taken, problems = mint.content_widgets(entry, [dict(TOWER_HEIGHT)], [{**TOWER_HEIGHT, "value": 70}], [])
+        judge = widget_grammar.content_widgets
+        assert judge(entry, [dict(TOWER_HEIGHT)], [], []) == ([TOWER_HEIGHT], [])
+        assert judge(entry, None, [TOWER_HEIGHT], []) == ([], [])
+        _taken, problems = judge(entry, [dict(TOWER_HEIGHT)], [{**TOWER_HEIGHT, "value": 70}], [])
         assert len(problems) == 1 and "holds a widget of that name already" in problems[0], problems
         held = [{"name": f"w{i}", "type": "number", "label": f"W {i}", "default": i}
                 for i in range(widget_grammar.MAX_WIDGETS)]
-        _taken, problems = mint.content_widgets(entry, [dict(TOWER_HEIGHT)], held, [])
+        _taken, problems = judge(entry, [dict(TOWER_HEIGHT)], held, [])
         assert len(problems) == 1 and str(widget_grammar.MAX_WIDGETS) in problems[0], problems
 
 

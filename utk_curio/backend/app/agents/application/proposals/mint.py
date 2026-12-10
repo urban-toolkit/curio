@@ -647,7 +647,7 @@ def _mint_node_content_write(
     """The dev/41 mutation: replace one existing node's content, digest-pinned.
     *widgets*, the widgets content a ``node.content.generate`` run wrote
     declares beside those the node holds (a Solve's rounds, or a chat's
-    delegation), are judged as :func:`content_widgets` judges them, its
+    delegation), are judged as ``widget_grammar.content_widgets`` judges them, its
     references read over both, and they land with the content in one write
     (``apply.land_content``). The tool itself declares none."""
 
@@ -686,7 +686,7 @@ def _mint_node_content_write(
     engine = source_grounding.code_engine(entry)
     chips = agents_grounding._chip_context(spec, node_id)
     held = [w for w in (node.get("metadata") or {}).get("widgets") or [] if isinstance(w, dict)]
-    widgets, problems = content_widgets(
+    widgets, problems = widget_grammar.content_widgets(
         entry or {}, (list(widgets) if isinstance(widgets, tuple) else widgets) or None, held,
         _declared_widgets(user_key, project_id, entry) if entry else [],
     )
@@ -877,38 +877,6 @@ def _node_create_widgets(entry: dict, raw: object, template_widgets: list) -> tu
                 "mint.widgets-not-declared", label=label,
                 widgets=", ".join(w["name"] for w in template_widgets), others=", ".join(others),
             )]
-    return widgets, []
-
-
-def content_widgets(entry: dict, raw: object, held: list, template_widgets: list) -> tuple[list, list[str]]:
-    """The widgets new code of a node of *entry*'s template declares beside
-    *held*, those the node holds, or why they are refused: each judged as a
-    created node's is (``widget_grammar.read_widgets`` and
-    ``template_problems``, set over *template_widgets*, its template's, by
-    name). A node whose template holds no widgets (``hasWidgets``), such as a
-    Map Editor, takes none; a name the node holds is refused, since its code
-    reads that one; and the node holds no more than
-    ``widget_grammar.MAX_WIDGETS`` in all. *raw* None declares none."""
-    if raw is None:
-        return [], []
-    written, problems = widget_grammar.read_widgets(raw, "widgets")
-    problems = problems or widget_grammar.template_problems(written, template_widgets, "widgets")
-    if problems:
-        return [], problems
-    if not written:
-        return [], []
-    if not entry.get("hasWidgets"):
-        return [], [agent_text.message("solve.widgets-not-held", label=entry.get("label") or entry.get("id"))]
-    held_names = {widget.get("name") for widget in held if isinstance(widget, dict)}
-    taken = [agent_text.message("solve.widget-held", where=f"widgets[{index}]", widget=widget["name"])
-             for index, widget in enumerate(written) if widget["name"] in held_names]
-    if taken:
-        return [], taken
-    names = {widget["name"] for widget in written}
-    widgets = [widget for widget in widget_grammar.set_over(template_widgets, written) if widget["name"] in names]
-    if len(held) + len(widgets) > widget_grammar.MAX_WIDGETS:
-        return [], [agent_text.message("widget.too-many", where="widgets", count=len(held) + len(widgets),
-                                       max_widgets=widget_grammar.MAX_WIDGETS)]
     return widgets, []
 
 

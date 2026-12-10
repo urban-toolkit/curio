@@ -81,6 +81,7 @@ from utk_curio.backend.app.packages import service as _pkg_services
 from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.backend.app.projects import visitor_copies
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.domain import widget_grammar
 
 log = logging.getLogger(__name__)
 
@@ -794,6 +795,22 @@ class SolveBatch:
             return f"document-invalid: {refusal}"
         return self._ungrounded_error(refusal, node_id, verdict)
 
+    def _declared_by(self, node: dict, declared: object) -> tuple[list, list[str]]:
+        """The widgets a reply that writes *node*'s content declares beside
+        it (*declared*, ``content.declared_widgets``), or why they are
+        refused, judged as a verified round's are
+        (``widget_grammar.content_widgets``) against the node's template as
+        the mint reads it (``resolve_template``). A reply that declares none
+        reads no template."""
+        if declared is None:
+            return [], []
+        entry, _err = _pkg_services.resolve_template(self.user_key, self.project_id, node.get("type"))
+        entry = entry or {}
+        held = [w for w in (node.get("metadata") or {}).get("widgets") or [] if isinstance(w, dict)]
+        return widget_grammar.content_widgets(
+            entry, declared, held, agents_verified_loop.template_widgets(self.user_key, self.project_id, entry),
+        )
+
     def _record_solved(self, node_id: str, text) -> dict:
         # The child replies with response formatting around the code —
         # only the executable content is written (dev/57). A chart's or a
@@ -801,16 +818,8 @@ class SolveBatch:
         node = self.nodes_by_id.get(node_id) or {}
         text_out = content.extract_node_content(
             text, document=self.content_kind(node) == workflow_spec.CONTENT_KIND_GRAMMAR)
-        # The widgets the reply declares beside its code, judged as a
-        # verified round's are (``mint.content_widgets``).
-        from utk_curio.backend.app.agents.application.proposals import mint as agents_mint
-
         roster_row = (self.batch_templates or {}).get(_pkg_services.canonical_template_id(node.get("type")))
-        widgets, unresolved = agents_mint.content_widgets(
-            roster_row or {}, content.declared_widgets(text),
-            [w for w in (node.get("metadata") or {}).get("widgets") or [] if isinstance(w, dict)],
-            agents_mint._declared_widgets(self.user_key, self.project_id, roster_row) if roster_row else [],
-        )
+        widgets, unresolved = self._declared_by(node, content.declared_widgets(text))
         # A reference the node's run would refuse, unrun too: the node fails
         # with the run's own words, as its Play would say them. A plan's node
         # is wired by the plan's edges by now.

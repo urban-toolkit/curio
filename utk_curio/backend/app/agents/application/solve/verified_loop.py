@@ -58,6 +58,7 @@ from utk_curio.backend.app.agents.application.solve import rounds as agents_roun
 from utk_curio.backend.app.agents.application.solve import session as agents_session
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.domain import validation as agents_validation
+from utk_curio.backend.app.agents.domain import widget_grammar
 from utk_curio.backend.app.execution import node_names
 from utk_curio.backend.app.execution import workflow_spec
 from utk_curio.backend.app.execution.code_references import node_run_code, widget_names_in
@@ -88,6 +89,17 @@ def _takes(fn, name: str) -> bool:
     except (TypeError, ValueError):
         return False
     return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def template_widgets(user_key: str, project_id: str, entry: dict) -> list:
+    """The widgets the template of *entry*, a roster row
+    (``packages_services.available_templates``), declares, which a widget a
+    reply declares by one of their names is set over, as the mint reads
+    them; none for a row with no id."""
+    template_id = (entry or {}).get("id")
+    if not template_id:
+        return []
+    return packages_services.declared_widgets(user_key, project_id, [template_id]).get(template_id) or []
 
 
 class VerifiedRounds:
@@ -800,7 +812,7 @@ class VerifiedRounds:
     def _widgets_gate(self):
         """The widgets the round's reply declares beside its code
         (``content.declared_widgets``), judged before the sandbox as a created
-        node's are (``mint.content_widgets``), and, on a node whose content is
+        node's are (``widget_grammar.content_widgets``), and, on a node whose content is
         code, each widget the code reads that the node neither holds nor
         declares: either fails the round, whose correction is told to declare
         the widget, never to ask the user for it. A chart's or a map's
@@ -812,14 +824,13 @@ class VerifiedRounds:
         0 may run, is the user's own and declares nothing."""
         if self.use_current:
             return None
-        from utk_curio.backend.app.agents.application.proposals import mint as agents_mint
-
         entry = self._template_entry()
         if not entry.get("hasWidgets") and self.declared is None:
             return None
         held = self._held_widgets()
-        template_widgets = agents_mint._declared_widgets(self.user_key, self.project_id, entry) if entry else []
-        widgets, problems = agents_mint.content_widgets(entry, self.declared, held, template_widgets)
+        widgets, problems = widget_grammar.content_widgets(
+            entry, self.declared, held, template_widgets(self.user_key, self.project_id, entry),
+        )
         alone = bool(problems) and not entry.get("hasWidgets")
         code = workflow_spec.content_kind(self.node_type, self.loop_templates) == workflow_spec.CONTENT_KIND_CODE
         if not problems and entry.get("hasWidgets") and code:

@@ -5,7 +5,7 @@ places each one as a ``[!! name !!]`` reference, which a run replaces with the
 value. They are stored at ``metadata.widgets``. An agent declares them on a
 planned node (``dataflow.plan.write``), a created one (``node.create``), or
 beside the code a ``node.content.generate`` run writes for a node on the
-canvas, a Solve's among them, which lands with them (``mint.content_widgets``),
+canvas, a Solve's among them, which lands with them (:func:`content_widgets`),
 and each declaration is checked here, so a wrong one comes back to the model
 as an error it can fix. It changes the values of a node already on the canvas
 (``node.settings.write``) by name, each checked as the Widgets tab checks a
@@ -356,6 +356,38 @@ def template_problems(written: list[dict], declared: list[dict], where: str) -> 
         if problem:
             problems.append(problem)
     return problems
+
+
+def content_widgets(entry: dict, raw: object, held: list, template_widgets: list) -> tuple[list, list[str]]:
+    """The widgets new code of a node of *entry*'s template (a roster row)
+    declares beside *held*, those the node holds, or why they are refused:
+    each judged as a created node's is (:func:`read_widgets` and
+    :func:`template_problems`, set over *template_widgets*, its template's,
+    by name). A node whose template holds no widgets (``hasWidgets``), such
+    as a Map Editor, takes none; a name the node holds is refused, since its
+    code reads that one; and the node holds no more than :data:`MAX_WIDGETS`
+    in all. *raw* None declares none."""
+    if raw is None:
+        return [], []
+    written, problems = read_widgets(raw, "widgets")
+    problems = problems or template_problems(written, template_widgets, "widgets")
+    if problems:
+        return [], problems
+    if not written:
+        return [], []
+    if not entry.get("hasWidgets"):
+        return [], [agent_text.message("solve.widgets-not-held", label=entry.get("label") or entry.get("id"))]
+    held_names = {widget.get("name") for widget in held if isinstance(widget, dict)}
+    taken = [agent_text.message("solve.widget-held", where=f"widgets[{index}]", widget=widget["name"])
+             for index, widget in enumerate(written) if widget["name"] in held_names]
+    if taken:
+        return [], taken
+    names = {widget["name"] for widget in written}
+    widgets = [widget for widget in set_over(template_widgets, written) if widget["name"] in names]
+    if len(held) + len(widgets) > MAX_WIDGETS:
+        return [], [agent_text.message("widget.too-many", where="widgets", count=len(held) + len(widgets),
+                                       max_widgets=MAX_WIDGETS)]
+    return widgets, []
 
 
 def with_values(widgets: list[dict], values: dict) -> list[dict]:
