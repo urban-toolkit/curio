@@ -551,13 +551,14 @@ def test_a_cache_whose_size_cannot_be_read_now_takes_no_more_files(confined, mon
     cached.mkdir(parents=True)
     (cached / "0.png").write_bytes(b"x" * 1024)
     monkeypatch.setenv(cache_collection.ENV_CAP, repr(1024 / 1024**3))
+    scratch = os.path.realpath(exec_folders.scratch_base(os.environ["CURIO_SHARED_DATA"]))
     failing, real_open_base = [errno.EMFILE], exec_folders.open_base
 
-    def open_base(*args, **kwargs):
-        if failing:
+    def open_base(path, *args, **kwargs):
+        if failing and os.path.realpath(path) == scratch:
             number = failing.pop()
-            raise OSError(number, os.strerror(number))
-        return real_open_base(*args, **kwargs)
+            raise OSError(number, os.strerror(number), os.fspath(path))
+        return real_open_base(path, *args, **kwargs)
 
     monkeypatch.setattr(exec_folders, "open_base", open_base)
 

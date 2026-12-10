@@ -660,13 +660,14 @@ def test_a_delete_whose_look_cannot_be_made_now_answers_409_for_a_folder_not_han
     thumbnail.write_bytes(FRAME)
     _not_handed_over_yet(key, confined)
     folder = _collection(key)
+    scratch = os.path.realpath(exec_folders.scratch_base(os.environ["CURIO_SHARED_DATA"]))
     failing, real_open_base = [errno.EMFILE], exec_folders.open_base
 
-    def open_base(*args, **kwargs):
-        if failing:
+    def open_base(path, *args, **kwargs):
+        if failing and os.path.realpath(path) == scratch:
             number = failing.pop()
-            raise OSError(number, os.strerror(number))
-        return real_open_base(*args, **kwargs)
+            raise OSError(number, os.strerror(number), os.fspath(path))
+        return real_open_base(path, *args, **kwargs)
 
     monkeypatch.setattr(exec_folders, "open_base", open_base)
 

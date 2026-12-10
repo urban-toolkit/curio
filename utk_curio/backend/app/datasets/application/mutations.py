@@ -2173,7 +2173,8 @@ class CatalogMutations:
         its folder has gone, under its folders' install locks
         (``test_a_delete_removes_what_curio_made_again_under_the_install_lock``).
         Where the delete leaves a folder her store held as it began
-        (``failedDirs``, with 200), what Curio made from its files went first.
+        (``failedDirs``, with 200), what Curio made from its files went first
+        (``test_a_delete_that_cannot_take_the_install_lock_leaves_her_folder_and_names_it``).
         """
         if self.user is None:
             raise DatasetCatalogError("Authorization required", 401)
@@ -2359,7 +2360,8 @@ class CatalogMutations:
         # HTTP stays 200 even on partial failure: the unpublish and ref strips
         # above already committed — a 5xx would falsely imply nothing happened.
         # Of a folder failedDirs names that her store held as the delete
-        # began, what Curio made from its files went first.
+        # began, what Curio made from its files went first
+        # (test_a_delete_that_cannot_take_the_install_lock_leaves_her_folder_and_names_it).
         return {
             "id": dataset_id,
             "deleted": not failed_dirs,

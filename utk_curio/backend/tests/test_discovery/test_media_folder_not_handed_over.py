@@ -247,6 +247,79 @@ def test_the_size_of_the_cached_files_of_an_account_not_handed_over_yet_answers_
     assert cache_collection.used_bytes(OWN) == 0
 
 
+@pytest.mark.parametrize("helper", ["media_file_status", "open_media_file", "kept_bytes"])
+def test_a_cached_file_in_an_account_not_handed_over_yet_reads_as_not_there_to_the_media_folders_helpers(
+    confined, helper,
+):
+    """A cached file in the media folder of an account whose folder the
+    server's start has not handed to its system account yet reads as a file
+    that is not there to the helpers that read that folder: its status is
+    None (``media_dirs.media_file_status``), its open raises
+    FileNotFoundError (``media_dirs.open_media_file``), and the bytes of the
+    folder it is in are 0 (``media_dirs.kept_bytes``). The file stays."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    _cached_file(KEY)
+    _not_handed_over_yet(KEY, confined)
+    names = ("objects", COLLECTION, f"{FILE_ID}.jpg")
+
+    if helper == "media_file_status":
+        assert media_dirs.media_file_status(KEY, *names) is None
+    elif helper == "open_media_file":
+        with pytest.raises(FileNotFoundError):
+            media_dirs.open_media_file(KEY, *names)
+    else:
+        assert media_dirs.kept_bytes(KEY, names[:-1]) == 0
+    assert _media(KEY).joinpath(*names).read_bytes() == b"cached"
+
+
+@pytest.mark.parametrize("account", ["not-handed-over-yet", "handed-over"])
+def test_an_open_on_the_way_that_cannot_be_made_now_counts_0_cached_files_and_raises_for_a_runs_folder(
+    confined, monkeypatch, account,
+):
+    """A collection's file cached in the media folder of an account, whether
+    or not the server's start has handed its folder to its system account:
+    a count of the collection's cached files whose open on the way to that
+    folder cannot be made now, out of open files, is 0 files of 0 bytes
+    (``cache_collection.cached_count``), and the folder of those files that
+    a run names, made first, raises that error as it met it
+    (``cache_collection.objects_dir``). In a folder handed over, a count
+    whose opens are made counts the file."""
+    import errno
+
+    from utk_curio.backend.app.discovery.application import cache_collection
+    from utk_curio.sandbox.isolation import exec_folders
+
+    if account == "handed-over":
+        _a_folder_of_the_servers_own()
+        key = OWN
+        _cached_file(key)
+        assert cache_collection.cached_count(key, COLLECTION) == (1, len(b"cached"))
+    else:
+        key = KEY
+        _cached_file(key)
+        _not_handed_over_yet(key, confined)
+    scratch = os.path.realpath(exec_folders.scratch_base(os.environ["CURIO_SHARED_DATA"]))
+    failing, real_open_base = [], exec_folders.open_base
+
+    def open_base(path, *args, **kwargs):
+        if failing and os.path.realpath(path) == scratch:
+            number = failing.pop()
+            raise OSError(number, os.strerror(number), os.fspath(path))
+        return real_open_base(path, *args, **kwargs)
+
+    monkeypatch.setattr(exec_folders, "open_base", open_base)
+
+    failing.append(errno.EMFILE)
+    assert cache_collection.cached_count(key, COLLECTION) == (0, 0)
+    assert failing == [], "the count met no open that cannot be made now"
+    failing.append(errno.EMFILE)
+    with pytest.raises(OSError) as raised:
+        cache_collection.objects_dir(key, COLLECTION)
+    assert failing == [], "the run's folder met no open that cannot be made now"
+    assert raised.value.errno == errno.EMFILE, raised.value
+
+
 def test_a_cache_for_an_account_not_handed_over_yet_fetches_nothing_and_says_so(confined, tmp_path):
     """A cache of a bucket collection's files for an account whose folder
     the server's start has not handed to its system account yet fetches none

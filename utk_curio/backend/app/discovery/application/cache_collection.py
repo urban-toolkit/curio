@@ -103,8 +103,9 @@ def objects_dir(user_key: str, dataset_id: str, *, create: bool = True) -> Path:
     and by ``exec_folders._account_folder_in`` in one of the server's own
     that holds anything while the start's pass is not over. An open on the
     way that cannot be made now (``reads.cannot_open_now``: out of open
-    files among them) raises its ``OSError`` as it met it, and a node's run
-    then gets none of its collections
+    files among them) raises its ``OSError`` as it met it
+    (``test_an_open_on_the_way_that_cannot_be_made_now_counts_0_cached_files_and_raises_for_a_runs_folder``),
+    and a node's run then gets none of its collections
     (``exec_collections.resolve_exec_collections``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
@@ -145,9 +146,10 @@ def cached_count(user_key: str, dataset_id: str) -> tuple[int, int]:
     raises :class:`FolderBeingHandedOver` (503), in words that say so,
     rather than count its files as none. Both are 0, though, when an open on
     the way cannot be made now (``reads.cannot_open_now``: out of open files
-    among them), whether or not the folder was handed over: the collection's
-    panel reads them (``service.collection_status``), and a cache it then
-    offers skips each file it finds cached (:func:`_cache`)."""
+    among them), whether or not the folder was handed over
+    (``test_an_open_on_the_way_that_cannot_be_made_now_counts_0_cached_files_and_raises_for_a_runs_folder``):
+    the collection's panel reads them (``service.collection_status``), and a
+    cache it then offers skips each file it finds cached (:func:`_cache`)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:

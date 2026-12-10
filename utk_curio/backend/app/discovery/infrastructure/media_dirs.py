@@ -344,8 +344,10 @@ def media_file_status(user_key: str, *names: str) -> os.stat_result | None:
     not there, is anything else, or is not reached without following one.
     None too in a folder not handed to its system account yet
     (``exec_folders.NotHandedOver``), which reads here as a file that is not
-    there: a caller that tells them apart asks :func:`handed_over` when it
-    finds no file, as ``media._cached`` and ``media._locate_derived`` do."""
+    there
+    (``test_a_cached_file_in_an_account_not_handed_over_yet_reads_as_not_there_to_the_media_folders_helpers``):
+    a caller that tells them apart asks :func:`handed_over` when it finds no
+    file, as ``media._cached`` and ``media._locate_derived`` do."""
     from utk_curio.sandbox.isolation import exec_folders
 
     *folders, name = names
@@ -366,10 +368,11 @@ def open_media_file(user_key: str, *names: str):
     (``exec_folders.Folder.open_fd``, :func:`media_folder`).
     Anything else raises FileNotFoundError, as a file that is not there
     does, a folder not handed to its system account yet
-    (``exec_folders.NotHandedOver``) among it: ``media._open_held`` opens
-    a file a look-up found there (``Located.held``), which tells that
-    hand-over when it finds no file (``media._cached``,
-    ``media._locate_derived``)."""
+    (``exec_folders.NotHandedOver``) among it
+    (``test_a_cached_file_in_an_account_not_handed_over_yet_reads_as_not_there_to_the_media_folders_helpers``):
+    ``media._open_held`` opens a file a look-up found there
+    (``Located.held``), which tells that hand-over when it finds no file
+    (``media._cached``, ``media._locate_derived``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     *folders, name = names
@@ -621,7 +624,9 @@ def kept_bytes(user_key: str | None, names) -> int | None:
     :data:`RUN_FOLDER_ENTRIES` entries, the most it reads, or a folder more
     than ``exec_folders.DEPTH`` folders deep. 0 too in a folder not handed
     to its system account yet (``exec_folders.NotHandedOver``), read as one
-    with no such folder: its callers size the folder of a run that ran
+    with no such folder
+    (``test_a_cached_file_in_an_account_not_handed_over_yet_reads_as_not_there_to_the_media_folders_helpers``):
+    its callers size the folder of a run that ran
     (``node_exec._run_folder_bytes``, ``viewer``), and a run of an account
     whose folder is not handed over stops as its folder is prepared
     (``exec_folders.prepare_account_work``, ``prepare_visitors_work``)."""
