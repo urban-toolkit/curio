@@ -94,9 +94,10 @@ def publish_package_archive_to_catalog_dir(
     Layout and safety rules mirror :func:`install_package_from_archive`, but the
     final directory is ``catalog_parent / <manifest.dir_name>/`` instead of the
     per-user package tree. Uses :func:`shutil.move` so staging may live on a
-    different filesystem than the catalog root. The archive is opened once
-    its list of members takes at most ``safe_archive.MAX_ZIP_DIRECTORY_BYTES``
-    (``safe_archive.open_zip``).
+    different filesystem than the catalog root.
+
+    The archive is opened once its list of members takes at most
+    ``safe_archive.MAX_ZIP_DIRECTORY_BYTES`` (``safe_archive.open_zip``).
 
     Raises
     ------
