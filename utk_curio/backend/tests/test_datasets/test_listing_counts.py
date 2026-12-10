@@ -516,12 +516,14 @@ def test_workspace_data_is_counted_for_no_account_wherever_it_is_listed_and_the_
     assert "it is made for none" not in caplog.text, caplog.text
 
 
+@pytest.mark.parametrize("how", ["a-memory-error", "an-enomem-with-its-number"])
 def test_a_workspace_file_whose_count_runs_out_of_memory_lists_with_no_count_and_is_not_counted_again(
-    app, tmp_path, monkeypatch,
+    app, tmp_path, monkeypatch, how,
 ):
     """A file of Workspace data whose read ``dataset.count`` runs out of
-    memory as it reads the file, which the sandbox refuses 503 in words that
-    say so (``kinds._the_files_own_answer``), lists with no count, and that
+    memory as it reads the file, by a ``MemoryError`` or by an ``ENOMEM``
+    raised with its number, which the sandbox refuses 503 in words that say
+    so (``kinds._the_files_own_answer``), lists with no count, and that
     answer is kept beside the file, as a count that ended without a result
     is: the next listing does not count the file again."""
     from utk_curio.backend.app.datasets.infrastructure.file_meta import meta_path
@@ -533,6 +535,8 @@ def test_a_workspace_file_whose_count_runs_out_of_memory_lists_with_no_count_and
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
 
     def runs_out_of_memory(*_args, **_kwargs):
+        if how == "an-enomem-with-its-number":
+            raise OSError(errno.ENOMEM, os.strerror(errno.ENOMEM))
         raise MemoryError()
 
     monkeypatch.setattr(counts, "counted", runs_out_of_memory)

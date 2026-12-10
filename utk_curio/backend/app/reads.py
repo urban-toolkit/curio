@@ -151,10 +151,11 @@ def not_made_now(failed) -> bool:
 
 def ran_out_of_memory(failed) -> bool:
     """Whether *failed*, what :func:`read` raised, is the refusal of a read
-    that ran out of memory as it read a dataset's file, with isolation on
-    as with it off (``sandbox/reads/kinds._the_files_own_answer``): 503
-    ``runner-unavailable``, a read that cannot be made now
-    (:func:`not_made_now`), its ``meta`` marked
+    that ran out of memory as it read a dataset's file, a ``MemoryError``
+    or an ``ENOMEM`` raised with its number among the ways, with isolation
+    on as with it off (``sandbox/reads/kinds._the_files_own_answer``,
+    ``sandbox/reads.refusal_of``): 503 ``runner-unavailable``, a read that
+    cannot be made now (:func:`not_made_now`), its ``meta`` marked
     (``sandbox/reads.OUT_OF_MEMORY``). A dataset's row count takes it as
     its answer, as it takes one that ended without a result
     (``file_meta.counted``)."""
