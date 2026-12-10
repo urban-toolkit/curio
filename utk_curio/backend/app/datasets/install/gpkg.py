@@ -89,8 +89,9 @@ def _import_geo():
     return gpd, pd, pyogrio
 
 
-def convert_gpkg_layers(gpkg_bytes: bytes, *, account) -> list[GpkgLayer]:
-    """Convert GeoPackage bytes to one parquet per layer.
+def convert_gpkg_layers(gpkg_bytes: bytes, *, account) -> tuple[list[GpkgLayer], list[str]]:
+    """Convert GeoPackage bytes to one parquet per layer, with the names of
+    the layers its read left out, which could not be read.
 
     Spatial layers become GeoParquet in EPSG:4326; attribute-only tables become
     plain parquet (``imports.gpkg_layers``). The read is made for *account*
@@ -99,25 +100,30 @@ def convert_gpkg_layers(gpkg_bytes: bytes, *, account) -> list[GpkgLayer]:
     the geo stack is unavailable, the file is not a readable GeoPackage, it
     holds nothing importable, or its read could not be made, in the words
     that say so: the ``except`` of its read here raises so each refusal but
-    a 503, one of 500 or above among them, and an answer of the sandbox that
-    broke off on its way (``sandbox_client.SandboxTransportError``), which
-    the Data Catalog's import answers 400 in those words. A read refused
-    503, one that cannot be made now, its read inbox folder or the upload
-    written there among them (``reads.converted_layers``), or a layer's
-    read that meets an open that cannot be made now or raises
-    ``MemoryError`` (``imports.gpkg_layers``), is raised as it is.
+    a 503, one of 500 or above among them, which the Data Catalog's import
+    answers 400 in those words. A read refused 503, one that cannot be made
+    now, its read inbox folder or the upload written there among them
+    (``reads.converted_layers``), or a layer that meets an open that cannot
+    be made now or runs out of memory (``imports.gpkg_layers``), is raised
+    as it is. A read the sandbox could not be asked for, or whose answer
+    broke off or timed out on its way
+    (``sandbox_client.SandboxTransportError``), raises that error with its
+    status, in its words, which say nothing was imported when trying again
+    can help (``reads.not_imported``).
     """
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
     _import_geo()
     try:
-        converted = reads.converted_layers("import.gpkg", gpkg_bytes, "input.gpkg", account=account)
-    except (ReadRefused, ReadFailed, SandboxTransportError, ValueError) as exc:
+        converted, left_out = reads.converted_layers("import.gpkg", gpkg_bytes, "input.gpkg", account=account)
+    except SandboxTransportError as broken:
+        raise reads.not_imported(broken) from broken
+    except (ReadRefused, ReadFailed, ValueError) as exc:
         if isinstance(exc, ReadRefused) and exc.status == 503:
             raise
         raise GpkgError(str(exc)) from exc
     return [
         GpkgLayer(name=name, parquet_bytes=data, feature_count=features, has_geometry=geometry)
         for name, data, features, geometry in converted
-    ]
+    ], left_out

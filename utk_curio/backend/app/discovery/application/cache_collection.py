@@ -149,7 +149,15 @@ def cached_count(user_key: str, dataset_id: str) -> tuple[int, int]:
     among them), whether or not the folder was handed over
     (``test_an_open_on_the_way_that_cannot_be_made_now_counts_0_cached_files_and_raises_for_a_runs_folder``):
     the collection's panel reads them (``service.collection_status``), and a
-    cache it then offers skips each file it finds cached (:func:`_cache`)."""
+    cache it then offers skips each file it finds cached (:func:`_cache`).
+    Both are 0 too when an open on the way fails for another reason,
+    refused among them, and a file whose details cannot be read is left out
+    (``exec_folders.statuses``): a count that errs toward files not cached.
+    A cache the panel then offers looks at each file itself, and fetches
+    none while its open of the folder is refused (:func:`reaching`) or the
+    size of the account's cached files cannot be read whole
+    (:func:`check_room`)
+    (``test_a_count_that_cannot_read_a_cached_file_or_open_its_folder_reads_fewer_and_a_cache_then_fetches_no_file``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
@@ -181,23 +189,36 @@ def used_bytes(user_key: str) -> int | None:
     no cached files, since :func:`check_room` decides on what this reads
     (``test_the_size_of_the_cached_files_of_an_account_not_handed_over_yet_answers_503``,
     ``test_a_cache_whose_size_cannot_be_read_now_takes_no_more_files``).
-    A folder below ``objects`` that cannot be opened, and ``objects`` or a
-    folder below it that cannot be listed, are left out of what it reads,
-    with what is in them (``exec_folders.walk``)."""
+    0 when ``objects`` is not there, or is not reached without following a
+    link. ``objects`` or a folder on the way to it that cannot be opened for
+    another reason, a folder below it that cannot be opened, ``objects`` or a
+    folder below it that cannot be listed, and a file below it whose details
+    cannot be read (``exec_folders.walk``'s *unread*) are refused with 503
+    too, in words that name no folder (:class:`FolderNotOpenedNow`), rather
+    than left out of the size
+    (``test_a_cache_whose_folder_or_file_cannot_be_read_takes_no_more_files``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
+    refused = "The size of this account's cached files cannot be read now"
     try:
-        with reaching(user_key, "The size of this account's cached files cannot be read now"):
+        with reaching(user_key, refused):
             objects = media_dirs.media_folder(user_key, "objects")
-    except (OSError, ValueError):  # no cached files
+    except (FileNotFoundError, exec_folders.LinkRefused, ValueError):  # no cached files
         return 0
+    except OSError as exc:  # a folder that cannot be opened: their size is not known
+        raise FolderNotOpenedNow(f"{refused}: {exc.strerror or 'a folder of them cannot be opened'}") from exc
     budget = [CACHED_ENTRIES]
+    unread = [0]
     total = 0
     with objects:
-        for names, status in exec_folders.walk(objects, budget=budget, too_deep_spends=True):
+        for names, status in exec_folders.walk(objects, budget=budget, too_deep_spends=True, unread=unread):
             if stat.S_ISREG(status.st_mode) and not names[-1].endswith(".part"):
                 total += status.st_size
-    return None if budget[0] < 0 else total
+    if budget[0] < 0:
+        return None
+    if unread[0]:
+        raise FolderNotOpenedNow(f"{refused}: a folder or a file among them cannot be read")
+    return total
 
 
 def check_room(user_key: str, needed: int, *, caching: str | None = None) -> None:
@@ -213,9 +234,10 @@ def check_room(user_key: str, needed: int, *, caching: str | None = None) -> Non
     folder more than ``exec_folders.DEPTH`` folders deep, has no room
     (``test_a_cache_its_size_does_not_read_whole_takes_no_more_files``,
     ``test_cached_files_deeper_than_a_walk_goes_are_not_left_out_of_the_caches_size``).
-    A folder of its files that cannot be opened or listed is left out of
-    its size, with what is in it (``exec_folders.walk``), and its room is
-    decided on the files read.
+    One with a folder that cannot be opened or listed, or a file whose
+    details cannot be read, has no room known, and is refused with 503
+    (:func:`used_bytes`,
+    ``test_a_cache_whose_folder_or_file_cannot_be_read_takes_no_more_files``).
     """
     cap = cap_bytes()
     with _room_held(user_key):

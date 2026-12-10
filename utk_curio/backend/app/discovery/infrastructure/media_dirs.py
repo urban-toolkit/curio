@@ -500,7 +500,7 @@ def _accounts() -> list[str]:
     return keys
 
 
-def run_folders():
+def run_folders(*, unread=None):
     """``(account, names)`` of every run's folder there is, in every
     account's media folder, the hosted guests' among them
     (:func:`derived_root`), for the sweep of those nothing names
@@ -511,22 +511,41 @@ def run_folders():
     nothing of what it leads to; each is given as its folder is read, one
     entry at a time (``exec_folders.Folder.folders``). Its caller may remove
     the folder it was just given (the sweep); one a filesystem skips then is
-    found at the next sweep."""
+    found at the next sweep.
+
+    An account's media folder, or a folder in it that holds runs' folders
+    (``kept``, the hosted guests' folder, one guest's own or its ``kept``),
+    that cannot be opened or listed for another reason than that it is not
+    there or is not reached without following a link, out of open files or
+    refused among them: with *unread*, a list of one number, adds one to
+    it, and the listing goes on to the next account, having given that
+    account's folders it read before, so the sweep keeps the rest
+    (``test_the_sweep_goes_on_past_an_account_whose_runs_folders_it_cannot_read``);
+    without it, its error is raised. ``carry._holders`` lists them so: a
+    start that makes the files publishing kept fixed copies points the
+    accounts' names of a file at its copy, and does not make a fixed copy of
+    that file again at the next start, so it makes none while an account's
+    runs' folders are not known."""
     from utk_curio.sandbox.util.collections import KEPT_MEDIA, KEPT_NAME_RE
 
     for account in _accounts():
-        media = _open_media(account)
-        if media is None:
-            continue
-        with media:
-            for home in _open_homes(media):
-                runs = _folder_of(media, [*home, KEPT_MEDIA])
-                if runs is None:
-                    continue
-                with runs:
-                    for name in runs.folders():
-                        if KEPT_NAME_RE.match(name):
-                            yield account, (*home, KEPT_MEDIA, name)
+        try:
+            media = _open_media(account)
+            if media is None:
+                continue
+            with media:
+                for home in _open_homes(media):
+                    runs = _folder_of(media, [*home, KEPT_MEDIA])
+                    if runs is None:
+                        continue
+                    with runs:
+                        for name in runs.folders():
+                            if KEPT_NAME_RE.match(name):
+                                yield account, (*home, KEPT_MEDIA, name)
+        except OSError:
+            if unread is None:
+                raise
+            unread[0] += 1  # what it was not given of this account stays for a later sweep
 
 
 def forget_gone_runs_thumbnails() -> int:
@@ -623,12 +642,19 @@ def kept_bytes(user_key: str | None, names) -> int | None:
     (:func:`derived_names`), every level down: read by descriptor, following
     no link (``exec_folders.walk``), so a link and what it leads to count
     nothing. 0 when there is no such folder, or none reached without
-    following a link. None when it holds more than
+    following a link or on the media folder's filesystem
+    (``exec_folders.LinkRefused``): the removal of the run's output
+    (:func:`forget_kept`) takes away a link where the run's folder belongs,
+    alone, and leaves whole a run's folder behind a link on the way or on
+    another filesystem, so it frees none of those bytes
+    (``test_a_runs_folder_behind_a_link_or_on_another_filesystem_sizes_0_as_its_removal_frees_none_of_it``).
+    None when it holds more than
     :data:`RUN_FOLDER_ENTRIES` entries, the most it reads, or a folder more
     than ``exec_folders.DEPTH`` folders deep, and when a folder on the way
-    to it, or in it, cannot be opened or listed, out of open files or
-    refused
-    (``test_a_runs_size_is_not_known_when_a_folder_cannot_be_opened_or_listed``):
+    to it, or in it, cannot be opened or listed, or a file in it whose
+    details cannot be read, out of open files or refused
+    (``test_a_runs_size_is_not_known_when_a_folder_cannot_be_opened_or_listed``,
+    ``test_a_runs_size_is_not_known_when_a_files_details_cannot_be_read``):
     ``kept.keep`` counts None as more than ``kept.MAX_KEPT_BYTES``, so a
     viewer's step whose run's folder is not read whole keeps no output
     (``test_a_runs_folder_holding_a_folder_that_cannot_be_listed_counts_past_the_dashboards_budget``).
@@ -693,26 +719,36 @@ def last_written(account: str, names) -> float | None:
     a run writes in its folder while it lasts, so the sweep
     (``kept.sweep_kept_media``) takes it days after its run, as any other.
     None when the folder is not there or is not reached without following a
-    link."""
+    link; and when it, or a folder on the way to it, cannot be opened, or a
+    folder in it cannot be opened or listed, or the details of a file in it
+    cannot be read (``exec_folders.walk``'s *unread*), out of open files or
+    refused: its last write is not known, and the sweep keeps the folder
+    (``test_the_sweep_keeps_a_runs_folder_whose_last_write_it_cannot_read``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     names = tuple(names or ())
     if not names:
         return None
-    media = _open_media(account)
-    if media is None:
+    try:
+        media = _open_media(account)
+        if media is None:
+            return None
+        with media:
+            run = _folder_of(media, list(names))
+    except OSError:  # it, or a folder on the way, cannot be opened: its last write is not known
         return None
-    with media:
-        run = _folder_of(media, list(names))
     if run is None:
         return None
     budget = [RUN_FOLDER_ENTRIES]
+    unread = [0]
     own = newest = None
     with run:
-        for _names, status in exec_folders.walk(run, budget=budget, too_deep_spends=True):
+        for _names, status in exec_folders.walk(run, budget=budget, too_deep_spends=True, unread=unread):
             if own is None:
                 own = status
             newest = status.st_mtime if newest is None else max(newest, status.st_mtime)
+    if unread[0]:
+        return None  # what the walk could not read may hold its newest write
     if budget[0] < 0:
         return max(newest, own.st_ctime)
     return newest

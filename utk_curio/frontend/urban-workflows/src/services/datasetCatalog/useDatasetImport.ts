@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { notifyDatasetCatalogRefresh } from "./datasetCatalogApi";
 import type { DatasetCatalogItem, DatasetDiscoverySourceInput } from "./datasetCatalogTypes";
+import { landedToast } from "./landedToast";
 
 /**
  * The ONE dataset-import pathway, shared by the Data Catalog drawer's footer
@@ -10,7 +11,10 @@ import type { DatasetCatalogItem, DatasetDiscoverySourceInput } from "./datasetC
  * register the file, fan out a catalog-refresh notification (the palette
  * provider and the dropdown hold separate caches and will not see the new row
  * otherwise), and report the count, because one OSM PBF registers one dataset
- * per layer and "Registered file.osm.pbf" would undercount it by a lot.
+ * per layer and "Registered file.osm.pbf" would undercount it by a lot. The
+ * import's note of the layers it left out follows, as a Discovery add says
+ * its note (`landedToast`; "names the layers an import left out" in
+ * `useDatasetCatalogDrawer.import.test.ts`).
  *
  * Import is register-only on BOTH surfaces: it adds an account-level catalog
  * item and attaches it to no dataflow. A node/dataflow link is created only by
@@ -25,7 +29,7 @@ export interface DatasetImportOptions {
   ) => Promise<DatasetCatalogItem | null | undefined>;
   showToast: (
     message: string,
-    kind: "success" | "error",
+    kind: "success" | "warning" | "error",
     options?: { action?: { label: string; onClick: () => void } },
   ) => void;
   /** Opens a dataset's details, so the toast for a single import can offer
@@ -67,14 +71,18 @@ export function useDatasetImport({
           (imported as { importedDatasetCount?: number } | null | undefined)
             ?.importedDatasetCount ?? 1;
         const importedId = count === 1 ? imported?.id : undefined;
-        if (count > 1) {
-          showToast(`Registered ${count} datasets from ${file.name} in the Data Catalog.`, "success");
-        } else if (importedId && openDatasetDetails) {
-          showToast(`Registered ${file.name} in the Data Catalog.`, "success", {
+        const landed = landedToast(
+          count > 1
+            ? `Registered ${count} datasets from ${file.name} in the Data Catalog`
+            : `Registered ${file.name} in the Data Catalog`,
+          (imported as { note?: string | null } | null | undefined)?.note,
+        );
+        if (importedId && openDatasetDetails) {
+          showToast(landed.message, landed.variant, {
             action: { label: "View details", onClick: () => openDatasetDetails(importedId) },
           });
         } else {
-          showToast(`Registered ${file.name} in the Data Catalog.`, "success");
+          showToast(landed.message, landed.variant);
         }
         return imported ?? null;
       } catch (err) {

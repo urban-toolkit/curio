@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import {
-  DatasetDataflowUsageRef,
-  datasetCatalogApi,
-} from "../../../services/datasetCatalog";
+import { DatasetDataflowUsageRef } from "../../../services/datasetCatalog";
+import { datasetIdsOf, usageOf } from "./cardDatasets";
 import { nodeKindLabel } from "./nodeKindLabel";
 import { DetailLink } from "./DetailLink";
 import styles from "./DatasetDataflowUsage.module.css";
@@ -14,19 +12,24 @@ import styles from "./DatasetDataflowUsage.module.css";
  * standalone catalog detail page and the browse drawer — so a dataset shows the
  * dataflows that consume it with links and the consumer node names. Returns an
  * empty list when the dataset isn't used anywhere (or while loading).
+ *
+ * A layer group's card (*groupLayerIds*) reads the usage of each of its layers
+ * (`datasetIdsOf`, `usageOf`), each dataflow and node once.
  */
 export function useDatasetDataflowUsage(
   datasetId: string | undefined,
+  groupLayerIds?: readonly string[] | null,
 ): DatasetDataflowUsageRef[] {
   const [usage, setUsage] = useState<DatasetDataflowUsageRef[]>([]);
+  const asked = JSON.stringify(datasetId ? datasetIdsOf({ id: datasetId, groupLayerIds }) : []);
   useEffect(() => {
-    if (!datasetId) {
+    const ids: string[] = JSON.parse(asked);
+    if (ids.length === 0) {
       setUsage([]);
       return;
     }
     let cancelled = false;
-    datasetCatalogApi
-      .datasetUsage(datasetId)
+    usageOf(ids)
       .then((rows) => {
         if (!cancelled) setUsage(rows);
       })
@@ -36,7 +39,7 @@ export function useDatasetDataflowUsage(
     return () => {
       cancelled = true;
     };
-  }, [datasetId]);
+  }, [asked]);
   return usage;
 }
 
@@ -58,10 +61,12 @@ function consumerLabel(flow: DatasetDataflowUsageRef): string | null {
  */
 export const DatasetDataflowUsageSection: React.FC<{
   datasetId: string | undefined;
+  /** A layer group's layers, whose usage the section lists. */
+  groupLayerIds?: readonly string[] | null;
   /** See `DetailLink`: the modal's way of following a row's link. */
   onFollowLink?: (to: string) => void;
-}> = ({ datasetId, onFollowLink }) => {
-  const usage = useDatasetDataflowUsage(datasetId);
+}> = ({ datasetId, groupLayerIds, onFollowLink }) => {
+  const usage = useDatasetDataflowUsage(datasetId, groupLayerIds);
 
   // One row per project id. The backend already emits one entry per project,
   // so a repeat would be a fault upstream - but the heading counts this list,

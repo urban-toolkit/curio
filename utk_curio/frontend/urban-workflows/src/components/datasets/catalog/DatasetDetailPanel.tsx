@@ -254,7 +254,11 @@ const LineageMainSection: React.FC<{
 
       {/* Cross-dataflow usage (resolved from saved specs by the backend, so it
           works even without a live canvas). */}
-      <DatasetDataflowUsageSection datasetId={dataset.id} onFollowLink={onFollowLink} />
+      <DatasetDataflowUsageSection
+        datasetId={dataset.id}
+        groupLayerIds={dataset.groupLayerIds}
+        onFollowLink={onFollowLink}
+      />
     </div>
   );
 };
@@ -330,7 +334,7 @@ export const DatasetDetailPanel: React.FC<DatasetDetailPanelProps> = ({
   // Backend cross-dataflow usage (resolved from saved specs) — used to populate
   // the downstream-nodes list on canvas-less surfaces (the standalone catalog/
   // browse page) where live lineage resolves no consumer nodes.
-  const dataflowUsage = useDatasetDataflowUsage(dataset?.id);
+  const dataflowUsage = useDatasetDataflowUsage(dataset?.id, dataset?.groupLayerIds);
   const backendDownstream = useMemo(
     () => downstreamFromDataflowUsage(dataflowUsage),
     [dataflowUsage],
@@ -692,7 +696,11 @@ export const DatasetDetailPanel: React.FC<DatasetDetailPanelProps> = ({
             {/* Cross-dataflow usage — resolved from saved specs by the backend,
                 so it works on the canvas-less standalone catalog page too. */}
             {lineageTabActive ? null : (
-              <DatasetDataflowUsageSection datasetId={dataset.id} onFollowLink={onFollowLink} />
+              <DatasetDataflowUsageSection
+                datasetId={dataset.id}
+                groupLayerIds={dataset.groupLayerIds}
+                onFollowLink={onFollowLink}
+              />
             )}
           </div>
 

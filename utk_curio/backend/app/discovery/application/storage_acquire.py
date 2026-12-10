@@ -362,7 +362,11 @@ class StorageAcquire:
         )
         if dataset.get("alreadyPresent"):
             return dataset
-        return {"dataset": dataset, "alreadyPresent": False, "unchanged": False}
+        # A GeoPackage or PBF whose import left out layers says which.
+        return {
+            "dataset": dataset, "alreadyPresent": False, "unchanged": False,
+            **({"note": dataset["note"]} if dataset.get("note") else {}),
+        }
 
     # ── GeoParquet files in an area ────────────────────────────────────────
 

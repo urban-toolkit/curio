@@ -122,7 +122,10 @@ class UserDatasetRepository:
         is two datasets, and holding one is not holding the other. So does
         ``parameters_hash``: the same resource for another area or other dates
         is another dataset, and a download with no parameters matches only one
-        that had none.
+        that had none. A layer of a GeoPackage or an OpenStreetMap extract
+        whose import left layers out (``layersLeftOut``,
+        ``mutations._as_imported``) is no copy of the file: a later add of it
+        reads it again.
         """
         if self.user is None or not source_id or not resource_id:
             return None
@@ -133,6 +136,9 @@ class UserDatasetRepository:
                 continue
             # Part of a storage row, picked when it was added: not the row.
             if discovered.get("narrowed"):
+                continue
+            # A file of layers whose import left some out: not the file.
+            if discovered.get("layersLeftOut"):
                 continue
             if fmt and item.get("format") != fmt:
                 continue
@@ -358,8 +364,12 @@ def drop_uploads(user_key: str) -> list[str]:
 
 def _whole(discovered: dict[str, Any]) -> bool:
     """Whether a download is the resource itself, rather than a pick from it:
-    part of a storage row, or the answers to a source's parameters."""
-    return not discovered.get("narrowed") and not discovered.get("parametersHash")
+    part of a storage row, the answers to a source's parameters, or the
+    layers an import of a file kept when it left others out."""
+    return (
+        not discovered.get("narrowed") and not discovered.get("parametersHash")
+        and not discovered.get("layersLeftOut")
+    )
 
 
 def _added_at(item: dict[str, Any]) -> str:

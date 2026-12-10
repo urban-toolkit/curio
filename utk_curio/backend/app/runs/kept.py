@@ -966,7 +966,16 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
     the thumbnails of the folders that are gone, however they went. *now*
     is a time as ``time.time()`` gives it. Returns how many folders went.
     Each goes by descriptor, following no link
-    (``media_dirs.forget_run_folder``)."""
+    (``media_dirs.forget_run_folder``). A folder whose last write is not
+    known stays: one that cannot be opened, or that holds a folder that
+    cannot be opened or listed or a file whose details cannot be read
+    (``media_dirs.last_written``,
+    ``test_the_sweep_keeps_a_runs_folder_whose_last_write_it_cannot_read``).
+    An account whose media folder, or a folder in it that holds runs'
+    folders, cannot be opened or listed keeps those its listing had not
+    reached, and the sweep goes on to the next account, logging how many
+    accounts it could not read whole (``media_dirs.run_folders``,
+    ``test_the_sweep_goes_on_past_an_account_whose_runs_folders_it_cannot_read``)."""
     import time
 
     from utk_curio.backend.app.datasets.install import media_records
@@ -976,7 +985,8 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
     cutoff = (time.time() if now is None else now) - KEPT_MEDIA_GRACE_SECONDS
     saved: dict = {}
     gone = 0
-    for account, names in media_dirs.run_folders():
+    unread = [0]
+    for account, names in media_dirs.run_folders(unread=unread):
         if names[-1] in named:
             continue
         if account not in saved:
@@ -988,6 +998,9 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
             continue
         if media_dirs.forget_run_folder(account, names):
             gone += 1
+    if unread[0]:
+        log.warning("The sweep kept the runs' folders of %d account(s) whose media folder, or a folder in it, "
+                    "could not be read", unread[0])
     media_dirs.forget_gone_runs_thumbnails()
     return gone
 

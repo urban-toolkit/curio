@@ -505,6 +505,12 @@ def rollback(user_key: str, artifact_digest: str, reason: str) -> dict[str, Any]
     is honest: ``rolled-back`` when the prior state is restored,
     ``rollback-failed`` (with the error) when it is not — the caller's UI
     must tell the user which happened.
+
+    A create's uninstall takes its backend residue with it
+    (``backend_runtime.remove_backend_residue``): its dependency overlay,
+    the data folder its handlers wrote and the pin of its entry, whether the
+    rollback is an Apply's own or comes after it (``test_build_promotion.py``'s
+    ``TestARolledBackCreateLeavesNoBackendResidue``).
     """
     journal = _require_journal(user_key, artifact_digest, expect_status=None)
     if journal.get("status") == "completed":
@@ -529,6 +535,7 @@ def _rollback_locked(user_key: str, journal: dict[str, Any], reason: str) -> Non
                 seed_state.put(user_key, target, journal["priorSeedRecord"])
         elif _has_step(journal, "installed"):
             uninstall_package(user_key, target)
+            backend_runtime.remove_backend_residue(user_key, target)
         if journal.get("lockfileAdded") and journal.get("projectId"):
             current = packages_project_packages.get_project_lockfile(
                 user_key, journal["projectId"])

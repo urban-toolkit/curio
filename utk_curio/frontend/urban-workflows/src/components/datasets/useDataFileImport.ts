@@ -10,6 +10,10 @@
  * On the owner's dataflow, an invited editor's file goes into his own Data
  * Catalog, and the owner is asked to add it (`useAskTheOwner`) where her own
  * drop adds it: her Apply copies it into her store.
+ *
+ * An import that left layers of the file out names them in a warning as it
+ * lands, as the Data Catalog's Import does (`landedToast`); any other import
+ * shows no toast of its own when it lands.
  */
 import { useCallback } from "react";
 import { useFlowContext } from "../../providers/FlowProvider";
@@ -22,6 +26,7 @@ import {
   type DatasetCatalogItem,
   type DatasetDragPayload,
 } from "../../services/datasetCatalog";
+import { landedToast } from "../../services/datasetCatalog/landedToast";
 import { addDatasetToDataflow } from "./catalog/dataflowDatasetRef";
 import { useAskTheOwner } from "./useAskTheOwner";
 
@@ -73,6 +78,14 @@ export function useDataFileImport(): (files: readonly File[]) => Promise<Dataset
       showToast(`Importing ${file.name} into ${askTheOwner ? "your" : "the"} Data Catalog...`, "info");
       try {
         const imported = await datasetCatalogApi.importDataset(file, dataflowId ? { dataflowId } : {});
+        const leftOut = (imported as { layersLeftOut?: unknown }).layersLeftOut;
+        if (Array.isArray(leftOut) && leftOut.length > 0) {
+          const landed = landedToast(
+            `Imported ${file.name} into ${askTheOwner ? "your" : "the"} Data Catalog`,
+            (imported as { note?: string | null }).note,
+          );
+          showToast(landed.message, landed.variant);
+        }
         // A file of several layers (an OSM extract, a GeoPackage) becomes one
         // dataset per layer, in the group each of them names.
         const groupId = typeof imported.groupId === "string" && isLayerGroupId(imported.groupId)

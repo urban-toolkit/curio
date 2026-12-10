@@ -2,10 +2,14 @@
 followed: the server makes and fills the folders in it, and hands what it
 puts there to the execution account, without following one. A file there is
 served and drawn only as the file that was found and checked, opened once.
-Its cached files are counted and sized within a budget of entries."""
+Its cached files are counted and sized within a budget of entries, and
+their size is not known while a folder or a file of them cannot be read.
+Counted while a file of them or their folder cannot be read, they read
+fewer, and a cache then started fetches no file."""
 
 from __future__ import annotations
 
+import errno
 import io
 import os
 from pathlib import Path
@@ -541,8 +545,6 @@ def test_a_cache_whose_size_cannot_be_read_now_takes_no_more_files(confined, mon
     media folder cannot be made now, out of open files, are not read as
     none: a cache or an add that asks for room is refused with 503, in words
     that say their size cannot be read now."""
-    import errno
-
     from utk_curio.backend.app.discovery.application import cache_collection
     from utk_curio.backend.app.discovery.domain.errors import FolderNotOpenedNow
     from utk_curio.sandbox.isolation import exec_folders
@@ -569,3 +571,127 @@ def test_a_cache_whose_size_cannot_be_read_now_takes_no_more_files(confined, mon
     assert (refused.value.status, str(refused.value)) == (
         503, f"The size of this account's cached files cannot be read now: {os.strerror(errno.EMFILE)}",
     )
+
+
+#: Why the size of an account's cached files is not known when a folder or a
+#: file of them cannot be read.
+NOT_READ_WHOLE = "a folder or a file among them cannot be read"
+
+
+def _a_full_cache(monkeypatch):
+    """A collection's cached file in the account's media folder that fills
+    the account's cap, 1024 bytes."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+
+    cached = _media() / "objects" / COLLECTION
+    cached.mkdir(parents=True)
+    (cached / "0.png").write_bytes(b"x" * 1024)
+    monkeypatch.setenv(cache_collection.ENV_CAP, repr(1024 / 1024**3))
+
+
+@pytest.mark.parametrize("where, number", [
+    pytest.param("objects-open", errno.EACCES, id="objects-refused"),
+    pytest.param("a-folders-open", errno.EMFILE, id="a-collections-folder-out-of-open-files"),
+    pytest.param("a-folders-listing", errno.EACCES, id="a-collections-folder-refused-its-listing"),
+    pytest.param("a-files-details", errno.EACCES, id="a-files-details-refused"),
+])
+def test_a_cache_whose_folder_or_file_cannot_be_read_takes_no_more_files(confined, monkeypatch, where, number):
+    """An account's cached files that fill its cap, read whole, refuse a
+    cache or an add that asks for room by the cap. Read while ``objects``
+    cannot be opened, refused, while the folder of a collection's cached
+    files cannot be opened, out of open files, or listed, refused, or while
+    a cached file's details are refused, their size is not known: a cache or
+    an add that asks for room is refused with 503, in words that say their
+    size cannot be read now and name no folder."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+    from utk_curio.backend.app.discovery.domain.errors import DownloadTooLarge, FolderNotOpenedNow
+
+    _a_full_cache(monkeypatch)
+    with pytest.raises(DownloadTooLarge):
+        cache_collection.check_room(KEY, 1)
+    if where == "objects-open":
+        met = folder_links.cannot_open(monkeypatch, "objects", number)
+    elif where == "a-folders-open":
+        met = folder_links.cannot_open(monkeypatch, COLLECTION, number)
+    elif where == "a-folders-listing":
+        met = folder_links.cannot_list(monkeypatch, COLLECTION, number)
+    else:
+        met = folder_links.unreadable(monkeypatch, "0.png", number=number)
+
+    with pytest.raises(FolderNotOpenedNow) as refused:
+        cache_collection.check_room(KEY, 1)
+
+    assert met, "the size's read met no folder or file it could not read"
+    why = os.strerror(number) if where == "objects-open" else NOT_READ_WHOLE
+    assert (refused.value.status, str(refused.value)) == (
+        503, f"The size of this account's cached files cannot be read now: {why}",
+    )
+
+
+def test_a_cache_whose_cached_files_cannot_be_read_whole_fetches_none_of_its_files(confined, tmp_path, monkeypatch):
+    """A cache of a bucket collection's files for an account whose cached
+    files fill its cap, while a cached file's details are refused, fetches
+    none of its files and is refused with 503, in words that say the size
+    of the account's cached files cannot be read now."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+    from utk_curio.backend.app.discovery.domain.errors import FolderNotOpenedNow
+
+    _a_full_cache(monkeypatch)
+    dataset = _index(tmp_path, ["walks/a.mp4"])
+    fetched = []
+    met = folder_links.unreadable(monkeypatch, "0.png")
+
+    with pytest.raises(FolderNotOpenedNow) as refused:
+        cache_collection.cache(KEY, dataset, _Bucket(before=fetched.append))
+
+    assert met, "the size's read met no file whose details it could not read"
+    assert fetched == [], f"a refused cache fetched {fetched}"
+    assert (refused.value.status, str(refused.value)) == (
+        503, f"The size of this account's cached files cannot be read now: {NOT_READ_WHOLE}",
+    )
+
+
+@pytest.mark.parametrize("where", ["a-files-details-refused", "its-folder-refused"])
+def test_a_count_that_cannot_read_a_cached_file_or_open_its_folder_reads_fewer_and_a_cache_then_fetches_no_file(
+    confined, tmp_path, monkeypatch, where,
+):
+    """A bucket collection of two files, one of them cached, counts that one
+    file. Counted while the cached file's details are refused, or while the
+    open of the collection's folder is refused, it counts none: a count that
+    errs toward files not cached, which the collection's panel shows. A
+    cache of the collection then started fetches none of its files and
+    leaves the cached file as it was: it looks at each file itself, and is
+    refused, with 503 while the size of the account's cached files cannot
+    be read whole, and with the open's own error while the folder's open is
+    refused."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+    from utk_curio.backend.app.discovery.application.index_collection import file_id
+    from utk_curio.backend.app.discovery.domain.errors import FolderNotOpenedNow
+
+    dataset = _index(tmp_path, ["walks/a.mp4", "walks/b.mp4"])
+    cached = _media() / "objects" / dataset["id"]
+    cached.mkdir(parents=True)
+    name = cache_collection.cached_name(file_id("walks/a.mp4"), "mp4")
+    (cached / name).write_bytes(b"walk")
+    assert cache_collection.cached_count(KEY, dataset["id"]) == (1, len(b"walk"))
+    before = snapshot(cached)
+    if where == "a-files-details-refused":
+        met = folder_links.unreadable(monkeypatch, name)
+    else:
+        met = folder_links.cannot_open(monkeypatch, dataset["id"], errno.EACCES)
+    fetched = []
+
+    counted = cache_collection.cached_count(KEY, dataset["id"])
+    with pytest.raises((FolderNotOpenedNow, OSError)) as refused:
+        cache_collection.cache(KEY, dataset, _Bucket(before=fetched.append))
+
+    assert met, "the count met no file or folder it could not read"
+    assert counted == (0, 0), counted
+    assert fetched == [], f"a cache started after the count fetched {fetched}"
+    assert snapshot(cached) == before, "a cache started after the count changed the cached file"
+    if where == "a-files-details-refused":
+        assert (type(refused.value), refused.value.status, str(refused.value)) == (
+            FolderNotOpenedNow, 503, f"The size of this account's cached files cannot be read now: {NOT_READ_WHOLE}",
+        )
+    else:
+        assert isinstance(refused.value, OSError) and refused.value.errno == errno.EACCES, refused.value

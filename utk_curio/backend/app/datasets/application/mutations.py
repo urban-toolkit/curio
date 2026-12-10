@@ -31,6 +31,7 @@ from utk_curio.backend.app.datasets.domain.constants import (
     SUPPORTED_SUFFIXES,
     TEXT_FORMATS,
     ZIPPED_SHAPEFILE_SUFFIXES,
+    account_folder_origin,
     is_layer_group_id,
 )
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
@@ -188,6 +189,39 @@ def remote_provenance(raw: object, file_bytes: bytes) -> dict[str, Any] | None:
         "fetchedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "contentSha256": hashlib.sha256(file_bytes).hexdigest(),
     }
+
+
+def _as_imported(discovery_source: dict[str, Any] | None, left_out: list[str]) -> dict[str, Any] | None:
+    """The ``discoverySource`` an import of a file of layers records on each
+    layer it imports: *discovery_source*, or, for an import that left out
+    the layers *left_out*, which could not be read, the same without the
+    file's ``contentSha256`` and a storage source's ``fingerprint``, and
+    with how many it left out, ``layersLeftOut``. The account does not hold
+    the whole file, so a later import of it, or an add of it from its
+    source, reads it again (``user_store.find_by_discovery_resource``)."""
+    if not discovery_source or not left_out:
+        return discovery_source
+    kept = {key: value for key, value in discovery_source.items() if key not in ("contentSha256", "fingerprint")}
+    return {**kept, "layersLeftOut": len(left_out)}
+
+
+def _left_out_note(left_out: list[str]) -> str:
+    """The words an import that left out the layers *left_out*, which could
+    not be read, says of them, named as the refusal of a file with none to
+    import names them (``imports.left_out_named``)."""
+    from utk_curio.sandbox.reads.imports import left_out_named
+
+    return f"{left_out_named(left_out)} could not be read and {'was' if len(left_out) == 1 else 'were'} left out"
+
+
+def _left_out_said(item: dict[str, Any], left_out: list[str]) -> dict[str, Any]:
+    """*item*, the answer of an import of a file of layers, with, when it
+    left layers out, their names, ``layersLeftOut``, and a ``note`` that
+    names them (:func:`_left_out_note`), which a Discovery job shows."""
+    if left_out:
+        item["layersLeftOut"] = list(left_out)
+        item["note"] = _left_out_note(left_out)
+    return item
 
 
 def _computed_producers(user_key: str, dataset_id: str) -> list[tuple[str, str]]:
@@ -578,7 +612,10 @@ class CatalogMutations:
         source_updated_at: str | None = None,
         discovery_source: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Import an OSM PBF as one GeoParquet dataset per non-empty layer."""
+        """Import an OSM PBF as one GeoParquet dataset per non-empty layer.
+        An import that left out layers, which could not be read, names them
+        in its answer (:func:`_left_out_said`), and records no hash of the
+        file (:func:`_as_imported`)."""
         import uuid
 
         from utk_curio.backend.app.datasets.install.osm_pbf import (
@@ -594,9 +631,10 @@ class CatalogMutations:
         base = base or "osm"
 
         try:
-            layers = convert_osm_pbf_layers(pbf_bytes, account=self._read_account())
+            layers, left_out = convert_osm_pbf_layers(pbf_bytes, account=self._read_account())
         except OsmPbfError as exc:
             raise DatasetCatalogError(str(exc)) from exc
+        discovery_source = _as_imported(discovery_source, left_out)
 
         # One unique group id per *import* (never derived from file content) so
         # all layers of the same import share it, but re-importing the same PBF
@@ -624,7 +662,7 @@ class CatalogMutations:
         # rest are surfaced by the account-level catalog listing on reload.
         primary = items[0]
         primary["importedDatasetCount"] = len(items)
-        return primary
+        return _left_out_said(primary, left_out)
 
     def _import_gpkg_layers(
         self,
@@ -635,7 +673,10 @@ class CatalogMutations:
         source_updated_at: str | None = None,
         discovery_source: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Import a GeoPackage as one parquet dataset per layer."""
+        """Import a GeoPackage as one parquet dataset per layer. An import
+        that left out layers, which could not be read, names them in its
+        answer (:func:`_left_out_said`), and records no hash of the file
+        (:func:`_as_imported`)."""
         import uuid
 
         from utk_curio.backend.app.datasets.install.gpkg import (
@@ -650,9 +691,10 @@ class CatalogMutations:
         base = base or "geopackage"
 
         try:
-            layers = convert_gpkg_layers(gpkg_bytes, account=self._read_account())
+            layers, left_out = convert_gpkg_layers(gpkg_bytes, account=self._read_account())
         except GpkgError as exc:
             raise DatasetCatalogError(str(exc)) from exc
+        discovery_source = _as_imported(discovery_source, left_out)
 
         prefix = title.strip() if title and title.strip() else base
 
@@ -661,7 +703,7 @@ class CatalogMutations:
         # as an ordinary import and the group machinery never sees it.
         if len(layers) == 1:
             only = layers[0]
-            return self._install_imported_bytes(
+            return _left_out_said(self._install_imported_bytes(
                 only.parquet_bytes,
                 f"{base}.parquet",
                 "parquet",
@@ -669,7 +711,7 @@ class CatalogMutations:
                 feature_count_override=only.feature_count,
                 source_updated_at=source_updated_at,
                 discovery_source=discovery_source,
-            )
+            ), left_out)
 
         # One unique group id per *import*, never derived from content, so the
         # layers of one upload share it while re-importing the same file forms a
@@ -693,7 +735,7 @@ class CatalogMutations:
 
         primary = items[0]
         primary["importedDatasetCount"] = len(items)
-        return primary
+        return _left_out_said(primary, left_out)
 
     def _import_bundle_zip(
         self,
@@ -2179,10 +2221,14 @@ class CatalogMutations:
         Where the delete leaves a folder her store held as it began
         (``failedDirs``, with 200), what Curio made from its files went first
         (``test_a_delete_that_cannot_take_the_install_lock_leaves_her_folder_and_names_it``).
+        A layer group's id names no dataset: a delete of it answers 404 in
+        words that name each of its layers in the account's own store
+        folders, and deletes nothing (:meth:`_refuse_a_layer_group`).
         """
         if self.user is None:
             raise DatasetCatalogError("Authorization required", 401)
         self._refuse_hosted_guest("delete datasets")
+        self._refuse_a_layer_group(dataset_id, "delete")
         from utk_curio.backend.app.datasets.infrastructure.storage import (
             list_user_datasets,
             user_datasets_dir,
@@ -2372,6 +2418,34 @@ class CatalogMutations:
             "removedFrom": removed_from,
             "failedDirs": failed_dirs,
         }
+
+    def _refuse_a_layer_group(self, dataset_id: str, asked: str) -> None:
+        """Refuse what *asked* says, "delete" (:meth:`delete_dataset`) or "ask
+        the usage of" (``GET /api/datasets/<id>/usage``), of *dataset_id* when
+        it is the id of a layer group with layers in the account's own store
+        folders (``imported.``, ``computed.``), which a request of each one's
+        own id answers, as the Data Catalog drawer's Delete and usage list on
+        the group's card ask them: with 404, in words that name each of those
+        layers, to *asked* each by its own id
+        (``test_a_delete_of_a_layer_groups_id_names_its_layers_and_deletes_nothing``,
+        ``test_a_usage_read_of_a_layer_groups_id_names_its_layers_as_its_delete_does``).
+        A layer group's id names no dataset of the store. A group with no
+        such layer, a group Curio ships among them, goes on as any id does
+        (``test_a_delete_of_a_shipped_layer_groups_id_answers_as_any_id_her_store_does_not_hold``)."""
+        if not is_layer_group_id(dataset_id):
+            return
+        listed = self._owner.list_catalog(dataflow_id=None, include_hub=True, consumer_counts=False)["items"]
+        layers = [
+            item["id"] for item in listed
+            if item.get("groupId") == dataset_id and item.get("id")
+            and account_folder_origin(item.get("dirName")) is not None
+        ]
+        if layers:
+            raise DatasetCatalogError(
+                f"{dataset_id} names a group of layers, not a dataset: "
+                f"{asked} each of its layers by its own id: {', '.join(layers)}.",
+                404,
+            )
 
     def _ref_from_item(self, item: dict[str, Any]) -> dict[str, Any]:
         origin = item.get("origin")

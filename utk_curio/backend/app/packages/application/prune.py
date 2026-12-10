@@ -8,6 +8,7 @@ every caller, and import order between siblings cannot matter.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import Iterable
 
@@ -51,6 +52,17 @@ def prune_unreferenced_packages(
     their install put them, and the account's tree gives way to the image
     (``libraries.take_back_after_a_removal``).
 
+    Each candidate's dependency overlay is held from before its files go
+    (``backend_runtime.holding_the_overlay``): when its lock cannot be taken,
+    the package stays whole, with its defaults entry and its libraries, and
+    is left out of ``pruned``, for a later removal (``test_user_node_envs.py``'s
+    ``TestAnOverlayWhoseLockCannotBeTaken``). Where node code imports the
+    candidates' libraries from is held from before the first package changes
+    until they are taken back (``libraries.holding_for_a_take_back``): when
+    its lock cannot be taken, each candidate stays whole, with its defaults
+    entry and its libraries, and ``pruned`` is empty, for a later removal
+    (``TestARemovalWhoseLibrariesCannotBeLocked``).
+
     Returns ``{"pruned": <dirs>, "removedFromDefaults": <dirs>}``.
     """
     candidates = {
@@ -67,35 +79,47 @@ def prune_unreferenced_packages(
     unreferenced = candidates - referenced
     pruned: set[str] = set()
     removed_from_defaults: set[str] = set()
-    current_defaults = defaults_io.load_defaults(user_key)
-    new_defaults = set(current_defaults)
-    # Each pruned package's libraries, read BEFORE its files go, for the
-    # sweep after the loop.
+    # Each package's libraries, read BEFORE its files go, for the hold below
+    # and the sweep after the loop.
     pruned_libraries: dict[str, set[str]] = {}
     for dn in unreferenced:
         try:
             pruned_libraries[dn] = packages_libraries.node_libraries_of(user_key, dn)
         except Exception:  # noqa: BLE001 — keep prune resilient
             pruned_libraries[dn] = set()
+    with contextlib.ExitStack() as held:
         try:
-            if uninstall_package(user_key, dn):
-                pruned.add(dn)
-                # dev/97: the sweep dev/91 §6.7 promised — overlay + data
-                # dir + pin go with the package; the audit ledger survives.
-                packages_backend_runtime.remove_backend_residue(user_key, dn)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("prune: uninstall of %s failed: %s", dn, exc)
-            continue
-        if dn in new_defaults:
-            new_defaults.discard(dn)
-            removed_from_defaults.add(dn)
-    if removed_from_defaults:
-        defaults_io.save_defaults(user_key, new_defaults)
+            held.enter_context(packages_libraries.holding_for_a_take_back(
+                user_key, ", ".join(sorted(unreferenced)), set().union(*pruned_libraries.values())))
+        except PackageServiceError as exc:
+            # Held before the first package changes: each stays whole for a later removal.
+            log.warning("prune: %s", exc)
+            return {"pruned": pruned, "removedFromDefaults": removed_from_defaults}
+        current_defaults = defaults_io.load_defaults(user_key)
+        new_defaults = set(current_defaults)
+        for dn in unreferenced:
+            try:
+                # Held before the package changes: when its lock cannot be
+                # taken, the package stays whole for a later removal.
+                with packages_backend_runtime.holding_the_overlay(user_key, dn):
+                    if uninstall_package(user_key, dn):
+                        pruned.add(dn)
+                        # dev/97: the sweep dev/91 §6.7 promised: overlay, data
+                        # dir and pin go with the package; the audit ledger survives.
+                        packages_backend_runtime.remove_backend_residue(user_key, dn)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("prune: uninstall of %s failed: %s", dn, exc)
+                continue
+            if dn in new_defaults:
+                new_defaults.discard(dn)
+                removed_from_defaults.add(dn)
+        if removed_from_defaults:
+            defaults_io.save_defaults(user_key, new_defaults)
 
-    if pruned:
-        packages_libraries.take_back_after_a_removal(
-            user_key, set().union(*(pruned_libraries[dn] for dn in pruned)),
-        )
+        if pruned:
+            packages_libraries.take_back_after_a_removal(
+                user_key, set().union(*(pruned_libraries[dn] for dn in pruned)),
+            )
     return {"pruned": pruned, "removedFromDefaults": removed_from_defaults}
 
 

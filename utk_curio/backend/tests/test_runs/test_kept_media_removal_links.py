@@ -4,9 +4,15 @@ media folder only, and a named pipe where a folder belongs holds up none.
 Its runs' folders are listed, and a dataset's files removed from them, one
 entry at a time; a run's folder is dated within a budget of entries, one
 deeper than a walk goes counting as one that holds more, and sized from the
-one folder its names lead to, its size not known when a folder on the way or
-in it cannot be opened or listed; a gone run's thumbnails are found by its name,
-and none goes while the account's folder is not its own yet."""
+one folder its names lead to, 0 behind a link or on another filesystem,
+which its removal leaves; its size is not known when a folder on the way or
+in it cannot be opened or listed, or a file in it whose details cannot be
+read, nor its last write when it, or a folder or a file in it, cannot be
+read so, and the sweep then keeps it; the sweep goes on past an account
+whose media folder, or a folder in it that holds runs' folders, it cannot
+open or list, keeping the runs' folders it did not list; a gone run's
+thumbnails are found by its name, and none goes while the account's folder
+is not its own yet."""
 
 from __future__ import annotations
 
@@ -403,6 +409,192 @@ def test_a_runs_size_is_not_known_when_a_folder_cannot_be_opened_or_listed(confi
 
     assert media_dirs.kept_bytes(KEY, names) is None, "a run's folder read in part was given a size"
     assert met, "the read met no folder it could not open or list"
+
+
+def _a_run_with_a_frame():
+    """A run's folder holding a file, and a folder ``frames`` with the file
+    ``0.jpg``; its names below the media folder."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    run = _media() / "kept" / RUN
+    (run / "frames").mkdir(parents=True)
+    (run / "0.png").write_bytes(b"overlay")
+    (run / "frames" / "0.jpg").write_bytes(b"frame")
+    return run, media_dirs.derived_names(kept=RUN)
+
+
+@pytest.mark.parametrize("number", [errno.EACCES, errno.ENOENT], ids=["refused", "gone"])
+def test_a_runs_size_is_not_known_when_a_files_details_cannot_be_read(confined, monkeypatch, number):
+    """A run's folder holding a file, and a folder with a file, is sized
+    whole. Read again while the details of the file in the folder in it are
+    refused, its size is not known (None): neither 0 nor the bytes of the
+    file read. A file gone since its folder was listed is left out of the
+    size."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    _run, names = _a_run_with_a_frame()
+    assert media_dirs.kept_bytes(KEY, names) == len(b"overlay") + len(b"frame")
+    met = folder_links.unreadable(monkeypatch, "0.jpg", number=number)
+
+    sized = media_dirs.kept_bytes(KEY, names)
+
+    assert met == ["0.jpg"], "the read met no file whose details it could not read"
+    assert sized == (None if number == errno.EACCES else len(b"overlay")), sized
+
+
+@pytest.mark.parametrize("where", ["at-the-runs-folder", "on-the-way", "another-filesystem"])
+def test_a_runs_folder_behind_a_link_or_on_another_filesystem_sizes_0_as_its_removal_frees_none_of_it(
+    confined, tmp_path, monkeypatch, where,
+):
+    """A run's size counts none of the bytes of a folder behind a link,
+    where the run's folder belongs or on the way to it, nor of a run's
+    folder on another filesystem: 0, as the removal of the run's output
+    frees none of those bytes. It takes away the link where the run's folder belongs, alone,
+    and leaves the folder that link leads to, the folder behind a link on
+    the way, and the run's folder on another filesystem as they were."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation import exec_folders
+
+    names = media_dirs.derived_names(kept=RUN)
+    if where == "at-the-runs-folder":
+        left = elsewhere(tmp_path)
+        _a_link_at(("media", "kept", RUN), left)
+    elif where == "on-the-way":
+        left = _a_folder_holding(tmp_path, RUN)
+        _a_link_at(("media", "kept"), left)
+    else:
+        left, _names = _a_run_with_a_frame()
+        opening = exec_folders.Folder.child
+
+        def child(folder, name, **options):
+            if name == RUN:
+                raise exec_folders.LinkRefused(errno.EXDEV, f"on another filesystem: {folder.at(name)}")
+            return opening(folder, name, **options)
+
+        monkeypatch.setattr(exec_folders.Folder, "child", child)
+    before = snapshot(left)
+
+    sized = media_dirs.kept_bytes(KEY, names)
+    media_dirs.forget_kept(KEY, [RUN])
+
+    assert sized == 0, f"a run's folder its removal leaves was sized {sized}"
+    assert snapshot(left) == before, "the removal of the run's output changed what it does not free"
+    assert os.path.lexists(_media() / "kept" / RUN) is (where != "at-the-runs-folder")
+
+
+@pytest.mark.parametrize("where, number", [
+    pytest.param("its-open", errno.EMFILE, id="the-runs-folder-out-of-open-files"),
+    pytest.param("its-open", errno.EACCES, id="the-runs-folder-refused"),
+    pytest.param("a-folders-open", errno.EMFILE, id="a-folder-in-it-out-of-open-files"),
+    pytest.param("a-folders-listing", errno.EACCES, id="a-folder-in-it-refused-its-listing"),
+    pytest.param("a-files-details", errno.EACCES, id="a-files-details-refused"),
+])
+def test_the_sweep_keeps_a_runs_folder_whose_last_write_it_cannot_read(confined, monkeypatch, where, number):
+    """A run's folder that no output names, whose files and folders were
+    written 30 days ago but for a file in a folder in it, has its last
+    write read as that file's. Read while the run's folder cannot be
+    opened, out of open files or refused, while the folder in it cannot be
+    opened, out of open files, or listed, refused, or while that file's
+    details are refused, its last write is not known (None), and the sweep
+    keeps the folder whole rather than date it by the old times it read."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.runs import kept
+
+    run, names = _a_run_with_a_frame()
+    old = time.time() - 30 * 24 * 3600
+    for path in (run / "0.png", run / "frames", run):
+        os.utime(path, (old, old))
+    assert media_dirs.last_written(KEY, names) == os.stat(run / "frames" / "0.jpg").st_mtime
+    before = snapshot(run)
+    if where == "its-open":
+        met = folder_links.cannot_open(monkeypatch, RUN, number)
+    elif where == "a-folders-open":
+        met = folder_links.cannot_open(monkeypatch, "frames", number)
+    elif where == "a-folders-listing":
+        met = folder_links.cannot_list(monkeypatch, "frames", number)
+    else:
+        met = folder_links.unreadable(monkeypatch, "0.jpg", number=number)
+    removed, forget = [], media_dirs.forget_run_folder
+
+    def forget_run_folder(account, folder_names):
+        removed.append((account, tuple(folder_names)))
+        return forget(account, folder_names)
+
+    monkeypatch.setattr(media_dirs, "forget_run_folder", forget_run_folder)
+
+    kept.sweep_kept_media()
+
+    assert met, "the sweep met no folder or file it could not read"
+    assert removed == [], f"the sweep removed a run's folder whose last write it could not read: {removed}"
+    assert snapshot(run) == before
+    assert media_dirs.last_written(KEY, names) is None
+
+
+#: An old run's folder of the second account (:data:`OTHER_KEY`), and one of
+#: a hosted guest's of the first, in the test of a sweep past an account it
+#: cannot read.
+OTHERS_RUN = "k" + "0" * 31 + "5"
+GUESTS_RUN = "k" + "0" * 31 + "6"
+
+
+def _an_old_run(media, *names):
+    """The run's folder *names* below the media folder *media*, holding a
+    file, the folder and its file written 30 days ago; its path."""
+    run = media.joinpath(*names)
+    run.mkdir(parents=True)
+    (run / "0.png").write_bytes(b"overlay")
+    old = time.time() - 30 * 24 * 3600
+    for path in (run / "0.png", run):
+        os.utime(path, (old, old))
+    return run
+
+
+@pytest.mark.parametrize("where, number", [
+    pytest.param("its-media-folders-open", errno.EMFILE, id="its-media-folder-out-of-open-files"),
+    pytest.param("its-runs-folders-open", errno.EACCES, id="its-runs-folders-folder-refused"),
+    pytest.param("its-runs-folders-listing", errno.EACCES, id="its-runs-folders-folder-refused-its-listing"),
+    pytest.param("its-guests-listing", errno.EACCES, id="its-guests-folder-refused-its-listing"),
+])
+def test_the_sweep_goes_on_past_an_account_whose_runs_folders_it_cannot_read(confined, monkeypatch, where, number):
+    """Two accounts each hold an old run's folder that no output names, and
+    the first a hosted guest's too. Swept while the first account's media
+    folder cannot be opened, out of open files, while its folder of runs'
+    folders cannot be opened or listed, or while its hosted guests' folder
+    cannot be listed, each refused, the sweep keeps each run's folder of the
+    first account it could not list, removes the one it listed before (the
+    account's own, listed before the guests'), and goes on to the second
+    account, whose run's folder it removes; its log says it kept the runs'
+    folders of one account it could not read whole."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.runs import kept
+
+    own = _an_old_run(_media(), "kept", RUN)
+    guests = _an_old_run(_media(), "visitors", VISITOR, "kept", GUESTS_RUN)
+    others = _an_old_run(media_dirs.media_work_root(OTHER_KEY), "kept", OTHERS_RUN)
+    before = {run: snapshot(run) for run in (own, guests)}
+    if where == "its-media-folders-open":
+        met = folder_links.cannot_open(monkeypatch, "media", number, within=_media().parent)
+    elif where == "its-runs-folders-open":
+        met = folder_links.cannot_open(monkeypatch, "kept", number, within=_media())
+    elif where == "its-runs-folders-listing":
+        met = folder_links.cannot_list(monkeypatch, "kept", number, within=_media())
+    else:
+        met = folder_links.cannot_list(monkeypatch, "visitors", number, within=_media())
+    listed_first = where == "its-guests-listing"
+    warned = []
+    monkeypatch.setattr(kept.log, "warning", lambda message, *args: warned.append(args))
+
+    gone = kept.sweep_kept_media()
+
+    assert met, "the sweep met no folder it could not open or list"
+    assert warned == [(1,)], f"the sweep's log did not say it kept the folders of one account: {warned}"
+    assert not os.path.lexists(others), "the sweep stopped before the next account's run's folder"
+    assert snapshot(guests) == before[guests], "the sweep removed a run's folder it could not list"
+    if listed_first:
+        assert not os.path.lexists(own), "the sweep kept a run's folder it listed before the error"
+    else:
+        assert snapshot(own) == before[own], "the sweep removed a run's folder it could not list"
+    assert gone == (2 if listed_first else 1), gone
 
 
 def test_the_thumbnails_of_gone_runs_go_and_no_runs_folder_is_listed(confined, monkeypatch):

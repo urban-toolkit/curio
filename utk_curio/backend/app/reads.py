@@ -89,7 +89,7 @@ def read(kind, files, options=None, *, into=None, account=FOR_THE_REQUEST, owner
     sandbox did (:func:`ended_without_a_result` tells either); and
     ``sandbox_client.SandboxTransportError`` when the sandbox could not be
     asked, or its answer, a refusal or the file it sends among them, broke
-    off on its way (:func:`_read_by_the_sandbox`)."""
+    off or timed out on its way (:func:`_read_by_the_sandbox`)."""
     from utk_curio.backend.app.discovery.infrastructure.media_dirs import isolation_on
 
     options = dict(options or {})
@@ -296,27 +296,41 @@ class _CopiedHere:
 def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
     """:func:`read` with isolation on: the sandbox's ``/read``, made for
     *account* and *owners* (:func:`_made_for`), the file it sends written to
-    *into* (:class:`_CopiedHere`). A stream of its answer that breaks, cut
-    short or past its time, a refusal's words, the read's answer or the file
-    it sends, raises ``sandbox_client.SandboxTransportError``, 502
-    ``sandbox_unreachable``, as a sandbox that could not be asked does: one
-    ``except`` of ``requests``' errors here holds every read of the answer.
-    A thumbnail answers 503 for a picture or a refusal that breaks off, and
-    Export's zip 500 for a zip that breaks off, in words that say the
-    dataset could not be exported
+    *into* (:class:`_CopiedHere`). A stream of its answer that breaks, a
+    refusal's words, the read's answer or the file it sends, raises
+    ``sandbox_client.SandboxTransportError``: one ``except`` of
+    ``requests``' errors here holds every read of the answer. An answer
+    that sent nothing for :data:`TIMEOUT_SECONDS`, on its way or before its
+    headers, raises it as ``sandbox_client`` raises a timeout, 504
+    ``sandbox_timeout`` with ``timeout_seconds``, in words written for a
+    read that say it timed out (:func:`_timed_out`;
+    ``test_a_reads_answer_that_times_out_on_its_way_raises_the_sandboxs_timeout``,
+    ``test_a_read_whose_answer_sends_no_headers_in_time_raises_the_reads_timeout``);
+    one cut short, 502 ``sandbox_unreachable``, as a sandbox that could
+    not be asked does. A thumbnail answers 503 for a picture or a refusal
+    that breaks off, and Export's zip 500 for a zip that breaks off, in
+    words that say the dataset could not be exported
     (``test_a_thumbnail_whose_picture_breaks_off_on_its_way_answers_503``,
     ``test_a_thumbnail_whose_refusal_breaks_off_on_its_way_answers_503`` and
-    ``test_a_zip_export_whose_stream_breaks_off_answers_500_in_its_words``)."""
+    ``test_a_zip_export_whose_stream_breaks_off_answers_500_in_its_words``).
+    The Data Catalog's import of a GeoPackage, an OpenStreetMap extract or
+    a zipped shapefile answers with the error's status, in words that say
+    nothing was imported when trying again can help (:func:`not_imported`)."""
     import requests
 
     from utk_curio.backend.app.execution import sandbox_client
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
-    response = sandbox_client.sandbox_request(
-        "post", "/read", label=f"read {kind}", timeout=TIMEOUT_SECONDS, stream=True,
-        json={"kind": kind, "files": [_sent(entry) for entry in files], "options": options},
-        account=account, owners=owners,
-    )
+    try:
+        response = sandbox_client.sandbox_request(
+            "post", "/read", label=f"read {kind}", timeout=TIMEOUT_SECONDS, stream=True,
+            json={"kind": kind, "files": [_sent(entry) for entry in files], "options": options},
+            account=account, owners=owners,
+        )
+    except sandbox_client.SandboxTransportError as unanswered:
+        if unanswered.payload.get("error") != "sandbox_timeout":
+            raise
+        raise _timed_out(kind, unanswered) from unanswered
     try:
         if response.status_code != 200:
             refused = _json_of(response)
@@ -335,6 +349,8 @@ def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
                 target.write(chunk)
         return json.loads(response.headers[ANSWER_HEADER] or "null")
     except requests.RequestException as broken:
+        if sandbox_client.read_timed_out(broken):
+            raise _timed_out(kind, broken) from broken
         logger.warning("The sandbox's answer to the read %s broke off: %s", kind, broken)
         raise sandbox_client.SandboxTransportError({
             "error": "sandbox_unreachable",
@@ -343,6 +359,24 @@ def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
         }, 502) from broken
     finally:
         response.close()
+
+
+def _timed_out(kind, waited):
+    """What a read of the kind *kind* raises whose answer sent nothing for
+    :data:`TIMEOUT_SECONDS`, before its headers or on its way, *waited*
+    being the error that said so: ``sandbox_client.SandboxTransportError``,
+    504 ``sandbox_timeout`` with ``timeout_seconds``, as ``sandbox_client``
+    raises a timeout, in words written for a read. The log names the read
+    and *waited*."""
+    from utk_curio.backend.app.execution import sandbox_client
+
+    logger.warning("The sandbox's answer to the read %s timed out: %s", kind, waited)
+    return sandbox_client.SandboxTransportError({
+        "error": "sandbox_timeout",
+        "message": f"The sandbox's answer to this read timed out: it sent nothing for {TIMEOUT_SECONDS}s.",
+        "path": "/read",
+        "timeout_seconds": TIMEOUT_SECONDS,
+    }, 504)
 
 
 class HeldFile(NamedTuple):
@@ -489,10 +523,12 @@ def _copy_unfollowed(path: Path, target: Path) -> None:
         os.chmod(target, 0o644)
 
 
-def converted_layers(kind, blob, name, *, account) -> list:
+def converted_layers(kind, blob, name, *, account) -> tuple:
     """The layers the read *kind* converts the upload *blob* into, written
-    in the read inbox as *name*: ``[(layer, Parquet bytes, features, has
-    geometry)]`` (``imports.unpack_layers``), the read made for *account*
+    in the read inbox as *name*, and the names of those it left out, which
+    could not be read: ``([(layer, Parquet bytes, features, has
+    geometry)], [layer left out])`` (``imports.unpack_layers``), the read
+    made for *account*
     as :func:`read` makes it, which its caller names: an import a
     Discovery job adds serves no request. Raises as :func:`read` does, and
     ``ValueError`` for a converted file that does not read. The folder and
@@ -517,6 +553,33 @@ def converted_layers(kind, blob, name, *, account) -> list:
             return unpack_layers(target)
     finally:
         shutil.rmtree(folder, onexc=removal_logged)
+
+
+#: The codes of ``sandbox_client.SandboxTransportError`` after which an
+#: import can be tried again (:func:`not_imported`): a sandbox that could not
+#: be reached or an answer that broke off, ``sandbox_unreachable``, and an
+#: answer that timed out, ``sandbox_timeout``.
+TRY_AGAIN = frozenset({"sandbox_unreachable", "sandbox_timeout"})
+
+
+def not_imported(broken):
+    """What an import raises whose read the sandbox could not be asked for,
+    or whose answer broke off or timed out on its way, *broken*, a
+    ``sandbox_client.SandboxTransportError`` (:func:`read`): that error
+    again, with its status and code, in its words, then, for a code of
+    :data:`TRY_AGAIN`, words that say nothing was imported and the import
+    can be tried again (``gpkg.convert_gpkg_layers``,
+    ``osm_pbf.convert_osm_pbf_layers``, ``shapefile.shapefile_to_parquet``;
+    ``test_an_import_whose_sandbox_answer_breaks_off_or_times_out_answers_so_and_imports_nothing``).
+    The sandbox's 401, ``sandbox_unauthorized``, keeps the client's words
+    alone
+    (``test_an_import_whose_read_the_sandbox_answers_401_answers_502_in_the_clients_words``)."""
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+
+    said = str(broken)
+    if broken.payload.get("error") in TRY_AGAIN:
+        said = f"{said} Nothing was imported: try again."
+    return SandboxTransportError({**broken.payload, "message": said}, broken.status)
 
 
 def _json_of(response) -> dict:

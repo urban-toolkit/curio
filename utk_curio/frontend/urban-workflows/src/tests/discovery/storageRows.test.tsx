@@ -140,6 +140,32 @@ describe('a storage row', () => {
     expect(screen.queryByRole('button', { name: 'View dataset' })).toBeNull();
   });
 
+  test('an add that left layers out leaves the whole row to add', () => {
+    // The listing holds no dataset for such a row (user_store._whole), so the
+    // row shows now what it shows once the listing reloads.
+    const parcels = row({ kind: 'table', formats: ['gpkg'], resourceId: 'layers/parcels.gpkg', name: 'Parcels' });
+    const storage = { dirName: 'source.x@1', onAdd: jest.fn() };
+    const added = (discoverySource: Record<string, unknown>) =>
+      job({ status: 'completed', datasetId: 'imported.xparcels@1', dataset: { discoverySource } });
+    const { rerender } = render(
+      <DiscoveryResourceRow resource={parcels} storage={storage} onViewDataset={jest.fn()} job={added({})} />,
+    );
+    expect(screen.getByRole('button', { name: 'View dataset' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add again' })).toBeInTheDocument();
+
+    rerender(
+      <DiscoveryResourceRow
+        resource={parcels}
+        storage={storage}
+        onViewDataset={jest.fn()}
+        job={added({ layersLeftOut: 1 })}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Add to Data Catalog' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View dataset' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add again' })).toBeNull();
+  });
+
   test('a job on the row closes its Files list, whose Add would start a second one', async () => {
     apiFetch.mockResolvedValue({ files: [], total: 0, offset: 0, previews: false });
     const storage = { dirName: 'source.x@1', onAdd: jest.fn() };
