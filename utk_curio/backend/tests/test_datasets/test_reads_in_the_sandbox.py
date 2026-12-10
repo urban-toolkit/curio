@@ -937,9 +937,10 @@ def test_an_import_whose_layer_cannot_be_read_now_answers_503_and_imports_nothin
 
 
 def _a_layer_read_runs_out_of_memory(patched, layer, how="python") -> None:
-    """The read of the layer *layer* of an imported file
-    (``geo_open.vector``) runs out of memory as *how* says: ``python``, a
-    ``MemoryError``, as an allocation past a read's memory budget raises;
+    """The read of the layer *layer* of an imported file, or with None the
+    read of a shapefile, which names no layer (``geo_open.vector``), runs
+    out of memory as *how* says: ``python``, a ``MemoryError``, as an
+    allocation past a read's memory budget raises;
     ``gdal``, GDAL's own ``CPLE_OutOfMemoryError``, which pyogrio raises an
     error of its own while handling, ``raise ... from None``. A read of
     another layer is made as it was. *patched* takes this back."""
@@ -998,10 +999,10 @@ def test_an_import_whose_layer_runs_out_of_memory_answers_503_and_imports_nothin
 
 
 def _a_layer_runs_out_of_memory_as_it_is_imported(patched, layer, failing) -> None:
-    """The layer *layer* of an imported file runs out of memory where
-    *failing* says: ``its-reprojection``, as it is moved to longitude and
-    latitude from the coordinate system it names, here another
-    (``geo_open.in_crs``); ``its-declaration``, as it is declared in them
+    """The layer *layer* of an imported file, or with None a shapefile, runs
+    out of memory where *failing* says: ``its-reprojection``, as it is moved
+    to longitude and latitude from the coordinate system it names, here
+    another (``geo_open.in_crs``); ``its-declaration``, as it is declared in them
     when it names none, here none (``geo_open.with_crs``), each a
     ``MemoryError``; ``its-write``, as it is written as Parquet, an
     allocation Arrow could not make. Another layer is imported as it was.
@@ -1086,6 +1087,50 @@ def test_an_import_whose_layer_runs_out_of_memory_as_it_is_imported_answers_503_
     assert res.get_json()["error"] == f"The layer {layer} could not be imported now: out of memory"
     assert _catalog_ids(client, token) == before
     assert asked == ([("post", "/read", "import." + suffix.replace(".", "_"))] if isolation == "on" else [])
+
+
+#: Where an import of a zipped shapefile runs out of memory, and how: as it
+#: is read, Python's ``MemoryError`` or GDAL's own
+#: (:func:`_a_layer_read_runs_out_of_memory`), or as it is moved to longitude
+#: and latitude or written as Parquet
+#: (:func:`_a_layer_runs_out_of_memory_as_it_is_imported`).
+SHAPEFILE_OUT_OF_MEMORY = (
+    ("its-read", "python"), ("its-read", "gdal"), ("its-reprojection", None), ("its-write", None),
+)
+
+
+@pytest.mark.parametrize("isolation", ["off", "on"])
+@pytest.mark.parametrize("failing, how", SHAPEFILE_OUT_OF_MEMORY)
+def test_a_shapefile_import_that_runs_out_of_memory_answers_503_and_imports_nothing(
+    client, user_and_token, tmp_path, monkeypatch, sandbox_calls, isolation, failing, how,
+):
+    """An import of a zipped shapefile that runs out of memory as it is
+    read, Python's ``MemoryError`` or GDAL's own ``CPLE_OutOfMemoryError``,
+    or as it is put in longitude and latitude or written as Parquet, with
+    isolation on or off, answers 503 in words that say so, as a GeoPackage's
+    layer does, and imports nothing."""
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork" if isolation == "on" else "off")
+    upload = _zipped_roads(tmp_path / "roads.zip").read_bytes()
+    if failing == "its-read":
+        _a_layer_read_runs_out_of_memory(monkeypatch, None, how)
+    else:
+        _a_layer_runs_out_of_memory_as_it_is_imported(monkeypatch, None, failing)
+    before = _catalog_ids(client, token)
+    sandbox_calls.clear()
+
+    res = client.post(
+        "/api/datasets/import", headers=auth_headers(token),
+        data={"file": (io.BytesIO(upload), "roads.zip")}, content_type="multipart/form-data",
+    )
+    asked = _reads(sandbox_calls)
+
+    doing = "read" if failing == "its-read" else "imported"
+    assert res.status_code == 503, res.get_data(as_text=True)
+    assert res.get_json()["error"] == f"The shapefile could not be {doing} now: out of memory"
+    assert _catalog_ids(client, token) == before
+    assert asked == ([("post", "/read", "import.shapefile")] if isolation == "on" else [])
 
 
 @pytest.mark.parametrize("isolation", ["off", "on"])
@@ -1308,6 +1353,77 @@ def test_an_import_whose_layers_cannot_be_listed_is_refused_in_its_words(
     assert res.get_json()["error"] == words
     assert _catalog_ids(client, token) == before
     assert _reads(sandbox_calls) == ([("post", "/read", "import." + suffix.replace(".", "_"))] if isolation == "on" else [])
+
+
+def _each_layer_read_meets(patched, number) -> list:
+    """Each read of a layer of an imported file (``geo_open.vector`` with a
+    ``layer``) meets the error *number*; returns the layers whose read
+    failed, in the order they were read. *patched* takes this back."""
+    import os
+
+    from utk_curio.sandbox.reads import geo_open
+
+    real_vector = geo_open.vector
+    failed = []
+
+    def vector(path, **options):
+        if options.get("layer") is not None:
+            failed.append(options["layer"])
+            raise OSError(number, os.strerror(number))
+        return real_vector(path, **options)
+
+    patched.setattr(geo_open, "vector", vector)
+    return failed
+
+
+@pytest.mark.parametrize("isolation", ["off", "on"])
+@pytest.mark.parametrize("suffix, said", [
+    ("gpkg", "The GeoPackage contains no importable layers"),
+    ("osm.pbf", "The OSM PBF extract contains no importable features"),
+])
+def test_an_import_none_of_whose_layers_can_be_read_is_refused_in_words_that_name_them(
+    client, user_and_token, tmp_path, monkeypatch, sandbox_calls, isolation, suffix, said,
+):
+    """An import of a GeoPackage or an OpenStreetMap extract none of whose
+    layers can be read, here each read meeting an input or output error,
+    with isolation on or off, is refused by its read, 422
+    ``not-importable``, in words that name the layers it left out
+    (``imports.left_out_named``), and answers 400 in those words, importing
+    none of the file."""
+    import errno
+
+    from utk_curio.backend.app import reads as backend_reads
+    from utk_curio.sandbox.reads import ReadRefused
+
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork" if isolation == "on" else "off")
+    if suffix == "gpkg":
+        upload = _two_layer_geopackage(tmp_path / "chicago.gpkg").read_bytes()
+    else:
+        upload = (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes()
+    failed = _each_layer_read_meets(monkeypatch, errno.EIO)
+    kind = "import." + suffix.replace(".", "_")
+
+    with pytest.raises(ReadRefused) as refused:
+        backend_reads.converted_layers(kind, upload, f"input.{suffix}", account=None)
+    named = list(failed)
+    failed.clear()
+    before = _catalog_ids(client, token)
+    sandbox_calls.clear()
+
+    res = client.post(
+        "/api/datasets/import", headers=auth_headers(token),
+        data={"file": (io.BytesIO(upload), f"chicago.{suffix}")}, content_type="multipart/form-data",
+    )
+
+    words = f"{said}: the layers {', '.join(named)} could not be read."
+    assert len(named) > 1 and failed == named
+    assert (refused.value.status, refused.value.code, str(refused.value)) == (422, "not-importable", words)
+    assert res.status_code == 400, res.get_data(as_text=True)
+    assert res.get_json()["error"] == words
+    assert _catalog_ids(client, token) == before
+    assert _reads(sandbox_calls) == ([("post", "/read", kind)] if isolation == "on" else [])
 
 
 def test_a_combine_whose_read_inbox_copy_cannot_be_written_is_a_read_that_cannot_be_made_now(
