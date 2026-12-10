@@ -13,8 +13,8 @@ would pass it are refused in words: the import leaves the account's store
 as it was, the installs the output their folder held, the collection its
 manifest, and the publish the catalog. A copy of a
 dataset's folder whose manifest would pass it is refused in the cap's words
-with 400, here and as another backend process answers it, keeping nothing
-of the copy and leaving the copy its store held.
+with 400, here and as another backend process answers it, taking back
+what it made of the copy and leaving the copy its store held.
 """
 
 from __future__ import annotations
@@ -74,8 +74,8 @@ def _a_byte_past_the_cap(folder: Path, **changes) -> bytes:
 
 
 def _no_parse_from_here(monkeypatch) -> None:
-    """Fail the test at any parse of a JSON text from here on: ``json.load``
-    calls ``json.loads`` too."""
+    """Fail the test where ``json.loads`` is called from here on, as
+    ``json.load`` calls it too."""
 
     def _parsed(*_args, **_kwargs):
         pytest.fail("a manifest.json past the cap was parsed")

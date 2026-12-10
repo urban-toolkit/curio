@@ -149,7 +149,7 @@ def _geo_table(metadata_length: int):
 
 def _wide_table():
     """A table of one row and 1,000 columns, whose names and types take 77
-    bytes of JSON each, more than one header line holds in all."""
+    bytes of JSON each, 77,000 together, more than one header line holds."""
     import pandas as pd
 
     return pd.DataFrame({f"{index:04d}" + "c" * 60: [index] for index in range(1_000)})
