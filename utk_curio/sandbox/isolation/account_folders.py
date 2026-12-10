@@ -41,9 +41,13 @@ the deploy's wait for the stack to serve reads, and each line it says is
 added to :data:`LOG` there, which no start empties.
 
 The folder of an account the pass cannot finish stays its earlier owner's,
-the execution account's or another's: its runs are refused
-(``exec_folders.settle_account_folder``) until a later start finishes it, and
-the others go on. The backend opens to each account's invited
+the execution account's, the server's or another's, and the others go on.
+Its runs, and the requests that need its files, are refused until a later
+start finishes it: by ``exec_folders.settle_account_folder`` for another
+owner's, and by ``exec_folders._account_folder_in`` for the server's own,
+which only the pass hands over while :data:`MARK` is not written, unless it
+holds nothing: the first run or request that opens such a folder hands it
+over. The backend opens to each account's invited
 editors the runs' folders its saved outputs record as soon as that account's
 folder is its own (:func:`handed_over`, ``media_grants.open_saved_outputs``),
 whatever another account's. A folder of ``users`` whose name is no account's
@@ -109,9 +113,10 @@ LOG = ".accounts.log"
 
 #: How long, in seconds, the pass goes before it writes :data:`PROGRESS`
 #: again and says how far it has come: it looks between the entries it
-#: reads, walks, moves, removes, copies or hands over, and between the parts
-#: of a copy (:meth:`_Pass.tick`), and writes once this long has gone by
-#: since it last did.
+#: reads, walks, moves, removes, copies or hands over, between the parts of
+#: a copy, and between the lines that name the accounts it left
+#: (:meth:`_Pass.tick`), and writes once this long has gone by since it last
+#: did.
 PROGRESS_EVERY = 30.0
 
 #: How the name a copy is written under, beside the name it replaces,
@@ -184,7 +189,8 @@ class _Pass:
         when :data:`PROGRESS_EVERY` seconds have gone by since it last did,
         or *now*. The pass calls it before each entry and each account's
         folder it reads, walks, moves, removes, copies or hands over, every
-        level down, and between the parts of a copy."""
+        level down, between the parts of a copy, and before each line that
+        names an account it left."""
         at = self._clock()
         if not now and self._ticked is not None and at - self._ticked < PROGRESS_EVERY:
             return
@@ -695,11 +701,15 @@ def _tell(scratch, done: _Pass) -> None:
     """Tell what the pass *done* in ``exec-scratch``, at the path *scratch*,
     did and left (:meth:`_Pass.tell`): each account it left and each entry
     of past runs it could not remove, with why, at most :data:`NAMED` of
-    those, and what keeps :data:`MARK` from being written."""
+    those, and what keeps :data:`MARK` from being written. It tells how far
+    it has come (:meth:`_Pass.tick`) before each line that names an account
+    it left."""
     for key, why in sorted(done.left.items()):
+        done.tick()
         done.tell(
             f"the folder of the account {key} in {scratch} was not handed to its system account ({why}); "
-            "its runs are refused until a start hands it over"
+            "its runs are refused until a start hands it over, unless it is the server's own and holds "
+            "nothing, when the first run or request that opens it hands it over"
         )
     if done.other_names:
         shown = ", ".join(done.other_names[:20])

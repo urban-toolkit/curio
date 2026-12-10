@@ -5,17 +5,22 @@ the count of a collection's cached files, a cache of a collection's files and
 an add of a service's images. A bucket's file is served from its bucket
 meanwhile. The folder of a collection's cached files a run names is named,
 never made, there: none of the account's runs runs until the start hands its
-folder over.
+folder over. So is a folder of the server's own that holds anything while
+the start's pass is not over, which the pass alone hands over; once it is
+over, and before when the folder holds nothing, a request hands it over.
 
 Node code runs confined here as a hosted deployment runs it
-(``folder_links.confined``): each account's as a system account of its own.
-Names main lacks are looked up inside the tests, so the module imports there
-and each test fails on its own.
+(``folder_links.confined``): each account's as a system account of its own,
+the start's pass over but where a test says otherwise. Names main lacks are
+looked up inside the tests, so the module imports there and each test fails
+on its own.
 """
 
 from __future__ import annotations
 
 import os
+import stat
+from pathlib import Path
 
 import pytest
 
@@ -32,6 +37,9 @@ HANDS_OVER = hasattr(os, "geteuid") and os.geteuid() == 0
 #: The account whose folder the server's start has not handed over yet, and
 #: one with no folder yet, which nothing waits for.
 KEY, OWN = "7", "8"
+
+#: The system account of the account :data:`KEY` (``accounts.uid_of``).
+ACCOUNT_7 = 2_000_007
 
 #: A collection's id, and the id of one of its files.
 COLLECTION = "imported.x0123456789ab"
@@ -201,3 +209,88 @@ def test_a_runs_collection_folder_is_named_and_not_made_in_an_account_not_handed
     assert _refusal(lambda: cache_collection.objects_dir(KEY, COLLECTION)) is None
     assert cache_collection.objects_dir(KEY, COLLECTION) == _media(KEY) / "objects" / COLLECTION
     assert not (_media(KEY) / "objects").exists(), "a folder was made in a folder not handed over yet"
+
+
+def _a_folder_of_the_servers_own():
+    """Fails, never skips, where this process makes no folder of the
+    server's own, one of the system's first account: the unit job's image
+    runs the backend so."""
+    if not HANDS_OVER:
+        pytest.fail("a folder of the server's own needs the system's first account, as in the CI image")
+
+
+def _the_pass_not_over():
+    """``exec-scratch`` with no mark of the start's pass
+    (``account_folders.MARK``), which ``folder_links.confined`` writes: the
+    pass is not over, as while a deployment's first start hands the
+    accounts' folders over, or after a start that left an account."""
+    from utk_curio.sandbox.isolation import account_folders, exec_folders
+
+    (Path(exec_folders.scratch_base(os.environ["CURIO_SHARED_DATA"])) / account_folders.MARK).unlink(missing_ok=True)
+
+
+def _owner_and_mode(path) -> tuple:
+    status = os.lstat(path)
+    return status.st_uid, status.st_gid, stat.S_IMODE(status.st_mode)
+
+
+def _row():
+    from utk_curio.backend.app.discovery.application import media
+
+    return media.IndexRow(file_id=FILE_ID, relpath="walks/a.jpg", ext="jpg", kind="image", bytes=6, mtime="0")
+
+
+def test_a_cached_file_in_a_folder_of_the_servers_own_before_the_pass_is_over_answers_503_in_words_that_say_so(
+    confined,
+):
+    """While the start's pass is not over, the folder of an account that is
+    the server's own and holds anything is the pass's alone to hand over: a
+    service's cached file looked for there answers 503 in words that say an
+    account's files are not ready yet, and the folder stays the server's, as
+    it was."""
+    from utk_curio.backend.app.discovery.application import media
+
+    _a_folder_of_the_servers_own()
+    _cached_file(KEY)
+    _the_pass_not_over()
+    folder = _media(KEY).parent
+    was = _owner_and_mode(folder)
+
+    assert _refusal(lambda: media._cached(KEY, COLLECTION, _row(), None)) == (
+        "FolderBeingHandedOver", 503, f"This file cannot be read now: {HANDED_OVER_AS_IT_STARTS}.",
+    )
+    assert was == (0, 0, 0o755) and _owner_and_mode(folder) == was
+
+
+@pytest.mark.parametrize("found", ["the-pass-over", "nothing-in-it", "no-accounts"])
+def test_a_folder_of_the_servers_own_is_handed_over_or_read_where_nothing_waits_for_the_pass(
+    confined, monkeypatch, found,
+):
+    """The folder of an account that is the server's own: once the start's
+    pass is over, a request hands it to the account's system account and
+    reads its cached file; before that, one that holds nothing is handed
+    over all the same, nothing in it waiting for the pass. Where no account
+    runs as a system account of its own, where no pass runs, a request reads
+    the cached file and leaves the folder the server's."""
+    from utk_curio.backend.app.discovery.application import media
+    from utk_curio.backend.app.discovery.application.cache_collection import cached_name
+
+    _a_folder_of_the_servers_own()
+    folder = _media(KEY).parent
+    if found == "nothing-in-it":
+        folder.mkdir(parents=True)
+    else:
+        _cached_file(KEY)
+    if found != "the-pass-over":
+        _the_pass_not_over()
+    if found == "no-accounts":
+        monkeypatch.delenv("CURIO_EXEC_USER")
+
+    located = media._cached(KEY, COLLECTION, _row(), None)
+
+    names = ("objects", COLLECTION, cached_name(FILE_ID, "jpg"))
+    assert located.held == (None if found == "nothing-in-it" else (KEY, names)), located
+    if found == "no-accounts":
+        assert _owner_and_mode(folder) == (0, 0, 0o755)
+    else:
+        assert _owner_and_mode(folder) == (ACCOUNT_7, ACCOUNT_7, 0o710)
