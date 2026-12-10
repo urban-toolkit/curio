@@ -95,17 +95,16 @@ def update_collection(user_key: str, dataset_root: Path, fields: dict) -> None:
     """Merge *fields* into the ``collection`` block of the collection installed
     at *dataset_root*, in its manifest and in the index entry that mirrors it:
     what a cache of a bucket's files read from them, which its details show.
-    A manifest the fields would take past
-    ``manifest.MAX_DATASET_MANIFEST_BYTES`` is refused in words,
-    :class:`InstallerError`, as an install past it is, the held one left as
-    it was."""
+    A manifest past ``manifest.MAX_DATASET_MANIFEST_BYTES``, or one the
+    fields would take past it, is refused in words, :class:`InstallerError`,
+    as an install past it is, the held one left as it was."""
     from utk_curio.backend.app.datasets.repositories import index as index_repo
 
-    manifest = load_dataset_manifest(dataset_root)
-    if manifest.collection is None:
-        return
-    block = {**manifest.collection, **fields}
     try:
+        manifest = load_dataset_manifest(dataset_root)
+        if manifest.collection is None:
+            return
+        block = {**manifest.collection, **fields}
         replace_manifest(dataclasses.replace(manifest, collection=block), dataset_root)
     except ManifestError as exc:
         raise InstallerError(f"Failed to update collection manifest: {exc}") from exc

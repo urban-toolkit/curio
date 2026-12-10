@@ -4,7 +4,8 @@
 parser reads: one past it is refused in words, none of it parsed, where it
 was read whole, and so is one a copy of a collection carries; one gets no
 counts patched in and gives its folder no dataset id, none of it parsed
-either. The text Curio writes of a manifest (``manifest_json``)
+either, and a collection's details for one are refused in words. The text
+Curio writes of a manifest (``manifest_json``)
 refuses one past it too: a manifest written, a manifest its counts are
 patched into and a manifest a copy carries are left as they were. An
 import, a node's new output or bundle, an older computed install, a kept
@@ -325,6 +326,26 @@ def test_a_collections_details_that_would_take_its_manifest_past_32_mib_are_refu
 
     assert (str(refused.value), refused.value.status) == (
         f"Failed to update collection manifest: {WRITE_PAST}", 400,
+    )
+    assert (folder / "manifest.json").read_bytes() == before
+    assert [path.name for path in folder.iterdir()] == ["manifest.json"]
+
+
+def test_a_collections_details_for_a_manifest_past_32_mib_are_refused_in_words(tmp_path):
+    """What a cache read of a collection's files, for one whose manifest.json
+    passes the cap already (``installer.update_collection``), is refused in
+    the words of the manifest's read, ``InstallerError`` with 400, as an
+    install past the cap is: the manifest stays as it was."""
+    from utk_curio.backend.app.datasets.install.installer import InstallerError, update_collection
+
+    folder = _folder(tmp_path)
+    before = _a_byte_past_the_cap(folder, collection={"kind": "images"})
+
+    with pytest.raises(InstallerError) as refused:
+        update_collection("a-store", folder, {"details": "x"})
+
+    assert (str(refused.value), refused.value.status) == (
+        f"Failed to update collection manifest: {READ_PAST}", 400,
     )
     assert (folder / "manifest.json").read_bytes() == before
     assert [path.name for path in folder.iterdir()] == ["manifest.json"]
