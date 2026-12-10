@@ -687,7 +687,7 @@ def test_an_import_whose_read_inbox_folder_or_copy_cannot_be_made_answers_503(
 
     from utk_curio.sandbox.reads import imports
 
-    _user, token = user_and_token
+    _, token = user_and_token
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
     monkeypatch.setenv("CURIO_ISOLATION", "off")
     if suffix == "gpkg":
@@ -747,7 +747,7 @@ def test_a_shapefile_import_whose_read_inbox_copy_cannot_be_made_answers_503(
 
     from utk_curio.sandbox.isolation import exec_folders
 
-    _user, token = user_and_token
+    _, token = user_and_token
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
     archive = _zipped_roads(tmp_path / "roads.zip")
