@@ -140,9 +140,9 @@ def _the_sandbox_cannot_be_asked(monkeypatch) -> None:
 
 
 def _refusals_break_off(monkeypatch) -> None:
-    """Each refusal the sandbox's ``/read`` answers, any status but 200, as
-    the stand-in a test put in place of the backend's client answers it
-    (``sandbox_reads.answered_here``), breaks off after its first 8 bytes,
+    """Each refusal the sandbox's ``/read`` answers, a status other than
+    200, as the stand-in a test put in place of the backend's client answers
+    it (``sandbox_reads.answered_here``), breaks off after its first 8 bytes,
     as a stream cut short does: reading its words raises ``requests``' error
     for it, as for a body urllib3 reads cut short
     (``sandbox_reads.BROKEN_OFF``). Other answers are as they were."""
