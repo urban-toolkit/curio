@@ -53,8 +53,9 @@ INPUTS_FILE = "inputs.json"
 RESULT_VALUE_FILE = "value.json"
 #: The file ``bundle.zip`` writes.
 ZIP_FILE = "bundle.zip"
-#: The file ``geo.preview`` and ``json.preview`` write: a page of a
-#: Parquet file's rows, or of a JSON file's, as JSON.
+#: The file ``geo.preview``, ``json.preview`` and ``geojson.preview``
+#: write: a page of a Parquet file's rows, or of a JSON or GeoJSON file's,
+#: as JSON.
 PREVIEW_FILE = "preview.json"
 #: The file ``parquet.first_rows`` writes: a Parquet file's first rows, as
 #: JSON.

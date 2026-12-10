@@ -401,6 +401,23 @@ def _held_json(source: Path, what: str) -> bytes:
         raise InstallerError(f"Could not decompress {what} to install it: {exc}", 500) from exc
 
 
+def _refuse_a_large_bundle_json(bundle_spec: dict[str, Any]) -> None:
+    """Refuse a bundle whose ``bundle.json`` would take more than
+    ``protocol.MAX_MANIFEST_BYTES``, as an imported bundle's may not
+    (``bundle_zip.unpack``): the backend parses a bundle's ``bundle.json`` on
+    each listing of it (``catalog_helpers.listed_bundle_parts``).
+    :func:`install_computed_bundle_for_node` asks it before it writes
+    anything."""
+    from utk_curio.common.json_zlib import limit_in_words
+    from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
+
+    if len(json.dumps(bundle_spec, indent=2).encode("utf-8")) > MAX_MANIFEST_BYTES:
+        raise InstallerError(
+            f"This output's parts take more than {limit_in_words(MAX_MANIFEST_BYTES)} to list in its "
+            "bundle.json, more than a bundle keeps."
+        )
+
+
 def install_computed_bundle_for_node(
     user_key: str,
     parts: list[BundlePart],
@@ -468,6 +485,7 @@ def install_computed_bundle_for_node(
             "file": f"data/parts/{parts_folder}/{filename}",
             **_layer_of(part.meta_json),
         })
+    _refuse_a_large_bundle_json(bundle_spec)
 
     created_at, updated_at = _computed_dates(held, same_output=same_output)
     part_count = len(bundle_spec["parts"])

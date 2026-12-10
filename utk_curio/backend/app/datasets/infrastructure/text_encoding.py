@@ -18,6 +18,7 @@ imported must be declared, or it quietly disappears the day the transitive does.
 
 from __future__ import annotations
 
+import io
 import logging
 import re
 import unicodedata
@@ -275,17 +276,20 @@ def to_utf8(data: bytes, *, what: str = "file") -> tuple[bytes, str]:
 STREAM_CHUNK_BYTES = 1024 * 1024
 
 
-def _first_invalid_utf8(path) -> int | None:
-    """Offset of the first byte that is not valid UTF-8, or None if all are."""
+def _first_invalid_utf8(path, limit: int | None = None) -> int | None:
+    """Offset of the first byte that is not valid UTF-8, or None if all are.
+    With *limit*, of the file's first *limit* bytes alone, a character they
+    end in the middle of read as whole."""
     import codecs
 
     decoder = codecs.getincrementaldecoder("utf-8")(errors="strict")
     offset = 0
     with open(path, "rb") as handle:
         while True:
-            chunk = handle.read(STREAM_CHUNK_BYTES)
+            wanted = STREAM_CHUNK_BYTES if limit is None else min(STREAM_CHUNK_BYTES, limit - offset)
+            chunk = handle.read(wanted) if wanted > 0 else b""
             try:
-                decoder.decode(chunk, final=not chunk)
+                decoder.decode(chunk, final=not chunk and (limit is None or offset < limit))
             except UnicodeDecodeError as exc:
                 # ``exc.start`` indexes the buffer the decoder held: its pending
                 # bytes plus this chunk. Pending bytes are at most three.
@@ -363,46 +367,114 @@ def transcode_file_to_utf8(src, dest, *, what: str = "file") -> str:
     return encoding
 
 
-def open_text(path, **kwargs):
-    """``path.open`` for a stored text file, tolerating a legacy encoding.
+def read_first_text(path, limit: int, read):
+    """What ``read(lines, cut)`` answers of the text of the first *limit*
+    bytes of the stored text file at *path*, no byte past them read.
 
-    Imports are normalised to UTF-8 (see :func:`to_utf8`), so the strict open is
-    the answer for anything imported since. It is not the answer for everything
-    on disk: datasets that predate that change, and files written by other paths,
-    can still be cp1252 - and a preview that raises ``UnicodeDecodeError`` gives
-    the user a 500 where a table would do.
+    *lines* are its lines, each with its line break, as a file opened with
+    ``newline=""`` gives them, and *cut* says whether the file holds more
+    than *limit* bytes: its last line may then be cut short, and a
+    character *limit* ends in the middle of is left out.
 
-    So: strict UTF-8 first, and only on failure pay for detection. ``utf-8-sig``
-    because a BOM is preserved byte-for-byte by the import path and has to be
-    stripped on read.
-    """
-    encoding = kwargs.pop("encoding", "utf-8-sig")
+    Imports are normalised to UTF-8 (see :func:`to_utf8`), so the text is
+    read as UTF-8 first, a BOM dropped. It is not the answer for everything
+    on disk: datasets that predate that change, and files written by other
+    paths, can still be cp1252. When those bytes are not UTF-8, *read* is
+    asked again, from the start, in the encoding :func:`detect_encoding`
+    guesses from the ``SNIFF_BYTES`` around the first byte that is not,
+    read from disk, as :func:`transcode_file_to_utf8` reads them. Raises
+    :class:`TextDecodeError` when it guesses none, and ``UnicodeDecodeError``
+    when the guessed encoding does not decode them either."""
     try:
-        handle = path.open("r", encoding=encoding, **kwargs)
-        # The whole file, not the first SNIFF_BYTES: the caller reads to EOF, so
-        # validating a prefix only moved the UnicodeDecodeError into the caller
-        # as an uncaught 500 for a legacy file whose first non-ASCII byte sits
-        # past the window. Chunked, so a large file costs time and not memory.
-        while handle.read(SNIFF_BYTES):
-            pass
-        handle.seek(0)
-        return handle
+        return _read_first(path, limit, "utf-8-sig", read)
     except UnicodeDecodeError:
-        handle.close()
-    except Exception:
-        raise
+        pass
+    encoding = _guessed_encoding(path, limit)
+    logger.warning("%s is not UTF-8; reading it as %s. Re-import it to normalise it.", path, encoding)
+    return _read_first(path, limit, encoding, read)
 
-    # Whole file: detect_encoding does its own bounded, anchored sampling, and
-    # slicing here would hide the very bytes that made the strict open fail.
-    detected = detect_encoding(path.read_bytes())
+
+def _guessed_encoding(path, limit: int) -> str:
+    """The encoding :func:`detect_encoding` guesses for the first *limit*
+    bytes of the file at *path*, from the ``SNIFF_BYTES`` around the first
+    of them that is not UTF-8."""
+    from pathlib import Path
+
+    first_bad = _first_invalid_utf8(path, limit) or 0
+    with open(path, "rb") as handle:
+        skip = len(UTF8_BOM) if handle.read(len(UTF8_BOM)) == UTF8_BOM else 0
+        handle.seek(skip + max(0, first_bad - skip - SNIFF_BYTES // 2))
+        window = handle.read(SNIFF_BYTES)
+    detected = detect_encoding(window)
     if detected is None:
         raise TextDecodeError(
-            f"Could not read {path.name} as text: its character encoding is not "
-            "recognisable."
+            f"Could not read {Path(path).name} as text: its character encoding is not recognisable."
         )
-    logger.warning(
-        "%s is not UTF-8; reading it as %s. Re-import it to normalise it.",
-        path,
-        detected,
-    )
-    return path.open("r", encoding=detected, **kwargs)
+    return detected
+
+
+def _read_first(path, limit: int, encoding: str, read):
+    """``read(lines, cut)`` over the first *limit* bytes of the file at
+    *path*, read as *encoding* (:func:`read_first_text`)."""
+    import os
+
+    with open(path, "rb") as handle:
+        cut = os.fstat(handle.fileno()).st_size > limit
+        end = _whole_utf8_characters(handle, limit) if cut and encoding.startswith("utf-8") else limit
+        first = _FirstBytes(handle, end)
+        text = io.TextIOWrapper(io.BufferedReader(first), encoding=encoding, newline="")
+        return read(_lines(text, first, cut), cut)
+
+
+def _whole_utf8_characters(handle, limit: int) -> int:
+    """*limit*, or the offset of the first byte of the UTF-8 character the
+    byte at *limit* of the file open in *handle* goes on, so the bytes
+    before it end on a whole character."""
+    start = max(0, limit - 3)
+    handle.seek(start)
+    near = handle.read(limit - start + 1)
+    handle.seek(0)
+    at = limit - start
+    if at >= len(near) or not 0x80 <= near[at] < 0xC0:
+        return limit
+    lead = at - 1
+    while lead >= 0 and 0x80 <= near[lead] < 0xC0:
+        lead -= 1
+    return start + lead if lead >= 0 else limit
+
+
+def _lines(text, first, cut: bool):
+    """The lines of *text*, which reads *first*. A character the end of a
+    file's first bytes cut in two ends them there: the line it is in is
+    left out."""
+    while True:
+        try:
+            line = text.readline()
+        except UnicodeDecodeError:
+            if cut and first.left == 0:
+                return
+            raise
+        if not line:
+            return
+        yield line
+
+
+class _FirstBytes(io.RawIOBase):
+    """The first *limit* bytes of the file open to read in *handle*, as a
+    stream that ends after them: ``left`` is how many of them are still to
+    be read, 0 once they all are."""
+
+    def __init__(self, handle, limit: int):
+        super().__init__()
+        self._handle = handle
+        self.left = max(0, limit)
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        if self.left == 0:
+            return 0
+        count = self._handle.readinto(memoryview(buffer).cast("B")[: self.left]) or 0
+        self.left -= count
+        return count

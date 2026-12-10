@@ -199,26 +199,40 @@ def test_a_bundle_previews_only_the_parts_in_its_own_folder(tmp_path):
         assert paged["partIndex"] == index
 
 
-def test_json_part_load_is_cached_until_file_changes(tmp_path):
-    """Paging a JSON part must not re-parse the file each page. The loader is
-    memoized by (path, mtime, size) so repeated reads return the same object, and a
-    regenerated file (different size/mtime) misses the cache and reloads."""
-    from utk_curio.backend.app.datasets.application.preview import (
-        _load_json_cached,
-        _load_json_file,
+def _features(*names):
+    """A FeatureCollection of one point named after each of *names*, as text."""
+    return json.dumps({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"name": name}, "geometry": {"type": "Point", "coordinates": [0, 0]}}
+        for name in names
+    ]})
+
+
+def test_a_geojson_parts_page_shows_its_file_as_it_is_now(tmp_path):
+    """Each page of a bundle's GeoJSON part is read from its file as it is
+    when the page is asked for (``geojson.preview``): a file written again
+    shows its new features on the next page asked for."""
+    dataset_dir = tmp_path / "computed.node_geo@1"
+    (dataset_dir / "data" / "parts").mkdir(parents=True)
+    part = dataset_dir / "data" / "parts" / "00_geodataframe.geojson"
+    part.write_text(_features("alpha", "beta", "gamma"), encoding="utf-8")
+    bundle_path = dataset_dir / "data" / "bundle.json"
+    bundle_path.write_text(
+        json.dumps({
+            "version": 1,
+            "parts": [
+                {"index": 0, "label": "Stops", "kind": "geodataframe",
+                 "format": "geojson", "file": "data/parts/00_geodataframe.geojson"},
+            ],
+        }),
+        encoding="utf-8",
     )
+    svc = DatasetPreviewService()
+    item = {"path": str(bundle_path), "format": "bundle"}
 
-    _load_json_cached.cache_clear()
-    f = tmp_path / "list.json"
-    f.write_text("[1, 2, 3]", encoding="utf-8")
+    first = svc.preview(item, row_limit=2, offset=1, part_index=0)
+    part.write_text(_features("delta", "epsilon", "zeta", "eta"), encoding="utf-8")
+    again = svc.preview(item, row_limit=2, offset=1, part_index=0)
 
-    first = _load_json_file(f)
-    second = _load_json_file(f)
-    assert first is second  # served from cache — not re-parsed
-    assert _load_json_cached.cache_info().hits >= 1
-
-    # A regenerated file (different size) invalidates the cache and reloads.
-    f.write_text("[1, 2, 3, 4, 5]", encoding="utf-8")
-    reloaded = _load_json_file(f)
-    assert reloaded == [1, 2, 3, 4, 5]
-    assert reloaded is not first
+    assert first.get("unsupported") is not True, first.get("message")
+    assert ([row["name"] for row in first["rows"]], first["totalRows"]) == (["beta", "gamma"], 3)
+    assert ([row["name"] for row in again["rows"]], again["totalRows"]) == (["epsilon", "zeta"], 4)

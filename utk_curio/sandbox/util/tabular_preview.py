@@ -214,6 +214,27 @@ def json_page(
     return {"rows": [row if isinstance(row, dict) else {"value": row} for row in page], "totalRows": len(rows)}
 
 
+def geojson_page(value: Any, *, row_limit: int, offset: int) -> dict[str, Any]:
+    """The page of *value*, a GeoJSON file's FeatureCollection as JSON gives
+    it, that the Data Catalog's preview shows: ``row_limit`` features from
+    ``offset``, each a row of its properties and its geometry's type
+    (``geometry``), with ``totalRows``, how many features it holds,
+    ``geometryType``, the type of the page's first geometry that has one,
+    and ``crs``, the name of the coordinate system the collection names, if
+    any. A value that is no object holds no features."""
+    features = value.get("features", []) if isinstance(value, dict) else []
+    rows = []
+    geometry_type = None
+    for feature in features[offset:offset + row_limit]:
+        props = feature.get("properties") or {}
+        geom = feature.get("geometry") or {}
+        geometry_type = geometry_type or geom.get("type")
+        rows.append({**props, "geometry": geom.get("type")})
+    # ``crs`` is optional and may be present but null in RFC 7946 GeoJSON.
+    crs = ((value.get("crs") or {}).get("properties") or {}).get("name") if isinstance(value, dict) else None
+    return {"rows": rows, "totalRows": len(features), "geometryType": geometry_type, "crs": crs}
+
+
 def load_parquet_frame(path: Path) -> tuple[Any, int]:
     """Load a parquet file and return ``(frame, total_row_count)``.
 
