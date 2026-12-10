@@ -99,7 +99,7 @@ def objects_dir(user_key: str, dataset_id: str, *, create: bool = True) -> Path:
     account runs until the start hands it over, for a run's preparation
     (``exec_folders.prepare_account_work``) is refused there as this is:
     by ``exec_folders.settle_account_folder`` in a folder of another owner,
-    and by ``exec_folders._left_to_the_pass`` in one of the server's own
+    and by ``exec_folders._account_folder_in`` in one of the server's own
     that holds anything while the start's pass is not over."""
     from utk_curio.sandbox.isolation import exec_folders
 
