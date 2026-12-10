@@ -678,6 +678,69 @@ def test_a_thumbnail_whose_file_cannot_be_looked_up_for_a_reason_of_its_own_keep
     assert os.strerror(number) in res.get_json()["error"], res.data[:300]
 
 
+#: The backend's walks to a picture a run derived, asked for itself, by how
+#: many walks come before it: the walk that finds the file, then the open
+#: that serves it (``media.original``).
+OPENS = {"its-look-up": 0, "its-open": 1}
+
+
+def _asked_for_itself(client, auth, derived, route):
+    """The answer to a request for the file *derived* names itself, as
+    *route* asks for it: ``its-original``, the file served; ``its-link``,
+    a link to it, which opens it to check what it will serve."""
+    if route == "its-original":
+        return client.get(derived["image_url"], headers=auth)
+    path, query = derived["image_url"].split("?", 1)
+    return client.post(f"{path}/link?{query}", headers=auth)
+
+
+@pytest.mark.parametrize("route", ["its-original", "its-link"])
+@pytest.mark.parametrize("where", sorted(OPENS))
+def test_a_file_whose_look_up_or_open_cannot_be_made_now_answers_503(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, where, route,
+):
+    """With isolation off, a picture a run derived, asked for itself or for
+    a link to it, whose look-up by descriptor in its media folder, or the
+    open that serves it, meets an open that cannot be made now, out of open
+    files, as its walk opens its first folder, answers 503 in words that say
+    it cannot be opened now and name no folder: it can be served later."""
+    import errno
+
+    user, _token = user_and_token
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    derived = _a_derived_picture(client, auth, discovery_dir, tmp_path / "f", user)
+    _media_walks_meet(monkeypatch, errno.EMFILE, after=OPENS[where])
+
+    res = _asked_for_itself(client, auth, derived, route)
+
+    assert res.status_code == 503, res.data[:300]
+    assert res.get_json() == {"error": f"This file cannot be opened now: {os.strerror(errno.EMFILE)}"}
+
+
+@pytest.mark.parametrize("route", ["its-original", "its-link"])
+@pytest.mark.parametrize("error", ("EACCES", "EIO"))
+def test_a_file_whose_look_up_fails_for_a_reason_of_its_own_keeps_its_answer(
+    client, auth, app, discovery_dir, tmp_path, monkeypatch, user_and_token, error, route,
+):
+    """With isolation off, a picture a run derived, asked for itself or for
+    a link to it, whose look-up in its media folder meets an error that is
+    not of an open that cannot be made now, a folder it may not open or an
+    input or output error, keeps its answer, 500 in the error's words: only
+    an open that cannot be made now answers 503."""
+    import errno
+
+    user, _token = user_and_token
+    number = getattr(errno, error)
+    monkeypatch.delenv("CURIO_ISOLATION", raising=False)
+    derived = _a_derived_picture(client, auth, discovery_dir, tmp_path / "f", user)
+    _media_walks_meet(monkeypatch, number)
+
+    res = _asked_for_itself(client, auth, derived, route)
+
+    assert res.status_code == 500, res.data[:300]
+    assert os.strerror(number) in res.get_json()["error"], res.data[:300]
+
+
 def _the_reads_picture_not_written(patched, number) -> None:
     """The file a thumbnail's read writes the picture it drew into
     (``media.write_thumbnail``) meets the error *number*: ``EMFILE`` as it

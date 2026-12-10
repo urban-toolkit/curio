@@ -66,7 +66,8 @@ class MediaUnavailable(DiscoveryError):
 
 class DrawingUnavailable(DiscoveryError):
     """A picture that cannot be drawn now: the read that draws it could not
-    be asked for, or could not be made."""
+    be asked for, or could not be made; or a file that cannot be opened now
+    to be served itself (:func:`_looked_up_now`)."""
 
     status = 503
 
@@ -155,9 +156,10 @@ def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None, t
     mounts is read in place (``S3Storage.local_path``), and its copies cached
     before are not read, also while its mount is down. A file in a media
     folder is found there by descriptor, following no link: one that is a
-    link, or anything else that is not a regular file, is not found. With
-    *to_draw*, for its thumbnail or its poster, a look-up there that cannot
-    be made now answers 503 (:func:`_looked_up_now`).
+    link, or anything else that is not a regular file, is not found. A
+    look-up there that cannot be made now answers 503, in words that say the
+    file cannot be drawn now, with *to_draw*, for its thumbnail or its
+    poster, or opened now, for the file itself (:func:`_looked_up_now`).
     """
     from utk_curio.backend.app.discovery.application import bucket_mount_sources
     from utk_curio.sandbox.util.collections import DERIVED_ID_RE
@@ -198,8 +200,9 @@ def _cached(store: str, dataset_id: str, row: IndexRow, provider, *, to_draw: bo
     Not there while *store*'s folder is not that account's own yet, a file
     no bucket serves, a service's, answers 503, in words that say an
     account's files are not ready yet (:class:`FolderBeingHandedOver`),
-    never that it is not on this machine. With *to_draw*, a look-up that
-    cannot be made now answers 503 (:func:`_looked_up_now`)."""
+    never that it is not on this machine. A look-up that cannot be made now
+    answers 503, for a picture (*to_draw*) or the file itself
+    (:func:`_looked_up_now`)."""
     from utk_curio.backend.app.discovery.application import cache_collection
 
     with _looked_up_now([store], to_draw):
@@ -213,25 +216,28 @@ def _cached(store: str, dataset_id: str, row: IndexRow, provider, *, to_draw: bo
 @contextlib.contextmanager
 def _looked_up_now(stores, to_draw: bool = True):
     """A block that looks a file up by descriptor in the media folders of
-    *stores* (``media_dirs.media_file_status``). For a picture (*to_draw*),
-    an error of an open that cannot be made now (``reads.cannot_open_now``),
-    out of open files or memory among them, says nothing of the file: while
-    the folder of one of *stores* is not that account's own yet, the file
-    cannot be read now, in the words that say so
-    (:class:`FolderBeingHandedOver`); else it cannot be drawn now, 503
-    (:class:`DrawingUnavailable`). Any other error is raised as it is."""
+    *stores* (``media_dirs.media_file_status``), or opens it to serve it
+    (:func:`original`). An error of an open that cannot be made now
+    (``reads.cannot_open_now``), out of open files or memory among them,
+    says nothing of the file: while the folder of one of *stores* is not
+    that account's own yet, the file cannot be read now, in the words that
+    say so (:class:`FolderBeingHandedOver`); else, 503
+    (:class:`DrawingUnavailable`), it cannot be drawn now, for a picture
+    (*to_draw*), or opened now, for the file itself. Any other error is
+    raised as it is."""
     from utk_curio.backend.app import reads
 
     try:
         yield
     except OSError as exc:
-        unopened = reads.cannot_open_now(exc) if to_draw else None
+        unopened = reads.cannot_open_now(exc)
         if unopened is None:
             raise
         if not all(media_dirs.handed_over(store) for store in dict.fromkeys(stores)):
             raise FolderBeingHandedOver(f"This file cannot be read now: {media_dirs.HANDING_OVER}.") from exc
+        why = unopened.strerror or os.strerror(unopened.errno)
         raise DrawingUnavailable(
-            f"This file cannot be drawn now: {unopened.strerror or os.strerror(unopened.errno)}"
+            f"This file cannot be drawn now: {why}" if to_draw else f"This file cannot be opened now: {why}"
         ) from exc
 
 
@@ -260,8 +266,8 @@ def _locate_derived(
     where the folder of an account it looked in is not that account's own
     yet, it answers 503, in words that say an account's files are not ready
     yet (:class:`FolderBeingHandedOver`), never that the file has not been
-    made. With *to_draw*, a look-up that cannot be made now answers 503
-    (:func:`_looked_up_now`)."""
+    made. A look-up that cannot be made now answers 503, for a picture
+    (*to_draw*) or the file itself (:func:`_looked_up_now`)."""
     from utk_curio.sandbox.util.collections import derived_id, derived_relpath, derived_type
 
     source = rows.get(source_id)
@@ -378,8 +384,11 @@ def _listed_folders(service, dataflow_id: str) -> set[str]:
 def original(found: Located):
     """The file itself, open to read from its start, and its sniffed type,
     when a browser can use it. It is opened once: the type is read from the
-    open file, which is the one served; the caller closes it."""
-    handle = _open(found)
+    open file, which is the one served; the caller closes it. An open that
+    cannot be made now answers 503, in words that say the file cannot be
+    opened now (:func:`_looked_up_now`)."""
+    with _looked_up_now([found.held[0]] if found.held is not None else [], to_draw=False):
+        handle = _open(found)
     done = False
     try:
         kind = sniff(handle.read(32))
