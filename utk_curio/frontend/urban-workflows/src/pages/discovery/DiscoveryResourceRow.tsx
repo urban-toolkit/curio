@@ -112,12 +112,18 @@ export function DiscoveryResourceRow({
     ? []
     : resource.formats.filter((f) => heldFormats[f]).map((f) => f.toUpperCase());
   const running = job != null && (job.status === "queued" || job.status === "running");
-  // Part of a row, added from the Add dialog or the Files list, or downloaded
-  // for an area or dates, is not the row: the row stays offered whole.
+  // Part of a row, added from the Add dialog or the Files list, downloaded
+  // for an area or dates, or a file whose import left layers out, is not the
+  // row: the row stays offered whole, as the listing offers it once it reloads
+  // (`user_store._whole`; "an add that left layers out leaves the whole row to
+  // add" in `storageRows.test.tsx`).
   const jobSource = (
-    job?.dataset as { discoverySource?: { narrowed?: boolean; parametersHash?: string } } | null | undefined
+    job?.dataset as
+      | { discoverySource?: { narrowed?: boolean; parametersHash?: string; layersLeftOut?: number } }
+      | null
+      | undefined
   )?.discoverySource;
-  const narrowedJob = Boolean(jobSource?.narrowed || jobSource?.parametersHash);
+  const jobNotWhole = Boolean(jobSource?.narrowed || jobSource?.parametersHash || jobSource?.layersLeftOut);
   // What a download for an area or dates landed as: offered beside the row's
   // Download and Narrow…, which fetch another part of it, or all of it.
   const partLanded =
@@ -130,7 +136,7 @@ export function DiscoveryResourceRow({
   const linkRow = !storage && !modelRow && !onDownload;
   const finished =
     job?.status === "completed" &&
-    (!narrowedJob || linkRow) &&
+    (!jobNotWhole || linkRow) &&
     (Boolean(storage) || !jobFormat || !format || jobFormat === format);
   const failed = job != null && (job.status === "failed" || job.status === "refused");
   const landedAt = (finished ? (modelRow ? job?.model?.id : job?.datasetId) : null) ?? heldId;
