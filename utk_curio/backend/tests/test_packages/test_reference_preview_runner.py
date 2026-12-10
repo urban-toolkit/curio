@@ -123,13 +123,18 @@ class TestToolchainGuard:
             self, tmp_path, monkeypatch):
         import playwright.sync_api  # noqa: F401
 
+        # A run once skipped here unless CURIO_REQUIRE_PREVIEW_RUNNER=1 said
+        # it needed the runner: without that variable it fails all the same.
+        monkeypatch.delenv("CURIO_REQUIRE_PREVIEW_RUNNER", raising=False)
         monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "empty"))
         # Failed derives from BaseException, so pytest.raises(Exception)
         # would NOT catch this; pytest.fail.Exception is the public handle.
         with pytest.raises(pytest.fail.Exception) as exc:
             _require_browser()
-        # The failure has to carry the remedy, not just the fact.
+        # The failure has to carry the remedy, not just the fact, and be
+        # reported as that alone, with no traceback into the installer.
         assert "playwright install chromium" in str(exc.value)
+        assert exc.value.pytrace is False
 
     def test_a_run_that_requires_the_runner_fails_instead_of_skipping(
             self, tmp_path, monkeypatch):
