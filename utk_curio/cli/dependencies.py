@@ -327,8 +327,11 @@ def _install_user_node_deps_at_boot(user_key: str, entries) -> None:
     One account's unsatisfiable manifest must not stop an instance booting for
     everybody else - the failure belongs to whoever installed that package, and
     they get a plain ImportError naming it the first time a node runs. Nor
-    does a tree that cannot be made (``make_user_node_overlay_dir``): that
-    account's libraries are left out of the start, with an error in the log.
+    does a tree that cannot be made (``make_user_node_overlay_dir``), nor any
+    other error of one account's install, as an ``OSError`` of its tree's
+    lock: that account's libraries are left out of the start, with an error
+    in the log that names the account, and the start goes on to the next
+    account (:func:`install_manifest_dependencies`).
 
     The tree is in front of this interpreter, the image's, whose libraries win
     wherever they meet a package's range: a copy an earlier start put in front
@@ -378,7 +381,7 @@ def _install_user_node_deps_at_boot(user_key: str, entries) -> None:
                 on_line=lambda line: log_info(f"[pip] {line}", COLOR_BACKEND, 2),
                 in_front=True,
             )
-    except PipInstallError as exc:
+    except Exception as exc:  # noqa: BLE001 - one account's failure, as an OSError of its tree's lock, is logged
         log_error(f"[Setup] Node dep install failed for user {user_key}: {exc}")
 
 
@@ -420,7 +423,10 @@ def install_manifest_dependencies(*, block_on_verify: bool = False) -> None:
     per_pkg, per_user = _walk_manifests()
 
     for user_key, entries in sorted(per_user.items()):
-        _install_user_node_deps_at_boot(user_key, entries)
+        try:
+            _install_user_node_deps_at_boot(user_key, entries)
+        except Exception as exc:  # noqa: BLE001 - one account's error does not stop the start for the others
+            log_error(f"[Setup] Node dep install failed for user {user_key}: {exc}")
 
     if not per_pkg:
         return

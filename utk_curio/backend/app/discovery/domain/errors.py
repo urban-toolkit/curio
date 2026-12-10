@@ -94,3 +94,17 @@ class FolderBeingHandedOver(DiscoveryError):
     """
 
     status = 503
+
+
+class FolderNotOpenedNow(DiscoveryError):
+    """What is written in the media folder of an account, which an open on
+    the way to it cannot make now (``reads.cannot_open_now``: out of open
+    files or memory among them), the look that tells whether the folder was
+    handed over among them, in words that say so and name no folder
+    (``cache_collection.reaching``).
+
+    503, as for :class:`FolderBeingHandedOver`: nothing the caller sent was
+    wrong, and asking again later succeeds.
+    """
+
+    status = 503

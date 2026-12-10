@@ -36,6 +36,7 @@ from pathlib import Path
 from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.backend.app.projects.services import _user_dir_key
 from utk_curio.backend.tests._support.agent_routes import _auth, _write_reader
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED
 from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_proposals
 from utk_curio.backend.tests.test_agents import test_routes_solve as routes_solve
 from utk_curio.backend.tests.test_agents import test_routes_turns as routes_turns
@@ -418,7 +419,8 @@ class TestEveryRunThatWritesCodeGetsTheBlock:
         plan = {"goal": "heat", "nodes": [
             {"ref": "load", "nodeType": DL, "title": "Load", "intent": "load the heat data"}], "edges": []}
         replies = ["Plan.\n```curio.v1\n" + json.dumps({"dataflowPlan": plan}) + "\n```",
-                   f"{_loader(dataset_id)}\nreturn df"]
+                   PLAN_LANDED, f"{_loader(dataset_id)}\nreturn df"]
+        # The plan, its answer once it landed, then the loader's code.
         calls = _record(monkeypatch, lambda messages, n: replies[min(n - 1, len(replies) - 1)])
         monkeypatch.setattr("utk_curio.backend.app.execution.runner._http_exec",
                             lambda endpoint, payload: {"stdout": [], "stderr": "",

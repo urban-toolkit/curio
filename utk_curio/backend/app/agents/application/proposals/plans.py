@@ -9,6 +9,7 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import copy
+import json
 import logging
 import hashlib
 import re as _re
@@ -31,6 +32,7 @@ from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.execution import node_names
 from utk_curio.backend.app.execution import run_plan
+from utk_curio.backend.app.execution import code_references
 from utk_curio.backend.app.execution.workflow_spec import slot_handle_id
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.proposals import plan_scenarios
@@ -39,6 +41,7 @@ from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.collaboration import doc_mapping
 from utk_curio.backend.app.collaboration import history
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.scenario_catalog.domain.duplicate_scenario import placed_nodes
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +90,56 @@ def _circle_names(max_in: int | None) -> str:
     shown = range(3) if max_in is None else range(max_in)
     names = ", ".join(f'"{slot_handle_id(k)}"' for k in shown)
     return names + (", ..." if max_in is None else "")
+
+
+def _free_circle_names(taken: set, max_in: int | None) -> str:
+    """The circles of a node that no connection holds (*taken*), as the
+    handles an edge may name: each below *max_in*, or, on a node whose
+    circles grow, each up to two past its last held one, then an ellipsis."""
+    held = [_circle_index(h) for h in taken if isinstance(h, str)]
+    end = max_in if max_in is not None else max(held, default=-1) + 3
+    names = ", ".join(f'"{slot_handle_id(k)}"' for k in range(end) if slot_handle_id(k) not in taken)
+    return names + (", ..." if max_in is None else "")
+
+
+def _names_stacked_inputs(data: object) -> bool:
+    """Whether a spec's *data* reads the dataset of every input stacked,
+    named plainly or by its chip, ``[!! inputs !!]``, and brings no rows of
+    its own (``namesDataset`` in ``utils/vegaDatasets.ts``)."""
+    if not isinstance(data, dict) or "url" in data or "values" in data or not isinstance(data.get("name"), str):
+        return False
+    chip = code_references.REFERENCE_RE.fullmatch(data["name"])
+    return (chip.group(1) if chip else data["name"]) == code_references.STACKED_DATASET
+
+
+def _stacks_its_inputs(node: dict | None) -> bool:
+    """Whether *node* is a chart that stacks its inputs, as one comparing
+    scenarios does: its spec names the dataset of every input's rows stacked
+    in its data, a layer's or a concatenated view's, a facet's inner spec or
+    a lookup's (``readsInputs`` in ``utils/vegaDatasets.ts``). It reads each
+    circle alike, so a connection to it takes its next free circle, whichever
+    circle it names. A chip outside a string, such as a scale's, is read as
+    its text (``with_chip_placeholders``)."""
+    try:
+        spec = json.loads(code_references.with_chip_placeholders((node or {}).get("content") or ""))
+    except (TypeError, ValueError):
+        return False
+    views: list[dict] = []
+    stack = [spec]
+    while stack:
+        view = stack.pop()
+        if isinstance(view, list):
+            stack.extend(view)
+        elif isinstance(view, dict):
+            views.append(view)
+            stack.extend(view.get(key) for key in ("layer", "concat", "hconcat", "vconcat", "spec"))
+    return any(
+        _names_stacked_inputs(view.get("data"))
+        or any(isinstance(step, dict) and isinstance(step.get("from"), dict)
+               and _names_stacked_inputs(step["from"].get("data"))
+               for step in (view.get("transform") if isinstance(view.get("transform"), list) else []))
+        for view in views
+    )
 
 
 def _strip_type_version(node_type: str) -> str:
@@ -246,6 +299,115 @@ def _validate_plan_fanin(
     return errors
 
 
+def _circle_conflicts(
+    plan: dict,
+    available: dict,
+    existing_nodes: dict,
+    existing_edges: list,
+    remove_node_set: set,
+    remove_edge_set: set,
+) -> list[dict]:
+    """Each data edge of the plan that names an input circle (``toHandle``)
+    that another connection takes, on a node whose every connection takes a
+    circle of its own (:func:`_takes_circles`): ``{index, target, handle,
+    holder, earlier, taken, max_in}``, *holder* the dataflow's connection on
+    that circle, which the plan keeps, else *earlier* the index of an earlier
+    edge of the plan that names it too, and *taken* every circle of the
+    target that a connection or an edge of the plan names. A connection the
+    plan removes (``removeEdges``), or one of a node it removes, frees its
+    circle. An edge that is the connection on its circle already is none
+    (``_existing_plan_edge``), and neither is one into a chart that stacks its
+    inputs (:func:`_stacks_its_inputs`), which takes its next free circle."""
+    plan_nodes = {n["ref"]: n for n in plan.get("nodes", [])}
+    holders: dict[str, dict[str, dict]] = {}
+    for edge in existing_edges:
+        if not isinstance(edge, dict) or str(edge.get("id")) in remove_edge_set:
+            continue
+        if edge.get("source") in remove_node_set or edge.get("target") in remove_node_set:
+            continue
+        if plan_topology.is_interaction_edge(edge):
+            continue
+        holders.setdefault(edge.get("target"), {}).setdefault(edge.get("targetHandle") or "in", edge)
+    # The plan's edges that name a circle the node has, by target, the first of each circle first.
+    named: dict[str, dict[str, int]] = {}
+    max_ins: dict[int, int | None] = {}
+    for index, edge in enumerate(plan.get("edges", [])):
+        handle = edge.get("toHandle")
+        if plan_topology.is_interaction_edge(edge) or not isinstance(handle, str):
+            continue
+        target = edge["to"]
+        if target in plan_nodes:
+            node_type = plan_nodes[target]["nodeType"]
+        elif _stacks_its_inputs(existing_nodes.get(target)):
+            continue
+        else:
+            node_type = _strip_type_version(str((existing_nodes.get(target) or {}).get("type") or ""))
+        entry = available.get(node_type)
+        if not _takes_circles(entry):
+            continue
+        max_in = entry.get("maxIncomingEdges")
+        slot = _circle_index(handle)
+        if slot < 0 or (max_in is not None and slot >= max_in):
+            continue  # a circle the node does not have: plan.handle-invalid says so
+        named.setdefault(target, {}).setdefault(handle, index)
+        max_ins[index] = max_in
+    conflicts: list[dict] = []
+    edges = plan.get("edges", [])
+    for index, max_in in max_ins.items():
+        edge = edges[index]
+        target, handle = edge["to"], edge["toHandle"]
+        holder = holders.get(target, {}).get(handle)
+        if holder is not None and holder.get("source") == edge["from"]:
+            continue  # the connection on that circle already
+        earlier = named[target][handle]
+        if holder is None and earlier == index:
+            continue
+        conflicts.append({
+            "index": index, "target": target, "handle": handle, "holder": holder,
+            "earlier": None if holder is not None else earlier,
+            "taken": set(holders.get(target, {})) | set(named[target]), "max_in": max_in,
+        })
+    return conflicts
+
+
+def _taken_circle_errors(
+    plan: dict,
+    available: dict,
+    existing_nodes: dict,
+    existing_edges: list,
+    remove_node_set: set,
+    remove_edge_set: set,
+    *,
+    names: dict | None = None,
+) -> list[str]:
+    """What :func:`_circle_conflicts` refuses, each naming the connection or
+    the plan's edge that holds the circle, and the target's free circles."""
+    titles = {n["ref"]: n["title"] for n in plan.get("nodes", [])}
+    templates = node_names.labels_of(available.values())
+
+    def label(node_id) -> str:
+        return (titles.get(node_id) or (names or {}).get(node_id)
+                or node_label(existing_nodes.get(node_id) or {}, templates=templates) or str(node_id))
+
+    errors: list[str] = []
+    for conflict in _circle_conflicts(plan, available, existing_nodes, existing_edges, remove_node_set,
+                                      remove_edge_set):
+        free = _free_circle_names(conflict["taken"], conflict["max_in"])
+        handle, target = repr(conflict["handle"]), repr(label(conflict["target"]))
+        holder = conflict["holder"]
+        if holder is not None:
+            errors.append(agent_text.message(
+                "plan.circle-taken", i=conflict["index"], handle=handle, target=target, free=free,
+                edge=repr(str(holder.get("id"))), source=repr(label(holder.get("source"))),
+            ))
+        else:
+            errors.append(agent_text.message(
+                "plan.circle-named-twice", i=conflict["index"], handle=handle, target=target, free=free,
+                j=conflict["earlier"],
+            ))
+    return errors
+
+
 def _interaction_spec_edge(source: str, target: str, from_view: str | None = None, to_view: str | None = None) -> dict:
     """dev/112: the spec shape of a Trill Interaction edge — what
     ``TrillGenerator`` writes and ``loadTrill`` reads (an interaction handle
@@ -368,6 +530,13 @@ def _mint_dataflow_plan(
     revision_errors = _plan_revision_errors(plan, existing_nodes, existing_edges)
     if revision_errors:
         return "refused", "\n- ".join([agent_text.message("plan.revision-targets-invalid")] + revision_errors), None
+    # Each addition finds the scenario it puts the plan's nodes in, by its id
+    # or its name, before anything reads the scenario's name: the titles'
+    # check reads a node it adds in that scenario, as the canvas will.
+    scenarios = plan_scenarios.existing_scenarios(spec)
+    unknown_scenarios = plan_scenarios.resolve(plan, scenarios)
+    if unknown_scenarios:
+        return "refused", "\n- ".join([agent_text.message("plan.widgets-scenarios-invalid")] + unknown_scenarios), None
     remove_node_set = set(remove_nodes)
     # A new node titled as the card names a node the dataflow keeps reads
     # alike on the card and the canvas; one the plan removes leaves its name
@@ -381,7 +550,6 @@ def _mint_dataflow_plan(
         return "refused", "\n- ".join([agent_text.message("plan.titles-taken")] + taken), None
     # #662: widgets and scenarios against the saved dataflow; each scenario
     # takes its color here, so the plan's card shows it.
-    scenarios = plan_scenarios.existing_scenarios(spec)
     scenario_errors = plan_scenarios.mint_errors(
         plan, available, existing_nodes, scenarios,
         starters=_content_starters(user_key, project_id, plan["nodes"]),
@@ -398,7 +566,12 @@ def _mint_dataflow_plan(
     # dev/67-3 (DEC-051): fan-in validates BEFORE anything materializes — an
     # invalid multi-input topology is unmintable, and the corrective error
     # says how to rewire it.
+    # Once each node takes as many connections as it has: an edge that names
+    # a circle another connection holds is refused, never moved to another.
     fanin_errors = _validate_plan_fanin(
+        plan, available, existing_nodes, existing_edges,
+        remove_node_set, set(remove_edges), names=names,
+    ) or _taken_circle_errors(
         plan, available, existing_nodes, existing_edges,
         remove_node_set, set(remove_edges), names=names,
     )
@@ -410,7 +583,7 @@ def _mint_dataflow_plan(
     if refusal:
         return "refused", refusal, None
     cascade_edge_ids = _plan_cascade_edge_ids(existing_edges, remove_node_set, remove_edges)
-    positions = _plan_positions(plan, existing_nodes)
+    positions = _plan_positions(plan, existing_nodes, scenarios)
     _digest, pins = _plan_pins(spec, plan, existing_nodes)
     plan_id = uuid.uuid4().hex
     summary = _plan_summary(plan)
@@ -476,7 +649,8 @@ def _closes_a_cycle_now(user_key: str, project_id: str, plan: dict) -> str | Non
 def _scenarios_taken_now(user_key: str, project_id: str, plan: dict) -> str | None:
     """Why the plan cannot land when a scenario it saves would take a name,
     or a node, that a scenario saved after the mint read the dataflow has, as
-    while it waited for a person in a node it removes (#662); None when none
+    while it waited for a person in a node it removes (#662), or when the
+    scenario an addition puts its nodes in was removed since; None when none
     would."""
     planned = plan.get("scenarios") or []
     if not planned:
@@ -484,10 +658,41 @@ def _scenarios_taken_now(user_key: str, project_id: str, plan: dict) -> str | No
     current = plan_scenarios.existing_scenarios(dataflow_docs.live(user_key, project_id) or {})
     owner = {m for s in current for m in s["nodes"]}
     for scenario in planned:
+        if plan_scenarios.is_addition(scenario):
+            if not any(s["id"] == scenario["scenario"] for s in current):
+                return agent_text.message("change.plan-scenario-gone", name=repr(scenario["name"]))
+            continue
         named = plan_scenarios.name_taken(scenario["name"], current) is not None
         if named or any(m in owner for m in scenario.get("nodes") or []):
             return agent_text.message("change.plan-scenario-taken", name=scenario["name"])
     return None
+
+
+def _circles_taken_now(user_key: str, project_id: str, plan: dict) -> str | None:
+    """Why the plan cannot land when a circle one of its edges names holds a
+    connection drawn after the mint read the dataflow, as while it waited for
+    a person in a node it removes (:func:`_circle_conflicts`); None when none
+    does."""
+    if not any(edge.get("toHandle") for edge in plan.get("edges", [])):
+        return None
+    from utk_curio.backend.app.packages import service as packages_services
+
+    dataflow = (dataflow_docs.live(user_key, project_id) or {}).get("dataflow") or {}
+    nodes = {n.get("id"): n for n in dataflow.get("nodes") or [] if isinstance(n, dict)}
+    try:
+        available = {t["id"]: t for t in packages_services.available_templates(user_key, project_id)}
+    except Exception:
+        return None  # no arity metadata: the edges take free circles as they land
+    conflicts = _circle_conflicts(
+        plan, available, nodes, [e for e in dataflow.get("edges") or [] if isinstance(e, dict)],
+        set(plan.get("removeNodes", [])), set(plan.get("removeEdges", [])),
+    )
+    if not conflicts:
+        return None
+    titles = {n["ref"]: n["title"] for n in plan.get("nodes", [])}
+    target = conflicts[0]["target"]
+    label = titles.get(target) or node_label(nodes.get(target) or {}, templates={}) or str(target)
+    return agent_text.message("change.plan-circle-taken", handle=repr(conflicts[0]["handle"]), target=repr(label))
 
 
 def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: dict, landing: dict, part: dict, *,
@@ -519,6 +724,7 @@ def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: di
         _victims_changed(user_key, project_id, plan, landing)
         or _closes_a_cycle_now(user_key, project_id, plan)
         or _scenarios_taken_now(user_key, project_id, plan)
+        or _circles_taken_now(user_key, project_id, plan)
     )
     if refusal:
         return "refused", refusal, None
@@ -530,7 +736,8 @@ def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: di
     agents_changes.landed(loop_ctx, steps.change, steps.canvas(), steps=steps.landed)
     templates = node_names.template_labels(user_key, project_id)
     text, lines = _plan_landed_lines(steps.spec, steps.created, steps.edges, steps.removed_nodes, steps.removed_edges,
-                                     steps.node_runs, steps.attached, steps.scenarios, templates=templates)
+                                     steps.node_runs, steps.attached, steps.scenarios, steps.joined,
+                                     templates=templates)
     left_undone = None
     if left is not None:
         what, gone = steps.left_undone(), steps.named(left.gone)
@@ -606,6 +813,17 @@ class _PlanSteps:
         self.attached: list[dict] = []
         self.edges: list[dict] = []
         self.scenarios: list[dict] = []
+        #: The scenarios already in the dataflow that its additions put nodes in, as the write left them.
+        self.joined: list[dict] = []
+        #: The other scenarios already in the dataflow whose outcomes list
+        #: alone its writes changed, an empty one its connections filled with
+        #: what they made the scenario feed or one its removals cut of a node
+        #: they left it not feeding: those lists as the last write that
+        #: changed each left them, by scenario id (:func:`_outcomes_changed`).
+        self.outcome_lists: dict = {}
+        #: The other scenarios already in the dataflow that its connections'
+        #: write changed in any other way, as it left them.
+        self.refilled: list[dict] = []
         self.removed_nodes: set = set()
         self.removed_edges: set = set()
         self.started: set = set()
@@ -710,6 +928,9 @@ class _PlanSteps:
         spec = self._live()
         self._goal(spec)
         flow = spec.setdefault("dataflow", {})
+        # The scenarios as the step read them, before its write cuts from an
+        # outcomes list a node its removals leave the scenario not feeding.
+        read = _scenarios_by_id(flow)
         nodes = flow.setdefault("nodes", [])
         present = {n.get("id") for n in nodes if isinstance(n, dict)}
         removed_edges, pruned = _remove_plan_victims(spec, nodes, flow.setdefault("edges", []),
@@ -718,10 +939,15 @@ class _PlanSteps:
         self._keep(spec)
         self._write(spec)
         sessions.delete_sessions_of(self.user_key, self.project_id, pruned)
+        # A list the write cut, and nothing else of its scenario: a tab no doc
+        # binds takes that list alone, by the scenario's id, with the removals.
+        lists = _outcomes_changed(read, flow)[0]
+        self.outcome_lists.update(lists)
         did = [("removed", "node", n) for n in sorted(self.remove_node_set & present)]
         did += [("removed", "connection", e) for e in sorted(removed_edges)]
         return self._step({"nodes": [], "edges": [], "removedNodeIds": sorted(self.remove_node_set),
-                           "removedEdgeIds": sorted(removed_edges)}), did
+                           "removedEdgeIds": sorted(removed_edges),
+                           **({"scenarioOutcomes": copy.deepcopy(lists)} if lists else {})}), did
 
     def _node(self, ref: str, created: dict):
         def write():
@@ -745,6 +971,9 @@ class _PlanSteps:
         spec = self._live()
         self._goal(spec)
         flow = spec.setdefault("dataflow", {})
+        # The scenarios as the step read them, before its write fills an
+        # empty outcomes list its connections make feed something.
+        read = _scenarios_by_id(flow)
         nodes, edges = flow.setdefault("nodes", []), flow.setdefault("edges", [])
         by_id = {n.get("id"): n for n in nodes if isinstance(n, dict)}
         started = {}
@@ -774,10 +1003,20 @@ class _PlanSteps:
         # The scenarios as the write left them, each in its set.
         made = {s.get("id") for s in self.scenarios if isinstance(s, dict)}
         self.scenarios = [s for s in flow.get("scenarios") or [] if isinstance(s, dict) and s.get("id") in made]
+        joined = set(plan_scenarios.joined_ids(self.landing))
+        self.joined = [s for s in flow.get("scenarios") or [] if isinstance(s, dict) and s.get("id") in joined]
+        # A scenario it did not make or join that the write changed. When the
+        # write changed only its outcomes list, filling an empty one, a tab no
+        # doc binds takes that list alone, by the scenario's id, and keeps the
+        # rest of the scenario as it holds it, a name given there that no save
+        # wrote yet among it; otherwise it takes the scenario as the write
+        # left it. The plan's Undo puts either back as it was (:func:`_undo_plan`).
+        lists, self.refilled = _outcomes_changed(read, flow, made | joined)
+        self.outcome_lists.update(lists)
         did = [("added", "connection", str(e["id"])) for e in self.edges]
         did += [("added", "scenario", s["id"]) for s in self.scenarios if isinstance(s, dict) and s.get("id")]
-        step = self._step({"nodes": [], "edges": copy.deepcopy(self.edges),
-                           **({"scenarios": copy.deepcopy(self.scenarios)} if self.scenarios else {})})
+        did += [("changed", "scenario", s["id"]) for s in self.joined]
+        step = self._step({"nodes": [], "edges": copy.deepcopy(self.edges), **self._scenarios_shown(lists)})
         filled = [{"kind": "node-content-applied", "nodeId": node_id, "content": content}
                   for node_id, content in started.items()]
         return ([step, *filled] if filled else step), did
@@ -802,6 +1041,11 @@ class _PlanSteps:
         change["removedNodeIds"] = sorted(self.removed_nodes)
         change["removedEdgeIds"] = sorted(self.removed_edges)
         change["scenarioIds"] = [s.get("id") for s in self.scenarios if isinstance(s, dict) and s.get("id")]
+        joined = plan_scenarios.joined_ids(self.landing)
+        if joined:
+            # The scenarios already there it put nodes in: its Undo puts each
+            # back as it was, on a canvas no doc binds too.
+            change["joinedScenarioIds"] = joined
         agents_changes.keep(spec, self.attachment_id, change)
         record = attachments.get_attachment(spec, self.attachment_id)
         if record is None:
@@ -818,6 +1062,19 @@ class _PlanSteps:
             record["builderSession"]["planProposalId"] = self.plan_id
             record["planProposal"] = {**self.landing, "status": "applied", "appliedNodeIds": dict(self.landed_refs)}
 
+    def _scenarios_shown(self, lists: dict) -> dict:
+        """The scenarios a canvas no doc binds takes as the plan lands: those
+        it made, joined or changed otherwise, whole (``scenarios``), and
+        *lists*, the outcomes lists alone it changed of the others, by
+        scenario id (``scenarioOutcomes``), which leave the rest of each
+        scenario as the canvas holds it. A list of a scenario it hands whole
+        is in that scenario already."""
+        shown = [*self.scenarios, *self.joined, *self.refilled]
+        whole = {s.get("id") for s in shown if isinstance(s, dict)}
+        lists = {key: value for key, value in lists.items() if key not in whole}
+        return {**({"scenarios": copy.deepcopy(shown)} if shown else {}),
+                **({"scenarioOutcomes": copy.deepcopy(lists)} if lists else {})}
+
     def canvas(self) -> dict:
         """The plan as it landed, as one canvas mutation, for a canvas the
         dataflow's doc binds, which has it already and frames it."""
@@ -825,7 +1082,7 @@ class _PlanSteps:
             "kind": "graph-created", "planId": self.plan_id, "nodes": copy.deepcopy(self.created),
             "edges": copy.deepcopy(self.edges), "removedNodeIds": sorted(self.removed_nodes),
             "removedEdgeIds": sorted(self.removed_edges),
-            **({"scenarios": copy.deepcopy(self.scenarios)} if self.scenarios else {}),
+            **self._scenarios_shown(self.outcome_lists),
             **({"task": self.change["goalSet"]} if "goalSet" in self.change else {}),
         }
 
@@ -884,26 +1141,117 @@ _ONE_BY_ONE = frozenset({"nodes", "edges", "task"})
 def _written_by_the_plan(before: dict, then: dict) -> set:
     """The fields of the dataflow the plan's writes changed: those that differ
     between *before*, the dataflow its first write found, and *then*, the one
-    its last write left, but for :data:`_ONE_BY_ONE`. Nothing but the goal
-    and the plan's own nodes changes between a plan's writes without refusing
-    its Undo (:func:`_only_the_plan_between`), so each of them is the plan's."""
+    its last write left, but for :data:`_ONE_BY_ONE`. Between a plan's writes
+    only its goal, its own nodes with everything in them and every connection
+    to them, the connections it drew, the scenarios it saved, and an outcomes
+    list that one save of the list the earlier write left gives on the
+    dataflow the later write found, change without refusing its Undo
+    (:func:`_only_the_plan_between`), as when a connection drawn to the
+    plan's node fills an empty list. So each such field is the plan's, a
+    list a save changed between its writes among them."""
     return {name for name in (set(before) | set(then)) - _ONE_BY_ONE
             if not doc_mapping.same(before.get(name, doc_mapping.MISSING), then.get(name, doc_mapping.MISSING))}
 
 
-def _outside_the_plan(dataflow: dict, change: dict, wrote: set) -> dict:
+def _only_outcomes(was: dict, now: dict) -> bool:
+    """Whether scenario *now* is *was* with another outcomes list and nothing
+    else of it changed, as a write changes one
+    (``scenario_sets.kept_context_outcomes``): it fills an empty list with
+    what the scenario feeds, and drops from a list each node the scenario no
+    longer feeds."""
+    return (not doc_mapping.same(was.get("outcomes"), now.get("outcomes"))
+            and doc_mapping.same({**was, "outcomes": now.get("outcomes")}, now))
+
+
+def _scenarios_by_id(flow: dict) -> dict:
+    """*flow*'s scenarios as a step of a plan reads them before its write, by id."""
+    return {s.get("id"): copy.deepcopy(s) for s in flow.get("scenarios") or [] if isinstance(s, dict)}
+
+
+def _outcomes_changed(read: dict, flow: dict, skip: frozenset | set = frozenset()) -> tuple[dict, list]:
+    """Of the scenarios *read*, by id as a step read them
+    (:func:`_scenarios_by_id`), those its write changed, as *flow* holds them
+    after it, but for the ones *skip* names: the outcomes lists of those it
+    changed in nothing else (:func:`_only_outcomes`), by scenario id, and the
+    others whole."""
+    changed = [s for s in flow.get("scenarios") or []
+               if isinstance(s, dict) and s.get("id") in read and s.get("id") not in skip
+               and not doc_mapping.same(read[s.get("id")], s)]
+    lists = {s.get("id"): copy.deepcopy(s.get("outcomes")) for s in changed if _only_outcomes(read[s.get("id")], s)}
+    return lists, [s for s in changed if s.get("id") not in lists]
+
+
+def _outcomes_by_the_plan(before: dict, then: dict, change: dict) -> dict:
+    """The outcomes lists the plan's writes changed, when they are all it
+    changed of the scenarios: each scenario whose outcomes list alone
+    differs between *before* and *then* (:func:`_only_outcomes`), an empty
+    one a connection of the plan made its scenario feed something and its
+    write filled, one a removal of the plan left its scenario not feeding a
+    node of and its write cut, or one a save changed between the plan's
+    writes, which counts as the plan's (:func:`_written_by_the_plan`), by its
+    id, with the list it had in *before*. None when the plan saved a
+    scenario or put its nodes in one (``scenarioIds``,
+    ``joinedScenarioIds``), or when its writes changed anything else of the
+    scenarios: such a plan wrote the scenarios. The Undo of a plan that
+    changed only such lists gives back those of the scenarios still there,
+    and every other list that reads as the plan left it
+    (``history._left_alone``), each as the plan found it, and keeps every
+    other change to the scenarios, a scenario removed since among them, so a
+    scenario renamed after it, that one or another, keeps its name."""
+    if change.get("scenarioIds") or change.get("joinedScenarioIds"):
+        return {}
+    found, left = before.get("scenarios"), then.get("scenarios")
+    if not isinstance(found, list) or not isinstance(left, list) or len(found) != len(left):
+        return {}
+    lists: dict = {}
+    for was, now in zip(found, left):
+        if not isinstance(was, dict) or not isinstance(now, dict) or was.get("id") != now.get("id"):
+            return {}
+        if doc_mapping.same(was, now):
+            continue
+        if not _only_outcomes(was, now):
+            return {}
+        had = was.get("outcomes")
+        lists[was.get("id")] = copy.deepcopy(had) if isinstance(had, list) else []
+    return lists
+
+
+def _outside_the_plan(dataflow: dict, change: dict, wrote: set, outcomes: dict | None = None, *,
+                      now: dict | None = None) -> dict:
     """What of *dataflow* must still be as the plan left it for its Undo to go
     ahead, since the Undo puts it back: its nodes but the plan's own, its
     connections but those the plan drew or that touch its nodes, and the
-    fields the plan wrote (*wrote*), its scenarios but its own among them. A
-    field the plan did not write, and the goal, the Undo leaves as they are
-    now (:func:`_undo_plan`): a change to such a field holds it back only
-    when the put-back would change it, as a scenario made after the plan
-    that holds one of its nodes (``history.KeptWouldChange``)."""
+    fields the plan wrote (*wrote*), its scenarios but its own among them, or,
+    when it changed only outcomes lists, filling or cutting them
+    (*outcomes*, :func:`_outcomes_by_the_plan`), those lists alone, of the
+    scenarios *now* holds: a scenario removed since is on neither side, and
+    the put-back leaves its list out too. A field the plan did not write,
+    and the goal, the Undo leaves as they are now (:func:`_undo_plan`): a
+    change to such a field holds it back only when the put-back would change
+    it, as a scenario made after the plan that holds one of its nodes, or an
+    outcomes list that reads as a pick and names a node only the plan's
+    connections feed (``history.KeptWouldChange``).
+
+    Each scenario's outcomes list is read as one save keeps it on *now*,
+    when given, on both sides alike: its nodes, connections and boxes
+    (``history.outcomes_read``). *now* is the dataflow now for the Undo's
+    own check (:func:`_undo_read`), and, between two of the plan's writes,
+    the one the later write found (:func:`_only_the_plan_between`). So a
+    list counts as Curio's when one save of the list the plan left gives it
+    there, and any other list reads as a pick. A save never puts back a node
+    it cut, nor adds one to a list that is not empty, so a list a series of
+    changes left can read as a pick no one made, such as one a connection to
+    the plan's node, deleted and drawn again, left cut, one that lost a node
+    to a box whose scenario was then removed, one filled while its scenario
+    fed part of what it feeds now, or one emptied by hand, which the save
+    fills again with everything its scenario feeds."""
     own = set(change.get("nodeIds") or [])
     own_edges = set(change.get("edgeIds") or [])
     own_scenarios = set(change.get("scenarioIds") or [])
     flow = doc_mapping.owned(dataflow)
+    on = None if now is None else doc_mapping.owned(now)
+    if on is not None:
+        flow = history.outcomes_read(flow, on)
     out = {key: value for key, value in flow.items() if key in wrote and key != "scenarios"}
     out["nodes"] = {n.get("id"): n for n in flow.get("nodes") or [] if isinstance(n, dict) and n.get("id") not in own}
     out["edges"] = {
@@ -914,25 +1262,41 @@ def _outside_the_plan(dataflow: dict, change: dict, wrote: set) -> dict:
     if "scenarios" in wrote:
         out["scenarios"] = [s for s in flow.get("scenarios") or []
                             if not (isinstance(s, dict) and s.get("id") in own_scenarios)]
+    elif outcomes:
+        # A list it changed that reads otherwise since refuses the Undo. A scenario removed
+        # since is on neither side, by now's ids, and its list stays out of the put-back too.
+        there = None if on is None else {s.get("id") for s in on.get("scenarios") or [] if isinstance(s, dict)}
+        out["scenarios"] = {s.get("id"): s.get("outcomes") for s in flow.get("scenarios") or []
+                            if isinstance(s, dict) and s.get("id") in outcomes
+                            and (there is None or s.get("id") in there)}
     return _normal(out)
 
 
 def _only_the_plan_between(user_key: str, project_id: str, earlier: dict, later: dict, change: dict) -> bool:
     """Whether what reached the log between two of a plan's points, *earlier*
     and *later*, changed nothing of the dataflow but its goal and the plan's
-    own nodes (``history.between``), none of which holds the plan's Undo
-    back: the Undo removes those nodes with everything in them and every
-    connection to them, as :func:`_outside_the_plan` leaves them out. So an
+    own nodes, connections and scenarios (``history.between``), which the
+    plan's Undo does not compare: the Undo removes those nodes with
+    everything in them and every connection to them, as
+    :func:`_outside_the_plan` leaves them out with the rest. So an
     open tab's write into a node the plan just added, a setting its canvas
     gives the node, code typed there or a connection drawn to it, is the
-    plan's; a change to any other node or connection, or to a field of the
-    dataflow, is not."""
+    plan's. Both sides read each outcomes list as one save keeps it on the
+    dataflow *later* found (``history.outcomes_read``), so a list counts as
+    the plan's when one save of the list *earlier* left gives it there, as
+    when a connection drawn to the plan's node fills an empty one. A change
+    to any other node or connection, or to a field of the dataflow, is not,
+    nor is a list that reads otherwise, though only connections to the
+    plan's nodes made it, as connections drawn to two of them in two saves,
+    after which a list that was empty holds only what the first made its
+    scenario feed."""
     flows = history.between(user_key, project_id, earlier, later)
     if flows is None:
         return False
     left, found = flows
     fields = (set(left) | set(found)) - _ONE_BY_ONE
-    return _outside_the_plan(left, change, fields) == _outside_the_plan(found, change, fields)
+    return (_outside_the_plan(left, change, fields, now=found)
+            == _outside_the_plan(found, change, fields, now=found))
 
 
 #: The version of the dataflow as it is that a plan's Undo anyway makes first,
@@ -976,16 +1340,29 @@ def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict,
     goal or a description written (``history.put_back``), for every tab, so
     what it removed comes back with its connections and what it added goes.
     It takes back only what the plan wrote: every field of the dataflow the
-    plan did not write stays as it is now (the put-back's ``keep``). Refused,
-    with nothing changed, when someone changed the dataflow between its
-    writes, but for its goal and the plan's own nodes, with everything in them
-    and every connection to them (:func:`_only_the_plan_between`), or when,
-    but for those nodes and the plan's own connections, what it puts back is
-    no longer what the plan left (:func:`_outside_the_plan`), or
-    when the put-back would change a field it keeps, as a scenario made after
-    the plan that holds one of its nodes (``history.KeptWouldChange``): a
-    put-back would erase what a person did. The dataflow's goal never refuses
-    it, changed between the plan's writes or after them: the goal goes back
+    plan did not write stays as it is now (the put-back's ``keep``). When it
+    keeps the scenarios, as after a plan that changed only outcomes lists,
+    filling or cutting them (:func:`_outcomes_by_the_plan`), or none of them,
+    each list that reads as the plan left it goes back as it was before the
+    plan, and every other change to the scenarios stays
+    (``history.put_back``'s ``left``). Refused, with nothing changed, when
+    someone changed the dataflow between its writes, but for its goal and
+    the plan's own nodes, with everything in them and every connection to
+    them (:func:`_only_the_plan_between`), or when, but for those nodes and
+    the plan's own connections, what it puts back is no longer what the plan
+    left (:func:`_outside_the_plan`), or when the put-back would change a
+    field it keeps, as a scenario made after the plan that holds one of its
+    nodes, or an outcomes list that reads as a pick and names a node only
+    the plan's connections feed (``history.KeptWouldChange``): a put-back
+    would erase what reads as a person's work. Each side of each comparison reads a
+    scenario's outcomes list one way, as one save keeps it on one dataflow
+    (``history.outcomes_read``): the dataflow now, or, between two of the
+    plan's writes, the one the later write found. A list counts as Curio's,
+    as the plan left it, when one save of the list the plan left gives it
+    there; any other list reads as a pick, though a series of changes may
+    have made it and no one picked it (:func:`_outside_the_plan`). The
+    dataflow's goal never refuses it, changed between the plan's writes or
+    after them: the goal goes back
     only when the plan set it (``goalSet``) and it still reads what the plan
     wrote, checked again in the put-back's own transaction (its ``expect``),
     and stays as it is otherwise. The planner's session goes back to what it
@@ -1057,12 +1434,30 @@ def _undo_plan(user_key: str, project_id: str, attachment_id: str, change: dict,
     removed_edges = set(change.get("removedEdgeIds") or [])
     before = read.before
     goal_before = before.get("task") if isinstance(before.get("task"), str) else ""
+    # A plan that wrote the scenarios: each one already there that it changed
+    # goes back as it was, one it put nodes in among them. Else the scenarios
+    # stay, and the put-back hands back the lists it gave back (``outcomes``).
+    joined = set(change.get("joinedScenarioIds") or [])
+    made = set(change.get("scenarioIds") or [])
+    then = {s.get("id"): s for s in read.then.get("scenarios") or [] if isinstance(s, dict)}
+    put_back = [] if "scenarios" in read.keep else [
+        s for s in before.get("scenarios") or []
+        if isinstance(s, dict) and s.get("id") not in made
+        and (s.get("id") in joined or not doc_mapping.same(s, then.get(s.get("id"), doc_mapping.MISSING)))
+    ]
     return [{
         "kind": "graph-created", "planId": f"undo:{change['changeId']}",
         "nodes": [n for n in before.get("nodes") or [] if isinstance(n, dict) and n.get("id") in removed],
         "edges": [e for e in before.get("edges") or [] if isinstance(e, dict) and str(e.get("id")) in removed_edges],
         "removedNodeIds": list(change.get("nodeIds") or []),
         "removedEdgeIds": list(change.get("edgeIds") or []),
+        # The scenarios it saved go, and those it put nodes in or changed are
+        # as they were, for a canvas no doc binds; when the scenarios stay,
+        # the canvas's take back the lists the put-back gave back, by id, as
+        # its write holds them, and keep the rest as they are.
+        **({"removedScenarioIds": list(change["scenarioIds"])} if change.get("scenarioIds") else {}),
+        **({"scenarios": put_back} if put_back else {}),
+        **({"scenarioOutcomes": copy.deepcopy(put["outcomes"])} if put.get("outcomes") else {}),
         # The goal it took back, for a canvas no doc binds, which takes it
         # while its own goal still reads the plan's.
         **({"task": goal_before, "goalSet": change["goalSet"]} if goal_back else {}),
@@ -1086,6 +1481,7 @@ class _UndoRead(NamedTuple):
     steps: list
     first: dict
     before: dict
+    then: dict
     current: dict
     keep: frozenset
     goal_back: bool
@@ -1097,9 +1493,10 @@ def _undo_read(user_key: str, project_id: str, change: dict, by: dict, label: st
                anyway: bool) -> _UndoRead:
     """What a plan's Undo reads before it writes (:func:`_undo_plan`): the
     history's points, the plan's own among them, the dataflow its first
-    write found (``before``) and the one now (``current``), the fields its
-    put-back keeps, whether the goal goes back, the plan's nodes, and who
-    typed into them (:func:`_typed_into`). Refused as :func:`_undo_plan`
+    write found (``before``), the one its last write left (``then``) and the
+    one now (``current``), the fields its put-back keeps, whether the goal
+    goes back, the plan's nodes, and who typed into them
+    (:func:`_typed_into`). Refused as :func:`_undo_plan`
     says, its put-back checked with nothing written (``history.put_back``'s
     ``dry_run``); and when people typed into the plan's nodes, it asks first
     (:class:`AsksFirst`), unless *anyway*."""
@@ -1120,7 +1517,14 @@ def _undo_read(user_key: str, project_id: str, change: dict, by: dict, label: st
         raise AgentServiceError("This plan's version can no longer be rebuilt; nothing was undone.", 409)
     current = doc_mapping.owned(now.get("dataflow") or {})
     wrote = _written_by_the_plan(before, then)
-    if _outside_the_plan(then, change, wrote) != _outside_the_plan(current, change, wrote):
+    # A plan whose writes changed only outcomes lists, filling or cutting
+    # them, wrote those lists, not the scenarios.
+    outcomes = _outcomes_by_the_plan(before, then, change) if "scenarios" in wrote else {}
+    if outcomes:
+        wrote.discard("scenarios")
+    # Both read each scenario's outcomes list as a save keeps it on the dataflow now.
+    if (_outside_the_plan(then, change, wrote, outcomes, now=current)
+            != _outside_the_plan(current, change, wrote, outcomes, now=current)):
         raise _changed_after(points[steps[-1] + 1:], change_id)
     goal_back = "goalSet" in change and current.get("task") == change["goalSet"]
     # Each field the plan did not write stays as it is now; the goal by its own rule.
@@ -1128,7 +1532,7 @@ def _undo_read(user_key: str, project_id: str, change: dict, by: dict, label: st
     if not goal_back:
         keep.add("task")
     own = [str(node) for node in change.get("nodeIds") or []]
-    read = _UndoRead(points, steps, first, before, current, frozenset(keep), goal_back, own, [])
+    read = _UndoRead(points, steps, first, before, then, current, frozenset(keep), goal_back, own, [])
     # A put-back that would be refused is refused before anything is asked.
     _plan_put_back(user_key, project_id, read, change, by, label, dry_run=True)
     typed = _typed_into(user_key, project_id, first, own, current)
@@ -1141,7 +1545,9 @@ def _plan_put_back(user_key: str, project_id: str, read: _UndoRead, change: dict
                    dry_run: bool = False) -> dict:
     """A plan's Undo's put-back (``history.put_back``): the dataflow as the
     plan's first write found it, but for the fields it keeps, as a version
-    on top named *label*; with *dry_run*, checked with nothing written.
+    on top named *label*; with *dry_run*, checked with nothing written. In
+    the scenarios it keeps, each outcomes list that reads as the plan's last
+    write left it goes back as it was before the plan (its ``left``).
     Refused as :func:`_undo_plan` says."""
     try:
         # The goal goes back only while it still reads the plan's as the put-back writes.
@@ -1149,9 +1555,11 @@ def _plan_put_back(user_key: str, project_id: str, read: _UndoRead, change: dict
                                 target=copy.deepcopy(read.before),
                                 expect={"task": change["goalSet"]} if read.goal_back else None, dry_run=dry_run,
                                 version={"kind": history.GRAPH, "what": label, "restores": read.first["parent"],
-                                         "by": by})
+                                         "by": by},
+                                left=copy.deepcopy(read.then))
     except history.KeptWouldChange as exc:
-        # A field it keeps names what it takes away: a scenario made after the plan holding its node.
+        # A field it keeps names what it takes away: a scenario made after the plan holding its node,
+        # or an outcomes list that reads as a pick naming a node only the plan's connections feed.
         raise _changed_after(read.points[read.steps[-1] + 1:], change["changeId"]) from exc
     except history.HistoryError as exc:
         raise AgentServiceError(str(exc), exc.status) from exc
@@ -1264,26 +1672,47 @@ def _plan_cascade_edge_ids(existing_edges: list, remove_node_set: set, remove_ed
     ]
 
 
-def _plan_positions(plan: dict, existing_nodes: dict) -> dict[str, dict]:
+def _plan_positions(plan: dict, existing_nodes: dict, scenarios: list = ()) -> dict[str, dict]:
     """dev/67-5: positions computed ONCE at mint, so per-node applies land exactly where the whole-plan
     apply would have put them (both read the same map). Extent from the pre-removal spec — victims
-    may inflate it slightly; a stable layout beats a perfectly tight one."""
+    may inflate it slightly; a stable layout beats a perfectly tight one. The nodes an addition puts
+    in a scenario on the canvas (*scenarios*, the dataflow's) go in its box: in rows under its nodes,
+    from its left edge."""
+    layout_depths = _plan_depths(plan["nodes"], plan["edges"])
+    positions: dict[str, dict] = {}
+    for entry in plan.get("scenarios") or []:
+        if not plan_scenarios.is_addition(entry):
+            continue
+        target = next((s for s in scenarios if s["id"] == entry["scenario"]), None)
+        placed = placed_nodes([existing_nodes[m] for m in (target or {}).get("nodes") or [] if m in existing_nodes])
+        if not placed:
+            continue
+        left = min(p["x"] for p in placed)
+        below = max(p["y"] + p["height"] for p in placed) + _NODE_V_GUTTER
+        positions.update(_laid_out([n for n in plan["nodes"] if n["ref"] in entry["nodes"]], layout_depths,
+                                   left, below))
     right = _right_edge(existing_nodes.values())
     ys = [n.get("y") for n in existing_nodes.values() if isinstance(n.get("y"), (int, float))]
     layout_base_x = (right + _NODE_H_GUTTER) if right is not None else 80.0
     layout_base_y = min(ys) if ys else 80.0
-    layout_depths = _plan_depths(plan["nodes"], plan["edges"])
-    layout_rows: dict[int, int] = {}
-    positions: dict[str, dict] = {}
-    for node in plan["nodes"]:
-        depth = layout_depths.get(node["ref"], 0)
-        row = layout_rows.get(depth, 0)
-        layout_rows[depth] = row + 1
-        positions[node["ref"]] = {
-            "x": float(layout_base_x + depth * _PLAN_COLUMN_OFFSET),
-            "y": float(layout_base_y + row * _PLAN_ROW_OFFSET),
-        }
+    positions.update(_laid_out([n for n in plan["nodes"] if n["ref"] not in positions], layout_depths,
+                               layout_base_x, layout_base_y, shift=False))
     return positions
+
+
+def _laid_out(nodes: list, depths: dict, left: float, top: float, *, shift: bool = True) -> dict[str, dict]:
+    """*nodes* in columns by their depths in the plan (*depths*), from *left*,
+    and rows from *top*; with *shift*, the first column is the shallowest of
+    them."""
+    low = min((depths.get(n["ref"], 0) for n in nodes), default=0) if shift else 0
+    rows: dict[int, int] = {}
+    out: dict[str, dict] = {}
+    for node in nodes:
+        depth = depths.get(node["ref"], 0) - low
+        row = rows.get(depth, 0)
+        rows[depth] = row + 1
+        out[node["ref"]] = {"x": float(left + depth * _PLAN_COLUMN_OFFSET), "y": float(top + row * _PLAN_ROW_OFFSET)}
+    return out
 
 
 def _plan_pins(spec: dict, plan: dict, existing_nodes: dict) -> tuple[str, dict]:
@@ -1310,8 +1739,10 @@ def _plan_summary(plan: dict) -> str:
     remove_edges = plan.get("removeEdges", [])
     n_nodes, n_edges = len(plan["nodes"]), len(plan["edges"])
     summary = f"Plan · {count_label(n_nodes, 'node')}, {count_label(n_edges, 'edge')}"
-    if plan.get("scenarios"):
-        summary += f", {count_label(len(plan['scenarios']), 'scenario')}"
+    # The scenarios it saves; one it adds nodes to is on the canvas already.
+    saved = [s for s in plan.get("scenarios") or [] if not plan_scenarios.is_addition(s)]
+    if saved:
+        summary += f", {count_label(len(saved), 'scenario')}"
     if remove_nodes or remove_edges:
         # dev/112: removed connections counted too — the user approved edge
         # removals five times without seeing them named.
@@ -1853,9 +2284,11 @@ def _create_plan_edges(user_key, project_id, proposal_id, spec: dict, proposal: 
     or one already in the dataflow on its circle (``_existing_plan_edge``), is not drawn again."""
     # dev/67-3 (DEC-051): handles are explicit end-to-end. An edge into a
     # growing node gets a deterministic free circle (a named free toHandle
-    # wins; occupied or unnamed falls to the lowest free); the bridge passes
-    # these through instead of hardcoding "in", which left circles unfilled
-    # until a reload healed them.
+    # wins, before any edge that names none takes one; an occupied one, which
+    # the mint lets through only into a chart that stacks its inputs
+    # (_circle_conflicts), or none falls to the lowest free); the bridge
+    # passes these through instead of hardcoding "in", which left circles
+    # unfilled until a reload healed them.
     from utk_curio.backend.app.packages import service as packages_services
 
     types_by_id = {
@@ -1884,6 +2317,7 @@ def _create_plan_edges(user_key, project_id, proposal_id, spec: dict, proposal: 
     edge_states = proposal.get("edgeStates") or {}
     before = list(edges)
     plan_edges = plan.get("edges", [])
+    drawn = []
     for index, plan_edge in enumerate(plan_edges):
         # dev/59: endpoints resolve through the ref map ∪ existing ids.
         source = ref_to_id.get(plan_edge["from"], plan_edge["from"])
@@ -1892,6 +2326,20 @@ def _create_plan_edges(user_key, project_id, proposal_id, spec: dict, proposal: 
             before, plan_edges, index, source, target,
         ) is not None:
             continue
+        drawn.append((index, plan_edge, source, target))
+    # The circles the edges name first, each while it is free, so an edge
+    # that names none never takes a circle a later edge names; the others
+    # take the first free ones.
+    named: dict[int, str] = {}
+    for index, plan_edge, _source, target in drawn:
+        wanted = plan_edge.get("toHandle")
+        if plan_topology.is_interaction_edge(plan_edge) or not _takes_circles(available.get(types_by_id.get(target))):
+            continue
+        taken = circles_taken.setdefault(target, set())
+        if isinstance(wanted, str) and _CIRCLE_HANDLE_RE.match(wanted) and wanted not in taken:
+            named[index] = wanted
+            taken.add(wanted)
+    for index, plan_edge, source, target in drawn:
         if plan_topology.is_interaction_edge(plan_edge):
             # dev/112: the Trill's feedback edge, interaction handles both
             # ends, type Interaction (what loadTrill/TrillGenerator
@@ -1904,9 +2352,11 @@ def _create_plan_edges(user_key, project_id, proposal_id, spec: dict, proposal: 
         target_handle = plan_edge.get("toHandle") or "in"
         if _takes_circles(available.get(types_by_id.get(target))):
             # Each edge into a growing or several-port node takes a circle of its own.
-            taken = circles_taken.setdefault(target, set())
-            target_handle = _free_circle(taken, plan_edge.get("toHandle"))
-            taken.add(target_handle)
+            target_handle = named.get(index)
+            if target_handle is None:
+                taken = circles_taken.setdefault(target, set())
+                target_handle = _free_circle(taken, None)
+                taken.add(target_handle)
         edge = {
             "id": str(uuid.uuid4()),
             "source": source,
@@ -1951,10 +2401,12 @@ def _plan_apply_session(spec: dict, attachment_id: str, proposal_id: str, create
 
 def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, remove_node_set: set,
                        removed_edge_ids: set, node_runs: dict, attached_results: list,
-                       created_scenarios: list = (), *, templates: dict | None = None) -> tuple[str, list[str]]:
+                       created_scenarios: list = (), joined_scenarios: list = (), *,
+                       templates: dict | None = None) -> tuple[str, list[str]]:
     """What a landed plan did, for the model and for its card: truthful for
     connections (dev/112), the topology verdict the agent needs to confirm a
-    fix instead of asserting one, and the scenarios it saved (#662)."""
+    fix instead of asserting one, the scenarios it saved (#662), and those on
+    the canvas it put nodes in."""
     removed_summary = _removal_phrase(len(remove_node_set), len(removed_edge_ids))
     topology = _topology_clause(spec, templates=templates)
     scenario_summary = (
@@ -1962,6 +2414,9 @@ def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, rem
         + ", ".join(s["name"] for s in created_scenarios) + "."
         if created_scenarios else ""
     )
+    if joined_scenarios:
+        scenario_summary += (" It put nodes in " + ", ".join(repr(s["name"]) for s in joined_scenarios)
+                             + ", on the canvas already.")
     text = (
         f"the plan added {count_label(len(created_nodes), 'node')} and "
         f"{count_label(len(created_edges), 'connection')}{removed_summary}.{scenario_summary} {topology}"

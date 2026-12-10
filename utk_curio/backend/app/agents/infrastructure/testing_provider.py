@@ -43,8 +43,10 @@ which the call raises as that endpoint error. A native call can only answer a
 call that offered tools (:func:`script_chat_capabilities`), and what each call
 offered is recorded (:func:`offered`). An entry with ``"hold": <name>`` keeps
 the call that takes it waiting, as a slow model does, until the test releases
-that name (:func:`release`), at most :data:`HOLD_MAX_S`; :func:`held` names
-the holds a call waits on now, and :func:`reset` releases every one.
+that name (:func:`release`), at most :data:`HOLD_MAX_S`, or until Stop or the
+clock of the run it is for ends it, as it ends a real call
+(``providers.bounded``); :func:`held` names the holds a call waits on now,
+and :func:`reset` releases every one.
 
 When nothing matches, :data:`FALLBACK_REPLY` is returned rather than raising:
 a test that forgot to script one leg of a multi-turn conversation should fail
@@ -56,6 +58,7 @@ from __future__ import annotations
 import itertools
 import json
 import threading
+import time
 from collections import deque
 from contextlib import contextmanager
 
@@ -255,12 +258,21 @@ def held() -> dict[str, int]:
 
 def _wait_for_release(name: str) -> None:
     """Keep this call waiting until *name* is released (:func:`release`, or a
-    :func:`reset`), at most :data:`HOLD_MAX_S`."""
+    :func:`reset`), at most :data:`HOLD_MAX_S`. A call made under a bound
+    ends as a real one does once its bound says so (``providers.bounded``):
+    it asks every ``providers.CALL_WATCH_S`` while it waits, and raises
+    ``providers.CallEnded``."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
     with _lock:
         hold = _holds.setdefault(name, threading.Event())
         _holding[name] = _holding.get(name, 0) + 1
     try:
-        hold.wait(HOLD_MAX_S)
+        ends_at = time.monotonic() + HOLD_MAX_S
+        while not hold.wait(min(providers.CALL_WATCH_S, max(0.0, ends_at - time.monotonic()))):
+            providers._end_if_ended()
+            if time.monotonic() >= ends_at:
+                return
     finally:
         with _lock:
             _holding[name] -= 1
@@ -430,7 +442,7 @@ def _scripted_turn(reply, tools: list | None, tool_choice: str):
     if scripted_calls and (not tools or tool_choice == "none"):
         raise ValueError(
             "the script makes a native tool call, but this call offered no tool "
-            "to call (the run speaks the fenced protocol, or this is its last round)"
+            "to call (the run speaks the fenced protocol, or the call asked for no tool call)"
         )
     calls = []
     for call in scripted_calls:

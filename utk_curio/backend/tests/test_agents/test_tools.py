@@ -38,6 +38,7 @@ class TestRegistry:
             "examples.read",  # the worked examples
             "node.settings.write",  # an existing node's settings and widget values
             "scenarios.search",  # the Scenario Catalog
+            "scenario.duplicate",  # a scenario on the canvas copied, as its In project card does
             "skill.read",  # a skill a chat lists, loaded when a task needs it
         }
         assert tools.REGISTRY["dataflow.read"].effect == "read"
@@ -46,6 +47,7 @@ class TestRegistry:
         # A settings change is applied only on review, as a content change is.
         assert tools.REGISTRY["node.settings.write"].effect == "mutate"
         assert tools.REGISTRY["node.create"].effect == "mutate"
+        assert tools.REGISTRY["scenario.duplicate"].effect == "mutate"
         assert tools.REGISTRY["catalog.search"].effect == "read"
         assert tools.REGISTRY["dataset.install"].effect == "mutate"
         assert tools.REGISTRY["dataflow.plan.write"].effect == "mutate"

@@ -6,7 +6,6 @@ jest.mock("../../registry/nodeRegistry", () => ({
   tryGetNodeDescriptor: () => undefined,
 }));
 
-import { TrillGenerator } from "../../TrillGenerator";
 import {
   composeAgentRunContext,
   type AgentAttachment,
@@ -18,6 +17,8 @@ import {
  * its declared reads, composed in order from the live canvas, byte for byte.
  * No agent is special-cased (the content writer's legacy Get Code framing left
  * with it: node content is the Node Builder's mode, composed server-side).
+ * The dataflow's graph is no read a tab composes: the server adds it from the
+ * dataflow as it is now (turns/canvas_context.py, test_graph_context.py).
  */
 
 const attachment = (over: Partial<AgentAttachment>): AgentAttachment => ({
@@ -54,11 +55,6 @@ const nodes = [
 ];
 const canvas = { nodes, edges: [], workflowName: "wf", workflowGoal: "analyze heat risk" };
 
-// TrillGenerator stamps Date.now() into every spec — pin it so two
-// independently generated trills compare byte-for-byte.
-beforeEach(() => jest.spyOn(Date, "now").mockReturnValue(1_700_000_000_000));
-afterEach(() => jest.restoreAllMocks());
-
 describe("composeAgentRunContext (memo dev/44)", () => {
   it("a node attachment's content reads compose labeled fragments, byte for byte", () => {
     // The reads of the Node Builder's content mode, on a Node Builder attached
@@ -69,28 +65,22 @@ describe("composeAgentRunContext (memo dev/44)", () => {
       reads: ["dataflowContext", "nodeId", "subtask", "workflowGoal"],
     });
     const context = composeAgentRunContext(att, canvas);
-    // Composed independently: the live Trill, then each read's labeled line.
-    const trill = TrillGenerator.generateTrill(nodes, [], "wf", "analyze heat risk");
-    const expected =
-      "Current Trill: " + JSON.stringify(trill) + "\n" +
-      "Node ID: n1\n" +
-      "Subtask: load the data\n" +
-      "Task: analyze heat risk";
-    expect(context).toBe(expected);
-    // The target's code rides the live Trill, as for every other agent…
-    expect(context).toContain("print('old')");
-    // …and the unsaved canvas-only node IS included.
-    expect(context).toContain("n2-unsaved");
+    // Each read's labeled line; dataflowContext is the server's.
+    expect(context).toBe("Node ID: n1\nSubtask: load the data\nTask: analyze heat risk");
+    // So no node's code, and no other node, rides it.
+    expect(context).not.toContain("print('old')");
+    expect(context).not.toContain("n2-unsaved");
   });
 
   it("generic reads compose labeled fragments in declared order", () => {
     const att = attachment({
       coord: "agent.curio.dataflow-reader@1",
-      reads: ["dataflowContext", "workflowGoal"],
+      reads: ["dataflowContext", "workflowGoal", "nodeId", "mission"],
+      target: { kind: "node", targetId: "n1" },
     });
-    const context = composeAgentRunContext(att, canvas)!;
-    expect(context.startsWith("Current Trill: ")).toBe(true);
-    expect(context).toContain("\nTask: analyze heat risk");
+    expect(composeAgentRunContext(att, canvas)).toBe(
+      "Task: analyze heat risk\nNode ID: n1\nWorkflow: wf\nMission: analyze heat risk",
+    );
   });
 
   it("node-scoped reads resolve from the attached node", () => {
@@ -124,45 +114,35 @@ describe("composeAgentRunContext (memo dev/44)", () => {
     expect(composeAgentRunContext(att, canvas)).toBeNull();
   });
 
-  it("the Researcher sees the dataflow on screen once, and on a node that node's last run", () => {
-    // It explains and debugs, so it reads the live canvas, unsaved nodes
-    // included, beside what it is attached to. On the canvas, targetContext
-    // IS the whole dataflow, so dataflowContext composes nothing there
-    // rather than send the same Trill twice.
+  it("the Researcher sends its mission, and on a node that node's snapshot and last run", () => {
+    // It explains and debugs, so it reads the dataflow beside what it is
+    // attached to; the dataflow's graph, unsaved nodes included, is the
+    // server's to add, so on the canvas the tab sends the mission alone.
     const reads = ["mission", "targetContext", "installedTemplates", "dataflowContext"];
-    const trill = JSON.stringify(TrillGenerator.generateTrill(nodes, [], "wf", "analyze heat risk"));
     const onCanvas = composeAgentRunContext(attachment({ reads }), canvas);
-    expect(onCanvas).toBe(
-      "Workflow: wf\nMission: analyze heat risk\n" +
-      "Current Trill: " + trill,
-    );
-    expect(onCanvas).toContain("n2-unsaved");
-    // On a node: the node with what it received and produced, then the
-    // whole dataflow, unsaved nodes included.
+    expect(onCanvas).toBe("Workflow: wf\nMission: analyze heat risk");
+    // On a node: the mission, then the node with its code and what it
+    // received and produced, and nothing of any other node.
     const onNode = composeAgentRunContext(
       attachment({ reads, target: { kind: "node", targetId: "n1" } }),
       canvas,
     )!;
-    const [mission, target, dataflow] = [
-      onNode.indexOf("Mission: analyze heat risk"),
-      onNode.indexOf("Target node: "),
-      onNode.indexOf("Current Trill: " + trill),
-    ];
-    expect(mission).toBeGreaterThanOrEqual(0);
-    expect(target).toBeGreaterThan(mission);
-    expect(dataflow).toBeGreaterThan(target);
-    const snapshot = JSON.parse(onNode.slice(target + "Target node: ".length).split("\n")[0]);
+    const lines = onNode.split("\n");
+    expect(lines.slice(0, 2)).toEqual(["Workflow: wf", "Mission: analyze heat risk"]);
+    expect(lines).toHaveLength(3);
+    expect(lines[2].startsWith("Target node: ")).toBe(true);
+    const snapshot = JSON.parse(lines[2].slice("Target node: ".length));
     expect(snapshot.id).toBe("n1");
     expect(snapshot.content).toBe("print('old')");
     expect(snapshot.current_output).toContain("never-executed");
-    expect(onNode).toContain("n2-unsaved");
+    expect(onNode).not.toContain("n2-unsaved");
   });
 
-  it("a canvas attachment that does not read targetContext still gets dataflowContext", () => {
-    // Only the duplicate is dropped: an agent reading the dataflow alone keeps it.
+  it("a canvas attachment that reads the dataflow alone sends nothing: the server adds its graph", () => {
     const att = attachment({ coord: "agent.test.my-reader@1", reads: ["dataflowContext"] });
-    const trill = TrillGenerator.generateTrill(nodes, [], "wf", "analyze heat risk");
-    expect(composeAgentRunContext(att, canvas)).toBe("Current Trill: " + JSON.stringify(trill));
+    expect(composeAgentRunContext(att, canvas)).toBeNull();
+    const builder = attachment({ coord: "agent.test.my-builder@1", reads: ["graphContext"] });
+    expect(composeAgentRunContext(builder, canvas)).toBeNull();
   });
 });
 
@@ -172,19 +152,19 @@ describe("composite producers (dev/67-2 — the composites stop running blind)",
   ];
   const wiredCanvas = { ...canvas, edges };
 
-  it("Dataflow Builder composes mission + full graph, and NO client template roster", () => {
+  it("Dataflow Builder composes its mission, no graph, and NO client template roster", () => {
     const att = attachment({
       coord: "agent.curio.dataflow-builder@1",
       target: { kind: "canvas" },
       reads: ["mission", "graphContext", "installedTemplates"],
     });
     const context = composeAgentRunContext(att, wiredCanvas);
-    expect(context).not.toBeNull();
-    expect(context).toContain("Mission: analyze heat risk");
-    expect(context).toContain("Workflow: wf");
-    // The full graph, edges included — the exact 67-0 complaint.
-    expect(context).toContain('"source":"n1"');
-    expect(context).toContain("n2-unsaved");
+    expect(context).toBe("Workflow: wf\nMission: analyze heat risk");
+    // The full graph, edges included (the exact 67-0 complaint), is the
+    // server's to add, from the dataflow as it is now, without the code.
+    expect(context).not.toContain('"source":"n1"');
+    expect(context).not.toContain("n2-unsaved");
+    expect(context).not.toContain("print('old')");
     // The client-composed roster is RETIRED (memo dev/93 commit 4): the server
     // appends the authoritative "Available node templates" list to the same
     // run, and this one contradicted it — versioned ids against the server's
@@ -197,19 +177,27 @@ describe("composite producers (dev/67-2 — the composites stop running blind)",
     expect(context).toContain("Mission:");
   });
 
-  it("Node Builder on a canvas target composes the whole graph as targetContext", () => {
+  it("Node Builder on a canvas target composes nothing: its targetContext is the server's graph", () => {
     const att = attachment({
       coord: "agent.curio.node-builder@1",
       target: { kind: "canvas" },
       reads: ["nodeIntent", "targetContext", "externalSelection", "connectionSide"],
     });
-    const context = composeAgentRunContext(att, wiredCanvas);
-    expect(context).toContain("Current Trill:");
-    expect(context).toContain('"source":"n1"');
-    // nodeIntent has no node target; externalSelection rides the prompt.
-    expect(context).not.toContain("Node intent:");
+    // targetContext away from a node is the dataflow's graph, which the server
+    // adds; nodeIntent has no node target; externalSelection rides the prompt;
     // connectionSide names a side only on a connection target.
-    expect(context).not.toContain("Connection:");
+    expect(composeAgentRunContext(att, wiredCanvas)).toBeNull();
+  });
+
+  it("Node Builder on a connection target names its two ends, and no more", () => {
+    const att = attachment({
+      coord: "agent.curio.node-builder@1",
+      target: { kind: "connection", targetId: "e1" },
+      reads: ["nodeIntent", "targetContext", "externalSelection", "connectionSide"],
+    });
+    expect(composeAgentRunContext(att, wiredCanvas)).toBe(
+      "Connection: the output of node n1 into the input of node n2-unsaved",
+    );
   });
 
   it("Node Builder on a node target composes the node snapshot + intent", () => {

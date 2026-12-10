@@ -12,8 +12,9 @@ account kept "fenced", and all 1,354 gemma4 turn records of the live
 evaluations ran fenced. Asked with room to think (32 + 1,024 tokens), the same
 request called the tool after 47 tokens, in 0.6 s.
 
-The trial now asks as a turn does, with the room a model that thinks gets
-(#1278's ``_asked_with_room``): a trial cut before a word or a call is asked
+The trial now asks as the conversation's title does, with the room a model
+that thinks gets on top of a small request's limit (#1278's
+``_asked_with_room``): a trial cut before a word or a call is asked
 again with the room, and one its limit still cut is no answer. An answer an
 account kept before, fenced for a reply without a call, may have been such a
 cut, so it is tried again.
@@ -38,7 +39,7 @@ from utk_curio.backend.app.agents.infrastructure import chat_capabilities as cc
 from utk_curio.backend.app.agents.infrastructure import providers
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
 from utk_curio.backend.app.agents.repositories import ledger, model_catalog
-from utk_curio.backend.tests.test_agents.test_output_cap import CAP, ROOM, _attach, _ended, _last_turn
+from utk_curio.backend.tests.test_agents.test_output_cap import _attach, _ended, _last_turn
 from utk_curio.backend.tests._support import llm_deployment
 
 USER = "7"
@@ -476,8 +477,8 @@ def test_a_run_on_a_model_that_thinks_is_offered_its_tools_natively(
     """The run route, as the live evaluations ran gemma4: the account's first
     run with tools tries the endpoint, whose model thinks before it calls
     ping. The run is offered its tools natively, and its record says so. The
-    trial saw the model think, so each round is asked with its room at
-    once."""
+    trial saw the model think, and each round is asked with no limit, so
+    none needs room for the thinking."""
     server = model_server(thinking=40, turn_thinking=100)
     _, token = user_and_token
     attachment_id = _attach(client, token, alice_project)
@@ -486,5 +487,5 @@ def test_a_run_on_a_model_that_thinks_is_offered_its_tools_natively(
     pins = _last_turn(client, token, alice_project, attachment_id)["execution"]["pins"]
     assert pins.get("toolProtocol") == "native", f"the run on a model that thinks ran {pins.get('toolProtocol')!r}"
     rounds = [asked for asked in server.requests if asked.get("tools") and not _is_trial(asked)]
-    assert rounds and [asked.get("max_tokens") for asked in rounds] == [CAP + ROOM] * len(rounds), (
+    assert rounds and [asked.get("max_tokens") for asked in rounds] == [None] * len(rounds), (
         [asked.get("max_tokens") for asked in rounds])

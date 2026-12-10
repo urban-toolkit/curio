@@ -24,8 +24,8 @@ runs, so no sandbox either.
   name that says nothing of the skill, its agent installed and attached, the
   message sent to the chat route a browser sends it to, with the context a
   browser's chat composes beside it (``evaluation/run_context.py``: the node
-  the agent is attached to, or the whole dataflow, as the agent's reads
-  say), and the session read back.
+  the agent is attached to, as the agent's reads say; the route adds the
+  dataflow's graph, as it does for a browser's), and the session read back.
 - **Without the skill:** the run's skills leave it out wherever a run gets
   one (``skill_runs._pool``: its catalog, what it is handed, its
   instruction's and its capabilities' skills, the dataflow's packages'), and
@@ -45,11 +45,13 @@ runs, so no sandbox either.
   still load the skill after it. ``--full-trigger-runs`` lets every run
   finish; a delegated run handed the skill before the chat loaded it then
   makes the run an error.
-- **Retried:** a run whose model call the server failed (a 5xx, a lost
-  connection) runs again in a new account, on a fresh dataflow, after
-  :data:`RETRY_WAITS_S`;
-  the grader waits the same. Its record counts the attempts. A run or a grade
-  whose model's server stopped sending is not tried again.
+- **Retried:** a run whose own model call the server failed (a 5xx, 408 or
+  429 it answered, a lost connection) runs again in a new account, on a fresh
+  dataflow, after :data:`RETRY_WAITS_S`; the grader waits the same. Its
+  record counts the attempts. A run or a grade that Curio's own error failed,
+  or whose model's server stopped sending, is not tried again
+  (:func:`_server_failed`), so a broken seam shows at once. Each seam takes
+  the parameters of the function it wraps (:data:`SEAMS`).
 - **Not run:** the title call a conversation's first turn makes, which
   nothing here reads, and the kept outputs' sweep, which needs a sandbox.
 - **The calls:** each tool call a run makes is noted where a native call and
@@ -71,20 +73,21 @@ runs, so no sandbox either.
 - **Graded:** a test case's answer goes to the grader through the same code,
   with the words of the base entry's ``skill-evals.md``: the model measured,
   or the one ``CURIO_EVAL_GRADER_MODEL`` names on the same endpoint, the
-  benchmark's one grader for every model. A
-  grader reply its output cap cut is not read, however much of it parses: the
-  grader is asked again, and a grade that never came whole says it was cut,
-  and whether the grader spent the whole cap thinking. A model that thinks
-  before it answers spends the cap on its thinking too, so the cap
-  (:data:`GRADER_MAX_TOKENS`) holds a long thinking and then the grade. The
-  grade records what the grader's last answered try spent: its output tokens
-  (``outputTokens``), and ``thinking`` when its server streamed the model's
-  thinking apart from its reply.
+  benchmark's one grader for every model. The grader is asked with no output
+  limit of its own, as a run's turn is, so it may think as long as its model
+  thinks and then write its grade. A grader reply its server cut is not
+  read, however much of it parses: the grader is asked again, and a grade
+  that never came whole says its server stopped it, and whether the grader
+  was still thinking. The grade records what the grader's last answered try
+  spent: its output tokens (``outputTokens``), and ``thinking`` when its
+  server streamed the model's thinking apart from its reply.
 - **Each model call** of a run, its delegates' among them, is recorded in
   its ``run.json`` (``modelCalls``, :func:`_model_call`): its output tokens,
-  the cap it was asked with, the room for thinking included, whether its
-  model's thinking came apart, whether the cap cut it and whether its server
-  refused the room, so how long a model thinks can be read call by call.
+  the output limit it was asked with when it carried one (an Anthropic
+  model's longest reply, a small request's limit with its room for
+  thinking), whether its model's thinking came apart, whether its server cut
+  it and whether its server refused the room, so how long a model thinks can
+  be read call by call.
 
 Every file is scrubbed of the key, the base URL and its host before it is
 written (``report.scrub``), and so is every log line.
@@ -97,7 +100,6 @@ import dataclasses
 import json
 import logging
 import os
-import re
 import sys
 import time
 import uuid
@@ -126,18 +128,12 @@ from utk_curio.common import llm_endpoint  # noqa: E402
 GRADER_PAGE = "skill-evals.md"
 GRADER_SECTION = "grader"
 GRADER_TASK_SECTION = "grader-task"
-#: What the grader may write, its thinking included, and how many times it is
-#: asked for JSON. A model whose server counts its thinking against the cap
-#: (gemma4 on vLLM) spends most of the cap thinking: a whole grade of five
-#: results is under about 600 tokens, yet checks that follow ids from node to
-#: edge to scenario kept gemma4's grader going past 2,048 tokens in nine tries
-#: of twelve (scenarios' case 2, 11-03). Qwen3.8-27B, the benchmark's grader
-#: since 11-04, then thought past 8,192 tokens on one grade of each of the
-#: 11-05 runs (node-functions' case 2 in the baseline, map-edits' case 4 on
-#: #1330), each of them a run left in an error. So the cap is four times a
-#: run's own (``turns.policy.DEPLOYMENT_MAX_OUTPUT_TOKENS``): the grader may
-#: think three times as long as a run's whole turn and still write its grade.
-GRADER_MAX_TOKENS = 16384
+#: How many times the grader is asked for JSON. It is asked with no output
+#: limit: a whole grade of five results is under about 600 tokens, yet a
+#: model whose server counts its thinking against a limit thought past every
+#: one the grader was given (gemma4 on vLLM past 2,048 tokens in nine tries of
+#: twelve, scenarios' case 2, 11-03; Qwen3.8-27B past 8,192 on one grade of
+#: each of the 11-05 runs), each of them a run left in an error.
 GRADER_ATTEMPTS = 3
 #: The variable that names one grader for every model measured, on the same endpoint.
 ENV_GRADER = "CURIO_EVAL_GRADER_MODEL"
@@ -189,6 +185,22 @@ class _HandedOff(BaseException):
 _CATALOG_MARK = "<available_skills>"
 #: The tool a fenced reply's plan block calls, written as a block.
 _PLAN_TOOL = "dataflow.plan.write"
+#: Each function a run's seams take the place of (:meth:`_Seams.install`), by
+#: its module and its name. Each wrapper takes what its function takes, by
+#: the same parameters, so no call of it fails as Curio's own error.
+SEAMS = (
+    (skill_runs, "_pool"),
+    (prompts, "_resolve_prompt_text"),
+    (skill_runs, "for_chat"),
+    (skill_runs, "for_delegated"),
+    (skill_runs, "read"),
+    (providers, "run_chat_turn"),
+    (tool_rounds, "_execute_tool_request"),
+    (agents_plans, "_mint_dataflow_plan"),
+    (agents_delegates, "_resolve_delegate_request"),
+    (agents_delegates, "_delegation_part_for"),
+    (titles, "_generate_conversation_title"),
+)
 
 
 class _Seams:
@@ -222,6 +234,10 @@ class _Seams:
         #: The delegation an agent runs now, noted as it started
         #: (:meth:`delegated`), which gets its outcome as it ends.
         self.delegating: dict | None = None
+        #: What the run's own last model call raised, a delegate's apart, or
+        #: None once one answered: a run that failed is tried again only when
+        #: its model's server failed it so (:func:`_transient`).
+        self.failed: BaseException | None = None
 
     def texts(self, *, chat: bool | None = None) -> list[str]:
         """The system turns sent: the chat's, the others', or all of them."""
@@ -243,7 +259,9 @@ class _Seams:
         return entry
 
     def install(self) -> None:
-        """Wrap the functions a run's skills, model calls, tool calls and delegations go through, once."""
+        """Wrap the functions a run's skills, model calls, tool calls and
+        delegations go through, once: each of :data:`SEAMS`, by a wrapper
+        that takes the same parameters, passed on as they came."""
         seams = self
         pool, resolve, read = skill_runs._pool, prompts._resolve_prompt_text, skill_runs.read
         for_chat, for_delegated, chat_turn = skill_runs.for_chat, skill_runs.for_delegated, providers.run_chat_turn
@@ -251,8 +269,9 @@ class _Seams:
         resolve_delegate = agents_delegates._resolve_delegate_request
         delegation_part = agents_delegates._delegation_part_for
 
-        def _pool(user_key, manifest, preamble, spec=None, **kwargs):
-            usable, placed, found, packages = pool(user_key, manifest, preamble, spec, **kwargs)
+        def _pool(user_key, manifest, preamble, spec=None, *, project_id=None, asker=None):
+            usable, placed, found, packages = pool(user_key, manifest, preamble, spec, project_id=project_id,
+                                                   asker=asker)
             name = seams.left_out
             if name:
                 usable = {key: skill for key, skill in usable.items() if key != name}
@@ -271,12 +290,15 @@ class _Seams:
             seams.runs.append({"kind": kind, **more, **run.pins(), "placed": sorted(run.placed)})
             return run
 
-        def _for_chat(*args, **kwargs):
-            return _record(for_chat(*args, **kwargs), "chat")
+        def _for_chat(user_key, project_id, manifest, spec, target, preamble, prior_turns, *, message=None,
+                      asker=None):
+            return _record(for_chat(user_key, project_id, manifest, spec, target, preamble, prior_turns,
+                                    message=message, asker=asker), "chat")
 
-        def _for_delegated(*args, **kwargs):
-            capability = args[3] if len(args) > 3 else kwargs.get("capability")
-            run = for_delegated(*args, **kwargs)
+        def _for_delegated(user_key, project_id, manifest, capability, inputs, spec, preamble, *, refused=None,
+                           asker=None):
+            run = for_delegated(user_key, project_id, manifest, capability, inputs, spec, preamble,
+                                refused=refused, asker=asker)
             holds = bool(seams.watch) and (seams.watch in run.placed
                                            or any(skill.name == seams.watch for skill in run.handed))
             stop = holds and seams.stop_at_hand_off
@@ -295,15 +317,25 @@ class _Seams:
                     raise _Loaded()
             return status, text
 
-        def _chat_turn(config, messages, max_output_tokens=None, usage_out=None, **kwargs):
+        def _chat_turn(config, messages, max_output_tokens=None, usage_out=None, *, tools=None, tool_choice="auto",
+                       reply_schema=None, thinking_tokens=None):
             usage: dict = {}
+            # The run's own call, or a delegate's (a delegation runs now).
+            own = seams.delegating is None
             try:
-                turn = chat_turn(config, messages, max_output_tokens, usage, **kwargs)
+                turn = chat_turn(config, messages, max_output_tokens, usage, tools=tools, tool_choice=tool_choice,
+                                 reply_schema=reply_schema, thinking_tokens=thinking_tokens)
+            except BaseException as exc:
+                if own:
+                    seams.failed = exc
+                raise
             finally:
                 # A call that raised spent its tokens too, such as a reply its
                 # provider withheld: its caller gets them either way.
                 if usage_out is not None:
                     usage_out.update(usage)
+            if own:
+                seams.failed = None
             if seams.capturing:
                 seams.calls += 1
                 seams.input_tokens += int(usage.get("inputTokens") or 0)
@@ -315,13 +347,14 @@ class _Seams:
                         seams.systems.append((_CATALOG_MARK in text, text))
             return turn
 
-        def _execute(user_key, project_id, loop_ctx, req, tool_calls, minted):
+        def _execute(user_key, project_id, loop_ctx, req, tool_calls, minted, *, made_again=False):
             # A native call or a fenced toolRequest, its params as given:
-            # copied first, as a check may change what it reads.
+            # copied first, as a check may change what it reads. Whether the
+            # turn made the call already (made_again) is passed on as it came.
             arguments = copy.deepcopy(req.get("params"))
             seams.requests += 1
             try:
-                status, text = execute(user_key, project_id, loop_ctx, req, tool_calls, minted)
+                status, text = execute(user_key, project_id, loop_ctx, req, tool_calls, minted, made_again=made_again)
             finally:
                 seams.requests -= 1
             seams.called(req.get("tool"), status, arguments)
@@ -360,18 +393,19 @@ class _Seams:
                 seams.delegating = None
             return delegation_part(resolution, capability, status, text, home_attachment_id, child=child)
 
-        skill_runs._pool = _pool
-        prompts._resolve_prompt_text = _resolve
-        skill_runs.for_chat = _for_chat
-        skill_runs.for_delegated = _for_delegated
-        skill_runs.read = _read
-        providers.run_chat_turn = _chat_turn
-        tool_rounds._execute_tool_request = _execute
-        agents_plans._mint_dataflow_plan = _mint_plan
-        agents_delegates._resolve_delegate_request = _resolve_delegate
-        agents_delegates._delegation_part_for = _delegation_part
-        # Nothing here reads a conversation's title, and it is one more call.
-        titles._generate_conversation_title = lambda *args, **kwargs: None
+        def _no_title(user_key, project_id, attachment_id, message, config):
+            # Nothing here reads a conversation's title, and it is one more call.
+            return None
+
+        wrappers = {
+            "_pool": _pool, "_resolve_prompt_text": _resolve, "for_chat": _for_chat,
+            "for_delegated": _for_delegated, "read": _read, "run_chat_turn": _chat_turn,
+            "_execute_tool_request": _execute, "_mint_dataflow_plan": _mint_plan,
+            "_resolve_delegate_request": _resolve_delegate, "_delegation_part_for": _delegation_part,
+            "_generate_conversation_title": _no_title,
+        }
+        for module, name in SEAMS:
+            setattr(module, name, wrappers[name])
 
 
 class _ScrubbingFilter(logging.Filter):
@@ -472,27 +506,106 @@ def _clip(value):
     return value
 
 
-#: The status a model's server answered, as the provider's error names it.
-_PROVIDER_STATUS_RE = re.compile(r"Error code: (\d{3})")
 #: A model server's answers that say "try again later".
 _TRY_AGAIN = (408, 429)
-#: What the run route answers when the turn's model call failed (``run_attachment``),
-#: or a proxy before it did; a 500 is Curio's own failure, which a new try repeats.
+#: What the run route answers when the turn failed (``run_attachment``), or a
+#: proxy before it did; a 500 is Curio's own failure, which a new try repeats.
 _PROVIDER_FAILED = (502, 503, 504)
+#: The errors of the HTTP library the SDKs are built on (httpx2's), by their
+#: class's name or a base's, that say a model's server failed a call: a
+#: connection it refused or dropped, a connection, a read or a write it left
+#: waiting, a reply it broke off. The library's other errors say Curio's own
+#: request was wrong, such as a base URL's scheme it cannot send
+#: (``UnsupportedProtocol``) or a request built wrong on this side
+#: (``LocalProtocolError``).
+_SERVER_FAILED = frozenset({
+    "ConnectError", "ConnectTimeout", "ReadError", "ReadTimeout", "WriteError", "WriteTimeout",
+    "RemoteProtocolError",
+})
+#: The SDKs' own errors for a call that failed as it was sent, which an SDK
+#: raises from the error that failed it, whatever it was.
+_SDK_CONNECTION = frozenset({"APIConnectionError", "APITimeoutError"})
+#: The errors that say a call is not to be made again, by their class's name
+#: or a base's: a server that stopped sending, a call Stop or the clock ended.
+_NOT_AGAIN = frozenset({providers.ServerStoppedSending.__name__, providers.CallEnded.__name__})
+#: The errors that say a connection was lost, refused or timed out, a reply
+#: cut short before the model finished among them: Python's own and Curio's,
+#: told by their class, so another library's class of one of their names,
+#: such as requests' ``ConnectionError`` or urllib3's ``TimeoutError``, is not
+#: one of them.
+_LOST = (ConnectionError, TimeoutError, providers.ReplyCutShort)
+#: :data:`_LOST` as a key's scrub keeps the kinds of the errors a failure was
+#: raised from (``providers.cause_kinds``): each class's module and name.
+_LOST_KINDS = frozenset((klass.__module__, klass.__name__) for klass in _LOST)
 
 
-def _transient(status: int | None, error: str | None) -> bool:
-    """Whether a run that answered *status* failed for a reason a later try
-    may not meet: a lost connection, a timeout or the model's server failing
-    (a 5xx, 408 or 429 from it). The route answers 502 for every turn whose
-    model call failed, so a 4xx the provider names, such as a request too
-    long, is not one, and nor is a model's server that stopped sending
-    (``providers.ServerStoppedSending``): a new try would only wait out its
-    silence again."""
+def _said_by(names: set | frozenset, lost: bool) -> bool | None:
+    """Whether an error says its model's server failed a call
+    (:func:`_server_failed`), by *names*, those of its class and of the
+    class's bases, and *lost*, whether it is one of :data:`_LOST`: True or
+    False, or None for an SDK's own connection error, which the error it was
+    raised from says."""
+    if names & _NOT_AGAIN:
+        return False
+    if lost or names & _SERVER_FAILED:
+        return True
+    if names & _SDK_CONNECTION:
+        return None
+    return False
+
+
+def _server_failed(failure: BaseException | None) -> bool:
+    """Whether *failure*, what a model call raised, is its model's server
+    failing it in a way a later try may not meet: a 5xx, 408 or 429 the
+    server answered, or a connection to it lost, refused or timed out, a
+    reply it ended before the model finished among them, which the HTTP
+    library says by the kind of its error (:data:`_SERVER_FAILED`), and
+    Python by its class (:data:`_LOST`). An SDK's own connection error is
+    read by the error it was raised from, which says whose failure it was,
+    by its kind (:func:`_said_by`), on it or, once a call that sent a key had
+    it scrubbed off, by the kinds it kept (``providers.cause_kinds``), where
+    Python's class is told by its module and name (:data:`_LOST_KINDS`); one
+    raised from none is a connection the SDK lost. A 4xx it answered for a
+    request it refused, such as one too long, is not one, nor is a server
+    that stopped sending (``providers.ServerStoppedSending``), whose new try
+    would only wait out its silence again, a call Stop or the clock ended
+    (``providers.CallEnded``), or any error of Curio's own, a request the
+    HTTP library would not send as Curio built it among them, or another
+    library's error of a name Python's has."""
+    seen: set[int] = set()
+    while failure is not None and id(failure) not in seen:
+        seen.add(id(failure))
+        names = {klass.__name__ for klass in type(failure).__mro__}
+        if not names & _NOT_AGAIN:
+            status = providers._status_code_of(failure)
+            if status is not None:
+                return status >= 500 or status in _TRY_AGAIN
+        said = _said_by(names, isinstance(failure, _LOST))
+        if said is not None:
+            return said
+        if failure.__cause__ is None:
+            for raised_from in providers.cause_kinds(failure):
+                kinds = set(raised_from)
+                said = _said_by({name for _, name in kinds}, bool(kinds & _LOST_KINDS))
+                if said is not None:
+                    return said
+            return True
+        failure = failure.__cause__
+    return False
+
+
+def _transient(status: int | None, error: str | None, failure: BaseException | None) -> bool:
+    """Whether a run that answered *status* with *error* failed because its
+    model's server failed it in a way a later try may not meet
+    (:func:`_server_failed`), *failure* what the run's own last model call
+    raised, or None once that call answered (``_Seams.failed``). The route
+    answers 502 for every turn that failed: one that Curio's own error
+    failed, with a call that answered or none at all, is never tried again,
+    so a broken seam shows at once; nor is one whose model's server stopped
+    sending."""
     if status not in _PROVIDER_FAILED or providers.says_server_stopped_sending(error):
         return False
-    found = _PROVIDER_STATUS_RE.search(error or "")
-    return not (found and 400 <= int(found.group(1)) < 500 and int(found.group(1)) not in _TRY_AGAIN)
+    return _server_failed(failure)
 
 
 def _json_object(text: str):
@@ -512,10 +625,11 @@ def _model_call(usage: dict, turn: "providers.ChatTurn") -> dict:
     """One model call of a run, for its ``run.json``: its output tokens when
     the provider reported them (its thinking among them, on a server that
     counts it, and both tries of a call asked again with room to think), the
-    cap its answer was asked with (``outputLimit``), ``thinking`` when its
-    model's thinking came apart from its reply, ``cut`` when the cap cut it,
-    and ``thinkingRoomRefused`` when its server refused the room for
-    thinking, so it was asked without."""
+    output limit its answer was asked with when it carried one
+    (``outputLimit``), ``thinking`` when its model's thinking came apart from
+    its reply, ``cut`` when its server cut it, and ``thinkingRoomRefused``
+    when its server refused the room for thinking, so it was asked
+    without."""
     call: dict = {}
     if isinstance(usage.get("outputTokens"), int):
         call["outputTokens"] = usage["outputTokens"]
@@ -786,7 +900,8 @@ class Worker:
     def run(self, task: skill_evals.Task, *, hand: bool = False) -> dict:
         """Run *task* and write its files; returns its record. A run the model's
         server failed (a 5xx, a lost connection) is run again, in a new account
-        on a fresh dataflow, after each wait of :data:`RETRY_WAITS_S`."""
+        on a fresh dataflow, after each wait of :data:`RETRY_WAITS_S`; one
+        Curio's own error failed is not (:func:`_transient`)."""
         if task.kind == skill_evals.GRADE:
             return self._grade_answer(task)
         folder = self.results / task.path
@@ -806,7 +921,7 @@ class Worker:
             self._sign_in()
             attempt_started = time.monotonic()
             status, body, project_id, before = self._attempt(task, message, folder, record)
-            if not _transient(status, record.get("error")) or len(failed) >= len(RETRY_WAITS_S):
+            if not _transient(status, record.get("error"), self.seams.failed) or len(failed) >= len(RETRY_WAITS_S):
                 break
             failed.append(record["error"])
             time.sleep(RETRY_WAITS_S[len(failed) - 1])
@@ -962,21 +1077,22 @@ class Worker:
         for attempt in range(1, GRADER_ATTEMPTS + 1):
             usage: dict = {}
             try:
-                turn = providers.ChatTurn.of(providers.run_chat_turn(config, messages, GRADER_MAX_TOKENS, usage))
-            except providers.ServerStoppedSending as exc:
-                # Not asked again: a new try would only wait out the silence again.
-                problem = provider_config.redact_error(exc, config)
-                return {"error": problem, "grader": {"model": grader,"attempts": attempt, **spent}}
+                turn = providers.ChatTurn.of(providers.run_chat_turn(config, messages, usage_out=usage))
             except Exception as exc:  # noqa: BLE001 - a grader that fails is an error of the run
                 problem = provider_config.redact_error(exc, config)
+                if not _server_failed(exc):
+                    # Not asked again: Curio's own error, or a server that
+                    # stopped sending, whose new try would wait out its silence.
+                    return {"error": problem, "grader": {"model": grader,"attempts": attempt, **spent}}
                 if attempt < GRADER_ATTEMPTS and waits:
                     time.sleep(waits.pop(0))
                 continue
             spent = _grader_spent(usage, turn)
             if turn.cut_at_output_cap:
-                problem = f"its reply was cut off at the grader's output limit of {GRADER_MAX_TOKENS:,} tokens"
+                limit = f"its limit of {turn.cut_at:,} tokens" if turn.cut_at else "its own limit"
+                problem = f"its reply was cut off: the grader's server stopped it at {limit}"
                 if turn.thinking and not turn.text.strip():
-                    problem += ", all of them spent thinking, before it wrote its grade"
+                    problem += ", while it was still thinking, before it wrote its grade"
                 continue
             parsed = _json_object(turn.text)
             results = parsed.get("assertion_results") if parsed else None

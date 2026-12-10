@@ -2,13 +2,14 @@
 
 Such a run is offered its grants and its delegates as tools (``tools.native_tools``)
 instead of the fenced ``toolRequest`` / ``delegateRequest`` syntax, and the
-model's first call takes the path a fenced request takes: the same parser and
-budgets, grant check, mint, delegate and round accounting. Its result goes back
-as a tool message answering the call, flagged when it is an error. Every other
-call of the reply is answered as not run, the last round offers no call unless
-it is a plan's last try, as a fenced plan block has one, and an endpoint that
-refuses the tools puts the run on the fenced protocol, from where it was. Runs go through the scripted provider, scripted to call tools
-natively (``testing_provider.script_chat_capabilities``).
+model's first call takes the path a fenced request takes: the same parser,
+grant check, mint, delegate and count of the rounds that change nothing. Its
+result goes back as a tool message answering the call, flagged when it is an
+error. Every other call of the reply is answered as not run, every call of the
+run offers the tools (``tool_choice`` auto), and an endpoint that refuses the
+tools puts the run on the fenced protocol, from where it was. Runs go through
+the scripted provider, scripted to call tools natively
+(``testing_provider.script_chat_capabilities``).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from utk_curio.backend.app.agents.infrastructure.egress import EgressRefused, Eg
 from utk_curio.backend.app.agents.domain import agent_text, builtin, content
 from utk_curio.backend.app.agents.repositories import model_catalog
 from utk_curio.backend.app.agents.application import tool_rounds
+from utk_curio.backend.app.agents.application.turns import policy
 from utk_curio.backend.app.agents.application.turns import titles
 from utk_curio.backend.app.agents.infrastructure import providers
 from utk_curio.backend.app.agents.infrastructure import testing_provider
@@ -333,16 +335,19 @@ class TestANativeCall:
         assert result["content"].startswith("invalid call, not run.") and expected in result["content"]
         assert "toolCalls" not in _last_turn(client, headers, project, att)["execution"]
 
-    def test_the_last_round_offers_no_call(self, client, headers, project):
+    def test_every_round_offers_the_calls_and_no_result_asks_for_an_answer(self, client, headers, project):
+        """No round is a last one: each call offers every tool with
+        ``tool_choice`` auto, and a call's result is its tool's own, with
+        nothing after it that tells the model to stop calling."""
         att = _attach(client, headers, project, CHAT)
-        testing_provider.push_replies(
-            *[{"toolCalls": [_call("dataflow.read")]}] * tool_rounds.MAX_TOOL_ROUNDS, "Enough.",
-        )
+        testing_provider.push_replies(*[{"toolCalls": [_call("dataflow.read")]}] * 3, "Enough.")
         body = _run(client, headers, project, att)
         assert body["reply"] == "Enough."
-        assert [o["toolChoice"] for o in _offered()] == ["auto"] * tool_rounds.MAX_TOOL_ROUNDS + ["none"]
+        offered = _offered()
+        assert [o["toolChoice"] for o in offered] == ["auto"] * 4
+        assert all(o["tools"] == offered[0]["tools"] for o in offered), offered
         last_result = _run_calls()[-1][-1]
-        assert last_result["content"].endswith("\n" + agent_text.message("tool-round.final-round"))
+        assert json.loads(last_result["content"])["nodes"][0]["id"] == "n1", last_result["content"][-300:]
 
     def test_a_fenced_block_in_a_native_run_is_answered_in_kind(self, client, headers, project):
         att = _attach(client, headers, project, CHAT)
@@ -402,7 +407,14 @@ class TestMutations:
         landed = _run_calls()[2][-1]
         assert landed["is_error"] is False, landed
         assert "the plan added 1 node and 1 connection. Topology: acyclic." in landed["content"], landed["content"]
-        assert _offered()[0]["tools"][1] == "dataflow__plan__write"
+        # The Builder's tools in its manifest's order, then skill.read, as its
+        # run lists skills, then the delegation tool: the plan's call is third,
+        # after the two reads of the dataflow and of a node's code.
+        assert _offered()[0]["tools"] == [
+            "dataflow__read", "node__read", "dataflow__plan__write", "node__runtime__read", "node__history__read",
+            "node__create", "node__settings__write", "scenario__duplicate", "examples__read", "scenarios__search",
+            "package__draft__apply", "skill__read", "delegate",
+        ]
 
 
 #: A plan whose scenario holds its one node, and the same plan breaking one of
@@ -415,6 +427,8 @@ RECOUNT = {"goal": "count twice", "nodes": [
     "edges": [{"from": "n1", "to": "a"}], "scenarios": [{"name": "Recount", "nodes": ["a"]}]}
 RECOUNT_BROKEN = {**RECOUNT, "scenarios": [{"name": "Recount", "nodes": ["a", "ghost"]}]}
 GHOST = "'ghost' is neither a ref of this plan nor an existing node id"
+#: What the model answers once its plan landed.
+LANDED = "The plan is in."
 
 
 def _too_big(plan: dict) -> dict:
@@ -424,24 +438,23 @@ def _too_big(plan: dict) -> dict:
 
 class TestAPlansTries:
     """A plan gets as many tries on native tools as a fenced dataflowPlan
-    block does: every refusal is a correction round while the MAX_TOOL_ROUNDS
-    budget lasts, and the try after the last correction is judged as well. It
-    lands, or the plan's card says why it could not, and no round follows it.
-    Before, a native run's call after its third refusal offered no call, so a
-    native plan had three tries where a block has four: in #1282's live check,
-    gemma4's 7 refused native plans broke the plan's scenario rules and were
-    not fixed within their rounds."""
+    block does: every refusal is a correction, a round that changes nothing,
+    and the fourth in a row (``policy.UNCHANGED_ROUNDS``) ends the turn with
+    the plan's card, which says why it could not be made. A plan that lands
+    goes back to the model as its call's result, and the model answers or
+    goes on. In #1282's live check, gemma4's 7 refused native plans broke the
+    plan's scenario rules and were not fixed within their tries."""
 
-    LAST = tool_rounds.MAX_TOOL_ROUNDS + 1  # a block's tries, each one call
+    LAST = policy.UNCHANGED_ROUNDS  # a plan's tries in a row, each one call
 
-    def _fenced(self, client, headers, plans) -> tuple[dict, list]:
-        """*plans* as fenced blocks, one a reply, in a dataflow of their own:
-        the turn's answer and its run's calls."""
+    def _fenced(self, client, headers, plans, then=()) -> tuple[dict, list]:
+        """*plans* as fenced blocks, one a reply, then the replies *then*, in
+        a dataflow of their own: the turn's answer and its run's calls."""
         testing_provider.script_chat_capabilities(tools=False)
         pid = _new_dataflow(client, headers)
         att = _attach(client, headers, pid, DFB)
         before = len(_run_calls())
-        testing_provider.push_replies(*[scenario_routes._reply(plan) for plan in plans], attachment=att)
+        testing_provider.push_replies(*[scenario_routes._reply(plan) for plan in plans], *then, attachment=att)
         body = _run(client, headers, pid, att)
         testing_provider.script_chat_capabilities(tools=True)
         return body, _run_calls()[before:]
@@ -470,27 +483,36 @@ class TestAPlansTries:
     def test_a_plan_refused_three_times_lands_on_its_fourth_try_as_a_fenced_block_does(
         self, client, headers, project,
     ):
-        plans = [RECOUNT_BROKEN] * tool_rounds.MAX_TOOL_ROUNDS + [RECOUNT]
-        fenced, fenced_calls = self._fenced(client, headers, plans)
-        assert len(fenced_calls) == self.LAST
-        resp, offered, calls = self._native(client, headers, project, plans)
-        # The call after the third refusal still offers the plan's call.
-        assert [o["toolChoice"] for o in offered] == ["auto"] * self.LAST, resp.get_data(as_text=True)
+        plans = [RECOUNT_BROKEN] * (self.LAST - 1) + [RECOUNT]
+        fenced, fenced_calls = self._fenced(client, headers, plans, then=[LANDED])
+        # The block that landed went back to the model as its result, as the
+        # native call does below, and the model's answer ended the turn.
+        assert len(fenced_calls) == self.LAST + 1, "the plan block's result was not answered"
+        assert fenced["reply"] == f"Here is the plan.\n\n{LANDED}", fenced["reply"]
+        resp, offered, calls = self._native(client, headers, project, plans, then=[LANDED])
+        # Every call offers the plan's call, the one after the plan landed too.
+        assert [o["toolChoice"] for o in offered] == ["auto"] * (self.LAST + 1), resp.get_data(as_text=True)
         assert resp.status_code == 200, resp.get_data(as_text=True)
         native = routes_proposals._landed_plan(resp.get_json())
         assert native["plan"] == routes_proposals._landed_plan(fenced)["plan"]
-        assert len(calls) == self.LAST, "a round followed the plan's last try"
-        refusals = self._results(calls)
-        assert len(refusals) == tool_rounds.MAX_TOOL_ROUNDS and all(GHOST in r for r in refusals), refusals
-        # The third refusal asks for the plan again, not for an answer.
-        assert agent_text.message("tool-round.final-round") not in refusals[-1], refusals[-1]
+        # The landed plan went back to the model as its call's result, and
+        # the model's answer ended the turn.
+        assert len(calls) == self.LAST + 1, "the plan's result was not answered"
+        assert resp.get_json()["reply"] == LANDED
+        results = [m for m in calls[-1] if m.get("role") == "tool"]
+        assert [r["is_error"] for r in results] == [True] * (self.LAST - 1) + [False], results
+        refusals = [r["content"] for r in results[:-1]]
+        assert all(GHOST in r for r in refusals), refusals
+        # The third refusal asks for the plan again as the first did.
+        assert len(set(refusals)) == 1, refusals
         assert testing_provider.pending() == 0
 
-    def test_a_plan_still_refused_on_its_last_try_ends_with_the_cap_card_as_a_fenced_block_does(
+    def test_a_plan_still_refused_on_its_fourth_try_ends_with_its_card_as_a_fenced_block_does(
         self, client, headers, project,
     ):
-        """Five invalid tries, one more than the budget takes: the fifth is
-        never asked for, and the turn ends with the plan's cap card."""
+        """Five invalid tries, one more than a plan gets in a row: the fifth
+        is never asked for, and the turn ends with the plan's card and the
+        line that says its last rounds changed nothing."""
         plans = [RECOUNT_BROKEN] * (self.LAST + 1)
         fenced, fenced_calls = self._fenced(client, headers, plans)
         assert len(fenced_calls) == self.LAST
@@ -498,76 +520,89 @@ class TestAPlansTries:
         assert [o["toolChoice"] for o in offered] == ["auto"] * self.LAST, resp.get_data(as_text=True)
         assert resp.status_code == 200, resp.get_data(as_text=True)
         body = resp.get_json()
-        assert len(calls) == self.LAST, "a round followed the plan's last try"
+        assert len(calls) == self.LAST, "a round followed the plan's fourth refusal"
         assert testing_provider.pending() == 2, "each run left its fifth try unasked"
         assert routes_proposals._changes(body) == routes_proposals._changes(fenced) == []
         (card,) = [p for p in body["content"] if p["type"] == "card"]
         assert card == next(p for p in fenced["content"] if p["type"] == "card")
         assert card["title"] == "Plan could not be made" and GHOST in card["lines"][0], card
+        assert body["reply"].endswith(_ended_unchanged()) and fenced["reply"].endswith(_ended_unchanged()), (
+            body["reply"], fenced["reply"])
 
-    def test_another_call_on_the_plans_last_try_ends_with_the_cap_card(self, client, headers, project):
-        """The last try is the plan's: a read the model calls in it instead,
-        as the refusal's "dataflow.read shows them" invites, is dropped at the
-        cap as on the fenced protocol, and the turn ends with the plan's card,
-        not with nothing."""
+    def test_a_read_between_a_plans_tries_runs_and_its_tries_begin_again(self, client, headers, project):
+        """A read the model calls between a plan's tries, as the refusal's
+        "dataflow.read shows them" invites, runs: it changed what the model
+        has, so the plan gets four tries more, and four more refusals end the
+        turn with the plan's card, the read's text kept."""
         resp, offered, calls = self._native(
-            client, headers, project, [RECOUNT_BROKEN] * tool_rounds.MAX_TOOL_ROUNDS,
-            then=[{"text": "Let me read the node ids first.", "toolCalls": [_call("dataflow.read")]}],
+            client, headers, project, [RECOUNT_BROKEN] * (self.LAST - 1),
+            then=[{"text": "Let me read the node ids first.", "toolCalls": [_call("dataflow.read")]},
+                  *[{"toolCalls": [_call("dataflow.plan.write", RECOUNT_BROKEN)]}] * self.LAST],
         )
-        assert [o["toolChoice"] for o in offered] == ["auto"] * self.LAST, resp.get_data(as_text=True)
+        asked = (self.LAST - 1) + 1 + self.LAST
+        assert [o["toolChoice"] for o in offered] == ["auto"] * asked, resp.get_data(as_text=True)
         assert resp.status_code == 200, resp.get_data(as_text=True)
         body = resp.get_json()
-        assert len(calls) == self.LAST, "a round followed the plan's last try"
+        assert len(calls) == asked, "the read did not begin the plan's tries again"
         assert routes_proposals._changes(body) == []
         (card,) = [p for p in body["content"] if p["type"] == "card"]
         assert card["title"] == "Plan could not be made" and GHOST in card["lines"][0], card
-        assert body["reply"] == "Let me read the node ids first."
+        assert body["reply"] == f"Let me read the node ids first.\n\n{_ended_unchanged()}", body["reply"]
         execution = _last_turn(client, headers, project, self.att)["execution"]
-        assert [c["tool"] for c in execution["toolCalls"]] == ["dataflow.plan.write"] * tool_rounds.MAX_TOOL_ROUNDS
+        assert [c["tool"] for c in execution["toolCalls"]] == [
+            *["dataflow.plan.write"] * (self.LAST - 1), "dataflow.read", *["dataflow.plan.write"] * self.LAST]
 
     def test_a_fenced_plan_request_gets_a_blocks_tries_too(self, client, headers, project):
         """The toolRequest form of a fenced plan (dev/55) takes the native
         call's path, so it gets the same tries: three refusals, then a valid
-        request at the cap, which lands instead of being cut off."""
+        request, which lands, and the model answers after its result."""
         testing_provider.script_chat_capabilities(tools=False)
         att = _attach(client, headers, project, DFB)
         before = len(_run_calls())
         testing_provider.push_replies(
-            *[_block("dataflow.plan.write", RECOUNT_BROKEN)] * tool_rounds.MAX_TOOL_ROUNDS,
-            _block("dataflow.plan.write", RECOUNT), attachment=att)
+            *[_block("dataflow.plan.write", RECOUNT_BROKEN)] * (self.LAST - 1),
+            _block("dataflow.plan.write", RECOUNT), LANDED, attachment=att)
         body = _run(client, headers, project, att)
         assert [p["tool"] for p in routes_proposals._changes(body)] == ["dataflow.plan.write"], body["content"]
         calls = _run_calls()[before:]
-        assert len(calls) == self.LAST, "a round followed the plan's last try"
+        assert len(calls) == self.LAST + 1, "the plan's result was not answered"
         results = [m["content"] for m in calls[-1]
                    if m.get("role") == "user" and str(m.get("content")).startswith("[tool result]")]
-        assert len(results) == tool_rounds.MAX_TOOL_ROUNDS and all(GHOST in r for r in results), results
-        assert agent_text.message("tool-round.final-round") not in results[-1], results[-1]
+        assert len(results) == self.LAST and all(GHOST in r for r in results[:-1]), results
+        # The third refusal asks for the plan again as the first did, and the
+        # fourth request's result is the landed plan's.
+        assert len(set(results[:-1])) == 1 and GHOST not in results[-1], results
 
     def test_a_streamed_plan_gets_the_same_tries(self, client, headers, project):
-        plans = [RECOUNT_BROKEN] * tool_rounds.MAX_TOOL_ROUNDS + [RECOUNT]
-        events, offered, calls = self._native(client, headers, project, plans, stream=True)
-        assert [o["toolChoice"] for o in offered] == ["auto"] * self.LAST, events[-1]
+        plans = [RECOUNT_BROKEN] * (self.LAST - 1) + [RECOUNT]
+        events, offered, calls = self._native(client, headers, project, plans, stream=True, then=[LANDED])
+        assert [o["toolChoice"] for o in offered] == ["auto"] * (self.LAST + 1), events[-1]
         kind, done = events[-1]
         assert kind == "done", done
         assert [p["tool"] for p in done["content"] if p["type"] == "change"] == ["dataflow.plan.write"]
-        assert len(calls) == self.LAST
+        assert len(calls) == self.LAST + 1
+        assert done["reply"] == LANDED, done["reply"]
 
     @pytest.mark.parametrize("last", ["readable", "unreadable"])
     def test_a_plan_call_too_big_to_read_gets_the_same_tries(self, client, headers, project, last):
         """A plan call the runtime cannot read is corrected as a broken plan
-        block is, and its last try lands, or ends with the plan's cap card."""
-        plans = [_too_big(RECOUNT)] * tool_rounds.MAX_TOOL_ROUNDS + [
+        block is, and its fourth try lands, or ends the turn with the plan's
+        card."""
+        plans = [_too_big(RECOUNT)] * (self.LAST - 1) + [
             RECOUNT if last == "readable" else _too_big(RECOUNT)]
-        resp, offered, calls = self._native(client, headers, project, plans)
-        assert [o["toolChoice"] for o in offered] == ["auto"] * self.LAST, resp.get_data(as_text=True)[:2000]
+        then = [LANDED] if last == "readable" else []
+        resp, offered, calls = self._native(client, headers, project, plans, then=then)
+        asked = self.LAST + len(then)
+        assert [o["toolChoice"] for o in offered] == ["auto"] * asked, resp.get_data(as_text=True)[:2000]
         assert resp.status_code == 200, resp.get_data(as_text=True)[:2000]
         body = resp.get_json()
-        assert len(calls) == self.LAST, "a round followed the plan's last try"
-        corrections = self._results(calls)
-        assert len(corrections) == tool_rounds.MAX_TOOL_ROUNDS
+        assert len(calls) == asked, "a round followed the plan's fourth try, or none answered its landing"
+        results = self._results(calls)
+        assert len(results) == self.LAST - 1 + len(then), results
+        corrections = results[:self.LAST - 1]
         assert all(c.startswith("invalid call, not run.") and "toolRequest.params is" in c for c in corrections)
-        assert agent_text.message("tool-round.final-round") not in corrections[-1], corrections[-1]
+        # The third correction asks for the plan again as the first did.
+        assert len(set(corrections)) == 1, corrections
         if last == "readable":
             assert [p["tool"] for p in routes_proposals._changes(body)] == ["dataflow.plan.write"]
         else:
@@ -787,18 +822,17 @@ class TestStreaming:
         pins = _last_turn(client, headers, project, att)["execution"]["pins"]
         assert pins["toolProtocol"] == "fenced" and pins["nativeToolsRefused"] is True
 
-    def test_the_last_round_offers_no_call(self, client, headers, project):
+    def test_every_streamed_round_offers_the_calls(self, client, headers, project):
         att = _attach(client, headers, project, CHAT)
-        testing_provider.push_replies(
-            *[{"toolCalls": [_call("dataflow.read")]}] * tool_rounds.MAX_TOOL_ROUNDS, "Enough.",
-        )
-        _stream(client, headers, project, att)
-        assert [o["toolChoice"] for o in _offered()] == ["auto"] * tool_rounds.MAX_TOOL_ROUNDS + ["none"]
+        testing_provider.push_replies(*[{"toolCalls": [_call("dataflow.read")]}] * 3, "Enough.")
+        events = _stream(client, headers, project, att)
+        assert [o["toolChoice"] for o in _offered()] == ["auto"] * 4
+        assert events[-1][0] == "done" and events[-1][1]["reply"] == "Enough.", events[-1]
 
 
 #: muse-glimmer's whole last reply in 83 of its turns in the 11-24 skill
-#: evaluation (run 45341666171): its last round offered no call, so it wrote its
-#: next call as text, in its own call syntax, and the chat showed that as the
+#: evaluation (run 45341666171), when its last round offered no call: its next
+#: call written as text, in its own call syntax, which the chat showed as the
 #: reply. This one asks for node.read.
 CALL_AS_TEXT = (
     "<|start|>assistant to=node__read<|message|><atem:function_calls>\n"
@@ -821,7 +855,7 @@ CHANGE_AS_TEXT = (
     "</atem:invoke>\n"
     "</atem:function_calls>"
 )
-#: A plan written the same way, on the plan's last try, which offers its call.
+#: A plan written the same way.
 PLAN_AS_TEXT = (
     "<|start|>assistant to=dataflow__plan__write<|message|><atem:function_calls>\n"
     '<atem:invoke name="dataflow__plan__write">\n'
@@ -841,14 +875,11 @@ ANSWER = (
     'and as <function_calls><invoke name="node__read"/></function_calls>. '
     "In Elm `f <| g x` pipes, the crs to=EPSG:4326 stays, and as assistant to the team I write to=all"
 )
-#: The pin of a turn whose last round's call was asked once more with no
-#: tools (``turn_loop.ASKED_AGAIN``): ``answered``, or ``failed: <status>``.
+#: The pin a turn recorded when its call was asked once more with no tools,
+#: which no turn records now: every call offers the tools.
 ASKED_AGAIN = "askedAgainWithoutTools"
-#: What a call asked once more offers the model: no tools and no tool_choice.
+#: What a call offers the model on the fenced protocol: no tools and no tool_choice.
 NOTHING_OFFERED = {"tools": [], "toolChoice": None, "replySchema": None}
-#: Each call's tool_choice in a turn whose reads use its tool rounds, whose
-#: last round wrote a call as text, and whose call was asked once more.
-CHOICES_ASKED_AGAIN = ["auto"] * tool_rounds.MAX_TOOL_ROUNDS + ["none", None]
 
 
 def _message(message_id: str) -> str | None:
@@ -858,6 +889,12 @@ def _message(message_id: str) -> str | None:
         return agent_text.message(message_id)
     except agent_text.AgentTextError:
         return None
+
+
+def _ended_unchanged() -> str:
+    """The line a turn ends with when its last rounds changed nothing
+    (``policy.UNCHANGED_ROUNDS``)."""
+    return agent_text.message("turn.ended-unchanged", rounds=policy.UNCHANGED_ROUNDS)
 
 
 @pytest.fixture()
@@ -878,24 +915,20 @@ def one_character_deltas(monkeypatch):
 
 
 class TestACallWrittenAsText:
-    """A run on native tools offers no call in its last round
-    (``tool_choice`` none). muse-glimmer then wrote its next call as text, in
-    its own call syntax (OpenAI's harmony format), and the chat showed that
-    markup as the reply: 118 of its 486 replies in the 11-24 skill evaluation,
-    and 122 of 480 on 11-17. Such a call is never run, and no delta, reply or
-    saved turn, which later turns read, holds a piece of it. Dropped, it left
-    38 of muse-glimmer's 54 live runs on 11-24 saying it used its tool rounds
-    before it could answer, so its round's call is asked once more, with the
-    same messages and no tools at all, and that reply answers after the text
-    before the call; a change written as text still gets the cutoff card.
-    Once a turn: a call written as text in that reply too is dropped as a
-    request at the cap is, the reply keeping the text before it, and a reply
-    left with no text says the agent used its tool rounds before it could
-    answer, as does a turn whose call asked again fails. A last reply in
-    prose, the plan's last try, which offers its call, and the fenced
-    protocol, which offers no tools, are never asked again. Below the cap such
-    a call is asked for again, as a request block the parser could not take
-    is. An answer that holds code, XML or a ``<`` is left as it is."""
+    """A model may write its next call as text, in its own call syntax
+    (OpenAI's harmony format), and its server then sends that markup as the
+    reply: muse-glimmer did in 118 of its 486 replies in the 11-24 skill
+    evaluation, and 122 of 480 on 11-17, when its last round offered it no
+    call, and the chat showed the markup as the reply. Such a call is never
+    run, and no delta, reply or saved turn, which later turns read, holds a
+    piece of it. Every call offers the tools (``tool_choice`` auto), and a run
+    that may call them is asked for such a call as a call, as a request block
+    the parser could not take is: a correction, a round that changes nothing,
+    whose text is not kept. The fourth such round in a row ends the turn with
+    the line that says so (``policy.UNCHANGED_ROUNDS``), keeping that round's
+    text before the call, and a change written as text there gets the card
+    that says it was not made. A run on the fenced protocol is asked for a
+    block. An answer that holds code, XML or a ``<`` is left as it is."""
 
     def _ended(self, client, headers, project, att, path) -> tuple[dict, str | None]:
         """How the turn asked through *path* ended, the blocking answer's body
@@ -909,109 +942,116 @@ class TestACallWrittenAsText:
         return done, "".join(data["text"] for kind, data in events if kind == "delta")
 
     @pytest.mark.parametrize("path", ["run", "run/stream"])
-    def test_a_call_written_as_text_again_when_asked_again_says_the_rounds_ran_out(
+    def test_calls_written_as_text_four_rounds_in_a_row_end_the_turn_with_its_line(
             self, client, headers, project, path):
         att = _attach(client, headers, project, CHAT)
         testing_provider.push_replies(
-            *[{"toolCalls": [_call("dataflow.read")]}] * tool_rounds.MAX_TOOL_ROUNDS, CALL_AS_TEXT, CALL_AS_TEXT,
+            {"toolCalls": [_call("dataflow.read")]}, *[CALL_AS_TEXT] * policy.UNCHANGED_ROUNDS, PROSE,
+            attachment=att,
         )
         ended, _ = self._ended(client, headers, project, att, path)
-        # Asked again once, and no call after it.
-        assert [o["toolChoice"] for o in _offered()] == CHOICES_ASKED_AGAIN
-        assert ended["reply"] == _message("turn.tool-rounds-used"), ended["reply"]
-        assert not [p for p in ended["content"] if p["type"] == "card"], "a read cut off at the cap gets no card"
+        # Each was asked for as a call, every call offering the tools, and
+        # nothing was asked after the fourth.
+        assert [o["toolChoice"] for o in _offered()] == ["auto"] * (1 + policy.UNCHANGED_ROUNDS)
+        assert ended["reply"] == _ended_unchanged(), ended["reply"]
+        assert not [p for p in ended["content"] if p["type"] == "card"], "a read written as text gets no card"
         saved = _last_turn(client, headers, project, att)
         assert saved["text"] == ended["reply"]
-        assert [c["tool"] for c in saved["execution"]["toolCalls"]] == ["dataflow.read"] * tool_rounds.MAX_TOOL_ROUNDS
-        assert saved["execution"]["pins"].get(ASKED_AGAIN) == "answered", saved["execution"]["pins"]
+        assert [c["tool"] for c in saved["execution"]["toolCalls"]] == ["dataflow.read"]
+        assert (saved["execution"].get("endedBy"), testing_provider.pending()) == ("unchanged", 1), saved["execution"]
 
     @pytest.mark.parametrize("path", ["run", "run/stream"])
-    def test_the_text_before_a_call_written_as_text_is_the_reply(self, client, headers, project, path):
+    def test_the_text_before_a_call_written_as_text_stays_when_the_turn_ends_on_it(
+            self, client, headers, project, path):
         att = _attach(client, headers, project, CHAT)
         testing_provider.push_replies(
-            *[{"toolCalls": [_call("dataflow.read")]}] * tool_rounds.MAX_TOOL_ROUNDS,
-            f"{PROSE}\n{CALL_FROM_ITS_HEADER}", CALL_AS_TEXT,
+            {"toolCalls": [_call("dataflow.read")]}, *[CALL_AS_TEXT] * (policy.UNCHANGED_ROUNDS - 1),
+            f"{PROSE}\n{CALL_FROM_ITS_HEADER}",
         )
         ended, _ = self._ended(client, headers, project, att, path)
-        assert [o["toolChoice"] for o in _offered()] == CHOICES_ASKED_AGAIN
-        assert ended["reply"] == PROSE, ended["reply"]
-        assert _last_turn(client, headers, project, att)["text"] == PROSE
+        assert [o["toolChoice"] for o in _offered()] == ["auto"] * (1 + policy.UNCHANGED_ROUNDS)
+        assert ended["reply"] == f"{PROSE}\n\n{_ended_unchanged()}", ended["reply"]
+        assert _last_turn(client, headers, project, att)["text"] == ended["reply"]
 
-    def test_a_change_written_as_text_at_the_cap_is_cut_off_with_its_card(
+    def test_a_change_written_as_text_that_ends_the_turn_gets_its_card(
             self, client, user_and_token, headers, project):
         att = _attach(client, headers, project, NB)
         testing_provider.push_replies(
-            *[{"toolCalls": [_call("dataflow.read")]}] * tool_rounds.MAX_TOOL_ROUNDS, CHANGE_AS_TEXT, CHANGE_AS_TEXT,
+            {"toolCalls": [_call("dataflow.read")]}, *[CHANGE_AS_TEXT] * policy.UNCHANGED_ROUNDS,
         )
         body = _run(client, headers, project, att)
-        assert [o["toolChoice"] for o in _offered()] == CHOICES_ASKED_AGAIN
+        assert [o["toolChoice"] for o in _offered()] == ["auto"] * (1 + policy.UNCHANGED_ROUNDS)
         cards = [p for p in body["content"] if p["type"] == "card"]
-        assert [card["title"] for card in cards] == ["Request cut off"], body["content"]
-        assert "node.content.write" in cards[0]["lines"][0], cards[0]
-        assert body["reply"] == _message("turn.tool-rounds-used"), body["reply"]
+        assert [card["title"] for card in cards] == ["Request not made"], body["content"]
+        assert cards[0]["lines"][0].startswith("node.content.write: "), cards[0]
+        assert body["reply"] == _ended_unchanged(), body["reply"]
         assert routes_proposals._changes(body) == []
         user, _ = user_and_token
         assert _saved_nodes(user, project)["n1"]["content"] == "return 1"
 
-    def test_a_plan_written_as_text_on_its_last_try_is_never_run_and_its_card_says_why(
+    def test_a_plan_written_as_text_after_its_refusals_is_never_run_and_its_cards_say_why(
             self, client, headers, project):
-        """The plan's last try offers its call, and a plan written as text
-        there is no try: nothing runs it, and the plan's card says why the
-        plan could not be made, as for any other request on that try."""
+        """A plan written as text after three refusals is no try: nothing
+        runs it, it is the fourth round in a row that changed nothing, and
+        the turn ends with the plan's card, which says why the plan could not
+        be made, and the card of the request written as text."""
         tries = TestAPlansTries()
         resp, offered, calls = tries._native(
-            client, headers, project, [RECOUNT_BROKEN] * tool_rounds.MAX_TOOL_ROUNDS, then=[PLAN_AS_TEXT],
+            client, headers, project, [RECOUNT_BROKEN] * (tries.LAST - 1), then=[PLAN_AS_TEXT],
         )
         assert [o["toolChoice"] for o in offered] == ["auto"] * tries.LAST, resp.get_data(as_text=True)
         body = resp.get_json()
-        assert body["reply"] == _message("turn.tool-rounds-used"), body["reply"]
+        assert body["reply"] == _ended_unchanged(), body["reply"]
         cards = {p["title"]: p for p in body["content"] if p["type"] == "card"}
-        assert sorted(cards) == ["Plan could not be made", "Request cut off"], body["content"]
+        assert sorted(cards) == ["Plan could not be made", "Request not made"], body["content"]
         assert GHOST in cards["Plan could not be made"]["lines"][0], cards
-        assert "dataflow.plan.write" in cards["Request cut off"]["lines"][0], cards
+        assert cards["Request not made"]["lines"][0].startswith("dataflow.plan.write: "), cards
         assert routes_proposals._changes(body) == []
-        assert len(calls) == tries.LAST, "a round followed the plan's last try"
+        assert len(calls) == tries.LAST, "a round followed the fourth that changed nothing"
         execution = _last_turn(client, headers, project, tries.att)["execution"]
-        assert [c["tool"] for c in execution["toolCalls"]] == ["dataflow.plan.write"] * tool_rounds.MAX_TOOL_ROUNDS
+        assert [c["tool"] for c in execution["toolCalls"]] == ["dataflow.plan.write"] * (tries.LAST - 1)
 
     @pytest.mark.parametrize("path", ["run", "run/stream"])
     def test_an_answer_holding_code_xml_and_angle_brackets_is_left_as_it_is(
             self, client, headers, project, one_character_deltas, path):
         att = _attach(client, headers, project, CHAT)
-        testing_provider.push_replies(
-            *[{"toolCalls": [_call("dataflow.read")]}] * tool_rounds.MAX_TOOL_ROUNDS, ANSWER,
-        )
+        testing_provider.push_replies(*[{"toolCalls": [_call("dataflow.read")]}] * 3, ANSWER)
         ended, streamed = self._ended(client, headers, project, att, path)
         assert ended["reply"] == ANSWER, ended["reply"]
         assert streamed in (None, ANSWER), streamed
         assert not [p for p in ended["content"] if p["type"] == "card"]
         assert _last_turn(client, headers, project, att)["text"] == ANSWER
 
-    @pytest.mark.parametrize("last, again, shown", [
-        (CALL_AS_TEXT, CALL_AS_TEXT, ""),
-        (f"{PROSE}\n{CALL_FROM_ITS_HEADER}", CALL_AS_TEXT, PROSE),
-        (CALL_AS_TEXT, f"{PROSE}\n{CALL_FROM_ITS_HEADER}", PROSE),
-    ], ids=["only-the-call", "after-text", "after-text-when-asked-again"])
+    @pytest.mark.parametrize("last, again, shown, kept", [
+        (CALL_AS_TEXT, CALL_AS_TEXT, "", ""),
+        (f"{PROSE}\n{CALL_FROM_ITS_HEADER}", CALL_AS_TEXT, PROSE, ""),
+        (CALL_AS_TEXT, f"{PROSE}\n{CALL_FROM_ITS_HEADER}", PROSE, PROSE),
+    ], ids=["only-the-call", "after-text", "after-text-in-the-last-round"])
     def test_no_delta_streams_a_piece_of_a_call_written_as_text(
-            self, client, headers, project, one_character_deltas, last, again, shown):
+            self, client, headers, project, one_character_deltas, last, again, shown, kept):
+        """The turn ends on *again*, the fourth round in a row that changed
+        nothing: the deltas showed the text before each call (*shown*) and no
+        piece of a call, and the reply keeps the text of the round it ended
+        on (*kept*), a correction's text before it not kept."""
         att = _attach(client, headers, project, CHAT)
         testing_provider.push_replies(
-            *[{"toolCalls": [_call("dataflow.read")]}] * tool_rounds.MAX_TOOL_ROUNDS, last, again,
+            {"toolCalls": [_call("dataflow.read")]}, *[CALL_AS_TEXT] * (policy.UNCHANGED_ROUNDS - 2), last, again,
         )
         ended, streamed = self._ended(client, headers, project, att, "run/stream")
-        assert [o["toolChoice"] for o in _offered()] == CHOICES_ASKED_AGAIN
+        assert [o["toolChoice"] for o in _offered()] == ["auto"] * (1 + policy.UNCHANGED_ROUNDS)
         for piece in ("<|", "to=", "node__read", "atem:"):
             assert piece not in streamed, f"{piece!r} streamed: {streamed!r}"
         assert streamed.strip() == shown, streamed
-        assert ended["reply"] == (shown or _message("turn.tool-rounds-used")), ended["reply"]
+        assert ended["reply"] == "\n\n".join(text for text in (kept, _ended_unchanged()) if text), ended["reply"]
 
-    def test_a_call_written_as_text_below_the_cap_is_asked_for_again(
+    def test_a_call_written_as_text_is_asked_for_again_as_a_call(
             self, client, headers, project, one_character_deltas):
         att = _attach(client, headers, project, CHAT)
         testing_provider.push_replies(
             CALL_AS_TEXT, {"toolCalls": [_call("node.read", {"nodeId": "n1"})]}, "It returns 1.",
         )
         events = _stream(client, headers, project, att)
+        assert [o["toolChoice"] for o in _offered()] == ["auto"] * 3
         kind, done = events[-1]
         assert (kind, done.get("reply")) == ("done", "It returns 1."), events[-1]
         streamed = "".join(data["text"] for kind, data in events if kind == "delta")
@@ -1026,95 +1066,102 @@ class TestACallWrittenAsText:
         assert [c["tool"] for c in execution["toolCalls"]] == ["node.read"]
 
     @pytest.mark.parametrize("path", ["run", "run/stream"])
-    def test_a_last_reply_that_is_a_call_written_as_text_is_asked_again_with_no_tools_and_that_reply_answers(
+    def test_a_call_written_as_text_is_asked_for_with_the_same_tools_and_the_reply_after_it_answers(
             self, client, headers, project, one_character_deltas, path):
         att = _attach(client, headers, project, CHAT)
-        testing_provider.push_replies(
-            *[{"toolCalls": [_call("dataflow.read")]}] * tool_rounds.MAX_TOOL_ROUNDS, CALL_AS_TEXT, PROSE,
-        )
+        testing_provider.push_replies(*[{"toolCalls": [_call("dataflow.read")]}] * 3, CALL_AS_TEXT, PROSE)
         ended, streamed = self._ended(client, headers, project, att, path)
         offered = _offered()
-        assert [o["toolChoice"] for o in offered] == CHOICES_ASKED_AGAIN
-        assert offered[-2]["tools"] == offered[0]["tools"] and offered[-1] == NOTHING_OFFERED, offered[-2:]
+        assert [o["toolChoice"] for o in offered] == ["auto"] * 5
+        assert all(o["tools"] == offered[0]["tools"] for o in offered), offered
         calls = _run_calls()
-        # The same call once more: never the reply that wrote the call as text,
-        # and no new text, the last round's own line ending it.
-        assert calls[-1] == calls[-2], calls[-1][-1]
-        assert calls[-1][-1]["content"].endswith("\n" + agent_text.message("tool-round.final-round"))
+        # The call after it is the one before with the correction added: the
+        # reply that wrote the call as text never reaches the model whole.
+        assert calls[-1][:len(calls[-2])] == calls[-2], calls[-1][-2:]
+        called_as_text = _message("tool-round.call-as-text")
+        assert called_as_text is not None and called_as_text in calls[-1][-1]["content"], calls[-1][-1]
+        assert "<|" not in json.dumps(calls[-1]), calls[-1][-2:]
         assert ended["reply"] == PROSE, ended["reply"]
         assert streamed in (None, PROSE), streamed
         saved = _last_turn(client, headers, project, att)
         assert saved["text"] == PROSE
-        assert saved["execution"]["pins"].get(ASKED_AGAIN) == "answered", saved["execution"]["pins"]
+        assert (saved["execution"].get("endedBy"), ASKED_AGAIN in saved["execution"]["pins"]) == ("answer", False), (
+            saved["execution"])
 
     @pytest.mark.parametrize("path", ["run", "run/stream"])
-    def test_the_text_before_the_call_stays_and_the_reply_asked_again_answers_after_it(
-            self, client, headers, project, path):
+    def test_the_text_before_a_call_written_as_text_goes_with_its_correction(self, client, headers, project, path):
+        """The round is a correction, whose text is not kept, as no
+        correction's is: the reply that answers after it is the turn's."""
         att = _attach(client, headers, project, CHAT)
         testing_provider.push_replies(
-            *[{"toolCalls": [_call("dataflow.read")]}] * tool_rounds.MAX_TOOL_ROUNDS,
+            *[{"toolCalls": [_call("dataflow.read")]}] * 3,
             f"{PROSE}\n{CALL_FROM_ITS_HEADER}", "So its chart shows one bar.",
         )
         ended, _ = self._ended(client, headers, project, att, path)
-        assert [o["toolChoice"] for o in _offered()] == CHOICES_ASKED_AGAIN
-        assert ended["reply"] == f"{PROSE}\n\nSo its chart shows one bar.", ended["reply"]
+        assert [o["toolChoice"] for o in _offered()] == ["auto"] * 5
+        assert ended["reply"] == "So its chart shows one bar.", ended["reply"]
         assert _last_turn(client, headers, project, att)["text"] == ended["reply"]
 
-    def test_a_change_written_as_text_keeps_its_card_when_the_reply_asked_again_answers(
+    def test_a_change_written_as_text_is_asked_for_as_a_call_which_lands_it(
             self, client, user_and_token, headers, project):
         att = _attach(client, headers, project, NB)
         testing_provider.push_replies(
-            *[{"toolCalls": [_call("dataflow.read")]}] * tool_rounds.MAX_TOOL_ROUNDS, CHANGE_AS_TEXT,
-            "Its code should return 2.",
+            *[{"toolCalls": [_call("dataflow.read")]}] * 3, CHANGE_AS_TEXT,
+            {"toolCalls": [_call("node.content.write", {"nodeId": "n1", "content": "return 2"})]},
+            "Its code returns 2 now.",
         )
         body = _run(client, headers, project, att)
-        assert [o["toolChoice"] for o in _offered()] == CHOICES_ASKED_AGAIN
-        assert body["reply"] == "Its code should return 2.", body["reply"]
-        cards = [p for p in body["content"] if p["type"] == "card"]
-        assert [card["title"] for card in cards] == ["Request cut off"], body["content"]
-        assert "node.content.write" in cards[0]["lines"][0], cards[0]
-        assert routes_proposals._changes(body) == []
+        assert [o["toolChoice"] for o in _offered()] == ["auto"] * 6
+        assert body["reply"] == "Its code returns 2 now.", body["reply"]
+        # The change was made, so no card says it was not.
+        assert not [p for p in body["content"] if p["type"] == "card"], body["content"]
+        assert [p["tool"] for p in routes_proposals._changes(body)] == ["node.content.write"], body["content"]
         user, _ = user_and_token
-        assert _saved_nodes(user, project)["n1"]["content"] == "return 1"
+        assert _saved_nodes(user, project)["n1"]["content"] == "return 2"
 
     @pytest.mark.parametrize("path", ["run", "run/stream"])
-    def test_a_last_reply_in_prose_is_the_answer_and_nothing_is_asked_again(self, client, headers, project, path):
+    def test_a_reply_in_prose_after_calls_is_the_answer(self, client, headers, project, path):
         att = _attach(client, headers, project, CHAT)
-        testing_provider.push_replies(*[{"toolCalls": [_call("dataflow.read")]}] * tool_rounds.MAX_TOOL_ROUNDS, PROSE)
+        testing_provider.push_replies(*[{"toolCalls": [_call("dataflow.read")]}] * 3, PROSE)
         ended, _ = self._ended(client, headers, project, att, path)
         offered = _offered()
-        assert [o["toolChoice"] for o in offered] == ["auto"] * tool_rounds.MAX_TOOL_ROUNDS + ["none"]
-        assert offered[-1]["tools"] == offered[0]["tools"], "the last round offers every tool, with no call"
+        assert [o["toolChoice"] for o in offered] == ["auto"] * 4
+        assert all(o["tools"] == offered[0]["tools"] for o in offered), "every call offers every tool"
         assert ended["reply"] == PROSE, ended["reply"]
-        assert ASKED_AGAIN not in _last_turn(client, headers, project, att)["execution"]["pins"]
+        execution = _last_turn(client, headers, project, att)["execution"]
+        assert ASKED_AGAIN not in execution["pins"]
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("answer", 4), execution
 
     @pytest.mark.parametrize("path", ["run", "run/stream"])
-    def test_a_call_asked_again_that_fails_ends_the_turn_as_before(self, client, headers, project, path):
+    def test_no_request_after_a_call_written_as_text_offers_no_tools(self, client, headers, project, path):
         """A provider may refuse a request that offers no tools while its
-        history holds tool calls: the turn ends as it did before its call was
-        asked again, never as an error, and nothing is asked after it."""
+        history holds tool calls: every request of a run on native tools
+        offers them, the one after a call written as text too, so its turn
+        ends as any other, never as an error."""
         att = _attach(client, headers, project, CHAT)
-        testing_provider.push_replies(
-            *[{"toolCalls": [_call("dataflow.read")]}] * tool_rounds.MAX_TOOL_ROUNDS, CALL_AS_TEXT,
-            {"error": "the conversation holds tool calls but the request offers no tools", "status": 400},
-        )
+        testing_provider.push_replies(*[{"toolCalls": [_call("dataflow.read")]}] * 3, CALL_AS_TEXT, PROSE)
         ended, _ = self._ended(client, headers, project, att, path)
-        assert [o["toolChoice"] for o in _offered()] == CHOICES_ASKED_AGAIN
-        assert ended["reply"] == _message("turn.tool-rounds-used"), ended["reply"]
+        offered = _offered()
+        assert [o["toolChoice"] for o in offered] == ["auto"] * 5
+        assert NOTHING_OFFERED not in offered and all(o["tools"] for o in offered), offered
+        assert ended["reply"] == PROSE, ended["reply"]
         saved = _last_turn(client, headers, project, att)
         assert saved["text"] == ended["reply"]
         assert saved["execution"]["status"] == "ok", saved["execution"]
-        assert saved["execution"]["pins"].get(ASKED_AGAIN) == "failed: 400", saved["execution"]["pins"]
+        assert ASKED_AGAIN not in saved["execution"]["pins"], saved["execution"]["pins"]
 
-    def test_a_fenced_run_is_never_asked_again(self, client, headers, project):
+    def test_a_fenced_run_is_asked_for_a_block(self, client, headers, project):
         testing_provider.script_chat_capabilities(tools=False)
         att = _attach(client, headers, project, CHAT)
         read = '```curio.v1\n{"toolRequest": {"tool": "dataflow.read", "params": {}}}\n```'
-        testing_provider.push_replies(*[read] * tool_rounds.MAX_TOOL_ROUNDS, CALL_AS_TEXT)
+        testing_provider.push_replies(read, *[CALL_AS_TEXT] * policy.UNCHANGED_ROUNDS)
         body = _run(client, headers, project, att)
-        assert _offered() == [NOTHING_OFFERED] * (tool_rounds.MAX_TOOL_ROUNDS + 1)
-        assert body["reply"] == _message("turn.tool-rounds-used"), body["reply"]
+        assert _offered() == [NOTHING_OFFERED] * (1 + policy.UNCHANGED_ROUNDS)
+        assert body["reply"] == _ended_unchanged(), body["reply"]
         assert ASKED_AGAIN not in _last_turn(client, headers, project, att)["execution"]["pins"]
+        # Each call written as text was asked for as a block, in the fenced protocol's words.
+        fence = _message("tool-round.tool-fence")
+        assert fence is not None and fence in _run_calls()[-1][-1]["content"], _run_calls()[-1][-1]
 
 
 def _ask(client, headers, project, att, path) -> tuple[str, dict, str | None]:
@@ -1142,7 +1189,7 @@ SEARCH_RESULTS = {"results": [{"title": "Chicago Region Trees Initiative", "url"
                                "content": "Chicago has about 3.6 million trees."}]}
 #: The two pages research-notes case 3 names.
 PAGES = ("https://chicagorti.org", "https://en.wikipedia.org/wiki/Urban_forest")
-#: A read of the dataflow, which spends a tool round.
+#: A read of the dataflow.
 READ = {"toolCalls": [_call("dataflow.read")]}
 
 
@@ -1194,62 +1241,63 @@ def web(monkeypatch):
     return fake
 
 
-class TestWebReadsSpendNoRound:
-    """A turn has MAX_TOOL_ROUNDS tool rounds (``tool_rounds``). In the
-    SearXNG proving run 45671908088 (DeepSeek, the Researcher), research-notes
-    case 3 called web.search, web.fetch and web.fetch, each of which worked,
-    and the cap then left it no round to write its notes: 12 of research-notes'
-    18 runs, and 15 of fact-checking's 18, reached the cap on their third web
-    read. A web.search or web.fetch that worked spends no round, up to
-    ``tool_rounds.FREE_WEB_READS`` a turn, the egress budget's own number, so
-    every web read a turn may make is free while it works, and the turn's
-    record counts them (``freeWebReads``). A web read that failed spends a
-    round, as before: a search its provider answered with an empty answer
-    (the 202s of 11-25) or not with 200, a page read that answered other than
-    200, the egress policy's refusal, a timeout, a provider it could not
-    reach, so a dead provider cannot keep a turn going. A search with no query is a parameter refusal,
-    free as any other up to MAX_REFUSED_ROUNDS a turn, and it gives back its
-    web call to the egress budget. Native calls and fenced
-    blocks count alike, streamed or not."""
+class TestWebReads:
+    """In the SearXNG proving run 45671908088 (DeepSeek, the Researcher),
+    research-notes case 3 called web.search, web.fetch and web.fetch, each of
+    which worked, and a cap of three tool rounds then left it none to write
+    its notes: 12 of research-notes' 18 runs, and 15 of fact-checking's 18,
+    reached it on their third web read. A turn runs until its model answers,
+    so web reads are calls like any other: every one the egress budget allows
+    (``egress_policy.MAX_CALLS_PER_RUN``) is made, and the turn goes on after
+    it. A web read that failed is its result: a search its provider answered
+    with an empty answer (the 202s of 11-25) or not with 200, a page read that
+    answered other than 200, the egress policy's refusal, a timeout, a
+    provider it could not reach; the same failure again changes nothing, so a
+    dead provider cannot keep a turn going. A read past the budget is not run
+    (``tool_rounds.NotRun``), a round that changes nothing. A search with no
+    query is a parameter refusal, and it gives back its web call to the
+    egress budget. Native calls and fenced blocks count alike, streamed or
+    not."""
 
     @pytest.mark.parametrize("path", ["run", "run/stream"])
-    def test_a_search_and_two_page_reads_that_work_spend_no_round(self, client, headers, project, web, path):
+    def test_a_search_and_two_page_reads_that_work_then_more_calls_and_the_answer(
+            self, client, headers, project, web, path):
         att = _attach(client, headers, project, RESEARCHER)
-        testing_provider.push_replies(
-            _search(), _fetch(PAGES[0]), _fetch(PAGES[1]), *[READ] * tool_rounds.MAX_TOOL_ROUNDS, "Done.")
+        testing_provider.push_replies(_search(), _fetch(PAGES[0]), _fetch(PAGES[1]), *[READ] * 3, "Done.")
         kind, ended, _ = _ask(client, headers, project, att, path)
         choices = [o["toolChoice"] for o in _offered()]
-        # The call after the three web reads still offers a call: they spent no round.
-        assert choices == ["auto"] * (3 + tool_rounds.MAX_TOOL_ROUNDS) + ["none"], choices
+        # Every call after the three web reads offers a call too.
+        assert choices == ["auto"] * 7, choices
         assert (kind, ended.get("reply")) == ("done", "Done."), ended
         execution = _last_turn(client, headers, project, att)["execution"]
         assert [(c["tool"], c["status"]) for c in execution["toolCalls"]] == [
             ("web.search", "ok"), ("web.fetch", "ok"), ("web.fetch", "ok"),
-            *[("dataflow.read", "ok")] * tool_rounds.MAX_TOOL_ROUNDS], execution["toolCalls"]
-        assert execution.get("freeWebReads") == 3, execution
-        assert "refusedRounds" not in execution
-        final = agent_text.message("tool-round.final-round")
+            *[("dataflow.read", "ok")] * 3], execution["toolCalls"]
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("answer", 7), execution
+        assert "freeWebReads" not in execution and "refusedRounds" not in execution, execution
+        # Each result is its call's own: the last read's is the first's, with
+        # nothing after it that tells the model to stop calling.
         results = _native_results()
-        assert [final in r for r in results] == [False] * (2 + tool_rounds.MAX_TOOL_ROUNDS) + [True], results
+        assert len(results) == 6 and results[3:] == [results[3]] * 3, results[3:]
         assert len(web.asked) == 3, web.asked
 
     @pytest.mark.parametrize("path", ["run", "run/stream"])
-    def test_fenced_web_reads_that_work_spend_no_round_either(self, client, headers, project, web, path):
+    def test_fenced_web_reads_count_as_native_calls_do(self, client, headers, project, web, path):
         testing_provider.script_chat_capabilities(tools=False)
         att = _attach(client, headers, project, RESEARCHER)
         testing_provider.push_replies(
             _block("web.search", {"q": "Chicago tree canopy"}), _block("web.fetch", {"url": PAGES[0]}),
             _block("web.fetch", {"url": PAGES[1]}),
-            *[_block("dataflow.read", {})] * tool_rounds.MAX_TOOL_ROUNDS, "Done.")
+            *[_block("dataflow.read", {})] * 3, "Done.")
         kind, ended, _ = _ask(client, headers, project, att, path)
         calls = _run_calls()
-        # Each request a call: the three web reads, the three rounds, and the answer.
-        assert len(calls) == 3 + tool_rounds.MAX_TOOL_ROUNDS + 1, (len(calls), ended)
+        # Each request a call: the three web reads, the three reads, and the answer.
+        assert len(calls) == 3 + 3 + 1, (len(calls), ended)
         assert (kind, ended.get("reply")) == ("done", "Done."), ended
         execution = _last_turn(client, headers, project, att)["execution"]
         assert [c["tool"] for c in execution["toolCalls"]] == [
-            "web.search", "web.fetch", "web.fetch", *["dataflow.read"] * tool_rounds.MAX_TOOL_ROUNDS]
-        assert execution.get("freeWebReads") == 3, execution
+            "web.search", "web.fetch", "web.fetch", *["dataflow.read"] * 3]
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("answer", 7), execution
         assert execution["pins"]["toolProtocol"] == "fenced"
 
     @pytest.mark.parametrize("call, answer, status", [
@@ -1261,33 +1309,33 @@ class TestWebReadsSpendNoRound:
         (_fetch(PAGES[0]), _answered(404, "<html>Not Found</html>", "text/html"), "ok"),
     ], ids=["search-202-empty", "search-503", "search-unreachable", "fetch-egress-refused", "fetch-timeout",
             "page-404"])
-    def test_a_web_read_that_fails_spends_a_round(self, client, headers, project, web, call, answer, status):
+    def test_a_web_read_that_fails_is_its_result_and_the_turn_goes_on(
+            self, client, headers, project, web, call, answer, status):
         att = _attach(client, headers, project, RESEARCHER)
         web.answers.append(answer)
-        testing_provider.push_replies(
-            call, _fetch(PAGES[0]), _fetch(PAGES[1]), *[READ] * (tool_rounds.MAX_TOOL_ROUNDS - 1), "Done.")
+        testing_provider.push_replies(call, _fetch(PAGES[0]), _fetch(PAGES[1]), *[READ] * 2, "Done.")
         kind, ended, _ = _ask(client, headers, project, att, "run")
         choices = [o["toolChoice"] for o in _offered()]
-        # The failed read spent the first round, and the two that worked none.
-        assert choices == ["auto"] * (2 + tool_rounds.MAX_TOOL_ROUNDS) + ["none"], choices
+        # The failed read went back as its result, and every call after it offered a call.
+        assert choices == ["auto"] * 6, choices
         assert (kind, ended.get("reply")) == ("done", "Done."), ended
         execution = _last_turn(client, headers, project, att)["execution"]
         assert execution["toolCalls"][0]["status"] == status, execution["toolCalls"][0]
-        assert execution.get("freeWebReads") == 2, execution
+        assert (execution.get("endedBy"), execution.get("rounds"), len(web.asked)) == ("answer", 6, 3), execution
 
     def test_a_search_with_no_query_is_a_parameter_refusal(self, client, headers, project, web):
         att = _attach(client, headers, project, RESEARCHER)
         testing_provider.push_replies(
             {"toolCalls": [_call("web.search", {})]}, _search(), _fetch(PAGES[0]), _fetch(PAGES[1]),
-            *[READ] * tool_rounds.MAX_TOOL_ROUNDS, "Done.")
+            *[READ] * 3, "Done.")
         kind, ended, _ = _ask(client, headers, project, att, "run")
         choices = [o["toolChoice"] for o in _offered()]
-        assert choices == ["auto"] * (4 + tool_rounds.MAX_TOOL_ROUNDS) + ["none"], choices
+        assert choices == ["auto"] * 8, choices
         assert (kind, ended.get("reply")) == ("done", "Done."), ended
         execution = _last_turn(client, headers, project, att)["execution"]
         first = execution["toolCalls"][0]
         assert (first["tool"], first["status"]) == ("web.search", "refused"), first
-        assert (execution.get("refusedRounds"), execution.get("freeWebReads")) == (1, 3), execution
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("answer", 8), execution
         assert _native_results()[0] == "refused: " + agent_text.message("tools.query-required")
         assert len(web.asked) == 3, "the search with no query asked its provider"
 
@@ -1299,27 +1347,26 @@ class TestWebReadsSpendNoRound:
             self, client, headers, project, web, tool_id, refusal):
         """A web read refused for its params makes no request, so it gives
         back the web call it was charged: every read the egress budget allows
-        still works after it and is free, and one more is refused. Before, a
-        search with no query kept its call and left the turn three reads."""
+        still works after it, and one more is not run. Before, a search with
+        no query kept its call and left the turn three reads."""
         from utk_curio.backend.app.common import egress_policy
 
         budget = egress_policy.MAX_CALLS_PER_RUN
         pages = [f"https://example.org/page-{i}" for i in range(budget)]
         att = _attach(client, headers, project, RESEARCHER)
         testing_provider.push_replies(
-            {"toolCalls": [_call(tool_id, {})]}, _search(), *[_fetch(url) for url in pages],
-            *[READ] * (tool_rounds.MAX_TOOL_ROUNDS - 1), "Done.")
+            {"toolCalls": [_call(tool_id, {})]}, _search(), *[_fetch(url) for url in pages], *[READ] * 2, "Done.")
         kind, ended, _ = _ask(client, headers, project, att, "run")
         choices = [o["toolChoice"] for o in _offered()]
-        # The refusal and the budget's reads spent no round; the read past the budget spent the first.
-        assert choices == ["auto"] * (1 + budget + tool_rounds.MAX_TOOL_ROUNDS) + ["none"], choices
+        # The refusal, the budget's reads, the read past the budget and the two reads, then the answer.
+        assert choices == ["auto"] * (1 + 1 + budget + 2 + 1), choices
         assert (kind, ended.get("reply")) == ("done", "Done."), ended
         execution = _last_turn(client, headers, project, att)["execution"]
         assert [(c["tool"], c["status"]) for c in execution["toolCalls"]] == [
             (tool_id, "refused"), ("web.search", "ok"), *[("web.fetch", "ok")] * (budget - 1),
-            ("web.fetch", "error"), *[("dataflow.read", "ok")] * (tool_rounds.MAX_TOOL_ROUNDS - 1),
+            ("web.fetch", "error"), *[("dataflow.read", "ok")] * 2,
         ], execution["toolCalls"]
-        assert (execution.get("refusedRounds"), execution.get("freeWebReads")) == (1, budget), execution
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("answer", budget + 5), execution
         results = _native_results()
         assert results[0] == "refused: " + agent_text.message(refusal), results[0]
         spent = agent_text.message("tool-round.egress-spent", calls=budget)
@@ -1327,198 +1374,197 @@ class TestWebReadsSpendNoRound:
         # The budget's reads reached the web, and the one past it did not.
         assert len(web.asked) == budget and pages[-1] not in web.asked, web.asked
 
-    def test_every_web_read_the_egress_budget_allows_is_free_and_one_past_it_spends_a_round(
+    def test_every_web_read_the_egress_budget_allows_runs_and_one_past_it_is_not_run(
             self, client, headers, project, web):
         from utk_curio.backend.app.common import egress_policy
 
-        free = getattr(tool_rounds, "FREE_WEB_READS", None)
-        assert free == egress_policy.MAX_CALLS_PER_RUN, (free, egress_policy.MAX_CALLS_PER_RUN)
+        budget = egress_policy.MAX_CALLS_PER_RUN
+        # The egress budget is the only count of a turn's web reads.
+        assert not hasattr(tool_rounds, "FREE_WEB_READS")
         att = _attach(client, headers, project, RESEARCHER)
         testing_provider.push_replies(
-            _search(), *[_fetch(f"https://example.org/page-{i}") for i in range(free)],
-            *[READ] * (tool_rounds.MAX_TOOL_ROUNDS - 1), "Done.")
+            _search(), *[_fetch(f"https://example.org/page-{i}") for i in range(budget)], *[READ] * 2, "Done.")
         kind, ended, _ = _ask(client, headers, project, att, "run")
         choices = [o["toolChoice"] for o in _offered()]
-        # The web call past the budget is refused, and spends the first round.
-        assert choices == ["auto"] * (free + tool_rounds.MAX_TOOL_ROUNDS) + ["none"], choices
+        # The web call past the budget is not run, and the turn goes on.
+        assert choices == ["auto"] * (1 + budget + 2 + 1), choices
         assert (kind, ended.get("reply")) == ("done", "Done."), ended
         execution = _last_turn(client, headers, project, att)["execution"]
-        assert [c["status"] for c in execution["toolCalls"][:free + 1]] == ["ok"] * free + ["error"]
-        assert execution.get("freeWebReads") == free, execution
+        assert [c["status"] for c in execution["toolCalls"][:budget + 1]] == ["ok"] * budget + ["error"]
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("answer", budget + 4), execution
         spent = agent_text.message("tool-round.egress-spent", calls=egress_policy.MAX_CALLS_PER_RUN)
-        assert spent in _native_results()[free], _native_results()[free]
-        assert len(web.asked) == free
+        assert spent in _native_results()[budget], _native_results()[budget]
+        assert len(web.asked) == budget
 
-    def test_a_web_read_past_the_free_ones_spends_a_round(self, client, headers, project, web, monkeypatch):
-        monkeypatch.setattr(tool_rounds, "FREE_WEB_READS", 2, raising=False)
+    def test_web_reads_past_the_budget_change_nothing_and_four_in_a_row_end_the_turn(
+            self, client, headers, project, web):
+        from utk_curio.backend.app.common import egress_policy
+
+        budget = egress_policy.MAX_CALLS_PER_RUN
         att = _attach(client, headers, project, RESEARCHER)
-        testing_provider.push_replies(
-            _search(), _fetch(PAGES[0]), _fetch(PAGES[1]), *[READ] * (tool_rounds.MAX_TOOL_ROUNDS - 1), "Done.")
+        pages = [f"https://example.org/page-{i}" for i in range(budget - 1 + policy.UNCHANGED_ROUNDS)]
+        testing_provider.push_replies(_search(), *[_fetch(url) for url in pages], "Done.", attachment=att)
         kind, ended, _ = _ask(client, headers, project, att, "run")
         choices = [o["toolChoice"] for o in _offered()]
-        # Two reads are free; the third worked too, and spent the first round.
-        assert choices == ["auto"] * (2 + tool_rounds.MAX_TOOL_ROUNDS) + ["none"], choices
-        assert (kind, ended.get("reply")) == ("done", "Done."), ended
+        # The budget's reads ran; the four past it were not run, and ended the turn.
+        assert choices == ["auto"] * (budget + policy.UNCHANGED_ROUNDS), choices
+        assert (kind, ended.get("reply")) == ("done", _ended_unchanged()), ended
         execution = _last_turn(client, headers, project, att)["execution"]
-        assert [c["status"] for c in execution["toolCalls"]] == ["ok"] * (2 + tool_rounds.MAX_TOOL_ROUNDS)
-        assert execution.get("freeWebReads") == 2, execution
+        assert [c["status"] for c in execution["toolCalls"]] == ["ok"] * budget + ["error"] * policy.UNCHANGED_ROUNDS
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("unchanged", budget + policy.UNCHANGED_ROUNDS)
+        assert (len(web.asked), testing_provider.pending()) == (budget, 1), web.asked
 
 
-#: Why a last round's call was asked again when its reply held no text, as
-#: ``askedAgainWithoutTools`` says before how it went: no call either, or a
-#: call the cap drops.
-EMPTY_REPLY = "empty reply"
-EMPTY_REPLY_WITH_A_CALL = "empty reply with a call"
-
-
-@pytest.fixture()
-def server_calls_whatever_is_offered(monkeypatch):
-    """The scripted model's server sends the calls a reply makes even when
-    the call offered the tools with no call (``tool_choice`` none), as a
-    server that ignores ``tool_choice`` does."""
-    scripted = testing_provider._scripted_turn
-    monkeypatch.setattr(testing_provider, "_scripted_turn",
-                        lambda reply, tools, tool_choice: scripted(reply, tools, "auto"))
-
-
-class TestAnEmptyLastReply:
-    """At the cap the last round offers the tools with no call (``tool_choice``
-    none), and its reply is the turn's answer. That reply often held no text,
-    and the chat showed an empty message: DeepSeek, Curio's default model on
-    dev and stable, in 28 of 486 replies on 11-24 (run 45341666171), 26 of 486
-    on 11-25 (45523145703) and 8 of 36 in the SearXNG proving run
-    (45671908088), nearly every one two newlines, its thinking apart from
-    them; gemma4 in 19 of 486 on 11-24, each with no text at all. Such a reply
-    is asked once more, with the same messages and no tools, as a call written
-    as text is (:class:`TestACallWrittenAsText`), once a turn whichever made
-    it: a reply with no text and no call, or with no text beside a call the
-    cap drops (a request block, or a call a server sends though the round
-    offered none). The reply asked again answers; when it holds no text
-    either, or its call fails, the reply says the agent used its tool rounds
-    before it could answer. ``askedAgainWithoutTools`` says why and how it
-    went. A last reply in prose is the answer as before, a plan's last try,
-    which offers its call, and the fenced protocol, which offers no tools, are
-    never asked again: there an empty last reply ends with the line."""
+class TestAnEmptyReply:
+    """A reply with no text and no call is no answer: it is a round that
+    changes nothing, and the model is asked again with the same tools, after
+    a line that says its reply was empty (``tool-round.empty-reply``); four
+    rounds in a row that change nothing end the turn. Such replies came when
+    a round offered the tools with no call (``tool_choice`` none): DeepSeek,
+    Curio's default model on dev and stable, in 28 of 486 replies on 11-24
+    (run 45341666171), 26 of 486 on 11-25 (45523145703) and 8 of 36 in the
+    SearXNG proving run (45671908088), nearly every one two newlines, its
+    thinking apart from them; gemma4 in 19 of 486 on 11-24, each with no text
+    at all. Every call offers the calls now (``tool_choice`` auto), so a
+    model that would call does. A call beside no text runs, as a request
+    block with no text before it does, and a turn that ends on empty replies
+    right after a plan's refusal comes with the plan's card."""
 
     @pytest.mark.parametrize("empty", ["", "\n\n"], ids=["no-text", "two-newlines"])
     @pytest.mark.parametrize("path", ["run", "run/stream"])
-    def test_an_empty_last_reply_is_asked_again_with_no_tools_and_that_reply_answers(
+    def test_an_empty_reply_is_asked_again_with_the_same_tools_and_the_prose_after_it_answers(
             self, client, headers, project, path, empty):
         att = _attach(client, headers, project, CHAT)
-        testing_provider.push_replies(*[READ] * tool_rounds.MAX_TOOL_ROUNDS, empty, PROSE)
+        testing_provider.push_replies(READ, empty, PROSE, attachment=att)
         kind, ended, streamed = _ask(client, headers, project, att, path)
         offered = _offered()
-        assert [o["toolChoice"] for o in offered] == CHOICES_ASKED_AGAIN, offered
-        assert offered[-2]["tools"] == offered[0]["tools"] and offered[-1] == NOTHING_OFFERED, offered[-2:]
-        calls = _run_calls()
-        # The same call once more: never the empty reply, and no new text.
-        assert calls[-1] == calls[-2], calls[-1][-1]
+        assert [o["toolChoice"] for o in offered] == ["auto"] * 3, offered
+        assert all(o["tools"] == offered[0]["tools"] for o in offered), offered
+        assert (len(_run_calls()), testing_provider.pending()) == (3, 0), "the empty reply was not asked again"
+        # The request after the empty reply ends with the line that says so.
+        line = _message("tool-round.empty-reply")
+        assert line is not None and _run_calls()[2][-1] == {"role": "user", "content": line}, _run_calls()[2][-1]
         assert (kind, ended.get("reply")) == ("done", PROSE), ended
         assert streamed is None or streamed.strip() == PROSE, streamed
         saved = _last_turn(client, headers, project, att)
         assert saved["text"] == PROSE
-        assert saved["execution"]["pins"].get(ASKED_AGAIN) == f"{EMPTY_REPLY}, answered", saved["execution"]["pins"]
+        assert (saved["execution"].get("endedBy"), saved["execution"].get("rounds"),
+                ASKED_AGAIN in saved["execution"]["pins"]) == ("answer", 3, False), saved["execution"]
 
     @pytest.mark.parametrize("path", ["run", "run/stream"])
-    def test_an_empty_reply_asked_again_and_empty_again_says_the_rounds_ran_out(self, client, headers, project, path):
+    def test_empty_replies_after_a_call_written_as_text_change_nothing_and_end_the_turn_with_no_card(
+            self, client, headers, project, path):
         att = _attach(client, headers, project, CHAT)
-        testing_provider.push_replies(*[READ] * tool_rounds.MAX_TOOL_ROUNDS, "\n\n", "")
+        testing_provider.push_replies(READ, CALL_AS_TEXT, "\n\n", "", "", PROSE, attachment=att)
         kind, ended, _ = _ask(client, headers, project, att, path)
-        assert [o["toolChoice"] for o in _offered()] == CHOICES_ASKED_AGAIN
-        assert (kind, ended.get("reply")) == ("done", _message("turn.tool-rounds-used")), ended
+        assert [o["toolChoice"] for o in _offered()] == ["auto"] * (1 + policy.UNCHANGED_ROUNDS)
+        assert (kind, ended.get("reply")) == ("done", _ended_unchanged()), ended
         assert not [p for p in ended.get("content") or [] if p["type"] == "card"], ended["content"]
         saved = _last_turn(client, headers, project, att)
         assert saved["text"] == ended["reply"]
-        assert saved["execution"]["pins"].get(ASKED_AGAIN) == f"{EMPTY_REPLY}, empty again", saved["execution"]["pins"]
+        assert (saved["execution"].get("endedBy"), testing_provider.pending()) == ("unchanged", 1), saved["execution"]
 
     @pytest.mark.parametrize("path", ["run", "run/stream"])
-    def test_an_empty_reply_whose_call_asked_again_fails_ends_with_the_line(self, client, headers, project, path):
+    def test_the_request_after_an_empty_reply_offers_the_tools_so_a_refusal_queued_after_its_answer_never_comes(
+            self, client, headers, project, path):
         att = _attach(client, headers, project, CHAT)
         testing_provider.push_replies(
-            *[READ] * tool_rounds.MAX_TOOL_ROUNDS, "\n\n",
+            READ, "\n\n", PROSE,
             {"error": "the conversation holds tool calls but the request offers no tools", "status": 400},
+            attachment=att,
         )
         kind, ended, _ = _ask(client, headers, project, att, path)
-        assert [o["toolChoice"] for o in _offered()] == CHOICES_ASKED_AGAIN
-        assert (kind, ended.get("reply")) == ("done", _message("turn.tool-rounds-used")), ended
+        offered = _offered()
+        assert [o["toolChoice"] for o in offered] == ["auto"] * 3
+        assert NOTHING_OFFERED not in offered and all(o["tools"] == offered[0]["tools"] for o in offered), offered
+        assert (kind, ended.get("reply")) == ("done", PROSE), ended
         saved = _last_turn(client, headers, project, att)
         assert saved["execution"]["status"] == "ok", saved["execution"]
-        assert saved["execution"]["pins"].get(ASKED_AGAIN) == f"{EMPTY_REPLY}, failed: 400", saved["execution"]["pins"]
+        assert (ASKED_AGAIN in saved["execution"]["pins"], testing_provider.pending()) == (False, 1), (
+            saved["execution"]["pins"])
 
-    def test_a_request_block_at_the_cap_with_no_text_is_asked_again_and_never_run(self, client, headers, project):
+    def test_a_request_block_with_no_text_before_it_runs(self, client, headers, project):
         att = _attach(client, headers, project, CHAT)
-        testing_provider.push_replies(
-            *[READ] * tool_rounds.MAX_TOOL_ROUNDS, "\n\n" + _block("node.read", {"nodeId": "n1"}), PROSE)
+        testing_provider.push_replies(*[READ] * 3, "\n\n" + _block("node.read", {"nodeId": "n1"}), PROSE)
         kind, ended, _ = _ask(client, headers, project, att, "run")
-        assert [o["toolChoice"] for o in _offered()] == CHOICES_ASKED_AGAIN
+        assert [o["toolChoice"] for o in _offered()] == ["auto"] * 5
         assert (kind, ended.get("reply")) == ("done", PROSE), ended
         execution = _last_turn(client, headers, project, att)["execution"]
-        assert [c["tool"] for c in execution["toolCalls"]] == ["dataflow.read"] * tool_rounds.MAX_TOOL_ROUNDS
-        assert execution["pins"].get(ASKED_AGAIN) == f"{EMPTY_REPLY_WITH_A_CALL}, answered", execution["pins"]
+        assert [c["tool"] for c in execution["toolCalls"]] == ["dataflow.read"] * 3 + ["node.read"]
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("answer", 5), execution
 
     @pytest.mark.parametrize("path", ["run", "run/stream"])
-    def test_a_call_the_server_sends_at_the_cap_with_no_text_is_asked_again_and_never_run(
-            self, client, headers, project, server_calls_whatever_is_offered, path):
+    def test_a_call_beside_no_text_runs(self, client, headers, project, path):
         att = _attach(client, headers, project, CHAT)
         testing_provider.push_replies(
-            *[READ] * tool_rounds.MAX_TOOL_ROUNDS,
-            {"text": "\n\n", "toolCalls": [_call("node.read", {"nodeId": "n1"})]}, PROSE)
+            *[READ] * 3, {"text": "\n\n", "toolCalls": [_call("node.read", {"nodeId": "n1"})]}, PROSE)
         kind, ended, _ = _ask(client, headers, project, att, path)
-        assert [o["toolChoice"] for o in _offered()] == CHOICES_ASKED_AGAIN
+        assert [o["toolChoice"] for o in _offered()] == ["auto"] * 5
         assert (kind, ended.get("reply")) == ("done", PROSE), ended
         execution = _last_turn(client, headers, project, att)["execution"]
-        assert [c["tool"] for c in execution["toolCalls"]] == ["dataflow.read"] * tool_rounds.MAX_TOOL_ROUNDS
-        assert execution["pins"].get(ASKED_AGAIN) == f"{EMPTY_REPLY_WITH_A_CALL}, answered", execution["pins"]
+        assert [c["tool"] for c in execution["toolCalls"]] == ["dataflow.read"] * 3 + ["node.read"]
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("answer", 5), execution
 
-    def test_prose_beside_a_call_the_server_sends_at_the_cap_is_the_answer_and_nothing_is_asked_again(
-            self, client, headers, project, server_calls_whatever_is_offered):
+    def test_prose_beside_a_call_stays_and_the_call_runs(self, client, headers, project):
         att = _attach(client, headers, project, CHAT)
         testing_provider.push_replies(
-            *[READ] * tool_rounds.MAX_TOOL_ROUNDS, {"text": PROSE, "toolCalls": [_call("node.read", {"nodeId": "n1"})]})
+            *[READ] * 3, {"text": PROSE, "toolCalls": [_call("node.read", {"nodeId": "n1"})]}, "It returns 1.")
         kind, ended, _ = _ask(client, headers, project, att, "run")
-        assert [o["toolChoice"] for o in _offered()] == ["auto"] * tool_rounds.MAX_TOOL_ROUNDS + ["none"]
-        assert (kind, ended.get("reply")) == ("done", PROSE), ended
+        assert [o["toolChoice"] for o in _offered()] == ["auto"] * 5
+        assert (kind, ended.get("reply")) == ("done", f"{PROSE}\n\nIt returns 1."), ended
         assert ASKED_AGAIN not in _last_turn(client, headers, project, att)["execution"]["pins"]
 
-    @pytest.mark.parametrize("last, again, pinned", [
-        (CALL_AS_TEXT, "\n\n", "answered"),
-        ("\n\n", CALL_AS_TEXT, f"{EMPTY_REPLY}, empty again"),
+    @pytest.mark.parametrize("last, again", [
+        (CALL_AS_TEXT, "\n\n"),
+        ("\n\n", CALL_AS_TEXT),
     ], ids=["call-as-text-then-empty", "empty-then-call-as-text"])
-    def test_one_call_a_turn_is_asked_again_whichever_reply_left_no_answer(
-            self, client, headers, project, last, again, pinned):
+    def test_an_empty_reply_and_a_call_written_as_text_are_each_asked_again_and_the_prose_after_them_answers(
+            self, client, headers, project, last, again):
         att = _attach(client, headers, project, CHAT)
         # The attachment's own replies: the conversation's title, asked after
         # the turn, takes none of them.
-        testing_provider.push_replies(*[READ] * tool_rounds.MAX_TOOL_ROUNDS, last, again, PROSE, attachment=att)
+        testing_provider.push_replies(READ, last, again, PROSE, attachment=att)
         kind, ended, _ = _ask(client, headers, project, att, "run")
-        assert [o["toolChoice"] for o in _offered()] == CHOICES_ASKED_AGAIN
-        assert (kind, ended.get("reply")) == ("done", _message("turn.tool-rounds-used")), ended
-        assert len(_run_calls()) == len(CHOICES_ASKED_AGAIN), "a call was asked a third time"
-        assert testing_provider.pending() == 1, "a call was asked a third time"
-        assert _last_turn(client, headers, project, att)["execution"]["pins"].get(ASKED_AGAIN) == pinned
+        assert [o["toolChoice"] for o in _offered()] == ["auto"] * 4
+        assert (kind, ended.get("reply")) == ("done", PROSE), ended
+        assert (len(_run_calls()), testing_provider.pending()) == (4, 0), "a reply was not asked again"
+        # Each request after one of them ends with its own correction.
+        empty, as_text = _message("tool-round.empty-reply"), _message("tool-round.call-as-text")
+        assert empty is not None and as_text is not None
+        for reply, request in ((last, _run_calls()[2]), (again, _run_calls()[3])):
+            said = str(request[-1].get("content"))
+            assert (said == empty) if reply != CALL_AS_TEXT else (as_text in said and said != empty), (reply, said)
+        execution = _last_turn(client, headers, project, att)["execution"]
+        assert (execution.get("endedBy"), execution.get("rounds")) == ("answer", 4), execution
 
-    def test_a_fenced_run_whose_last_reply_is_empty_ends_with_the_line(self, client, headers, project):
+    def test_a_fenced_run_whose_reply_is_empty_is_asked_again_and_the_prose_after_it_answers(
+            self, client, headers, project):
         testing_provider.script_chat_capabilities(tools=False)
         att = _attach(client, headers, project, CHAT)
-        testing_provider.push_replies(*[_block("dataflow.read", {})] * tool_rounds.MAX_TOOL_ROUNDS, "\n\n", PROSE)
+        testing_provider.push_replies(*[_block("dataflow.read", {})] * 3, "\n\n", PROSE, attachment=att)
         kind, ended, _ = _ask(client, headers, project, att, "run")
-        assert _offered() == [NOTHING_OFFERED] * (tool_rounds.MAX_TOOL_ROUNDS + 1)
-        assert (kind, ended.get("reply")) == ("done", _message("turn.tool-rounds-used")), ended
-        assert ASKED_AGAIN not in _last_turn(client, headers, project, att)["execution"]["pins"]
+        assert _offered() == [NOTHING_OFFERED] * 5
+        assert (kind, ended.get("reply")) == ("done", PROSE), ended
+        assert _run_calls()[4][-1] == {"role": "user", "content": _message("tool-round.empty-reply")}
+        execution = _last_turn(client, headers, project, att)["execution"]
+        assert ASKED_AGAIN not in execution["pins"]
+        assert (execution.get("endedBy"), testing_provider.pending()) == ("answer", 0), "the empty reply was not asked again"
 
-    def test_an_empty_reply_on_a_plans_last_try_says_the_plan_could_not_be_made(self, client, headers, project):
-        """The plan's last try offers its call, so it is never asked again:
-        an empty reply there ends with the plan's card and the line."""
+    def test_an_empty_reply_after_a_plans_refusals_ends_the_turn_with_the_plans_card(self, client, headers, project):
+        """The empty reply changes nothing, as the plan's three refusals
+        before it did: the fourth such round ends the turn, and the plan its
+        rounds asked for was not made, so its card says why."""
         tries = TestAPlansTries()
         resp, offered, calls = tries._native(
-            client, headers, project, [RECOUNT_BROKEN] * tool_rounds.MAX_TOOL_ROUNDS, then=["\n\n", PROSE],
+            client, headers, project, [RECOUNT_BROKEN] * (tries.LAST - 1), then=["\n\n", PROSE],
         )
         assert [o["toolChoice"] for o in offered] == ["auto"] * tries.LAST, resp.get_data(as_text=True)
         body = resp.get_json()
-        assert body["reply"] == _message("turn.tool-rounds-used"), body["reply"]
+        assert body["reply"] == _ended_unchanged(), body["reply"]
         (card,) = [p for p in body["content"] if p["type"] == "card"]
         assert card["title"] == "Plan could not be made" and GHOST in card["lines"][0], card
-        assert len(calls) == tries.LAST, "a round followed the plan's last try"
+        assert len(calls) == tries.LAST, "a round followed the turn's end"
+        assert testing_provider.pending() == 1
 
 
 #: A number widget a Python node declares, with its default and its options.
@@ -1596,7 +1642,7 @@ class TestTypedValuesInANativeCall:
         # Fenced, in a dataflow of its own.
         testing_provider.script_chat_capabilities(tools=False)
         fenced_project = _new_dataflow(client, headers)
-        testing_provider.push_replies(scenario_routes._reply(plan))
+        testing_provider.push_replies(scenario_routes._reply(plan), "The plan is on the canvas.")
         fenced = routes_proposals._landed_plan(
             _run(client, headers, fenced_project, _attach(client, headers, fenced_project, DFB)))
         # Native, as vLLM hands over Gemma 4's call.
@@ -1674,7 +1720,7 @@ class TestTypedValuesInANativeCall:
         plan["nodes"][1]["widgets"] = [{**scenario_routes.FACTOR, "value": 3}]
         testing_provider.script_chat_capabilities(tools=False)
         fenced_project = _new_dataflow(client, headers)
-        testing_provider.push_replies(scenario_routes._reply(plan))
+        testing_provider.push_replies(scenario_routes._reply(plan), "The plan is on the canvas.")
         fenced = routes_proposals._landed_plan(
             _run(client, headers, fenced_project, _attach(client, headers, fenced_project, DFB)))
         testing_provider.script_chat_capabilities(tools=True)

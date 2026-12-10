@@ -27,6 +27,7 @@ from utk_curio.backend.app.agents.application import dataflow_block as agents_da
 from utk_curio.backend.app.agents.application import lifecycle as agents_lifecycle
 from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
+from utk_curio.backend.app.agents.application.turns import canvas_context as agents_canvas_context
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates
 from utk_curio.backend.app.agents.application.turns import examples as agents_examples
 from utk_curio.backend.app.agents.application.turns import policy as agents_policy
@@ -124,6 +125,9 @@ def _prepare_run(
     dataflow_block = agents_dataflow_block.for_chat_run(
         user_key, project_id, spec, record.get("target"), granted, manifest=manifest, datasets=dataflow_datasets,
     )
+    # The dataflow's graph joins the context for the reads that take it,
+    # read on the server from the dataflow as it is now (canvas_context).
+    run_context = agents_canvas_context.compose(user_key, project_id, manifest, record.get("target"), run_context)
     messages = _messages(system, prior, run_context, message, dataflow_block)
     wants_title = (
         not record.get("title")

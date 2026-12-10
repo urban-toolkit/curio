@@ -401,6 +401,10 @@ def test_node_never_starts_as_ids_the_zygote_would_refuse_a_run(as_the_account, 
     assert len(stderr) == 1 and str(uid) in stderr[0], (
         f"the run did not say in one line which uid it would not start Node as: {stderr}"
     )
+    if given == "the execution account's, of the range":
+        assert f"the run's uid {uid} is the execution account's" in stderr[0], (
+            f"the run did not say the uid is the execution account's: {stderr}"
+        )
 
 
 @pytest.mark.parametrize("isolation, user", [("off", EXEC_USER), ("fork", None)],

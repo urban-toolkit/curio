@@ -91,19 +91,28 @@ def account_uid_of(user_key: str) -> int | None:
 HANDING_OVER = "an account's files are not ready yet. The server hands each account its files as it starts"
 
 
-def handed_over(user_key: str) -> bool:
+def handed_over(user_key: str, *, strict: bool = False) -> bool:
     """Whether the folder of the account *user_key* is its own, where each
     account runs as a system account of its own (:func:`account_uid_of`):
-    False while it is still another owner's, until the server's start hands
-    it over (``exec_folders.NotHandedOver``); True anywhere else, and for an
-    account with no folder."""
+    False while it is still another owner's, or the server's own holding
+    anything while the start's pass is not over, until the server's start
+    hands it over (``exec_folders.NotHandedOver``); True anywhere else, and
+    for an account with no folder. A look that cannot be made now
+    (``reads.cannot_open_now``: out of open files or memory among them)
+    tells neither, and answers True as well, for a caller whose own open
+    met such an error and refuses as one that cannot be made now; with
+    *strict* its error is raised, for a caller about to act on the folder
+    (``cache_collection.reaching``)."""
+    from utk_curio.backend.app import reads
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
         media_folder(user_key).close()
     except exec_folders.NotHandedOver:
         return False
-    except (OSError, ValueError):  # no folder, or none reached without a link: nothing waits for the start
+    except (OSError, ValueError) as exc:  # no folder, or none reached without a link: nothing waits for the start
+        if strict and reads.cannot_open_now(exc) is not None:
+            raise
         return True
     return True
 
@@ -149,6 +158,8 @@ def forget_media(user_key: str, dataset_id: str) -> None:
 
     Never the files themselves, which are the source's. What is in the media
     folder goes by descriptor, following no link (:func:`media_folder`).
+    What is not there is taken as removed, so a removal that failed partway
+    can be made again (``user_store.drop_uploads``).
     """
     import shutil
 

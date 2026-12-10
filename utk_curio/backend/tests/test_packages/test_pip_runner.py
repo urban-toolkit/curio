@@ -709,6 +709,47 @@ class TestImportFailures:
         pip_runner.forget_import_probes()
         assert pip_runner.import_failures(["flask"]) == {}
 
+    @pytest.mark.parametrize("writes", [
+        pytest.param("print('a banner of the library')", id="it-prints"),
+        pytest.param("import os; os.write(1, b'a banner of its native part')", id="it-writes-to-its-descriptor"),
+    ])
+    @pytest.mark.parametrize("then, verdict", [
+        pytest.param("", None, id="it-imports"),
+        pytest.param(
+            "; raise ImportError('its native part did not load')", "ImportError: its native part did not load",
+            id="then-it-fails",
+        ),
+    ])
+    def test_a_library_that_writes_as_it_imports_gets_its_verdict(self, tmp_path, monkeypatch, writes, then, verdict):
+        """A library of this interpreter that writes to its stdout as it
+        imports, a banner or a native part's printf, still gets the probe's
+        answer: one that imports is not named, and its verdict is kept, so
+        the next question starts no probe; one that then fails to import is
+        named with its error. Read as no answer, no verdict was kept and the
+        failure went unnamed."""
+        pip_runner.forget_import_probes()
+        site = tmp_path / "site"
+        info = site / "writinglib-1.0.dist-info"
+        info.mkdir(parents=True)
+        (info / "METADATA").write_text("Metadata-Version: 2.1\nName: writinglib\nVersion: 1.0\n", encoding="utf-8")
+        (info / "top_level.txt").write_text("writinglib\n", encoding="utf-8")
+        (site / "writinglib.py").write_text(f"{writes}{then}\n", encoding="utf-8")
+        monkeypatch.syspath_prepend(str(site))
+        monkeypatch.setenv("PYTHONPATH", str(site), prepend=os.pathsep)
+        probes: list[list[str]] = []
+        real_run = pip_runner.subprocess.run
+
+        def _counting_run(cmd, **kw):
+            probes.append(cmd)
+            return real_run(cmd, **kw)
+
+        monkeypatch.setattr(pip_runner.subprocess, "run", _counting_run)
+        expected = {"writinglib": verdict} if verdict else {}
+
+        assert pip_runner.import_failures(["writinglib"]) == expected
+        assert pip_runner.import_failures(["writinglib"]) == expected
+        assert len(probes) == 1, f"the verdict was not kept: {len(probes)} probes for two questions"
+
 
 def _dist(root, name, version, files):
     """Write a ``--target``-style distribution: its files plus a RECORD listing them.

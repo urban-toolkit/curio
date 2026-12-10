@@ -184,6 +184,8 @@ it is deleted itself.
 Every write of a dataflow puts each scenario in a set. A scenario written
 without `context` or `outcomes` gets the nodes found by following the edges up
 and down from its nodes, never into a box and never along an interaction edge.
+An `outcomes` list keeps only the nodes found by following the edges down, and
+one that holds none of them, an empty one among them, gets them all.
 Scenarios written without a `set`, or with one `scenarioSets` does not list, go
 in new sets, those that share a context or outcome node in the same one. A new
 set's `id` is `set-` and its first scenario's id, with `-2`, `-3` and so on when

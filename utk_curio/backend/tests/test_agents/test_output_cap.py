@@ -1,25 +1,29 @@
-"""A reply the output cap cut says so: it never passes as a whole one.
+"""A reply its server cut says so: it never passes as a whole one.
 
-Every agent call goes out with the run policy's output cap (``max_tokens``,
-4,096), and a model's server that stops a reply there says so by its finish
-reason: ``length`` on an OpenAI-compatible server, ``max_tokens`` on Anthropic,
-``MAX_TOKENS`` on Gemini. On 10-30 a Node Builder chat turn on vLLM (gemma4)
-used exactly its 4,096 output tokens in 81 s and reached the user as an empty
-reply with status ok. Nothing read the finish reason, on the blocking path or
-the streamed one, and nothing read the model's thinking, which such a server
-may stream apart from the reply (``reasoning_content``, or ``reasoning``). A
-model seen thinking is now asked again with room for its thinking on top of
-the cap; test_thinking_room.py holds those tests.
+No agent turn's request carries an output limit of its own: an
+OpenAI-compatible or Gemini request sends none, and an Anthropic one its
+model's longest reply (test_no_output_limit.py). A model's server that stops a
+reply at a limit says so by its finish reason: ``length`` on an
+OpenAI-compatible server, ``max_tokens`` on Anthropic, ``MAX_TOKENS`` on
+Gemini. On 10-30 a Node Builder chat turn on vLLM (gemma4) used exactly the
+4,096 output tokens its request carried then, in 81 s, and reached the user as
+an empty reply with status ok. Nothing read the finish reason, on the blocking
+path or the streamed one, and nothing read the model's thinking, which such a
+server may stream apart from the reply (``reasoning_content``, or
+``reasoning``). The line a cut reply ends with names the limit only when its
+request carried one.
 
 The stub here is an OpenAI-compatible server on 127.0.0.1. It streams each
 turn's scripted pieces, then ends the stream with a finish reason, or with none,
 as a cut connection does. A delegate's call and the skill evaluations' grader
-are scripted turns; Anthropic's calls go to a fake of its SDK, and Gemini's
-through its own SDK over a mock transport. The
-grader also meets a model that thinks before it answers, on a stub that counts
-the thinking against the request's cap as vLLM does (``_ThinkingModel``). What
-a test checks is read as a value (``_outcome``, ``_message``), so a checkout
-without the fix fails at an assertion.
+are scripted turns, as is a turn whose request carried a limit, as an
+Anthropic turn carries its model's longest reply, scripted as the provider
+port reports it; Anthropic's calls go to a fake of its SDK, and Gemini's
+through its own SDK over a mock transport. The grader also meets a model that
+thinks before it answers, on a stub that counts the thinking against the
+request's limit, or its own when the request carries none, as vLLM does
+(``_ThinkingModel``). What a test checks is read as a value (``_outcome``,
+``_message``), so a checkout without the fix fails at an assertion.
 """
 
 from __future__ import annotations
@@ -38,27 +42,23 @@ from utk_curio.backend.app.projects.services import _user_dir_key
 from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests._support import llm_deployment
 
-#: The run policy's output cap, which every turn's call carries.
+#: The limit the model's server cut a turn at on 10-30 (gemma4 on vLLM): here
+#: a stub's own, which a reply it cuts reports as its output tokens, and the
+#: limit a small request carries.
 CAP = 4096
-#: The cap as a reply's line writes it.
-LIMIT = "4,096"
-#: The room a model seen thinking gets on top of the cap, the cap with it, and
-#: how a reply's line writes that (test_thinking_room.py).
-ROOM = 8192
-WITH_ROOM = CAP + ROOM
-LIMIT_WITH_ROOM = "12,288"
-#: The caps a turn's calls carry: the cap, and the cap with the room.
-TURN_CAPS = (CAP, WITH_ROOM)
+#: The longest reply Anthropic's Models API lists for a model, which a turn
+#: on it carries.
+LISTED = 128_000
 #: The input tokens the stub's usage reports for every call.
 PROMPT_TOKENS = 17619
 COORD = "agent.curio.researcher@1"
 MESSAGE = "Add two more bars to this chart: J with 60 and K with 33."
-#: What the model wrote before the cap cut it, mid-sentence.
+#: What the model wrote before its server cut it, mid-sentence.
 SO_FAR = ["J and K go in ", "the loading node's rows: ", "its DataFrame gains"]
 #: The model's thinking, which a server may stream apart from its reply.
 THINKING = ["The user wants two more bars. ", "The chart draws the table the node before it returns, so"]
 WHOLE = ["Add J with 60 and K with 33 ", "to the rows the loading node returns."]
-#: A reply the cap cut inside a request's block.
+#: A reply its server cut inside a request's block.
 CUT_REQUEST = ["Let me read the dataflow first.\n\n", "```curio.v1\n",
                '{"toolRequest": {"tool": "dataflow.read", "par']
 PATHS = ["run", "run/stream"]
@@ -69,9 +69,9 @@ PATHS = ["run", "run/stream"]
 class _Reply:
     """One scripted reply: its pieces, each ``(field of the delta, text)``,
     the finish reason its stream ends with, or None for a stream that ends
-    with none, and the output tokens its usage reports (the turn's whole cap
-    when None). A reply :meth:`refused` is an error the server answers in
-    place of a stream."""
+    with none, and the output tokens its usage reports (:data:`CAP`, the
+    stub's own limit, when None). A reply :meth:`refused` is an error the
+    server answers in place of a stream."""
 
     def __init__(self, pieces, finish, tokens=None, *, status=200, error=""):
         self.pieces = list(pieces)
@@ -141,13 +141,14 @@ class _Handler(BaseHTTPRequestHandler):
 
 class _ModelServer:
     """An OpenAI-compatible model server on 127.0.0.1 that streams scripted
-    replies. A call with the turn's cap, or the cap with the room a model
-    seen thinking gets, takes the next one (a short whole reply once none is
-    left); any other call, such as the conversation's title, gets a short
-    whole reply."""
+    replies. A call with no output limit, as each of a turn's is, or with one
+    of *limits*, takes the next one (a short whole reply once none is left);
+    any other call, such as the conversation's title, gets a short whole
+    reply."""
 
-    def __init__(self, replies):
+    def __init__(self, replies, limits=()):
         self.replies = list(replies)
+        self.limits = frozenset(limits)
         self.requests: list[dict] = []
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         self.httpd.daemon_threads = True
@@ -155,16 +156,21 @@ class _ModelServer:
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
 
+    def scripted(self, asked: dict) -> bool:
+        """Whether the call *asked* takes a scripted reply: it carries no
+        output limit, or one of :attr:`limits`."""
+        return "max_tokens" not in asked or asked["max_tokens"] in self.limits
+
     def answer(self, asked: dict) -> _Reply:
         self.requests.append(asked)
-        if asked.get("max_tokens") in TURN_CAPS and self.replies:
+        if self.scripted(asked) and self.replies:
             return self.replies.pop(0)
         return _Reply(_content(["Done."]), "stop")
 
     @property
     def turn_calls(self) -> list[dict]:
-        """The calls a turn made with its cap: its rounds."""
-        return [asked for asked in self.requests if asked.get("max_tokens") in TURN_CAPS]
+        """The calls that took a scripted reply, or would have: a turn's rounds."""
+        return [asked for asked in self.requests if self.scripted(asked)]
 
     @property
     def base_url(self) -> str:
@@ -183,20 +189,22 @@ class _ModelServer:
 
 class _ThinkingModel(_ModelServer):
     """A model that thinks before it answers, on a server that counts its
-    thinking against the request's ``max_tokens``, as vLLM counts gemma4's.
-    Each request gets *thinking* tokens of thinking, streamed apart from the
-    reply (``reasoning_content``) in pieces of :attr:`PIECE` tokens, then
-    *reply*, a token for every :attr:`CHARS` characters of it. The stream
-    stops where the request's cap falls (``length``), or ends once the reply
+    thinking against the request's ``max_tokens``, as vLLM counts gemma4's,
+    or against its own *limit* when the request carries none (no limit when
+    None). Each request gets *thinking* tokens of thinking, streamed apart
+    from the reply (``reasoning_content``) in pieces of :attr:`PIECE` tokens,
+    then *reply*, a token for every :attr:`CHARS` characters of it. The
+    stream stops where the limit falls (``length``), or ends once the reply
     is whole (``stop``), and its usage counts the tokens it sent."""
 
     PIECE = 64
     CHARS = 3
 
-    def __init__(self, thinking: int, reply: str):
+    def __init__(self, thinking: int, reply: str, limit: int | None = None):
         super().__init__(())
         self.thinking = thinking
         self.reply = reply
+        self.limit = limit
 
     @classmethod
     def tokens_of(cls, text: str) -> int:
@@ -224,16 +232,17 @@ class _ThinkingModel(_ModelServer):
 
     def answer(self, asked: dict) -> _Reply:
         self.requests.append(asked)
-        return self.reply_for(self.thinking, self.reply, asked.get("max_tokens"))
+        return self.reply_for(self.thinking, self.reply, asked.get("max_tokens") or self.limit)
 
 
 @pytest.fixture()
 def model_server(monkeypatch):
-    """Start a stub with its scripted replies, as the deployment's model."""
+    """Start a stub with its scripted replies, as the deployment's model; a
+    call with one of *limits* takes them too."""
     started: list[_ModelServer] = []
 
-    def _start(*replies) -> _ModelServer:
-        server = _ModelServer(replies)
+    def _start(*replies, limits=()) -> _ModelServer:
+        server = _ModelServer(replies, limits)
         started.append(server)
         llm_deployment.change_first(monkeypatch, base_url=server.base_url)
         return server
@@ -320,54 +329,58 @@ def _last_turn(client, token, project_id, attachment_id) -> dict:
     return turns[-1]
 
 
-# -- a chat turn the cap cut ----------------------------------------------------
+# -- a chat turn its server cut -------------------------------------------------
 
 @pytest.mark.parametrize("path", PATHS)
-def test_a_turn_the_cap_cut_keeps_what_it_wrote_and_says_it_was_cut(
+def test_a_turn_its_server_cut_keeps_what_it_wrote_and_says_it_was_cut(
         client, user_and_token, tmp_curio, alice_project, model_server, path):
-    """The model writes part of a sentence and stops at the cap. The reply
-    keeps that part and ends with the line that says it was cut there, where
-    it came back as if whole; the saved turn and its record say the same."""
+    """The model writes part of a sentence and its server stops it at its own
+    limit. The reply keeps that part and ends with the line that says the
+    server cut it there, where it came back as if whole; the request carried
+    no limit, so the line names none. The saved turn and its record say the
+    same."""
     server = model_server(_Reply(_content(SO_FAR), "length"))
     _, token = user_and_token
     attachment_id = _attach(client, token, alice_project)
     ended = _ended(client, token, alice_project, attachment_id, path)
     so_far = "".join(SO_FAR)
-    assert ended.get("reply") != so_far, f"the reply the cap cut came back as if whole: {ended!r}"
-    assert ended.get("reply") == f"{so_far}\n\n{_message('turn.cut-at-output-limit', limit=LIMIT)}", ended
+    assert ended.get("reply") != so_far, f"the reply its server cut came back as if whole: {ended!r}"
+    assert ended.get("reply") == f"{so_far}\n\n{_message('turn.cut-by-server')}", ended
     assert ended.get("cutAtOutputLimit") is True, ended
     saved = _last_turn(client, token, alice_project, attachment_id)
     assert saved["text"] == ended["reply"]
-    assert (saved["execution"]["status"], saved["execution"].get("cutAtOutputLimit")) == ("ok", True)
+    assert (saved["execution"]["status"], saved["execution"].get("cutAtOutputLimit"),
+            saved["execution"].get("endedBy")) == ("ok", True, "cut"), saved["execution"]
     (asked,) = server.turn_calls
-    assert asked["stream"] is True
+    assert (asked["stream"], "max_tokens" in asked) == (True, False), asked
 
 
 @pytest.mark.parametrize("field", ["reasoning_content", "reasoning"])
 @pytest.mark.parametrize("path", PATHS)
-def test_a_turn_that_spent_the_cap_thinking_says_so(
+def test_a_turn_its_server_cut_while_the_model_thought_says_so(
         client, user_and_token, tmp_curio, alice_project, model_server, path, field):
     """The server streams the model's thinking apart from its reply, under
-    either name servers give it, until the cap: no reply text came. The reply
-    says the model spent the cap thinking, where it was empty. A model seen
-    thinking is asked again with room for it (test_thinking_room.py), and it
-    thinks to the end of that too, so the line names the cap with the room."""
+    either name servers give it, until its own limit: no reply text came.
+    The reply says the model was still thinking when its server stopped it,
+    where it was empty. The request carried no limit, so nothing asks it
+    again with room for the thinking: one request, and the line names no
+    limit."""
     server = model_server(_Reply(_thinking(THINKING, field), "length"),
                           _Reply(_thinking(THINKING, field), "length"))
     _, token = user_and_token
     attachment_id = _attach(client, token, alice_project)
     ended = _ended(client, token, alice_project, attachment_id, path)
-    assert ended.get("reply"), f"the turn that spent the cap thinking came back empty: {ended!r}"
-    assert ended["reply"] == _message("turn.cut-while-thinking", limit=LIMIT_WITH_ROOM), ended
+    assert ended.get("reply"), f"the turn its server cut while the model thought came back empty: {ended!r}"
+    assert ended["reply"] == _message("turn.cut-while-thinking-by-server"), ended
     assert "".join(THINKING) not in ended["reply"]
     assert _last_turn(client, token, alice_project, attachment_id)["execution"].get("cutAtOutputLimit") is True
-    assert [asked["max_tokens"] for asked in server.turn_calls] == [CAP, WITH_ROOM]
+    assert [asked.get("max_tokens") for asked in server.turn_calls] == [None]
 
 
 @pytest.mark.parametrize("path", PATHS)
-def test_a_round_the_cap_cut_runs_nothing_it_asked_for(
+def test_a_round_its_server_cut_runs_nothing_it_asked_for(
         client, user_and_token, tmp_curio, alice_project, model_server, path):
-    """The cap cuts the model inside a request's block. The half-written
+    """The server cuts the model inside a request's block. The half-written
     block is not shown, read as a request or sent back for a correction: the
     turn ends on that round with the text before the block and the line."""
     server = model_server(_Reply(_content(CUT_REQUEST), "length"))
@@ -375,10 +388,8 @@ def test_a_round_the_cap_cut_runs_nothing_it_asked_for(
     attachment_id = _attach(client, token, alice_project)
     ended = _ended(client, token, alice_project, attachment_id, path)
     rounds = len(server.turn_calls)
-    assert rounds == 1, f"the round the cap cut was followed by {rounds - 1} more: {ended!r}"
-    assert ended.get("reply") == (
-        f"{CUT_REQUEST[0].strip()}\n\n{_message('turn.cut-at-output-limit', limit=LIMIT)}"
-    ), ended
+    assert rounds == 1, f"the round its server cut was followed by {rounds - 1} more: {ended!r}"
+    assert ended.get("reply") == f"{CUT_REQUEST[0].strip()}\n\n{_message('turn.cut-by-server')}", ended
     assert not _last_turn(client, token, alice_project, attachment_id)["execution"].get("toolCalls")
 
 
@@ -395,6 +406,59 @@ def test_a_whole_reply_stays_as_it_is(client, user_and_token, tmp_curio, alice_p
     saved = _last_turn(client, token, alice_project, attachment_id)
     assert saved["text"] == "".join(WHOLE)
     assert "cutAtOutputLimit" not in saved["execution"]
+
+
+class _CutAtItsLimit:
+    """The provider port as it reports a turn whose request carried a limit,
+    as an Anthropic turn carries its model's longest reply (LISTED), and
+    whose server stopped the model there: after *pieces* of its reply, or,
+    with *thinking* and no piece, while it still thought, before any reply."""
+
+    def __init__(self, monkeypatch, pieces, *, thinking: bool):
+        self.pieces, self.thinking = list(pieces), thinking
+        monkeypatch.setattr(providers, "run_chat_turn", self.run)
+        monkeypatch.setattr(providers, "stream_chat_turn", self.stream)
+
+    @staticmethod
+    def _titled(messages) -> bool:
+        from utk_curio.backend.app.agents.application.turns import titles
+
+        return bool(messages) and messages[0].get("content") == titles.title_prompt()
+
+    def run(self, config, messages, max_output_tokens=None, usage_out=None, **kwargs):
+        if self._titled(messages):
+            return "Title"
+        return ChatTurn(text="".join(self.pieces), stop_reason="max_tokens", thinking=self.thinking,
+                        output_limit=LISTED)
+
+    def stream(self, config, messages, max_output_tokens=None, usage_out=None, *, finish=None, **kwargs):
+        yield from self.pieces
+        if finish is not None:
+            finish.update({"reason": "max_tokens", "thinking": self.thinking, "limit": LISTED})
+
+
+@pytest.mark.parametrize("thought", [False, True], ids=["as-it-wrote", "as-it-thought"])
+@pytest.mark.parametrize("path", PATHS)
+def test_a_turn_cut_at_the_limit_its_request_carried_names_that_limit(
+        client, user_and_token, tmp_curio, alice_project, monkeypatch, path, thought):
+    """A turn whose request carried a limit, as an Anthropic turn carries
+    its model's longest reply, and whose server stopped the model there:
+    after part of a sentence, or while it still thought, before any reply.
+    The reply ends with the line that names that limit, on both paths, and
+    the saved turn says the same."""
+    _CutAtItsLimit(monkeypatch, [] if thought else SO_FAR, thinking=thought)
+    _, token = user_and_token
+    attachment_id = _attach(client, token, alice_project)
+    ended = _ended(client, token, alice_project, attachment_id, path)
+    limit = f"{LISTED:,}"
+    if thought:
+        expected = _message("turn.cut-while-thinking", limit=limit)
+    else:
+        expected = f"{''.join(SO_FAR)}\n\n{_message('turn.cut-at-output-limit', limit=limit)}"
+    assert expected is not None and ended.get("reply") == expected, ended
+    assert ended.get("cutAtOutputLimit") is True, ended
+    saved = _last_turn(client, token, alice_project, attachment_id)
+    assert (saved["text"], saved["execution"].get("endedBy")) == (expected, "cut"), saved
 
 
 @pytest.mark.parametrize("path", PATHS)
@@ -414,32 +478,44 @@ def test_a_reply_whose_stream_ends_with_no_finish_reason_is_an_error_on_both_pat
 
 # -- the provider port ----------------------------------------------------------
 
+@pytest.mark.parametrize("limit", [None, CAP], ids=["a-turns-no-limit", "a-small-requests-limit"])
 @pytest.mark.parametrize("field", ["reasoning_content", "reasoning"])
-def test_an_openai_compatible_turn_carries_its_finish_reason_and_its_thinking_on_both_paths(model_server, field):
+def test_an_openai_compatible_turn_carries_its_finish_reason_and_its_thinking_on_both_paths(
+        model_server, field, limit):
     """Through the SDK itself: a streamed turn writes how it ended into the
     dict its caller hands it, and a whole one into its turn, the thinking
-    never read as reply text. Both say the cap the request carried."""
+    never read as reply text. Both say the limit the request carried, and
+    none when it carried none, as a turn's request does."""
     server = model_server(_Reply(_thinking(THINKING, field) + _content(SO_FAR), "length"),
-                          _Reply(_thinking(THINKING, field) + _content(SO_FAR), "length"))
+                          _Reply(_thinking(THINKING, field) + _content(SO_FAR), "length"), limits=[CAP])
     messages = [{"role": "user", "content": MESSAGE}]
     finish: dict = {}
-    events = _outcome(lambda: list(providers.stream_chat_turn(server.config(), messages, CAP, finish=finish)))
-    assert finish == {"reason": "length", "thinking": True, "limit": CAP}, (
+    events = _outcome(lambda: list(providers.stream_chat_turn(server.config(), messages, limit, finish=finish)))
+    named = {} if limit is None else {"limit": limit}
+    assert finish == {"reason": "length", "thinking": True, **named}, (
         f"the stream ended with {events!r}, finish {finish!r}")
     assert events == SO_FAR
-    turn = _outcome(lambda: providers.run_chat_turn(server.config(), messages, CAP))
+    turn = _outcome(lambda: providers.run_chat_turn(server.config(), messages, limit))
     assert (getattr(turn, "text", None), getattr(turn, "stop_reason", None), getattr(turn, "thinking", None),
-            getattr(turn, "output_limit", None)) == ("".join(SO_FAR), "length", True, CAP), repr(turn)
+            getattr(turn, "output_limit", None)) == ("".join(SO_FAR), "length", True, limit), repr(turn)
+    assert [asked.get("max_tokens") for asked in server.requests] == [limit, limit]
 
 
-def test_anthropic_names_the_cap_on_both_paths(monkeypatch):
+@pytest.mark.parametrize("limit", [CAP, None], ids=["a-small-requests-limit", "a-turns-no-limit"])
+def test_anthropic_names_the_cut_and_its_limit_on_both_paths(monkeypatch, limit):
     """Anthropic's ``max_tokens``: the whole turn carried it; the streamed
-    one now writes it too, read off the stream's final message."""
+    one now writes it too, read off the stream's final message. A request
+    that asks for no limit, as a turn's does, carries its model's longest
+    reply as the Models API lists it, is streamed on both paths, and both
+    name that limit."""
     final = types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text="par")], usage=None,
                                   stop_reason="max_tokens")
+    sent: list = []
 
     class _Stream:
-        text_stream = iter(["par"])
+        def __init__(self, **kwargs):
+            sent.append(("stream", kwargs["max_tokens"]))
+            self.text_stream = iter(["par"])
 
         def __enter__(self):
             return self
@@ -450,27 +526,45 @@ def test_anthropic_names_the_cap_on_both_paths(monkeypatch):
         def get_final_message(self):
             return final
 
-    messages = types.SimpleNamespace(create=lambda **kwargs: final, stream=lambda **kwargs: _Stream())
-    fake = types.SimpleNamespace(Anthropic=lambda **kwargs: types.SimpleNamespace(messages=messages),
-                                 NOT_GIVEN="NG")
+    def _create(**kwargs):
+        sent.append(("create", kwargs["max_tokens"]))
+        return final
+
+    messages = types.SimpleNamespace(create=_create, stream=_Stream)
+    models = types.SimpleNamespace(retrieve=lambda model, **kwargs: types.SimpleNamespace(id=model, max_tokens=LISTED))
+
+    def _client(**kwargs):
+        client = types.SimpleNamespace(messages=messages, models=models)
+        # The model's longest reply is looked up on a copy of the turn's client.
+        client.with_options = lambda **settings: client
+        return client
+
+    fake = types.SimpleNamespace(Anthropic=_client, NOT_GIVEN="NG")
     monkeypatch.setitem(sys.modules, "anthropic", fake)
     cfg = ProviderConfig(api_key="k", api_type="anthropic", base_url="", model="m")
     asked = [{"role": "user", "content": MESSAGE}]
-    assert providers.run_chat_turn(cfg, asked, CAP).stop_reason == "max_tokens"
+    carried = limit or LISTED
+    turn = providers.run_chat_turn(cfg, asked, limit)
+    assert (turn.stop_reason, turn.cut_at) == ("max_tokens", carried), turn
     finish: dict = {}
-    events = _outcome(lambda: list(providers.stream_chat_turn(cfg, asked, CAP, finish=finish)))
-    assert (events, finish.get("reason")) == (["par"], "max_tokens"), finish
+    events = _outcome(lambda: list(providers.stream_chat_turn(cfg, asked, limit, finish=finish)))
+    assert (events, finish.get("reason"), finish.get("limit")) == (["par"], "max_tokens", carried), finish
+    assert sent == [("stream" if limit is None else "create", carried), ("stream", carried)], sent
 
 
-def test_gemini_names_the_cap_on_both_paths(monkeypatch):
+@pytest.mark.parametrize("limit", [CAP, None], ids=["a-small-requests-limit", "a-turns-no-limit"])
+def test_gemini_names_the_cut_on_both_paths(monkeypatch, limit):
     """Gemini's ``MAX_TOKENS``, by the finish reason's name: no Gemini turn
     carried a stop reason at all. Gemini's own SDK reads the replies, over a
     mock transport (``_support/gemini_transport.py``); a streamed reply names
-    its finish reason in its last chunk alone."""
+    its finish reason in its last chunk alone. A request that asks for no
+    limit, as a turn's does, sends none."""
     from utk_curio.backend.tests._support import gemini_transport as gemini
 
+    sent: list = []
+
     def _answer(request):
-        assert gemini.body(request)["generationConfig"]["maxOutputTokens"] == CAP
+        sent.append((gemini.body(request).get("generationConfig") or {}).get("maxOutputTokens"))
         if gemini.streamed(request):
             return gemini.stream_of(gemini.reply({"text": "pa"}, finish=None),
                                     gemini.reply({"text": "r"}, finish="MAX_TOKENS"))
@@ -479,23 +573,26 @@ def test_gemini_names_the_cap_on_both_paths(monkeypatch):
     gemini.send_to(monkeypatch, _answer)
     cfg = ProviderConfig(api_key="k", api_type="gemini", base_url="", model="m")
     asked = [{"role": "user", "content": MESSAGE}]
-    turn = providers.run_chat_turn(cfg, asked, CAP)
+    turn = providers.run_chat_turn(cfg, asked, limit)
     assert (turn.text, turn.stop_reason) == ("par", "MAX_TOKENS")
     finish: dict = {}
-    events = _outcome(lambda: list(providers.stream_chat_turn(cfg, asked, CAP, finish=finish)))
+    events = _outcome(lambda: list(providers.stream_chat_turn(cfg, asked, limit, finish=finish)))
     assert (events, finish.get("reason")) == (["pa", "r"], "MAX_TOKENS"), finish
+    assert sent == [limit, limit], sent
 
 
-# -- a delegate the cap cut -----------------------------------------------------
+# -- a delegate its server cut --------------------------------------------------
 
-@pytest.mark.parametrize("stop_reason", ["length", "max_tokens", "MAX_TOKENS"],
+@pytest.mark.parametrize("stop_reason, limit", [("length", None), ("max_tokens", LISTED), ("MAX_TOKENS", None)],
                          ids=["openai-compatible", "anthropic", "gemini"])
-def test_a_delegate_the_cap_cut_fails_and_lands_none_of_its_code(
-        client, user_and_token, tmp_curio, monkeypatch, stop_reason):
+def test_a_delegate_its_server_cut_fails_and_lands_none_of_its_code(
+        client, user_and_token, tmp_curio, monkeypatch, stop_reason, limit):
     """The Node Builder, attached to node n1, hands n1's code to its content
-    mode, whose model stops at the cap after a line that parses. That code
+    mode, whose model's server stops it after a line that parses. That code
     used to land in n1 as if whole. Now the delegate fails with the reason, n1
-    keeps its code, and the run carries on to its answer."""
+    keeps its code, and the run carries on to its answer. The reason names
+    the limit only when the request carried one, as an Anthropic request
+    carries its model's longest reply."""
     from utk_curio.backend.app.projects import storage as projects_storage
     from utk_curio.backend.tests.test_agents import test_delegation as delegation_tests
 
@@ -503,7 +600,7 @@ def test_a_delegate_the_cap_cut_fails_and_lands_none_of_its_code(
     project_id = delegation_tests._project(client, token)
     _, calls = delegation_tests._setup(client, token, project_id, monkeypatch, replies=[
         delegation_tests._delegate_tail(),
-        ChatTurn(text="print('fixed')\n", stop_reason=stop_reason),
+        ChatTurn(text="print('fixed')\n", stop_reason=stop_reason, output_limit=limit),
         "The code was cut off.",
     ])
     attachment_id = client.post(
@@ -513,10 +610,11 @@ def test_a_delegate_the_cap_cut_fails_and_lands_none_of_its_code(
     body = delegation_tests._run(client, token, project_id, attachment_id, message="fix the print").get_json()
     spec = projects_storage.read_spec(_user_dir_key(user), project_id)
     code = next(node for node in spec["dataflow"]["nodes"] if node["id"] == "n1")["content"]
-    assert code == "print(1)", f"the code the cap cut landed in n1: {code!r}"
+    assert code == "print(1)", f"the code its server cut landed in n1: {code!r}"
     assert not [part for part in body["content"] if part["type"] == "change"]
     entry = next(part for part in body["content"] if part["type"] == "delegation")
-    cut = _message("delegate.cut-at-output-limit", coord=delegation_tests.NB, limit=LIMIT)
+    cut = (_message("delegate.cut-by-server", coord=delegation_tests.NB) if limit is None
+           else _message("delegate.cut-at-output-limit", coord=delegation_tests.NB, limit=f"{limit:,}"))
     assert (entry["status"], entry["summary"]) == ("failed", cut), entry
     assert cut in calls[2][-1]["content"]
     assert body["reply"] == "The code was cut off."
@@ -525,12 +623,47 @@ def test_a_delegate_the_cap_cut_fails_and_lands_none_of_its_code(
     assert (child["status"], child.get("cutAtOutputLimit")) == ("error", True)
 
 
-def test_a_solve_round_the_cap_cut_stops_with_the_reason_and_runs_none_of_it(
+def test_a_delegate_its_server_cut_while_it_still_thought_names_the_limit_its_request_carried(
         client, user_and_token, tmp_curio, monkeypatch):
-    """Solve this node, on an empty node: its content mode's model stops at
-    the cap after code that would run. That code used to run and land in the
-    node as if whole. Now the round stops with the reason as its generation
-    error, and the code never runs or lands."""
+    """The Node Builder hands n1's code to its content mode, whose request
+    carried a limit, as an Anthropic request carries its model's longest
+    reply, and whose server stopped the model there while it still thought,
+    before any code. The delegate fails saying so, with that limit, n1 keeps
+    its code, and the run carries on to its answer."""
+    from utk_curio.backend.app.projects import storage as projects_storage
+    from utk_curio.backend.tests.test_agents import test_delegation as delegation_tests
+
+    user, token = user_and_token
+    project_id = delegation_tests._project(client, token)
+    _, calls = delegation_tests._setup(client, token, project_id, monkeypatch, replies=[
+        delegation_tests._delegate_tail(),
+        ChatTurn(text="", stop_reason="max_tokens", thinking=True, output_limit=LISTED),
+        "The code was cut off.",
+    ])
+    attachment_id = client.post(
+        f"/api/agents/projects/{project_id}/attachments",
+        json={"coord": delegation_tests.NB, "target": {"kind": "node", "targetId": "n1"}}, headers=_auth(token),
+    ).get_json()["attachmentId"]
+    body = delegation_tests._run(client, token, project_id, attachment_id, message="fix the print").get_json()
+    spec = projects_storage.read_spec(_user_dir_key(user), project_id)
+    code = next(node for node in spec["dataflow"]["nodes"] if node["id"] == "n1")["content"]
+    assert code == "print(1)", f"n1 lost its code: {code!r}"
+    entry = next(part for part in body["content"] if part["type"] == "delegation")
+    cut = _message("delegate.cut-while-thinking", coord=delegation_tests.NB, limit=f"{LISTED:,}")
+    assert cut is not None and (entry["status"], entry["summary"]) == ("failed", cut), entry
+    assert cut in calls[2][-1]["content"]
+    assert body["reply"] == "The code was cut off."
+    saved = _last_turn(client, token, project_id, attachment_id)
+    (child,) = saved["execution"]["delegations"]
+    assert (child["status"], child.get("cutAtOutputLimit")) == ("error", True)
+
+
+def test_a_solve_round_its_server_cut_stops_with_the_reason_and_runs_none_of_it(
+        client, user_and_token, tmp_curio, monkeypatch):
+    """Solve this node, on an empty node: its content mode's model's server
+    stops it at its own limit after code that would run. That code used to
+    run and land in the node as if whole. Now the round stops with the reason
+    as its generation error, and the code never runs or lands."""
     from utk_curio.backend.app.agents.application.turns import titles
     from utk_curio.backend.tests.test_agents import test_verified_rounds as verified_rounds
 
@@ -547,19 +680,22 @@ def test_a_solve_round_the_cap_cut_stops_with_the_reason_and_runs_none_of_it(
 
     monkeypatch.setattr(providers, "run_chat_turn", _fake_run)
     done = harness._solve_node(client, token, ctx)[-1][1]
-    assert harness._content(ctx) == "", f"the code the cap cut landed in the node: {done!r}"
-    assert ctx["payloads"] == [], "the code the cap cut was run"
+    assert harness._content(ctx) == "", f"the code its server cut landed in the node: {done!r}"
+    assert ctx["payloads"] == [], "the code its server cut was run"
     assert (done.get("verdict"), done["attempts"][-1].get("kind")) == ("fail", "generation-error"), done
-    assert done["attempts"][-1]["detail"] == _message("delegate.cut-at-output-limit", coord=harness.NB, limit=LIMIT)
+    assert done["attempts"][-1]["detail"] == _message("delegate.cut-by-server", coord=harness.NB)
 
 
 # -- the skill evaluations' grader ---------------------------------------------
 
-def test_a_grade_the_cap_cut_is_not_read_and_says_it_was_cut(
-        client, user_and_token, tmp_curio, tmp_path, monkeypatch):
-    """The grader stops at its output cap inside its JSON, on every try. The
-    grade said the grader's reply was in the wrong shape; it says the reply
-    was cut off at the grader's limit."""
+@pytest.mark.parametrize("stop_reason, limit", [("length", None), ("max_tokens", LISTED)],
+                         ids=["no-limit", "an-anthropic-models-longest-reply"])
+def test_a_grade_its_server_cut_is_not_read_and_says_it_was_cut(
+        client, user_and_token, tmp_curio, tmp_path, monkeypatch, stop_reason, limit):
+    """The grader's server stops it inside its JSON, on every try. The grade
+    said the grader's reply was in the wrong shape; it says the grader's
+    server cut the reply off, at the limit the request carried when it
+    carried one. The grader is asked with no output limit of its own."""
     from utk_curio.backend.app.agents.evaluation import skill_evals
     from utk_curio.tools import skill_eval_worker
 
@@ -568,7 +704,7 @@ def test_a_grade_the_cap_cut_is_not_read_and_says_it_was_cut(
     def _fake_run(config, messages, max_output_tokens=None, usage_out=None, **kwargs):
         asked.append(max_output_tokens)
         return ChatTurn(text='{"assertion_results": [{"text": "J and K", "passed": true, "evidence": "The rep',
-                        stop_reason="length")
+                        stop_reason=stop_reason, output_limit=limit)
 
     monkeypatch.setattr(providers, "run_chat_turn", _fake_run)
     user, _ = user_and_token
@@ -580,10 +716,10 @@ def test_a_grade_the_cap_cut_is_not_read_and_says_it_was_cut(
                             condition=skill_evals.WITH_SKILL, run=1, message=MESSAGE, context=context, case=3,
                             assertions=("The answer adds J and K to the rows of the loading node.",))
     grading = _outcome(lambda: worker._grade(task, {"reply": "J and K go in the rows."}, {"changed": {}}))
-    limit = f"{skill_eval_worker.GRADER_MAX_TOKENS:,}"
+    where = "its own limit" if limit is None else f"its limit of {limit:,} tokens"
     assert isinstance(grading, dict) and grading.get("error") == (
-        f"its reply was cut off at the grader's output limit of {limit} tokens"), grading
-    assert asked == [skill_eval_worker.GRADER_MAX_TOKENS] * skill_eval_worker.GRADER_ATTEMPTS
+        f"its reply was cut off: the grader's server stopped it at {where}"), grading
+    assert asked == [None] * skill_eval_worker.GRADER_ATTEMPTS
 
 
 #: The test case whose grade the live run of 11-03 lost in three runs of six:
@@ -640,17 +776,18 @@ def _grader_on(server, monkeypatch, tmp_path):
     return worker
 
 
-def test_a_grader_that_thinks_as_long_as_a_turn_may_still_writes_its_whole_grade(
+def test_a_grader_that_thinks_as_long_as_a_turn_could_still_writes_its_whole_grade(
         thinking_model, monkeypatch, tmp_path):
     """On 11-03 gemma4 never graded three of the six runs of scenarios' case 2:
     each of their nine tries ran 39 to 42 s, the grader's 2,048 tokens at its
     server's pace, and was cut there, though a whole grade of the case's four
     results is under about 500 tokens. The model thinks before it answers, and
-    its server counts the thinking against the cap: in 4 of the 24 runs of
-    scenarios that day, a chat turn spent its whole 4,096 tokens thinking.
-    Here the grader thinks as long as a turn's whole cap, then writes its
-    grade: it was cut on every try; it is graded on the first, each assertion
-    with its evidence, and the grade says what the grader spent."""
+    its server counts the thinking against the request's limit: in 4 of the
+    24 runs of scenarios that day, a chat turn spent its whole 4,096 tokens
+    thinking. Here the grader thinks those 4,096 tokens, then writes its
+    grade: it was cut on every try; asked with no limit, it is graded on the
+    first, each assertion with its evidence, and the grade says what the
+    grader spent."""
     from utk_curio.backend.app.agents.evaluation import skill_evals
 
     task = _graded_task(skill_evals)
@@ -664,6 +801,7 @@ def test_a_grader_that_thinks_as_long_as_a_turn_may_still_writes_its_whole_grade
     assert [(item["text"], item["passed"], item["evidence"]) for item in results] == [
         (text, passed, evidence) for text, (passed, evidence) in zip(task.assertions, GRADED)]
     assert len(server.requests) == 1, f"the grader was asked {len(server.requests)} times"
+    assert "max_tokens" not in server.requests[0], server.requests[0]
     assert grading["grader"] == {"model": "test-model", "attempts": 1, "inputTokens": PROMPT_TOKENS,
                                  "outputTokens": CAP + _ThinkingModel.tokens_of(grade), "thinking": True}
 
@@ -672,8 +810,8 @@ def test_a_grader_that_thinks_three_turns_long_still_writes_its_whole_grade(
         thinking_model, monkeypatch, tmp_path):
     """On 11-05 Qwen3.8-27B, the benchmark's grader, thought past 8,192 tokens
     on one grade in each of two runs, and each grade was lost on all three
-    tries. Here the grader thinks for three of a turn's whole caps, then writes
-    its grade: it is graded on the first try."""
+    tries. Here the grader thinks three times the 4,096 tokens a turn could
+    then, then writes its grade: it is graded on the first try."""
     from utk_curio.backend.app.agents.evaluation import skill_evals
 
     task = _graded_task(skill_evals)
@@ -687,20 +825,22 @@ def test_a_grader_that_thinks_three_turns_long_still_writes_its_whole_grade(
 
 
 def test_a_grade_cut_while_the_grader_still_thinks_says_so(thinking_model, monkeypatch, tmp_path):
-    """The grader thinks past its whole cap on every try. The grade said only
-    that its reply was cut; it says the grader spent all of the cap thinking,
-    before it wrote any of its grade, and what its last try spent."""
+    """The grader thinks past its server's own limit on every try. The grade
+    said only that its reply was cut; it says the grader was still thinking
+    when its server stopped it, before it wrote any of its grade, and what
+    its last try spent. The grader asked for no limit, so the grade names
+    none."""
     from utk_curio.backend.app.agents.evaluation import skill_evals
     from utk_curio.tools import skill_eval_worker
 
     task = _graded_task(skill_evals)
-    cap = skill_eval_worker.GRADER_MAX_TOKENS
-    server = thinking_model(thinking=10 * cap, reply=_whole_grade(task))
+    server = thinking_model(thinking=10 * CAP, reply=_whole_grade(task), limit=CAP)
     worker = _grader_on(server, monkeypatch, tmp_path)
     grading = _outcome(lambda: worker._grade(task, {"reply": GRADED_REPLY}, GRADED_CHANGES))
     assert isinstance(grading, dict) and grading.get("error") == (
-        f"its reply was cut off at the grader's output limit of {cap:,} tokens, "
-        "all of them spent thinking, before it wrote its grade"), grading
+        "its reply was cut off: the grader's server stopped it at its own limit, "
+        "while it was still thinking, before it wrote its grade"), grading
     assert len(server.requests) == skill_eval_worker.GRADER_ATTEMPTS
+    assert [asked.get("max_tokens") for asked in server.requests] == [None] * skill_eval_worker.GRADER_ATTEMPTS
     assert grading["grader"] == {"model": "test-model", "attempts": skill_eval_worker.GRADER_ATTEMPTS,
-                                 "inputTokens": PROMPT_TOKENS, "outputTokens": cap, "thinking": True}
+                                 "inputTokens": PROMPT_TOKENS, "outputTokens": CAP, "thinking": True}

@@ -231,8 +231,9 @@ def test_a_later_sweep_opens_an_account_handed_over_after_the_start(tmp_path, mo
 def test_a_sweep_names_no_account_while_the_starts_look_still_looks(tmp_path, monkeypatch, caplog):
     """While the start's look still runs, looking every few seconds for the
     accounts the sandbox's start hands over, a round of the kept outputs'
-    sweep names no account that waits in the log; once that look is over, a
-    round looks again and names each account that still waits, with why."""
+    sweep does not look, and names no account that waits in the log; once
+    that look is over, a round looks again and names each account that still
+    waits, with why."""
     import threading
 
     from utk_curio.backend.app.datasets.install import media_grants
@@ -243,6 +244,14 @@ def test_a_sweep_names_no_account_while_the_starts_look_still_looks(tmp_path, mo
     starts_look = threading.Thread(target=over.wait, name="the start's look", daemon=True)
     starts_look.start()
     monkeypatch.setattr(media_grants, "_thread", starts_look)
+    looks = []
+    look = media_grants._look
+
+    def looking():
+        looks.append(starts_look.is_alive())
+        return look()
+
+    monkeypatch.setattr(media_grants, "_look", looking)
 
     try:
         with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
@@ -251,10 +260,12 @@ def test_a_sweep_names_no_account_while_the_starts_look_still_looks(tmp_path, mo
         over.set()
         starts_look.join()
 
+    assert looks == [], "a round looked while the start's look still looked"
     assert "account(s) 41 record" not in caplog.text, caplog.text
     assert _owner_and_mode(run) == (*execution, 0o700)
 
     with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
         media_grants.open_saved_outputs_quietly()
 
+    assert looks == [False], "a round did not look once the start's look was over"
     assert "account(s) 41 record" in caplog.text and media_grants.NOT_HANDED_OVER in caplog.text, caplog.text

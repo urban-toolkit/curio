@@ -24,6 +24,7 @@ from utk_curio.backend.app.agents.application.turns import titles
 from utk_curio.backend.app.agents.infrastructure import providers
 from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED, after_the_plan
 from utk_curio.backend.tests._support.short_keys import CUT_FORMS
 from utk_curio.backend.tests.test_agents._solve_session import _bound_session_by_passes, _on_a_loaded_runner
 from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_proposals
@@ -1866,6 +1867,8 @@ class TestValidateNodeCarriesDatasetPaths:
         def _fake_run(config, messages, **kwargs):
             if messages and messages[0].get("content") == titles.title_prompt():
                 return "Title"
+            if after_the_plan(messages):
+                return PLAN_LANDED  # the plan landed: its result is answered
             calls.append(messages)
             return replies[min(len(calls) - 1, len(replies) - 1)]
 
@@ -1954,6 +1957,8 @@ class TestVerifiedSolve:
         def _fake_run(config, messages, **kwargs):
             if messages and messages[0].get("content") == titles.title_prompt():
                 return "Title"
+            if after_the_plan(messages):
+                return PLAN_LANDED  # the plan landed: its result is answered
             calls.append(messages)
             frame = messages[-1].get("content") or ""
             if "[delegated task" not in frame:
@@ -3642,6 +3647,8 @@ class TestASolveNamesTheNodeAsItsCanvasDoes:
         def _fake_run(config, messages, **kwargs):
             if messages and messages[0].get("content") == titles.title_prompt():
                 return "Title"
+            if after_the_plan(messages):
+                return PLAN_LANDED  # the plan landed: its result is answered
             calls.append(messages)
             return replies[min(len(calls) - 1, len(replies) - 1)]
 

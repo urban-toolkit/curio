@@ -36,6 +36,8 @@ from playwright.sync_api import expect
 
 import pytest
 
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED
+
 from .utils import (
     api_json,
     dismiss_toasts,
@@ -150,10 +152,11 @@ def test_the_builders_chat_holds_the_loaders_candidates_and_its_pick_builds_the_
     api_json(f"{agents}/install", token, method="POST", payload={"coord": DFB_COORD})
     builder = api_json(f"{agents}/attachments", token, method="POST",
                        payload={"coord": DFB_COORD, "target": {"kind": "canvas"}})["attachmentId"]
-    # Every call in order: the plan, the conversation's title, the loader's
-    # builder, the Finder, and the loader's builder again once the source is
-    # picked.
-    script_agent_replies(current_server, PLAN_REPLY, TITLE, DECLINE, CANDIDATES, LOADER, dataflow=project_id)
+    # Every call in order: the plan, the Builder's answer once the plan's
+    # result came back, the conversation's title, the loader's builder, the
+    # Finder, and the loader's builder again once the source is picked.
+    script_agent_replies(current_server, PLAN_REPLY, PLAN_LANDED, TITLE, DECLINE, CANDIDATES, LOADER,
+                         dataflow=project_id)
 
     page.goto(f"{app_frontend.base_url}/dataflow/{project_id}", timeout=120000)
     page.wait_for_url(f"**/dataflow/{project_id}", timeout=20000)

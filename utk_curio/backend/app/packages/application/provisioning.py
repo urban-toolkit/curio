@@ -216,9 +216,10 @@ def provision_user_node_deps(
     with nothing at all if that run failed offline.
 
     So the probe and the versions decide the work: only names that cannot
-    already be imported from the tree, and names imported at a version their
-    range does not accept, are handed to pip, which installs into the tree
-    only what neither the tree nor the image holds at an accepted version
+    already be imported from the tree, names imported at a version their
+    range does not accept, and every name whose check could not run or gave
+    no answer, are handed to pip, which installs into the tree only what
+    neither the tree nor the image holds at an accepted version
     (``pip_runner.install_python_deps_to_target`` *in_front*). That is also
     what keeps a re-install of an already-satisfied package from making pip
     rewrite a tree it is happy with.
@@ -235,8 +236,15 @@ def provision_user_node_deps(
     A check before the install that cannot run hands pip every library, and
     one that gives no answer for a library hands pip that library
     (:func:`_failures_before_an_install`).
+
+    A tree that cannot be made (``backend_runtime.make_user_node_overlay_dir``)
+    fails the install as pip failing does, ``PipInstallError``, so each
+    caller takes back what it did as it does for one.
     """
-    overlay = packages_backend_runtime.make_user_node_overlay_dir(user_key)
+    try:
+        overlay = packages_backend_runtime.make_user_node_overlay_dir(user_key)
+    except OSError as exc:
+        raise PipInstallError(f"the folder of this account's libraries could not be made: {exc}") from exc
     installed: list[str] = []
     with packages_pip_runner.for_account(user_key):
         with target_lock(user_key, NODE_OVERLAY_LOCK):

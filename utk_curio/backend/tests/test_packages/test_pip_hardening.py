@@ -24,7 +24,6 @@ boundary, not a syscall one, and it is worth being precise about that.
 from __future__ import annotations
 
 import os
-import sys
 
 import pytest
 
@@ -96,7 +95,7 @@ class TestTheBuildDropsPrivileges:
     def runs_on_posix(self):
         """Each test here runs on POSIX, where a build can switch accounts:
         anywhere else it fails, never skips."""
-        if sys.platform == "win32":
+        if os.name != "posix":
             pytest.fail("POSIX privilege model")
 
     def test_it_runs_as_the_execution_user_when_one_is_configured(

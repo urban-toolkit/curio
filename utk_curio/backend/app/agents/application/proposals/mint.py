@@ -25,6 +25,7 @@ from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_
 from utk_curio.backend.app.agents.application.proposals import acquire as agents_acquire
 from utk_curio.backend.app.agents.application.proposals import cards as agents_cards
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
+from utk_curio.backend.app.agents.application.proposals import duplicates as agents_duplicates
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application.proposals import store as agents_store
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates
@@ -554,6 +555,8 @@ def _mint_proposal(
         return _mint_node_settings_write(user_key, project_id, loop_ctx, req)
     if tool == "node.create":
         return _mint_node_create(user_key, project_id, loop_ctx, req)
+    if tool == agents_duplicates.TOOL:
+        return agents_duplicates.mint(user_key, project_id, loop_ctx, req)
     if tool == "dataset.install":
         return _mint_dataset_install(user_key, project_id, loop_ctx, req)
     if tool == "discovery.acquire":
@@ -738,6 +741,26 @@ def _mint_node_content_write(
 _SETTING_PARAMS = ("dataPool", "simpleVis", "widgets")
 
 
+def _settable_widgets(user_key: str, project_id: str, node: dict) -> tuple[dict | None, str, list, list]:
+    """What a change of the saved *node*'s widget values is judged by, as its
+    Widgets tab judges one: its template's entry, its label, the widgets it
+    holds, and the widgets a value may be set on. A node with neither code
+    nor a spec, a Simple View, is set through its template's widgets, which
+    its body reads: one saved before its template declared one shows the
+    template's, which the change gives it. ``node.settings.write`` and
+    ``scenario.duplicate``'s values are judged by it."""
+    from utk_curio.backend.app.packages import service as packages_services
+
+    entry, _err = packages_services.resolve_template(user_key, project_id, node.get("type"))
+    label = (entry or {}).get("label") or node.get("type")
+    metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
+    held = normalize_widgets(metadata.get("widgets"))
+    widgets = held
+    if entry and entry.get("contentKind") not in widget_grammar.PLACES_WIDGETS:
+        widgets = widget_grammar.with_declared(held, _declared_widgets(user_key, project_id, entry))
+    return entry, label, held, widgets
+
+
 def _mint_node_settings_write(
     user_key: str, project_id: str, loop_ctx: dict, req: dict
 ) -> tuple[str, str, dict | None]:
@@ -770,22 +793,14 @@ def _mint_node_settings_write(
         return "refused", agent_text.message("tools.node-not-in-spec", node_id=repr(node_id)), None
     from utk_curio.backend.app.packages import service as packages_services
 
-    entry, _err = packages_services.resolve_template(user_key, project_id, node.get("type"))
-    label = (entry or {}).get("label") or node.get("type")
+    entry, label, held, widgets = _settable_widgets(user_key, project_id, node)
     metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
     # Each setting by its node's rule, on a node whose template keeps it.
     change, problems = node_settings.parse_change(params, "params")
     if change:
         behavior = packages_services.template_behavior(user_key, project_id, node.get("type"))
         problems += node_settings.template_problems(change, behavior, label, lambda key: f"params.{key}")
-    # Each value by its widget's rule, as the Widgets tab takes it. A node
-    # with neither code nor a spec, a Simple View, is set through its
-    # template's widgets, which its body reads: one saved before its template
-    # declared one shows the template's, which the change gives it.
-    held = normalize_widgets(metadata.get("widgets"))
-    widgets = held
-    if entry and entry.get("contentKind") not in widget_grammar.PLACES_WIDGETS:
-        widgets = widget_grammar.with_declared(held, _declared_widgets(user_key, project_id, entry))
+    # Each value by its widget's rule, as the Widgets tab takes it.
     values, widget_problems = widget_grammar.parse_values(params.get("widgets"), widgets, "params.widgets", label)
     problems += widget_problems
     if problems:

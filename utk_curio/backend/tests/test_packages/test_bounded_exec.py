@@ -218,6 +218,11 @@ def _assert_the_command_never_started(out, drop):
     )
     assert out.stderr.count("\n") == 1 and out.stderr.endswith("\n"), out.stderr
     assert f"could not switch to its account, uid {drop[0]} and gid {drop[1]}" in out.stderr, out.stderr
+    assert re.fullmatch(
+        re.escape(f"Curio did not start the command: it could not switch to its account, uid {drop[0]} and gid {drop[1]} (")
+        + r"[^\n]+\)\n",
+        out.stderr,
+    ), out.stderr
 
 
 def test_a_drop_that_cannot_be_made_runs_nothing(execution_account):
@@ -266,6 +271,11 @@ def test_a_limit_that_cannot_be_set_before_a_drop_runs_nothing(execution_account
     )
     assert out.stderr.count("\n") == 1 and out.stderr.endswith("\n"), out.stderr
     assert f"could not set its limit RLIMIT_NOFILE to {beyond}" in out.stderr, out.stderr
+    assert re.fullmatch(
+        re.escape(f"Curio did not start the command: it could not set its limit RLIMIT_NOFILE to {beyond} (")
+        + r"[^\n]+\)\n",
+        out.stderr,
+    ), out.stderr
 
     unswitched = _run(PRINTS_ITS_IDS, {"rlimits": [[resource.RLIMIT_NOFILE, beyond]]})
     assert unswitched.returncode == 0, unswitched.stderr

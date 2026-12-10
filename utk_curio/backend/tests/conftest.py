@@ -206,6 +206,62 @@ def _no_open_dataflow_docs(monkeypatch):
     dataflow_docs.reset_for_tests()
 
 
+#: How long an agent's chat turn may go on in a test, in seconds: its clock
+#: (``policy.TURN_DEADLINE_S``, 15 minutes) passes in this time, long enough
+#: for a turn that does real work, a delegate's sandbox run among it, on a
+#: loaded runner.
+TEST_TURN_S = 60
+
+
+@pytest.fixture(autouse=True)
+def _a_turn_clock_of_seconds(monkeypatch):
+    """Every chat turn's clock runs fast, so its 15 minutes pass in
+    :data:`TEST_TURN_S` seconds, and a turn that ends on its clock fails its
+    test.
+
+    A turn goes on until its model answers with no call (``turn_loop``, "What
+    ends a turn"), so a scripted model that never answers, nor stops
+    changing something, runs a turn to its clock. On the real clock that
+    took a test 15 minutes and a CI step past its limit, and the test passed.
+    Here such a turn ends in seconds, and the test says so. A test of the
+    clock itself sets its own (``policy._turn_clock``), which this leaves to
+    it: the turns that end on that clock are its own. The deadline itself,
+    and the record's pin of it, stay as they are.
+    """
+    import time
+
+    try:
+        from utk_curio.backend.app.agents.application.turns import policy, turn_loop
+    except ImportError:  # a checkout without the agents' turn clock has none to run fast
+        yield
+        return
+    if not hasattr(policy, "_turn_clock") or not hasattr(turn_loop.AttachmentTurn, "_end"):
+        yield
+        return
+    pace = policy.TURN_DEADLINE_S / TEST_TURN_S
+
+    def _fast() -> float:
+        return time.monotonic() * pace
+
+    ended: list[str] = []
+    end = turn_loop.AttachmentTurn._end
+
+    def _end(turn, why, line):
+        if why == "clock" and policy._turn_clock is _fast:
+            ended.append(f"{turn.coord} after {turn.replies} replies")
+        return end(turn, why, line)
+
+    monkeypatch.setattr(policy, "_turn_clock", _fast)
+    monkeypatch.setattr(turn_loop.AttachmentTurn, "_end", _end)
+    yield
+    if ended:
+        pytest.fail(
+            f"a chat turn ran until its clock ({', '.join(ended)}): its scripted model never "
+            f"answered with no call, nor stopped changing something; script its answer",
+            pytrace=False,
+        )
+
+
 @pytest.fixture()
 def node_code_runs_as(monkeypatch):
     """``node_code_runs_as(uid)``: from then on, node code runs confined

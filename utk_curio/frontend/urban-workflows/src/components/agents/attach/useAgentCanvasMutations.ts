@@ -143,9 +143,26 @@ export function useAgentCanvasMutations(): void {
     }
   };
 
-  // #662: scenarios the apply saved join the canvas's, which a save writes.
-  const joinSaved = (saved: Scenario[] | undefined) => {
-    if (saved?.length) setScenarios(joinScenarios(scenarios, saved));
+  // #662: scenarios the apply saved join the canvas's, which a save writes;
+  // one the canvas holds already takes the saved one's place. An Undo's
+  // scenarios leave (*removed*), in the same write. Outcomes lists by id
+  // (*outcomes*) each go to the canvas's scenario of that id, which keeps
+  // the rest, a name given here that no save wrote yet among it: a list a
+  // plan's step filled or cut, or the lists the Undo of a plan that changed
+  // only such lists gives back. A change that saves none, takes none away and
+  // gives no list leaves the canvas's scenarios unread, and a context that
+  // holds none (a canvas whose operations are stood in for) reads as none.
+  const joinSaved = (saved: Scenario[] | undefined, removed?: string[], outcomes?: Record<string, string[]>) => {
+    const lists = new Map(Object.entries(outcomes ?? {}).filter(([, list]) => Array.isArray(list)));
+    if (!saved?.length && !removed?.length && !lists.size) return;
+    const held = scenarios ?? [];
+    const gone = new Set(removed ?? []);
+    if (!saved?.length && !held.some((s) => gone.has(s.id) || lists.has(s.id))) return;
+    setScenarios(
+      joinScenarios(held, saved ?? [])
+        .filter((s) => !gone.has(s.id))
+        .map((s) => (lists.has(s.id) ? { ...s, outcomes: [...lists.get(s.id)!] } : s)),
+    );
   };
 
   // The goal the plan gave a dataflow that had none, or the one its Undo put
@@ -205,12 +222,13 @@ export function useAgentCanvasMutations(): void {
       return;
     }
     if (mutation.kind === "plan-removals") {
-      // A node an agent added, undone: it leaves with its connections.
-      // Nothing to insert, no fit.
+      // A node an agent added, undone: it leaves with its connections. A
+      // scenario it copied leaves with its nodes. Nothing to insert, no fit.
       const key = `removals:${mutation.planId}`;
       if (processedRef.current.has(key)) return;
       processedRef.current.add(key);
       removeReviewed(new Set(getNodes().map((n) => n.id)), mutation.removedNodeIds, mutation.removedEdgeIds);
+      joinSaved(undefined, mutation.removedScenarioIds);
       return;
     }
     if (mutation.kind === "graph-created") {
@@ -237,7 +255,7 @@ export function useAgentCanvasMutations(): void {
       // canvas the doc binds connects the doc's new edges through onConnect,
       // which hands it over there.)
       handOverAlongEdges(added as never);
-      joinSaved(mutation.scenarios);
+      joinSaved(mutation.scenarios, mutation.removedScenarioIds, mutation.scenarioOutcomes);
       takeGoal(mutation.task, mutation.goalSet);
       window.setTimeout(
         () => fitViewWithMenuOffset(reactFlow, { duration: 400 }),

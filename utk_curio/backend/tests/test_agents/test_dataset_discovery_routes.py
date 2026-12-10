@@ -42,6 +42,7 @@ from utk_curio.backend.app.common import shared_budgets
 from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.backend.app.projects.services import _user_dir_key
 from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED, after_the_plan
 from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_proposals
 from utk_curio.backend.tests.test_agents.test_verified_rounds import TEMPLATES
 
@@ -138,6 +139,8 @@ class _Harness:
             self.model_calls.append(messages[-1].get("content") if messages else "")
             if messages and messages[0].get("content") == services_mod.title_prompt():
                 return "Title"
+            if after_the_plan(messages):
+                return PLAN_LANDED  # the plan landed: its result is answered
             frame = messages[-1].get("content") or ""
             if "[delegated task" not in frame:
                 return plan_reply

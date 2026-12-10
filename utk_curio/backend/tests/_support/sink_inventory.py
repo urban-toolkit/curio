@@ -74,7 +74,7 @@ CHOKES = {
 #: saved key or which choke feeds it.
 REASONS = {
     # agents/
-    ('agents/application/delegation.py', '_ask_child._ask', 'providers.run_chat_turn( child.config, [system_message, *turns], max_output_tokens=child.run_policy["max_output_tokens"], usage_out=usage_sink, thinking_tokens=child.run_policy["thinking_tokens"], **extra, )'):
+    ('agents/application/delegation.py', '_ask_child._ask', 'providers.run_chat_turn( child.config, [system_message, *turns], usage_out=usage_sink, **extra, )'):
         "sent through providers.run_chat_turn, a choke",
     ('agents/application/skill_lifecycle.py', '_zip_members', 'safe_archive.copy_member(archive, info, dest, budget)'):
         "unpacks a skill zip a person uploads, to read it; no agent or model text",
@@ -106,9 +106,9 @@ REASONS = {
         "sent through providers.run_chat_turn, a choke",
     ('agents/application/turns/turn_jobs.py', '_tell_chat_changed', '_chats_word.tell(project_id, attachment_id)'):
         "tells the editors' tabs a dataflow id and chat ids only",
-    ('agents/application/turns/turn_loop.py', 'AttachmentTurn._blocking_round', 'agents_providers.run_chat_turn( self.config, self.conversation.messages, max_output_tokens=self.run_policy["max_output_tokens"], usage_out=self.usage_sink, thinking_tokens=self.run_policy["thinking_tokens"], **self.offered, )'):
+    ('agents/application/turns/turn_loop.py', 'AttachmentTurn._blocking_round', 'agents_providers.run_chat_turn( self.config, self.conversation.messages, usage_out=self.usage_sink, **self.offered, )'):
         "sent through providers.run_chat_turn, a choke",
-    ('agents/application/turns/turn_loop.py', 'AttachmentTurn._streaming_round', 'agents_providers.stream_chat_turn( self.config, self.conversation.messages, max_output_tokens=self.run_policy["max_output_tokens"], usage_out=self.usage_sink, finish=finish, thinking_tokens=self.run_policy["thinking_tokens"], **self.offered, )'):
+    ('agents/application/turns/turn_loop.py', 'AttachmentTurn._streaming_round', 'agents_providers.stream_chat_turn( self.config, self.conversation.messages, usage_out=self.usage_sink, finish=finish, **self.offered, )'):
         "sent through providers.stream_chat_turn, a choke",
     ('agents/evaluation/export.py', 'write_jsonl', 'target.open("w", encoding="utf-8")'):
         "writes shipped prompt fixtures for agent_eval.py, an operator's tool",

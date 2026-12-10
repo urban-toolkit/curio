@@ -1,8 +1,8 @@
 """One chat turn on an attachment, as an object (memo dev/142, B3; re-derived on enh/agent-catalog).
 
 ``run_attachment`` and ``stream_attachment`` (memo dev/22) used to be two
-copies of the same bounded tool loop (memos dev/41/48) — one blocking, one
-streaming with dev/39's tail withholding — that drifted by a branch here and
+copies of the same tool loop (memos dev/41/48), one blocking, one
+streaming with dev/39's tail withholding, that drifted by a branch here and
 an event there. :class:`AttachmentTurn` is that loop once. Every turn runs as
 a job (``turn_jobs.py``) whose events reach the dataflow's room, so it always
 yields them (:meth:`_emit`). Its provider round is two methods with one result
@@ -11,9 +11,7 @@ it is written, and a blocking one (:meth:`_blocking_round`) for an ask whose
 answer waits for the whole turn, whose reply arrives with its ``done``.
 
 What a turn does: admission before dispatch (dev/40), the native-tools
-fallback to the fenced protocol, the round cap and the executions that spend
-no round, each up to its number a turn (skill reads, web reads that worked,
-parameter refusals, dev/105 D2), the plan and tool correction rounds (dev/54,
+fallback to the fenced protocol, the plan and tool correction rounds (dev/54,
 #245), delegate rounds with what the runtime makes of their success: code written, drafts,
 candidates, notes (dev/73/90/95/114), each change that lands as a ``change``
 event, settlement and the persisted exchange, the title, and
@@ -23,50 +21,78 @@ The rounds are the agent's work in the dataflow's room (:meth:`at_work`): it
 joins as they begin, with who asked and the skills its run holds, and leaves
 as they end, before the reply's settlement and its last events.
 
-A turn may be stopped (:class:`Stop`): it stops at its next step, between two
-pieces of the reply or before its next round, never in the middle of a tool's
-or a delegate's landing. What it said and landed until then stays, as a reply
-stopped by whoever stopped it.
+What ends a turn
+================
 
-A round whose model stopped at the output cap (``ChatTurn.cut_at_output_cap``)
-ends the turn the same way: what the model wrote stays, all but a block it
-began and did not close, and nothing that round asked for runs, since a call's
-arguments and a request's block are cut too. The reply then ends with a line
-that says it was cut at the cap (``turn.cut-at-output-limit``), or that the
-model spent the cap thinking, when its server streamed thinking and no reply
-came (``turn.cut-while-thinking``), and its record says ``cutAtOutputLimit``.
-Each round offers the run policy's room for thinking (``thinking_tokens``),
-which a model seen thinking gets on top of the cap (``providers``), so the
-line names the cap the round's request carried (``ChatTurn.output_limit``).
-A round whose server refused that room was asked without it, and the record
-says ``thinkingRoomRefused``.
+A turn runs until its model answers with no call: after each round (a call
+it ran, a plan block, a delegation, a correction) the model is asked again,
+every call offering the tools (``tool_choice`` auto), and no count of rounds
+ends it. A plan written as a block is answered as a native call of the plan
+is, its result in the conversation, on either protocol. Each other end keeps
+what the turn said and landed until then, adds its own line at the end of
+the reply, which later turns read with the rest of it, and is named in the
+record (``endedBy``, beside the model's replies, ``rounds``):
+
+- Stop (:class:`Stop`): someone asked the turn to stop. It stops at its next
+  step, between two pieces of the reply or before its next round, never in
+  the middle of a tool's or a delegate's landing, and a model call it waits
+  for, its own or a delegate's, whole or streamed, ends within seconds
+  (``providers.bounded``), the native-tools trial its preparation or a
+  delegate's asks among them, which then keeps no answer, so the next turn
+  asks again. Its record names who stopped it (``stoppedBy``).
+- The clock (``policy.TURN_DEADLINE_S``, 15 minutes from the turn's start,
+  its delegates' runs counted): the turn ends as at Stop, at its next step
+  or within seconds of a call it waits for, with ``turn.ended-at-deadline``.
+- Rounds that change nothing (``policy.UNCHANGED_ROUNDS``, 4 in a row): a
+  call refused (its grant, its params, a check), a call not run (the run's
+  web calls spent, ``tool_rounds.NotRun``), a call written as text, a request
+  or a plan the parser could not take, an empty reply, a call made again
+  with the result it had before (:meth:`AttachmentTurn._changed_by`), or a
+  change, a proposal or a delegation that succeeded asked for again with
+  nothing landed since, which is not made twice
+  (:meth:`AttachmentTurn._made_again`). Anything that landed, or a result
+  the turn had not had, begins the count again. The turn ends with
+  ``turn.ended-unchanged``.
+
+A plan its last rounds asked for again and could not make gets the card that
+says why, whether the turn ends on its answer, on rounds that changed
+nothing, on Stop or on its clock (:meth:`AttachmentTurn._plan_not_made`); a
+request its last rounds could not make gets its card when the turn ends on
+rounds that changed nothing.
+- The model's context window: when the server refuses a request as too long
+  for it (``providers.ContextWindowExceeded``), the results of the reads made
+  before the last round are left out, one line each that names the call and
+  says it can be made again (``_RunConversation.shrink``), and the request
+  is asked once more. A change's, a proposal's and a delegation's results
+  stay whole, and nothing is left out before such a refusal. Refused
+  again, or with nothing left to leave out, the turn ends with
+  ``turn.ended-context-full``.
+- The server's limit: a round whose server stopped the reply at its own
+  limit (``ChatTurn.cut_at_output_cap``). What the model wrote stays, all but
+  a block it began and did not close, and nothing that round asked for runs,
+  since a call's arguments and a request's block are cut too. The line says
+  the server stopped the reply (``turn.cut-by-server``), or the model while
+  it was still thinking, when its server streamed thinking and no reply came
+  (``turn.cut-while-thinking-by-server``), and names the limit when the
+  request carried one, as an Anthropic request carries its model's
+  (``ChatTurn.cut_at``: ``turn.cut-at-output-limit``,
+  ``turn.cut-while-thinking``); a reply that reached the end of the model's
+  context window says that (Anthropic's ``model_context_window_exceeded``,
+  ``turn.cut-at-context-window``). The record says ``cutAtOutputLimit``.
 
 A model may write a call as text in its own call syntax (OpenAI's harmony
 format, whose ``<|start|>``, ``<|message|>`` and ``<|call|>`` no answer holds),
-and its server then sends that text as the reply: muse-glimmer does when its
-last round offers it no call (``tool_choice`` none). Such a call is no text of
-the turn's. Both rounds leave it out from its header to the reply's end
-(:func:`_without_call_markup`), a stream shows no piece of it
-(:func:`_stream_without_call_markup`), and nothing runs it. When the last
-round offered the tools with no call (``tool_choice`` none), that round's call
-is asked once more, once a turn, with no tools at all, and its reply answers
-after the text before the call (:meth:`AttachmentTurn._asks_again`). Otherwise
-at the cap, and when that reply writes a call as text too, the call is dropped
-as a request the cap leaves is (:meth:`AttachmentTurn._dropped_at_the_cap`);
-below the cap it is corrected as a request block the parser could not take is.
-
-A last round's reply may also hold no text at all, only blank lines, the
-model's thinking having come apart from it: DeepSeek's did in 28 of its 486
-replies of the 11-24 skill evaluation, gemma4's in 19. A reply that holds only
-blank lines, or only blank lines before a call the turn can read, adds no text
-to the turn's, and such a last reply is asked once more the same way, the same
-once a turn, whether it held no call or a readable one the cap drops (a request
-block, or a call a server sends though the round offered none). A call the turn
-cannot read, sent though the round offered none, still ends it as before
-(:meth:`AttachmentTurn._native_call_request`). When the reply asked again
-holds no text either, or that call fails, the turn ends as a request the cap
-drops does: with the line that says the agent used its tool rounds before it
-could answer, when it has no other text.
+and its server then sends that text as the reply, as muse-glimmer's did when a
+round offered it no call. Such a call is no text of the turn's. Both rounds
+leave it out from its header to the reply's end (:func:`_without_call_markup`),
+a stream shows no piece of it (:func:`_stream_without_call_markup`), and
+nothing runs it: a run that may call tools is asked to make it as a call, a
+correction round, and a run that may not answers with the text before it. A
+reply with no call is the turn's answer, and an answer right after a plan's
+refusal comes with the plan's card, which says why the plan was not made. A
+reply that holds no text, no call and no part is no answer: it is a round
+that changed nothing, and the model is asked again with the same tools,
+after a line that says its reply was empty (``tool-round.empty-reply``).
 """
 
 from __future__ import annotations
@@ -78,7 +104,6 @@ import time
 import uuid
 from contextlib import ExitStack
 
-from utk_curio.backend.app.agents.application.tool_rounds import ParamRefusal
 from utk_curio.backend.app.agents.application.tool_rounds import _RunConversation
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import content
@@ -86,13 +111,13 @@ from utk_curio.backend.app.agents.domain import tool_names
 from utk_curio.backend.app.agents.domain.counts import count_label
 from utk_curio.backend.app.agents.infrastructure import provider_config
 from utk_curio.backend.app.agents.infrastructure.providers import ChatTurn
+from utk_curio.backend.app.agents.infrastructure.providers import ContextWindowExceeded
 from utk_curio.backend.app.agents.infrastructure.providers import NativeToolsRefused
 from utk_curio.backend.app.agents.infrastructure.providers import ToolCall
 from utk_curio.backend.app.agents.repositories import ledger
 from utk_curio.backend.app.agents.application import dataflow_block as agents_dataflow_block
 from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
-from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.solve import simulation as agents_simulation
@@ -106,24 +131,10 @@ from utk_curio.backend.app.agents.infrastructure import providers as agents_prov
 CONTINUE = "continue"
 BREAK = "break"
 
-#: The pin of a turn whose last round's call was asked once more with no tools
-#: (:meth:`AttachmentTurn._asks_again`). After a reply that wrote a call as
-#: text: ``answered``, or ``failed: <status>`` when that call raised, its HTTP
-#: status or else its error's class. After a reply that held no text, why
-#: (:data:`EMPTY_REPLY`, :data:`EMPTY_REPLY_WITH_A_CALL`), a comma, then how it
-#: went: ``answered`` when the reply asked again holds text, ``empty again``
-#: when it holds none either, or ``failed: <status>``.
-ASKED_AGAIN = "askedAgainWithoutTools"
-#: Why a last round's call was asked again when its reply held no text: it
-#: held no call either, or only a call the cap drops (a request block, or a
-#: call a server sends though the round offered none).
-EMPTY_REPLY = "empty reply"
-EMPTY_REPLY_WITH_A_CALL = "empty reply with a call"
-
 
 def _before_an_open_block(text: str) -> str:
     """*text* without a ```curio.v1 block it begins and never closes, which a
-    reply the output cap cut can end inside: such a block is half written, a
+    reply its server cut can end inside: such a block is half written, a
     request or a card that cannot be read, so it is no text to show. A block
     begins on a line of its own, as ``content.split_tail`` reads one."""
     at = text.rfind("\n" + content.TAIL_FENCE)
@@ -134,8 +145,8 @@ def _before_an_open_block(text: str) -> str:
 
 
 #: The tokens of a model's own call syntax, OpenAI's harmony format, which no
-#: answer holds. muse-glimmer's call written as text at the round cap holds
-#: them, 118 of its 486 replies in the 11-24 skill evaluation:
+#: answer holds. muse-glimmer's call written as text, in a round that offered
+#: it no call, holds them, 118 of its 486 replies in the 11-24 skill evaluation:
 #: ``<|start|>assistant to=node__read<|message|><atem:function_calls>...``, or
 #: the same from ``to=`` on.
 _CALL_TOKENS = ("<|start|>", "<|message|>", "<|call|>")
@@ -261,6 +272,8 @@ class AttachmentTurn:
 
     def __init__(self, user_key: str, project_id: str, attachment_id: str, message: str,
                  config, run_context, *, streaming: bool, stop: Stop | None = None):
+        # The turn's start, which its clock counts from (policy.TURN_DEADLINE_S).
+        self.clock_started = agents_policy._turn_clock()
         self.user_key = user_key
         self.project_id = project_id
         self.attachment_id = attachment_id
@@ -270,16 +283,22 @@ class AttachmentTurn:
         self.stop = stop
         # Whether the turn stopped when it was asked to (:class:`Stop`).
         self.stopped = False
-        # Whether a round's model stopped at the output cap, which ended the turn.
+        # Whether a round's server stopped its reply at its limit, which ended the turn.
         self.cut = False
-        # Whether the server refused a round the room a model that thinks gets.
-        self.room_refused = False
+        # What ended the turn (the module docstring's "What ends a turn"):
+        # answer, stop, clock, unchanged, context or cut.
+        self.ended_by = "answer"
         # What the turn settled with (:meth:`settle_ok`), for an ask that waits for it.
         self.result: dict | None = None
-        (self.coord, self.session_id, messages, self.run_policy, self.wants_title,
-         self.pins, self.loop_ctx) = agents_prepare._prepare_run(
-            user_key, project_id, attachment_id, message, config, run_context
-        )
+        # The preparation asks the model, as the native-tools trial does for
+        # a model Curio has no answer for yet, in the turn's Stop and clock,
+        # as its rounds do: either ends the trial within seconds, with no
+        # answer kept, and the rounds then end the turn as they begin.
+        with agents_providers.bounded(self._stopping):
+            (self.coord, self.session_id, messages, self.run_policy, self.wants_title,
+             self.pins, self.loop_ctx) = agents_prepare._prepare_run(
+                user_key, project_id, attachment_id, message, config, run_context
+            )
         # dev/114: the current user text — turns persist AFTER the run, so the
         # grounding gate cannot read it from the session; a path the user typed
         # is the one human-trusted source of a local path.
@@ -315,15 +334,28 @@ class AttachmentTurn:
         self.conversation = _RunConversation(messages, self.loop_ctx)
         # The tools the turn's latest call offered (_RunConversation.offer).
         self.offered: dict = {}
-        # The last round's reply that left no answer, a call written as text
-        # or no text at all, while its call is asked once more with no tools
-        # (_asks_again), and why when it held no text (asked_again_for).
-        self.asking_again: dict | None = None
-        self.asked_again_for: str | None = None
-        self.rounds_used = 0
+        # The replies the model gave this turn (the record's rounds).
+        self.replies = 0
+        # The rounds in a row that changed nothing (_unchanged), the
+        # corrections the turn asked for (each event's attempt), and each
+        # result a call had, by its call (_changed_by).
+        self.unchanged = 0
+        self.corrections = 0
+        self.results_seen: set = set()
+        # Each change or proposal the turn made, and each delegation that
+        # succeeded, by its call, with the count of the turn's changes that
+        # had landed once it was made (_made_again); and how the latest
+        # delegation ended (_note_made).
+        self.made: dict[str, int] = {}
+        # Of those delegations, the checks, whose result is their text alone
+        # (_note_made): one asked again is told its result still holds.
+        self.checks: set[str] = set()
+        self.delegated: str | None = None
+        # The server refused the latest request as too long for the model's
+        # context window, which is asked once more with less (rounds).
+        self.context_refused = False
         # The last round corrected a plan, so the next call is the plan's next
-        # try, which a run on native tools is offered at the cap too
-        # (plan_corrected); this round is that try (plan_try); and what the
+        # try (plan_corrected); this round is that try (plan_try); and what the
         # plan's last refusal said (plan_errors).
         self.plan_corrected = False
         self.plan_try = False
@@ -331,17 +363,36 @@ class AttachmentTurn:
         # A reply's candidates block that did not parse was asked for once
         # more this turn (_asks_for_the_block).
         self.block_asked_again = False
-        self.refusals_used = 0  # dev/105 D2: free parameter corrections taken
-        self.skill_reads = 0  # skill.read calls, free up to skill_runs.FREE_READS a turn
-        self.web_reads = 0  # web reads that worked, free up to tool_rounds.FREE_WEB_READS a turn
         self.started = time.monotonic()
 
     def _emit(self, name: str, payload):
         yield (name, payload)
 
     def _stopping(self) -> bool:
-        """Whether someone asked the turn to stop."""
-        return self.stop is not None and self.stop.asked()
+        """Whether someone asked the turn to stop, or its clock ran out
+        (``policy.TURN_DEADLINE_S``), which it takes as a stop."""
+        if self.stop is not None and self.stop.asked():
+            return True
+        return agents_policy._turn_clock() - self.clock_started >= agents_policy.TURN_DEADLINE_S
+
+    def _stop_here(self, shown: str = "") -> None:
+        """End the turn at Stop, or at its clock, which ends it as Stop does:
+        what the round showed (*shown*) stays, a plan its last round, or the
+        round before, asked for again was not made, and its card says why
+        (:meth:`_plan_not_made`), and the clock's line says why it ended."""
+        if shown:
+            self.folded.append(shown)
+        self._plan_not_made()
+        if self.stop is not None and self.stop.asked():
+            self.stopped = True
+            self.ended_by = "stop"
+            return
+        self._end("clock", agent_text.message("turn.ended-at-deadline", minutes=agents_policy.TURN_DEADLINE_S // 60))
+
+    def _end(self, why: str, line: str) -> None:
+        """End the turn for *why* (``endedBy``), with *line* at its reply's end."""
+        self.folded.append(line)
+        self.ended_by = why
 
     def at_work(self):
         """The turn's agent at work in the dataflow's room for its rounds
@@ -357,45 +408,54 @@ class AttachmentTurn:
     # ── the loop ────────────────────────────────────────────────────────────
 
     def rounds(self):
-        """The bounded tool loop (memos dev/41/48): parse → execute granted
-        read tool / mint proposal / run depth-1 delegate → re-prompt, at most
-        MAX_TOOL_ROUNDS request executions per run that spend a round (one
-        shared budget; skill reads, web reads that worked and parameter
-        refusals spend none, each up to its number a turn, :meth:`_tool_round`),
-        and a plan's last try at the cap, as a plan block has one (dev/54). Each
-        streamed round streams its own deltas; a toolRequest tail becomes tool
-        events and a delegateRequest tail becomes delegate events, never text.
-        A stop ends the loop before its next round, or in a round as the
-        model writes: what the model showed stays, and nothing it asked for
-        in that round runs. A round the output cap cut ends it too
+        """The tool loop (memos dev/41/48): parse → execute granted read tool
+        / mint proposal / run depth-1 delegate → re-prompt, until the model
+        answers with no call or the turn ends otherwise (the module
+        docstring's "What ends a turn"). Each streamed round streams its own
+        deltas; a toolRequest tail becomes tool events and a delegateRequest
+        tail becomes delegate events, never text. A stop, or the clock, ends
+        the loop before its next round, or in a round as the model writes or
+        while the turn waits for it, a delegate's call among them
+        (``providers.CallEnded``): what the model showed stays, and nothing
+        it asked for in that round runs. A round its server cut ends it too
         (:meth:`_cut`)."""
         while True:
             if self._stopping():
-                self.stopped = True
+                self._stop_here()
                 break
             self.usage_sink = {}
             try:
                 result = yield from self._provider_round()
+            except agents_providers.CallEnded:
+                # Stop, or the clock, ended a blocking round's call before
+                # the model answered: nothing came, and nothing runs.
+                self._stop_here()
+                break
             except NativeToolsRefused as refusal:
                 # The endpoint takes no native tools after all: the same round
                 # again, on the fenced protocol.
                 self.conversation.fall_back(refusal, self.pins)
                 continue
-            # Only a correction of a plan in this round opens the next call.
+            except ContextWindowExceeded:
+                # Too long for the model's context window: the same round once
+                # more, the results before the last round left out.
+                if self.context_refused or not self.conversation.shrink():
+                    self._end("context", agent_text.message("turn.ended-context-full"))
+                    break
+                self.context_refused = True
+                continue
+            self.context_refused = False
+            self.replies += 1
+            # Only a correction of a plan in this round makes the next its try.
             self.plan_try, self.plan_corrected = self.plan_corrected, False
             if self.usage_sink:
                 # dev/80: interim Actual sums, once per provider round — the
                 # client's live token counter ticks during long tool loops.
                 # Additive; old clients skip unknown events.
                 yield from self._emit("usage", {"usage": dict(self.usage_total)})
-            if result.get("turn") is not None and result["turn"].thinking_room_refused:
-                self.room_refused = True
             if result.get("stopped") or self._stopping():
                 # What the round showed stays; what it asked for does not run.
-                self.stopped = True
-                shown = result["shown"] if result.get("stopped") else result["visible"]
-                if shown:
-                    self.folded.append(shown)
+                self._stop_here(result["shown"] if result.get("stopped") else result["visible"])
                 break
             if result["turn"].cut_at_output_cap:
                 self._cut(result)
@@ -421,71 +481,139 @@ class AttachmentTurn:
                 req = outcome  # a RECOVERED request (#245) takes the shared path below
             if result["visible"].strip():
                 self.folded.append(result["visible"])
-            if self.rounds_used >= agents_tool_rounds.MAX_TOOL_ROUNDS:
-                if agents_tool_rounds._is_plan_request(self.loop_ctx, req):
-                    # The plan's last try, judged as a plan block is at the
-                    # cap (dev/54): it lands, or its card says why it could
-                    # not. No round follows it.
-                    self.ran_calls.append(req)
-                    yield from self._tool_round(req, result, native_calls, last_try=True)
-                    yield from self._emit_landed()
-                    break
-                tool = req.get("tool") if req["type"] == "toolRequest" else None
-                if not result["visible"].strip() and self._asks_again(result, tool, EMPTY_REPLY_WITH_A_CALL):
-                    continue  # a reply that held only the call: its call once more, with no tools
-                self._dropped_at_the_cap(tool)
-                break  # dangling read request at the cap: dropped, text kept
             # The turn runs it: a copy of it the words keep is no call that
             # did not run (:meth:`settle_ok`).
             self.ran_calls.append(req)
+            # The call as the model wrote it, as _made_again keys it, before a
+            # check or a mint reads, and may change, what it gives.
+            key = agents_tool_rounds._request_key(req)
+            landed, minted = len(self.landed), len(self.minted)
             if req["type"] == "delegateRequest":
-                yield from self._delegate_round(req, result, native_calls)
-                yield from self._emit_landed()
-                continue
-            yield from self._tool_round(req, result, native_calls)
+                changed = yield from self._delegate_round(req, result, native_calls)
+            else:
+                changed = yield from self._tool_round(req, result, native_calls)
             yield from self._emit_landed()
+            self._note_made(req, key, landed, minted)
+            if self._unchanged(changed or len(self.landed) > landed):
+                self._end_unchanged()
+                break
 
-    def _dropped_at_the_cap(self, tool: str | None) -> None:
-        """A request the round at the cap asked for is dropped, not run, and
-        its text stays: *tool* is the tool it asked for, None for a
-        delegation or a reply with nothing to show, which ends the same way.
-        A mutate request cut off gets its card (:meth:`_cut_off`),
-        a plan whose try the request took could not be made
-        (:meth:`_plan_not_made`), and a reply left with no text says that the
-        agent used its tool rounds before it could answer
-        (``turn.tool-rounds-used``)."""
-        self._cut_off(tool)
+    def _unchanged(self, changed: bool) -> bool:
+        """Count the round just added: one that changed nothing adds to the
+        rounds in a row that did, and one that changed anything begins them
+        again. True once the turn ends on them (``policy.UNCHANGED_ROUNDS``)."""
+        self.unchanged = 0 if changed else self.unchanged + 1
+        return self.unchanged >= agents_policy.UNCHANGED_ROUNDS
+
+    def _changed_by(self, req: dict, status: str, text, *, key: str | None = None) -> bool:
+        """Whether the call *req*, which ended *status* with *text*, changed
+        anything: a result the turn had not had. A call refused, or not run
+        (``tool_rounds.NotRun``), changed nothing, nor did a call made again
+        with the result it had before. *key* is the call's key when its
+        caller took it before the round ran, else it is read from *req*
+        (``tool_rounds._request_key``). What landed is its caller's to count."""
+        if status == "refused" or isinstance(text, agents_tool_rounds.NotRun):
+            return False
+        result = (key or agents_tool_rounds._request_key(req), status, str(text))
+        if result in self.results_seen:
+            return False
+        self.results_seen.add(result)
+        return True
+
+    def _made_again(self, req: dict) -> bool:
+        """Whether *req* asks again for a change or a proposal the turn made
+        already, or for a delegation that succeeded: the same request
+        (``tool_rounds._request_key``) as a call, a plan block or a
+        delegation that landed a change or put one up for review, or as a
+        delegation whose result is its text alone (``research.verify``),
+        with no change of the turn's landed since. Such a call is not made
+        again, so a model that sends the same node, plan, install, package,
+        discovery or check round after round adds no copy of it nor runs its
+        delegate again; its result says so, where what it made is
+        (``tool-round.made-again``) or, for a check, that its result still
+        holds (``tool-round.checked-again``), a call not run
+        (``tool_rounds.NotRun``), a round that changed nothing.
+        Once another change landed, the same request is made again, as it
+        may change the dataflow back. A delegation that failed is asked again."""
+        return self.made.get(agents_tool_rounds._request_key(req)) == len(self.landed)
+
+    def _note_made(self, req: dict, key: str, landed: int, minted: int) -> None:
+        """Keep *req*, the round's call, as made (:meth:`_made_again`) when
+        it landed a change or put one up for review, or delegated work that
+        succeeded: a mutate tool's call that succeeded, or a delegation that
+        ended ``ok`` (:attr:`delegated`), whose work landed, or that added
+        to the turn any part but its own ``delegation`` entry (a package
+        draft's proposal, an install's, a card of dataset candidates). One
+        that succeeded with neither is a check, whose result is its text
+        alone (:attr:`checks`). *key* is its key as the model wrote it, taken
+        before the round ran (``tool_rounds._request_key``); *landed* and
+        *minted* are the counts of the turn's changes and of its parts before
+        the round."""
+        if req.get("type") == "delegateRequest":
+            work = len(self.landed) > landed or any(
+                isinstance(part, dict) and part.get("type") != "delegation" for part in self.minted[minted:])
+            made = self.delegated == "ok" or work
+            if made and not work:
+                self.checks.add(key)
+            elif made:
+                self.checks.discard(key)
+        else:
+            made = (req.get("tool") in agents_tool_rounds.MUTATE_PROPOSAL_TOOLS and bool(self.tool_calls)
+                    and self.tool_calls[-1].get("status") in agents_tool_rounds._NATIVE_OK_STATUSES)
+        if made:
+            self.made[key] = len(self.landed)
+
+    def _end_unchanged(self) -> None:
+        """End the turn on rounds that changed nothing: a plan its last round,
+        or the round before, asked for again was not made, and its card says
+        why (:meth:`_plan_not_made`); then the line that says why the turn
+        ended."""
         self._plan_not_made()
-        if not self.folded:
-            self.folded.append(agent_text.message("turn.tool-rounds-used"))
+        self._end("unchanged", agent_text.message("turn.ended-unchanged", rounds=agents_policy.UNCHANGED_ROUNDS))
 
-    def _cut_off(self, tool: str | None) -> None:
-        """A mutate request cut off at the cap is a visible outcome, never a
-        silent drop under confident prose (dev/73): its card, once for each
-        tool, though a last round's call asked again may write it again
-        (:meth:`_asks_again`)."""
-        if tool in agents_tool_rounds.MUTATE_PROPOSAL_TOOLS:
-            card = agents_tool_rounds._round_cap_cutoff_card(tool)
-            if card not in self.minted:
-                self.minted.append(card)
+    def _end_on_a_correction(self, result: dict, parts: list, *, visible: str | None = None):
+        """End the turn on rounds that changed nothing, the last a correction:
+        the reply's text stays, without the block it could not make
+        (*visible*), with *parts*. A plan's block the stream held back shows
+        after all, as the model's text (dev/54: a plan is a spec the user can
+        read); a request's never does (``_handle_tool_reply``: its params may
+        be a whole source file)."""
+        if result.get("heldPlanTail"):
+            yield from self._emit("delta", result["heldPlanTail"])
+        shown = visible if visible is not None else result["visible"]
+        if shown.strip():
+            self.folded.append(shown)
+        self.final_parts = list(parts)
+        self._end_unchanged()
 
     def _cut(self, result: dict) -> None:
-        """End the turn on a round whose model stopped at the output cap: its
-        text stays, all but a block it began and did not close, and nothing
-        it asked for runs (a call's arguments and a request's block are cut
-        too), as with a stopped round. The reply ends with a line that says
-        so, which later turns read with the rest of the reply."""
+        """End the turn on a round whose server stopped the reply at its
+        limit: its text stays, all but a block it began and did not close,
+        and nothing it asked for runs (a call's arguments and a request's
+        block are cut too), as with a stopped round. The reply ends with a
+        line that says so, which later turns read with the rest of the reply:
+        that the model's context window filled, when that stopped it
+        (``ChatTurn.cut_at_context_window``); else it names the limit when the
+        request carried one (``ChatTurn.cut_at``), and says the model was
+        still thinking when its server streamed thinking and no reply came."""
         turn = result["turn"]
         kept = _before_an_open_block(result["visible"])
         if kept:
             self.folded.append(kept)
-        # The cap the request carried: with the room a model that thinks gets.
-        limit = f"{turn.output_limit or self.run_policy['max_output_tokens']:,}"
-        if turn.thinking and not kept:
-            self.folded.append(agent_text.message("turn.cut-while-thinking", limit=limit))
+        thinking = turn.thinking and not kept
+        limit = f"{turn.cut_at:,}" if turn.cut_at else None
+        if turn.cut_at_context_window:
+            line = agent_text.message("turn.cut-at-context-window")
+        elif limit is not None and thinking:
+            line = agent_text.message("turn.cut-while-thinking", limit=limit)
+        elif limit is not None:
+            line = agent_text.message("turn.cut-at-output-limit", limit=limit)
+        elif thinking:
+            line = agent_text.message("turn.cut-while-thinking-by-server")
         else:
-            self.folded.append(agent_text.message("turn.cut-at-output-limit", limit=limit))
+            line = agent_text.message("turn.cut-by-server")
         self.cut = True
+        self._end("cut", line)
 
     def _emit_landed(self):
         """Each change that landed since the last round, as a ``change``
@@ -498,163 +626,186 @@ class AttachmentTurn:
 
     def _native_call_request(self, native_calls: list, result: dict):
         """The round's request is its first native call. Returns the parsed
-        request, CONTINUE for an unreadable call re-prompted under the cap, or
-        BREAK past the cap (the text stays; a proposal that could not be made
-        says why)."""
+        request; CONTINUE for a call that could not be read, whose result
+        asks for it again (a correction round); or BREAK when the turn ends
+        on rounds that changed nothing: the text stays, and a change or a
+        plan that could not be made gets its card."""
         req, call_errors = agents_tool_rounds._native_request(native_calls[0])
         if req is not None:
             return req
         # A plan's call is corrected as a broken plan block is (dev/54).
         plan = agents_tool_rounds._is_plan_call(self.loop_ctx, native_calls[0])
-        if self.rounds_used < agents_tool_rounds.MAX_TOOL_ROUNDS:
-            self.rounds_used += 1
-            yield from self._emit("tool_revision", {"attempt": self.rounds_used, "errors": len(call_errors)})
-            self.plan_corrected = plan
-            if plan:
-                self.plan_errors = list(call_errors)
-            self.conversation.add_unreadable_call_round(
-                result["turn"], call_errors,
-                final=self.rounds_used >= agents_tool_rounds.MAX_TOOL_ROUNDS and not plan,
-            )
+        self.corrections += 1
+        yield from self._emit("tool_revision", {"attempt": self.corrections, "errors": len(call_errors)})
+        self.plan_corrected = plan
+        if plan:
+            self.plan_errors = list(call_errors)
+        self.conversation.add_unreadable_call_round(result["turn"], call_errors)
+        if not self._unchanged(False):
             return CONTINUE
         if result["visible"]:
             self.folded.append(result["visible"])
-        if plan:
-            self.final_parts = [agents_tool_rounds._plan_cap_card(call_errors)]
-            return BREAK
-        if agents_tool_rounds._is_mutate_call(native_calls[0]):
+        if not plan and agents_tool_rounds._is_mutate_call(native_calls[0]):
             self.final_parts = [agents_tool_rounds._tool_cap_card(call_errors)]
-        self._plan_not_made()
+        self._end_unchanged()
         return BREAK
 
     def _reply_without_request(self, result: dict):
         """Plan handling (dev/52 mint; dev/54 correction rounds), then the
         toolRequest twin (#245), then a call the model wrote as text in its
-        own call syntax (``callMarkup``), when neither found a request: below
-        the cap a request the parser could not take, which a correction round
-        asks for again; in a last round that offered no call, a call asked
-        once more with no tools (:meth:`_asks_again`); and otherwise at the
-        cap a request dropped (:meth:`_dropped_at_the_cap`), never run from
-        its text. A reply with nothing to show, no text and no part, is asked
-        once more too in a last round that offered no call, and otherwise at
-        the cap ends as a dropped request does, with the line that says the
-        rounds ran out when the turn has no text. Returns CONTINUE for a
-        correction round, a plan block whose mint failed before it changed
-        anything (the model answered as for the plan's call that failed, with
-        no call in the run's record and no line of a call in the chat), or a
-        call asked again, BREAK when the reply is final, or the recovered
-        request."""
-        kind, payload, visible_override = agents_tool_rounds._handle_plan_reply(
-            self.user_key, self.project_id, self.loop_ctx, result["reply"], result["parts"],
-            self.minted, self.rounds_used,
+        own call syntax (``callMarkup``), when neither found a request: a
+        plan block is the plan's call, answered as a native call of it is
+        (:meth:`_plan_block_round`), a block whose mint raised before it
+        changed anything as the plan's call that failed is
+        (:meth:`_plan_block_failed`), and the turn goes on; a request or a
+        plan the parser could not take is a correction round, which asks for
+        it again, and so is a call written as text in a run that may call
+        tools. A reply with none of them is the turn's answer, but for one
+        with no text and no part, which is asked again
+        (:meth:`_empty_reply`), and an answer right after a plan's refusal
+        or failure gets the plan's card (:meth:`_plan_not_made`), as a turn
+        that ends on such refusals does. Returns CONTINUE for a plan's round
+        or a correction round, BREAK when the reply is final or the turn ends
+        on rounds that changed nothing (:meth:`_end_on_a_correction`), or the
+        recovered request."""
+        kind, payload, visible_override, ran = agents_tool_rounds._handle_plan_reply(
+            self.user_key, self.project_id, self.loop_ctx, result["reply"], result["parts"], self.minted,
+            made_again=self._made_again,
         )
-        req = None
-        request_capped = False  # a request block still broken at the cap
+        if kind in ("mint", "again"):
+            return (yield from self._plan_block_round(result, visible_override, ran))
+        if kind == "failed":
+            return (yield from self._plan_block_failed(result, ran))
         if kind == "correct":
             # Corrective prose is not folded: the invalid attempt never
             # reaches the user; the final round's text is the truth.
-            self.rounds_used += 1
+            self.corrections += 1
             self.plan_corrected, self.plan_errors = True, list(payload)
-            yield from self._emit("plan_revision", {"attempt": self.rounds_used, "errors": len(payload)})
+            yield from self._emit("plan_revision", {"attempt": self.corrections, "errors": len(payload)})
             self.conversation.add_text_round(
                 result["reply"], agents_tool_rounds._plan_correction_message(payload),
                 agents_tool_rounds._plan_correction_message(payload, native=True),
             )
-            return CONTINUE
-        if kind == "failed":
-            # A plan block whose mint raised before it changed anything: the
-            # model is answered as _tool_round answers the plan's call that
-            # failed, a round spent and the plan's next try open. The block,
-            # landed or failed, adds no call to the run's record and no line
-            # of a call to the chat; _tool_round adds both for the call. Its
-            # words are not folded, as a correction's are not: the next
-            # round's are the truth.
-            self.rounds_used += 1
-            self.plan_corrected, self.plan_errors = True, list(payload)
-            self.conversation.add_text_round(
-                result["reply"],
-                agents_tool_rounds._tool_result_message("dataflow.plan.write", "error", payload[0], final=False),
+            if not self._unchanged(False):
+                return CONTINUE
+            # The plan was not made: its card says why (_end_unchanged).
+            yield from self._end_on_a_correction(
+                result, [part for part in result["parts"] if part.get("type") != "dataflowPlan"],
             )
-            return CONTINUE
+            return BREAK
+        req = None
         if kind == "none":
             # #245: only once the plan handler has declined: a toolRequest the
             # parser could not take (wrong fence, trailing prose, correctable
             # params) must never fold into the chat as raw JSON.
-            kind, payload, visible_override, req = agents_tool_rounds._handle_tool_reply(
-                self.loop_ctx, result["reply"], result["parts"], self.rounds_used
+            kind, payload, visible_override, extra = agents_tool_rounds._handle_tool_reply(
+                self.loop_ctx, result["reply"], result["parts"]
             )
-            if (kind == "none" and "callMarkup" in result
-                    and self.rounds_used < agents_tool_rounds.MAX_TOOL_ROUNDS
+            if kind == "request":
+                req = extra
+            elif (kind == "none" and "callMarkup" in result
                     and (self.loop_ctx.get("granted") or self.loop_ctx.get("delegable"))):
+                # A call written as text is asked for as a call. Should the
+                # turn end on it, a change it named gets the card a request
+                # block the parser could not take gets, which names the tool.
                 kind, payload = "correct", [
                     agent_text.message("tool-round.call-as-text"), agent_text.message("tool-round.tool-fence"),
                 ]
+                called = _called_tool(result["callMarkup"])
+                extra = (agents_tool_rounds._tool_cap_card([f"{called}: {payload[0]}"])
+                         if called in agents_tool_rounds.MUTATE_PROPOSAL_TOOLS
+                         else None)
             if kind == "correct":
-                self.rounds_used += 1
-                yield from self._emit("tool_revision", {"attempt": self.rounds_used, "errors": len(payload)})
+                self.corrections += 1
+                yield from self._emit("tool_revision", {"attempt": self.corrections, "errors": len(payload)})
                 self.conversation.add_text_round(
                     result["reply"], agents_tool_rounds._tool_correction_message(payload),
                     agents_tool_rounds._tool_correction_message(payload, native=True),
                 )
-                return CONTINUE
-            if kind == "none" and "callMarkup" in result:
-                if self._asks_again(result, _called_tool(result["callMarkup"])):
+                if not self._unchanged(False):
                     return CONTINUE
-            elif (kind == "none" and not payload and not result["visible"].strip()
-                  and self._asks_again(result, None, EMPTY_REPLY)):
-                return CONTINUE
-            elif kind == "none" and self._asks_for_the_block(result, payload):
-                yield from self._emit("tool_revision", {"attempt": self.rounds_used, "errors": 1})
-                return CONTINUE
-            request_capped = kind == "cap"
-            # A held request tail is NOT released at the cap: see
-            # _handle_tool_reply — a source file is not a spec.
-        if kind == "cap" and result.get("heldPlanTail"):
-            # Fail-open transparency at the cap: the held tail is the model's
-            # text — released, then explained by the error card in `payload`.
-            yield from self._emit("delta", result["heldPlanTail"])
+                # The request was not made: the reply's text without its
+                # block, and the card that says why.
+                yield from self._end_on_a_correction(
+                    result, [*result["parts"], *([extra] if extra else [])], visible=visible_override,
+                )
+                return BREAK
+            if kind == "none" and self._asks_for_the_block(result, payload):
+                yield from self._emit("tool_revision", {"attempt": self.corrections, "errors": 1})
+                if not self._unchanged(False):
+                    return CONTINUE
+                yield from self._end_on_a_correction(result, payload)
+                return BREAK
         if req is not None:
             # A RECOVERED request: fall through to the shared request path
-            # with the block stripped from the text, so grant re-check, mint,
-            # cap card and the dev/105 D2 free-refusal accounting all apply.
+            # with the block stripped from the text, so the grant re-check and
+            # the mint apply.
             if visible_override is not None:
                 result["visible"] = visible_override
             return req
         effective_visible = visible_override if visible_override is not None else result["visible"]
+        if kind == "none" and not payload and "callMarkup" not in result and not result["reply"].strip():
+            return self._empty_reply(result)
         if effective_visible.strip():
             self.folded.append(effective_visible)
         self.final_parts = payload
-        if request_capped:
-            self._plan_not_made()
-        elif kind == "none" and self.rounds_used >= agents_tool_rounds.MAX_TOOL_ROUNDS:
-            if "callMarkup" in result:
-                self._dropped_at_the_cap(_called_tool(result["callMarkup"]))
-            elif not payload and not effective_visible.strip():
-                self._dropped_at_the_cap(None)  # nothing to show: as a request the cap drops
+        # An answer right after a plan's refusal: the plan was not made, and
+        # its card says why, never a silent drop under the answer.
+        self._plan_not_made()
         return BREAK
 
-    def _asks_again(self, result: dict, tool: str | None, why: str | None = None) -> bool:
-        """Whether the call of the round *result* answers is asked once more,
-        with no tools at all, its reply having left no answer where that round
-        offered the tools with no call (``tool_choice`` none): a call written
-        as text (*why* None), or no text at all, with no call
-        (:data:`EMPTY_REPLY`) or beside one the cap drops
-        (:data:`EMPTY_REPLY_WITH_A_CALL`). Once a turn, whichever it was, and
-        never on a plan's last try or the fenced protocol, whose calls are
-        offered otherwise. The conversation is left as it was, so that call's
-        messages are the round's own, and the reply that answers it is the
-        turn's answer, after the text before the call, which stays the
-        turn's. The call the reply made, *tool*, is still never run, and a
-        change's gets its card (:meth:`_cut_off`). The reply is kept
-        (``asking_again``) for the turn to end on, as it did before that call
-        was asked, should it fail (:meth:`_provider_round`)."""
-        if self.offered.get("tool_choice") != "none" or ASKED_AGAIN in self.pins:
-            return False
-        if result["visible"].strip():
-            self.folded.append(result["visible"])
-        self._cut_off(tool)
-        self.asking_again, self.asked_again_for = result, why
-        return True
+    def _plan_block_round(self, result: dict, visible_override: str | None, ran: tuple):
+        """A plan the reply wrote as a block, which landed or which the turn
+        made already (``tool_rounds._handle_plan_reply``), answered as a
+        native call of the plan is (:meth:`_tool_round`): the reply's text
+        stays, the plan's result goes into the conversation, and the model is
+        asked again, until it answers. A plan made so is kept as made
+        (:meth:`_made_again`) by the key *ran* carries: the plan that landed,
+        whichever block of the reply wrote it, as the model wrote it, taken
+        before the mint wrote into the plan it read, so the same block sent
+        again is not made again. Its tries are over (:meth:`_plan_not_made`).
+        Returns CONTINUE, or BREAK when the turn ends on rounds that changed
+        nothing."""
+        req, key, status, text = ran
+        visible = visible_override if visible_override is not None else result["visible"]
+        if visible.strip():
+            self.folded.append(visible)
+        landed = len(self.landed)
+        yield from self._emit_landed()
+        if status in agents_tool_rounds._NATIVE_OK_STATUSES:
+            self.made[key] = len(self.landed)
+        self.plan_try = self.plan_corrected = False
+        self.conversation.add_text_round(
+            result["reply"], agents_tool_rounds._tool_result_message(req["tool"], status, text), req=req,
+        )
+        if self._unchanged(self._changed_by(req, status, text, key=key) or len(self.landed) > landed):
+            self._end_unchanged()
+            return BREAK
+        return CONTINUE
+
+    def _plan_block_failed(self, result: dict, ran: tuple):
+        """A plan the reply wrote as a block whose mint raised before it
+        changed anything (``tool_rounds._handle_plan_reply``'s ``failed``):
+        the model is answered as :meth:`_tool_round` answers the plan's call
+        that failed, a round counted as that call's is (:meth:`_changed_by`),
+        and the plan's next try is open (:meth:`_plan_not_made`). The block
+        adds no call to the run's record and no line of a call to the chat;
+        :meth:`_tool_round` adds both for the call. Its words are not folded,
+        as a correction's are not: the next round's are the truth, unless the
+        turn ends on it (:meth:`_end_on_a_correction`). Returns CONTINUE, or
+        BREAK when the turn ends on rounds that changed nothing."""
+        req, key, status, text = ran
+        self.plan_corrected, self.plan_errors = True, [text]
+        self.conversation.add_text_round(
+            result["reply"], agents_tool_rounds._tool_result_message(req["tool"], status, text), req=req,
+        )
+        if not self._unchanged(self._changed_by(req, status, text, key=key)):
+            return CONTINUE
+        # The plan was not made: its card says why (_end_unchanged).
+        yield from self._end_on_a_correction(
+            result, [part for part in result["parts"] if part.get("type") != "dataflowPlan"],
+        )
+        return BREAK
 
     def _asks_for_the_block(self, result: dict, parts) -> bool:
         """Whether the reply of the round *result* answers, which offers no
@@ -664,10 +815,10 @@ class AttachmentTurn:
         Dataset Finder's reply is (``delegates._asked_again_for_the_block``):
         the reply of a node's Dataset Finder in its own chat, whose card the
         node waits on, as when the user asks it there for another search
-        (``dataset_resolution.finds_for_its_node``). Once a turn, under the
-        round cap. Its text is not folded, as a plan's correction's is not:
-        the reply that answers is the turn's, its card among it."""
-        if self.block_asked_again or self.rounds_used >= agents_tool_rounds.MAX_TOOL_ROUNDS:
+        (``dataset_resolution.finds_for_its_node``). Once a turn, a correction
+        round. Its text is not folded, as a plan's correction's is not: the
+        reply that answers is the turn's, its card among it."""
+        if self.block_asked_again:
             return False
         if any(isinstance(part, dict) and part.get("type") == "datasetCandidates" for part in parts or ()):
             return False
@@ -676,27 +827,46 @@ class AttachmentTurn:
                 self.user_key, self.project_id, self.attachment_id):
             return False
         self.block_asked_again = True
-        self.rounds_used += 1
+        self.corrections += 1
         self.conversation.add_text_round(result["reply"], {
             "role": "user", "content": agent_text.message("dataset.candidates-block-unparsed", error=why),
         })
         return True
 
+    def _empty_reply(self, result: dict) -> str:
+        """A reply with no text, no call and no part is no answer: a round
+        that changed nothing, whose model is asked again with the same tools
+        after a line that says its reply was empty (``tool-round.empty-reply``).
+        A plan's try that came before it stays the next round's, so a plan a
+        refusal asked for again is still the one the turn waits for. Returns
+        CONTINUE, or BREAK when the turn ends on rounds that changed nothing
+        (``policy.UNCHANGED_ROUNDS``)."""
+        self.corrections += 1
+        self.plan_corrected = self.plan_try
+        self.conversation.add_text_round(
+            result["reply"], {"role": "user", "content": agent_text.message("tool-round.empty-reply")},
+        )
+        if not self._unchanged(False):
+            return CONTINUE
+        self._end_unchanged()
+        return BREAK
+
     def _plan_not_made(self) -> None:
-        """At the cap, the try a plan's correction asked for went to another
-        request, which the cap drops or cuts off: the plan could not be made,
-        and its card says why, as it does for a plan refused at the cap."""
-        if self.plan_try:
-            self.final_parts = [*self.final_parts, agents_tool_rounds._plan_cap_card(self.plan_errors)]
+        """A turn that ends with a plan its last round, or the round before,
+        asked for again (``plan_corrected``, ``plan_try``) did not make it:
+        its card says why, once, as for a plan whose every try was refused."""
+        if not (self.plan_corrected or self.plan_try):
+            return
+        card = agents_tool_rounds._plan_cap_card(self.plan_errors)
+        if card not in self.final_parts:
+            self.final_parts = [*self.final_parts, card]
 
     def _re_prompt(self, result: dict, native_calls: list, req: dict, status: str, text,
-                   *, final: bool, result_msg: dict) -> None:
+                   *, result_msg: dict) -> None:
         if native_calls:
-            self.conversation.add_call_round(
-                result["turn"], req, status, text, final=final, fenced_feedback=result_msg
-            )
+            self.conversation.add_call_round(result["turn"], req, status, text, fenced_feedback=result_msg)
         else:
-            self.conversation.add_text_round(result["reply"], result_msg)
+            self.conversation.add_text_round(result["reply"], result_msg, req=req)
 
     # ── provider rounds ─────────────────────────────────────────────────────
 
@@ -706,45 +876,24 @@ class AttachmentTurn:
 
     def _provider_round(self):
         """One call of the model, offered the tools the conversation gives it
-        (:attr:`offered`). The call asked once more after a last round whose
-        reply left no answer (:meth:`_asks_again`) is offered none, and the
-        turn's record says why and how it went (:data:`ASKED_AGAIN`). Should
-        it fail, the round's result is that reply again, its text the turn's
-        already, which the turn ends on as it did before that call was asked
-        (:meth:`_dropped_at_the_cap`)."""
-        again, self.asking_again = self.asking_again, None
-        why, self.asked_again_for = self.asked_again_for, None
-        self.offered = self.conversation.offer(self.rounds_used, self.plan_corrected, asked_again=again is not None)
-        try:
-            if self.streaming:
-                result = yield from self._streaming_round()
-                self._answered()
-            else:
-                result = self._blocking_round()
-        except Exception as exc:
-            if again is None:
-                raise
-            agents_policy._add_usage(self.usage_total, self.usage_sink)
-            self._pin_asked_again(why, f"failed: {agents_providers._status_code_of(exc) or type(exc).__name__}")
-            return {**again, "visible": ""}
-        if again is not None:
-            # A stopped round's text is what it showed.
-            text = str(result.get("visible", result.get("shown")) or "")
-            self._pin_asked_again(why, "answered" if why is None or text.strip() else "empty again")
-        return result
-
-    def _pin_asked_again(self, why: str | None, outcome: str) -> None:
-        """How the call asked once more went (:data:`ASKED_AGAIN`), after why
-        it was asked when its reply held no text."""
-        self.pins[ASKED_AGAIN] = outcome if why is None else f"{why}, {outcome}"
+        (:attr:`offered`). Its request carries no output limit: the model's
+        server stops the reply at its own (``providers``, "A turn the server
+        cut")."""
+        self.offered = self.conversation.offer()
+        if self.streaming:
+            result = yield from self._streaming_round()
+            self._answered()
+            return result
+        return self._blocking_round()
 
     def _blocking_round(self) -> dict:
+        """One call of the model whose whole reply comes at once. Stop, or
+        the clock, ends it within seconds while the model writes, raising
+        ``providers.CallEnded`` (:meth:`rounds` ends the turn there)."""
         turn = ChatTurn.of(agents_providers.run_chat_turn(
             self.config,
             self.conversation.messages,
-            max_output_tokens=self.run_policy["max_output_tokens"],
             usage_out=self.usage_sink,
-            thinking_tokens=self.run_policy["thinking_tokens"],
             **self.offered,
         ))
         self._answered()
@@ -787,16 +936,18 @@ class AttachmentTurn:
         tail withholding, then returns {reply, visible, parts, turn}.
         ``heldPlanTail`` (dev/54): an INVALID tail that looks like a plan
         attempt is held instead of flushed — the correction round must not
-        leak raw plan JSON to the user; the caller releases it at the round
-        cap (fail-open transparency). ``heldToolTail`` (#245): the same for a
+        leak raw plan JSON to the user; the caller releases it when the turn
+        ends on it (fail-open transparency, :meth:`_end_on_a_correction`).
+        ``heldToolTail`` (#245): the same for a
         mutate toolRequest tail — and, unlike the plan tail, never released:
         the params are a whole source file, and streaming them as chat prose
-        IS the bug (see ``_handle_tool_reply``). A stop asked meanwhile ends
-        the round at the model's next piece: it returns ``{stopped, shown}``,
-        *shown* the text its deltas showed, and nothing more is read. The
-        turn carries the stop reason the stream ended with; a tail held in a
-        round the output cap cut is half written, so it is neither held for a
-        correction nor released (:meth:`_cut`). A call the model writes as
+        IS the bug (see ``_handle_tool_reply``). A stop asked meanwhile, or
+        the clock, ends the round at the model's next piece, or within
+        seconds while none comes (``providers.CallEnded``): it returns
+        ``{stopped, shown}``, *shown* the text its deltas showed, and nothing
+        more is read. The turn carries the stop reason the stream ended with;
+        a tail held in a round its server cut is half written, so it is
+        neither held for a correction nor released (:meth:`_cut`). A call the model writes as
         text in its own call syntax reaches none of this: the deltas come
         through :func:`_stream_without_call_markup`, which keeps it as
         ``callMarkup`` and never releases it, and the round's reply is what
@@ -815,10 +966,8 @@ class AttachmentTurn:
         deltas = agents_providers.stream_chat_turn(
             self.config,
             self.conversation.messages,
-            max_output_tokens=self.run_policy["max_output_tokens"],
             usage_out=self.usage_sink,
             finish=finish,
-            thinking_tokens=self.run_policy["thinking_tokens"],
             **self.offered,
         )
         try:
@@ -857,6 +1006,10 @@ class AttachmentTurn:
                     if emit:
                         shown.append(emit)
                         yield ("delta", emit)
+        except agents_providers.CallEnded:
+            # Stop, or the clock, ended the call while the model wrote, or
+            # before it sent anything: what the round showed stays.
+            return {"stopped": True, "shown": "".join(shown)}
         finally:
             close_stream = getattr(deltas, "close", None)
             if close_stream is not None:
@@ -865,12 +1018,11 @@ class AttachmentTurn:
         visible, parts = content.extract_content(reply)
         self._check_candidates(parts)
         turn = ChatTurn(text=reply, tool_calls=tuple(calls), stop_reason=str(finish.get("reason") or ""),
-                        thinking=bool(finish.get("thinking")), output_limit=int(finish.get("limit") or 0),
-                        thinking_room_refused=bool(finish.get("thinking_room_refused")))
+                        thinking=bool(finish.get("thinking")), output_limit=finish.get("limit") or None)
         result = {"reply": reply, "visible": visible, "parts": parts, "turn": turn}
         if called is not None:
             result["callMarkup"] = called
-        # A tail the output cap cut is half written: neither held nor shown.
+        # A tail its server cut is half written: neither held nor shown.
         if withheld is not None and not parts and not turn.cut_at_output_cap:
             if hold_plan_tail and (
                 '"dataflowPlan"' in withheld or '"dataflow.plan.write"' in withheld
@@ -896,12 +1048,22 @@ class AttachmentTurn:
     # ── delegate and tool rounds ────────────────────────────────────────────
 
     def _delegate_round(self, req: dict, result: dict, native_calls: list):
-        self.rounds_used += 1
-        final = self.rounds_used >= agents_tool_rounds.MAX_TOOL_ROUNDS
+        """Run the delegation *req* and answer it; returns whether it changed
+        anything (:meth:`_changed_by`)."""
         yield from self._emit("delegate_requested", {"capability": req["capability"]})
-        status, text, resolution = agents_delegates._resolve_delegate_request(
-            self.user_key, self.project_id, self.loop_ctx, req, self.minted
-        )
+        if self._made_again(req):
+            # Its work landed or waits for review already, or its check's
+            # result is the turn's, and nothing landed since: no run, and its
+            # line says which.
+            if agents_tool_rounds._request_key(req) in self.checks:
+                line = agent_text.message("tool-round.checked-again")
+            else:
+                line = agent_text.message("tool-round.made-again")
+            status, text, resolution = "error", agents_tool_rounds.NotRun(line), None
+        else:
+            status, text, resolution = agents_delegates._resolve_delegate_request(
+                self.user_key, self.project_id, self.loop_ctx, req, self.minted
+            )
         if resolution is not None:
             yield from self._emit("delegate_started", {"capability": req["capability"], "coord": resolution.coord})
             # The delegate is at work in the room from its run until what it
@@ -926,14 +1088,14 @@ class AttachmentTurn:
                 "llmLabel": ((child.get("pins") or {}).get("llm") or {}).get("label"),
             })
             result_msg = agents_tool_rounds._delegate_result_message(
-                resolution.coord, req["capability"], status, text, final=final
+                resolution.coord, req["capability"], status, text
             )
         else:
             yield from self._emit("delegate_result", {"capability": req["capability"], "status": status})
-            result_msg = agents_tool_rounds._delegate_result_message(
-                None, req["capability"], status, text, final=final
-            )
-        self._re_prompt(result, native_calls, req, status, text, final=final, result_msg=result_msg)
+            result_msg = agents_tool_rounds._delegate_result_message(None, req["capability"], status, text)
+        self.delegated = status
+        self._re_prompt(result, native_calls, req, status, text, result_msg=result_msg)
+        return self._changed_by(req, status, text)
 
     def _run_delegate(self, req: dict, resolution, stay=None):
         """Run the resolved delegate and mint what its success PROVES exists
@@ -1086,47 +1248,34 @@ class AttachmentTurn:
             status = notes_outcome
         return status, text, child, home_att, delegate_summary
 
-    def _tool_round(self, req: dict, result: dict, native_calls: list, *, last_try: bool = False):
-        """Run *req* and answer it. A plan's *last_try*, at the cap, is not
-        answered: it landed, or the plan's card ends the turn."""
+    def _tool_round(self, req: dict, result: dict, native_calls: list):
+        """Run *req* and answer it; returns whether it changed anything
+        (:meth:`_changed_by`)."""
         yield from self._emit("tool_requested", {"tool": req["tool"]})
         yield from self._emit("tool_started", {"tool": req["tool"]})
+        again = self._made_again(req)
         status, text = agents_tool_rounds._execute_tool_request(
-            self.user_key, self.project_id, self.loop_ctx, req, self.tool_calls, self.minted
+            self.user_key, self.project_id, self.loop_ctx, req, self.tool_calls, self.minted, made_again=again,
         )
         # The event carries what the call's record holds for the chat: why it
         # failed, and whether the egress policy refused it (#447).
         record = self.tool_calls[-1]
         extra = {key: record[key] for key in ("reason", "egress") if key in record}
         yield from self._emit("tool_result", {"tool": req["tool"], "status": status, **extra})
-        # A plan refused is a correction, as an invalid plan block is (dev/54).
-        plan_refused = (agents_tool_rounds._is_plan_request(self.loop_ctx, req)
-                        and status not in agents_tool_rounds._NATIVE_OK_STATUSES)
-        if last_try:
-            if plan_refused:
-                self.final_parts = [agents_tool_rounds._plan_cap_card([text])]
-            return
-        # Each execution that spends no round, up to its number a turn, by its
-        # tool, then its outcome, then its result's kind. They exclude each
-        # other: a web read that worked is never a refusal (its status is ok),
-        # and one refused for its params, or that failed, never worked, so it
-        # falls to the refusal or to a round.
-        if req["tool"] == agents_skill_runs.TOOL and self.skill_reads < agents_skill_runs.FREE_READS:
-            self.skill_reads += 1  # loading a skill is no round, up to FREE_READS a turn
-        elif (agents_tool_rounds._web_read_worked(req["tool"], status, text)
-              and self.web_reads < agents_tool_rounds.FREE_WEB_READS):
-            self.web_reads += 1  # a web read that worked is no round, up to FREE_WEB_READS a turn
-        elif isinstance(text, ParamRefusal) and self.refusals_used < agents_tool_rounds.MAX_REFUSED_ROUNDS:
-            self.refusals_used += 1  # dev/105 D2: a free correction, not a round
-        else:
-            self.rounds_used += 1
-        # Its result asks for the plan again, and the next call may make it.
+        # A plan refused is a correction, as an invalid plan block is (dev/54):
+        # its result asks for the plan again, and the next call may make it. A
+        # plan made already and asked for again is no refusal: it was made.
+        plan = agents_tool_rounds._is_plan_request(self.loop_ctx, req)
+        plan_refused = plan and not again and status not in agents_tool_rounds._NATIVE_OK_STATUSES
         self.plan_corrected = plan_refused
         if plan_refused:
             self.plan_errors = [text]
-        final = self.rounds_used >= agents_tool_rounds.MAX_TOOL_ROUNDS and not plan_refused
-        result_msg = agents_tool_rounds._tool_result_message(req["tool"], status, text, final=final)
-        self._re_prompt(result, native_calls, req, status, text, final=final, result_msg=result_msg)
+        elif plan:
+            # The plan was made: no try of it is left (_plan_not_made).
+            self.plan_try = False
+        result_msg = agents_tool_rounds._tool_result_message(req["tool"], status, text)
+        self._re_prompt(result, native_calls, req, status, text, result_msg=result_msg)
+        return self._changed_by(req, status, text)
 
     # ── settlement ──────────────────────────────────────────────────────────
 
@@ -1149,6 +1298,7 @@ class AttachmentTurn:
                 self.execution_id, self.pins, self.usage_total, self.started, "error", self.tool_calls,
                 delegations=self.delegations,
                 skills_loaded=self._skills_loaded(),
+                rounds=self.replies,
             ),
             writer=self.loop_ctx.get("writer"),
         )
@@ -1174,9 +1324,11 @@ class AttachmentTurn:
         when this is its first exchange; returns the run's result payload. A
         stopped turn settles as ``stopped``, its record naming who stopped it
         (``stoppedBy``), with what it said and landed until then, and asks
-        the model for no title. A turn the output cap cut (:meth:`_cut`)
-        says so in its record, its payload and its ``done``
-        (``cutAtOutputLimit``)."""
+        the model for no title. A turn its server cut (:meth:`_cut`) says so
+        in its record, its payload and its ``done`` (``cutAtOutputLimit``).
+        The record counts the model's replies (``rounds``) and names what
+        ended the turn (``endedBy``, the module docstring's "What ends a
+        turn")."""
         # A copy of a call the turn ran, which a model may write mid-reply
         # beside the block that runs, leaves the words.
         reply_text = content.without_copies_of("\n\n".join(self.folded), self.ran_calls)
@@ -1192,17 +1344,15 @@ class AttachmentTurn:
         execution = agents_policy._execution_record(
             self.execution_id, self.pins, self.usage_total, self.started, status, self.tool_calls,
             delegations=self.delegations,
-            refused_rounds=self.refusals_used,
-            free_web_reads=self.web_reads,
             skills_loaded=self._skills_loaded(),
+            rounds=self.replies,
+            ended_by=self.ended_by,
         )
         stopped = {"by": self.stop.by} if self.stopped and self.stop is not None else None
         if stopped is not None:
             execution["stoppedBy"] = stopped["by"]
         if self.cut:
             execution["cutAtOutputLimit"] = True
-        if self.room_refused:
-            execution["thinkingRoomRefused"] = True
         offered = self._name_its_offers(run_parts)
         agents_prepare._persist_exchange(
             self.user_key,
@@ -1225,11 +1375,15 @@ class AttachmentTurn:
                 follow=agents_simulation.follow_the_sources,
             )
         # Title before the done frame: the reply text already streamed via
-        # deltas, and the client's post-send refresh must see the title.
+        # deltas, and the client's post-send refresh must see the title. Its
+        # call is made under the turn's Stop and clock, as its rounds' are: a
+        # turn its clock ended asks for none, and a Stop ends it within
+        # seconds (``providers.bounded``).
         if self.wants_title and not self.stopped:
-            agents_titles._generate_conversation_title(
-                self.user_key, self.project_id, self.attachment_id, self.message, self.config
-            )
+            with agents_providers.bounded(self._stopping):
+                agents_titles._generate_conversation_title(
+                    self.user_key, self.project_id, self.attachment_id, self.message, self.config
+                )
         # The skills the reply's line under it names, as the persisted record
         # holds them: those its system turn held (pins.skills, its catalog
         # left out) and those it loaded (skillsLoaded).
@@ -1257,16 +1411,18 @@ class AttachmentTurn:
     def stream(self):
         """The turn's events: the dev/37 execution handshake, the loop's
         events, then review_required / content / done, or error. A stopped
-        turn's done says who stopped it (``stopped``), and a turn the output
-        cap cut says so (``cutAtOutputLimit``)."""
+        turn's done says who stopped it (``stopped``), and a turn its server
+        cut says so (``cutAtOutputLimit``)."""
         # The typed-envelope handshake (memo dev/37): the execution identity
         # arrives before the first delta so a client can correlate the stream
         # with the record that will land on the transcript.
         yield ("execution", {"executionId": self.execution_id})
         try:
             # The agent is in the room while it works, and gone before its
-            # reply's last events: a reply on screen means it left.
-            with self.at_work():
+            # reply's last events: a reply on screen means it left. Stop and
+            # the clock end every model call its rounds make, its delegates'
+            # among them, within seconds (``providers.bounded``).
+            with self.at_work(), agents_providers.bounded(self._stopping):
                 yield from self.rounds()
         except Exception as exc:  # provider failure mid-stream
             self.settle_error(exc)
@@ -1298,7 +1454,7 @@ class AttachmentTurn:
                 "durationMs": payload["durationMs"],
                 "content": payload["content"],
                 # The skills the reply's line names, as the blocking answer
-                # carries them, who stopped it, and whether the cap cut it.
+                # carries them, who stopped it, and whether its server cut it.
                 **{key: payload[key] for key in ("skills", "skillsLoaded", "stopped", "cutAtOutputLimit")
                    if key in payload},
             },

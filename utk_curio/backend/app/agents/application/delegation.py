@@ -366,11 +366,17 @@ def run_delegate(
     ``parentExecutionId`` link — which the caller stores under the parent
     record's ``delegations``. Never raises: a child failure is data.
 
-    A child whose model stopped at the output cap failed: its reply is only
-    the start of one, so its code, draft or notes are not whole, and none of
-    it is used. Its reason says so (``delegate.cut-at-output-limit``, or
-    ``delegate.cut-while-thinking`` when its server streamed thinking and no
-    reply came), and its record says ``cutAtOutputLimit``.
+    A child whose model's server stopped the reply at its limit failed: its
+    reply is only the start of one, so its code, draft or notes are not
+    whole, and none of it is used. Its request carries no limit of its own
+    but an Anthropic one's (``providers``, "A turn the server cut"). Its
+    reason says so (``delegate.cut-by-server``, or
+    ``delegate.cut-while-thinking-by-server`` when its server streamed
+    thinking and no reply came), naming the limit when the request carried
+    one (``ChatTurn.cut_at``: ``delegate.cut-at-output-limit``,
+    ``delegate.cut-while-thinking``), or that its model's context window
+    filled (``delegate.cut-at-context-window``), and its record says
+    ``cutAtOutputLimit``.
     """
     child_id = uuid.uuid4().hex
     started = time.monotonic()
@@ -422,23 +428,32 @@ def run_delegate(
         ledger.settle(user_key, child.reservation, usage=usage_sink or None, status="error")
         record = _record("error", usage_sink, pins)
         record["cutAtOutputLimit"] = True
-        if turn.thinking_room_refused:
-            record["thinkingRoomRefused"] = True
-        # The cap the request carried: with the room a model that thinks gets.
-        limit = f"{turn.output_limit or child.run_policy['max_output_tokens']:,}"
-        if turn.thinking and not turn.text.strip():
-            return ("error", agent_text.message("delegate.cut-while-thinking", coord=coord, limit=limit), record)
-        return ("error", agent_text.message("delegate.cut-at-output-limit", coord=coord, limit=limit), record)
+        return ("error", _cut_reason(coord, turn), record)
     ledger.settle(user_key, child.reservation, usage=usage_sink or None, status="ok")
     text = child.reply.decode(turn.text) if child.reply is not None else turn.text
     if len(text) > DELEGATE_RESULT_MAX_CHARS:
         text = text[:DELEGATE_RESULT_MAX_CHARS] + ("\n" + agent_text.message("delegate.result-truncated"))
     # The child's reply is returned verbatim as data — NEVER parsed for
     # toolRequest/delegateRequest (depth-1 by construction).
-    record = _record("ok", usage_sink, pins)
-    if turn.thinking_room_refused:
-        record["thinkingRoomRefused"] = True
-    return ("ok", text, record)
+    return ("ok", text, _record("ok", usage_sink, pins))
+
+
+def _cut_reason(coord: str, turn: ChatTurn) -> str:
+    """Why a child whose server cut its reply failed (:func:`run_delegate`):
+    its model's context window filled, when that stopped it; else the limit,
+    when its request carried one, and whether it was still thinking, when its
+    server streamed thinking and no reply came."""
+    thinking = turn.thinking and not turn.text.strip()
+    limit = f"{turn.cut_at:,}" if turn.cut_at else None
+    if turn.cut_at_context_window:
+        return agent_text.message("delegate.cut-at-context-window", coord=coord)
+    if limit is not None and thinking:
+        return agent_text.message("delegate.cut-while-thinking", coord=coord, limit=limit)
+    if limit is not None:
+        return agent_text.message("delegate.cut-at-output-limit", coord=coord, limit=limit)
+    if thinking:
+        return agent_text.message("delegate.cut-while-thinking-by-server", coord=coord)
+    return agent_text.message("delegate.cut-by-server", coord=coord)
 
 
 class _NoInstruction(Exception):
@@ -548,9 +563,7 @@ def _ask_child(child: _ChildRun, turns: list[dict], usage_sink: dict) -> ChatTur
         # is then exactly what it was before reply schemas.
         extra = {"reply_schema": schema.request()} if schema is not None else {}
         return ChatTurn.of(providers.run_chat_turn(
-            child.config, [system_message, *turns],
-            max_output_tokens=child.run_policy["max_output_tokens"],
-            usage_out=usage_sink, thinking_tokens=child.run_policy["thinking_tokens"], **extra,
+            child.config, [system_message, *turns], usage_out=usage_sink, **extra,
         ))
 
     try:

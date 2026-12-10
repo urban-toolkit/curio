@@ -21,6 +21,8 @@ from urllib.error import HTTPError
 
 from playwright.sync_api import expect
 
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED
+
 from .utils import (
     allow_guest_login_env,
     api_json,
@@ -148,8 +150,10 @@ def test_a_guests_file_new_is_its_own_dataflow_which_a_reload_and_its_gallery_ke
         attached = [a for a in listed if a.get("coord") == PLANNER and (a.get("target") or {}).get("kind") == "canvas"]
         assert len(attached) == 1, f"the drop did not attach one Dataflow Builder to the canvas: {listed}"
 
-        # The agent's plan lands its node in the dataflow, which the tab shows.
-        script_agent_replies(backend, _plan_reply(), attachment=attached[0]["attachmentId"], dataflow=project_id)
+        # The agent's plan lands its node in the dataflow, which the tab shows,
+        # and the agent answers the plan's result.
+        script_agent_replies(backend, _plan_reply(), PLAN_LANDED, attachment=attached[0]["attachmentId"],
+                             dataflow=project_id)
         answered = api_json(
             f"{backend}/api/agents/projects/{project_id}/attachments/{attached[0]['attachmentId']}/run",
             my_token, method="POST", payload={"message": "Plan a node that counts the trees."}, timeout=120,
