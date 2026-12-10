@@ -312,11 +312,35 @@ def json_preview(values, options, folder):
     unless the request names less (``protocol.MAX_MANIFEST_BYTES``, the
     most of a read's own JSON a server parses): a page that holds more, as
     a dict's one row can, is refused, 400, in words that name that size."""
+    from utk_curio.sandbox.util.tabular_preview import json_page
+
+    return _page_of_json(values, options, folder, lambda value: json_page(
+        value, row_limit=options.get("rowLimit", 50), offset=options.get("offset", 0),
+        part_index=options.get("partIndex"),
+    ))
+
+
+def geojson_preview(values, options, folder):
+    """A page of the GeoJSON file *values* holds, as the Data Catalog's
+    preview shows it (``tabular_preview.geojson_page``): ``rowLimit``
+    features from ``offset``, each its properties and its geometry's type,
+    with how many it holds, its geometry type and the coordinate system it
+    names. Read, refused and written as :func:`json_preview` reads, refuses
+    and writes a JSON dataset's page."""
+    from utk_curio.sandbox.util.tabular_preview import geojson_page
+
+    return _page_of_json(values, options, folder, lambda value: geojson_page(
+        value, row_limit=options.get("rowLimit", 50), offset=options.get("offset", 0),
+    ))
+
+
+def _page_of_json(values, options, folder, page_of):
+    """The page ``page_of(value)`` gives of the JSON the file *values* holds
+    (:func:`json_preview`), written in *folder* as :data:`PREVIEW_FILE`."""
     from utk_curio.common import json_zlib
     from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
     from utk_curio.sandbox.reads import PREVIEW_FILE, ReadRefused, geo_open, written_now
     from utk_curio.sandbox.util import envelopes
-    from utk_curio.sandbox.util.tabular_preview import json_page
 
     geo_open.require("json")
     try:
@@ -325,10 +349,7 @@ def json_preview(values, options, folder):
         raise ReadRefused(
             400, "too-large", f"This dataset holds more than {exc.limit} of JSON, more than a preview reads.",
         ) from exc
-    page = envelopes.envelope_json(json_page(
-        json.loads(text), row_limit=options.get("rowLimit", 50), offset=options.get("offset", 0),
-        part_index=options.get("partIndex"),
-    )).encode("utf-8")
+    page = envelopes.envelope_json(page_of(json.loads(text))).encode("utf-8")
     most = min(options.get("maxPageBytes") or MAX_MANIFEST_BYTES, MAX_MANIFEST_BYTES)
     if len(page) > most:
         raise ReadRefused(400, "too-large", page_past_the_limit(most))
@@ -584,6 +605,7 @@ KINDS = {
     "bundle.zip": bundle_zip,
     "geo.preview": geo_preview,
     "json.preview": json_preview,
+    "geojson.preview": geojson_preview,
     "parquet.first_rows": parquet_first_rows,
     "geo.geojson": geo_geojson,
     "import.gpkg": import_gpkg,

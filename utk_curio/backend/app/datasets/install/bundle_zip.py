@@ -12,7 +12,8 @@ a dict as itself, as a computed bundle keeps one), each read back as
 
 The zip is read through the shared extractor (``common/safe_archive.py``),
 under the caps a Discovery download's archive has (``archives.caps``), and
-``bundle.json`` must describe exactly what the zip holds. A member whose name
+``bundle.json`` must describe exactly what the zip holds, in at most
+:data:`MAX_MANIFEST_BYTES` and :data:`MAX_BUNDLE_PARTS` parts. A member whose name
 climbs out of the zip or is a link, a part file in a folder, a file it does
 not list, one it lists and the zip does not hold, a file whose extension is
 not its kind's, or a ``bundle.json`` that is not one is refused, saying what
@@ -27,8 +28,15 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
+
 #: The zip's index of its parts, at its top (``bundle_zip.BUNDLE_FILE``).
 BUNDLE_FILE = "bundle.json"
+
+#: The most parts a zip's ``bundle.json`` may list, each a file Curio
+#: writes. Its size is held to ``protocol.MAX_MANIFEST_BYTES`` (16 MiB),
+#: told from the zip's directory before it is read.
+MAX_BUNDLE_PARTS = 1_000
 
 #: The extensions a part file of each kind may end in, the format it is
 #: stored as, and the extension it is stored under.
@@ -73,6 +81,10 @@ def _check_parts(spec: Any) -> tuple[str, list[dict[str, Any]]]:
 
     if not isinstance(spec, dict) or not isinstance(spec.get("parts"), list) or not spec["parts"]:
         raise BundleZipRefused("its bundle.json lists no parts")
+    if len(spec["parts"]) > MAX_BUNDLE_PARTS:
+        raise BundleZipRefused(
+            f"its bundle.json lists {len(spec['parts']):,} parts, more than the {MAX_BUNDLE_PARTS:,} Curio imports"
+        )
     if spec.get("version") != 1:
         raise BundleZipRefused(f"its bundle.json is a version {spec.get('version')} bundle, and Curio reads version 1")
     parts = spec["parts"]
@@ -148,10 +160,13 @@ def unpack(archive: Path, work: Path) -> dict[str, Any]:
     """Check the zip at *archive* and stage its parts in *work*/``parts``,
     under minted names. Returns the dataset's ``bundle.json``, whose files
     name the staged parts under ``data/parts/``. Raises
-    :class:`BundleZipRefused` saying what is wrong."""
+    :class:`BundleZipRefused` saying what is wrong: a ``bundle.json``
+    larger than :data:`MAX_MANIFEST_BYTES`, as the zip's directory gives its
+    size, before any of it is read."""
     from utk_curio.backend.app.common import safe_archive
     from utk_curio.backend.app.datasets.domain.constants import TIFF_SIGNATURES
     from utk_curio.backend.app.discovery.application import archives
+    from utk_curio.common import json_zlib
 
     try:
         zf = zipfile.ZipFile(archive)
@@ -159,6 +174,8 @@ def unpack(archive: Path, work: Path) -> dict[str, Any]:
         raise BundleZipRefused(f"the zip could not be read ({exc})") from exc
     with zf:
         members = _members(zf)
+        if members[BUNDLE_FILE].file_size > MAX_MANIFEST_BYTES:
+            raise BundleZipRefused(f"its bundle.json is larger than {json_zlib.limit_in_words(MAX_MANIFEST_BYTES)}")
         budget = safe_archive.Budget(archives.caps())
         staged = work / "parts"
         staged.mkdir(parents=True)

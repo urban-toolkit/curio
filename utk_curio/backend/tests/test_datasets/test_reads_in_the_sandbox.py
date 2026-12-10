@@ -1,7 +1,8 @@
 """With isolation on, the backend asks the sandbox's ``/read`` for a dataset's
 extent, for the zip of a bundle, of a node's live output of several parts or
 of a layer group, for a Parquet file's preview, its Export, GeoJSON or CSV,
-and its first rows, for the GeoParquet of an imported GeoPackage,
+and its first rows, for a GeoJSON file's page and first rows, for the
+GeoParquet of an imported GeoPackage,
 OpenStreetMap extract or shapefile, for the table a Discovery source's geo
 files combine into, and for an area's box in a remote GeoParquet file's
 coordinates, and answers what it answers with isolation off. It moves an
@@ -299,6 +300,63 @@ def test_a_plain_parquet_files_export_preview_and_first_rows_are_read_by_the_san
         ]
     assert through_the_sandbox == made
     assert _reads(sandbox_calls) == [("post", "/read", PLAIN_PARQUET_READS[of])]
+
+
+def _stop_features(*names):
+    """A GeoJSON FeatureCollection of one point named after each of *names*
+    (``stop``), as text."""
+    import json
+
+    return json.dumps({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"stop": name}, "geometry": {"type": "Point", "coordinates": [-87.63, 41.88]}}
+        for name in names
+    ]})
+
+
+@pytest.mark.parametrize("of", ["a-dataset", "a-bundles-part", "first-rows"])
+def test_a_geojson_files_page_and_first_rows_are_read_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls, of):
+    """A page of a GeoJSON file, a dataset's or a bundle's part's, and the
+    first rows the agents read of it, are read through ``/read``
+    (``kinds.geojson_preview``), and are what the backend reads with
+    isolation off: with isolation on, the backend's process parses the page
+    the read wrote, not the file."""
+    import json
+
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    folder = tmp_path / "datasets" / "computed.stops@1"
+    (folder / "data" / "parts").mkdir(parents=True)
+    path = folder / "data" / "parts" / "00_geodataframe.geojson"
+    path.write_text(_stop_features("alpha", "beta", "gamma"), encoding="utf-8")
+    bundle = folder / "data" / "bundle.json"
+    bundle.write_text(json.dumps({"version": 1, "parts": [
+        {"index": 0, "label": "Stops", "kind": "geodataframe", "format": "geojson",
+         "file": "data/parts/00_geodataframe.geojson"},
+    ]}), encoding="utf-8")
+
+    def read():
+        if of == "a-dataset":
+            return DatasetPreviewService().preview({"path": str(path), "format": "geojson"}, row_limit=2, offset=1)
+        if of == "a-bundles-part":
+            return DatasetPreviewService().preview(
+                {"path": str(bundle), "format": "bundle"}, row_limit=2, offset=1, part_index=0,
+            )
+        return DatasetPreviewService().first_rows(path, "geojson", limit=3, account=None)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = read()
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = read()
+
+    if of == "first-rows":
+        assert made == [{"stop": name, "geometry": "Point"} for name in ("alpha", "beta", "gamma")]
+    else:
+        assert made.get("unsupported") is not True, made
+        assert (made["totalRows"], [row["stop"] for row in made["rows"]]) == (3, ["beta", "gamma"])
+        assert made["schema"]["geometryType"] == "Point"
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "geojson.preview")]
 
 
 def test_a_geopackage_import_is_converted_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
@@ -1547,8 +1605,8 @@ def test_a_zip_export_whose_stream_breaks_off_answers_500_in_its_words(
 
 
 def _preview_meets(patched, failing, number) -> None:
-    """A dataset's preview made by a read (``preview._json_page``,
-    ``preview._geo_page``) meets the error *number* where *failing* says:
+    """A dataset's preview made by a read (``preview._json_page``, a JSON
+    or GeoJSON file's, ``preview._geo_page``) meets the error *number* where *failing* says:
     ``its-folder``, as the folder its page is written to is made;
     ``its-write``, as its read writes the page in its own folder;
     ``its-read-back``, as that page is opened to be read back. *patched*
@@ -1583,13 +1641,14 @@ PREVIEW_NOT_MADE_NOW = {
 
 
 @pytest.mark.parametrize("isolation", ["off", "fork"])
-@pytest.mark.parametrize("of", ["a-geo-table", "a-json-dataset"])
+@pytest.mark.parametrize("of", ["a-geo-table", "a-json-dataset", "a-geojson-dataset"])
 @pytest.mark.parametrize("failing", list(PREVIEW_NOT_MADE_NOW))
 def test_a_preview_whose_read_cannot_be_made_now_shows_its_refusals_words(
     tmp_path, monkeypatch, sandbox_calls, failing, of, isolation,
 ):
-    """With isolation on and off, the preview of a GeoParquet file or of a
-    JSON dataset whose folder, this process's own, cannot be made, for any
+    """With isolation on and off, the preview of a GeoParquet file, of a
+    JSON dataset or of a GeoJSON dataset whose folder, this process's own,
+    cannot be made, for any
     reason, here out of room, which asks no read, whose read cannot write
     its page in its own folder, here out of room, or whose page cannot be
     opened now to be read back, out of open files, shows no rows and the
@@ -1603,6 +1662,11 @@ def test_a_preview_whose_read_cannot_be_made_now_shows_its_refusals_words(
     monkeypatch.setenv("CURIO_ISOLATION", isolation)
     if of == "a-geo-table":
         item, shown = {"path": str(_stops(tmp_path)), "format": "parquet"}, "Could not read parquet preview"
+    elif of == "a-geojson-dataset":
+        (tmp_path / "datasets").mkdir()
+        stops = tmp_path / "datasets" / "stops.geojson"
+        stops.write_text(_stop_features("alpha", "beta"), encoding="utf-8")
+        item, shown = {"path": str(stops), "format": "geojson"}, "Could not read GeoJSON preview"
     else:
         (tmp_path / "datasets").mkdir()
         rows = tmp_path / "datasets" / "rows.json"
