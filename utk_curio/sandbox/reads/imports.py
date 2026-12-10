@@ -24,9 +24,13 @@ the ``except Exception`` of the layer loop in :func:`gpkg_layers` and in
 GDAL's errors carry no number, so a layer GDAL cannot read now, out of open
 files or of memory inside GDAL, is left out too. An import that names the
 file's source (``discoverySource``) records it on each layer it imports,
-with the file's ``contentSha256``, so a later add of the same file from
-that source, or an import of it that names the source, answers that it is
-already present (``test_remote_import_provenance.py``'s
+with the file's ``contentSha256``, and a later add of the same file from
+that source, a refresh among them, or an import of the same bytes that
+names a source then answers that the file is already present, by that
+record, reading no layer (for a CSV: ``test_storage_sources.py``'s
+``test_adding_it_again_is_the_same_dataset``, ``test_acquire.py``'s
+``test_refresh_forces_a_fetch_and_reports_unchanged`` and
+``test_remote_import_provenance.py``'s
 ``test_the_same_bytes_from_a_remote_origin_answer_with_the_first``).
 """
 from __future__ import annotations
