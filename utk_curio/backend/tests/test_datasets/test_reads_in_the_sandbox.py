@@ -1144,7 +1144,8 @@ def test_an_import_that_leaves_a_layer_out_names_it_and_a_later_import_reads_the
     its ``layersLeftOut`` and its ``note``, and records no
     ``contentSha256`` of the file but how many layers it left out: an
     import of the same file from the same source reads it again, where one
-    of a file imported whole answers that it is already present."""
+    of a file imported whole answers that it is already present
+    (``test_a_file_imported_whole_is_already_present_until_its_datasets_are_deleted``)."""
     import errno
     import json
 
@@ -1183,6 +1184,74 @@ def test_an_import_that_leaves_a_layer_out_names_it_and_a_later_import_reads_the
     assert again.get_json()["id"] != said["id"]
     assert again.get_json().get("layersLeftOut") == [layer]
     assert asked == ([("post", "/read", "import." + suffix.replace(".", "_"))] * 2 if isolation == "on" else [])
+
+
+@pytest.mark.parametrize("isolation", ["off", "on"])
+@pytest.mark.parametrize("suffix", ["gpkg", "osm.pbf"])
+def test_a_file_imported_whole_is_already_present_until_its_datasets_are_deleted(
+    client, user_and_token, tmp_path, monkeypatch, sandbox_calls, isolation, suffix,
+):
+    """An import of a GeoPackage or an OpenStreetMap extract that names the
+    file's source and reads each of its layers, with isolation on or off,
+    records the file's ``contentSha256`` and no ``layersLeftOut``: a second
+    import of the same file from the same source answers 200, that the file
+    is already present, with one of the datasets the first made, and makes
+    no read. Once each of those datasets is deleted, an import of the file
+    reads it again and makes datasets of its own."""
+    import json
+
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork" if isolation == "on" else "off")
+    if suffix == "gpkg":
+        upload = _two_layer_geopackage(tmp_path / "chicago.gpkg").read_bytes()
+    else:
+        upload = (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes()
+    source = json.dumps({
+        "sourceId": "source.example.portal@1", "resourceId": "chicago",
+        "resourceUrl": "https://data.example.org/chicago",
+    })
+    read = [("post", "/read", "import." + suffix.replace(".", "_"))] if isolation == "on" else []
+    before = _catalog_ids(client, token)
+
+    def imported():
+        return client.post(
+            "/api/datasets/import", headers=auth_headers(token),
+            data={"file": (io.BytesIO(upload), f"chicago.{suffix}"), "discoverySource": source},
+            content_type="multipart/form-data",
+        )
+
+    sandbox_calls.clear()
+    first = imported()
+    again = imported()
+    asked = _reads(sandbox_calls)
+    made = _catalog_ids(client, token) - before
+
+    assert first.status_code == 201, first.get_data(as_text=True)
+    said = first.get_json()
+    assert "layersLeftOut" not in said and "note" not in said, said
+    assert said["discoverySource"].get("contentSha256")
+    assert "layersLeftOut" not in said["discoverySource"]
+    assert len(made) == said["importedDatasetCount"] > 1
+    assert again.status_code == 200, again.get_data(as_text=True)
+    assert again.get_json().get("alreadyPresent") is True
+    assert again.get_json()["id"] in made
+    assert asked == read
+
+    for dataset_id in sorted(made):
+        deleted = client.delete(f"/api/datasets/{dataset_id}", headers=auth_headers(token))
+        assert deleted.status_code == 200, deleted.get_data(as_text=True)
+    assert _catalog_ids(client, token) == before
+    sandbox_calls.clear()
+    after = imported()
+    asked = _reads(sandbox_calls)
+    remade = _catalog_ids(client, token) - before
+
+    assert after.status_code == 201, after.get_data(as_text=True)
+    assert after.get_json()["id"] in remade
+    assert len(remade) == said["importedDatasetCount"]
+    assert not remade & made
+    assert asked == read
 
 
 def _files_sent_time_out(patched) -> None:
