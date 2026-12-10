@@ -26,7 +26,8 @@ the zip writes it. The zip is kept in a folder of its own, which goes as soon
 as the download's response holds the zip open (``cleanup``); a part the zip
 cannot hold, or one that is gone, is refused and leaves nothing. A folder
 this process cannot make, or a zip the download cannot open now, is refused
-as a read that cannot be made now, 503, and leaves nothing either.
+as a read that cannot be made now, 503, and leaves nothing either
+(``test_a_zip_export_whose_read_cannot_be_made_now_answers_503_and_leaves_nothing``).
 """
 
 from __future__ import annotations

@@ -520,9 +520,9 @@ def write_thumbnail(kind: str, source, path) -> None:
     """Write at *path* the picture of the *kind* file *source*, a path or a
     file open to read (:func:`drawn`), as a JPEG at most :data:`THUMB_EDGE`
     pixels on a side. The picture is drawn first, then written: a file the
-    read makes and cannot open or write, for any reason, says nothing of the
-    file, and refuses the read as one that cannot be made now, 503
-    ``runner-unavailable`` (``reads.written_now``)."""
+    read makes and cannot open or write, for an error that carries its
+    number, says nothing of the file, and refuses the read as one that
+    cannot be made now, 503 ``runner-unavailable`` (``reads.written_now``)."""
     from utk_curio.sandbox.reads import written_now
 
     picture = drawn(kind, source)
