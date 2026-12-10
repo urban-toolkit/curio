@@ -1178,11 +1178,14 @@ class VerifiedRounds:
         (``runner.run_account``), as their results are read, on a thread
         that serves no request. The datasets its slice reads above the node
         are its inputs', which their rows describe. None of them when the
-        keys cannot be read."""
+        keys cannot be read. A dataset whose read is refused, as one that
+        cannot be made now, is described by none of its rows, as an unread
+        one is, and the log says why in the refusal's words."""
         from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code
         from utk_curio.backend.app.datasets.domain.layer_group import ids_read
         from utk_curio.backend.app.datasets.service import DatasetPreviewService
         from utk_curio.backend.app.execution.runner import run_account
+        from utk_curio.sandbox.reads import ReadRefused
 
         paths = self.dataset_paths or {}
         formats = self.dataset_formats or {}
@@ -1201,9 +1204,13 @@ class VerifiedRounds:
                 continue
             entry = formats.get(dataset_id)
             fmt = entry.get("format") if isinstance(entry, dict) else None
-            rows = reader.first_rows(
-                paths[dataset_id], fmt, limit=upstream_schema.MAX_SAMPLE_ROWS, account=account, owners=owners,
-            )
+            try:
+                rows = reader.first_rows(
+                    paths[dataset_id], fmt, limit=upstream_schema.MAX_SAMPLE_ROWS, account=account, owners=owners,
+                )
+            except ReadRefused as refused:
+                log.warning("The first rows of %s were not read (%s): %s", dataset_id, refused.status, refused)
+                continue
             summary = upstream_schema.table_of_rows(rows, keys)
             if summary is not None:
                 summaries.append(summary)

@@ -151,6 +151,46 @@ def test_the_first_rows_of_a_saved_table_with_no_columns_hold_nothing(tmp_path, 
     assert DatasetPreviewService().first_rows(path, "parquet", limit=5, account=None) == [{}, {}, {}]
 
 
+def test_the_first_rows_of_a_json_dataset_whose_read_cannot_be_made_now_are_its_refusal(tmp_path, monkeypatch):
+    """The first rows of a JSON dataset whose read cannot be made now, here
+    as the folder its page is written to cannot be made, are not rows it
+    holds none of: the read's refusal is raised, 503
+    ``runner-unavailable`` in its words, for the caller to tell."""
+    import errno
+    import json
+    import os
+    import tempfile
+
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+    from utk_curio.sandbox.reads import ReadRefused
+
+    path = tmp_path / "counts.json"
+    path.write_text(json.dumps([{"area": "Loop", "count": 1}]), encoding="utf-8")
+    real_mkdtemp = tempfile.mkdtemp
+
+    def mkdtemp(*args, **kwargs):
+        if kwargs.get("prefix") == "curio-preview-":
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return real_mkdtemp(*args, **kwargs)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
+    with pytest.raises(ReadRefused) as refused:
+        DatasetPreviewService().first_rows(path, "json", limit=2, account=None)
+
+    assert (refused.value.status, refused.value.code, str(refused.value)) == (
+        503, "runner-unavailable", f"Could not make a folder for this read: {os.strerror(errno.ENOSPC)}",
+    )
+
+
+def test_the_first_rows_of_a_json_dataset_that_is_not_there_are_none(tmp_path):
+    """A JSON dataset whose file is not there has no first rows to read:
+    they are None, as for a file that cannot be read, not rows it holds
+    none of."""
+    from utk_curio.backend.app.datasets.application.preview import DatasetPreviewService
+
+    assert DatasetPreviewService().first_rows(tmp_path / "gone.json", "json", limit=2, account=None) is None
+
+
 def test_the_first_rows_of_an_uploaded_table_with_an_index_of_text_show_it_as_the_preview_does(tmp_path):
     """pandas' own ``to_parquet`` of a table with no columns and an index of
     text with no name, as a file uploaded to the Data Catalog can be, holds

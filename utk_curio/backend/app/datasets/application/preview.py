@@ -357,7 +357,12 @@ class DatasetPreviewService:
         on a thread that serves no request names. *fmt* is how the
         dataset is read (``parquet``, ``csv``, ``geojson`` or ``json``), else
         the file's suffix says. None for any other format, or for a file that
-        cannot be read."""
+        is not there or cannot be read. A JSON file whose read is refused
+        raises the refusal (``reads.ReadRefused``), with its status and
+        words, 503 for a read that cannot be made now: never rows the file
+        holds none of."""
+        from utk_curio.sandbox.reads import ReadRefused
+
         path = Path(path)
         fmt = str(fmt or path.suffix.lstrip(".")).lower()
         try:
@@ -366,11 +371,17 @@ class DatasetPreviewService:
             elif fmt == "csv":
                 rows = _first_csv_rows(path, limit)
             elif fmt in ("geojson", "json"):
-                rows = _json_safe(self._dispatch(
+                page = self._dispatch(
                     {"path": str(path), "format": fmt}, row_limit=limit, account=account, owners=owners,
-                )).get("rows")
+                    raising=True,
+                )
+                if page.get("unsupported"):
+                    return None
+                rows = _json_safe(page).get("rows")
             else:
                 return None
+        except ReadRefused:
+            raise
         except Exception:  # noqa: BLE001 - a file that cannot be read says nothing of its rows
             logger.warning("Could not read the first rows of %s", path, exc_info=True)
             return None
@@ -389,9 +400,12 @@ class DatasetPreviewService:
         collection: dict[str, Any] | None = None,
         account,
         owners=(),
+        raising=False,
     ) -> dict[str, Any]:
         """The preview of *item*, by its format, each read of it made for
-        *account* and *owners*, as ``reads.read`` takes them."""
+        *account* and *owners*, as ``reads.read`` takes them. With
+        *raising*, a JSON file's page that cannot be read raises why
+        (:meth:`_preview_json`)."""
         path_value = item.get("path")
         if not path_value or str(path_value).startswith("curio://"):
             return {
@@ -433,6 +447,7 @@ class DatasetPreviewService:
         if fmt == "json":
             return self._preview_json(
                 path, row_limit, offset, item, part_index=part_index, account=account, owners=owners,
+                raising=raising,
             )
         if fmt == "geojson":
             return self._preview_geojson(path, row_limit, offset, item)
@@ -804,16 +819,20 @@ class DatasetPreviewService:
         *,
         account,
         owners=(),
+        raising=False,
     ) -> dict[str, Any]:
         """A page of the JSON file at *path*, as the read ``json.preview``
         makes it for *account* and *owners* (:func:`_json_page`): computed
         dict/list outputs (``.json.zlib``) decompress transparently, up to
-        the size ``file_meta.MAX_PARSED_COUNT_BYTES`` names."""
+        the size ``file_meta.MAX_PARSED_COUNT_BYTES`` names. A page that
+        cannot be read shows why, or with *raising* raises it."""
         from utk_curio.sandbox.reads import ReadRefused
 
         try:
             page = _json_page(path, row_limit, offset, part_index, account=account, owners=owners)
         except Exception as exc:  # noqa: BLE001
+            if raising:
+                raise
             return {
                 "schema": item.get("schema") or {"fields": []},
                 "rows": [],

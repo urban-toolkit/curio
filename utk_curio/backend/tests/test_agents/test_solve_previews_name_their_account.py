@@ -192,3 +192,46 @@ def test_the_first_rows_a_solves_rounds_read_of_a_json_dataset_are_read_for_the_
 
     assert heard == [expected]
     assert [[column["name"] for column in summary["columns"]] for summary in summaries] == [["area", "count"]]
+
+
+def test_a_json_dataset_a_solves_rounds_cannot_read_now_is_described_by_none_of_its_rows_and_the_log_says_why(
+    app, tmp_curio, monkeypatch, caplog,
+):
+    """A JSON dataset a round's code reads whose read cannot be made now,
+    here as the folder its first rows are written to cannot be made, is
+    described by none of its rows, as an unread one is, never as one that
+    holds none, and the log says why in the refusal's words."""
+    import errno
+    import logging
+    import os
+    import tempfile
+
+    from utk_curio.backend.app.agents.application.solve.verified_loop import VerifiedRounds
+
+    data = tmp_curio / "datasets" / "counts.json"
+    data.parent.mkdir(parents=True, exist_ok=True)
+    data.write_text(json.dumps([{"area": "Loop", "count": 1}, {"area": "Pilsen", "count": 2}]), encoding="utf-8")
+    real_mkdtemp = tempfile.mkdtemp
+
+    def mkdtemp(*args, **kwargs):
+        if kwargs.get("prefix") == "curio-preview-":
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return real_mkdtemp(*args, **kwargs)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
+    rounds = object.__new__(VerifiedRounds)
+    rounds.user_key, rounds.project_id, rounds.acting_user = KEY, PID, None
+    rounds.node = {"id": "n1", "type": PY, "title": "Counts", "goal": "load the counts", "content": ""}
+    rounds.candidate = 'import pandas as pd\nreturn pd.read_json(curio_data_path("imported.xcounts"))'
+    rounds.dataset_paths = {"imported.xcounts": str(data)}
+    rounds.dataset_formats = {"imported.xcounts": {"format": "json"}}
+    rounds.grounding_base = {"keys": KEY}
+
+    with caplog.at_level(logging.WARNING):
+        summaries = _on_a_thread_of_its_own(app, rounds._datasets_read)
+
+    assert summaries == []
+    said = f"Could not make a folder for this read: {os.strerror(errno.ENOSPC)}"
+    assert any(
+        "imported.xcounts" in record.getMessage() and said in record.getMessage() for record in caplog.records
+    ), [record.getMessage() for record in caplog.records]
