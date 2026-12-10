@@ -13,8 +13,10 @@ Now a content reply may be one JSON object, ``content`` and ``widgets``: the
 code, and the widgets it reads that the node does not hold, declared as a plan
 declares them. They are judged before the run as a created node's are, the
 run reads them, and they land with the code in one write, which a change to
-the code meanwhile refuses whole. The change's Undo takes both back, and is
-refused while someone changed the code or one of those widgets. A round whose
+the code meanwhile refuses whole, even where the writer kept the code it read.
+A chart's spec declares none: its check reads only the widgets its node holds.
+The change's Undo takes both back, and is refused while someone changed the
+code or one of those widgets. A round whose
 code reads a widget neither held nor declared is refused before the run, and
 told to declare it. Every writer of a Solve's code does so: a plan's row
 (validate-node), Solve this node, into an empty node and over code, and the
@@ -60,6 +62,7 @@ from utk_curio.backend.tests.test_agents.test_source_grounding_routes import _at
 
 CA = "curio.builtin/python-computation"
 MAP_EDITOR = "curio.builtin/edit-features"
+VEGA = "curio.builtin/vis-vega"
 
 #: The owner's request of turn 2, and what Qwen planned for it.
 REQUEST = "Add an alternative where the proposed tower's height is a widget, and compare its shade on both plots"
@@ -265,6 +268,16 @@ def _correction(asked: list, round_number: int) -> str:
     """What the builder was handed for round *round_number*, its request's
     last message."""
     return asked[round_number - 1][-1]["content"]
+
+
+def _writes_code(ctx: dict, code: str):
+    """The person's change that puts *code* in the height step, for
+    :func:`_person_writes`."""
+    def change(flow):
+        for node in flow["nodes"]:
+            if node["id"] == ctx["tower"]:
+                node["content"] = code
+    return change
 
 
 def _with_value(name: str, value):
@@ -486,6 +499,35 @@ class TestEveryWriterOfSolvesCodeDeclares:
         step = _step(client, token, ctx)
         assert (step["content"], _widgets(step)) == (mine, [])
 
+    def test_solve_this_node_declares_the_widget_its_code_reads_and_the_undo_is_refused_once_the_code_changed(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        user, token = user_and_token
+        ctx = _after_qwens_turn(client, user, token, monkeypatch)
+        # The step holds Qwen's code, which reads a widget the step does not hold.
+        _person_writes(user, ctx["project"], _writes_code(ctx, QWEN_CODE))
+        _builder_writes(monkeypatch, [_declaring(QWEN_CODE, TOWER_HEIGHT)])
+        codes = _sandbox(monkeypatch)
+        done = _solve_this_node(client, token, ctx)
+
+        # Round 0 ran the step's code, which failed; round 1 wrote the same
+        # code and declared the widget, which its run read.
+        assert (done["verdict"], [a["verdict"] for a in done["attempts"]]) == ("pass", ["fail", "pass"]), done
+        ran = [c for c in codes if "tower_height" in c]
+        assert ran and all(READS_IT in c for c in ran), codes
+        step = _step(client, token, ctx)
+        assert (step["content"], _widgets(step)) == (QWEN_CODE, [TOWER_HEIGHT])
+
+        # Someone edits the code. The change wrote the code the step held, so
+        # its Undo leaves the code alone, and the widget it would take out was
+        # declared for code the step no longer holds: refused, keeping both.
+        edited = "# checked by hand\n" + QWEN_CODE
+        _person_writes(user, ctx["project"], _writes_code(ctx, edited))
+        undone = _undo(client, token, ctx["project"], done["changeAttachmentId"], done["changeId"])
+        assert undone.status_code == 409, undone.get_json()
+        step = _step(client, token, ctx)
+        assert (step["content"], _widgets(step)) == (edited, [TOWER_HEIGHT])
+
     def test_the_plans_solve_lands_the_code_and_its_widget(self, client, user_and_token, tmp_curio, monkeypatch):
         user, token = user_and_token
         ctx = _after_qwens_turn(client, user, token, monkeypatch)
@@ -518,6 +560,22 @@ class TestWhatADeclarationMayHold:
         assert not entry.get("hasWidgets")
         assert widget_grammar.content_widgets(entry, [dict(TOWER_HEIGHT)], [], []) == (
             [], [agent_text.message("solve.widgets-not-held", label=entry.get("label") or entry["id"])],
+        )
+
+    def test_a_charts_spec_which_reads_only_the_widgets_its_node_holds_is_refused_one(
+        self, client, user_and_token, tmp_curio,
+    ):
+        from utk_curio.backend.app.agents.domain import agent_text
+        from utk_curio.backend.app.agents.domain import widget_grammar
+        from utk_curio.backend.app.execution.workflow_spec import CONTENT_KIND_GRAMMAR
+
+        user, token = user_and_token
+        entry = self._roster_entry(client, user, token, VEGA)
+        # A chart's node has a Widgets tab, but its spec's check reads only the
+        # widgets the node holds, never one declared beside the spec.
+        assert entry.get("hasWidgets") and entry.get("contentKind") == CONTENT_KIND_GRAMMAR, entry
+        assert widget_grammar.content_widgets(entry, [dict(TOWER_HEIGHT)], [], []) == (
+            [], [agent_text.message("solve.widgets-in-a-spec", label=entry.get("label") or entry["id"])],
         )
 
     def test_a_python_step_takes_a_new_widget_and_refuses_a_name_it_holds_and_one_past_the_bound(
@@ -576,3 +634,31 @@ class TestATiedWrite:
         assert written.refused == ()
         step = _by_id(_live(user, ctx["project"]))[ctx["tower"]]
         assert (step["content"], _widgets(step)) == (QWEN_CODE, [TOWER_HEIGHT])
+
+    def test_a_write_that_keeps_the_code_it_read_is_refused_its_widgets_once_the_node_holds_other_code(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        from utk_curio.backend.app.collaboration import dataflow_docs
+        from utk_curio.backend.app.projects.services import _user_dir_key
+
+        user, token = user_and_token
+        ctx = _after_qwens_turn(client, user, token, monkeypatch)
+        key = _user_dir_key(user)
+        # The writer reads the step holding Qwen's code; then the person
+        # writes other code.
+        _person_writes(user, ctx["project"], _writes_code(ctx, QWEN_CODE))
+        spec = dataflow_docs.live(key, ctx["project"])
+        mine = "return [!! input_0 !!]"
+        _person_writes(user, ctx["project"], _writes_code(ctx, mine))
+
+        # The writer keeps the code it read and declares the widget beside it:
+        # the widget was declared for code the step no longer holds, so the
+        # write is refused, as a code change is, and nothing lands.
+        [node] = [n for n in spec["dataflow"]["nodes"] if n["id"] == ctx["tower"]]
+        assert node["content"] == QWEN_CODE
+        node.setdefault("metadata", {})["widgets"] = [dict(TOWER_HEIGHT)]
+        written = dataflow_docs.write(key, ctx["project"], spec, dataflow_docs.person(key, "code"),
+                                      tied=(ctx["tower"],))
+        assert written.refused == (ctx["tower"],)
+        step = _by_id(_live(user, ctx["project"]))[ctx["tower"]]
+        assert (step["content"], _widgets(step)) == (mine, [])
