@@ -474,6 +474,46 @@ def test_an_add_into_an_account_not_handed_over_yet_says_so_and_puts_nothing(con
     assert _runs_held(TO) == [], f"a refused add left runs' folders: {_runs_held(TO)}"
 
 
+def test_an_add_whose_open_on_the_way_cannot_be_made_now_answers_500_then_409_in_a_folder_not_handed_over(
+    confined, tmp_path, monkeypatch,
+):
+    """An add of a published dataset into an account whose folder the
+    server's start has not handed to its system account yet, whose open on
+    the way to that folder cannot be made now, out of open files, answers
+    500 in words that name that reason and puts no run's folder in it; the
+    next add, whose opens are made, refuses with 409 in words that say an
+    account's files are not ready yet."""
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.sandbox.isolation import exec_folders
+
+    _run(FROM, confined)
+    entry = _rows(tmp_path / "catalog")
+    carry.publish(FROM, entry)
+    _not_handed_over_yet(TO, confined)
+    scratch = os.path.realpath(exec_folders.scratch_base(os.environ["CURIO_SHARED_DATA"]))
+    failing, real_open_base = [errno.EMFILE], exec_folders.open_base
+
+    def open_base(path, *args, **kwargs):
+        if failing and os.path.realpath(path) == scratch:
+            number = failing.pop()
+            raise OSError(number, os.strerror(number), os.fspath(path))
+        return real_open_base(path, *args, **kwargs)
+
+    monkeypatch.setattr(exec_folders, "open_base", open_base)
+
+    refused = _refusal(lambda: _from_catalog(entry.name, TO, _rows(tmp_path / TO)))
+
+    assert failing == [], "no open on the way to the account's folder met an open that cannot be made now"
+    assert refused == (
+        "FilesNotCopied", 500, f"The files of Rows could not be copied: {os.strerror(errno.EMFILE)}.",
+    ), refused
+    assert _runs_held(TO) == [], f"a refused add left runs' folders: {_runs_held(TO)}"
+
+    again = _refusal(lambda: _from_catalog(entry.name, TO, _rows(tmp_path / f"{TO}-again")))
+
+    assert again == ("FilesNotCopied", 409, f"The files of Rows{NOT_HANDED_OVER}"), again
+
+
 def test_a_publish_from_an_account_not_handed_over_yet_says_so_and_keeps_nothing(confined, tmp_path):
     """A publish of a dataset whose rows name a run's folder of an account
     whose folder the server's start has not handed to its system account yet

@@ -176,7 +176,9 @@ def used_bytes(user_key: str) -> int | None:
     or a folder more than ``exec_folders.DEPTH`` folders deep. A folder
     not handed to its system account yet, and an open on the way that cannot
     be made now, are refused with 503 (:func:`reaching`) rather than read as
-    no cached files, since :func:`check_room` decides on what this reads."""
+    no cached files, since :func:`check_room` decides on what this reads
+    (``test_the_size_of_the_cached_files_of_an_account_not_handed_over_yet_answers_503``,
+    ``test_a_cache_whose_size_cannot_be_read_now_takes_no_more_files``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
@@ -257,7 +259,8 @@ def check_sizes(rows) -> None:
 def reaching(user_key: str, refused: str):
     """A block that reaches *user_key*'s media folder, or a folder in it
     (``media_dirs.media_folder``), for what *refused* names: a cache of a
-    collection's files, or an add of a service's images. While the
+    collection's files, an add of a service's images, or the read of the
+    size of the account's cached files (:func:`used_bytes`). While the
     account's folder is not its own yet, the server's start not having
     handed it over (``exec_folders.NotHandedOver``), it is refused in words
     that start with *refused* and say an account's files are not ready yet

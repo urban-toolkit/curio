@@ -169,9 +169,12 @@ def forget_media(user_key: str, dataset_id: str) -> None:
 
     The media folder is opened before the thumbnails go: one not handed to
     its system account yet raises ``exec_folders.NotHandedOver``, and the
-    thumbnails and the media folder's files stay. The thumbnails' folder,
-    or an entry of the media folder, still there once removed raises
-    OSError (:func:`_removed_in`), for the dataset's callers to keep it.
+    thumbnails and the media folder's files stay
+    (``test_a_delete_whose_look_cannot_be_made_now_answers_409_for_a_folder_not_handed_over``).
+    The thumbnails' folder, or an entry of the media folder, still there
+    once removed raises OSError (:func:`_removed_in`), for the dataset's
+    callers to keep it
+    (``test_a_delete_whose_removal_leaves_a_file_in_place_keeps_the_collection_whole``).
     """
     import shutil
 

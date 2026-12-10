@@ -103,7 +103,7 @@ class FilesNotCopied(DatasetCatalogError):
     (``reads.cannot_open_now``: out of open files among them) gets 500, its
     words naming that reason, in a folder not handed over too; a later copy
     whose opens are made tells the hand-over with 409
-    (``test_an_add_into_an_account_not_handed_over_yet_says_so_and_puts_nothing``).
+    (``test_an_add_whose_open_on_the_way_cannot_be_made_now_answers_500_then_409_in_a_folder_not_handed_over``).
     *reason* is that reason alone, for words of a caller's own, or None
     where the error gives none."""
 

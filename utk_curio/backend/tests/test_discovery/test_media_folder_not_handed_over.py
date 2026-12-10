@@ -229,6 +229,24 @@ def test_the_count_of_a_collections_cached_files_in_an_account_not_handed_over_y
     assert cache_collection.cached_count(OWN, COLLECTION) == (0, 0)
 
 
+def test_the_size_of_the_cached_files_of_an_account_not_handed_over_yet_answers_503(confined):
+    """The size of an account's cached files, which the room of a cache or an
+    add is decided on (``cache_collection.check_room``), read in the media
+    folder of an account whose folder the server's start has not handed to
+    its system account yet, answers 503 in words that say so, not 0 bytes;
+    in an account with no folder, 0."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+
+    _cached_file(KEY)
+    _not_handed_over_yet(KEY, confined)
+
+    assert _refusal(lambda: cache_collection.used_bytes(KEY)) == (
+        "FolderBeingHandedOver", 503,
+        f"The size of this account's cached files cannot be read now: {HANDED_OVER_AS_IT_STARTS}.",
+    )
+    assert cache_collection.used_bytes(OWN) == 0
+
+
 def test_a_cache_for_an_account_not_handed_over_yet_fetches_nothing_and_says_so(confined, tmp_path):
     """A cache of a bucket collection's files for an account whose folder
     the server's start has not handed to its system account yet fetches none
