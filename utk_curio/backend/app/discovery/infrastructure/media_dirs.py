@@ -99,10 +99,16 @@ def handed_over(user_key: str, *, strict: bool = False) -> bool:
     hands it over (``exec_folders.NotHandedOver``); True anywhere else, and
     for an account with no folder. A look that cannot be made now
     (``reads.cannot_open_now``: out of open files or memory among them)
-    tells neither, and answers True as well, for a caller whose own open
-    met such an error and refuses as one that cannot be made now; with
+    tells neither, and answers True as well without *strict*, the form
+    these call: a caller whose own open met such an error and refuses as
+    one that cannot be made now (``cache_collection.reaching``,
+    ``media._looked_up_now``), a look-up that found no file
+    (``media._cached``, ``media._locate_derived``), and a delete and a
+    start's drop before their removal (``mutations.delete_dataset``,
+    ``user_store.drop_uploads``), which opens the media folder again and
+    raises there for a folder not handed over (:func:`forget_media`). With
     *strict* its error is raised, for a caller about to act on the folder
-    (``cache_collection.reaching``)."""
+    (``service_acquire.ServiceAcquire.acquire``)."""
     from utk_curio.backend.app import reads
     from utk_curio.sandbox.isolation import exec_folders
 
@@ -160,21 +166,39 @@ def forget_media(user_key: str, dataset_id: str) -> None:
     folder goes by descriptor, following no link (:func:`media_folder`).
     What is not there is taken as removed, so a removal that failed partway
     can be made again (``user_store.drop_uploads``).
+
+    The media folder is opened before the thumbnails go: one not handed to
+    its system account yet raises ``exec_folders.NotHandedOver``, and the
+    thumbnails and the media folder's files stay
+    (``test_a_delete_whose_look_cannot_be_made_now_answers_409_for_a_folder_not_handed_over``).
+    The thumbnails' folder, or an entry of the media folder, still there
+    once removed raises OSError (:func:`_removed_in`), for the dataset's
+    callers to keep it
+    (``test_a_delete_whose_removal_leaves_a_file_in_place_keeps_the_collection_whole``).
     """
     import shutil
 
+    from utk_curio.sandbox.isolation import exec_folders
     from utk_curio.sandbox.util.collections import DERIVED_FOLDERS, KEPT_MEDIA, KEPT_NAME_RE
 
     segment = _dataset_segment(dataset_id)
     key = user_key_segment(user_key)
-    shutil.rmtree(users_base() / key / "media-cache" / segment, ignore_errors=True)
     derived = sorted(set(DERIVED_FOLDERS.values()))
-    media = _open_media(user_key)
-    if media is None:
-        return
-    with media:
-        _remove_in(media, ["objects"], [segment])
-        for home in _open_homes(media):
+    with contextlib.ExitStack() as held:
+        try:
+            media = held.enter_context(media_folder(user_key))
+        except exec_folders.NotHandedOver:
+            raise  # not the account's own yet: its thumbnails stay too
+        except (FileNotFoundError, exec_folders.LinkRefused):  # no media folder to remove in
+            media = None
+        thumbnails = users_base() / key / "media-cache" / segment
+        shutil.rmtree(thumbnails, ignore_errors=True)
+        if thumbnails.exists():
+            raise OSError(errno.ENOTEMPTY, f"the thumbnails of {segment} stay")
+        if media is None:
+            return
+        _removed_in(media, ["objects"], [segment])
+        for home in held.enter_context(contextlib.closing(_open_homes(media))):
             runs = _folder_of(media, [*home, KEPT_MEDIA])
             if runs is None:
                 continue
@@ -183,7 +207,7 @@ def forget_media(user_key: str, dataset_id: str) -> None:
                 for run in runs.folders():
                     if KEPT_NAME_RE.match(run):
                         for folder in derived:
-                            _remove_in(runs, [run, folder], [segment])
+                            _removed_in(runs, [run, folder], [segment])
 
 
 def _open_media(user_key: str):
@@ -220,6 +244,22 @@ def _remove_in(folder, names, entries) -> None:
     with inside:
         for entry in entries:
             inside.remove(entry)
+
+
+def _removed_in(folder, names, entries) -> None:
+    """:func:`_remove_in` for :func:`forget_media`, which raises OSError
+    when one of *entries* is still there once removed: a removal leaves what
+    it cannot remove without raising (``exec_folders.Folder.remove``), whose
+    False also means the entry was gone already, so the entry is looked up
+    again (``exec_folders.Folder.stat_entry``)."""
+    inside = _folder_of(folder, names)
+    if inside is None:
+        return
+    with inside:
+        for entry in entries:
+            inside.remove(entry)
+            if inside.stat_entry(entry) is not None:
+                raise OSError(errno.ENOTEMPTY, f"{'/'.join([*names, entry])} stays")
 
 
 def _open_homes(media):
@@ -301,7 +341,13 @@ def media_file_status(user_key: str, *names: str) -> os.stat_result | None:
     """The status of the file *names*, its folders then its name, below
     *user_key*'s media folder, read by descriptor without following a link
     (:func:`media_folder`), when it is a regular file there; None when it is
-    not there, is anything else, or is not reached without following one."""
+    not there, is anything else, or is not reached without following one.
+    None too in a folder not handed to its system account yet
+    (``exec_folders.NotHandedOver``), which reads here as a file that is not
+    there
+    (``test_a_cached_file_in_an_account_not_handed_over_yet_reads_as_not_there_to_the_media_folders_helpers``):
+    a caller that tells them apart asks :func:`handed_over` when it finds no
+    file, as ``media._cached`` and ``media._locate_derived`` do."""
     from utk_curio.sandbox.isolation import exec_folders
 
     *folders, name = names
@@ -321,7 +367,12 @@ def open_media_file(user_key: str, *names: str):
     in their folder, else this process's own) or one with a single name
     (``exec_folders.Folder.open_fd``, :func:`media_folder`).
     Anything else raises FileNotFoundError, as a file that is not there
-    does."""
+    does, a folder not handed to its system account yet
+    (``exec_folders.NotHandedOver``) among it
+    (``test_a_cached_file_in_an_account_not_handed_over_yet_reads_as_not_there_to_the_media_folders_helpers``):
+    ``media._open_held`` opens a file a look-up found there
+    (``Located.held``), which tells that hand-over when it finds no file
+    (``media._cached``, ``media._locate_derived``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     *folders, name = names
@@ -571,7 +622,14 @@ def kept_bytes(user_key: str | None, names) -> int | None:
     nothing. 0 when there is no such folder, none reached without following
     a link, or none that can be read. None when it holds more than
     :data:`RUN_FOLDER_ENTRIES` entries, the most it reads, or a folder more
-    than ``exec_folders.DEPTH`` folders deep."""
+    than ``exec_folders.DEPTH`` folders deep. 0 too in a folder not handed
+    to its system account yet (``exec_folders.NotHandedOver``), read as one
+    with no such folder
+    (``test_a_cached_file_in_an_account_not_handed_over_yet_reads_as_not_there_to_the_media_folders_helpers``):
+    its callers size the folder of a run that ran
+    (``node_exec._run_folder_bytes``, ``viewer``), and a run of an account
+    whose folder is not handed over stops as its folder is prepared
+    (``exec_folders.prepare_account_work``, ``prepare_visitors_work``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     names = list(names or ())

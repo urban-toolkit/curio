@@ -101,7 +101,12 @@ def objects_dir(user_key: str, dataset_id: str, *, create: bool = True) -> Path:
     (``exec_folders.prepare_account_work``) is refused there as this is:
     by ``exec_folders.settle_account_folder`` in a folder of another owner,
     and by ``exec_folders._account_folder_in`` in one of the server's own
-    that holds anything while the start's pass is not over."""
+    that holds anything while the start's pass is not over. An open on the
+    way that cannot be made now (``reads.cannot_open_now``: out of open
+    files among them) raises its ``OSError`` as it met it
+    (``test_an_open_on_the_way_that_cannot_be_made_now_counts_0_cached_files_and_raises_for_a_runs_folder``),
+    and a node's run then gets none of its collections
+    (``exec_collections.resolve_exec_collections``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     if create:
@@ -138,8 +143,13 @@ def cached_count(user_key: str, dataset_id: str) -> tuple[int, int]:
     :data:`CACHED_ENTRIES` entries, the files among the first
     :data:`CACHED_ENTRIES` entries read count. While the account's folder is
     not its own yet, the server's start not having handed it over, it
-    raises :class:`FolderBeingHandedOver` (503), in words that say so: its
-    files are never counted as none."""
+    raises :class:`FolderBeingHandedOver` (503), in words that say so,
+    rather than count its files as none. Both are 0, though, when an open on
+    the way cannot be made now (``reads.cannot_open_now``: out of open files
+    among them), whether or not the folder was handed over
+    (``test_an_open_on_the_way_that_cannot_be_made_now_counts_0_cached_files_and_raises_for_a_runs_folder``):
+    the collection's panel reads them (``service.collection_status``), and a
+    cache it then offers skips each file it finds cached (:func:`_cache`)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
@@ -165,11 +175,17 @@ def used_bytes(user_key: str) -> int | None:
     (``exec_folders.walk``). A file still being fetched (a ``.part``) counts
     in its cache's pending bytes instead (:func:`check_room`). None when
     they hold more than :data:`CACHED_ENTRIES` entries, the most it reads,
-    or a folder more than ``exec_folders.DEPTH`` folders deep."""
+    or a folder more than ``exec_folders.DEPTH`` folders deep. A folder
+    not handed to its system account yet, and an open on the way that cannot
+    be made now, are refused with 503 (:func:`reaching`) rather than read as
+    no cached files, since :func:`check_room` decides on what this reads
+    (``test_the_size_of_the_cached_files_of_an_account_not_handed_over_yet_answers_503``,
+    ``test_a_cache_whose_size_cannot_be_read_now_takes_no_more_files``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
-        objects = media_dirs.media_folder(user_key, "objects")
+        with reaching(user_key, "The size of this account's cached files cannot be read now"):
+            objects = media_dirs.media_folder(user_key, "objects")
     except (OSError, ValueError):  # no cached files
         return 0
     budget = [CACHED_ENTRIES]
@@ -245,7 +261,8 @@ def check_sizes(rows) -> None:
 def reaching(user_key: str, refused: str):
     """A block that reaches *user_key*'s media folder, or a folder in it
     (``media_dirs.media_folder``), for what *refused* names: a cache of a
-    collection's files, or an add of a service's images. While the
+    collection's files, an add of a service's images, or the read of the
+    size of the account's cached files (:func:`used_bytes`). While the
     account's folder is not its own yet, the server's start not having
     handed it over (``exec_folders.NotHandedOver``), it is refused in words
     that start with *refused* and say an account's files are not ready yet

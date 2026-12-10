@@ -13,7 +13,8 @@ dataset was gone.
   the play, answers 200, and the store holds nothing of the dataset;
 - a delete that cannot take the lock, its file finding no room, answers 200,
   saying the dataset is not gone and naming the folder it left, and the
-  store keeps that folder whole, with its index row.
+  store keeps that folder whole, with its index row; what Curio made from
+  its files went first.
 
 The interleaving is forced with events, and every wait is bounded, so a
 missing wait fails at an assertion and never hangs. The database is a file,
@@ -110,9 +111,11 @@ def test_a_delete_that_cannot_take_the_install_lock_leaves_her_folder_and_names_
     """alice's store holds a table she uploaded, and the file of its folder's
     install lock finds no room as her delete of the table starts. The delete
     answers 200, saying the table is not gone and naming its folder as one it
-    left, and her store keeps the folder whole, with its index row."""
+    left, and her store keeps the folder whole, with its index row. What
+    Curio made from the table's files, a thumbnail here, went first."""
     from utk_curio.backend.app.common import file_locks
     from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.projects.services import _user_dir_key
 
     table = b"tree,height\noak,12\n"
@@ -125,6 +128,8 @@ def test_a_delete_that_cannot_take_the_install_lock_leaves_her_folder_and_names_
     folder = _hers(alice, dataset_id)
     kept = _output_in(folder)
     lock = folder.parent / f".{folder.name}.install.lock"
+    thumbnail = media_dirs.media_cache_dir(_user_dir_key(alice), dataset_id) / "0123456789abcdef-thumb.jpg"
+    thumbnail.write_bytes(b"a thumbnail")
     real = file_locks.interprocess_lock
 
     def no_room_for_the_lock(lock_path, *args, **kwargs):
@@ -141,3 +146,34 @@ def test_a_delete_that_cannot_take_the_install_lock_leaves_her_folder_and_names_
     assert (kept[1], _output_in(folder), index_repo.get_by_dir(_user_dir_key(alice), folder.name) is not None) == (
         table, kept, True,
     ), "her store lost the folder, or the row, of the table the delete left"
+    assert not thumbnail.exists(), "what Curio made from the table's files stayed"
+
+
+def test_a_delete_removes_what_curio_made_again_under_the_install_lock(file_db_app, alice, monkeypatch):
+    """alice's store holds a table she uploaded. Her delete of it removes
+    what Curio made from its files twice (``media_dirs.forget_media``):
+    first, before its folder and its row go, with no lock held, and again
+    once its folder has gone, while the delete still holds the folder's install lock,
+    which an install of the dataset into her store takes. The delete answers
+    200, saying the table is gone."""
+    from utk_curio.backend.app.common import file_locks
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    uploaded = file_db_app.test_client().post(
+        "/api/datasets/import", headers=auth_headers(TOKEN),
+        data={"file": (io.BytesIO(b"tree,height\noak,12\n"), "trees.csv")}, content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 201, uploaded.get_data(as_text=True)
+    dataset_id = uploaded.get_json()["id"]
+    folder = _hers(alice, dataset_id)
+    lock = folder.parent / f".{folder.name}.install.lock"
+    held, real = [], media_dirs.forget_media
+
+    def forget_media(user_key, removed):
+        held.append(file_locks.is_held(lock))
+        return real(user_key, removed)
+
+    monkeypatch.setattr(media_dirs, "forget_media", forget_media)
+
+    assert _delete(file_db_app, dataset_id) == (200, True, "")
+    assert held == [False, True], f"the install lock was held at each removal as {held}"

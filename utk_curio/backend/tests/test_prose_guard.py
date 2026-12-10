@@ -68,6 +68,8 @@ USERS = {
      "Street Vision caches are now per user un"): "an upgrade notice to the operator",
     ("utk_curio/cli/environment.py", "set_environment_variables",
      "--exec-memory-mb  is below the MB floor "): "a warning on the command line",
+    ("utk_curio/sandbox/isolation/account_folders.py", "_tell",
+     "the folder of the account  in  was not h"): "the start's log line to the operator, in the accounts' log",
     ("utk_curio/sandbox/isolation/hardening.py", "apply_and_report",
      ". Curio starts only when no folder on th"): "the sandbox's start-up report to the operator",
     ("utk_curio/sandbox/isolation/hardening.py", "apply_and_report",

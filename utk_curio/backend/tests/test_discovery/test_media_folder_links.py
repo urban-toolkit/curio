@@ -534,3 +534,38 @@ def test_cached_files_deeper_than_a_walk_goes_are_not_left_out_of_the_caches_siz
 
     with pytest.raises(DownloadTooLarge):
         cache_collection.check_room(KEY, 1)
+
+
+def test_a_cache_whose_size_cannot_be_read_now_takes_no_more_files(confined, monkeypatch):
+    """An account's cached files that fill its cap, whose size's open of its
+    media folder cannot be made now, out of open files, are not read as
+    none: a cache or an add that asks for room is refused with 503, in words
+    that say their size cannot be read now."""
+    import errno
+
+    from utk_curio.backend.app.discovery.application import cache_collection
+    from utk_curio.backend.app.discovery.domain.errors import FolderNotOpenedNow
+    from utk_curio.sandbox.isolation import exec_folders
+
+    cached = _media() / "objects" / COLLECTION
+    cached.mkdir(parents=True)
+    (cached / "0.png").write_bytes(b"x" * 1024)
+    monkeypatch.setenv(cache_collection.ENV_CAP, repr(1024 / 1024**3))
+    scratch = os.path.realpath(exec_folders.scratch_base(os.environ["CURIO_SHARED_DATA"]))
+    failing, real_open_base = [errno.EMFILE], exec_folders.open_base
+
+    def open_base(path, *args, **kwargs):
+        if failing and os.path.realpath(path) == scratch:
+            number = failing.pop()
+            raise OSError(number, os.strerror(number), os.fspath(path))
+        return real_open_base(path, *args, **kwargs)
+
+    monkeypatch.setattr(exec_folders, "open_base", open_base)
+
+    with pytest.raises(FolderNotOpenedNow) as refused:
+        cache_collection.check_room(KEY, 1)
+
+    assert failing == [], "the open of the media folder met no error of an open that cannot be made now"
+    assert (refused.value.status, str(refused.value)) == (
+        503, f"The size of this account's cached files cannot be read now: {os.strerror(errno.EMFILE)}",
+    )

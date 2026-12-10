@@ -27,7 +27,7 @@ from utk_curio.sandbox import metrics, run_place
 from utk_curio.sandbox.isolation import protocol, supervisor
 from utk_curio.sandbox.isolation.protocol import ProtocolError
 from utk_curio.sandbox.isolation.supervisor import IsolatedExecutionError
-from utk_curio.sandbox.reads import ReadRefused
+from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, ReadRefused
 from utk_curio.sandbox.util.stored_inputs import NotALiteral, read_bundle
 
 # Per-session import statements, the isolated counterpart of
@@ -281,6 +281,8 @@ def execute_isolated(
                 else supervisor.prepare_account_work_dir(account_dir, identity["uid"])
             )
         except OSError as exc:
+            if exc.errno in CANNOT_OPEN_NOW:
+                return _failure(f"This node did not run: its account's folder cannot be prepared now ({exc}).")
             return _failure(f"This node did not run: its account's folder is not ready for it ({exc}).")
     elif account_dir:
         work_dir = supervisor.prepare_user_work_dir(account_dir, exec_uid=config.exec_uid)

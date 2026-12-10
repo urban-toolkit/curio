@@ -474,6 +474,46 @@ def test_an_add_into_an_account_not_handed_over_yet_says_so_and_puts_nothing(con
     assert _runs_held(TO) == [], f"a refused add left runs' folders: {_runs_held(TO)}"
 
 
+def test_an_add_whose_open_on_the_way_cannot_be_made_now_answers_500_then_409_in_a_folder_not_handed_over(
+    confined, tmp_path, monkeypatch,
+):
+    """An add of a published dataset into an account whose folder the
+    server's start has not handed to its system account yet, whose open on
+    the way to that folder cannot be made now, out of open files, answers
+    500 in words that name that reason and puts no run's folder in it; the
+    next add, whose opens are made, refuses with 409 in words that say an
+    account's files are not ready yet."""
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.sandbox.isolation import exec_folders
+
+    _run(FROM, confined)
+    entry = _rows(tmp_path / "catalog")
+    carry.publish(FROM, entry)
+    _not_handed_over_yet(TO, confined)
+    scratch = os.path.realpath(exec_folders.scratch_base(os.environ["CURIO_SHARED_DATA"]))
+    failing, real_open_base = [errno.EMFILE], exec_folders.open_base
+
+    def open_base(path, *args, **kwargs):
+        if failing and os.path.realpath(path) == scratch:
+            number = failing.pop()
+            raise OSError(number, os.strerror(number), os.fspath(path))
+        return real_open_base(path, *args, **kwargs)
+
+    monkeypatch.setattr(exec_folders, "open_base", open_base)
+
+    refused = _refusal(lambda: _from_catalog(entry.name, TO, _rows(tmp_path / TO)))
+
+    assert failing == [], "no open on the way to the account's folder met an open that cannot be made now"
+    assert refused == (
+        "FilesNotCopied", 500, f"The files of Rows could not be copied: {os.strerror(errno.EMFILE)}.",
+    ), refused
+    assert _runs_held(TO) == [], f"a refused add left runs' folders: {_runs_held(TO)}"
+
+    again = _refusal(lambda: _from_catalog(entry.name, TO, _rows(tmp_path / f"{TO}-again")))
+
+    assert again == ("FilesNotCopied", 409, f"The files of Rows{NOT_HANDED_OVER}"), again
+
+
 def test_a_publish_from_an_account_not_handed_over_yet_says_so_and_keeps_nothing(confined, tmp_path):
     """A publish of a dataset whose rows name a run's folder of an account
     whose folder the server's start has not handed to its system account yet
@@ -592,6 +632,54 @@ def test_a_delete_in_an_account_not_handed_over_yet_says_so_and_removes_nothing(
     ), refused
     assert (folder / "manifest.json").is_file(), "a refused delete removed the collection"
     assert cached.read_bytes() == FRAME, "a refused delete removed its cached file"
+
+
+def test_a_delete_whose_look_cannot_be_made_now_answers_409_for_a_folder_not_handed_over(
+    confined, db, tmp_path, monkeypatch,
+):
+    """A delete of a collection of an account whose folder the server's
+    start has not handed to its system account yet, whose look at whether
+    the folder was handed over meets an open that cannot be made now, out of
+    open files, refuses with 409 once its removal of what Curio made from
+    the collection's files opens the media folder, in words that say an
+    account's files are not ready yet: the collection stays in its store,
+    its thumbnail in its media cache, and its cached file in its media
+    folder."""
+    from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.sandbox.isolation import exec_folders
+
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(tmp_path / "catalog"))
+    owner = _account(db, "owner")
+    key = _user_dir_key(owner)
+    cached = _media(key) / "objects" / COLLECTION / f"{FILE_ID}.jpg"
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(FRAME)
+    thumbnail = media_dirs.media_cache_dir(key, COLLECTION) / f"{FILE_ID}-thumb.jpg"
+    thumbnail.write_bytes(FRAME)
+    _not_handed_over_yet(key, confined)
+    folder = _collection(key)
+    scratch = os.path.realpath(exec_folders.scratch_base(os.environ["CURIO_SHARED_DATA"]))
+    failing, real_open_base = [errno.EMFILE], exec_folders.open_base
+
+    def open_base(path, *args, **kwargs):
+        if failing and os.path.realpath(path) == scratch:
+            number = failing.pop()
+            raise OSError(number, os.strerror(number), os.fspath(path))
+        return real_open_base(path, *args, **kwargs)
+
+    monkeypatch.setattr(exec_folders, "open_base", open_base)
+
+    refused = _refusal(lambda: DatasetCatalogService(owner).delete_dataset(COLLECTION))
+
+    assert failing == [], "the look at whether the folder was handed over met no open that cannot be made now"
+    assert refused == (
+        "DatasetCatalogError", 409, f"This dataset cannot be deleted now: {HANDED_OVER_AS_IT_STARTS}.",
+    ), refused
+    assert (folder / "manifest.json").is_file(), "a refused delete removed the collection"
+    assert cached.read_bytes() == FRAME, "a refused delete removed its cached file"
+    assert thumbnail.read_bytes() == FRAME, "a refused delete removed its thumbnail"
 
 
 def test_boot_makes_each_published_file_a_fixed_copy(as_deployed, db, tmp_path, monkeypatch):

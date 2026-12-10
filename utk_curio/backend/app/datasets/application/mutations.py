@@ -61,7 +61,7 @@ OWNERS_DATASET_PUBLISH_REFUSAL = "Only the dataflow's owner can publish this dat
 #: files could not be removed (``media_dirs.forget_media``): nothing of the
 #: dataset was deleted, and a later delete can.
 MEDIA_NOT_REMOVED = (
-    "This dataset cannot be deleted now: the files Curio made from it could not be removed, "
+    "This dataset cannot be deleted: the files Curio made from it could not be removed, "
     "and nothing of it was deleted."
 )
 
@@ -2155,11 +2155,26 @@ class CatalogMutations:
         no sweep removes it once the dataset is gone. So is a delete the
         unpublish would refuse, of a dataset whose entry in the Data Catalog
         the caller may not remove, with 403 (:meth:`_entry_the_caller_may_remove`).
-        Then those files go, before anything else of the dataset: when their
-        removal fails, nothing of the dataset goes, and the delete is refused
-        with 503 in words that say so (:data:`MEDIA_NOT_REMOVED`); a later
-        delete takes what of them went already as removed. What a request made
-        from its files while the delete ran goes once its folder has gone.
+        Then those files go, before the dataset's folder, its row and its
+        entry, where her store holds the dataset or the caller may remove its
+        entry. A removal of them that raises, or that leaves a file in place
+        (``media_dirs.forget_media``), keeps the dataset whole, and the delete
+        answers 503 (:data:`MEDIA_NOT_REMOVED`;
+        ``test_a_delete_whose_removal_of_what_curio_made_fails_partway_keeps_the_collection_whole_and_says_so``,
+        ``test_a_delete_whose_removal_leaves_a_file_in_place_keeps_the_collection_whole``);
+        a later delete takes what of them went already as removed. A media
+        folder that removal finds not handed over, the look above having met
+        an open that cannot be made now, answers 409 in the words above
+        (``test_a_delete_whose_look_cannot_be_made_now_answers_409_for_a_folder_not_handed_over``).
+        A delete of an id her store does not hold, with no entry the caller
+        may remove, leaves those files and answers 404
+        (``test_a_delete_of_an_id_her_store_does_not_hold_answers_404_and_removes_nothing``).
+        What a request made from its files while the delete ran goes once
+        its folder has gone, under its folders' install locks
+        (``test_a_delete_removes_what_curio_made_again_under_the_install_lock``).
+        Where the delete leaves a folder her store held as it began
+        (``failedDirs``, with 200), what Curio made from its files went first
+        (``test_a_delete_that_cannot_take_the_install_lock_leaves_her_folder_and_names_it``).
         """
         if self.user is None:
             raise DatasetCatalogError("Authorization required", 401)
@@ -2175,16 +2190,26 @@ class CatalogMutations:
             raise DatasetCatalogError(f"This dataset cannot be deleted now: {media_dirs.HANDING_OVER}.", 409)
         # A delete the unpublish below would refuse (403) is refused here,
         # before anything of the dataset goes.
-        self._entry_the_caller_may_remove(dataset_id)
+        entry = self._entry_the_caller_may_remove(dataset_id)
+        # Her store's folders of it, read before the first removal; step 3
+        # reads them again, after the unpublish.
+        own = [dataset_root for dataset_root in list_user_datasets(user_key)
+               if dataset_root.name.split("@")[0] == dataset_id or dataset_root.name == dataset_id]
         # A collection's thumbnails, cached bucket files and derived frames go
-        # first, never the files in its source: when they cannot, nothing of
-        # the dataset goes, and a later delete tries again.
+        # first, where her store holds the dataset or the caller may remove
+        # its entry; the files in its source stay. When they cannot go,
+        # forget_media raises before the rest of the dataset is touched, and
+        # a later delete tries again.
         from utk_curio.backend.app.common.safe_paths import PathTraversalError
+        from utk_curio.sandbox.isolation import exec_folders
 
         try:
-            media_dirs.forget_media(user_key, dataset_id)
+            if own or entry is not None:
+                media_dirs.forget_media(user_key, dataset_id)
         except PathTraversalError:
             pass  # a name no dataset has, so Curio made nothing from one: the delete finds nothing
+        except exec_folders.NotHandedOver as exc:
+            raise DatasetCatalogError(f"This dataset cannot be deleted now: {media_dirs.HANDING_OVER}.", 409) from exc
         except Exception as exc:  # noqa: BLE001 - nothing of the dataset went
             logger.warning("Could not remove media made from %s", dataset_id, exc_info=True)
             raise DatasetCatalogError(MEDIA_NOT_REMOVED, 503) from exc
@@ -2292,16 +2317,18 @@ class CatalogMutations:
                 # And what an unpublish set aside of its folders and could not
                 # put back (:func:`_her_folder_back`).
                 _drop_beside(user_datasets_dir(user_key), f".{dataset_id}@", _ASIDE)
+                if deleted_any:
+                    # What a request made from its files while the delete ran,
+                    # now that its folder has gone, still under the install
+                    # locks: an install of the dataset into her store that
+                    # waits for them makes its files after this removal. The
+                    # rest went first.
+                    try:
+                        media_dirs.forget_media(user_key, dataset_id)
+                    except Exception:  # noqa: BLE001 - the dataset itself is gone
+                        logger.warning("Could not remove media made from %s", dataset_id, exc_info=True)
 
         if deleted_any:
-            # What a request made from its files while the delete ran, now
-            # that its folder has gone: the rest went first.
-            from utk_curio.backend.app.discovery.infrastructure.media_dirs import forget_media
-
-            try:
-                forget_media(user_key, dataset_id)
-            except Exception:  # noqa: BLE001 - the dataset itself is gone
-                logger.warning("Could not remove media made from %s", dataset_id, exc_info=True)
             # A node's saved output goes with the dataflow's record of it and
             # what its runs kept, so the node opens with no result until it
             # runs again (``projects/services.forget_saved_output``).
@@ -2332,6 +2359,9 @@ class CatalogMutations:
 
         # HTTP stays 200 even on partial failure: the unpublish and ref strips
         # above already committed — a 5xx would falsely imply nothing happened.
+        # Of a folder failedDirs names that her store held as the delete
+        # began, what Curio made from its files went first
+        # (test_a_delete_that_cannot_take_the_install_lock_leaves_her_folder_and_names_it).
         return {
             "id": dataset_id,
             "deleted": not failed_dirs,

@@ -99,8 +99,13 @@ class FilesNotCopied(DatasetCatalogError):
     where the folder of an account it copies from or into is not that
     account's own yet (``exec_folders.NotHandedOver``), whose words say an
     account's files are not ready yet and that the server hands each account
-    its files as it starts. *reason* is that reason alone, for words of a
-    caller's own, or None where the error gives none."""
+    its files as it starts. An open on the way that cannot be made now
+    (``reads.cannot_open_now``: out of open files among them) gets 500, its
+    words naming that reason, in a folder not handed over too; a later copy
+    whose opens are made tells the hand-over with 409
+    (``test_an_add_whose_open_on_the_way_cannot_be_made_now_answers_500_then_409_in_a_folder_not_handed_over``).
+    *reason* is that reason alone, for words of a caller's own, or None
+    where the error gives none."""
 
     def __init__(self, name: str, error: BaseException | None = None):
         super().__init__(files_not_copied(name, error), 409 if _not_handed_over(error) else 500)
