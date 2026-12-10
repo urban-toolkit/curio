@@ -180,6 +180,30 @@ describe('during a run the output tab still takes focus', () => {
     act(() => { play!('return 1\n'); });
     expect(activePane()).toBe('output');
   });
+
+  test('no-widgets route: a chip of a widget ends the run saying the node has no Widgets tab', () => {
+    // A JS Computation node holds no widgets, so the run's words for a chip
+    // of one never send anyone to a Widgets tab it does not have.
+    let play: ((code: string) => void) | undefined;
+    const setOutputCallback = jest.fn();
+    const props: any = {
+      ...baseProps,
+      setOutputCallback,
+      setSendCodeCallback: (cb: any) => { play = cb; },
+      nodeType: 'curio.builtin/js-computation',
+      code: true,
+      grammar: false,
+      widgets: false,
+      defaultValue: 'return 1;\n',
+    };
+    render(<NodeEditor {...props} />);
+
+    act(() => { play!('return [!! factor !!] * 2;\n'); });
+    const ended = setOutputCallback.mock.calls.map(([output]) => output).filter((output) => output?.code === 'error');
+    expect(ended).toHaveLength(1);
+    expect(ended[0].content).toContain('this node has no widget named factor, and no Widgets tab to add one in');
+    expect(ended[0].content).not.toContain('Add it in the Widgets tab');
+  });
 });
 
 describe('two sends in one batch still run the node', () => {

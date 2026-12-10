@@ -1,5 +1,5 @@
 {
-  "about": "Code reference cases: widget, input, column, selection and scenario references, and the dataset inputs and its fields. Read by src/tests/utils/codeReferences.test.ts and by utk_curio/backend/tests/test_execution/test_code_references.py: the browser and the headless runner must write the same code. A case's inputs are the node's wired circles, with their data type, the layer name their value gives, columns and layers when known, the value they hold once a run has read it for a dataset widget the input picks (value), and the scenario label their rows carry: the id, name and color of the box the feeding node is in, with that box's rank in the dataflow's list of boxes, or the node's name in grey for a node in no box. Its selections are the node's selection tags, with the ids each holds. A JSON case may name its document's grammar: in a Vega-Lite spec (vega-lite), a reference where Vega-Lite reads a field name writes each name escaped for Vega-Lite.",
+  "about": "Code reference cases: widget, input, column, selection and scenario references, and the dataset inputs and its fields. Read by src/tests/utils/codeReferences.test.ts and by utk_curio/backend/tests/test_execution/test_code_references.py: the browser and the headless runner must write the same code. A case's inputs are the node's wired circles, with their data type, the layer name their value gives, columns and layers when known, the value they hold once a run has read it for a dataset widget the input picks (value), and the scenario label their rows carry: the id, name and color of the box the feeding node is in, with that box's rank in the dataflow's list of boxes, or the node's name in grey for a node in no box. Its selections are the node's selection tags, with the ids each holds. A case whose node has no Widgets tab (widgetsTab false, as a JavaScript Computation node has none) is told so where a widget or a selection tag it names is missing, rather than to add one there. A JSON case may name its document's grammar: in a Vega-Lite spec (vega-lite), a reference where Vega-Lite reads a field name writes each name escaped for Vega-Lite.",
   "cases": [
     {
       "name": "a number on its own",
@@ -282,12 +282,30 @@
       "problems": ["[!! n$INPUT_VALUE$10 !!] is an old widget marker. Add the widget in the node's Widgets tab and drag its tag into the code."]
     },
     {
+      "name": "an old marker on a node with no Widgets tab",
+      "language": "javascript",
+      "code": "const x = [!! n$INPUT_VALUE$10 !!];",
+      "widgets": [],
+      "widgetsTab": false,
+      "expected": "const x = [!! n$INPUT_VALUE$10 !!];",
+      "problems": ["[!! n$INPUT_VALUE$10 !!] is an old widget marker. This node has no Widgets tab to add the widget in: write its value in the code."]
+    },
+    {
       "name": "a name the node has no widget for",
       "language": "python",
       "code": "x = [!! missing !!]",
       "widgets": [{"name": "n", "type": "number", "default": 1}],
       "expected": "x = [!! missing !!]",
       "problems": ["[!! missing !!]: this node has no widget named missing. Add it in the Widgets tab."]
+    },
+    {
+      "name": "a name a node with no Widgets tab has no widget for",
+      "language": "javascript",
+      "code": "return [!! factor !!] * 2;",
+      "widgets": [],
+      "widgetsTab": false,
+      "expected": "return [!! factor !!] * 2;",
+      "problems": ["[!! factor !!]: this node has no widget named factor, and no Widgets tab to add one in. Read the value from an input, or write it in the code."]
     },
     {
       "name": "a reference that is not a name, beside one that resolves",
@@ -782,6 +800,16 @@
       "selections": [],
       "expected": "x = [!! selection missing !!]",
       "problems": ["[!! selection missing !!]: this node has no selection tag named missing. Add it in the Widgets tab."]
+    },
+    {
+      "name": "a selection tag a node with no Widgets tab has not",
+      "language": "python",
+      "code": "x = [!! selection picked !!]",
+      "widgets": [],
+      "selections": [],
+      "widgetsTab": false,
+      "expected": "x = [!! selection picked !!]",
+      "problems": ["[!! selection picked !!]: this node has no selection tag named picked, and no Widgets tab to add one in."]
     },
     {
       "name": "a selection reference that does not name a tag",

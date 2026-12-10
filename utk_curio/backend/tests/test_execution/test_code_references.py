@@ -61,12 +61,14 @@ class TestTheSharedCases:
         assert cases
         mismatches = []
         for case in cases:
-            # A JSON case may name its document's grammar, such as vega-lite.
+            # A JSON case may name its document's grammar, such as vega-lite,
+            # and a case may say its node has no Widgets tab.
             grammar = {"grammar": case["grammar"]} if "grammar" in case else {}
+            tab = {"widgets_tab": case["widgetsTab"]} if "widgetsTab" in case else {}
             try:
                 code, problems = resolve_references(
                     case["code"], case["widgets"], case["language"], case.get("inputs", []),
-                    selections=case.get("selections", []), **grammar,
+                    selections=case.get("selections", []), **grammar, **tab,
                 )
             except Exception as exc:  # one case that raises is a mismatch, the others are still read
                 mismatches.append(f"{case['name']}: raised {exc!r}")
@@ -95,6 +97,9 @@ class TestTheSharedCases:
             "names an input the old way",
             "has no column",
             "has no selection tag named",
+            # A node with no Widgets tab, for a widget and an old marker.
+            "and no Widgets tab to add one in. Read the value from an input",
+            "This node has no Widgets tab to add the widget in",
             "does not name a selection tag",
             "a selection tag takes",
             "is for a Vega-Lite spec, not for code",
@@ -514,6 +519,39 @@ def _node(node_id, content, widgets=None, node_type="curio.builtin/python-comput
     if widgets is not None:
         node["metadata"] = {"widgets": widgets}
     return node
+
+
+#: A template whose node holds no widgets: it has no Widgets tab.
+JS = "curio.builtin/js-computation"
+
+
+class TestTheRunTellsANodeWithNoWidgetsTabSo:
+    """A run of a node whose template has no Widgets tab, as the roster the
+    run classifies against says (no ``hasWidgets`` in its row), tells it so
+    of a widget it lacks, rather than to add one there. A template with one,
+    or a type no roster names, is told to add it, as before."""
+
+    NO_TAB = ("[!! factor !!]: this node has no widget named factor, and no Widgets tab to add one in. "
+              "Read the value from an input, or write it in the code.")
+    ADD_IT = "[!! factor !!]: this node has no widget named factor. Add it in the Widgets tab."
+
+    def _words(self, templates) -> list[str]:
+        spec = parse_workflow_dict(_spec([_node("js", "return [!! factor !!] * 2;", node_type=JS)]),
+                                   templates=templates)
+        _code, problems = spec.node_code_and_problems(spec.nodes[0], "javascript")
+        return [p["message"] for p in problems]
+
+    def test_a_template_with_no_widgets_tab_is_told_it_has_none(self):
+        row = {"executable": True, "engine": "javascript", "contentKind": "code"}
+        assert self._words({JS: row}) == [self.NO_TAB]
+
+    def test_a_template_with_a_widgets_tab_is_told_to_add_it_there(self):
+        row = {"executable": True, "engine": "javascript", "contentKind": "code", "hasWidgets": True}
+        assert self._words({JS: row}) == [self.ADD_IT]
+
+    def test_a_type_no_roster_names_is_told_to_add_it_there(self):
+        assert self._words(None) == [self.ADD_IT]
+        assert self._words({"ai.test.other/node": {"executable": True, "engine": "python"}}) == [self.ADD_IT]
 
 
 class _RecordingExec:
