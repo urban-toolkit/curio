@@ -181,8 +181,9 @@ def used_bytes(user_key: str) -> int | None:
     no cached files, since :func:`check_room` decides on what this reads
     (``test_the_size_of_the_cached_files_of_an_account_not_handed_over_yet_answers_503``,
     ``test_a_cache_whose_size_cannot_be_read_now_takes_no_more_files``).
-    A folder below ``objects`` that cannot be opened or listed is left out
-    of what it reads, with what is in it (``exec_folders.walk``)."""
+    A folder below ``objects`` that cannot be opened, and ``objects`` or a
+    folder below it that cannot be listed, are left out of what it reads,
+    with what is in them (``exec_folders.walk``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
