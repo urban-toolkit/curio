@@ -18,7 +18,10 @@ Outcomes are honest data:
 - ``http-error``: it answered with an error status, which ``httpStatus`` names;
 - ``unreachable``: no answer came, the transport failed;
 - ``refused``: the egress policy refused the URL (SSRF shapes, schemes), or,
-  with ``budgetSpent``, the probe's budget ran out before the URL answered;
+  with ``budgetSpent``, the probe's budget ran out before the URL answered,
+  or, with ``notMadeNow``, this process could not make the lookup of the
+  URL's host now, out of open files or memory or with a socket it holds no
+  longer connected;
 - ``unverified``: nothing probeable (no URL), stated loudly, never implied.
 
 The probe says who it is and what it takes (:data:`PROBE_HEADERS`), as a
@@ -147,7 +150,10 @@ def verify_endpoint(url: str, *, request_fn=None, resolver=None, budget=None,
         return {"status": "refused", "budgetSpent": True, "detail": _cut(str(exc), _DETAIL_MAX, keys),
                 "checkedAt": _now()}
     except egress.EgressRefused as exc:
-        return {"status": "refused", "detail": _cut(str(exc), _DETAIL_MAX, keys), "checkedAt": _now()}
+        # A lookup this process could not make now (``not_opened_now``)
+        # found nothing of the URL either, and is marked so.
+        unmade = {"notMadeNow": True} if getattr(exc, "not_opened_now", None) is not None else {}
+        return {"status": "refused", **unmade, "detail": _cut(str(exc), _DETAIL_MAX, keys), "checkedAt": _now()}
     except Exception as exc:  # transport: unreachable, never a policy claim
         return {
             "status": UNREACHABLE,
