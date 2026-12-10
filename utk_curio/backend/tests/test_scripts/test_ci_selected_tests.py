@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -72,6 +75,74 @@ def test_each_word_goes_to_the_suite_whose_folder_holds_it():
                      "sandbox": [SANDBOX], "jest": [JEST]}
     assert selected.targets("jest", [UNIT, JEST]) == ["src/tests/ciParts.test.ts"]
     assert selected.targets("e2e", [UNIT, JEST]) == []
+
+
+#: A suite laid out as the backend's: its rootdir's pytest.ini, a conftest at
+#: its root, and two folders with conftests of their own, all packages.
+MIXED_SUITE = {
+    "pytest.ini": "[pytest]\n",
+    "tests/__init__.py": "",
+    "tests/conftest.py": "import pytest\n\n\n@pytest.fixture\ndef root_fixture():\n    return 'root'\n",
+    "tests/test_top.py": "def test_top(root_fixture):\n    assert root_fixture == 'root'\n",
+    "tests/test_other_top.py": "def test_other_top(root_fixture):\n    assert root_fixture == 'root'\n",
+    "tests/test_agents/__init__.py": "",
+    "tests/test_agents/conftest.py": (
+        "import pytest\n\n\n@pytest.fixture\ndef agents_fixture():\n    return 'agents'\n"),
+    "tests/test_agents/test_first.py": "def test_first(agents_fixture):\n    assert agents_fixture == 'agents'\n",
+    "tests/test_agents/test_second.py": "def test_second(agents_fixture):\n    assert agents_fixture == 'agents'\n",
+    "tests/test_projects/__init__.py": "",
+    "tests/test_projects/conftest.py": (
+        "import pytest\n\n\n@pytest.fixture\ndef projects_fixture():\n    return 'projects'\n"),
+    "tests/test_projects/test_one.py": (
+        "class TestOne:\n"
+        "    def test_a(self, projects_fixture):\n        assert projects_fixture == 'projects'\n\n"
+        "    def test_b(self, projects_fixture, root_fixture):\n        assert projects_fixture == 'projects'\n"),
+}
+
+
+@pytest.mark.parametrize("words, left_out, passed", [
+    pytest.param(["test_agents/test_first.py", "test_top.py", "test_agents/test_second.py",
+                  "test_projects/test_one.py::TestOne::test_a", "test_other_top.py",
+                  "test_projects/test_one.py::TestOne::test_b"], [], 6, id="files-and-ids-between-top-level-files"),
+    pytest.param(["test_projects", "test_top.py", "test_agents/test_first.py", "test_other_top.py",
+                  "test_agents/test_second.py"], [], 6, id="a-folder-files-and-top-level-files"),
+    pytest.param(["test_agents", "test_top.py", "test_agents/test_first.py"], ["test_agents/test_first.py"], 3,
+                 id="a-folder-a-top-level-file-and-a-file-of-that-folder"),
+])
+def test_any_mix_of_words_runs_each_test_with_its_folders_conftest(tmp_path, words, left_out, passed):
+    """pytest collects the folder of a file named alone once more, which
+    makes new nodes of the folders in it, while a folder's conftest gives
+    its fixtures to the node of that folder collected first. A run whose
+    words named a top-level file between two files of test_agents ran the
+    second without test_agents' fixtures (68 setup errors, "fixture
+    'user_and_token' not found"). A folder named with a file of its own
+    is the same: the file is collected under a later node of the folder
+    than the one the folder's word names. The words ``targets`` gives
+    pytest run every test with the fixtures of each conftest above it,
+    whatever their order, each test once: a word that names a part of
+    what another word names is left out."""
+    backend = tmp_path / "utk_curio" / "backend"
+    for name, text in MIXED_SUITE.items():
+        (backend / name).parent.mkdir(parents=True, exist_ok=True)
+        (backend / name).write_text(text, encoding="utf-8")
+    words = [f"{selected.BACKEND}/{word}" for word in words]
+    chosen = selected.targets("backend", words, root=tmp_path)
+    done = subprocess.run(
+        # As scripts/test.sh runs the backend's words: from the repository
+        # root, each word made absolute.
+        [sys.executable, "-m", "pytest", *[str(tmp_path / word) for word in chosen],
+         "-q", "-p", "no:cacheprovider"],
+        cwd=tmp_path, capture_output=True, text=True,
+        # PYTEST_ADDOPTS cleared: CI's own --junitxml is not this run's.
+        env={**os.environ, "PYTEST_ADDOPTS": ""},
+    )
+    said = done.stdout[-3000:] + done.stderr[-2000:]
+    assert done.returncode == 0, said
+    # Every test once: the summary's count, with no error or failure in it.
+    [*_, summary] = done.stdout.strip().splitlines() or [""]
+    assert summary.startswith(f"{passed} passed"), said
+    run = [word for word in words if word not in {f"{selected.BACKEND}/{left}" for left in left_out}]
+    assert sorted(chosen) == sorted(run), "the words run are not the words given, less those another names a part of"
 
 
 @pytest.mark.parametrize("word", [

@@ -118,8 +118,6 @@ from utk_curio.backend.app.agents.application.spec_reads import (
     attachment_agent_id,
 )
 from utk_curio.backend.app.agents.application.tool_rounds import (
-    MAX_REFUSED_ROUNDS,
-    MAX_TOOL_ROUNDS,
     MUTATE_PROPOSAL_TOOLS,
     ParamRefusal,
 )
@@ -151,7 +149,6 @@ from utk_curio.backend.app.agents.application.turns.delegates import (
 )
 from utk_curio.backend.app.agents.application.turns.policy import (
     CONTEXT_MAX_CHARS,
-    DEPLOYMENT_MAX_OUTPUT_TOKENS,
 )
 from utk_curio.backend.app.agents.application.turns.titles import (
     TITLE_MAX_OUTPUT_TOKENS,
@@ -234,8 +231,6 @@ __all__ = [
     "simulate_stream",
     "validate_node_stream",
     "attachment_agent_id",
-    "MAX_REFUSED_ROUNDS",
-    "MAX_TOOL_ROUNDS",
     "MUTATE_PROPOSAL_TOOLS",
     "ParamRefusal",
     "search_provider",
@@ -253,7 +248,6 @@ __all__ = [
     "withdraw_turn",
     "PACKAGE_AUTHORING_CAPABILITIES",
     "CONTEXT_MAX_CHARS",
-    "DEPLOYMENT_MAX_OUTPUT_TOKENS",
     "TITLE_MAX_OUTPUT_TOKENS",
     "sanitize_title",
     "title_prompt",

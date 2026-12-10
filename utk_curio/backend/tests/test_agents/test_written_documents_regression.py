@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 
 from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED, after_the_plan
 from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_proposals
 from utk_curio.backend.tests.test_agents import test_routes_turns as routes_turns
 from utk_curio.backend.tests.test_agents.test_verified_rounds import TEMPLATES as _CODE_TEMPLATES
@@ -142,6 +143,8 @@ class _Harness:
 
             if messages and messages[0].get("content") == services_mod.title_prompt():
                 return "Title"
+            if after_the_plan(messages):
+                return PLAN_LANDED  # the plan landed: its result is answered
             frame = messages[-1].get("content") or ""
             if "[delegated task" not in frame:
                 return plan_reply

@@ -1,5 +1,4 @@
 import { TrillGenerator } from "../../TrillGenerator";
-import type { Scenario } from "../../utils/scenarios/scenarioModel";
 import type { AgentAttachment } from "./types";
 import { incomingSourceIds } from "../../utils/nodeEmptyState";
 import {
@@ -18,6 +17,13 @@ import {
  * stale values are structurally impossible. The result rides the run
  * request's ephemeral `context` field: never persisted, never replayed.
  *
+ * The dataflow itself is not among them. For `graphContext`,
+ * `dataflowContext`, and `targetContext` away from a node, the server adds
+ * the dataflow's graph, read from the dataflow as it is now, unsaved nodes
+ * included, with each node's code left out (`turns/canvas_context.py`): an
+ * agent reads a node's code with node.read. On a node, `targetContext` is that
+ * node's snapshot, which keeps its code.
+ *
  * Every agent assembles generic per-read fragments (canonical labels from its
  * legacy site) in the manifest's declared order. Reads with no chat-time source
  * (`connectionSide`, `keywords`, `currentTask`, `userMessage` — the user's
@@ -33,9 +39,6 @@ export interface AgentCanvasState {
    *  `current_output` can name one. Optional — every other caller is
    *  unchanged. */
   outputs?: Array<{ nodeId?: string; output?: unknown }>;
-  /** #662: the dataflow's scenarios, which an agent's view carries only when
-   *  there are some. */
-  scenarios?: Scenario[];
 }
 
 type TrillNode = {
@@ -53,18 +56,9 @@ function widgetNames(node: TrillNode): string[] {
   return widgets.flatMap((widget) => (typeof widget?.name === "string" && widget.name ? [widget.name] : []));
 }
 
+/** The canvas as Trill, which the reads of one node take that node from. */
 function liveTrill(canvas: AgentCanvasState): { dataflow?: { nodes?: TrillNode[] } } {
-  return TrillGenerator.generateTrill(
-    canvas.nodes,
-    canvas.edges,
-    canvas.workflowName,
-    canvas.workflowGoal,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    canvas.scenarios && canvas.scenarios.length > 0 ? canvas.scenarios : undefined,
-  );
+  return TrillGenerator.generateTrill(canvas.nodes, canvas.edges, canvas.workflowName, canvas.workflowGoal);
 }
 
 /** The LIVE ReactFlow node (its `data` carries input/output state), or null. */
@@ -123,7 +117,11 @@ function readFragment(
   const nodeId = targetNodeId(attachment);
   switch (read) {
     case "dataflowContext":
-      return "Current Trill: " + JSON.stringify(liveTrill(canvas));
+    case "graphContext":
+      // The dataflow's graph, nodes and edges, unsaved ones included: the
+      // server adds it from the dataflow as it is now, each node's code left
+      // out (turns/canvas_context.py), so a tab sends none of it.
+      return null;
     case "nodeId":
       return nodeId ? "Node ID: " + nodeId : null;
     case "subtask": {
@@ -174,12 +172,8 @@ function readFragment(
       const node = findTrillNode(liveTrill(canvas), nodeId);
       return node?.type ? "Node type: " + node.type : null;
     }
-    // dev/67-2: the P5 composites' declared reads finally have producers —
-    // before this, all three composed `null` and ran context-blind ("I don't
-    // have the full dataflow edges" was literally true).
-    case "graphContext":
-      // The builder's full live-canvas view: nodes AND edges, unsaved included.
-      return "Current Trill: " + JSON.stringify(liveTrill(canvas));
+    // dev/67-2: the P5 composites' declared reads have producers: the mission
+    // here, and the dataflow's graph on the server (graphContext above).
     case "mission": {
       const parts = [
         canvas.workflowName ? "Workflow: " + canvas.workflowName : null,
@@ -206,7 +200,8 @@ function readFragment(
       return node?.goal ? "Node intent: " + node.goal : null;
     }
     case "targetContext": {
-      // Node target → that node's snapshot; canvas target → the whole graph.
+      // A node target: that node's snapshot, its code included. Any other
+      // target: the dataflow's graph, which the server adds.
       if (nodeId) {
         const trill = liveTrill(canvas);
         const node = findTrillNode(trill, nodeId);
@@ -232,7 +227,7 @@ function readFragment(
           })
         );
       }
-      return "Current Trill: " + JSON.stringify(liveTrill(canvas));
+      return null;
     }
     default:
       // connectionSide / keywords / currentTask / userMessage /
@@ -245,21 +240,14 @@ function readFragment(
 
 /**
  * Compose the run's grounded context for one attachment, or `null` when the
- * agent declares nothing composable (e.g. only `userMessage`).
- *
- * An attachment that reads both `targetContext` and `dataflowContext` (the
- * Researcher) gets the whole dataflow once: away from a node, `targetContext`
- * already IS the live Trill, so `dataflowContext` composes nothing there. On a
- * node, `targetContext` is that node's snapshot and both compose.
+ * agent declares nothing a tab composes (e.g. only `userMessage`, or only the
+ * dataflow's graph, which the server adds).
  */
 export function composeAgentRunContext(
   attachment: AgentAttachment,
   canvas: AgentCanvasState,
 ): string | null {
-  const reads = attachment.reads ?? [];
-  const targetIsTheDataflow = reads.includes("targetContext") && targetNodeId(attachment) == null;
-  const fragments = reads
-    .filter((read) => !(read === "dataflowContext" && targetIsTheDataflow))
+  const fragments = (attachment.reads ?? [])
     .map((read) => readFragment(read, attachment, canvas))
     .filter((f): f is string => f != null);
   return fragments.length ? fragments.join("\n") : null;

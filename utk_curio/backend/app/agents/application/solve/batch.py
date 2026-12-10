@@ -57,6 +57,7 @@ from utk_curio.backend.app.common import job_registry, sink_keys
 from utk_curio.backend.app.agents.domain import node_context
 from utk_curio.backend.app.agents.domain.manifest import AgentManifest
 from utk_curio.backend.app.agents.infrastructure import provider_config
+from utk_curio.backend.app.agents.infrastructure import providers as agents_providers
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
 from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
@@ -336,6 +337,13 @@ class SolveBatch:
 
     def _session_deadline_passed(self) -> bool:
         return (time.monotonic() - self.started) >= self.session_deadline_s
+
+    def _calls_must_end(self) -> bool:
+        """Whether a model call a node's worker waits for must end
+        (``providers.bounded``): the Solve's Stop, the event its stop sets in
+        this process, or the session's deadline. Such a call ends within
+        seconds, as the session ends between two passes."""
+        return self.stop.is_set() or self._session_deadline_passed()
 
     def _batch_deadline_spent(self) -> bool:
         return agents_session._batch_deadline_spent(self.started, self.deadline_s)
@@ -1809,20 +1817,24 @@ class SolveBatch:
                 workflow_spec.CONTENT_KIND_GRAMMAR,
             ):
                 # Its verified rounds compose its builder's inputs themselves.
-                self._run_verified_worker(node_id, node, wave_spec, upstream_outputs)
+                # Every model call they make ends at a Stop or at the
+                # session's deadline, as the session does.
+                with agents_providers.bounded(self._calls_must_end):
+                    self._run_verified_worker(node_id, node, wave_spec, upstream_outputs)
                 return
             inputs = self._worker_inputs(node_id, node, wave_spec, upstream_outputs)
-            status, text, child, _home = agents_delegates._run_delegate_traced(
-                self.user_key, self.project_id, self.resolution.coord,
-                "node.content.generate", inputs, self.config,
-                parent_execution_id=self.solve_execution_id,
-                parent_coord=self.coord,
-                attachment_id=self.attachment_id,
-                node_id=node_id,
-                home_create=False,  # workers never write the spec
-                dataflow_block=self._dataflow_block(node_id),
-                asker=self.acting_user,
-            )
+            with agents_providers.bounded(self._calls_must_end):
+                status, text, child, _home = agents_delegates._run_delegate_traced(
+                    self.user_key, self.project_id, self.resolution.coord,
+                    "node.content.generate", inputs, self.config,
+                    parent_execution_id=self.solve_execution_id,
+                    parent_coord=self.coord,
+                    attachment_id=self.attachment_id,
+                    node_id=node_id,
+                    home_create=False,  # workers never write the spec
+                    dataflow_block=self._dataflow_block(node_id),
+                    asker=self.acting_user,
+                )
             queue.put(
                 (node_id, "solved" if status == "ok" else "failed", text, child)
             )

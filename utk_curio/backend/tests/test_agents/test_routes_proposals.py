@@ -18,6 +18,7 @@ from utk_curio.backend.tests._support.agent_routes import (
     _auth,
     _drop_from_lockfile,
 )
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED, after_the_plan
 
 
 def _changes(body) -> list[dict]:
@@ -802,7 +803,13 @@ class TestDataflowPlanMint:
 
             if messages and messages[0].get("content") == titles.title_prompt():
                 return "Title"
-            calls.append(messages)
+            if after_the_plan(messages):
+                # The plan landed and its result is back: the model answers
+                # it, and the turn ends on that answer. *calls* keeps the
+                # scripted calls, each as it was asked (the loop goes on
+                # adding to the one list it sends).
+                return PLAN_LANDED
+            calls.append(list(messages))
             return script[min(len(calls) - 1, len(script) - 1)]
 
         monkeypatch.setattr('utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn', _fake_run)
@@ -1370,7 +1377,12 @@ class TestDestructiveReplan:
 
             if messages and messages[0].get("content") == titles.title_prompt():
                 return "Title"
-            calls.append(messages)
+            if after_the_plan(messages):
+                # The plan landed and its result is back: the model answers
+                # it, and the turn ends on that answer. *calls* keeps the
+                # scripted calls, each as it was asked.
+                return PLAN_LANDED
+            calls.append(list(messages))
             return replies[min(len(calls) - 1, len(replies) - 1)]
 
         monkeypatch.setattr('utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn', _fake_run)
@@ -2862,7 +2874,12 @@ class TestPlanTopologyMint:
             from utk_curio.backend.app.agents.application.turns import titles
             if messages and messages[0].get("content") == titles.title_prompt():
                 return "Title"
-            calls.append(messages)
+            if after_the_plan(messages):
+                # The plan landed and its result is back: the model answers
+                # it, and the turn ends on that answer. *calls* keeps the
+                # scripted calls, each as it was asked.
+                return PLAN_LANDED
+            calls.append(list(messages))
             return replies[min(len(calls) - 1, len(replies) - 1)]
 
         monkeypatch.setattr('utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn', _fake_run)

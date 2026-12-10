@@ -48,6 +48,7 @@ from utk_curio.backend.app.agents.domain import node_context
 from utk_curio.backend.app.agents.domain import result_shape
 from utk_curio.backend.app.agents.domain import upstream_schema
 from utk_curio.backend.app.agents.infrastructure import egress
+from utk_curio.backend.app.agents.infrastructure import providers as agents_providers
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
 from utk_curio.backend.app.agents.application.solve import budgets as agents_budgets
@@ -70,6 +71,9 @@ BREAK = "break"
 #: next round (``VerifiedRounds.stopped``): nothing is written, and the node
 #: is left as it was.
 STOPPED = "stopped"
+#: How often a model call the rounds wait for reads whether a Stop was
+#: pressed, in seconds (``VerifiedRounds._calls_must_end``).
+STOP_READ_S = 1.0
 
 
 def _takes(fn, name: str) -> bool:
@@ -238,6 +242,12 @@ class VerifiedRounds:
             self.arg_contract = input_contract.with_schemas(
                 self.arg_contract, (extra_inputs or {}).get("upstreamOutputs")
             )
+        self._set_bounds(node_budget_s, budget_stop)
+
+    def _set_bounds(self, node_budget_s, budget_stop) -> None:
+        """What ends the rounds besides their verdict: the cap on their
+        count, the node's budget and whose time it is, and the bound of the
+        model calls they wait for (:meth:`_calls_must_end`)."""
         # dev/129: the wall budget is the bound; the attempt count is a cap that
         # sits ABOVE what a quarter hour affords, so in practice the clock stops
         # the loop and `stoppedBy` says so. A deployment (or a test) that wants a
@@ -254,6 +264,18 @@ class VerifiedRounds:
         # ("session") the session's, when the budget is what was left of it.
         self.budget_stop = budget_stop
         self.loop_started = None
+        # The real clock's end of the model calls the rounds make, once they
+        # began (:meth:`_calls_must_end`), counted from now for a session's
+        # budget, which is what was left of it now; and what the last read
+        # of *stopped* said, read at most every STOP_READ_S.
+        self._made_at = time.monotonic()
+        self._calls_end_at: float | None = None
+        self._stop_seen = False
+        self._stop_read_next = 0.0
+        # What ended the builder's call in flight, or the Finder's after the
+        # last round, when its bound did: a Stop (STOPPED) or the budget
+        # ("budget").
+        self._ended_by: str | None = None
 
     # ── setup ───────────────────────────────────────────────────────────────
 
@@ -369,10 +391,24 @@ class VerifiedRounds:
     # ── the loop ────────────────────────────────────────────────────────────
 
     def run(self):
-        early = self._resolve_source_first()
+        """The loop (the module docstring). A model call the rounds wait for
+        ends within seconds once a Stop is pressed: a builder's, and a Dataset
+        Finder's asked before the first round or after the last. A builder's,
+        and the Finder's after the last round, end so once the node's budget
+        is spent on the real clock too (:meth:`_calls_must_end`,
+        ``providers.bounded``). Both end the rounds as they do between two of
+        them: a Stop ends the rounds, nothing of the round in flight kept,
+        and the budget ends them as its check before a round does. A Finder a
+        bound ended after the last round found nothing: at a Stop the rounds
+        end as stopped, and at the budget the node keeps its own failure
+        (:meth:`_finish`)."""
+        with agents_providers.bounded(self._calls_must_end):
+            early = self._resolve_source_first()
         if early is not None:
             return early
         self.loop_started = self.clock()
+        began = self._made_at if self.budget_stop == "session" else time.monotonic()
+        self._calls_end_at = began + self.node_budget_s
         for round_index in range(self.max_rounds):
             if self.stopped is not None and self.stopped():
                 # A Stop ends the rounds before the next one: the round in
@@ -382,12 +418,7 @@ class VerifiedRounds:
                 # dev/127: the budget is checked BEFORE a new round is dispatched,
                 # so a round in flight always finishes and is recorded. dev/129:
                 # this is now the NORMAL stop, which is why it is checked first.
-                self.stopped_by = self.budget_stop
-                self.rounds_trace.append(
-                    f"stopped after round {self.rounds_used}: "
-                    f"{contracts.STOPPED_BY_PHRASES.get(self.stopped_by, self.stopped_by)} "
-                    f"({self.node_budget_s}s)"
-                )
+                self._budget_spent()
                 break
             self.rounds_used = round_index + 1
             yield "generation_round", {"round": self.rounds_used}
@@ -397,10 +428,21 @@ class VerifiedRounds:
             if self.use_current:
                 self.candidate = str(self.node.get("content") or "")
             else:
-                status, text, child = self.run_delegate(self._generation_inputs(), refused=self.refused)
+                self._ended_by = None
+                with agents_providers.bounded(self._calls_must_end):
+                    status, text, child = self.run_delegate(self._generation_inputs(), refused=self.refused)
                 self.delegations.append(child)
                 if status != "ok":
-                    self._generation_failed(text)
+                    self._ended_by_a_bound(text)
+                    if self._ended_by == STOPPED:
+                        # A Stop ended the builder's call: the rounds before
+                        # it stay, as at a Stop between two rounds.
+                        return self._stopped()
+                    if self._ended_by == "budget":
+                        # The budget ran out while the builder wrote.
+                        self._budget_spent()
+                    else:
+                        self._generation_failed(text)
                     break
                 self.candidate = content.extract_node_content(text)
             token = None
@@ -430,7 +472,10 @@ class VerifiedRounds:
             # A Stop during the last round, or one that ended the rounds:
             # stopped all the same. Code that passed lands as it passed.
             return self._stopped()
-        return self._finish()
+        self._ended_by = None
+        with agents_providers.bounded(self._calls_must_end):
+            outcome = self._finish()
+        return self._stopped() if self._ended_by == STOPPED else outcome
 
     # ── stage: generation ───────────────────────────────────────────────────
 
@@ -486,6 +531,52 @@ class VerifiedRounds:
             if self.url_evidence:
                 inputs["urlEvidence"] = self.url_evidence
         return inputs
+
+    def _calls_must_end(self) -> bool:
+        """Whether a model call the rounds wait for must end
+        (``providers.bounded``, asked only on the thread that makes it): a
+        Stop was pressed, *stopped* read at most every :data:`STOP_READ_S`, as
+        Build & validate's reads the dataflow, or, once the rounds began, the
+        node's budget is spent on the real clock. Notes which
+        (``_ended_by``)."""
+        now = time.monotonic()
+        if self.stopped is not None and not self._stop_seen and now >= self._stop_read_next:
+            self._stop_read_next = now + STOP_READ_S
+            self._stop_seen = bool(self.stopped())
+        if self._stop_seen:
+            self._ended_by = STOPPED
+            return True
+        if self._calls_end_at is not None and now >= self._calls_end_at:
+            self._ended_by = "budget"
+            return True
+        return False
+
+    def _ended_by_a_bound(self, text) -> None:
+        """The builder's call failed with *text*, or the Dataset Finder asked
+        after the last round answered with it: when a bound ended it
+        (``providers.CallEnded``, ``call.ended``'s words in the delegate's
+        failure or the Finder's answer) before the rounds' own said why, as a
+        Solve's batch reads its Stop more often than the rounds read theirs,
+        the rounds read theirs again now (:meth:`_calls_must_end`), and else
+        the time their work had ran out, the session's when the batch's
+        deadline ended it. So a Stop or the clock ends the rounds as it does
+        between two of them, never as a failure of the builder's or of the
+        Finder's."""
+        if self._ended_by is not None or agent_text.message("call.ended") not in str(text or ""):
+            return
+        self._stop_read_next = 0.0
+        if not self._calls_must_end():
+            self._ended_by = "budget"
+
+    def _budget_spent(self) -> None:
+        """The rounds end on the budget, whose stop (``budget_stop``) the
+        trail names with its seconds."""
+        self.stopped_by = self.budget_stop
+        self.rounds_trace.append(
+            f"stopped after round {self.rounds_used}: "
+            f"{contracts.STOPPED_BY_PHRASES.get(self.stopped_by, self.stopped_by)} "
+            f"({self.node_budget_s}s)"
+        )
 
     def _generation_failed(self, text) -> None:
         # The builder's failure, kept by the one rule for a kept text: it
@@ -1528,6 +1619,11 @@ class VerifiedRounds:
                 log.warning("Post-failure source resolution failed for node %s",
                             self.node_id, exc_info=True)
                 post = {}
+            self._ended_by_a_bound(post.get("detail"))
+            if self._ended_by is not None:
+                # A Stop or the budget ended the Finder's call (:meth:`run`):
+                # what it answered is no finding of a source.
+                post = {}
             if post.get("state") == "unresolved" and post.get("detail"):
                 final_evidence = {**final_evidence,
                                   "discovery": kept_text.kept(post["detail"], None, 600)}
@@ -1540,6 +1636,9 @@ class VerifiedRounds:
                 return self._awaiting_source(
                     post, rounds=self.rounds_used, after=self._after(final_evidence), stopped_by="source",
                 )
+        if self._ended_by == "budget" and self.stopped_by != self.budget_stop:
+            # The budget ran out while the Finder searched.
+            self._budget_spent()
         return {
             "verdict": final_verdict,
             "evidence": final_evidence,

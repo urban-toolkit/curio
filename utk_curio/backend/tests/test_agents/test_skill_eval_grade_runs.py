@@ -48,7 +48,8 @@ def test_a_grade_run_grades_its_answer_with_the_model_measured_and_runs_no_agent
 
     record = worker.run(task)
 
-    assert [(model, cap) for model, _, cap in asked] == [("measured-model", skill_eval_worker.GRADER_MAX_TOKENS)]
+    # The grader is asked with no output limit of its own, as a run's turn is.
+    assert [(model, cap) for model, _, cap in asked] == [("measured-model", None)]
     assert "I set the multiplier to 3." in asked[0][1] and '"number_multiplier": 3' in asked[0][1]
     assert record["grading"]["grader"]["model"] == "measured-model" and "error" not in record
     assert (record["kind"], record["answer"], record["answerKind"], record["fails"]) == (

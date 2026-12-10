@@ -80,7 +80,9 @@ describe("AgentReviewCard (an install's review, memo dev/41)", () => {
 describe("AgentReviewCard: a review of a change saved before agents edited the dataflow directly", () => {
   /** Every tool whose work now lands as the agent's change; the first test
    * holds it to the shared file (contracts/agentChanges.json). */
-  const CHANGE_TOOLS = ["dataflow.plan.write", "node.content.write", "node.create", "node.settings.write"];
+  const CHANGE_TOOLS = [
+    "dataflow.plan.write", "node.content.write", "node.create", "node.settings.write", "scenario.duplicate",
+  ];
 
   /** What such a card says in place of Apply, read inside each test, so a
    * checkout without it fails each test on its own. */

@@ -983,7 +983,11 @@ To define one:
    the edges, marked on the canvas. In a dataflow that has scenarios, each list
    marks its nodes **Already in the set** or **New to the set**, for the set the
    last step picks. Confirm them, remove a node with **×**, or select one on the
-   canvas and click **+ Add selected node**.
+   canvas and click **+ Add selected node**. The shared outcomes hold only nodes
+   the scenario feeds: **+ Add selected node** adds none it does not feed, and
+   when that leaves nothing to add, a message names the node to connect first;
+   each save drops one it does not feed, and fills them with every node the
+   scenario feeds when they are empty.
 3. **Next** asks for its name, its color and its scenario set: name a new set, or
    pick one of this dataflow's. **Save scenario** saves it; nothing changes before.
 
@@ -996,12 +1000,22 @@ between them, and every edge entering them feeds the copy too. The copy becomes
 a scenario of the same set, with the next color and the same shared context, and
 Define scenario opens on it at **Name & set**: rename it, recolor it, or put it
 in another set. Nothing reads the copy yet, so it has no shared outcomes: wire
-its nodes into a comparison, then add the comparison with **Edit scenario**.
+its nodes into a comparison, and the nodes the copy feeds become its shared
+outcomes.
 **View → Duplicate selection** copies the selected nodes without making a
 scenario.
 
 Then change the copy's nodes: a widget value, a line of code. Each copy remembers
 the node it was copied from.
+
+The **Dataflow Builder** builds an alternative the same way when you ask it, as in
+*add a scenario where the proposed building is twice as tall*: it copies the
+scenario as **Duplicate scenario** does, with the widget values you ask for, then
+plans the changes in the copy, such as a step in the copy's box with a widget for
+the value, and connects the copy to the set's shared outcomes. A chart that stacks
+its inputs draws the new scenario beside the others; for a node whose code reads
+its inputs by position, the Builder names it and offers to rewrite it. **Undo** in
+its chat takes back the copy, and the plan, each on its own.
 
 The dataflow's scenarios are in the Scenario Catalog drawer's **In project** tab:
 click **Scenario** in the top bar, then **In project**, which shows how many the
@@ -2636,13 +2650,14 @@ runs waits its turn (*Waiting its turn*), and **Withdraw** takes it back before
 it starts. A message Curio refuses stays in your chat with the reason under
 it, until you or someone else clears the chat. While a message runs and the
 box is empty, **Stop** is in **Send**'s place: it stops the message at its next
-step, keeping
-what it said and changed
-so far. A reply that reaches the output limit (4,096
-tokens) stops there and ends with a line that says it was cut off. When the
-agent uses its three tool rounds before it writes an answer, the reply says so:
-ask again to continue. A web search or a page read that works uses none of
-them, for up to four a reply.
+step, within seconds while the model is still writing, keeping what it said and
+changed so far. The agent works on a message until it answers, calling its tools as
+many times as it needs. A message also ends after 15 minutes, after 4 rounds in
+a row that change nothing, or when the conversation, its older tool results
+left out, still grows past what the model can read at once: what it did until
+then stays, a line says why it ended, and you can ask again to go on. A reply
+the model's server stops at its own limit ends with a line that says it was cut
+off.
 
 Type `/` at the start of a message to list the agent's
 [skills](SKILL-CATALOG.md#3-using-a-skill). Pick one with the arrow keys and Enter, or a
@@ -2679,8 +2694,10 @@ sandbox, and code that passes lands, with its **Undo**, before the next node;
 the first failure pauses the build with nothing written after it, and
 **Resume** continues from there; once that node is built another way, by its
 row's **Solve** among them, the pause ends. **Step** does one action at a time.
-**Stop** ends a build once the round of the node it is building ends, and
-that node is left as it was unless that round passed. A build
+**Stop** ends a build within seconds while the node's agent writes its code or
+the node's Dataset Finder looks for its source,
+else once the round of the node it is building ends, and that node is left as
+it was unless that round passed. A build
 that leaves every node built ends with one sentence that says how each node's
 code was checked. The line's **Solve** fills in the planned
 nodes in one batch: it runs each node's code in the sandbox, corrects it when

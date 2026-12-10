@@ -13,7 +13,9 @@ const mockHandOverAlongEdges = jest.fn();
 const mockApplyReviewedRemovals = jest.fn();
 // #662: the canvas's scenarios, which an applied plan's join.
 const mockSetScenarios = jest.fn();
-const mockScenarios = { current: [] as Array<{ id: string; name: string; color: string; nodes: string[] }> };
+const mockScenarios = {
+  current: [] as Array<{ id: string; name: string; color: string; nodes: string[]; outcomes?: string[] }>,
+};
 // Whether the dataflow's doc binds the canvas.
 const mockBound = { current: false };
 jest.mock("../../providers/FlowProvider", () => ({
@@ -574,6 +576,16 @@ describe("#662: a plan's widgets, copies and scenarios reach the live canvas", (
     act(() => notifyAgentCanvasMutation({ kind: "graph-created", planId: "plan-none", nodes: [], edges: [] }));
     expect(mockSetScenarios).not.toHaveBeenCalled();
   });
+
+  it("a plan that saves no scenario and takes none away lands on a canvas whose context holds no scenarios", () => {
+    // A canvas whose operations are stood in for, as the bridge's integration
+    // suite stands them in, holds no scenarios list.
+    mockScenarios.current = undefined as never;
+    render(<Host />);
+    act(() => notifyAgentCanvasMutation({ kind: "graph-created", planId: "plan-bare", nodes: [COPY], edges: [] }));
+    expect(mockCreateCodeNode).toHaveBeenCalledTimes(1);
+    expect(mockSetScenarios).not.toHaveBeenCalled();
+  });
 });
 
 describe("graph-created removals (dev/59)", () => {
@@ -649,6 +661,91 @@ describe("plan-removals (a node an agent added, undone)", () => {
     act(() => notifyAgentCanvasMutation(removals("undo:c2")));
     expect(mockApplyReviewedRemovals).toHaveBeenCalledTimes(1);
     expect(mockApplyReviewedRemovals).toHaveBeenCalledWith([], ["edge-1"]);
+  });
+
+  it("an Undo of a scenario's copy takes the copy's scenario off the canvas with its nodes, and leaves the others", () => {
+    const kept = { id: "s-own", name: "Baseline", color: "#2f8f4a", nodes: ["n0"] };
+    const copied = { id: "s-copy", name: "Scenario 1", color: "#3567c7", nodes: ["old-loader"] };
+    mockScenarios.current = [kept, copied];
+    mockGetNodes.mockReturnValue([{ id: "old-loader" }, { id: "n0" }]);
+    render(<Host />);
+    act(() =>
+      notifyAgentCanvasMutation({
+        kind: "plan-removals", planId: "undo:c3", removedNodeIds: ["old-loader"], removedEdgeIds: ["edge-1"],
+        removedScenarioIds: ["s-copy"],
+      }),
+    );
+    expect(mockApplyReviewedRemovals).toHaveBeenCalledWith(["old-loader"], ["edge-1"]);
+    expect(mockSetScenarios).toHaveBeenCalledTimes(1);
+    expect(mockSetScenarios).toHaveBeenCalledWith([kept]);
+  });
+
+  it("an Undo that takes no scenario away leaves the canvas's scenarios alone", () => {
+    mockScenarios.current = [{ id: "s-own", name: "Baseline", color: "#2f8f4a", nodes: ["n0"] }];
+    render(<Host />);
+    act(() => notifyAgentCanvasMutation(removals("undo:c4")));
+    expect(mockSetScenarios).not.toHaveBeenCalled();
+  });
+});
+
+describe("the Undo of a plan that only filled a scenario's outcomes, on a canvas no doc binds", () => {
+  // The plan's connection to "plot" filled the copy's empty outcomes; its
+  // Undo takes the connection away and hands back the copy's outcomes alone.
+  const own = { id: "s-own", name: "Baseline", color: "#2f8f4a", nodes: ["n0"], outcomes: ["plot"] };
+  const copied = { id: "s-copy", name: "Scenario 1", color: "#3567c7", nodes: ["n1"], outcomes: ["plot"] };
+  const undo = (planId: string): AgentCanvasMutation => ({
+    kind: "graph-created",
+    planId,
+    nodes: [],
+    edges: [],
+    removedNodeIds: [],
+    removedEdgeIds: ["e-plot"],
+    scenarioOutcomes: { "s-copy": [] },
+  });
+
+  it("empties the copy's outcomes and keeps another scenario renamed after the plan", () => {
+    const renamed = { ...own, name: "Baseline at noon" };
+    mockScenarios.current = [renamed, copied];
+    render(<Host />);
+    act(() => notifyAgentCanvasMutation(undo("undo:c5")));
+    expect(mockApplyReviewedRemovals).toHaveBeenCalledWith([], ["e-plot"]);
+    expect(mockSetScenarios).toHaveBeenCalledTimes(1);
+    expect(mockSetScenarios).toHaveBeenCalledWith([renamed, { ...copied, outcomes: [] }]);
+  });
+
+  it("empties the copy's outcomes and keeps the copy's own name, given after the plan", () => {
+    const renamed = { ...copied, name: "Taller tower" };
+    mockScenarios.current = [own, renamed];
+    render(<Host />);
+    act(() => notifyAgentCanvasMutation(undo("undo:c6")));
+    expect(mockSetScenarios).toHaveBeenCalledTimes(1);
+    expect(mockSetScenarios).toHaveBeenCalledWith([own, { ...renamed, outcomes: [] }]);
+  });
+});
+
+describe("a plan that only fills a scenario's outcomes, landing on a canvas no doc binds", () => {
+  // The plan's step connects the copy to "plot", which fills the copy's
+  // empty outcomes: the step hands that list alone, by the copy's id.
+  const own = { id: "s-own", name: "Baseline", color: "#2f8f4a", nodes: ["n0"], outcomes: ["plot"] };
+  const copied = { id: "s-copy", name: "Scenario 1", color: "#3567c7", nodes: ["n1"], outcomes: [] as string[] };
+
+  it("fills the copy's outcomes and keeps the name given to the copy here, which no save wrote yet", () => {
+    const renamed = { ...copied, name: "Taller tower" };
+    mockScenarios.current = [own, renamed];
+    render(<Host />);
+    act(() => {
+      notifyAgentChangesLanded({
+        kind: "graph-created",
+        planId: "plan-fill",
+        step: 0,
+        nodes: [],
+        edges: [{ id: "e-plot", source: "n1", target: "plot" }],
+        scenarioOutcomes: { "s-copy": ["plot"] },
+      });
+    });
+    expect(mockOnEdgesChange.mock.calls[0][0][0].item).toMatchObject({ id: "e-plot", source: "n1", target: "plot" });
+    expect(mockSetScenarios).toHaveBeenCalledTimes(1);
+    expect(mockSetScenarios).toHaveBeenCalledWith([own, { ...renamed, outcomes: ["plot"] }]);
   });
 });
 

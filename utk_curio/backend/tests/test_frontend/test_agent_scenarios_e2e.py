@@ -27,6 +27,8 @@ import time
 import pytest
 from playwright.sync_api import expect
 
+from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED
+
 from .utils import (
     _wait_for_reactflow_ready,
     api_json,
@@ -189,7 +191,8 @@ class TestTheDataflowBuilderBuildsTwoScenarios:
         page = session["page"]
         project_id = _new_project_with_the_builder(session)
         reply = "Two scenarios over one frame of buildings.\n```curio.v1\n" + json.dumps({"dataflowPlan": PLAN}) + "\n```"
-        script_agent_replies(session["backend"], reply, by_intent=dict(CONTENT), dataflow=project_id)
+        # The plan, then the Builder's answer once the plan's result came back.
+        script_agent_replies(session["backend"], reply, PLAN_LANDED, by_intent=dict(CONTENT), dataflow=project_id)
 
         page.goto(f"{session['frontend']}/dataflow/{project_id}", timeout=120000)
         page.wait_for_url(f"**/dataflow/{project_id}", timeout=20000)

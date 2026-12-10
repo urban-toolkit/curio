@@ -22,10 +22,13 @@ suite elsewhere under ``utk_curio/backend/tests``, the sandbox suite, or Jest.
 A parametrized id with a space in it cannot be one word: name its function.
 
 ``targets`` prints the words of one suite, one a line, for scripts/test.sh
-(Jest's from its frontend folder). ``split`` checks every word and prints which
-suites hold one, as ``e2e=true`` lines for $GITHUB_OUTPUT; a re-mint takes no
-``tests``, and its ``--remint-filter`` selects from the e2e suite. Every command
-refuses a word that is in no suite's folder or names a path that is not there.
+(Jest's from its frontend folder, pytest's shallowest first and none that
+another word holds, so each folder's conftest gives its fixtures to all of
+its tests). ``split`` checks every word
+and prints which suites hold one, as ``e2e=true`` lines for $GITHUB_OUTPUT; a
+re-mint takes no ``tests``, and its ``--remint-filter`` selects from the e2e
+suite. Every command refuses a word that is in no suite's folder or names a
+path that is not there.
 
 A listing is the JSON a collection with CURIO_LIST_PARTS writes
 (utk_curio/backend/tests/parts.py): each CI job's selected tests, by the keys
@@ -140,13 +143,46 @@ def words_of(value: str | None) -> list[str]:
 
 
 def targets(suite: str, words, root: Path = REPO_ROOT) -> list[str]:
-    """One suite's words: pytest's from the repository root, Jest's from its frontend folder."""
+    """One suite's words: pytest's from the repository root, Jest's from its frontend folder.
+
+    pytest's go shallowest first, those of one depth in their order
+    (:func:`_depth`), less each word that names what another names, or a
+    part of it (:func:`_holds`), the first of two the same kept. pytest
+    collects the folder of a file named alone once more, which makes new
+    nodes of the folders in it, and a folder's conftest gives its fixtures
+    to the node of that folder collected first: a file at the top of a
+    suite named after a file of one of its folders left that folder's later
+    files without the fixtures of its conftest, and a folder named before
+    such a file, with a file of its own, left the folder's tests without
+    them."""
     if suite not in SUITES:
         raise Refused(f"no suite {suite!r}; one of {', '.join(SUITES)}")
     chosen = by_suite(words, root)[suite]
     if suite == "jest":
         return [word[len(FRONTEND) + 1:] for word in chosen]
-    return chosen
+    named = [_named(word) for word in chosen]
+    alone = [word for n, word in enumerate(chosen)
+             if not any(_holds(named[m], named[n]) and (named[m] != named[n] or m < n)
+                        for m in range(len(chosen)) if m != n)]
+    return sorted(alone, key=_depth)
+
+
+def _depth(word: str) -> int:
+    """How deep the file or folder a pytest word names lies: its path's parts."""
+    return len(word.partition("::")[0].rstrip("/").split("/"))
+
+
+def _named(word: str) -> str:
+    """A pytest word written one way: its path with no slash at its end, then its tests."""
+    path, sep, rest = word.partition("::")
+    return path.rstrip("/") + sep + rest
+
+
+def _holds(word: str, other: str) -> bool:
+    """Whether what pytest word *word* names holds what *other* names: the
+    same, a file or folder in its folder, a test of its file or class, or a
+    case of its test. Both are written as :func:`_named` writes them."""
+    return other == word or other.startswith((word + "/", word + "::", word + "["))
 
 
 def read_listings(paths) -> dict[str, list[str]] | None:

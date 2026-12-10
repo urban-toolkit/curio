@@ -556,29 +556,27 @@ def test_a_loaded_skill_is_kept_when_its_turn_is_trimmed_from_the_context(
     assert _wrapped(_slot(system, "skills")) == [*NB_INSTRUCTION, "map-edits"]
 
 
-def test_loading_a_skill_spends_no_tool_round_up_to_four_a_turn(client, user_and_token, tmp_curio, scripted):
-    """Four loads are free; each further one spends a round, so a model that
-    keeps loading still meets the round cap: here the eighth request is the
-    one the cap drops, after seven loads."""
-    from utk_curio.backend.app.agents.application import tool_rounds
-
-    skill_runs = _skill_runs()
-    assert (skill_runs.FREE_READS, tool_rounds.MAX_TOOL_ROUNDS) == (4, 3)
+def test_a_turn_loads_every_skill_it_asks_for_then_answers(client, user_and_token, tmp_curio, scripted):
+    """A load is a call as any other, and no count of them ends a turn: a
+    model that loads eight skills in a row has each one loaded, each result
+    holding its skill, and its answer ends the turn. The reply holds the
+    words the model wrote beside each load, then its answer, as a reply
+    holds the words beside any call."""
     pid = _project(client, scripted)
     att = _attach(client, scripted, pid, NB)
     asked = FEATURE_SKILLS[:8]
     testing_provider.push_replies(*[_read(name) for name in asked], "Done.")
-    _run(client, scripted, pid, att)
+    body = _run(client, scripted, pid, att)
     calls = _run_calls()
-    assert len(calls) == 8, len(calls)
+    assert len(calls) == len(asked) + 1, len(calls)
     record = _turns(client, scripted, pid, att)[-1]["execution"]
-    assert record["skillsLoaded"] == asked[:7]
-    assert [c["tool"] for c in record["toolCalls"]] == ["skill.read"] * 7
-    # The seventh load spent the last round, and its result says so.
-    from utk_curio.backend.app.agents.domain import agent_text
-
-    assert agent_text.message("tool-round.final-round") in calls[7][-1]["content"]
-    assert agent_text.message("tool-round.final-round") not in calls[6][-1]["content"]
+    reply = "\n\n".join(["Reading it."] * len(asked) + ["Done."])
+    assert (body["reply"], record.get("endedBy"), record.get("rounds")) == (reply, "answer", len(asked) + 1)
+    assert record["skillsLoaded"] == asked
+    assert [c["tool"] for c in record["toolCalls"]] == ["skill.read"] * len(asked)
+    # The eighth load's result is its skill, and so is every load's before it.
+    assert _wrapped(calls[-1][-1]["content"]) == [asked[-1]]
+    assert [_wrapped(call[-1]["content"]) for call in calls[1:]] == [[name] for name in asked]
 
 
 def test_a_refused_load_is_a_correction_the_model_can_make(client, user_and_token, tmp_curio, scripted):

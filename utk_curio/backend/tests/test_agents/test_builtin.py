@@ -887,12 +887,14 @@ class TestDataflowBuilderComposite:
         # #917: package.draft.apply is the one a package the Node Builder's
         # writing mode drafts for it mints on, grant-gated the same way.
         # node.settings.write changes a setting of a node already on the
-        # canvas, which a plan only places.
+        # canvas, which a plan only places. Its context holds the dataflow's
+        # graph without the code, which node.read gives a node at a time.
         assert [t.id for t in m.tools] == [
-            "dataflow.read", "dataflow.plan.write", "node.runtime.read",
+            "dataflow.read", "node.read", "dataflow.plan.write", "node.runtime.read",
             "node.history.read",  # what changed in a node: its runs and edits
             "node.create",
             "node.settings.write",
+            "scenario.duplicate",  # a scenario on the canvas copied, its nodes with it
             "examples.read",  # any worked example, beside the ones a run is given
             "scenarios.search",  # a scenario of another project, for the user to drag in
             "package.draft.apply",
@@ -1222,7 +1224,16 @@ class TestResearcher:
         # "Datasets in this dataflow", since no tool of its reads the Data
         # Catalog; of a loader naming an id this dataflow does not list it
         # cannot tell, so candidates may come (the plan's step 5.24).
-        "67b95d2534e2b5862bbb1d4e629eccbdada66c772ac33638d6898ddeb837279c"
+        # 2026-12-08: it works in steps: one plan at a time, its result read
+        # and corrected by the next plan until the change is in, then its
+        # answer; its context shows the graph without code, which it reads
+        # with node.read (rules 2 and 9, the plan's Stage 1, item 4).
+        # 2026-12-08: a scenario on the canvas is copied with
+        # scenario.duplicate, and a plan puts its new step in the copy's box,
+        # moves connections with removeEdges and connects the copy to the
+        # set's shared outcomes (rule 4, stage 2 of the Builder plan, owner
+        # 12-08). Pinned again over both changes as they land together.
+        "180e4fe67933d96eeedb07614233437b876ec4f5157e77e09e0d3fe84f34dfaf"
     )
 
     def test_manifest_surface(self):

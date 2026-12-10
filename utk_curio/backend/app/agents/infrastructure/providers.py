@@ -36,9 +36,10 @@ and output tokens its provider reported; and whether it raised. A request asked 
 after a cut reply counts each time it was asked, a stream its caller stopped
 counts as it stood, not as failed, and the scripted provider's turn counts as
 one request. A request the endpoint refused (400 or 422) is not counted:
-Curio asks again without what it refused (room for thinking, native tools or
-a reply schema), and the request it asks again counts. A request on a key a
-user set for their own is not counted.
+Curio asks again without what it refused (room for thinking, native tools, a
+reply schema, or a turn's older tool results when the request was too long for
+the model's context window), and the request it asks again counts. A request
+on a key a user set for their own is not counted.
 
 **Native tools.** ``tools`` offers the model tools, each ``{name, description,
 parameters}`` (``tools.native_tools``), and ``tool_choice`` is ``"auto"`` or
@@ -91,6 +92,23 @@ refused or dropped connection, a 429, a 5xx other than a 504), never after a
 read waited out :data:`FIRST_CHUNK_S`, and nothing is sent again once the
 answer has begun.
 
+**Stop and the clock.** A run's calls are made under its bound
+(:func:`bounded`): a chat turn's Stop and 15 minutes, its delegates' calls
+among them, and a Solve round's Stop and time budget. Such a call ends once
+its bound says so, within :data:`CALL_WATCH_S`, and raises
+:class:`CallEnded`, whatever it waits for: its request is sent, and its
+stream read, on a thread of its own while the caller waits and asks
+(:func:`_abortable`, :func:`_pumped`), so a call that blocks until its whole
+reply is written is not turned into a stream to be ended. The ended call's
+connections are shut, so its server stops working on it, whether it began
+to answer or not, as a model server drops a request only when its client
+disconnects: its client hands the call each connection it opens, as it
+opens it (:func:`_shut_at_its_end`), on an OpenAI-compatible server, on
+Anthropic's API and on Gemini's, whole or streamed. Its clients are closed,
+and nothing is sent again. A call that answered keeps its answer, and the
+clients it was sent with are closed as it returns, as they are when it
+raises.
+
 **A Gemini request.** Each is asked through a client of its own
 (:func:`_gemini_client`), made with the key of the configuration it runs on,
 so no request goes out on another's key, as one could when the SDK kept one
@@ -107,40 +125,68 @@ than the reply's end or the output cap, a streamed one after its last piece. A
 stream that ends with no finish reason raises :class:`ReplyCutShort` after its
 last piece, as an OpenAI-compatible one does.
 
-**A turn the output cap cut.** A turn carries its provider's stop reason
+**A turn the server cut.** A turn carries its provider's stop reason
 (``ChatTurn.stop_reason``), on both paths: :func:`stream_chat_turn` writes it,
 once the stream has ended, into the ``finish`` dict its caller hands it, as
-:func:`run_chat_turn` reads it into its turn. A model that stopped because the
-turn reached its output cap (``max_output_tokens``) says so by that reason: an
-OpenAI-compatible server's ``length``, Anthropic's ``max_tokens``, Gemini's
-``MAX_TOKENS``; its text and calls are then only the start of its reply
-(``ChatTurn.cut_at_output_cap``). This module only reports it; what the reply
-then says is the run's (``turns/turn_loop.py``, ``delegation.py``). A server
-that streams the model's thinking apart from its reply (an OpenAI-compatible
-delta's ``reasoning_content`` or ``reasoning``, as vLLM's reasoning parsers,
-Ollama and DeepSeek send it) never has it read as the reply: the turn notes
-only that it came (``ChatTurn.thinking``), so a turn that spent its cap
-thinking can say so.
+:func:`run_chat_turn` reads it into its turn. A run's turn asks for no output
+limit of its own (only the three small requests below do), so its reply ends
+where the model ends it, or where the model's server stops it at its own
+limit: the model's longest reply, or the end of its context window. A reply
+its server stopped says so by that reason: an OpenAI-compatible server's
+``length``, Anthropic's ``max_tokens`` or ``model_context_window_exceeded``,
+Gemini's ``MAX_TOKENS``; its text and calls are then only the start of the
+reply (``ChatTurn.cut_at_output_cap``, and ``ChatTurn.cut_at_context_window``
+for the end of the context window). This module only reports it; what the
+reply then says is the run's (``turns/turn_loop.py``, ``delegation.py``). A
+server that streams the model's thinking apart from its reply (an
+OpenAI-compatible delta's ``reasoning_content`` or ``reasoning``, as vLLM's
+reasoning parsers, Ollama and DeepSeek send it) never has it read as the
+reply: the turn notes only that it came (``ChatTurn.thinking``), so a turn
+stopped while its model still thought can say so.
 
-**A model that thinks.** A model's thinking may count against the turn's
-output cap: vLLM counts gemma4's, Gemini 2.5 and later count their thoughts,
-and Anthropic counts Claude's, which is on by default from Claude 5. Such a
-model can spend the whole cap thinking before it writes a word of its reply.
-So a caller may offer ``thinking_tokens``, the room a model that thinks gets
-on top of the cap (a run's turns and delegates, and the title, do). An
-endpoint whose model was seen thinking is asked for ``max_output_tokens +
-thinking_tokens`` from then on in this process (:func:`_room_for`). It is seen
-thinking by its stream's thinking, by an Anthropic thinking block, or by a
-reply the cap cut before it wrote anything, whose tokens went to output that
-does not show. A reply the cap cut before it wrote anything, asked without the
-room, is asked again once with it: nothing of it reached the caller, which
-sees only the second, and the tokens of both are counted. A model that never
-thinks is asked as before. A request given the room that its server refuses
-(a 400 or a 422, such as a context window the room does not fit in) is asked
-again without it, and that endpoint gets no room again in this process; the
-turn says so (``ChatTurn.thinking_room_refused``), and the refusal is never
-read as one of the tools or the reply schema. ``ChatTurn.output_limit`` is the
-cap the request that answered carried.
+**An Anthropic turn's limit.** Anthropic's API takes no request without a
+``max_tokens``. A turn that asks for no limit is sent its model's own longest
+reply, as Anthropic's Models API lists it (``models.retrieve``, its
+``max_tokens``), per model and base URL (:func:`_anthropic_max_tokens`): a
+listing that answered is kept for the process, one that failed is asked
+again after 10 minutes, and until then, or for a model the listing gives no
+number for, the turn gets :data:`ANTHROPIC_FALLBACK_MAX_TOKENS`. The SDK
+sends so large a request only as a stream, so every such request is
+streamed, and a whole turn is read from its stream's final message.
+``ChatTurn.output_limit`` is that number: a run's turn carries no other.
+
+**A model that thinks.** A model's thinking may count against a request's
+output limit: vLLM counts gemma4's, Gemini 2.5 and later count their
+thoughts, and Anthropic counts Claude's, which is on by default from Claude
+5. Such a model can spend a small limit thinking before it writes a word of
+its reply. Three requests still carry a small limit of their own: the
+conversation's title (``turns/titles.py``), the native-tools trial and
+/monitor's check of a model (below). The title and the trial offer
+``thinking_tokens``, the room a model that thinks gets on top of the limit.
+An endpoint whose model was seen thinking is asked for ``max_output_tokens +
+thinking_tokens`` from then on in this process (:func:`_room_for`). It is
+seen thinking by its stream's thinking, by an Anthropic thinking block, or by
+a reply a limit cut before it wrote anything, whose tokens went to output
+that does not show, on any request, a run's turns among them. A reply the
+limit cut before it wrote anything, asked without the room, is asked again
+once with it: nothing of it reached the caller, which sees only the second,
+and the tokens of both are counted. A model that never thinks is asked as
+before. A request given the room that its server refuses (a 400 or a 422,
+such as a context window the room does not fit in) is asked again without
+it, and that endpoint gets no room again in this process; the turn says so
+(``ChatTurn.thinking_room_refused``), and the refusal is never read as one of
+the tools or the reply schema. ``ChatTurn.output_limit`` is the limit the
+request that answered carried, the room included.
+
+**The model's context window.** A request too long for its model's context
+window is refused by its server: an OpenAI-compatible server's 400 that names
+the context length (OpenAI's ``context_length_exceeded``, the "maximum context
+length" of vLLM's and DeepSeek's), Anthropic's "prompt is too long" (and, for
+a model older than Claude Sonnet 4.5, input and ``max_tokens`` that "exceed
+context limit"), and Gemini's 400 whose input token count exceeds the
+model's maximum. A turn and a stream raise :class:`ContextWindowExceeded`
+for it, before it could be read as a refusal of the tools or of the reply
+schema; what the run does then is its own (``turns/turn_loop.py``).
 
 **The native-tools trial.** :func:`probe_native_tools` asks an
 OpenAI-compatible endpoint whether its model calls tools natively, as a turn
@@ -149,7 +195,9 @@ of thinking, calls and finish reasons, with the room a model that thinks
 gets. Only its sizes are its own: a cap of :data:`TRIAL_MAX_TOKENS`, a room
 of :data:`TRIAL_THINKING_TOKENS`, and reads that wait at most
 :data:`TRIAL_WAIT_S`, since it runs before the run's first call. A trial its
-limit still cut before a call answers nothing about the tools.
+limit still cut before a call answers nothing about the tools, nor does one
+its bound ended: a run's preparation asks it in the run's Stop and clock, a
+turn's and a delegate's alike, which end it as they end a turn's call.
 
 **/monitor's check of a model.** :func:`model_reply_outcome` asks one of this
 Curio's own models for one short reply each hour, as a turn is asked, since
@@ -180,13 +228,16 @@ User-facing overview: ``docs/AGENT-CATALOG.md``.
 
 from __future__ import annotations
 
+import contextvars
 import itertools
 import json
+import queue
 import socket
 import threading
 import time
 import uuid
 from collections import OrderedDict
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
 from utk_curio.backend.app.agents.domain import agent_text
@@ -203,6 +254,12 @@ class NativeToolsRefused(RuntimeError):
 class ReplySchemaRefused(RuntimeError):
     """The endpoint refused a request that carried a reply schema (a 400 or a
     422). The message is the endpoint's reason, with the key taken out."""
+
+
+class ContextWindowExceeded(RuntimeError):
+    """The endpoint refused a request too long for its model's context window
+    (see the module docstring). The message is the endpoint's reason, with the
+    key taken out."""
 
 
 class ReplyCutShort(RuntimeError):
@@ -229,10 +286,41 @@ class ReplyWithheld(RuntimeError):
     a part of the reply."""
 
 
-#: The stop reasons that say the model stopped because the turn reached its
-#: output cap: an OpenAI-compatible server's ``length``, Anthropic's
-#: ``max_tokens`` and Gemini's ``MAX_TOKENS`` (its finish reason's name).
+class CallEnded(RuntimeError):
+    """A model call its caller ended before the model answered
+    (:func:`bounded`): Stop was pressed, or the time the call's work had ran
+    out. Nothing the call received is the caller's, and its connection is
+    closed. Its message is always ``call.ended``'s, a copy's too."""
+
+    def __init__(self) -> None:
+        super().__init__(agent_text.message("call.ended"))
+
+    def __reduce__(self):
+        return type(self), (), self.__dict__ or None
+
+
+#: The stop reasons that say the model stopped at an output limit, the
+#: request's or its server's own: an OpenAI-compatible server's ``length``,
+#: Anthropic's ``max_tokens`` and Gemini's ``MAX_TOKENS`` (its finish reason's
+#: name).
 _OUTPUT_CAP_STOP_REASONS = frozenset({"length", "max_tokens", "MAX_TOKENS"})
+#: Anthropic's stop reason for a reply that reached the end of the model's
+#: context window, which no output limit stopped.
+_CONTEXT_WINDOW_STOP_REASON = "model_context_window_exceeded"
+#: The stop reasons of a reply its server cut: an output limit's, and the
+#: end of the model's context window.
+_CUT_STOP_REASONS = _OUTPUT_CAP_STOP_REASONS | {_CONTEXT_WINDOW_STOP_REASON}
+#: What a server's refusal of a request too long for its model's context
+#: window says (see the module docstring), each matched in its error's text:
+#: OpenAI's code and the words of vLLM's and DeepSeek's, Anthropic's two, and
+#: Gemini's.
+_CONTEXT_WINDOW_WORDS = (
+    "context_length_exceeded",
+    "maximum context length",
+    "prompt is too long",
+    "exceed context limit",
+    "exceeds the maximum number of tokens",
+)
 
 #: How long one read of an OpenAI-compatible request may wait: for the first
 #: chunk of its answer, while the server reads a long prompt in, and, where no
@@ -242,11 +330,16 @@ _OUTPUT_CAP_STOP_REASONS = frozenset({"length", "max_tokens", "MAX_TOKENS"})
 FIRST_CHUNK_S = 300.0
 #: How long a stream may send nothing once a chunk has come. A healthy stream
 #: sends a chunk every fraction of a second (a live vLLM stream at 47 tokens a
-#: second was never silent for more than 1.1 s); a server that holds a whole
-#: reply back until it ends, as a tool parser may hold a call, sends within the
-#: time the model takes to write it: 87 s for the 4,096-token output cap at
-#: that pace.
+#: second was never silent for more than 1.1 s). A server that holds a reply
+#: back while the model writes it, as a tool parser may hold a call, is
+#: silent for as long as the model writes, and a turn's request carries no
+#: output limit to bound that: a call of 5,600 tokens at that pace takes this
+#: long, and a longer one held back ends as a server that stopped sending.
 STREAM_SILENCE_S = 120.0
+#: How often a call made under a bound (:func:`bounded`) asks whether it must
+#: end, while it waits for its server: the longest it goes on past Stop or
+#: its clock.
+CALL_WATCH_S = 0.25
 #: How long connecting may take: the SDK's own limit.
 _CONNECT_S = 5.0
 #: The waits before each new try of a request its server turned down at once
@@ -269,6 +362,29 @@ _GEMINI_API_VERSION = "v1beta"
 #: named so no setting of the SDK's environment (``ANTHROPIC_BASE_URL``)
 #: moves it.
 _ANTHROPIC_BASE_URL = "https://api.anthropic.com/"
+#: The ``max_tokens`` of an Anthropic turn whose model the Models API gives
+#: no number for, or that could not be asked (:func:`_anthropic_max_tokens`):
+#: 64,000, Claude Haiku 4.5's longest reply.
+ANTHROPIC_FALLBACK_MAX_TOKENS = 64_000
+#: How long the Models API's answer for a model may take, once per model.
+_ANTHROPIC_LISTING_S = 20.0
+#: How long a listing that failed stands before the model is asked again:
+#: until then its turns carry :data:`ANTHROPIC_FALLBACK_MAX_TOKENS`.
+_ANTHROPIC_LOOKUP_RETRY_S = 600.0
+#: Each Anthropic model's longest reply, by ``(model, base URL)``, as the
+#: Models API listed it, or :data:`ANTHROPIC_FALLBACK_MAX_TOKENS` when its
+#: listing gave no number: read once in this process.
+_anthropic_maxima: dict[tuple[str, str], int] = {}
+#: When the listing of each model whose listing failed failed, by
+#: ``(model, base URL)``, on :func:`_lookup_clock`.
+_anthropic_failed_at: dict[tuple[str, str], float] = {}
+_anthropic_maxima_lock = threading.Lock()
+
+
+def _lookup_clock() -> float:
+    """The clock a failed listing's wait runs on (:data:`_ANTHROPIC_LOOKUP_RETRY_S`):
+    ``time.monotonic``, which a test moves on through this name."""
+    return time.monotonic()
 #: The finish reasons a whole Gemini turn is taken with, by their names: none
 #: given, the reply's end, and the output cap. The old SDK raised on any other.
 _GEMINI_WHOLE_REASONS = frozenset({"", "FINISH_REASON_UNSPECIFIED", "STOP", "MAX_TOKENS"})
@@ -345,6 +461,43 @@ def _call_keys(config: ProviderConfig):
     (``sink_keys``), each member's of the dataflow a turn works on."""
     api_key = getattr(config, "api_key", None)
     return sink_keys.keys(also={"llm-api-key": api_key} if isinstance(api_key, str) and api_key else None)
+
+
+#: The attribute on which a failure a call that sent keys raised keeps the
+#: kinds of the errors it was raised from (:func:`cause_kinds`).
+_CAUSE_KINDS = "curio_cause_kinds"
+
+
+def _without_keys(exc: Exception, keys) -> Exception:
+    """*exc*, what a call that sent *keys* raised, holding none of them
+    (``sink_keys.failure_without``), which takes off the errors it was raised
+    from, words and all, and keeping their kinds alone (:func:`cause_kinds`),
+    read before."""
+    kinds = []
+    seen = {id(exc)}
+    cause = exc.__cause__
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        kinds.append(tuple((klass.__module__, klass.__name__) for klass in type(cause).__mro__))
+        cause = cause.__cause__
+    failure = sink_keys.failure_without(exc, keys)
+    try:
+        setattr(failure, _CAUSE_KINDS, tuple(kinds))
+    except Exception:  # a failure that takes no attribute keeps no kinds: read as raised from none
+        pass
+    return failure
+
+
+def cause_kinds(failure: BaseException | None) -> tuple[tuple[tuple[str, str], ...], ...]:
+    """The kinds of the errors *failure*, what a model call that sent a key
+    raised, was raised from, the nearest first, though the key's scrub took
+    those errors off it: each the module and the name of its class and of
+    each of the class's bases, nearest first, so a class is told apart from
+    another module's of the same name, and nothing of its words. Empty for
+    any other failure, whose errors it was raised from are still on it
+    (``__cause__``)."""
+    kinds = getattr(failure, _CAUSE_KINDS, ())
+    return kinds if isinstance(kinds, tuple) else ()
 
 
 #: The longest texts of models' requests kept scrubbed, by the scrubber and
@@ -438,27 +591,45 @@ class ChatTurn:
     """One model turn: its text, the native tool calls it made (none while no
     tools are offered), the provider's stop reason, and whether the endpoint
     sent the model's thinking apart from its reply (``thinking``; the text
-    never holds it). ``output_limit`` is the output cap the request that
-    answered carried, the room for thinking included (0 when no cap was
-    asked, or for a turn no provider made), and ``thinking_room_refused``
-    says the server refused that room, so the turn was asked without it (see
-    the module docstring). Those two say how the turn was asked, not what it
-    holds, so two turns that hold the same are equal whatever they say."""
+    never holds it). ``output_limit`` is the output limit the request that
+    answered carried: a small request's, the room for thinking included, or
+    an Anthropic turn's model's longest reply; None when it carried none, as
+    a run's turn on any other provider does, or for a turn no provider made.
+    ``thinking_room_refused`` says the server refused that room, so the turn
+    was asked without it (see the module docstring). Those two say how the
+    turn was asked, not what it holds, so two turns that hold the same are
+    equal whatever they say."""
 
     text: str
     tool_calls: tuple = ()
     stop_reason: str = ""
     thinking: bool = False
-    output_limit: int = field(default=0, compare=False)
+    output_limit: int | None = field(default=None, compare=False)
     thinking_room_refused: bool = field(default=False, compare=False)
 
     @property
     def cut_at_output_cap(self) -> bool:
-        """Whether the model stopped because the turn reached its output cap
-        (``max_output_tokens``): its text and calls are then only the start
-        of its reply. A turn with no stop reason, such as a scripted one, is
-        whole."""
-        return self.stop_reason in _OUTPUT_CAP_STOP_REASONS
+        """Whether the model's server cut its reply: at an output limit, the
+        request's or its own, or at the end of its context window. Its text
+        and calls are then only the start of its reply. A turn with no stop
+        reason, such as a scripted one, is whole."""
+        return self.stop_reason in _CUT_STOP_REASONS
+
+    @property
+    def cut_at(self) -> int | None:
+        """The output limit a cut turn's reply stopped at, when its request
+        carried one and that limit stopped it; None when the server's own
+        limit did, which no request named."""
+        if self.stop_reason in _OUTPUT_CAP_STOP_REASONS and self.output_limit:
+            return self.output_limit
+        return None
+
+    @property
+    def cut_at_context_window(self) -> bool:
+        """Whether a cut turn's reply stopped at the end of the model's
+        context window (Anthropic's ``model_context_window_exceeded``), not
+        at an output limit."""
+        return self.stop_reason == _CONTEXT_WINDOW_STOP_REASON
 
     @classmethod
     def of(cls, value) -> "ChatTurn":
@@ -594,26 +765,94 @@ def _sdk(kind: str, **settings):
     endpoint), ``"anthropic"`` or ``"gemini"``, made with *settings*. The
     one place in Curio such a client is made, for a turn, whole or streamed,
     the native-tools trial, a listing of the models and /monitor's check of
-    a model alike."""
+    a model alike.
+
+    A client made for a call under a bound is closed when the call ends
+    (:meth:`_Call.closes`), so neither its SDK nor Curio sends the request
+    again, or as the call returns (:meth:`_Call.returned`), and sends through
+    an HTTP client that hands the call each connection it opens, as it opens
+    it (:func:`_shut_at_its_end`): the call's end shuts it, whether its
+    server began to answer or not. That client is its SDK's
+    ``DefaultHttpxClient``, or for Gemini an httpx2 client of its own, with
+    no wait of its own, as the SDK names each request's, in its
+    ``HttpOptions``, whose other options, the timeout among them, are kept;
+    either is closed with the call, as its SDK's client is. A client made
+    outside a bound is made with *settings* as they are."""
+    call = _current_call()
+    hooks = {"request": [_shut_at_its_end]} if call is not None else None
     if kind == "gemini":
         from google import genai
 
-        return genai.Client(**settings)
-    if kind == "anthropic":
+        if hooks is not None:
+            import httpx2
+
+            http_client = httpx2.Client(timeout=None)
+            http_client.event_hooks = hooks
+            call.closes(http_client.close)
+            settings["http_options"] = settings["http_options"].model_copy(update={"httpx_client": http_client})
+        client = genai.Client(**settings)
+    elif kind == "anthropic":
         import anthropic
 
-        return anthropic.Anthropic(**settings)
-    import openai
+        if hooks is not None:
+            settings["http_client"] = anthropic.DefaultHttpxClient(event_hooks=hooks)
+            call.closes(getattr(settings["http_client"], "close", None))
+        client = anthropic.Anthropic(**settings)
+    else:
+        import openai
 
-    return openai.OpenAI(**settings)
+        if hooks is not None:
+            settings["http_client"] = openai.DefaultHttpxClient(event_hooks=hooks)
+            call.closes(getattr(settings["http_client"], "close", None))
+        client = openai.OpenAI(**settings)
+    if call is not None:
+        call.closes(getattr(client, "close", None))
+    return client
 
 
 def _anthropic_client(config: ProviderConfig, **settings):
     """A client of Anthropic's SDK on *config*'s key, made with *settings*
     (a limit, retries), for each request on Anthropic: a turn, whole or
-    streamed, /monitor's check of a model and a listing of the models, each
-    sent to :func:`_provider_base_url`."""
+    streamed, with the lookup of its model's longest reply on a copy of the
+    turn's client (:func:`_anthropic_max_tokens`), /monitor's check of a
+    model and a listing of the models, each sent to
+    :func:`_provider_base_url`."""
     return _sdk("anthropic", api_key=config.api_key, base_url=_provider_base_url(config), **settings)
+
+
+def _anthropic_max_tokens(config: ProviderConfig, client) -> int:
+    """The ``max_tokens`` of an Anthropic turn on *config* that asks for no
+    limit: its model's longest reply, as Anthropic's Models API lists it
+    (``models.retrieve``, its ``max_tokens``), per model and base URL. It is
+    asked on the turn's own *client*, so on its key, its base URL and its
+    HTTP client, with no retry and within :data:`_ANTHROPIC_LISTING_S`.
+    A listing that answered is kept for the process, and a model it gives no
+    number for gets :data:`ANTHROPIC_FALLBACK_MAX_TOKENS`. A listing that
+    fails gets the fallback too, and its model is asked again once
+    :data:`_ANTHROPIC_LOOKUP_RETRY_S` have passed: whatever the listing
+    raises stays here, so the turn is asked all the same."""
+    key = (config.model, _provider_base_url(config))
+    with _anthropic_maxima_lock:
+        known = _anthropic_maxima.get(key)
+        failed_at = _anthropic_failed_at.get(key)
+    if known is not None:
+        return known
+    if failed_at is not None and _lookup_clock() - failed_at < _ANTHROPIC_LOOKUP_RETRY_S:
+        return ANTHROPIC_FALLBACK_MAX_TOKENS
+    try:
+        listed = getattr(
+            client.with_options(timeout=_ANTHROPIC_LISTING_S, max_retries=0).models.retrieve(config.model),
+            "max_tokens", None,
+        )
+    except Exception:  # noqa: BLE001 - a listing that fails gives the fallback
+        with _anthropic_maxima_lock:
+            _anthropic_failed_at[key] = _lookup_clock()
+        return ANTHROPIC_FALLBACK_MAX_TOKENS
+    if not isinstance(listed, int) or isinstance(listed, bool) or listed <= 0:
+        listed = ANTHROPIC_FALLBACK_MAX_TOKENS
+    with _anthropic_maxima_lock:
+        _anthropic_failed_at.pop(key, None)
+        return _anthropic_maxima.setdefault(key, listed)
 
 
 def _anthropic_system(messages: list, not_given):
@@ -670,8 +909,13 @@ def _openai_message(m: dict) -> dict:
 
 def _openai_messages(messages: list) -> list:
     """The list as an OpenAI-compatible server takes it: one system message,
-    its slots left behind (its content is their joined text)."""
-    return [_openai_message(m) for m in messages]
+    its slots left behind (its content is their joined text). An assistant
+    turn with no text and no call, an empty reply the turn asked again after
+    (``turn_loop``), is left out, as Anthropic's and Gemini's are: the line
+    after it follows the user turn before it, as the canvas context follows
+    the dataflow block."""
+    return [_openai_message(m) for m in messages
+            if not (m.get("role") == "assistant" and not m.get("tool_calls") and _blank(m.get("content")))]
 
 
 def _chat_messages(messages: list) -> list:
@@ -679,10 +923,19 @@ def _chat_messages(messages: list) -> list:
     return [_without_slots(m) for m in messages if m.get("role") != "system"]
 
 
+def _blank(text) -> bool:
+    """Whether a turn's *text* holds nothing but white space, or nothing."""
+    return not str(text or "").strip()
+
+
 def _anthropic_messages(messages: list) -> list:
     """The conversation as Anthropic takes it: a call is a ``tool_use`` block
     of its assistant turn, and the results of one turn's calls are the
-    ``tool_result`` blocks of the user turn that follows."""
+    ``tool_result`` blocks of the user turn that follows. Anthropic takes no
+    text block that is blank, nor an assistant turn with nothing in it, so an
+    empty reply the turn asked again after (``turn_loop``) is left out, and
+    the line after it joins the user turn before it, as Anthropic joins two
+    user turns in a row."""
     out: list = []
     for m in _chat_messages(messages):
         if m.get("role") == "tool":
@@ -695,13 +948,15 @@ def _anthropic_messages(messages: list) -> list:
             else:
                 out.append({"role": "user", "content": [block]})
         elif m.get("role") == "assistant" and m.get("tool_calls"):
-            blocks = [{"type": "text", "text": m["content"]}] if m.get("content") else []
+            blocks = [] if _blank(m.get("content")) else [{"type": "text", "text": m["content"]}]
             blocks.extend(
                 {"type": "tool_use", "id": call["id"], "name": call["name"],
                  "input": call.get("arguments") or {}}
                 for call in m["tool_calls"]
             )
             out.append({"role": "assistant", "content": blocks})
+        elif m.get("role") == "assistant" and _blank(m.get("content")):
+            continue
         else:
             out.append(m)
     return out
@@ -816,7 +1071,9 @@ def _gemini_contents(messages: list) -> list:
     """The conversation as Gemini contents: a text turn is one ``text``
     part, a call is a ``function_call`` part of its model turn, with its
     thought signature (:func:`_gemini_call_part`), and one turn's results are
-    the ``function_response`` parts of the user turn that follows."""
+    the ``function_response`` parts of the user turn that follows. A model
+    turn with no text and no call, an empty reply the turn asked again after
+    (``turn_loop``), is left out, as Gemini takes no empty text."""
     contents: list = []
     for m in _chat_messages(messages):
         if m.get("role") == "tool":
@@ -831,9 +1088,11 @@ def _gemini_contents(messages: list) -> list:
             else:
                 contents.append({"role": "user", "parts": [part]})
         elif m.get("role") == "assistant" and m.get("tool_calls"):
-            parts: list = [{"text": m["content"]}] if m.get("content") else []
+            parts: list = [] if _blank(m.get("content")) else [{"text": m["content"]}]
             parts.extend(_gemini_call_part(call) for call in m["tool_calls"])
             contents.append({"role": "model", "parts": parts})
+        elif m.get("role") == "assistant" and _blank(m.get("content")):
+            continue
         else:
             role = "user" if m["role"] == "user" else "model"
             contents.append({"role": role, "parts": [{"text": m["content"]}]})
@@ -957,7 +1216,7 @@ def _gemini_client(config: ProviderConfig, seconds: float):
 
 def _gemini_config(messages: list, max_output_tokens, tools, tool_choice) -> dict:
     """The config of a Gemini request: its system instruction, its output
-    cap, the tools it offers and how. The SDK calls none of the tools
+    limit when it asks for one, the tools it offers and how. The SDK calls none of the tools
     itself, and sends the request once: a reply Gemini ends to be continued
     is not asked for again in pieces (its automatic continuation)."""
     config: dict = {"automatic_function_calling": {"disable": True}, "automatic_continuation": False}
@@ -977,7 +1236,7 @@ def _gemini_resent(send, waits: tuple | None = None):
     :data:`_RESEND_WAITS_S` when None) while Gemini's server turns it down at
     once as busy (a 503), as the old SDK sent such a request again. Nothing
     else is sent again: not a request that waited out its time, nor one
-    whose reply has begun."""
+    whose reply has begun, nor one whose call ended in a wait (:func:`_pause`)."""
     from google.genai import errors
 
     for wait in (*(_RESEND_WAITS_S if waits is None else waits), None):
@@ -986,7 +1245,7 @@ def _gemini_resent(send, waits: tuple | None = None):
         except errors.APIError as exc:
             if wait is None or exc.code != 503:
                 raise
-        time.sleep(wait)
+        _pause(wait)
     return None
 
 
@@ -1107,7 +1366,9 @@ def _counted(config: ProviderConfig, sink: dict, *, started: float, first: float
     it was asked) to now; a stream's time to its first word or call (*first*,
     None for a request that is not streamed or that wrote none); the input
     and output tokens its provider reported, which a failed or stopped
-    request may have too; and whether it raised (*error*). Only a request on
+    request may have too; and whether it raised (*error*), a call its caller
+    ended (:class:`CallEnded`) counting as it stood, not as failed, as a
+    stream its caller stopped does. Only a request on
     this Curio's own endpoint (``config.on_deployment``) is counted: one on a
     key a user set for their own records nothing, and so does one the
     endpoint refused (400 or 422), which Curio asks again without what it
@@ -1124,7 +1385,7 @@ def _counted(config: ProviderConfig, sink: dict, *, started: float, first: float
             first_token_ms=None if first is None else (first - started) * 1000,
             input_tokens=_reported(sink.get("inputTokens")),
             output_tokens=_reported(sink.get("outputTokens")),
-            failed=error is not None,
+            failed=error is not None and not isinstance(error, CallEnded),
         )
     except Exception:  # noqa: BLE001
         # A request never fails over its bookkeeping.
@@ -1165,12 +1426,13 @@ def _asked_with_room(config: ProviderConfig, max_output_tokens, thinking_tokens,
             _note_room_refused(config)
         if turn.thinking:
             _note_thinking(config)
-        if turn.cut_at_output_cap and _wrote_nothing(turn.text, turn.tool_calls):
+        if turn.stop_reason in _OUTPUT_CAP_STOP_REASONS and _wrote_nothing(turn.text, turn.tool_calls):
             _note_thinking(config)
             if not room and not refused and _may_give_room(config, max_output_tokens, thinking_tokens):
                 room = int(thinking_tokens)
                 continue
-        return replace(turn, output_limit=limit or 0, thinking_room_refused=refused)
+        # A request that asked for no limit keeps the one its provider sent (Anthropic's).
+        return replace(turn, output_limit=limit or turn.output_limit, thinking_room_refused=refused)
 
 
 def _streamed_with_room(config: ProviderConfig, max_output_tokens, thinking_tokens, usage_out, finish, ask):
@@ -1251,32 +1513,42 @@ def run_chat_turn(
 
     ``messages`` is the OpenAI-style ``[{"role", "content"}, ...]`` list, whose
     system message may carry ``slots`` (see the module docstring).
-    ``max_output_tokens`` is the effective resource policy (memo dev/24); when
-    unset the anthropic backend keeps its former 4096 and the others use
-    provider defaults. ``thinking_tokens`` is the room a model that thinks
-    gets on top of it (see the module docstring); none when unset. ``tools``
-    and ``tool_choice`` offer native tools, and ``reply_schema`` holds the
-    reply to a schema (see the module docstring); an endpoint that refuses
-    either raises :class:`NativeToolsRefused` or :class:`ReplySchemaRefused`.
-    An OpenAI-compatible endpoint is asked for a stream, read whole; one that
+    ``max_output_tokens`` is the request's output limit, which only a small
+    request gives (the conversation's title, the native-tools trial); unset,
+    the request carries none, and an Anthropic one its model's longest reply
+    (see the module docstring). ``thinking_tokens`` is the room a model that
+    thinks gets on top of a limit (see the module docstring); none when
+    unset. ``tools`` and ``tool_choice`` offer native tools, and
+    ``reply_schema`` holds the reply to a schema (see the module docstring);
+    an endpoint that refuses either raises :class:`NativeToolsRefused` or
+    :class:`ReplySchemaRefused`, and one that refuses a request too long for
+    its model's context window raises :class:`ContextWindowExceeded`. An
+    OpenAI-compatible endpoint is asked for a stream, read whole; one that
     ends it before the model finished raises :class:`ReplyCutShort`, and one
-    that stops sending raises :class:`ServerStoppedSending`. A turn the
-    output cap cut is returned as it came, its stop reason saying so
-    (:attr:`ChatTurn.cut_at_output_cap`).
+    that stops sending raises :class:`ServerStoppedSending`. A turn its
+    server cut is returned as it came, its stop reason saying so
+    (:attr:`ChatTurn.cut_at_output_cap`). A call made under a bound ends
+    once the bound says so, raising :class:`CallEnded` (:func:`bounded`).
 
     The model reads no saved key: every text of *messages* is scrubbed of
     the call's own key, this Curio's and the scope's (:func:`_call_keys`),
-    as is what it raises, whole, before anything cuts it.
+    as is what it raises, whole, before anything cuts it, which keeps of the
+    errors it was raised from their kinds alone (:func:`cause_kinds`).
     """
     keys = _call_keys(config)
     messages = _as_read(messages, keys)
     try:
-        return _run_chat_turn(
-            config, messages, max_output_tokens, usage_out, tools, tool_choice, reply_schema, thinking_tokens
-        )
+        with _watched():
+            return _run_chat_turn(
+                config, messages, max_output_tokens, usage_out, tools, tool_choice, reply_schema, thinking_tokens
+            )
+    except CallEnded:
+        raise
     except Exception as exc:
         # With a key sent, no failure it was raised in goes on with it.
         cause = None if keys else exc
+        if _too_long(exc):
+            raise ContextWindowExceeded(keys.text(_redacted(exc, config))) from cause
         if _status_code_of(exc) in (400, 422):
             if tools:
                 raise NativeToolsRefused(keys.text(_redacted(exc, config))) from cause
@@ -1284,7 +1556,7 @@ def run_chat_turn(
                 raise ReplySchemaRefused(keys.text(_redacted(exc, config))) from cause
         if not keys:
             raise
-        raise sink_keys.failure_without(exc, keys) from None
+        raise _without_keys(exc, keys) from None
 
 
 def _run_chat_turn(
@@ -1301,7 +1573,9 @@ def _run_chat_turn(
         return turn
     return _asked_with_room(
         config, max_output_tokens, thinking_tokens, usage_out,
-        lambda limit, sink: _one_turn(config, messages, limit, sink, tools, tool_choice, reply_schema),
+        lambda limit, sink: _abortable(
+            lambda: _one_turn(config, messages, limit, sink, tools, tool_choice, reply_schema)
+        ),
     )
 
 
@@ -1325,7 +1599,7 @@ def _scripted_turn(config, messages, sink: dict, **asked) -> ChatTurn:
 
 
 def _one_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice, reply_schema) -> ChatTurn:
-    """One request of a whole turn, *max_output_tokens* its cap."""
+    """One request of a whole turn, *max_output_tokens* its limit, or none."""
     api_type = config.api_type
     if api_type == "anthropic":
         import anthropic
@@ -1337,19 +1611,29 @@ def _one_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice
             create_kwargs["output_config"] = {
                 "format": {"type": "json_schema", "schema": reply_schema["schema"]}
             }
-        resp = client.messages.create(
-            model=config.model,
-            system=_anthropic_system(messages, anthropic.NOT_GIVEN),
-            messages=_anthropic_messages(messages),
-            max_tokens=max_output_tokens or 4096,
+        asked = {
+            "model": config.model,
+            "system": _anthropic_system(messages, anthropic.NOT_GIVEN),
+            "messages": _anthropic_messages(messages),
             **create_kwargs,
-        )
+        }
+        limit = max_output_tokens or _anthropic_max_tokens(config, client)
+        if max_output_tokens:
+            # A small request's own limit, which the SDK sends whole.
+            resp = client.messages.create(max_tokens=limit, **asked)
+        else:
+            # The model's longest reply, which the SDK sends only as a stream:
+            # the turn is its final message.
+            with client.messages.stream(max_tokens=limit, **asked) as stream:
+                _reads_from(stream)
+                resp = stream.get_final_message()
         _anthropic_usage(usage_out, getattr(resp, "usage", None))
         return ChatTurn(
             text=_anthropic_text(resp),
             tool_calls=_anthropic_calls(resp) if tools else (),
             stop_reason=str(getattr(resp, "stop_reason", "") or ""),
             thinking=_anthropic_thinking(resp),
+            output_limit=limit,
         )
     elif api_type == "gemini":
         contents = _gemini_contents(messages)
@@ -1443,6 +1727,7 @@ def _openai_events(config, messages, max_output_tokens, usage_out, tools, tool_c
             "name": reply_schema["name"], "schema": reply_schema["schema"], "strict": True,
         }}
     stream = _ask_for_stream(client, create_kwargs, first_chunk_s, resend=resend)
+    _reads_from(stream)
     silence = _Silence(stream)
     # A call arrives in pieces, by index: its id and name first, then its
     # arguments as fragments of one JSON text.
@@ -1516,7 +1801,8 @@ def _ask_for_stream(client, create_kwargs, first_chunk_s: float, *, resend: bool
     drops while it holds the request (after 60 s of silence, say) is a
     dropped connection like any other, and is sent again, as the SDK sent
     it. Without *resend*, as /monitor's check of a model asks, nothing is
-    sent again: the first answer is the one read."""
+    sent again: the first answer is the one read. A wait ends with its call,
+    which then sends nothing again (:func:`_pause`)."""
     import openai
 
     for wait in (*_RESEND_WAITS_S, None) if resend else (None,):
@@ -1532,7 +1818,7 @@ def _ask_for_stream(client, create_kwargs, first_chunk_s: float, *, resend: bool
                 raise _stopped_sending(first_chunk_s, began=False) from exc
             if wait is None:
                 raise
-        time.sleep(wait)
+        _pause(wait)
     return None
 
 
@@ -1605,10 +1891,427 @@ def _socket_of(stream):
     ``network_stream`` (an HTTP/1.1 connection of httpx2, which both SDKs are
     built on), which a test's fake has none of."""
     try:
-        sock = stream.response.extensions.get("network_stream").get_extra_info("socket")
+        network_stream = stream.response.extensions.get("network_stream")
+    except Exception:  # noqa: BLE001 - a stream without one is only not watched
+        return None
+    return _stream_socket(network_stream)
+
+
+def _stream_socket(network_stream):
+    """The socket of *network_stream*, a connection of httpx2's, or None for
+    anything else."""
+    try:
+        sock = network_stream.get_extra_info("socket")
     except Exception:  # noqa: BLE001 - a stream without one is only not watched
         return None
     return sock if isinstance(sock, socket.socket) else None
+
+
+#: The events of httpx2's trace of a request (its ``trace`` extension) that
+#: hand over a connection just made: a TCP one, and the TLS one around it.
+_CONNECTED = ("connect_tcp.complete", "start_tls.complete")
+
+
+def _shut_at_its_end(request) -> None:
+    """The request hook of the HTTP client a call under a bound sends with
+    (:func:`_sdk`): each connection the request opens is one the call's
+    answer is read from (:meth:`_Call.reads_from`), from the moment it is
+    made, so the call's end shuts it even before its server answered
+    anything, its headers among them, and the server stops working on a
+    request no one waits for. Through httpx2's trace of the request, which
+    runs on the thread that makes the call; a trace the request had
+    already runs first."""
+    before = request.extensions.get("trace")
+    if getattr(before, "shuts_at_its_end", False):
+        return
+
+    def trace(name, info):
+        if before is not None:
+            before(name, info)
+        if not str(name).endswith(_CONNECTED):
+            return
+        call = _current_call()
+        if call is not None:
+            call.reads_from(_stream_socket((info or {}).get("return_value")))
+
+    trace.shuts_at_its_end = True
+    request.extensions["trace"] = trace
+
+
+# -- Stop and the clock: a call made under a bound ------------------------------
+
+#: What each thread holds (:func:`_held`): the bounds it is in (``ends``) and
+#: the model calls it makes now (``calls``), innermost last.
+_held_here = threading.local()
+
+
+def _held(name: str) -> list:
+    """This thread's list *name* (:data:`_held_here`)."""
+    held = getattr(_held_here, name, None)
+    if held is None:
+        held = []
+        setattr(_held_here, name, held)
+    return held
+
+
+def _let_go(held: list, item) -> None:
+    """Take *item* out of *held*, the list it was put in, by identity: the
+    block that put it there may end on another thread, as a stream closed
+    there does, or after a block it began before."""
+    for at in range(len(held) - 1, -1, -1):
+        if held[at] is item:
+            del held[at]
+            return
+
+
+@contextmanager
+def bounded(ends):
+    """Every model call this thread makes in the block, whole or streamed,
+    ends once ``ends()`` answers true: before anything is sent when it does
+    as the call begins, else within :data:`CALL_WATCH_S`, whatever the call
+    waits for. The call raises :class:`CallEnded`; one that answered keeps
+    its answer. A real provider's request is sent, and its stream read, on a
+    thread of their own while the caller waits and asks
+    (:func:`_abortable`, :func:`_pumped`), and a stream is asked again
+    between two of its pieces. An ended call's connections are shut, so its
+    server stops working on it, whether it began to answer or not: each one
+    a client of :func:`_sdk` opens is the call's from the moment it is made
+    (:func:`_shut_at_its_end`, :meth:`_Call.end`). Bounds nest: a call ends once any
+    bound it is in says so. ``ends`` is asked only on the thread that makes
+    the call, while the call waits (:meth:`_Call.must_end`)."""
+    held = _held("ends")
+    held.append(ends)
+    try:
+        yield
+    finally:
+        _let_go(held, ends)
+
+
+def _shut(sock) -> None:
+    """Shut *sock*'s connection both ways, which wakes a read waiting on it:
+    the socket's own shutdown, not an SSL socket's (:class:`_Silence`)."""
+    try:
+        socket.socket.shutdown(sock, socket.SHUT_RDWR)
+    except OSError:
+        pass  # the connection is gone already
+
+
+def _quietly(close) -> None:
+    """``close()``, whatever it raises: what an ended call leaves, which no
+    one waits for."""
+    try:
+        close()
+    except Exception:  # noqa: BLE001 - nothing waits for what an ended call closes
+        return
+
+
+def _close(value) -> None:
+    """Close *value*, a stream or an answer an ended call was given, when it
+    can be closed."""
+    close = getattr(value, "close", None)
+    if callable(close):
+        _quietly(close)
+
+
+class _Call:
+    """One model call made under the bounds its thread was in as it began
+    (:func:`bounded`): whether it must end, and what ending it ends, the
+    sockets its answer is read from and the clients it was sent with."""
+
+    def __init__(self, ends: tuple):
+        self._ends = ends
+        #: The thread that makes the call, the one that asks its bounds.
+        self._maker = threading.get_ident()
+        self._lock = threading.Lock()
+        #: Set once the call ended (:meth:`end`).
+        self.over = threading.Event()
+        #: Whether the call returned and closed its clients (:meth:`returned`).
+        self._returned = False
+        self._sockets: list = []
+        self._closes: list = []
+
+    def must_end(self) -> bool:
+        """Whether the call must end: it did, or, asked on the thread that
+        makes it, a bound says so now, the innermost asked first. A bound
+        that raises says nothing. Another thread, such as the one its
+        request is sent on, learns it only once the call ended
+        (:attr:`over`): a bound reads what its own thread may."""
+        if self.over.is_set():
+            return True
+        if threading.get_ident() != self._maker:
+            return False
+        for ends in reversed(self._ends):
+            try:
+                if ends():
+                    return True
+            except Exception:  # noqa: BLE001 - a bound that fails ends no call
+                continue
+        return False
+
+    def end(self) -> None:
+        """End the call: shut each connection its answer is read from, so a
+        read waiting on one wakes and its server stops writing, and close
+        each client it was sent with, so nothing is sent again."""
+        with self._lock:
+            if self.over.is_set():
+                return
+            self.over.set()
+            sockets, closes = list(self._sockets), list(self._closes)
+        for sock in sockets:
+            _shut(sock)
+        for close in closes:
+            _quietly(close)
+
+    def reads_from(self, sock) -> None:
+        """The call's answer is read from *sock*, a connection its client
+        opened (:func:`_shut_at_its_end`) or its stream's (:func:`_reads_from`),
+        None for a socket that cannot be reached: shut at the call's end, or
+        at once once it ended."""
+        if sock is None:
+            return
+        with self._lock:
+            if not self.over.is_set():
+                self._sockets.append(sock)
+                return
+        _shut(sock)
+
+    def returned(self) -> None:
+        """The call returned, whatever it gave, its answer read or a failure
+        raised: close each client it was sent with, as its end does, so none
+        stays open until the garbage collector frees it, but shut no
+        connection, which nothing reads from any more. A call that ended
+        closed them already."""
+        with self._lock:
+            if self.over.is_set() or self._returned:
+                return
+            self._returned = True
+            closes, self._closes = list(self._closes), []
+        for close in closes:
+            _quietly(close)
+
+    def closes(self, close) -> None:
+        """``close()`` closes a client the call is sent with: at the call's
+        end, or as it returns (:meth:`returned`), or at once once it did
+        either."""
+        if not callable(close):
+            return
+        with self._lock:
+            if not (self.over.is_set() or self._returned):
+                self._closes.append(close)
+                return
+        _quietly(close)
+
+
+def _current_call() -> _Call | None:
+    """The model call this thread makes now, under a bound; None outside one."""
+    calls = getattr(_held_here, "calls", None)
+    return calls[-1] if calls else None
+
+
+def _end_if_ended() -> None:
+    """Raise :class:`CallEnded` when the model call this thread makes now
+    must end (:func:`bounded`), ending it."""
+    call = _current_call()
+    if call is not None and call.must_end():
+        call.end()
+        raise CallEnded()
+
+
+def _reads_from(stream) -> None:
+    """The model call this thread makes now reads its answer from *stream*'s
+    socket (:func:`_socket_of`), which its end shuts, when the call is made
+    under a bound."""
+    call = _current_call()
+    if call is not None:
+        call.reads_from(_socket_of(stream))
+
+
+def _pause(seconds: float) -> None:
+    """Wait *seconds* before a request is sent again, within the call it is
+    for: a call made under a bound that must end raises :class:`CallEnded`
+    then, and sends nothing again."""
+    call = _current_call()
+    if call is None:
+        time.sleep(seconds)
+        return
+    ends_at = time.monotonic() + seconds
+    while not call.over.wait(min(CALL_WATCH_S, max(0.0, ends_at - time.monotonic()))):
+        _end_if_ended()
+        if time.monotonic() >= ends_at:
+            return
+    raise CallEnded()
+
+
+@contextmanager
+def _watched():
+    """The model call the block makes, under every bound this thread is in
+    (:func:`bounded`), or None in none, which is the thread's current call
+    (:func:`_current_call`) until the block ends, a stream's while it is
+    read. A call a bound ends already raises :class:`CallEnded` before
+    anything is sent. As the block ends, the clients the call was sent with
+    are closed (:meth:`_Call.returned`), whether it answered or raised."""
+    ends = tuple(_held("ends"))
+    call = _Call(ends) if ends else None
+    if call is not None and call.must_end():
+        raise CallEnded()
+    calls = _held("calls")
+    calls.append(call)
+    try:
+        yield call
+    finally:
+        _let_go(calls, call)
+        if call is not None:
+            call.returned()
+
+
+class _Handoff:
+    """One request of a call made under a bound, sent on a thread of its own,
+    and what it gave (:func:`_abortable`)."""
+
+    def __init__(self, call: _Call):
+        self.call = call
+        self._lock = threading.Lock()
+        self._done = threading.Event()
+        self._left = False
+        self._value = None
+        self._error: BaseException | None = None
+
+    def send(self, send) -> None:
+        """``send()`` on this thread, as the call's: what it gives goes to the
+        waiting thread, or is closed once that thread left; what it raises,
+        the waiting thread raises."""
+        _held("calls").append(self.call)
+        try:
+            value = send()
+        except Exception as exc:
+            self._raised(exc)
+            return
+        except BaseException as exc:
+            # What no Exception handler takes, such as SystemExit, goes to the
+            # waiting thread too, and ends this thread as well.
+            self._raised(exc)
+            raise
+        with self._lock:
+            if not self._left:
+                self._value = value
+                self._done.set()
+                return
+        _close(value)
+
+    def _raised(self, exc: BaseException) -> None:
+        """What ``send()`` raised, for the waiting thread to raise."""
+        with self._lock:
+            self._error = exc
+            self._done.set()
+
+    def wait(self):
+        """What the request gave, or :class:`CallEnded` once the call must end."""
+        while not self._done.wait(CALL_WATCH_S):
+            if self.call.must_end():
+                with self._lock:
+                    self._left = not self._done.is_set()
+                if self._left:
+                    self.call.end()
+                    raise CallEnded()
+        if self._error is not None:
+            raise self._error
+        return self._value
+
+
+def _abortable(send):
+    """``send()``, one request of a call made under a bound (:func:`bounded`),
+    sent on a thread of its own while this thread waits for it and asks
+    every :data:`CALL_WATCH_S` whether the call must end: once it must, the
+    call ends at once (:class:`CallEnded`), whatever the request still waits
+    for. Outside a bound, ``send()`` as it is."""
+    call = _current_call()
+    if call is None:
+        return send()
+    handoff = _Handoff(call)
+    context = contextvars.copy_context()
+    threading.Thread(target=context.run, args=(handoff.send, send), name="model-call", daemon=True).start()
+    return handoff.wait()
+
+
+class _Pipe:
+    """The stream of a call made under a bound, read on a thread of its own,
+    each piece handed to the thread that reads the call (:func:`_pumped`)."""
+
+    def __init__(self, call: _Call):
+        self.call = call
+        self._pieces: queue.SimpleQueue = queue.SimpleQueue()
+        self._left = threading.Event()
+
+    def read(self, events) -> None:
+        """Read *events* on this thread, as the call's, until they end or the
+        reader left; then close them."""
+        _held("calls").append(self.call)
+        try:
+            for event in events:
+                if self._left.is_set():
+                    return
+                self._pieces.put(("event", event))
+            self._pieces.put(("end", None))
+        except Exception as exc:
+            self._pieces.put(("error", exc))
+        except BaseException as exc:
+            # What no Exception handler takes, such as SystemExit, goes to the
+            # reading thread too, and ends this thread as well.
+            self._pieces.put(("error", exc))
+            raise
+        finally:
+            _close(events)
+
+    def next(self) -> tuple:
+        """The next ``(kind, value)``: a piece (``event``), the stream's end
+        (``end``) or its error (``error``); :class:`CallEnded` instead of a
+        piece, or while none comes, once the call must end."""
+        while True:
+            try:
+                piece = self._pieces.get(timeout=CALL_WATCH_S)
+            except queue.Empty:
+                piece = None
+            if (piece is None or piece[0] == "event") and self.call.must_end():
+                self.leave()
+                raise CallEnded()
+            if piece is not None:
+                return piece
+
+    def leave(self) -> None:
+        """The reader reads no more: the call ends, its stream at the next
+        piece it reads, or at once where its connection was reached."""
+        self._left.set()
+        self.call.end()
+
+
+def _pumped(events):
+    """*events*, the stream of one request of a call made under a bound
+    (:func:`bounded`), read on a thread of its own and each piece handed on
+    as it comes: before it hands a piece on, and every :data:`CALL_WATCH_S`
+    while it waits for one, this thread asks whether the call must end, and
+    once it must, the call ends at once (:class:`CallEnded`). Outside a
+    bound, *events* as they come."""
+    call = _current_call()
+    if call is None:
+        yield from events
+        return
+    pipe = _Pipe(call)
+    context = contextvars.copy_context()
+    threading.Thread(target=context.run, args=(pipe.read, events), name="model-stream", daemon=True).start()
+    over = False
+    try:
+        while True:
+            kind, value = pipe.next()
+            if kind == "event":
+                yield value
+                continue
+            over = True
+            if kind == "error":
+                raise value
+            return
+    finally:
+        if not over:
+            pipe.leave()
 
 
 def _read_timed_out(exc: BaseException | None) -> bool:
@@ -1683,40 +2386,50 @@ def stream_chat_turn(
     :class:`ToolCall`, yielded once the call is complete. *finish*, when
     given, gets what the whole turn's :class:`ChatTurn` carries besides them
     once the stream has ended: the stop reason (``reason``), ``thinking``
-    when the model's thinking came apart from its reply, the cap the request
-    that answered carried (``limit``), and ``thinking_room_refused``.
-    ``thinking_tokens`` is the room a model that thinks gets (see the module
-    docstring).
+    when the model's thinking came apart from its reply, the limit the
+    request that answered carried, when it carried one (``limit``), and
+    ``thinking_room_refused``. ``thinking_tokens`` is the room a model that
+    thinks gets on top of a limit (see the module docstring).
 
     Same provider dispatch and message handling. Callers that stop iterating
     close the underlying provider stream. A refusal of the offered tools raises
-    :class:`NativeToolsRefused`, which an endpoint gives before any event. An
+    :class:`NativeToolsRefused`, and one of a request too long for the
+    model's context window :class:`ContextWindowExceeded`, which an endpoint
+    gives before any event. An
     OpenAI-compatible or a Gemini stream that ends with no finish reason
     raises :class:`ReplyCutShort` after its last event, and an
     OpenAI-compatible one whose server stops sending raises
     :class:`ServerStoppedSending`. A Gemini stream Gemini
     stopped for another reason than the reply's end or the output cap raises
     :class:`ReplyWithheld` after its last event, as a whole turn raises it.
+    A stream made under a bound ends once the bound says so, between two
+    events or while it waits for one, raising :class:`CallEnded`
+    (:func:`bounded`).
 
     The model reads no saved key, and what it raises holds none, as in
     :func:`run_chat_turn`.
     """
     keys = _call_keys(config)
-    events = _stream_chat_turn(config, _as_read(messages, keys), max_output_tokens, usage_out, tools,
-                               tool_choice, finish, thinking_tokens)
-    started = False
-    try:
-        for event in events:
-            started = True
-            yield event
-    except Exception as exc:
-        if tools and not started and _status_code_of(exc) in (400, 422):
-            raise NativeToolsRefused(keys.text(_redacted(exc, config))) from (None if keys else exc)
-        if not keys:
+    with _watched():
+        events = _stream_chat_turn(config, _as_read(messages, keys), max_output_tokens, usage_out, tools,
+                                   tool_choice, finish, thinking_tokens)
+        started = False
+        try:
+            for event in events:
+                started = True
+                yield event
+        except CallEnded:
             raise
-        raise sink_keys.failure_without(exc, keys) from None
-    finally:
-        events.close()
+        except Exception as exc:
+            if not started and _too_long(exc):
+                raise ContextWindowExceeded(keys.text(_redacted(exc, config))) from (None if keys else exc)
+            if tools and not started and _status_code_of(exc) in (400, 422):
+                raise NativeToolsRefused(keys.text(_redacted(exc, config))) from (None if keys else exc)
+            if not keys:
+                raise
+            raise _without_keys(exc, keys) from None
+        finally:
+            events.close()
 
 
 def _stream_chat_turn(config, messages, max_output_tokens, usage_out, tools, tool_choice, finish=None,
@@ -1736,13 +2449,15 @@ def _stream_chat_turn(config, messages, max_output_tokens, usage_out, tools, too
         return
     yield from _streamed_with_room(
         config, max_output_tokens, thinking_tokens, usage_out, finish,
-        lambda limit, sink, ended: _one_stream(config, messages, limit, sink, tools, tool_choice, ended),
+        lambda limit, sink, ended: _pumped(_one_stream(config, messages, limit, sink, tools, tool_choice, ended)),
     )
 
 
 def _one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choice, finish):
-    """One request of a streamed turn, *max_output_tokens* its cap: its
-    events, and how it ended, in *finish*."""
+    """One request of a streamed turn, *max_output_tokens* its limit, or
+    none: its events, and how it ended, in *finish*. An Anthropic request
+    that asks for none carries its model's longest reply, which *finish*
+    names (``limit``)."""
     api_type = config.api_type
     if api_type == "anthropic":
         import anthropic
@@ -1750,13 +2465,17 @@ def _one_stream(config, messages, max_output_tokens, usage_out, tools, tool_choi
         create_kwargs = {}
         if tools:
             create_kwargs = {"tools": _anthropic_tools(tools), "tool_choice": {"type": tool_choice}}
+        limit = max_output_tokens or _anthropic_max_tokens(config, client)
+        if not max_output_tokens:
+            finish["limit"] = limit
         with client.messages.stream(
             model=config.model,
             system=_anthropic_system(messages, anthropic.NOT_GIVEN),
             messages=_anthropic_messages(messages),
-            max_tokens=max_output_tokens or 4096,
+            max_tokens=limit,
             **create_kwargs,
         ) as stream:
+            _reads_from(stream)
             for text in stream.text_stream:
                 if text:
                     yield text
@@ -1890,12 +2609,14 @@ TRIAL_WAIT_S = 60.0
 #: Why a trial answered as it did (``probe_native_tools``): the model called
 #: the tool; the endpoint refused it (a 400 or a 422); the model ended its
 #: reply without calling it; the trial's limit cut the reply before a call,
-#: the room included; or the endpoint could not be asked.
+#: the room included; the endpoint could not be asked; or a bound the trial
+#: was made under ended it before the endpoint answered (:func:`bounded`).
 TRIAL_CALLED = "called"
 TRIAL_REFUSED = "refused"
 TRIAL_IGNORED = "ignored"
 TRIAL_CUT = "cut"
 TRIAL_UNANSWERED = "unanswered"
+TRIAL_ENDED = "ended"
 
 
 def probe_native_tools(config: ProviderConfig, usage_out: dict | None = None) -> tuple[bool | None, str, str]:
@@ -1905,27 +2626,35 @@ def probe_native_tools(config: ProviderConfig, usage_out: dict | None = None) ->
     gets (:func:`_asked_with_room`). A trial the cap cut before a word or a
     call is asked again once with :data:`TRIAL_THINKING_TOKENS` of room, and
     an endpoint seen thinking is asked with it at once. Each read waits at
-    most :data:`TRIAL_WAIT_S`.
+    most :data:`TRIAL_WAIT_S`. A trial made under a bound (:func:`bounded`),
+    as a run's preparation makes it, a turn's or a delegate's, is a call the
+    bound ends as it ends a turn's: within :data:`CALL_WATCH_S` of Stop or
+    the clock, whatever it waits for, its connection shut.
 
     Returns ``(tools, reason, cause)``, the cause one of the ``TRIAL_*``
     values: ``True`` when the reply calls the tool; ``False`` on a 400 or 422
     (the server takes no tools for this model) or a reply that ends without
     calling it; ``None`` when the trial's limit still cut the reply before a
-    call, which says nothing of the tools, or when the endpoint could not
-    answer at all. The requests are charged; their usage, summed, lands in
-    *usage_out*. The trial's words are read before it is asked, so a page
-    that cannot be read raises rather than read as an answer.
+    call, which says nothing of the tools, when the endpoint could not
+    answer at all, or when a bound ended the trial before it answered. The
+    requests are charged; their usage, summed, lands in *usage_out*. The
+    trial's words are read before it is asked, so a page that cannot be read
+    raises rather than read as an answer.
     """
     messages, tool = _trial_messages(), _trial_tool()
     try:
-        turn = _asked_with_room(
-            config, TRIAL_MAX_TOKENS, TRIAL_THINKING_TOKENS, usage_out,
-            lambda limit, sink: _openai_whole_turn(
-                config, list(messages), limit, sink, [tool],
-                # As a run asks: some servers take tools but refuse a stated choice.
-                "auto", None, first_chunk_s=TRIAL_WAIT_S,
-            ),
-        )
+        with _watched():
+            turn = _asked_with_room(
+                config, TRIAL_MAX_TOKENS, TRIAL_THINKING_TOKENS, usage_out,
+                lambda limit, sink: _abortable(lambda: _openai_whole_turn(
+                    config, list(messages), limit, sink, [tool],
+                    # As a run asks: some servers take tools but refuse a stated choice.
+                    "auto", None, first_chunk_s=TRIAL_WAIT_S,
+                )),
+            )
+    except CallEnded as exc:
+        # Stop or the clock: the endpoint said nothing of the tools.
+        return None, str(exc), TRIAL_ENDED
     except Exception as exc:  # noqa: BLE001 - every failure is an answer here
         if _status_code_of(exc) in (400, 422):
             return False, f"the endpoint refused a tool: {_redacted(exc, config)}", TRIAL_REFUSED
@@ -2194,6 +2923,16 @@ def _unanswered(exc: BaseException) -> bool:
             return True
         cause = cause.__cause__ or cause.__context__
     return False
+
+
+def _too_long(exc: BaseException) -> bool:
+    """Whether *exc* is a server's refusal of a request too long for its
+    model's context window: a 400 whose text says so
+    (:data:`_CONTEXT_WINDOW_WORDS`, see the module docstring)."""
+    if _status_code_of(exc) != 400:
+        return False
+    text = str(exc).lower()
+    return any(words in text for words in _CONTEXT_WINDOW_WORDS)
 
 
 def _status_code_of(exc: Exception) -> int | None:
