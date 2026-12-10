@@ -111,6 +111,16 @@ def test_an_identity_outside_the_range_is_refused(given):
     assert accounts.refusal(given, execution=(999, 998))
 
 
+def test_an_identity_whose_uid_is_the_execution_accounts_is_refused_in_those_words():
+    """A uid of the range that is the execution account's own is refused, in
+    words that say so."""
+    from utk_curio.sandbox.isolation import accounts
+
+    assert accounts.refusal(
+        {"uid": 2_000_041, "gid": 2_000_041, "groups": [998]}, execution=(2_000_041, 998),
+    ) == "the run's uid 2000041 is the execution account's"
+
+
 def test_an_identity_of_the_range_is_taken():
     from utk_curio.sandbox.isolation import accounts
 
