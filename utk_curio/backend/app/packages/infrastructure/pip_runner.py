@@ -919,10 +919,16 @@ def distributions_for_module(module: str) -> list[str]:
 #: shell quoting, and writes ``{distribution: reason}`` for the failures.
 #: ``BaseException`` because a broken extension is not restricted to raising
 #: ``Exception`` — some abort with ``SystemExit`` on import.
-#: Its answer goes to a copy of its stdout taken before it imports any library,
-#: and its stdout, the descriptor and ``sys.stdout``, goes to its stderr: what
-#: a library writes as it imports, a banner or a native library's printf,
-#: neither spoils the answer nor hides a failure.
+#: Its first lines take a copy of its stdout for its answer, then send its
+#: stdout, the descriptor and ``sys.stdout``, to its stderr: a library that
+#: writes to its stdout as it imports, a banner it prints or a native part's
+#: write to descriptor 1, gets its verdict, not named when it imports and
+#: named with its error when it then fails (``test_pip_runner.py``'s
+#: ``test_a_library_that_writes_as_it_imports_gets_its_verdict``). A library
+#: that closes the probe's descriptors above 2 as it imports closes that copy
+#: too, and leaves the probe no answer. A ``sitecustomize`` or
+#: ``usercustomize`` module runs as the interpreter starts, before those
+#: lines, and one that writes to descriptor 1 unbuffered spoils the answer.
 _PROBE_SRC = """
 import os, sys
 answer = os.fdopen(os.dup(1), "w")
@@ -1054,10 +1060,16 @@ def import_failures(deps: Iterable[str]) -> dict[str, str]:
 #: ``installed_version`` would answer "not installed" for every one of them and
 #: invent a failure that isn't there. The module-name rule mirrors
 #: :func:`_module_for_distribution`; the one constant they share is passed in
-#: rather than restated. Its answer goes to a copy of its stdout taken before
-#: it imports any library, and its stdout, the descriptor and ``sys.stdout``,
-#: goes to its stderr: what a library writes as it imports, a banner or a
-#: native library's printf, neither spoils the answer nor hides a failure.
+#: rather than restated. Its first lines take a copy of its stdout for its
+#: answer, then send its stdout, the descriptor and ``sys.stdout``, to its
+#: stderr: a library in the tree that writes to its stdout as it imports, a
+#: banner it prints or a native part's write to descriptor 1, gets its
+#: verdict (the tests :func:`import_failures_in` names). A library that
+#: closes the probe's descriptors above 2 as it imports closes that copy
+#: too, and leaves the probe no answer. The tree is first on the probe's
+#: path (:func:`_as_node_code`), so a ``sitecustomize`` or ``usercustomize``
+#: module in it runs as the interpreter starts, before those lines, and one
+#: that writes to descriptor 1 unbuffered spoils the answer.
 _TARGET_PROBE_SRC = """
 import os, sys
 answer = os.fdopen(os.dup(1), "w")
@@ -1123,11 +1135,20 @@ def import_failures_in(deps: Iterable[str], search_path: str,
     nothing reads as every library there, a probe that cannot start or does
     not end in its time raises ``PipInstallError`` instead, and a library
     whose own probe gives no answer fails, "its check gave no answer". A
-    probe that runs to its end answers whatever it finds, ``{}`` when every
-    library imports, whatever a library writes to its stdout as it imports,
-    which goes to the probe's stderr (:data:`_TARGET_PROBE_SRC`): nothing
-    failing never reads as no answer, and a library that writes, then fails
-    to import, is named.
+    probe answers what it finds, ``{}`` when each library imports
+    (``test_pip_runner.py``'s
+    ``test_where_checks_must_answer_a_probe_that_runs_answers_for_each_library``),
+    unless a library closes the probe's descriptors above 2 as it imports,
+    which leaves its batch, and its own probe, no answer, or a
+    ``sitecustomize`` or ``usercustomize`` module in the tree writes to
+    descriptor 1 unbuffered as the interpreter starts, which spoils the
+    answer. A library that writes to its stdout as it imports, which goes
+    to the probe's stderr (:data:`_TARGET_PROBE_SRC`), gets its verdict: it
+    is not handed to pip when it imports, and it is named after an install
+    when it then fails (``test_user_node_envs.py``'s
+    ``test_a_library_that_writes_as_it_imports_and_imports_is_not_handed_to_pip``
+    and
+    ``test_a_library_that_writes_as_it_imports_then_fails_is_named_after_an_install``).
     """
     names = sorted({d for d in deps})
     if not names or not search_path:
@@ -1162,9 +1183,15 @@ def _run_target_probe(names, search_path,
     bill of health it did not earn: the probe cannot start, does not end in
     its time, exits with a code other than 0, as where its start as the
     account it is for is refused before it runs (``bounded_exec``, exit
-    126), prints nothing, or prints what is not JSON. A probe that runs to
-    its end prints its verdicts whatever they are, ``{}`` when every library
-    imports, and nothing else on its stdout. In the block of
+    126) or a library closes the probe's descriptors above 2 as it imports,
+    prints nothing, or prints what is not JSON. Otherwise it answers the
+    probe's verdicts, ``{}`` when each library imports: the probe writes
+    them to a copy of its stdout its first lines take, and a library's
+    writes to its stdout as it imports go to its stderr (the tests
+    :func:`import_failures_in` names); a ``sitecustomize`` or
+    ``usercustomize`` module in the tree runs before those lines, and one
+    that writes to descriptor 1 unbuffered spoils the answer
+    (:data:`_TARGET_PROBE_SRC`). In the block of
     :func:`checks_must_answer`, a probe that cannot start or does not end in
     its time raises ``PipInstallError`` instead, and
     :func:`import_failures_in` counts a library whose own probe gave no
