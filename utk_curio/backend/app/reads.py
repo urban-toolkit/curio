@@ -77,8 +77,10 @@ def read(kind, files, options=None, *, into=None, account=FOR_THE_REQUEST, owner
 
     Raises ``reads.ReadRefused`` with the status and words a read answered
     with, 503 ``runner-unavailable`` for one that could not be made now
-    (:func:`not_made_now`), among them one whose file this process could
-    not open now to copy it (:func:`made_file_opened_now`), and one whose
+    (:func:`not_made_now`), among them one whose kind could not write what
+    it makes in its own folder (``sandbox/reads.written_now``), one whose
+    file this process could not open now to copy it
+    (:func:`made_file_opened_now`), and one whose
     copy at *into*, this process's own, it could not make or write, for any
     reason (:class:`_CopiedHere`); for one that ended without a result,
     ``reads.ReadFailed`` when this process made it, and
@@ -122,8 +124,9 @@ def not_made_now(failed) -> bool:
     be made now, which asking again later can make: the sandbox's refusal
     with a 5xx status but for a read that ended without a result
     (:func:`ended_without_a_result`), so 503 ``runner-unavailable`` among
-    them, the answer of a read whose folder could not be made, or one of
-    whose files could not be taken open now
+    them, the answer of a read whose folder could not be made, whose kind
+    could not write what it makes there (``sandbox/reads.written_now``), or
+    one of whose files could not be taken open now
     (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files among the
     reasons), and the refusal of one whose file this process could not open
     now (:func:`made_file_opened_now`), or whose copy of it, this process's
@@ -223,7 +226,7 @@ def _read_here(kind, files, options, into):
 @contextlib.contextmanager
 def made_file_opened_now():
     """A block that opens the file a read made, or this process's copy of
-    it, and reads it: an error of an open that cannot be made now
+    it, and reads it or sends it: an error of an open that cannot be made now
     (``sandbox/reads.CANNOT_OPEN_NOW``: out of open files or memory, or with
     a bucket's mount gone) is raised as a read that cannot be made now is,
     503 ``runner-unavailable``
@@ -244,9 +247,12 @@ def made_file_opened_now():
 @contextlib.contextmanager
 def _made_here(words):
     """A block that makes or writes a folder or a file of this process's own
-    for a read: its copy of the file a read made (:class:`_CopiedHere`), and
-    a read inbox folder with the copies and the upload written there
-    (:func:`in_the_inbox`, :func:`converted_layers`). Any error of it, for
+    for a read: its copy of the file a read made (:class:`_CopiedHere`), the
+    folder an Export or a preview makes for that copy
+    (``export._geojson_of``, ``bundle_export._zip_target``,
+    ``preview._json_page``, ``preview._geo_page``), and a read inbox folder
+    with the copies and the upload written there (:func:`in_the_inbox`,
+    :func:`converted_layers`). Any error of it, for
     any reason, says nothing of the files the read was to read: it is raised
     as a read that cannot be made now is, 503 ``runner-unavailable``, in
     *words* that say what could not be made, and why."""

@@ -23,11 +23,14 @@ to read. That is a read whose folder is not made, one of whose files
 cannot be taken open now (:func:`held_file`; :data:`CANNOT_OPEN_NOW`: out
 of open files or memory, or a bucket's mount gone), or whose kind meets
 such an error as it opens a file, raised with its number, as Python and
-Arrow raise one (:func:`refusal_of`), with isolation on as with it off,
-and with isolation on, one whose process is not made or not
-confined, or whose result cannot be opened now. A route that sends a file
-a read made answers so too when it cannot open that file now
-(``api._streamed``).
+Arrow raise one (:func:`refusal_of`), or meets any error that carries its
+number as it writes a file of its own (:func:`written_now`), with
+isolation on as with it off, and with isolation on, one whose process is
+not made or not confined, or whose result cannot be opened now. A route
+that sends a file a read made answers so too when it cannot open that file
+now (``api._streamed``). GDAL's and DuckDB's errors carry no number: an
+open or a write made inside them answers as its error says, 422 for a
+raster's and 500 for any other (:func:`refusal_of`).
 """
 from __future__ import annotations
 
