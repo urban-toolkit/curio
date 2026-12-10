@@ -913,24 +913,27 @@ class TestATiedWriteToTheFileAlone:
 
 
 def _reads_templates(monkeypatch) -> list:
-    """Each read of a template's widgets a Solve makes for a reply's
-    declaration (``verified_loop.template_widgets``), as its arguments."""
+    """Each read of a template's widgets made for a reply's declaration, as
+    its arguments: a Solve round's and the plan's Solve's
+    (``verified_loop.template_widgets``), and the ``node.content.write``
+    mint's, which the row's Solve writes through (``mint._declared_widgets``)."""
+    from utk_curio.backend.app.agents.application.proposals import mint
     from utk_curio.backend.app.agents.application.solve import verified_loop
 
-    template_widgets = verified_loop.template_widgets
     read: list = []
+    for module, name in ((verified_loop, "template_widgets"), (mint, "_declared_widgets")):
+        def recorded(*args, _reads=getattr(module, name)):
+            read.append(args)
+            return _reads(*args)
 
-    def recorded(*args):
-        read.append(args)
-        return template_widgets(*args)
-
-    monkeypatch.setattr(verified_loop, "template_widgets", recorded)
+        monkeypatch.setattr(module, name, recorded)
     return read
 
 
 class TestAReplyThatDeclaresAnEmptyList:
     """``"widgets": []`` declares none, as a reply with no ``widgets`` does
-    (``widget_grammar.content_widgets``): a round reads no template for it."""
+    (``widget_grammar.content_widgets``): no round reads a template for it,
+    nor the mint its write goes through."""
 
     CODE = "return [!! input_0 !!]"
 

@@ -189,6 +189,35 @@ def _to_the_file_alone(monkeypatch) -> list:
     return seen
 
 
+def _changes_kept_already(user, project, att) -> list[str]:
+    """As many changes as the attachment *att* keeps
+    (``changes.CHANGES_KEPT``), kept on it before its next change: their ids,
+    oldest first."""
+    from utk_curio.backend.app.agents.application import attachments, spec_reads
+    from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    key = _user_dir_key(user)
+    spec = spec_reads._live_spec_or_404(key, project)
+    older = [agents_changes.new_change("node.content.write", f"An older change, {index}", nodeId="older",
+                                       before="", content="") for index in range(agents_changes.CHANGES_KEPT)]
+    attachments.get_attachment(spec, att)["changes"] = older
+    dataflow_docs.write(key, project, spec, dataflow_docs.by_agent(None, key, "proposal"))
+    ids = [change["changeId"] for change in older]
+    assert _kept_changes(user, project, att) == ids
+    return ids
+
+
+def _kept_changes(user, project, att) -> list[str]:
+    """The ids of the changes the attachment *att* keeps, oldest first."""
+    from utk_curio.backend.app.agents.application import attachments, spec_reads
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    record = attachments.get_attachment(spec_reads._live_spec_or_404(_user_dir_key(user), project), att)
+    return [change.get("changeId") for change in record.get("changes") or []]
+
+
 def _mutations(step: dict) -> list[dict]:
     """A landed step's canvas mutations: one, or a list when the step also
     gave nodes their starters."""

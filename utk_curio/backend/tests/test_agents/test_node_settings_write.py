@@ -517,20 +517,26 @@ class TestAChangeToANodeRemovedMeanwhile:
     dataflow (``changes.wait_for_people``), and the person removes the node
     meanwhile: nothing lands, the agent is told the node was removed, not
     that it changed, no point of the history is the change's, and the chat
-    keeps no change an Undo could take back."""
+    keeps no change an Undo could take back, and lets go of none it kept
+    before."""
 
-    def _removed_meanwhile(self, client, user, token, monkeypatch, *, off_the_doc: bool = False):
+    def _removed_meanwhile(self, client, user, token, monkeypatch, *, off_the_doc: bool = False,
+                           before_the_run=None):
         """The project, its attachment, the run's reply, what the model was
         told of its request, and each time the person removed the node.
         *off_the_doc*: the person's write also gives the view a field the
         doc's layout has no place for (``place``), so it, and the change's
-        write after it, go to the file alone (``dataflow_docs._without_doc``)."""
+        write after it, go to the file alone (``dataflow_docs._without_doc``).
+        *before_the_run*, given the project and the attachment, runs before
+        the run is asked."""
         from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
         from utk_curio.backend.tests.test_agents.test_agent_changes import _person_writes
 
         project = _project(client, user, token, _nodes())
         _install(client, token, project, NB)
         att = _attach(client, token, project, NB, target={"kind": "node", "targetId": "pool"})
+        if before_the_run is not None:
+            before_the_run(project, att)
         wait = agents_changes.wait_for_people
         removed: list = []
 
@@ -591,6 +597,25 @@ class TestAChangeToANodeRemovedMeanwhile:
         self._nothing_landed(client, user, token, project, att, body, said)
         # What the person wrote beside the removal stays theirs.
         assert _saved(user, project)["view"].get("place") == "here", _saved(user, project)["view"]
+
+    def test_a_refused_change_lets_go_of_none_the_chat_kept_before_it(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The chat keeps its last ``changes.CHANGES_KEPT`` changes, and it
+        keeps that many already: the refused change takes none of them off,
+        so the oldest, and its Undo, stay. Keeping the change before its
+        write let the oldest go, and taking the refused one off after did not
+        bring it back."""
+        from utk_curio.backend.tests.test_agents.test_agent_changes import _changes_kept_already, _kept_changes
+
+        user, token = user_and_token
+        older: list = []
+        project, att, body, said, removed = self._removed_meanwhile(
+            client, user, token, monkeypatch,
+            before_the_run=lambda project, att: older.extend(_changes_kept_already(user, project, att)))
+        assert removed, "the change never waited"
+        self._nothing_landed(client, user, token, project, att, body, said)
+        assert _kept_changes(user, project, att) == older
 
 
 class TestUndoPutsTheOldValuesBack:
