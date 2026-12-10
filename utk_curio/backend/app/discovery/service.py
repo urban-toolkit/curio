@@ -1180,7 +1180,7 @@ def _failure_text(exc: Exception) -> str:
     which a page shows; else the error's class and its words
     (``test_storage_add_path.py``'s
     ``test_a_geopackage_add_that_fails_says_why_in_its_own_words``)."""
-    from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+    from utk_curio.backend.app.datasets.service import DatasetCatalogError
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadRefused
 
