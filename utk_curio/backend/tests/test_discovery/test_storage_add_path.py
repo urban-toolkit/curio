@@ -475,9 +475,16 @@ class TestMetadataTables:
              "metadata": {"path": "clips/telemetry.csv"}}
         ])
         manifest = load_source_manifest(discovery_dir / SOURCE)
-        frame = pd.DataFrame({"name": ["f_1.jpg"], "sequence": ["a"], "frame": [1]})
-        joined = index_collection.join_metadata(manifest, bucket, manifest.resources[0], frame)
-        assert list(joined["gps_lat"]) == [41.88]
+        frame = pd.DataFrame({
+            "name": ["f_1.jpg"], "kind": ["image"], "sequence": ["a"], "frame": [1], "probe_error": [None],
+        })
+        dest = tmp_path / "work" / "index.parquet"
+        dest.parent.mkdir()
+        joined = index_collection.join_metadata(
+            manifest, bucket, manifest.resources[0], frame, list(frame.columns), dest, account=None,
+        )
+        assert joined is not None and joined[0] is True
+        assert list(pd.read_parquet(dest)["gps_lat"]) == [41.88]
 
 
 #: A public bucket, read over HTTP: an image's first bytes are one ranged

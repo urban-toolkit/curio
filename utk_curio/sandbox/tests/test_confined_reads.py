@@ -1780,6 +1780,26 @@ def _a_gtfs_feeds_stops(folder):
     return [reads.file(path)], {"name": "stops"}
 
 
+def _a_collections_index_and_its_table(folder):
+    """A collection's index of two frames before its join, and its metadata
+    table, which says where each was, so its read writes the index as
+    GeoParquet: the read's inputs and options."""
+    import pandas as pd
+
+    from utk_curio.sandbox import reads
+
+    index = folder / "unjoined.parquet"
+    pd.DataFrame({
+        "name": ["f_1.jpg", "f_2.jpg"], "kind": ["image", "image"], "bytes": [3, 3], "probe_error": [None, None],
+    }).to_parquet(index, index=False)
+    table = folder / "telemetry.csv"
+    table.write_text("file_name,lat,lon\nf_1.jpg,41.88,-87.63\nf_2.jpg,41.89,-87.62\n", encoding="utf-8")
+    return [reads.file(index), reads.file(table)], {
+        "name": "Frames", "on": "file_name", "captures": [], "tables": [{"relpath": "telemetry.csv", "values": {}}],
+        "columns": ["name", "kind", "bytes", "probe_error"], "kind": "frames",
+    }
+
+
 def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     """The read *kind* of what *made* makes in *workspace*, made with
     isolation off, so in this process, whose write of a file or a folder
@@ -1864,6 +1884,9 @@ READS_THAT_WRITE = [
     ),
     pytest.param("discovery.osm_layer", _an_openstreetmap_layer, "layer.geojson", False, id="discovery.osm_layer"),
     pytest.param("discovery.gtfs", _a_gtfs_feeds_stops, "table.parquet", True, id="discovery.gtfs"),
+    pytest.param(
+        "discovery.metadata", _a_collections_index_and_its_table, "index.parquet", True, id="discovery.metadata",
+    ),
 ]
 
 

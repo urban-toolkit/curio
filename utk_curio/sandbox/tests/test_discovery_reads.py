@@ -209,3 +209,37 @@ def test_a_gtfs_feeds_tables_are_converted_in_readers_processes(read_children, m
     assert made == made_here
     assert asked == ["discovery.gtfs"] * 2, f"the backend asked the sandbox for {asked}"
     assert read_children.reads() == ["discovery.gtfs"] * 2, "each table was not converted in a child of its own"
+
+
+def test_a_collections_metadata_table_is_read_in_a_readers_process(read_children, monkeypatch):
+    """With isolation on, a collection's metadata table is read and joined
+    onto its index in one child, into the index made with isolation off:
+    this process reads none of the table."""
+    import pandas as pd
+
+    from utk_curio.backend.app.discovery.application import index_collection
+    from utk_curio.backend.tests.test_datasets.test_reads_in_the_sandbox import FRAMES_TABLE, _frames_with_a_table
+    from utk_curio.sandbox.tests.test_confined_reads import _the_backend_asks_this_sandbox
+
+    manifest, spec, bucket, frame, columns = _frames_with_a_table(
+        read_children.folder, "clips/telemetry.csv", FRAMES_TABLE,
+    )
+
+    def joined(name):
+        dest = read_children.folder / name / "index.parquet"
+        dest.parent.mkdir()
+        gps, summary = index_collection.join_metadata(manifest, bucket, spec, frame, columns, dest, account=None)
+        return gps, summary, dest.read_bytes()
+
+    made_here = _made_with_isolation_off(monkeypatch, lambda: joined("off"))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    asked = _the_backend_asks_this_sandbox(monkeypatch)
+    read_here = _calls_of(pd, "read_csv", monkeypatch)
+
+    made = joined("on")
+
+    assert read_here == [], "this process read the metadata table"
+    assert made[0] is True
+    assert made == made_here
+    assert asked == ["discovery.metadata"], f"the backend asked the sandbox for {asked}"
+    assert read_children.reads() == ["discovery.metadata"], "no child joined the table"

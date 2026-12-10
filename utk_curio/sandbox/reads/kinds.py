@@ -684,9 +684,22 @@ def discovery_gtfs(values, options, folder):
     return {"layer": True, "rows": rows, "geometry": geometry}, [(GTFS_FILE, "application/vnd.apache.parquet")]
 
 
+def discovery_metadata(values, options, folder):
+    """A Discovery collection's index, the first of *values*, with the
+    metadata tables the rest of *values* hold joined on, written as the Data
+    Catalog keeps it (``collection_index.joined_index``), of the resource
+    *options* names: answered with whether it carries positions (``gps``)
+    and what the collection's block says of its rows (``summary``)."""
+    from utk_curio.sandbox.reads import INDEX_FILE, collection_index
+
+    answer = collection_index.joined_index(values, options, os.path.join(folder, INDEX_FILE))
+    return answer, [(INDEX_FILE, "application/vnd.apache.parquet")]
+
+
 # The reads of the files a Discovery job downloads, each with a node run's
 # memory budget (``runner.RUN_BUDGET_READS``).
 KINDS.update({
     "discovery.osm_layer": discovery_osm_layer,
     "discovery.gtfs": discovery_gtfs,
+    "discovery.metadata": discovery_metadata,
 })

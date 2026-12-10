@@ -461,18 +461,21 @@ class StorageAcquire:
             manifest, provider, spec, files, items=items, cancelled=cancelled, account=self._read_account(),
         )
         frame, columns = index_collection.to_frame(spec, rows)
-        frame = index_collection.join_metadata(manifest, provider, spec, frame)
-        if spec.metadata:
-            columns = columns[:-3] + [
-                c for c in frame.columns
-                if c not in columns and c != "geometry" and c not in index_collection.BLOCK_ONLY_COLUMNS
-            ] + columns[-3:]
         with tempfile.TemporaryDirectory(dir=self._tmp_dir()) as tmp:
             dest = Path(tmp) / "index.parquet"
-            has_gps = index_collection.write_index(spec, frame, columns, dest)
-            block = index_collection.collection_block(
-                manifest, spec, resource_id, selection, files, frame, has_gps=has_gps
+            joined = index_collection.join_metadata(
+                manifest, provider, spec, frame, columns, dest, account=self._read_account(),
             )
+            if joined is None:
+                has_gps = index_collection.write_index(spec, frame, columns, dest)
+                block = index_collection.collection_block(
+                    manifest, spec, resource_id, selection, files, frame, has_gps=has_gps
+                )
+            else:
+                has_gps, summary = joined
+                block = index_collection.collection_block_of(
+                    manifest, spec, resource_id, selection, files, summary, has_gps=has_gps
+                )
             discovery_source = {
                 "sourceId": manifest.dir_name,
                 "sourceName": manifest.name,

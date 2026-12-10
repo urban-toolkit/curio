@@ -5,8 +5,9 @@ and its first rows, for the GeoParquet of an imported GeoPackage,
 OpenStreetMap extract or shapefile, for the table a Discovery source's geo
 files combine into, for an area's box in a remote GeoParquet file's
 coordinates, for the GeoJSON a Discovery add keeps of an OpenStreetMap
-layer, and for each table of a GTFS feed as Parquet, and answers what it
-answers with isolation off.
+layer, for each table of a GTFS feed as Parquet, and for a collection's
+index with its metadata table joined on, and answers what it answers with
+isolation off.
 
 An Export of GeoJSON, of CSV or of a zip, and a preview, whose folder, this
 process's own, cannot be made, whose read cannot be made now or cannot write
@@ -710,6 +711,99 @@ def test_a_gtfs_table_whose_rows_do_not_convert_fails_in_the_same_words_through_
     )
     assert through_the_sandbox == words
     assert _reads(sandbox_calls) == [("post", "/read", "discovery.gtfs")] * 3
+
+
+#: A frames collection's metadata table: where each frame was, and its speed.
+FRAMES_TABLE = b"file_name,lat,lon,speed\nf_1.jpg,41.88,-87.63,3\nf_2.jpg,41.89,-87.62,4\n"
+
+
+def _frames_with_a_table(folder, relpath, table):
+    """A source's collection of two frames whose metadata table, the bytes
+    *table* a bucket holds at *relpath*, names each frame by its file: the
+    source's manifest, the resource, the bucket, and the index before its
+    join with its columns."""
+    from utk_curio.backend.app.discovery.application import index_collection
+    from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
+    from utk_curio.backend.tests.test_discovery.conftest import a_storage_manifest, write_source
+    from utk_curio.backend.tests.test_discovery.test_storage_add_path import MemoryBucket
+
+    source = write_source(folder / "discovery", "source.example.folder@1", a_storage_manifest(folder, [
+        {"id": "f", "name": "Frames", "kind": "frames", "path": "clips/{sequence}/f_{frame:int}.jpg",
+         "metadata": {"path": relpath}},
+    ]))
+    manifest = load_source_manifest(source)
+    spec = manifest.resources[0]
+    rows = [{
+        "file_id": index_collection.file_id(f"clips/a/f_{number}.jpg"), "relpath": f"clips/a/f_{number}.jpg",
+        "name": f"f_{number}.jpg", "ext": "jpg", "kind": "image", "sequence": "a", "frame": number, "t_s": None,
+        "bytes": 3, "mtime": None,
+    } for number in (1, 2)]
+    frame, columns = index_collection.to_frame(spec, rows)
+    return manifest, spec, MemoryBucket({relpath: table}), frame, columns
+
+
+def test_a_collections_metadata_table_is_joined_by_the_sandbox(tmp_path, monkeypatch, sandbox_calls):
+    """A collection's metadata table, fetched from a bucket, is joined onto
+    its index through ``/read``, into the index and the summary of its rows
+    the backend makes with isolation off: each frame where the table says it
+    was, with the table's other columns."""
+    import pandas as pd
+
+    from utk_curio.backend.app.discovery.application import index_collection
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    manifest, spec, bucket, frame, columns = _frames_with_a_table(tmp_path, "clips/telemetry.csv", FRAMES_TABLE)
+
+    def joined(name):
+        dest = tmp_path / name / "index.parquet"
+        dest.parent.mkdir()
+        gps, summary = index_collection.join_metadata(manifest, bucket, spec, frame, columns, dest, account=None)
+        return gps, summary, dest.read_bytes()
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    made = joined("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = joined("fork")
+
+    index = pd.read_parquet(io.BytesIO(made[2]))
+    assert list(index["gps_lat"]) == [41.88, 41.89] and list(index["speed"]) == [3, 4]
+    assert made[:2] == (True, {
+        "counts": {"image": 2}, "probeErrors": 0, "sequences": 1, "bounds": [-87.63, 41.88, -87.62, 41.89],
+    })
+    assert through_the_sandbox == made
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.metadata")]
+
+
+def test_a_metadata_table_that_does_not_read_fails_in_the_same_words_through_the_sandbox(
+    tmp_path, monkeypatch, sandbox_calls,
+):
+    """A metadata table that does not read as its name says, a Parquet table
+    whose bytes are a CSV's, fails the add in words that name the table and
+    none of the folders it was read from, the same with isolation on and
+    off."""
+    import os
+
+    from utk_curio.backend.app.discovery.application import index_collection
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    manifest, spec, bucket, frame, columns = _frames_with_a_table(tmp_path, "clips/telemetry.parquet", FRAMES_TABLE)
+
+    def refused(name):
+        dest = tmp_path / name / "index.parquet"
+        dest.parent.mkdir()
+        with pytest.raises(index_collection.IndexError_) as caught:
+            index_collection.join_metadata(manifest, bucket, spec, frame, columns, dest, account=None)
+        return str(caught.value)
+
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    words = refused("off")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    through_the_sandbox = refused("fork")
+
+    assert words.startswith("Frames: the metadata table clips/telemetry.parquet could not be read ("), words
+    assert not any(folder in words for folder in (str(tmp_path), os.path.realpath(tmp_path), "read-inbox")), words
+    assert through_the_sandbox == words
+    assert _reads(sandbox_calls) == [("post", "/read", "discovery.metadata")]
 
 
 def test_a_layer_groups_zip_is_written_by_the_sandbox(client, user_and_token, tmp_path, monkeypatch, sandbox_calls):

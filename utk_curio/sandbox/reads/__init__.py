@@ -77,6 +77,9 @@ COMBINED_FILE = "combined.parquet"
 OSM_LAYER_FILE = "layer.geojson"
 #: The file ``discovery.gtfs`` writes: a GTFS feed's table as Parquet.
 GTFS_FILE = "table.parquet"
+#: The file ``discovery.metadata`` writes: a collection's index with its
+#: metadata tables joined on.
+INDEX_FILE = "index.parquet"
 
 #: How many bytes of a result file are read at a time when it is streamed.
 CHUNK_BYTES = 1 << 20
