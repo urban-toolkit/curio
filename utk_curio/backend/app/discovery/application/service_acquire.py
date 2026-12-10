@@ -3,9 +3,10 @@
 A service is told where and what, and answers once. For OpenStreetMap,
 autk-db's ``loadOsm``, run in Node by ``providers/autark_osm.py``, writes one
 GeoJSON file per Autark layer, one feature per OpenStreetMap way or relation,
-in autk-db's workspace CRS (EPSG:3395). Here each layer is moved to WGS84, as
+in autk-db's workspace CRS (EPSG:3395). Each layer is moved to WGS84, as
 GeoJSON requires, with its features and properties as Autark built them, its
-numeric tags written as numbers (``domain/osm_values.py``), and installed: one
+numeric tags written as numbers, by the read ``discovery.osm_layer``
+(``sandbox/reads/osm_layers.py``, :func:`layer_geojson`), and installed: one
 layer as an ordinary dataset, several as one ``osm.x`` layer group, the group
 an uploaded ``.pbf`` forms. A service whose resource is GeoParquet (Overture)
 writes its table itself, already in WGS84, and the file is moved in as it is.
@@ -14,7 +15,6 @@ writes its table itself, already in WGS84, and the file is moved in as it is.
 from __future__ import annotations
 
 import functools
-import json
 import shutil
 import time
 import uuid
@@ -22,16 +22,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
 
+from utk_curio.backend.app import reads
 from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
 from utk_curio.backend.app.discovery.domain import parameters as P
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, FolderBeingHandedOver, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest
-from utk_curio.backend.app.discovery.domain.osm_values import with_numbers
 from utk_curio.backend.app.discovery.infrastructure import ratelimit
 from utk_curio.sandbox.reads import geo_open
-
-#: Decimal places kept for a longitude or latitude: about a centimetre.
-COORDINATE_PLACES = 7
 
 
 #: A service's add is never part of a row, as a storage selection can be.
@@ -65,45 +62,41 @@ def place_label(values: dict[str, Any]) -> str:
     return "the area"
 
 
-def to_wgs84(collection: dict[str, Any]) -> dict[str, Any]:
-    """*collection* with every position moved from autk-db's CRS to WGS84.
+def layer_geojson(layer, *, in_wgs84: bool, what: str, account) -> bytes:
+    """The GeoJSON a Discovery add keeps of *layer*, a file Autark's loader
+    wrote (``autark_osm.LoadedLayer``): the read ``discovery.osm_layer``
+    (``osm_layers.layer_geojson``) made for *account*, which its caller
+    names (an add a Discovery job makes serves no request), from a copy of
+    the file in the read inbox when isolation is on (``reads.in_the_inbox``),
+    its positions moved to WGS84 unless *in_wgs84*, its numeric tags written
+    as numbers. The read writes its file beside the layer's.
 
-    Only positions change: each feature keeps its geometry type (a park cut at
-    the area's edge may be a GeometryCollection) and its properties exactly.
-    autk-db's own keys on the collection (``bbox`` in its CRS, ``__autk_layer``)
-    are dropped, as they describe the workspace rather than the data, and so is
-    each feature's ``id`` (``way/301``), which its ``osm_type`` and ``osm_id``
-    already give.
-    """
-    transform = geo_open.autark_workspace_to_wgs84()
+    A read refused 503, one that cannot be made now, its read inbox folder
+    or copy among them, is raised as it is, since it says nothing of the
+    layer; any other failure of the read raises :class:`DiscoveryError`,
+    ``<what>: its <layer> layer could not be read (<the read's words>)``.
+    The read inbox folder goes once the read is done; one that cannot be
+    removed stays, and the log names it (``reads.removal_logged``)."""
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
-    def move(coords):
-        if not coords:
-            return coords
-        if isinstance(coords[0], (int, float)):
-            lon, lat = transform(coords[0], coords[1])
-            return [round(lon, COORDINATE_PLACES), round(lat, COORDINATE_PLACES), *coords[2:]]
-        if isinstance(coords[0][0], (int, float)):
-            lons, lats = transform([c[0] for c in coords], [c[1] for c in coords])
-            return [
-                [round(lon, COORDINATE_PLACES), round(lat, COORDINATE_PLACES), *c[2:]]
-                for lon, lat, c in zip(lons, lats, coords)
-            ]
-        return [move(part) for part in coords]
-
-    def geometry(geom):
-        if not geom:
-            return geom
-        if geom.get("type") == "GeometryCollection":
-            return {"type": "GeometryCollection", "geometries": [geometry(g) for g in geom.get("geometries") or []]}
-        return {"type": geom["type"], "coordinates": move(geom.get("coordinates"))}
-
-    features = []
-    for feature in collection.get("features") or []:
-        moved = {k: v for k, v in feature.items() if k not in ("bbox", "id")}
-        moved["geometry"] = geometry(feature.get("geometry"))
-        features.append(moved)
-    return {"type": "FeatureCollection", "features": features}
+    path = Path(layer.path)
+    target = path.with_name(f"{path.stem}.kept.geojson")
+    folder = None
+    try:
+        folder, copies = reads.in_the_inbox([[path]])
+        reads.read("discovery.osm_layer", copies, {"wgs84": in_wgs84}, into=target, account=account)
+        with reads.made_file_opened_now():
+            return target.read_bytes()
+    except ReadRefused as exc:
+        if exc.status == 503:
+            raise
+        raise DiscoveryError(f"{what}: its {layer.layer} layer could not be read ({exc})") from exc
+    except (ReadFailed, SandboxTransportError) as exc:
+        raise DiscoveryError(f"{what}: its {layer.layer} layer could not be read ({exc})") from exc
+    finally:
+        if folder is not None:
+            shutil.rmtree(folder, onexc=reads.removal_logged)
 
 
 class ServiceAcquire:
@@ -197,10 +190,11 @@ class ServiceAcquire:
         # Autark's layers are in its workspace CRS; a service that answers in
         # longitude and latitude says so.
         in_wgs84 = getattr(service, "crs", geo_open.AUTARK_WORKSPACE_CRS) == "EPSG:4326"
+        # A service whose load makes reads (Overture's) is told the account
+        # they are made for.
+        whose = {"account": self._read_account()} if getattr(service, "reads_for_an_account", False) else {}
         try:
-            layers = service.load(
-                spec, values, work, stage=stage, cancelled=cancelled
-            )
+            layers = service.load(spec, values, work, stage=stage, cancelled=cancelled, **whose)
             filled = [layer for layer in layers if layer.features > 0]
             place = place_label(values)
             tags = spec.tag_entries(values)
@@ -256,11 +250,7 @@ class ServiceAcquire:
                         )
                     )
                     continue
-                collection = json.loads(layer.path.read_text(encoding="utf-8"))
-                if not in_wgs84:
-                    collection = to_wgs84(collection)
-                collection = with_numbers(collection)
-                blob = json.dumps(collection, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+                blob = layer_geojson(layer, in_wgs84=in_wgs84, what=manifest.name, account=self._read_account())
                 items.append(
                     self._install_bytes(
                         blob,

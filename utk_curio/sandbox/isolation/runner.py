@@ -451,6 +451,17 @@ def execute_isolated(
 READ_MEMORY_MB = 1024
 
 
+#: The reads of a Discovery job's files and answers, which the backend asks
+#: for as it adds a source's data: a combine of its files, a collection's
+#: metadata table, a GTFS feed's table, a JSON Lines file, a remote
+#: GeoParquet file's footer and the rows of an area, an OpenStreetMap layer,
+#: and the box an area makes in a remote file's coordinate system.
+DISCOVERY_READS = frozenset({
+    "discovery.combine", "discovery.area", "discovery.metadata", "discovery.gtfs", "discovery.json_lines",
+    "discovery.parquet_footer", "discovery.parquet_rows", "discovery.osm_layer",
+})
+
+
 #: The reads whose memory budget is a node run's (``--exec-memory-mb``), not
 #: :data:`READ_MEMORY_MB`: what a node's one input names when it is a dict
 #: that spells ``outputs`` (``json.wrapper``), read for the run it is staged
@@ -458,11 +469,14 @@ READ_MEMORY_MB = 1024
 #: backend's ask of the same before a run (``/artifacts/wraps``)
 #: (``test_confined_reads.py``'s
 #: ``test_a_python_nodes_input_that_names_outputs_is_read_at_the_runs_budget``);
-#: and the media URLs a saved output's rows hold (``media.refs``), whose
+#: the media URLs a saved output's rows hold (``media.refs``), whose
 #: JSON a run's process held whole as it wrote it
 #: (``test_saved_rows_reads.py``'s
-#: ``test_a_saved_outputs_media_urls_are_read_at_the_runs_budget``).
-RUN_BUDGET_READS = frozenset({"json.wrapper", "media.refs"})
+#: ``test_a_saved_outputs_media_urls_are_read_at_the_runs_budget``);
+#: and the reads of a Discovery job (:data:`DISCOVERY_READS`,
+#: ``test_discovery_reads.py``'s
+#: ``test_every_discovery_read_has_a_node_runs_budget``).
+RUN_BUDGET_READS = frozenset({"json.wrapper", "media.refs"}) | DISCOVERY_READS
 
 
 def read_limits(config, kind=None):
@@ -474,14 +488,17 @@ def read_limits(config, kind=None):
     return {**config.limits, "memory_mb": READ_MEMORY_MB}
 
 
-#: The reads a collection's add makes several at once, those that describe
-#: its files: together they take at most every read slot but one, at least
-#: one, however many adds make them, so with two slots or more they leave one
-#: that they never take, for any other read, a view's among them
-#: (``IsolationConfig.add_slot``,
+#: The reads adds make: those that describe a collection's files, which a
+#: collection's add makes several at once, and a Discovery job's
+#: (:data:`DISCOVERY_READS`). Together they take at most every read slot but
+#: one, at least one, however many adds make them, so with two slots or more
+#: they leave one that they never take, for any other read, a view's among
+#: them (``IsolationConfig.add_slot``,
 #: ``test_confined_reads.py``'s
-#: ``test_a_views_read_is_served_while_adds_reads_hold_the_slots_they_may_take``).
-ADD_READS = frozenset({"collection.probe"})
+#: ``test_a_views_read_is_served_while_adds_reads_hold_the_slots_they_may_take``
+#: and ``test_discovery_reads.py``'s
+#: ``test_a_views_read_is_served_while_discovery_reads_hold_the_slots_they_may_take``).
+ADD_READS = frozenset({"collection.probe"}) | DISCOVERY_READS
 
 
 def execute_read(request, *, config, descriptors=()):

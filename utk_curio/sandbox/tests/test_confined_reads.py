@@ -1772,6 +1772,84 @@ def _a_carried_table(folder):
     return [reads.file(path)], {"keptFolder": os.path.join(str(folder), "into", "kept")}
 
 
+def _an_openstreetmap_layer(folder):
+    """A layer Autark's loader wrote for a Discovery add, a GeoJSON of one
+    road in its workspace's World Mercator: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "roads.geojson"
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": [{
+        "type": "Feature", "properties": {"highway": "primary", "maxspeed": "45 mph"},
+        "geometry": {"type": "LineString", "coordinates": [[-9754000.0, 5113000.0], [-9755000.0, 5114000.0]]},
+    }]}), encoding="utf-8")
+    return [reads.file(path)], {"wgs84": False}
+
+
+def _a_gtfs_feeds_stops(folder):
+    """A GTFS feed's ``stops.txt`` of two stops, which its read writes as
+    points: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "stops.txt"
+    path.write_text("stop_id,stop_lat,stop_lon\n0042,41.885737,-87.630886\n0043,41.8857,-87.629\n", encoding="utf-8")
+    return [reads.file(path)], {"name": "stops"}
+
+
+def _a_collections_index_and_its_table(folder):
+    """A collection's index of two frames before its join, and its metadata
+    table, which says where each was, so its read writes the index as
+    GeoParquet: the read's inputs and options."""
+    import pandas as pd
+
+    from utk_curio.sandbox import reads
+
+    index = folder / "unjoined.parquet"
+    pd.DataFrame({
+        "name": ["f_1.jpg", "f_2.jpg"], "kind": ["image", "image"], "bytes": [3, 3], "probe_error": [None, None],
+    }).to_parquet(index, index=False)
+    table = folder / "telemetry.csv"
+    table.write_text("file_name,lat,lon\nf_1.jpg,41.88,-87.63\nf_2.jpg,41.89,-87.62\n", encoding="utf-8")
+    return [reads.file(index), reads.file(table)], {
+        "name": "Frames", "on": "file_name", "captures": [], "tables": [{"relpath": "telemetry.csv", "values": {}}],
+        "columns": ["name", "kind", "bytes", "probe_error"], "kind": "frames",
+    }
+
+
+def _a_json_lines_file(folder):
+    """A Discovery source's JSON Lines file of two lines, whose read writes
+    their rows as one Parquet part: the read's inputs and options."""
+    from utk_curio.sandbox import reads
+
+    path = folder / "log.jsonl"
+    path.write_text('{"n": 1}\n{"n": 2}\n', encoding="utf-8")
+    return [reads.file(path)], {
+        "relpath": "log.jsonl", "options": {}, "offset": 0, "line": 0,
+        "rowsPerPart": 100, "bytesPerPart": 1 << 20, "maxLineBytes": 1 << 10,
+    }
+
+
+def _a_remote_geoparquet_files_bytes(folder):
+    """The bytes an area fetched of a remote GeoParquet file of two points
+    in one row group: its end, which holds its footer and, the file being
+    smaller than the end the reader reads first, all of it, and its row
+    group's span. Its read writes the rows in the area as GeoParquet: the
+    read's inputs and options."""
+    import pyarrow.parquet as pq
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.reads.remote_parquet import row_group_span
+
+    path = folder / "stops.parquet"
+    _a_geo_table().to_parquet(path)
+    blob = path.read_bytes()
+    start, stop = row_group_span(pq.ParquetFile(path).metadata, 0)
+    group = folder / "group.bin"
+    group.write_bytes(blob[start:stop])
+    return [reads.file(path), reads.file(group)], {"parts": [{
+        "size": len(blob), "start": 0, "footer": 0, "groups": [[0, 1, start]], "box": [-180.0, -90.0, 180.0, 90.0],
+    }]}
+
+
 def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     """The read *kind* of what *made* makes in *workspace*, made with
     isolation off, so in this process, whose write of a file or a folder
@@ -1786,6 +1864,7 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
     import tempfile
 
     import geopandas as gpd
+    import pyarrow.parquet as pq
 
     from utk_curio.sandbox import reads
     from utk_curio.sandbox.app import api
@@ -1806,7 +1885,8 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
             return Unwritten()
         return builtins.open(path, mode, *args, **kwargs)
 
-    real_mkdtemp, real_to_parquet = tempfile.mkdtemp, gpd.GeoDataFrame.to_parquet
+    real_mkdtemp, real_to_parquet, real_write_table = tempfile.mkdtemp, gpd.GeoDataFrame.to_parquet, pq.write_table
+    real_writer = pq.ParquetWriter
 
     def mkdtemp(*args, **kwargs):
         prefix = kwargs.get("prefix", args[1] if len(args) > 1 else None)
@@ -1819,11 +1899,23 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number):
             raise OSError(number, f"Error writing bytes to file. Detail: [errno {number}] {os.strerror(number)}")
         return real_to_parquet(self, path, *args, **kwargs)
 
+    def write_table(table, where, *args, **kwargs):
+        if named(where):
+            raise OSError(number, f"Error writing bytes to file. Detail: [errno {number}] {os.strerror(number)}")
+        return real_write_table(table, where, *args, **kwargs)
+
+    def parquet_writer(where, *args, **kwargs):
+        if named(where):
+            raise OSError(number, f"Error writing bytes to file. Detail: [errno {number}] {os.strerror(number)}")
+        return real_writer(where, *args, **kwargs)
+
     # Each module's own name is looked up before the builtin.
     monkeypatch.setattr(kinds, "open", opened, raising=False)
     monkeypatch.setattr(imports, "open", opened, raising=False)
     monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
     monkeypatch.setattr(gpd.GeoDataFrame, "to_parquet", to_parquet)
+    monkeypatch.setattr(pq, "write_table", write_table)
+    monkeypatch.setattr(pq, "ParquetWriter", parquet_writer)
     try:
         result = reads.read(kind, inputs, options)
     except reads.ReadRefused as refused:
@@ -1855,6 +1947,16 @@ READS_THAT_WRITE = [
         "discovery.combine", _a_discovery_sources_geo_file, "combined.parquet", True, id="discovery.combine",
     ),
     pytest.param("carry.paths", _a_carried_table, "paths.parquet", False, id="carry.paths"),
+    pytest.param("discovery.osm_layer", _an_openstreetmap_layer, "layer.geojson", False, id="discovery.osm_layer"),
+    pytest.param("discovery.gtfs", _a_gtfs_feeds_stops, "table.parquet", True, id="discovery.gtfs"),
+    pytest.param(
+        "discovery.metadata", _a_collections_index_and_its_table, "index.parquet", True, id="discovery.metadata",
+    ),
+    pytest.param("discovery.json_lines", _a_json_lines_file, "part.parquet", True, id="discovery.json_lines"),
+    pytest.param(
+        "discovery.parquet_rows", _a_remote_geoparquet_files_bytes, "area.parquet", True,
+        id="discovery.parquet_rows",
+    ),
 ]
 
 

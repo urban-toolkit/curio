@@ -253,7 +253,7 @@ def main():
             "How many reads the sandbox makes at once, each in a process of "
             "its own: stored rasters, geo tables, lists and dicts, previews, "
             "a dataset's extent, a Parquet dataset's first rows, exports, "
-            "imports, Discovery's geographic files and areas, thumbnails and "
+            "imports, a Discovery job's files and areas, thumbnails and "
             "the details of a collection's files (sets "
             "CURIO_READ_PARALLELISM). Defaults to the CPUs the sandbox can "
             "use, from 2 to 8."

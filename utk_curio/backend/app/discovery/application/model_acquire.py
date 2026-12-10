@@ -116,6 +116,31 @@ def _windows_refusal(plan: ModelPlan, target: Path) -> CapabilityUnsupported | N
     return None
 
 
+#: The most bytes of a model's ``config.json`` or ``preprocessor_config.json``
+#: an add reads (:func:`read_config`).
+MAX_CONFIG_BYTES = 16 * 1024 * 1024
+
+
+def read_config(weights: Path, name: str, repo: str) -> dict[str, Any]:
+    """The JSON object of the file *name* among the model *repo*'s files in
+    *weights*, read up to :data:`MAX_CONFIG_BYTES` bytes: one past them
+    raises :class:`DiscoveryError` saying so, and so does one that cannot be
+    read or holds no JSON. A JSON value that is no object reads as an empty
+    one."""
+    try:
+        with open(weights / name, "rb") as handle:
+            data = handle.read(MAX_CONFIG_BYTES + 1)
+    except OSError as exc:
+        raise DiscoveryError(f"{repo}: its {name} could not be read") from exc
+    if len(data) > MAX_CONFIG_BYTES:
+        raise DiscoveryError(f"{repo}: its {name} is larger than Curio reads ({MAX_CONFIG_BYTES:,} bytes)")
+    try:
+        value = json.loads(data.decode("utf-8"))
+    except ValueError as exc:
+        raise DiscoveryError(f"{repo}: its {name} could not be read") from exc
+    return value if isinstance(value, dict) else {}
+
+
 def labels_of(config: dict[str, Any]) -> list[str]:
     """``config.json``'s ``id2label``, in channel order."""
     raw = config.get("id2label") if isinstance(config.get("id2label"), dict) else {}
@@ -306,14 +331,7 @@ class ModelAcquire:
         ``dataflowCategories``."""
         from utk_curio.backend.app.common.record_clock import utc_now
 
-        def read(name: str) -> dict[str, Any]:
-            try:
-                value = json.loads((weights / name).read_text(encoding="utf-8"))
-            except (OSError, ValueError) as exc:
-                raise DiscoveryError(f"{plan.repo}: its {name} could not be read") from exc
-            return value if isinstance(value, dict) else {}
-
-        labels = labels_of(read("config.json"))
+        labels = labels_of(read_config(weights, "config.json", plan.repo))
         publisher = plan.repo.split("/", 1)[0]
         block: dict[str, Any] = {
             "type": node.model_type,
@@ -335,7 +353,7 @@ class ModelAcquire:
             if not labels:
                 raise CapabilityUnsupported(f"{plan.repo} names no labels for its output in config.json")
             block["entry"] = f"models/{plan.graph}"
-            block["input"] = onnx_input(read("preprocessor_config.json"))
+            block["input"] = onnx_input(read_config(weights, "preprocessor_config.json", plan.repo))
         else:
             block["entry"] = f"models/{CHECKPOINT_DIR}"
             if plan.architecture:

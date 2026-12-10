@@ -68,6 +68,10 @@ class OvertureService:
     #: Overture's geometries are longitude and latitude.
     crs = "EPSG:4326"
 
+    #: Its :meth:`load` reads the rows of an area by reads made for the
+    #: account its caller names (``account``).
+    reads_for_an_account = True
+
     def __init__(self, manifest: DiscoverySourceManifest, *, transport) -> None:
         self.manifest = manifest
         self.transport = transport
@@ -107,10 +111,10 @@ class OvertureService:
         *,
         stage: Callable[[str], None] | None = None,
         cancelled: Callable[[], bool] | None = None,
+        account,
     ) -> list[LoadedLayer]:
-        """The rows of *spec*'s feature type whose box meets the area in *values*."""
-        import pyarrow.compute as pc
-
+        """The rows of *spec*'s feature type whose box meets the area in
+        *values*, read by reads made for *account* (``parquet_area``)."""
         box = (values.get("area") or {}).get("box")
         if not box:
             raise DiscoveryError("Overture Maps needs an area: a box")
@@ -127,12 +131,12 @@ class OvertureService:
             RemoteParquet(self.transport, url, size, max_footer_bytes=MAX_FOOTER_BYTES, cancelled=cancelled)
             for url, size in files
         ]
-        parts = parquet_area.plan(remotes, box, bound=MAX_JOB_BYTES, what="Overture data")
+        parts = parquet_area.plan(remotes, box, bound=MAX_JOB_BYTES, what="Overture data", account=account)
         layer = str(spec.options.get("layer") or spec.id)
         path = out_dir / f"{layer}.parquet"
-        subtype = spec.options.get("subtype")
-        keep = None if subtype is None else (lambda table: pc.equal(table.column("subtype"), subtype))
-        rows = parquet_area.write(parts, path, keep=keep, stage=stage)
+        rows = parquet_area.write(
+            parts, path, subtype=spec.options.get("subtype"), stage=stage, account=account,
+        ).rows
         return [LoadedLayer(layer=layer, path=path, features=rows)]
 
     # ── the catalog ────────────────────────────────────────────────────────

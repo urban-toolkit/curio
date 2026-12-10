@@ -1,6 +1,9 @@
 """A GTFS feed as Data Catalog layers.
 
-Each table of the feed becomes one Parquet file, named after the table:
+Each table of the feed becomes one Parquet file, named after the table, made
+by the read ``discovery.gtfs`` (``sandbox/reads/gtfs.py``, through
+``backend/app/reads.py``), a read per table: by the sandbox, in a process of
+its own, when isolation is on, from a copy of the table in the read inbox.
 
 - ``stops`` is points, from ``stop_lon`` and ``stop_lat``, in EPSG:4326. A stop
   GTFS lets go without coordinates (a generic node, a boarding area) keeps its
@@ -11,23 +14,20 @@ Each table of the feed becomes one Parquet file, named after the table:
 - every other table is a table.
 
 Every column is read as text, so an id keeps its leading zeros (``0042``), and
-only the coordinate and sequence columns are cast to numbers. DuckDB reads the
-tables, as it does when a storage source's files are combined
-(``combine_tables.py``): a big feed's ``stop_times.txt`` is hundreds of
-megabytes, which a DataFrame would hold whole.
+only the coordinate and sequence columns are cast to numbers. Text is stored
+as UTF-8 (#280): a table that is not is transcoded here before its read
+(:func:`_as_utf8`).
 """
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from utk_curio.backend.app import reads
 from utk_curio.backend.app.discovery.domain.errors import UnsupportedFormatError
-
-#: Read as numbers; every other column is text.
-COORDINATE_COLUMNS = ("stop_lat", "stop_lon", "shape_pt_lat", "shape_pt_lon")
-SEQUENCE_COLUMNS = ("stop_sequence", "shape_pt_sequence")
 
 #: The tables the GTFS reference defines. Another ``.txt`` beside them is a
 #: table too when it reads as CSV, and is left out when it does not.
@@ -39,11 +39,6 @@ GTFS_TABLES = frozenset({
     "pathways", "levels", "location_groups", "location_group_stops", "booking_rules",
     "translations", "feed_info", "attributions",
 })
-
-_CSV_OPTIONS = (
-    "header=true, all_varchar=true, delim=',', quote='\"', escape='\"', "
-    "null_padding=true, strict_mode=false"
-)
 
 
 @dataclass(frozen=True)
@@ -62,53 +57,73 @@ def convert(
     work: Path,
     *,
     check: Callable[[], None] | None = None,
+    account,
 ) -> list[GtfsLayer]:
-    """Write each of *tables* (name to ``.txt``) as Parquet under *work*.
+    """Write each of *tables* (name to ``.txt``) as Parquet under *work*,
+    each by a read made for *account* (:func:`_read_table`), which its
+    caller names: an add a Discovery job makes serves no request. *check*
+    is asked before each table's read.
 
     Stops first, then shapes, then the rest by name.
     """
-    import duckdb
-
     out = work / "layers"
     out.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect()
     layers: list[GtfsLayer] = []
-    try:
-        con.execute("SET memory_limit='1GB'")
-        con.execute("SET temp_directory=?", [str(work / "duckdb")])
-        for name in sorted(tables, key=lambda t: (t != "stops", t != "shapes", t)):
-            if check is not None:
-                check()
-            source = _as_utf8(tables[name], name)
-            if source.stat().st_size == 0:
-                continue
-            try:
-                columns = _columns(con, source)
-            except duckdb.Error as exc:
-                if name in GTFS_TABLES:
-                    raise UnsupportedFormatError(
-                        f"the GTFS feed's {name}.txt could not be read as CSV ({exc})"
-                    ) from exc
-                continue
-            try:
-                layer = None
-                if name == "shapes":
-                    layer = _shapes(con, source, columns, out)
-                elif name == "stops":
-                    layer = _stops(con, source, columns, out)
-                if layer is None and name != "shapes":
-                    layer = _table(con, name, source, columns, out)
-            except duckdb.Error as exc:
-                raise UnsupportedFormatError(
-                    f"the GTFS feed's {name}.txt could not be converted ({exc})"
-                ) from exc
-            if layer is not None:
-                layers.append(layer)
-    finally:
-        con.close()
+    for name in sorted(tables, key=lambda t: (t != "stops", t != "shapes", t)):
+        if check is not None:
+            check()
+        source = _as_utf8(tables[name], name)
+        if source.stat().st_size == 0:
+            continue
+        layer = _read_table(name, source, out, account=account)
+        if layer is not None:
+            layers.append(layer)
     if not any(layer.name == "stops" for layer in layers):
         raise UnsupportedFormatError("the GTFS feed's stops.txt holds no table")
     return layers
+
+
+def _read_table(name: str, source: Path, out: Path, *, account) -> GtfsLayer | None:
+    """The table *name* of a feed, the UTF-8 file *source*, written as
+    ``<name>.parquet`` in *out* by the read ``discovery.gtfs``
+    (``gtfs.table``) made for *account*, from a copy in the read inbox when
+    isolation is on (``reads.in_the_inbox``); None for a table that makes
+    no layer: a ``shapes.txt`` with no line of two points, and a table the
+    GTFS reference does not define that does not read as CSV.
+
+    A read refused 503, one that cannot be made now, its read inbox folder
+    or copy among them, is raised as it is, since it says nothing of the
+    table. The read's refusal of a table that does not read as CSV, one of
+    the reference's, or whose rows do not convert, raises
+    :class:`UnsupportedFormatError` in its words; any other failure of the
+    read raises it as ``the GTFS feed's <name>.txt could not be converted
+    (<the read's words>)``. The read inbox folder goes once the read is
+    done; one that cannot be removed stays, and the log names it
+    (``reads.removal_logged``)."""
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
+
+    dest = out / f"{name}.parquet"
+    folder = None
+    try:
+        folder, copies = reads.in_the_inbox([[source]])
+        answer = reads.read("discovery.gtfs", copies, {"name": name}, into=dest, account=account)
+    except ReadRefused as exc:
+        if exc.status == 503:
+            raise
+        if exc.code == "not-csv" and name not in GTFS_TABLES:
+            return None
+        if exc.code in ("not-csv", "not-converted"):
+            raise UnsupportedFormatError(str(exc)) from exc
+        raise UnsupportedFormatError(f"the GTFS feed's {name}.txt could not be converted ({exc})") from exc
+    except (ReadFailed, SandboxTransportError) as exc:
+        raise UnsupportedFormatError(f"the GTFS feed's {name}.txt could not be converted ({exc})") from exc
+    finally:
+        if folder is not None:
+            shutil.rmtree(folder, onexc=reads.removal_logged)
+    if not answer.get("layer"):
+        return None
+    return GtfsLayer(name=name, path=dest, rows=int(answer["rows"]), geometry=bool(answer["geometry"]))
 
 
 def _as_utf8(path: Path, name: str) -> Path:
@@ -127,141 +142,3 @@ def _as_utf8(path: Path, name: str) -> Path:
     except TextDecodeError as exc:
         raise UnsupportedFormatError(str(exc)) from exc
     return target
-
-
-def _columns(con, source: Path) -> dict[str, str]:
-    """The table's columns: their names cleaned of spaces, each to its name in
-    the file. A second column of the same name is numbered."""
-    described = con.execute(
-        f"DESCRIBE SELECT * FROM read_csv(?, {_CSV_OPTIONS})", [str(source)]
-    ).fetchall()
-    columns: dict[str, str] = {}
-    for row in described:
-        raw = str(row[0])
-        clean = raw.replace("﻿", "").strip() or "column"
-        name, n = clean, 1
-        while name in columns:
-            n += 1
-            name = f"{clean}_{n}"
-        columns[name] = raw
-    return columns
-
-
-def _select(columns: dict[str, str]) -> str:
-    """Each column as text, the coordinates and sequences as numbers."""
-    parts = []
-    for name, raw in columns.items():
-        if name in COORDINATE_COLUMNS:
-            parts.append(f"TRY_CAST(trim({_ident(raw)}) AS DOUBLE) AS {_ident(name)}")
-        elif name in SEQUENCE_COLUMNS:
-            parts.append(f"TRY_CAST(trim({_ident(raw)}) AS BIGINT) AS {_ident(name)}")
-        else:
-            parts.append(f"{_ident(raw)} AS {_ident(name)}")
-    return ", ".join(parts)
-
-
-def _table(con, name: str, source: Path, columns, out: Path) -> GtfsLayer:
-    dest = out / f"{name}.parquet"
-    con.execute(
-        f"COPY (SELECT {_select(columns)} FROM read_csv(?, {_CSV_OPTIONS})) "
-        f"TO {_literal(str(dest))} (FORMAT parquet)",
-        [str(source)],
-    )
-    rows = con.execute("SELECT count(*) FROM read_parquet(?)", [str(dest)]).fetchone()[0]
-    return GtfsLayer(name=name, path=dest, rows=int(rows), geometry=False)
-
-
-def _stops(con, source: Path, columns, out: Path) -> GtfsLayer | None:
-    """Stops as points. None when the table has no coordinates to make them."""
-    if not {"stop_lat", "stop_lon"} <= set(columns):
-        return None
-    import geopandas as gpd
-    import numpy as np
-    import pandas as pd
-    import shapely
-
-    staged = out / "stops.table.parquet"
-    con.execute(
-        f"COPY (SELECT {_select(columns)} FROM read_csv(?, {_CSV_OPTIONS})) "
-        f"TO {_literal(str(staged))} (FORMAT parquet)",
-        [str(source)],
-    )
-    frame = pd.read_parquet(staged)
-    staged.unlink(missing_ok=True)
-    lon = frame["stop_lon"].to_numpy(dtype=float, na_value=np.nan)
-    lat = frame["stop_lat"].to_numpy(dtype=float, na_value=np.nan)
-    placed = np.isfinite(lon) & np.isfinite(lat)
-    geometry = np.full(len(frame), None, dtype=object)
-    if placed.any():
-        geometry[placed] = shapely.points(lon[placed], lat[placed])
-    stops = gpd.GeoDataFrame(frame, geometry=gpd.GeoSeries(geometry, crs="EPSG:4326"))
-    dest = out / "stops.parquet"
-    stops.to_parquet(dest)
-    return GtfsLayer(name="stops", path=dest, rows=len(stops), geometry=True)
-
-
-def _shapes(con, source: Path, columns, out: Path) -> GtfsLayer | None:
-    """Shapes as lines, or None when no shape has two points. A ``shapes.txt``
-    without the columns that make lines is a table."""
-    needed = {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}
-    if not needed <= set(columns):
-        return _table(con, "shapes", source, columns, out)
-    import geopandas as gpd
-    import numpy as np
-    import shapely
-
-    con.execute(
-        "CREATE OR REPLACE TEMP TABLE _shape_points AS SELECT "
-        f"{_ident(columns['shape_id'])} AS shape_id, "
-        f"TRY_CAST(trim({_ident(columns['shape_pt_lon'])}) AS DOUBLE) AS x, "
-        f"TRY_CAST(trim({_ident(columns['shape_pt_lat'])}) AS DOUBLE) AS y, "
-        f"TRY_CAST(trim({_ident(columns['shape_pt_sequence'])}) AS BIGINT) AS seq "
-        f"FROM read_csv(?, {_CSV_OPTIONS})",
-        [str(source)],
-    )
-    try:
-        con.execute(
-            "DELETE FROM _shape_points WHERE shape_id IS NULL OR x IS NULL OR y IS NULL "
-            "OR isnan(x) OR isnan(y)"
-        )
-        ids = [row[0] for row in con.execute(
-            "SELECT shape_id FROM _shape_points GROUP BY shape_id ORDER BY shape_id"
-        ).fetchall()]
-        points = con.execute(
-            "SELECT dense_rank() OVER (ORDER BY shape_id) - 1 AS g, x, y "
-            "FROM _shape_points ORDER BY shape_id, seq NULLS LAST"
-        ).fetchnumpy()
-    finally:
-        con.execute("DROP TABLE IF EXISTS _shape_points")
-    group = np.asarray(points["g"], dtype=np.int64)
-    if not ids or group.size == 0:
-        return None
-    counts = np.bincount(group, minlength=len(ids))
-    lines_kept = counts >= 2
-    if not lines_kept.any():
-        return None
-    rows = lines_kept[group]
-    coords = np.column_stack([
-        np.asarray(points["x"], dtype=float)[rows],
-        np.asarray(points["y"], dtype=float)[rows],
-    ])
-    renumbered = (np.cumsum(lines_kept) - 1)[group[rows]]
-    lines = shapely.linestrings(coords, indices=renumbered)
-    shapes = gpd.GeoDataFrame(
-        {
-            "shape_id": [ids[i] for i in np.flatnonzero(lines_kept)],
-            "point_count": counts[lines_kept].astype("int64"),
-        },
-        geometry=gpd.GeoSeries(lines, crs="EPSG:4326"),
-    )
-    dest = out / "shapes.parquet"
-    shapes.to_parquet(dest)
-    return GtfsLayer(name="shapes", path=dest, rows=len(shapes), geometry=True)
-
-
-def _ident(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
-
-
-def _literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"

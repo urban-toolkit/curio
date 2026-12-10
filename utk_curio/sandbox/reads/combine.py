@@ -1,20 +1,69 @@
-"""The Discovery Catalog's combine of a source's geo files into one table:
-the read ``discovery.combine`` (``reads/kinds.py``), which the backend asks
-for (``backend/app/discovery/application/combine_tables.py``).
+"""The Discovery Catalog's combine of a source's files into one table: the
+read ``discovery.combine`` (``reads/kinds.py``), which the backend asks for
+(``backend/app/discovery/application/combine_tables.py``).
 
-Each file is read with GDAL (``geo_open.vector``). Each capture of the
-resource's template becomes a column (a ``route`` from ``{route}``, a ``day``
-from ``{day:date}``), and ``source_file`` says which file each row came from.
-The files combine into GeoParquet when their coordinate systems agree, in
-longitude and latitude.
+Each capture of the resource's template becomes a column (a ``route`` from
+``{route}``, a ``day`` from ``{day:date}``), and ``source_file`` says which
+file each row came from. Geo files are read with GDAL (``geo_open.vector``)
+and combine into GeoParquet when their coordinate systems agree, in longitude
+and latitude (:func:`combine_geo`). Table files, CSV, JSON, Parquet and the
+Parquet parts of JSON Lines files (``json_lines.py``), are read by DuckDB,
+their columns matched by name, a column a file lacks null in its rows
+(:func:`combine_tables`).
 """
 from __future__ import annotations
 
+import os
 from datetime import date, datetime
 
 #: A column Curio adds whose name a file already uses (a capture, or
 #: ``source_file``) keeps its value under this suffix, so neither is lost.
 COLLISION_SUFFIX = "_from_path"
+
+#: How DuckDB reads each format's files. A JSON Lines file's rows come as
+#: Parquet parts (``json_lines.py``).
+DUCKDB_READERS = {"csv": "read_csv", "json": "read_json", "parquet": "read_parquet", "jsonl": "read_parquet"}
+
+#: Columns that exist only while table files are combined.
+FILE_COLUMN = "__curio_file"
+ROW_COLUMN = "__curio_row"
+
+#: The most memory DuckDB takes in a read of a Discovery job's files, in MB
+#: (:func:`duckdb_for_a_read`).
+DUCKDB_MEMORY_MB = 1024
+#: The least, for a read whose budget is small.
+DUCKDB_MEMORY_FLOOR_MB = 32
+
+
+def duckdb_memory_mb(env=None) -> int:
+    """The memory DuckDB takes in a read of a Discovery job's files, in MB:
+    half the read's budget, a node run's (``CURIO_EXEC_MEMORY_MB``), at most
+    :data:`DUCKDB_MEMORY_MB` and at least :data:`DUCKDB_MEMORY_FLOOR_MB`;
+    :data:`DUCKDB_MEMORY_MB` when no budget is set."""
+    env = os.environ if env is None else env
+    try:
+        budget = int(env.get("CURIO_EXEC_MEMORY_MB") or 0)
+    except (TypeError, ValueError):
+        budget = 0
+    if budget <= 0:
+        return DUCKDB_MEMORY_MB
+    return max(DUCKDB_MEMORY_FLOOR_MB, min(DUCKDB_MEMORY_MB, budget // 2))
+
+
+def duckdb_for_a_read(folder):
+    """A DuckDB connection for a read of a Discovery job's files, which
+    writes into *folder*: its memory :func:`duckdb_memory_mb`, its spill
+    files in *folder*. The caller closes it."""
+    import duckdb
+
+    con = duckdb.connect()
+    try:
+        con.execute("SET memory_limit=?", [f"{duckdb_memory_mb()}MB"])
+        con.execute("SET temp_directory=?", [os.path.join(str(folder), "duckdb")])
+    except BaseException:
+        con.close()
+        raise
+    return con
 
 
 def derived_names(captures, data_columns) -> tuple[dict[str, str], str]:
@@ -93,3 +142,95 @@ def combine_geo(paths, name: str, captures, files, dest) -> tuple[int, list[str]
     with written_now():
         combined.to_parquet(dest)
     return len(combined), [str(column) for column in combined.columns]
+
+
+def combine_tables(paths, name: str, fmt: str, captures, files, dest, *, csv=None) -> tuple[int, list[str]]:
+    """Write the table files at *paths*, of the format *fmt*
+    (:data:`DUCKDB_READERS`), as one Parquet table at *dest* with DuckDB
+    (:func:`duckdb_for_a_read`), each file's rows in their order and the
+    files in the order of their ``relpath``: each row with a column for each
+    of *captures* (``{name, type}``) holding the value its file's entry in
+    *files* (``{relpath, values}``, in the order of *paths*) gives it, and
+    its file's ``relpath``. A CSV is read with *csv*'s ``delimiter`` and
+    ``header``. Files DuckDB cannot read are refused (422, ``not-read``), a
+    file with a column the combine uses (422, ``column-clash``), and files
+    it cannot combine (422, ``not-combined``), each in words that name the
+    resource *name*. Returns the table's rows and its columns."""
+    import duckdb
+
+    from utk_curio.sandbox.reads import ReadRefused
+
+    if len(files) != len(paths):
+        raise ValueError(f"{len(paths)} files to combine, and {len(files)} entries naming them")
+    reader = DUCKDB_READERS[fmt]
+    paths = [str(path) for path in paths]
+    con = duckdb_for_a_read(os.path.dirname(str(dest)))
+    try:
+        options = f"union_by_name=true, filename={_sql_literal(FILE_COLUMN)}"
+        if fmt == "csv":
+            csv = csv or {}
+            delimiter = csv.get("delimiter")
+            header = csv.get("header", True)
+            options += f", header={'true' if header else 'false'}"
+            if isinstance(delimiter, str) and len(delimiter) == 1:
+                options += ", delim=" + _sql_literal(delimiter)
+        source = f"{reader}(?, {options})"
+        try:
+            described = con.execute(f"DESCRIBE SELECT * FROM {source}", [paths]).fetchall()
+        except duckdb.Error as exc:
+            raise ReadRefused(422, "not-read", f"{name}: the files could not be read as {fmt} ({exc})") from exc
+        data_columns = [row[0] for row in described if row[0] != FILE_COLUMN]
+        clash = next((c for c in data_columns if c.lower() in (FILE_COLUMN, ROW_COLUMN)), None)
+        if clash is not None:
+            raise ReadRefused(422, "column-clash", f"{name}: a file has a column {clash!r}, which combining uses")
+        columns, source_column = derived_names([capture["name"] for capture in captures], data_columns)
+
+        # The files table's own columns are positional, so no name a file or a
+        # capture uses can meet them; the output names are the aliases.
+        con.execute(
+            "CREATE TABLE _files (p VARCHAR, s VARCHAR"
+            + "".join(f", c{i} {_sql_type(capture['type'])}" for i, capture in enumerate(captures))
+            + ")"
+        )
+        rows = [
+            [path, found["relpath"]]
+            + [capture_value(found["values"][capture["name"]], capture["type"]) for capture in captures]
+            for path, found in zip(paths, files)
+        ]
+        if rows:
+            placeholders = ", ".join("?" for _ in rows[0])
+            con.executemany(f"INSERT INTO _files VALUES ({placeholders})", rows)
+        captured = "".join(
+            f", f.c{i} AS {_ident(columns[capture['name']])}" for i, capture in enumerate(captures)
+        )
+        # The scan keeps each file's rows in order, and the sort does not: it
+        # is only by file. So the rows are numbered as they are read, and
+        # sorted by file and then by that number.
+        # COPY takes its target as a literal; it is the read's own path.
+        con.execute(
+            f"COPY (SELECT t.* EXCLUDE ({FILE_COLUMN}, {ROW_COLUMN}){captured}, "
+            f"f.s AS {_ident(source_column)} "
+            f"FROM (SELECT *, row_number() OVER () AS {ROW_COLUMN} FROM {source}) t "
+            f"JOIN _files f ON t.{FILE_COLUMN} = f.p "
+            f"ORDER BY f.s, t.{ROW_COLUMN}) TO {_sql_literal(str(dest))} (FORMAT parquet)",
+            [paths],
+        )
+        count = con.execute("SELECT count(*) FROM read_parquet(?)", [str(dest)]).fetchone()[0]
+        names = [r[0] for r in con.execute("DESCRIBE SELECT * FROM read_parquet(?)", [str(dest)]).fetchall()]
+    except duckdb.Error as exc:
+        raise ReadRefused(422, "not-combined", f"{name}: the files could not be combined ({exc})") from exc
+    finally:
+        con.close()
+    return int(count), names
+
+
+def _sql_type(capture_type: str) -> str:
+    return {"int": "BIGINT", "date": "DATE", "datetime": "TIMESTAMP"}.get(capture_type, "VARCHAR")
+
+
+def _ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _sql_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"

@@ -75,10 +75,13 @@ def _file(local: str) -> Path:
 def _reads(local: str) -> tuple[list[str], list[str]]:
     """What the reader asks of a file once it knows its size: its tail and
     footer, and the span of each of its row groups."""
+    from utk_curio.backend.app.discovery.infrastructure import parquet_area
+
     path = _file(local)
     files = F._LocalFiles(path)
     remote = RemoteParquet(files, "x", path.stat().st_size, max_footer_bytes=1 << 20)
-    groups = [remote.row_group_span(g).header for g in range(remote.metadata.num_row_groups)]
+    parquet_area.read_footer(remote, account=None)
+    groups = [remote.row_group_span(g).header for g in range(len(remote.footer["groups"]))]
     return [f"bytes={first}-{last}" for first, last in files.asked], groups
 
 
@@ -215,6 +218,83 @@ class TestTheLimit:
         assert "draw a smaller area" in job["error"], job["error"]
         footer, _groups = _reads("blocks.parquet")
         assert _ranges(small_links, _link("blocks.parquet")) == ["bytes=0-0", *footer]
+
+
+# ── the reads of the bytes fetched ─────────────────────────────────────────
+
+
+def _remote(local: str) -> RemoteParquet:
+    path = _file(local)
+    return RemoteParquet(F._LocalFiles(path), local, path.stat().st_size, max_footer_bytes=1 << 20)
+
+
+class TestTheReads:
+    def test_a_row_group_whose_bytes_were_not_fetched_is_refused_in_the_readers_words(self, tmp_path):
+        """The rows of an area are read from the bytes fetched alone: a row
+        group the reader needs bytes of that were not fetched is refused in
+        its words, and nothing is asked again."""
+        from utk_curio.backend.app.discovery.domain.errors import ProviderError
+        from utk_curio.backend.app.discovery.infrastructure import parquet_area
+
+        remote = _remote("blocks.parquet")
+        parquet_area.read_footer(remote, account=None)
+        start, stop = remote.footer["groups"][0]["span"]
+        assert stop <= remote.tail_start, "the footer's bytes hold row group 0"
+        remote.footer["groups"][0]["span"] = [start + 1, stop]
+        asked = len(remote.transport.asked)
+        part = parquet_area.Part(remote=remote, groups=(0,), box=tuple(F.TEST_BOX))
+        with pytest.raises(ProviderError, match=r"^the Parquet reader asked for bytes \d+-\d+, which were not fetched$"):
+            parquet_area.write([part], tmp_path / "rows.parquet", account=None)
+        assert remote.transport.asked[asked:] == [(start + 1, stop - 1)], "the row group was asked for again"
+        assert not (tmp_path / "rows.parquet").exists()
+
+    def test_files_of_one_area_that_disagree_on_their_columns_are_refused(self, tmp_path):
+        from utk_curio.backend.app.discovery.domain.errors import ProviderError
+        from utk_curio.backend.app.discovery.infrastructure import parquet_area
+
+        parts = parquet_area.plan(
+            [_remote("blocks.parquet"), _remote("plain.parquet")], F.TEST_BOX, bound=1 << 30, what="blocks",
+            account=None,
+        )
+        with pytest.raises(ProviderError, match="^the files read for this area disagree on their columns$"):
+            parquet_area.write(parts, tmp_path / "rows.parquet", account=None)
+        assert not (tmp_path / "rows.parquet").exists()
+
+    def test_a_footer_that_does_not_read_is_refused_naming_the_file(self, tmp_path):
+        """A file that ends as a Parquet file does, with a footer pyarrow
+        cannot read, is refused in the read's words, naming the file."""
+        import struct
+
+        from utk_curio.backend.app.discovery.domain.errors import ProviderError
+        from utk_curio.backend.app.discovery.infrastructure import parquet_area
+
+        broken = tmp_path / "broken.parquet"
+        broken.write_bytes(b"PAR1" + b"not a footer" * 4 + struct.pack("<I", 48) + b"PAR1")
+        remote = RemoteParquet(F._LocalFiles(broken), "https://portal.test/broken.parquet", broken.stat().st_size,
+                               max_footer_bytes=1 << 20)
+        with pytest.raises(ProviderError, match=r"^broken\.parquet: its footer could not be read \("):
+            parquet_area.read_footer(remote, account=None)
+        assert remote.footer is None
+
+    def test_a_footer_read_that_cannot_be_made_now_says_so(self, monkeypatch):
+        """A read inbox folder the backend cannot make now is refused as a
+        read that cannot be made now, 503, since it says nothing of the
+        file."""
+        import errno
+
+        from utk_curio.backend.app import reads
+        from utk_curio.backend.app.discovery.infrastructure import parquet_area
+        from utk_curio.sandbox.reads import ReadRefused
+
+        def full():
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(reads, "inbox_folder", full)
+        remote = _remote("blocks.parquet")
+        with pytest.raises(ReadRefused) as refused:
+            parquet_area.read_footer(remote, account=None)
+        assert (refused.value.status, refused.value.code) == (503, "runner-unavailable")
+        assert str(refused.value) == "Could not make a folder for this read: No space left on device"
 
 
 # ── a bucket row ───────────────────────────────────────────────────────────

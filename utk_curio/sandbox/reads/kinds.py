@@ -513,17 +513,33 @@ def import_shapefile(values, options, folder):
 
 
 def discovery_combine(values, options, folder):
-    """The table the geo files *values* holds, a Discovery source's, combine
-    into (``combine.combine_geo``), of the resource *options* names
-    (``name``), with its template's ``captures`` and each file's ``relpath``
-    and ``values`` (``files``): answered with its ``rows`` and ``columns``."""
-    from utk_curio.sandbox.reads import COMBINED_FILE, combine
+    """The table the files *values* holds, a Discovery source's, combine
+    into, of the resource *options* names (``name``), with its template's
+    ``captures`` and each file's ``relpath`` and ``values`` (``files``):
+    table files of the ``format`` *options* gives, a CSV read as its
+    ``csv`` options say (``combine.combine_tables``), and geo files when it
+    gives none (``combine.combine_geo``). Table files *options* gives a
+    ``geo`` for, the parts of remote GeoParquet files an area kept, are
+    written as GeoParquet with that metadata, its geometry column's box
+    ``extent`` (``remote_parquet.with_geo``). Answered with its ``rows``
+    alone: the answer travels in a header beside the file (``api``'s
+    ``/read``), and a table's column names are as many as its files
+    hold."""
+    from utk_curio.sandbox.reads import COMBINED_FILE, combine, remote_parquet
 
-    rows, columns = combine.combine_geo(
-        values, str(options.get("name") or ""), options.get("captures") or [], options.get("files") or [],
-        os.path.join(folder, COMBINED_FILE),
+    name, captures, files = str(options.get("name") or ""), options.get("captures") or [], options.get("files") or []
+    dest = os.path.join(folder, COMBINED_FILE)
+    if options.get("format") is None:
+        rows, _columns = combine.combine_geo(values, name, captures, files, dest)
+        return {"rows": rows}, [(COMBINED_FILE, "application/vnd.apache.parquet")]
+    target = dest if options.get("geo") is None else os.path.join(folder, "combined-rows.parquet")
+    rows, _columns = combine.combine_tables(
+        values, name, str(options["format"]), captures, files, target, csv=options.get("csv"),
     )
-    return {"rows": rows, "columns": columns}, [(COMBINED_FILE, "application/vnd.apache.parquet")]
+    if target != dest:
+        remote_parquet.with_geo(target, dest, options["geo"], options["extent"])
+        os.unlink(target)
+    return {"rows": rows}, [(COMBINED_FILE, "application/vnd.apache.parquet")]
 
 
 def discovery_area(values, options, folder):
@@ -783,4 +799,109 @@ KINDS.update({
     "dataset.count": dataset_count,
     "media.refs": media_refs,
     "carry.paths": carry_paths,
+})
+
+
+def discovery_osm_layer(values, options, folder):
+    """The OpenStreetMap layer file *values* holds, which Autark's loader
+    wrote for a Discovery add, as the add keeps it
+    (``osm_layers.layer_geojson``): its positions moved to WGS84 unless
+    *options* says the service answered in longitude and latitude
+    (``wgs84``), its numeric tags written as numbers."""
+    from utk_curio.sandbox.reads import OSM_LAYER_FILE, osm_layers, written_now
+
+    blob = osm_layers.layer_geojson(values[0], in_wgs84=bool(options.get("wgs84")))
+    with written_now(), open(os.path.join(folder, OSM_LAYER_FILE), "wb") as target:
+        target.write(blob)
+    return None, [(OSM_LAYER_FILE, "application/geo+json")]
+
+
+def discovery_gtfs(values, options, folder):
+    """One table of a GTFS feed, *values*' one file, of the name *options*
+    gives it (``name``), as the Data Catalog adds it (``gtfs.table``):
+    written as Parquet and answered with ``layer`` true, its ``rows`` and
+    whether it holds ``geometry``, points or lines; answered with ``layer``
+    false and no file for a ``shapes.txt`` with no line of two points."""
+    from utk_curio.sandbox.reads import GTFS_FILE, gtfs
+
+    made = gtfs.table(values[0], str(options.get("name") or ""), folder, os.path.join(folder, GTFS_FILE))
+    if made is None:
+        return {"layer": False}, []
+    rows, geometry = made
+    return {"layer": True, "rows": rows, "geometry": geometry}, [(GTFS_FILE, "application/vnd.apache.parquet")]
+
+
+def discovery_metadata(values, options, folder):
+    """A Discovery collection's index, the first of *values*, with the
+    metadata tables the rest of *values* hold joined on, written as the Data
+    Catalog keeps it (``collection_index.joined_index``), of the resource
+    *options* names: answered with whether it carries positions (``gps``)
+    and what the collection's block says of its rows (``summary``)."""
+    from utk_curio.sandbox.reads import INDEX_FILE, collection_index
+
+    answer = collection_index.joined_index(values, options, os.path.join(folder, INDEX_FILE))
+    return answer, [(INDEX_FILE, "application/vnd.apache.parquet")]
+
+
+def discovery_json_lines(values, options, folder):
+    """The next part of the rows of the JSON Lines file *values* holds, a
+    Discovery source's, as Parquet (``json_lines.part``): the rows of its
+    lines from *options*' byte ``offset`` on, the first of them line
+    ``line`` + 1, up to the line that brings the part to ``rowsPerPart`` rows
+    or to the rows of ``bytesPerPart`` bytes of lines, a line longer than
+    ``maxLineBytes`` skipped, each line read as the resource's ``options``
+    say (``json_rows.read_options``), the file named ``relpath`` where a line
+    is skipped. Answered with the byte
+    the next part starts at (``offset``, null at the end of the file), the
+    last line read (``line``) and what the lines gave and skipped
+    (``skipped``, ``json_lines.Skipped.as_json``, each reason and column by
+    its place, ``json_lines.Places``); no file when they gave no row."""
+    from utk_curio.sandbox.reads import JSON_LINES_FILE, json_lines, json_rows
+
+    rows = json_rows.read_options(options.get("options") or {})
+    max_line_bytes = int(options["maxLineBytes"])
+    offset, line, skipped, written = json_lines.part(
+        values[0], str(options.get("relpath") or ""), rows,
+        os.path.join(folder, JSON_LINES_FILE), offset=int(options["offset"]), line=int(options["line"]),
+        rows_per_part=int(options["rowsPerPart"]), bytes_per_part=int(options["bytesPerPart"]),
+        max_line_bytes=max_line_bytes,
+    )
+    places = json_lines.Places.of(rows, max_line_bytes)
+    answer = {"offset": offset, "line": line, "skipped": skipped.as_json(places)}
+    return answer, ([(JSON_LINES_FILE, "application/vnd.apache.parquet")] if written else [])
+
+
+def discovery_parquet_footer(values, options, folder):
+    """What the footer of a remote Parquet file of *options*' ``size``
+    bytes says, read from the bytes of its end *values* holds, the remote
+    file's own from byte ``start`` on (``remote_parquet.footer``): its
+    ``geo`` metadata, its rows' box columns (``covering``) and each row
+    group's span and box (``groups``). Writes no file."""
+    from utk_curio.sandbox.reads import remote_parquet
+
+    return remote_parquet.footer(values[0], size=int(options["size"]), start=int(options["start"])), []
+
+
+def discovery_parquet_rows(values, options, folder):
+    """The rows of the remote GeoParquet files *options*' ``parts`` name, of
+    the bytes of their footers and row groups *values* holds, that meet each
+    part's area, written as GeoParquet (``remote_parquet.area_rows``):
+    answered with the ``rows`` kept, the ``part`` whose ``geo`` metadata
+    the file carries and the box of the rows kept (``extent``); no file
+    when it kept none."""
+    from utk_curio.sandbox.reads import AREA_FILE, remote_parquet
+
+    answer = remote_parquet.area_rows(values, options, os.path.join(folder, AREA_FILE))
+    return answer, ([(AREA_FILE, "application/vnd.apache.parquet")] if answer["rows"] else [])
+
+
+# The reads of the files a Discovery job downloads, each with a node run's
+# memory budget (``runner.RUN_BUDGET_READS``).
+KINDS.update({
+    "discovery.osm_layer": discovery_osm_layer,
+    "discovery.gtfs": discovery_gtfs,
+    "discovery.metadata": discovery_metadata,
+    "discovery.json_lines": discovery_json_lines,
+    "discovery.parquet_footer": discovery_parquet_footer,
+    "discovery.parquet_rows": discovery_parquet_rows,
 })
