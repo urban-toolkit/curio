@@ -1076,6 +1076,7 @@ def _mint_row_access(row: dict) -> None:
     (``DEC-053``), never a claim the model made. ``access`` is that verdict;
     ``downloadSteps`` rides only the manual answer.
     """
+    # acquire._probed_again mints a row again with a copy of these lines: change both.
     outcome = row.get("verification") if isinstance(row.get("verification"), dict) else {}
     verdict = verify.classify_access(outcome, row.get("url"))
     row["access"] = verdict["access"]

@@ -223,11 +223,20 @@ class Deadline:
         """Shut *sock*'s connection at the deadline, through a duplicate of
         the socket: TLS takes over the socket itself, so a handshake still in
         progress ends then too. A socket that cannot be duplicated is
-        refused: the deadline could not end its connection."""
+        refused: the deadline could not end its connection. One that cannot
+        be duplicated now, out of open files or memory, carries the number of
+        its error (``not_opened_now``, ``reads.cannot_open_now``), as a
+        lookup's refusal does."""
         try:
             held = sock.dup()
         except Exception as exc:  # noqa: BLE001 - any socket the deadline cannot hold is refused
-            raise EgressRefused(f"the connection could not be watched for its deadline ({exc}): refused") from None
+            from utk_curio.backend.app import reads
+
+            unopened = reads.cannot_open_now(exc)
+            raise EgressRefused(
+                f"the connection could not be watched for its deadline ({exc}): refused",
+                not_opened_now=unopened.errno if unopened is not None else None,
+            ) from None
         with self._lock:
             if not self._shut:
                 self._watched.append(held)
@@ -343,10 +352,12 @@ def _looked_up(lookup, deadline: Deadline):
     raise outcome.get("failed") or EgressRefused("the name lookup ended with no answer: refused")
 
 
-def _resolver_within(resolver, deadline: Deadline, cut: list | None = None):
+def _resolver_within(resolver, deadline: Deadline, cut: list | None = None, unopened: list | None = None):
     """*resolver*, or the address policy's own, asked within *deadline*
     (:func:`_looked_up`). A lookup the deadline cuts short adds its refusal
-    to *cut*."""
+    to *cut*, and one this process cannot make now, out of open files or
+    memory, adds the number of its error to *unopened*
+    (``egress_policy.not_looked_up_now``)."""
     from utk_curio.backend.app.common import egress_policy
 
     def _resolve(host: str):
@@ -355,6 +366,11 @@ def _resolver_within(resolver, deadline: Deadline, cut: list | None = None):
         except EgressDeadlinePassed as passed:
             if cut is not None:
                 cut.append(passed)
+            raise
+        except OSError as exc:
+            number = egress_policy.not_looked_up_now(exc)
+            if number is not None and unopened is not None:
+                unopened.append(number)
             raise
 
     return _resolve
@@ -374,9 +390,10 @@ def _connect(connection):
     address check passed: the host looked up, every address the lookup
     gives checked (``public_addresses``, the check :func:`check_url` runs),
     and each dialled in the lookup's order, the next when one cannot be
-    reached. When any address is not public, or the host does not resolve,
-    nothing is dialled, and the request is refused with the check's words
-    (:class:`EgressRefused`), never with a connection error. A request to
+    reached. When any address is not public, or the host does not resolve
+    or cannot be looked up now, nothing is dialled, and the request is
+    refused with the check's words (:class:`EgressRefused`), never with a
+    connection error. A request to
     the web search provider's origin (:data:`_PROVIDERS_ORIGIN`), the one
     ``--agent-search-url`` names, or DuckDuckGo's API when none is set,
     dials the addresses its lookup gives unchecked.
@@ -903,16 +920,21 @@ def _policy_hop(url: str, *, resolver, trusted_host, budget, deadline: Deadline)
     The single implementation of "check this URL, then charge it", shared by
     :func:`fetch` and :func:`download` so the SSRF walk, the scheme allowlist
     and the budget accounting cannot drift between the two. Its name lookup
-    keeps to *deadline* (:func:`_resolver_within`).
+    keeps to *deadline* (:func:`_resolver_within`). A refusal at a lookup
+    this process could not make now carries the number of its error
+    (``not_opened_now``), as the check's own refusal does.
     """
     cut: list = []
-    ok, reason = check_url(url, resolver=_resolver_within(resolver, deadline, cut), trusted_host=trusted_host)
+    unopened: list = []
+    ok, reason = check_url(
+        url, resolver=_resolver_within(resolver, deadline, cut, unopened), trusted_host=trusted_host,
+    )
     if not ok:
         if cut:
             # The deadline cut the lookup short: the deadline's refusal. Any
             # other is the policy's, though the deadline passed since.
             raise cut[0]
-        raise EgressRefused(reason)
+        raise EgressRefused(reason, not_opened_now=unopened[0] if unopened else None)
     # Charged per hop, so a redirect chain costs what it actually costs.
     if budget is not None:
         budget.spend()
@@ -986,7 +1008,11 @@ def _keys_kept_out(call):
     """*call*, a request of this module's: what it raises holds none of the
     keys it sends (``sink_keys.failure_without``), nor the scope's when it
     asks for that (``scope_keys``), whole, as what it returns holds none
-    (:func:`fetch`, :func:`download`)."""
+    (:func:`fetch`, :func:`download`). Raised without its chain, a failure
+    keeps the number of the error of an open this process could not make
+    now that it met, out of open files or memory, as its
+    ``not_opened_now`` (``reads.cannot_open_now``), which holds no words of
+    it."""
     @functools.wraps(call)
     def request(*args, **kwargs):
         try:
@@ -996,6 +1022,15 @@ def _keys_kept_out(call):
                          scope=bool(kwargs.get("scope_keys")))
             if not sent:
                 raise
+            from utk_curio.backend.app import reads
+
+            unopened = reads.cannot_open_now(exc)
+            if unopened is not None:
+                try:
+                    exc.not_opened_now = unopened.errno
+                except AttributeError:
+                    # A failure that takes no attribute keeps none.
+                    pass
             raise sink_keys.failure_without(exc, sent) from None
 
     return request

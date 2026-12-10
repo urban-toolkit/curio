@@ -247,9 +247,17 @@ def isolated_dropped(request, tmp_path_factory, monkeypatch):
         release_connection()
 
 
+#: The account a run of ``isolated_dropped`` serves when it names none: there
+#: each account runs as a system account of its own, and a run that names no
+#: account does not run (``runner.NO_ACCOUNT_WORDS``).
+DROPPED_KEY = "41"
+
+
 def run_isolated(config, code, **kwargs):
     from utk_curio.sandbox.isolation import runner
 
+    if runner.accounts_apply(config):
+        kwargs.setdefault("user_key", DROPPED_KEY)
     return runner.execute_isolated(
         code, "", "curio.builtin/python-computation", "",
         save_dataset=False, config=config, **kwargs
@@ -435,9 +443,10 @@ def test_what_a_node_writes_survives_to_the_next_execution(isolated, workspace):
 def test_one_user_does_not_land_in_anothers_directory(isolated, workspace):
     """Separate directories.
 
-    Not an OS-enforced boundary: every child runs as the same uid, so this
-    keeps users' files apart by construction, not against a determined node.
-    Session scoping in the parent is what actually separates their data.
+    With no execution account, as here, every child runs as the server's own
+    account, so this keeps users' files apart by construction alone. Where
+    each account runs as a system account of its own, the system keeps them
+    apart too (``test_isolation_accounts.py``).
     """
     run_isolated(
         isolated,
@@ -1599,6 +1608,20 @@ def test_a_nodes_place_holds_its_budget_in_place_of_the_address_space_cap(isolat
     assert seen["core"] == 0, seen
 
 
+def test_a_zygotes_places_together_hold_the_process_count_one_accounts_runs_share(isolated_in_places):
+    """The folder of a zygote's places, ``nodes/<its pid>/``, holds the
+    processes and threads of all its runs together to the number each
+    account's runs share (``RLIMIT_NPROC``, ``limits["nproc"]``), whatever
+    the number of accounts whose runs it holds."""
+    from utk_curio.sandbox.isolation import lifecycle
+
+    with open(os.path.join(CGROUP_ROOT, "nodes", str(lifecycle._process.pid), "pids.max")) as handle:
+        held = handle.read().strip()
+    assert held == str(isolated_in_places.limits["nproc"]), (
+        f"the zygote's places together may hold {held} processes, not {isolated_in_places.limits['nproc']}"
+    )
+
+
 #: A node that starts a process of its own, says where it runs, then allocates
 #: ASK_MB and touches every page of it.
 _OVER_ITS_BUDGET = r'''
@@ -1826,14 +1849,15 @@ _EVERY_CGROUP_WRITE = r'''
 
 
 def test_the_execution_user_can_neither_write_nor_join_a_cgroup(isolated_dropped):
-    """As ``curio-exec``, a node changes no limit, its own neither, moves into
-    no other cgroup and makes none: every cgroup file is root's, and every
+    """As the system account of the account it serves, with ``curio-exec``'s
+    group, a node changes no limit, its own neither, moves into no other
+    cgroup and makes none: every cgroup file is the server's own, and every
     folder ``0755``, whatever the umask the stack runs under."""
-    import pwd
+    from utk_curio.sandbox.isolation import accounts
 
     _require_places()
     seen = _ran_in(isolated_dropped, _EVERY_CGROUP_WRITE)
-    assert seen["uid"] == pwd.getpwnam(EXEC_USER).pw_uid, seen
+    assert seen["uid"] == accounts.uid_of(DROPPED_KEY), seen
     _own_place(seen["cgroup"])
     allowed = {name: answer for name, answer in seen.items()
                if name not in ("cgroup", "uid") and answer in ("written", "made")}

@@ -1,10 +1,12 @@
 """The folders node code writes, reached by descriptor, following no link.
 
-Node code writes in folders of its own: an account's work folder
-(``exec-scratch/users/<key>/``) with its media folder, a run's scratch
-folder, and the folder pip installs into. The server makes, hands over,
-writes, links, copies, moves, removes, reads and serves what is in them only
-through this module:
+Node code writes in folders of its own: an account's folder
+(``exec-scratch/users/<key>/``) with its ``work`` and media folders, a run's
+scratch folder, and the folder pip installs into. Where each account runs as
+a system account of its own (``accounts.py``), each is that account's, at
+the modes this module gives them (:data:`ACCOUNT_FOLDER_MODE`,
+:data:`MEDIA_MODES`). The server makes, hands over, writes, links, copies,
+moves, removes, reads and serves what is in them only through this module:
 
 - a walk starts at a folder of the server's own, its base (:func:`open_base`),
   and goes one plain name at a time, each folder opened by descriptor from the
@@ -18,12 +20,14 @@ through this module:
 - what the module makes there is made by descriptor, and handed to the
   folder's account before a byte is written in it.
 
-Where node code runs confined as an execution account (:func:`confined_uid`),
-each folder on the way to a base, and the base, must be closed to that
-account: neither its own, nor writable by a group it is in, nor by every
-account unless it is a sticky folder whose entry on the way is not that
-account's; and the system must give a file a second name only for an account
-that owns it, or may read and write it (:func:`protected_hardlinks`).
+Where node code runs confined (:func:`confined_uid`: fork isolation with an
+execution account, each run as the system account of its account), each
+folder on the way to a base, and the base, must be closed to the execution
+account and to every account of the range: neither its own, nor writable by
+a group it is in, nor by every account unless it is a sticky folder whose
+entry on the way is not that account's; and the system must give a file a
+second name only for an account that owns it, or may read and write it
+(:func:`protected_hardlinks`).
 Anywhere else the same functions run with no check of owners.
 Windows has no descriptor-relative calls and never confines node code: there
 the same functions work by path.
@@ -39,6 +43,7 @@ import errno
 import os
 import stat
 import tempfile
+import threading
 import uuid
 
 #: The most folders a walk passes through below its base.
@@ -74,7 +79,20 @@ class LinkRefused(OSError):
     """A path the module does not take: a link, a name that is not a plain
     name, something that is not a folder where a folder is wanted, another
     filesystem, a walk deeper than :data:`DEPTH`, or a folder on the way to a
-    base that the execution account could change."""
+    base that node code could change (:func:`why_open_to`)."""
+
+
+class NotHandedOver(LinkRefused):
+    """An account's folder that is not its system account's yet, but another
+    owner's, the execution account's among them, or the server's own holding
+    anything while the start's pass is not over, until the server's start
+    hands it over (``account_folders.hand_over_at_start``): what
+    :func:`settle_account_folder` and :func:`_account_folder_in` raise. A
+    request that meets it refuses what it was asked for, a dataset's delete
+    among them, in words that say an account's files are not ready yet
+    (``media_dirs.HANDING_OVER``), and never reads the folder as empty; a
+    sweep and the backend's start leave the folder as it is, and so does the
+    removal of a run's folder, which a later sweep makes."""
 
 
 class NotARegularFile(OSError):
@@ -147,11 +165,14 @@ def account_uid() -> int | None:
 
 
 def confined_uid() -> int | None:
-    """The execution account node code runs as, where it runs confined as
-    one: fork isolation (``CURIO_ISOLATION``) and an account
-    (:func:`account_uid`). None anywhere else: the module then checks no
-    owner on the way to a base, and a file of several names is opened only
-    when it is this process's own."""
+    """The uid of the execution account, where node code runs confined: fork
+    isolation (``CURIO_ISOLATION``) and an execution account
+    (:func:`account_uid`), each run then as the system account of its
+    account, with the execution account's group (``accounts.py``). The
+    folders node code reaches are checked against it and against every
+    account of the range (:func:`why_open_to`). None anywhere else: the
+    module then checks no owner on the way to a base, and a file of several
+    names is opened only when it is this process's own."""
     if (os.environ.get("CURIO_ISOLATION") or "").strip().lower() != "fork":
         return None
     return account_uid()
@@ -174,15 +195,21 @@ def why_open_to(status, account, groups, *, next_owner=None) -> str | None:
     *account*, in words, or None when it is closed to it. *next_owner* is the
     owner of the entry a walk takes next in it; a sticky folder every account
     may write is closed only when that entry is not the account's, and the
-    end of a walk (no entry next) never may be written by every account."""
+    end of a walk (no entry next) never may be written by every account.
+    Where each account runs as a system account of its own, those of the
+    accounts' range count as the execution account does (``accounts.py``)."""
+    from utk_curio.sandbox.isolation.accounts import in_range
+
     if status.st_uid == account:
         return "is owned by the execution account"
-    if status.st_mode & stat.S_IWGRP and status.st_gid in groups:
-        return "can be written by a group the execution account is in"
+    if in_range(status.st_uid):
+        return "is owned by the system account of one of Curio's accounts"
+    if status.st_mode & stat.S_IWGRP and (status.st_gid in groups or in_range(status.st_gid)):
+        return "can be written by a group the execution account or one of Curio's accounts is in"
     if status.st_mode & stat.S_IWOTH:
         if next_owner is None or not status.st_mode & stat.S_ISVTX:
             return "can be written by every account"
-        if next_owner == account:
+        if next_owner == account or in_range(next_owner):
             return "can be written by every account, and the folder in it on the way is the execution account's"
     return None
 
@@ -260,13 +287,21 @@ class Folder:
 
     *path* names it in messages. *owner*, and *group*, are who what the
     module makes in it is handed to: None for this process's own. *account*
-    is the execution account its files are checked against
-    (:meth:`open_fd`), None where none confines node code; where it is set,
-    a folder made in it that cannot be given its mode raises. *dev* is its
-    base's filesystem, *depth* how many folders below its base it is.
+    is the uid its files are checked against (:meth:`open_fd`): the
+    execution account's, or the system account a read is made for
+    (``reads.open_held``); None where none confines node code. Where it is
+    set, a folder made in it that cannot be given its mode raises. *dev* is
+    its base's filesystem, *depth* how many folders below its base it is.
     *opened* is its status as :meth:`child` opened it by descriptor, None
     for a folder opened otherwise.
     """
+
+    #: The modes, ``(folders, files)``, of what the module makes in this
+    #: folder, and in each folder below it reached from it, when none is
+    #: given (:meth:`child`, :meth:`create`); None for the defaults. Set on
+    #: an account's folder where each account runs as a system account of its
+    #: own (:func:`account_own_folder`).
+    modes = None
 
     def __init__(self, fd, path, *, owner=None, group=None, account=None, dev=None, depth=0, opened=None):
         self.fd = fd
@@ -339,7 +374,7 @@ class Folder:
         name = plain_name(name)
         owner = self.owner if owner is _SAME else owner
         group = self.group if group is _SAME else group
-        mode = 0o755 if mode is None else mode
+        mode = (self.modes[0] if self.modes else 0o755) if mode is None else mode
         if self.fd is None:
             path = self.at(name)
             if create:
@@ -362,8 +397,10 @@ class Folder:
             except OSError:
                 os.close(fd)
                 raise
-        return Folder(fd, self.at(name), owner=owner, group=group, account=self.account, dev=self.dev,
-                      depth=self.depth + 1, opened=status)
+        reached = Folder(fd, self.at(name), owner=owner, group=group, account=self.account, dev=self.dev,
+                         depth=self.depth + 1, opened=status)
+        reached.modes = self.modes
+        return reached
 
     def reach(self, names, *, create=False) -> "Folder":
         """The folder *names*, plain names one below the other, below this
@@ -438,6 +475,8 @@ class Folder:
         try:
             if exact:
                 os.fchmod(fd, mode)
+            elif self.modes:
+                os.fchmod(fd, self.modes[1])
             self._hand_over(fd, self.owner, self.group)
         except OSError:
             os.close(fd)
@@ -591,12 +630,14 @@ class Folder:
             return False  # gone already, or it stays
         return True
 
-    def remove(self, name) -> bool:
+    def remove(self, name, *, each=None) -> bool:
         """Remove *name* from this folder, wherever it leads: a file or a
         link as it is, a folder with everything in it, walked by descriptor
-        and read one entry at a time (:func:`_empty`). What cannot be removed
-        stays, as ``shutil.rmtree(ignore_errors=True)`` leaves it. Whether
-        this call removed *name*."""
+        and read one entry at a time (:func:`_empty`). *each*, when given, is
+        called with no argument before each entry of the folder goes, every
+        level down. What cannot be removed stays, as
+        ``shutil.rmtree(ignore_errors=True)`` leaves it. Whether this call
+        removed *name*."""
         name = plain_name(name)
         status = self.stat_entry(name)
         if status is None:
@@ -608,7 +649,7 @@ class Folder:
         except LinkRefused:
             return self._unlinked(name)  # no longer a folder: removed as it is now
         with folder:
-            _empty(folder)
+            _empty(folder, each=each)
         try:
             if self.fd is None:
                 os.rmdir(self.at(name))
@@ -708,25 +749,30 @@ def _again(folder: Folder) -> Folder:
     if folder.fd is None:
         return Folder(None, folder.path, owner=folder.owner, group=folder.group, account=folder.account,
                       depth=folder.depth)
-    return Folder(os.dup(folder.fd), folder.path, owner=folder.owner, group=folder.group,
-                  account=folder.account, dev=folder.dev, depth=folder.depth)
+    again = Folder(os.dup(folder.fd), folder.path, owner=folder.owner, group=folder.group,
+                   account=folder.account, dev=folder.dev, depth=folder.depth)
+    again.modes = folder.modes
+    return again
 
 
-def _empty(folder: Folder) -> None:
+def _empty(folder: Folder, *, each=None) -> None:
     """Remove what *folder* holds, each entry as it is read
     (:meth:`Folder.scan`): a folder with everything in it
-    (:meth:`Folder.remove`), anything else as it is. Read again once read
-    through, until a reading removes nothing: an entry a filesystem's
-    reading skips while others go is found by the next, and what cannot be
-    removed ends it."""
+    (:meth:`Folder.remove`, with *each*), anything else as it is. *each*,
+    when given, is called with no argument before each entry goes. Read
+    again once read through, until a reading removes nothing: an entry a
+    filesystem's reading skips while others go is found by the next, and
+    what cannot be removed ends it."""
     removed = True
     while removed:
         removed = False
         with contextlib.closing(folder.scan()) as listing:
             for entry in listing:
+                if each is not None:
+                    each()
                 with contextlib.suppress(OSError):  # it stays, as the rest is removed
                     if entry.is_dir(follow_symlinks=False):
-                        removed = folder.remove(entry.name) or removed
+                        removed = folder.remove(entry.name, each=each) or removed
                     else:
                         removed = folder._unlinked(entry.name) or removed
 
@@ -797,9 +843,10 @@ def _copy_entries(source: Folder, target: Folder, mode) -> None:
 def open_base(path, *, account=None, create=False, owner=None, group=None) -> Folder:
     """The folder *path*, of this process's own, where a walk starts.
 
-    With *account*, the execution account node code runs as, its real path is
-    walked from the top folder by descriptor, following no link, and each
-    folder on the way, and the folder itself, must be closed to that account
+    With *account*, the execution account's uid where node code runs confined
+    (:func:`confined_uid`), its real path is walked from the top folder by
+    descriptor, following no link, and each folder on the way, and the folder
+    itself, must be closed to that account and to every account of the range
     (:func:`why_open_to`): else :class:`LinkRefused` says which folder and
     why. Without one it is opened as it is named. With *create* it is made
     first when it is not there, with each folder above it that is not there
@@ -964,20 +1011,55 @@ def account_folder(shared_data_dir, key, *, owner=None, create=False, account=_S
                            group=None)
 
 
+#: For each account whose folders a run's preparation lays out, by its
+#: storage key: the lock its preparations take in turn, and how many of them
+#: are under way. An account's entry is here only while one is
+#: (:func:`_preparing`).
+_PREPARING: dict = {}
+_PREPARING_GUARD = threading.Lock()
+
+
+@contextlib.contextmanager
+def _preparing(key):
+    """Held while the folders of a run of the account *key* are laid out
+    (:func:`prepare_account`, :func:`prepare_account_work`, and
+    :func:`prepare_visitors_work`, whose folder is the shared guest
+    account's): one preparation at a time for each account, so none removes
+    a folder that another has just made for its run, on a check made before
+    that folder was there. The sandbox prepares every run's folders, in its
+    one process. The last of an account's preparations to end, as it
+    returns or raises, takes the account's entry out of
+    :data:`_PREPARING`."""
+    with _PREPARING_GUARD:
+        entry = _PREPARING.get(key)
+        if entry is None:
+            entry = _PREPARING[key] = [threading.Lock(), 0]
+        entry[1] += 1
+    try:
+        with entry[0]:
+            yield
+    finally:
+        with _PREPARING_GUARD:
+            entry[1] -= 1
+            if not entry[1]:
+                del _PREPARING[key]
+
+
 def prepare_account(path, *, owner=None, docs=None) -> str:
     """Make the work folder *path* (``exec-scratch/users/<key>``) ready for a
     run: made when it is not there, ``0700``, handed to *owner*, and holding a
     ``docs`` link to *docs*, all by descriptor. A link, or anything else that
     is not a folder, where the folder belongs is removed and a folder made in
-    its place. A ``docs`` of the account's own that is not a link is left as
-    it is. The folder is given its mode only when it has another: where an
-    execution account is set, a mode that cannot be set then raises an
-    ``OSError`` that names the folder. Returns *path*."""
+    its place, one preparation of the account's folders at a time
+    (:func:`_preparing`). A ``docs`` of the account's own that is not a link
+    is left as it is. The folder is given its mode only when it has another:
+    where an execution account is set, a mode that cannot be set then raises
+    an ``OSError`` that names the folder. Returns *path*."""
     path = os.fspath(path)
     users_path, key = os.path.split(os.path.abspath(path))
     if os.path.basename(users_path) != USERS:
         raise ValueError(f"not an account's work folder: {path}")
-    with users_folder(os.path.dirname(users_path)) as users:
+    with _preparing(key), users_folder(os.path.dirname(users_path)) as users:
         try:
             work = users.child(key, create=True, mode=0o700, owner=owner)
         except LinkRefused:
@@ -1026,6 +1108,225 @@ def _link_docs(work: Folder, target) -> None:
                 os.unlink(temporary, dir_fd=work.fd)
 
 
+# -- each account's system account ----------------------------------------
+
+
+#: The mode of an account's folder, ``users/<key>/``, where each account runs
+#: as a system account of its own (``accounts.py``): its own, and its group,
+#: which the runs of the editors it invited carry, passes through it to its
+#: ``media`` folder by name and never lists it.
+ACCOUNT_FOLDER_MODE = 0o710
+
+#: The folder of an account's folder its runs work in, its own alone, ``0700``.
+WORK = "work"
+
+#: The modes, ``(folders, files)``, of what the server makes in an account's
+#: folder there, its media folder's folders and files: its own, which its
+#: group passes through and reads by name, and writes nothing in.
+MEDIA_MODES = (0o710, 0o640)
+
+
+def account_own_folder(shared_data_dir, key, uid, *, create=False) -> Folder:
+    """The folder of the account *key*, ``exec-scratch/users/<key>/``, where
+    each account runs as a system account of its own, *uid*: the account's,
+    at :data:`ACCOUNT_FOLDER_MODE` (:func:`_account_folder_in`), made with
+    *create* when it is not there. What is made in it, and in each folder
+    below it reached from it, is handed to *uid* and its group at
+    :data:`MEDIA_MODES`, and a file there is opened as one of *uid*'s
+    (:meth:`Folder.open_fd`)."""
+    scratch = scratch_base(shared_data_dir)
+    with users_folder(scratch) as users:
+        folder = _account_folder_in(users, key, uid, create=create, scratch=scratch)
+    folder.owner = folder.group = folder.account = uid
+    folder.modes = MEDIA_MODES
+    return folder
+
+
+def prepare_account_work(path, uid, *, docs=None) -> str:
+    """Make the folder of an account, *path* (``exec-scratch/users/<key>``),
+    ready for a run of its system account *uid*: the account's, at
+    :data:`ACCOUNT_FOLDER_MODE` (:func:`_account_folder_in`), holding its
+    :data:`MEDIA` folder, settled as the account's before the run, whoever
+    made it (:func:`_account_media`), so the runs of the editors it invited
+    pass through it to what the server keeps there, and its :data:`WORK`
+    folder, its own alone at ``0700``, with a ``docs`` link to *docs* as
+    :func:`prepare_account` lays one, all by descriptor. A link, or anything
+    else that is not a folder, where ``media`` or ``work`` belongs is removed
+    and a folder made in its place, one preparation of the account's folders
+    at a time (:func:`_preparing`), so a folder another run of the account
+    has just made is not removed; a ``media`` or ``work`` folder of another
+    owner stops the run (:class:`LinkRefused`). Returns the path of ``work``,
+    where the run works."""
+    path = os.fspath(path)
+    users_path, key = os.path.split(os.path.abspath(path))
+    if os.path.basename(users_path) != USERS:
+        raise ValueError(f"not an account's folder: {path}")
+    scratch = os.path.dirname(users_path)
+    with _preparing(key), users_folder(scratch) as users, \
+            _account_folder_in(users, key, uid, create=True, scratch=scratch) as account:
+        with _account_media(account, uid):
+            pass
+        try:
+            work = account.child(WORK, create=True, mode=0o700, owner=uid, group=uid)
+        except LinkRefused:
+            account.remove(WORK)
+            work = account.child(WORK, create=True, mode=0o700, owner=uid, group=uid)
+        with work:
+            settle_account_folder(work, uid, 0o700)
+            if docs is not None:
+                _link_docs(work, os.fspath(docs))
+    return os.path.join(path, WORK)
+
+
+def _account_folder_in(users: Folder, key, uid, *, create, scratch) -> Folder:
+    """``<key>/`` in *users*, the folder of the account whose system account
+    is *uid*, in the base *scratch* (``exec-scratch``): with *create*, made
+    when it is not there, and a link or anything else that is not a folder
+    there removed and a folder made in its place; then settled as the
+    account's (:func:`settle_account_folder`). One of this process's own
+    that holds anything, while the start's pass is not over, raises
+    :class:`NotHandedOver` (:func:`_left_to_the_pass`): the pass alone hands
+    it over, once it has walked it."""
+    name = plain_name(key)
+    try:
+        folder = users.child(name, create=create, mode=ACCOUNT_FOLDER_MODE, owner=uid, group=uid)
+    except LinkRefused:
+        if not create:
+            raise
+        users.remove(name)
+        folder = users.child(name, create=True, mode=ACCOUNT_FOLDER_MODE, owner=uid, group=uid)
+    try:
+        if _left_to_the_pass(folder, uid, scratch):
+            raise NotHandedOver(
+                errno.EPERM,
+                f"the folder {folder.path} is the server's own and holds what the server's start has not "
+                "handed to its account's system account yet; the server hands it over as it starts",
+            )
+        settle_account_folder(folder, uid, ACCOUNT_FOLDER_MODE)
+    except OSError:
+        folder.close()
+        raise
+    return folder
+
+
+def _left_to_the_pass(folder: Folder, uid, scratch) -> bool:
+    """Whether *folder*, the folder of the account whose system account is
+    *uid*, is the start's pass's alone to hand over
+    (``account_folders.hand_over_at_start``): this process's own, not the
+    account's, holding anything, while the pass's mark
+    (``account_folders.MARK``) is not in the base *scratch*, reached as
+    *folder* was. One that holds nothing is not: the pass has nothing in it
+    to walk. Its owner is read again once it is found to hold anything, for
+    a run's preparation or a request that has just made the folder hands it
+    to the account before it makes anything in it."""
+    from utk_curio.sandbox.isolation import account_folders
+
+    if folder.fd is None:
+        return False
+    owner = os.fstat(folder.fd).st_uid
+    if owner == uid or owner != os.geteuid():
+        return False
+    with contextlib.closing(folder.scan()) as listing:
+        if next(listing, None) is None:
+            return False
+    owner = os.fstat(folder.fd).st_uid
+    if owner == uid or owner != os.geteuid():
+        return False
+    with open_base(scratch, account=folder.account) as base:
+        return base.stat_entry(account_folders.MARK) is None
+
+
+#: The folder of an account's folder that holds what the server keeps for
+#: it, at :data:`MEDIA_MODES` (``media_dirs``).
+MEDIA = "media"
+
+
+def _account_media(account: Folder, uid) -> Folder:
+    """:data:`MEDIA` in *account*, the folder of the account whose system
+    account is *uid*, settled as the account's at ``MEDIA_MODES[0]``
+    (:func:`_settled_folder`), whoever made it, the server or a run of the
+    account under its own mask, so that its group passes through it by
+    name. One of another owner raises :class:`LinkRefused`."""
+    return _settled_folder(account, MEDIA, uid, MEDIA_MODES[0])
+
+
+def _settled_folder(parent: Folder, name, uid, mode) -> Folder:
+    """The folder *name* in *parent*: made when it is not there, a link or
+    anything else that is not a folder there removed and a folder made in
+    its place, and settled as the account *uid*'s at *mode*
+    (:func:`settle_account_folder`), whoever made it. One of another owner
+    raises :class:`LinkRefused`, and is left closed."""
+    try:
+        folder = parent.child(name, create=True, mode=mode, owner=uid, group=uid)
+    except LinkRefused:
+        parent.remove(name)
+        folder = parent.child(name, create=True, mode=mode, owner=uid, group=uid)
+    try:
+        settle_account_folder(folder, uid, mode)
+    except OSError:
+        folder.close()
+        raise
+    return folder
+
+
+def settle_account_folder(folder: Folder, uid, mode) -> None:
+    """Make *folder* the account *uid*'s, its group *uid*'s, at *mode*, by
+    descriptor: one of this process's own is handed over, and one of any
+    other owner raises :class:`NotHandedOver`, so nothing of the account's
+    is made, run or read there until the server's start hands it over."""
+    if folder.fd is None:
+        return
+    status = os.fstat(folder.fd)
+    if status.st_uid not in (uid, os.geteuid()):
+        raise NotHandedOver(
+            errno.EPERM,
+            f"the folder {folder.path} belongs to uid {status.st_uid}, not to its account's system "
+            "account; the server hands it over as it starts",
+        )
+    if (status.st_uid, status.st_gid) != (uid, uid):
+        os.fchown(folder.fd, uid, uid)
+    if stat.S_IMODE(status.st_mode) != mode:
+        os.fchmod(folder.fd, mode)
+
+
+#: The folder of the shared guest account's media folder that every hosted
+#: guest's run works in, and that holds each hosted guest's own folder
+#: (``media_dirs.VISITORS``, ``media_dirs.derived_names``).
+VISITORS = "visitors"
+
+
+def prepare_visitors_work(shared_data_dir, uid, *, docs=None) -> str:
+    """Make the hosted guests' folder ready for a run of their system
+    account *uid* (``accounts.VISITORS``): :data:`VISITORS` in the shared
+    guest account's media folder, ``users/guest/media/``, which is settled
+    first as the account's (:func:`_account_media`), so their account passes
+    through it by the account's group, whoever made it; the hosted guests'
+    account's alone at ``0700`` (:func:`_settled_folder`), with a ``docs``
+    link to *docs* as :func:`prepare_account` lays one, all by descriptor.
+    A link, anything else that is not a folder, or a folder of another
+    owner, such as one a run of the shared guest account made, where it
+    belongs is removed with what it holds, and a folder made in its place
+    and settled as theirs; one of another owner there still raises
+    :class:`LinkRefused`, so their run stops. One preparation of the shared
+    guest account's folders at a time (:func:`_preparing`), so the folder
+    one hosted guest's run has just made is never removed for another's.
+    Returns its path, where the run works and makes its run's folder."""
+    from utk_curio.sandbox.isolation import accounts
+
+    with _preparing(accounts.GUEST_KEY), \
+            account_own_folder(shared_data_dir, accounts.GUEST_KEY, accounts.BASE, create=True) as guest, \
+            _account_media(guest, accounts.BASE) as media:
+        try:
+            work = _settled_folder(media, VISITORS, uid, 0o700)
+        except LinkRefused:
+            media.remove(VISITORS)
+            work = _settled_folder(media, VISITORS, uid, 0o700)
+        with work:
+            if docs is not None:
+                _link_docs(work, os.fspath(docs))
+            return work.path
+
+
 def new_folder(base_path, prefix, *, owner=None, group=None) -> tuple[Folder, str]:
     """A new folder of a random name starting with *prefix* in the base
     *base_path*, made ``0700`` whatever the creation mask where the platform
@@ -1067,8 +1368,9 @@ def pip_folder(shared_data_dir, *, owner=None, group=None) -> tuple[Folder, str]
 
 
 def take_tree(source: Folder, target_path) -> list:
-    """Move each entry of *source*, a folder the execution account wrote,
-    into the folder *target_path*, which only this process writes, by
+    """Move each entry of *source*, a folder pip wrote as the account it ran
+    as (:func:`pip_folder`), into the folder *target_path*, which only this
+    process writes, by
     descriptor, and make what moved this process's own with no write for
     group or others (:meth:`Folder.take`): a file of several names is
     removed. An entry the target holds already stays as it is, and the one

@@ -10,16 +10,17 @@ already use, so the existing loader, preview and export paths work unchanged.
 Geospatial libraries are imported lazily and errors degrade gracefully
 (``OsmPbfError``), mirroring the backend's existing optional-geo handling - the
 framework itself declares only non-geo deps.
+
+The layers are read and converted by the read ``import.osm_pbf``
+(``sandbox/reads/imports.py``, through ``backend/app/reads.py``): by the
+sandbox, in a process of its own, when isolation is on.
 """
 
 from __future__ import annotations
 
-import logging
-import tempfile
 from dataclasses import dataclass
-from pathlib import Path
 
-logger = logging.getLogger(__name__)
+from utk_curio.backend.app import reads
 
 
 @dataclass(frozen=True)
@@ -60,53 +61,38 @@ def _import_geo():
     return gpd, pd, pyogrio
 
 
-def convert_osm_pbf_layers(pbf_bytes: bytes) -> list[OsmLayer]:
+def convert_osm_pbf_layers(pbf_bytes: bytes, *, account) -> list[OsmLayer]:
     """Convert OSM PBF bytes to one GeoParquet per non-empty layer.
 
     Returns a list of :class:`OsmLayer` (points / lines / multipolygons / …),
-    each a homogeneous-geometry GeoParquet in EPSG:4326.
+    each a homogeneous-geometry GeoParquet in EPSG:4326. The read is made for
+    *account* (``reads.read``), which its caller names: an import a Discovery
+    job adds serves no request.
 
     Raises :class:`OsmPbfError` when the geo stack/OSM driver is unavailable,
-    the file is not a readable OSM PBF, or the extract has no features in any
-    layer.
+    the file is not a readable OSM PBF, the extract has no features in any
+    layer (``imports.osm_pbf_layers``), or its read could not be made, in the
+    words that say so: the ``except`` of its read here raises so each
+    refusal but a 503, one of 500 or above among them, and an answer of the
+    sandbox that broke off on its way
+    (``sandbox_client.SandboxTransportError``), which the Data Catalog's
+    import answers 400 in those words. A read refused 503, one that cannot
+    be made now, its read inbox folder or the upload written there among
+    them (``reads.converted_layers``), or a layer's read that meets an open
+    that cannot be made now or raises ``MemoryError``
+    (``imports.osm_pbf_layers``), is raised as it is.
     """
-    gpd, _pd, pyogrio = _import_geo()
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
-    with tempfile.TemporaryDirectory() as tmp:
-        src = Path(tmp) / "input.osm.pbf"
-        src.write_bytes(pbf_bytes)
-
-        try:
-            layer_names = [name for name, _geom in pyogrio.list_layers(src)]
-        except Exception as exc:  # noqa: BLE001
-            raise OsmPbfError(
-                "Could not read the OSM PBF file - it may be corrupt or not a "
-                "valid OpenStreetMap PBF extract."
-            ) from exc
-
-        layers: list[OsmLayer] = []
-        for name in layer_names:
-            try:
-                gdf = gpd.read_file(src, layer=name, engine="pyogrio")
-            except Exception:  # noqa: BLE001 - skip a single unreadable layer
-                logger.debug("Skipping unreadable OSM layer %s", name, exc_info=True)
-                continue
-            if len(gdf) == 0:
-                continue
-            if gdf.crs is None:
-                gdf = gdf.set_crs("EPSG:4326")
-            out = Path(tmp) / f"{name}.parquet"
-            gdf.to_parquet(out)
-            layers.append(
-                OsmLayer(
-                    name=name,
-                    geoparquet_bytes=out.read_bytes(),
-                    feature_count=int(len(gdf)),
-                )
-            )
-
-        if not layers:
-            raise OsmPbfError(
-                "The OSM PBF extract contains no importable features."
-            )
-        return layers
+    _import_geo()
+    try:
+        converted = reads.converted_layers("import.osm_pbf", pbf_bytes, "input.osm.pbf", account=account)
+    except (ReadRefused, ReadFailed, SandboxTransportError, ValueError) as exc:
+        if isinstance(exc, ReadRefused) and exc.status == 503:
+            raise
+        raise OsmPbfError(str(exc)) from exc
+    return [
+        OsmLayer(name=name, geoparquet_bytes=data, feature_count=features)
+        for name, data, features, _geometry in converted
+    ]

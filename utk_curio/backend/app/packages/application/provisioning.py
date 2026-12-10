@@ -8,6 +8,7 @@ every caller, and import order between siblings cannot matter.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sys
 from dataclasses import (
@@ -65,19 +66,23 @@ class InstallOutcome:
     packages: tuple[str, ...] = ()
 
 
-def _import_failures_or_silence(deps, overlay_dir=None) -> dict[str, str]:
+def _import_failures_or_silence(deps, overlay_dir=None, account=None) -> dict[str, str]:
     """The import probe with its own failure demoted to silence.
 
     A probe is a diagnostic. The install it reports on already happened, so
     letting the diagnostic's own crash fail the request would be the tail
     wagging the dog — and would turn an environment without subprocesses into
     an environment without installs.
+
+    The probe of *overlay_dir* is for *account*, the storage key of the
+    account whose overlay it is (``pip_runner.for_account``).
     """
     if not deps:
         return {}
     try:
         if overlay_dir is not None:
-            return packages_pip_runner.import_failures_in(deps, str(overlay_dir))
+            with packages_pip_runner.for_account(account):
+                return packages_pip_runner.import_failures_in(deps, str(overlay_dir))
         return packages_pip_runner.import_failures(deps)
     except Exception:  # noqa: BLE001 — a probe failure must not fail the install
         log.warning("import probe failed for %s", sorted(deps), exc_info=True)
@@ -125,7 +130,7 @@ def _declared_import_failures(
     if destination in ("overlay", "both") and packages_server_code.runs_here():
         overlay = packages_backend_runtime.overlay_dir_for(user_key, dir_name)
         if overlay.is_dir():
-            failures.update(_import_failures_or_silence(deps, overlay_dir=overlay))
+            failures.update(_import_failures_or_silence(deps, overlay_dir=overlay, account=user_key))
         else:
             # An overlay that was never built is a REPORTABLE failure, not a
             # silence. Reaching here means the manifest routes these deps to an
@@ -187,12 +192,31 @@ def _overlay_import_failures(user_key: str, dir_name: str, deps):
     overlay = packages_backend_runtime.overlay_dir_for(user_key, dir_name)
     if not overlay.is_dir():
         return None
-    return _import_failures_or_silence(deps, overlay_dir=overlay)
+    return _import_failures_or_silence(deps, overlay_dir=overlay, account=user_key)
 
 
 #: ``target_locks`` name for a user's node overlay. An install and a delete
 #: both rewrite one tree, so they take the same lock rather than racing.
 NODE_OVERLAY_LOCK = "_node-overlay"
+
+
+@contextlib.contextmanager
+def holding_the_tree(overlay):
+    """Hold *overlay*, an account's node libraries, as pip's runs into it
+    hold it (``pip_runner.holding_tree``), for an install into it:
+    :func:`provision_user_node_deps` and ``libraries.install_user_library``.
+
+    An ``OSError`` of taking its lock, as one where the lock's file opens
+    (``file_locks.interprocess_lock``), fails the install as pip failing
+    does, ``PipInstallError``, which says why (``test_user_node_envs.py``'s
+    ``TestALibraryFolderWhoseLockCannotBeTaken``). What the block it holds
+    raises goes on as it is."""
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(packages_pip_runner.holding_tree(overlay))
+        except OSError as exc:
+            raise PipInstallError(f"the folder of this account's libraries could not be locked: {exc}") from exc
+        yield
 
 
 def provision_user_node_deps(
@@ -212,9 +236,10 @@ def provision_user_node_deps(
     with nothing at all if that run failed offline.
 
     So the probe and the versions decide the work: only names that cannot
-    already be imported from the tree, and names imported at a version their
-    range does not accept, are handed to pip, which installs into the tree
-    only what neither the tree nor the image holds at an accepted version
+    already be imported from the tree, names imported at a version their
+    range does not accept, and every name whose check could not run or gave
+    no answer, are handed to pip, which installs into the tree only what
+    neither the tree nor the image holds at an accepted version
     (``pip_runner.install_python_deps_to_target`` *in_front*). That is also
     what keeps a re-install of an already-satisfied package from making pip
     rewrite a tree it is happy with.
@@ -226,24 +251,73 @@ def provision_user_node_deps(
     them, an add racing a removal, in this process or another, could find a
     copy there that the removal then took out, install nothing, and leave
     its package's nodes the image's copy, outside its range.
+
+    pip's runs and the checks are for *user_key* (``pip_runner.for_account``).
+    A check before the install that cannot run hands pip every library, and
+    one that gives no answer for a library hands pip that library
+    (:func:`_failures_before_an_install`).
+
+    A tree that cannot be made (``backend_runtime.make_user_node_overlay_dir``),
+    or whose lock cannot be taken (:func:`holding_the_tree`), fails the
+    install as pip failing does, ``PipInstallError``, and each caller answers
+    as it does for a failed pip run: the catalog's add, a build's apply and
+    an owner's Apply take back what they did, a repair of a package the
+    store holds (``store_install.install_to_store``) answers 502, the
+    libraries dialog, which makes and holds the tree itself
+    (``libraries.install_user_library``), answers 502, and the paths that
+    keep a package's files (:func:`provision_declared_deps`: an upload, the
+    catalog route's install and Update, the wizard's Save and install, a
+    model's download) report it as ``dependencyError``.
+    ``test_user_node_envs.py``'s ``TestALibraryFolderThatCannotBeMade`` and
+    ``TestALibraryFolderWhoseLockCannotBeTaken`` show the catalog's add, a
+    build's apply and the dialog for both, a repair for a lock that cannot
+    be taken, and an upload for a tree that cannot be made; the owner's
+    Apply and the other paths that keep a package's files are from reading
+    the code.
     """
-    overlay = packages_backend_runtime.user_node_overlay_dir(user_key)
-    overlay.mkdir(parents=True, exist_ok=True)
+    try:
+        overlay = packages_backend_runtime.make_user_node_overlay_dir(user_key)
+    except OSError as exc:
+        raise PipInstallError(f"the folder of this account's libraries could not be made: {exc}") from exc
     installed: list[str] = []
-    with target_lock(user_key, NODE_OVERLAY_LOCK):
-        with packages_pip_runner.holding_tree(overlay):
-            before = node_overlay_import_failures(user_key, py_deps)
-            outside = set(packages_pip_runner.outside_their_ranges_in_front(py_deps, str(overlay)))
-            missing = {name: spec for name, spec in py_deps.items() if name in before or name in outside}
-            if missing:
-                report = packages_pip_runner.install_python_deps_to_target(missing, str(overlay), in_front=True)
-                installed = sorted(report.installed)
-    failures.update(node_overlay_import_failures(user_key, py_deps))
+    with packages_pip_runner.for_account(user_key):
+        with target_lock(user_key, NODE_OVERLAY_LOCK):
+            with holding_the_tree(overlay):
+                before = _failures_before_an_install(user_key, py_deps)
+                outside = set(packages_pip_runner.outside_their_ranges_in_front(py_deps, str(overlay)))
+                missing = {name: spec for name, spec in py_deps.items() if name in before or name in outside}
+                if missing:
+                    report = packages_pip_runner.install_python_deps_to_target(missing, str(overlay), in_front=True)
+                    installed = sorted(report.installed)
+        failures.update(node_overlay_import_failures(user_key, py_deps))
     return installed
 
 
+def _failures_before_an_install(user_key: str, deps) -> dict[str, str]:
+    """The user's node overlay's verdict on *deps* before an install into
+    it, which decides what pip is handed (:func:`provision_user_node_deps`).
+
+    A check that cannot run, as one whose folder is refused
+    (``pip_runner._pip_folder``) or whose probe cannot start or does not end
+    in its time, hands pip every library, and a library whose own probe
+    gives no answer, as one whose start as the account is refused before it
+    runs, is handed to pip (``pip_runner.checks_must_answer``): pip itself
+    leaves out what the tree or the image already holds at a version the
+    range accepts, and raises ``PipInstallError`` when it cannot run either.
+    Read as no failure, as the check after an install reads it, either would
+    install nothing and report nothing.
+    """
+    try:
+        with packages_pip_runner.checks_must_answer():
+            return _node_overlay_verdict(user_key, deps)
+    except Exception as exc:  # noqa: BLE001 - pip decides instead, and says when it cannot run
+        log.warning("node overlay check before an install failed for %s", sorted(deps), exc_info=True)
+        return dict.fromkeys(deps, f"its check could not run: {exc}")
+
+
 def node_overlay_import_failures(user_key: str, deps) -> dict[str, str]:
-    """The user's node overlay's verdict on *deps*.
+    """The user's node overlay's verdict on *deps*, ``{}`` when its check
+    cannot run: a probe failure must not fail the install it reports on.
 
     Probed with THIS process's interpreter, not ``sandbox_interpreter()``: the
     consumer of a node overlay is the sandbox, which the launcher starts with
@@ -251,16 +325,22 @@ def node_overlay_import_failures(user_key: str, deps) -> dict[str, str]:
     pins the handler-worker interpreter, and following it here would answer for
     one that never imports this tree.
     """
+    try:
+        return _node_overlay_verdict(user_key, deps)
+    except Exception:  # noqa: BLE001 - a probe failure must not fail the install
+        log.warning("node overlay probe failed for %s", sorted(deps), exc_info=True)
+        return {}
+
+
+def _node_overlay_verdict(user_key: str, deps) -> dict[str, str]:
+    """:func:`node_overlay_import_failures`, raising what its check raises."""
     if not deps:
         return {}
     overlay = packages_backend_runtime.user_node_overlay_dir(user_key)
     if not overlay.is_dir():
         return {name: "not installed" for name in deps}
-    try:
+    with packages_pip_runner.for_account(user_key):
         return packages_pip_runner.import_failures_in(deps, str(overlay), sys.executable)
-    except Exception:  # noqa: BLE001 - a probe failure must not fail the install
-        log.warning("node overlay probe failed for %s", sorted(deps), exc_info=True)
-        return {}
 
 
 def assert_may_install() -> None:

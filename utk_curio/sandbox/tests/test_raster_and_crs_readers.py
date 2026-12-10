@@ -1,8 +1,7 @@
-"""Where the sandbox and the backend open a raster or a dataset, or build a
-coordinate system: in the functions of ``sandbox/reads/geo_open.py``, which
-:data:`ALLOWED` lists, and in the functions :data:`NOT_YET_MOVED` lists until
-the pull request named beside each moves it there. Each is listed with the
-number of references it holds and what it does.
+"""Where the sandbox and the backend open a raster, a dataset, an image, a
+video or a recording, or build a coordinate system: in the functions of
+``sandbox/reads/geo_open.py`` alone, which :data:`ALLOWED` lists, each with
+the number of references it holds and what it does.
 
 The scan walks every module of ``utk_curio/sandbox`` and
 ``utk_curio/backend/app`` but their tests, and finds each reference, called
@@ -24,12 +23,20 @@ open as opened``), through a variable named after the module
 (``rasterio = _rasterio()``), and through a call of a function named after
 the module (``_rasterio().open``). A listed function holds as many references
 as it is listed with: one more in it fails the scan, and so does a listed
-function that holds none, so :data:`NOT_YET_MOVED` only shrinks.
+function that holds none.
 :func:`test_the_guard_finds_every_alias_form` checks each form, and
 :func:`test_the_guard_counts_each_reference` the count.
 
 No module's text loads DuckDB's spatial extension (:data:`SPATIAL`), which
 reads files with GDAL too.
+
+The modules of the Data Catalog's Export, preview and extent, and of the
+first rows the agents read of a dataset (:data:`DATASET_ROUTES`), refer to
+none of the readers of a Parquet file :data:`PARQUET_READERS` lists, in the
+same forms: the sandbox's reads ``geo.geojson``, ``geo.preview`` and
+``parquet.first_rows`` read a Parquet dataset's file for them
+(``backend/app/reads.py``). :func:`test_the_parquet_scan_finds_every_form`
+checks each form.
 
 It does not follow a module reached through ``importlib``, ``__import__``,
 ``sys.modules`` or ``getattr``, nor code that ``eval`` or ``exec`` runs.
@@ -103,6 +110,7 @@ CORE = (
     "sandbox/isolation/child.py",
     "sandbox/reads/geo_open.py",
     "sandbox/reads/kinds.py",
+    "sandbox/reads/media.py",
     "sandbox/util/parsers.py",
     "sandbox/util/staging.py",
     "sandbox/util/stored_inputs.py",
@@ -128,97 +136,41 @@ ALLOWED = {
     ("sandbox/reads/geo_open.py", "copy_raster"): (1, "writes an open raster to a file with GDAL"),
     ("sandbox/reads/geo_open.py", "netcdf"): (1, "opens a NetCDF file with xarray"),
     ("sandbox/reads/geo_open.py", "geoframe"): (1, "reads a GeoParquet file as a GeoDataFrame"),
-    ("sandbox/reads/geo_open.py", "vector"): (1, "reads a GeoJSON, shapefile or GeoPackage layer with GDAL"),
+    ("sandbox/reads/geo_open.py", "vector"): (
+        1, "reads a GeoJSON file or a shapefile, a dataset's, an import's or a combine's, or an imported "
+        "GeoPackage's or OpenStreetMap extract's layer, with GDAL",
+    ),
     ("sandbox/reads/geo_open.py", "vector_info"): (
         1, "asks GDAL what a vector file holds, its extent and coordinate system among it",
     ),
+    ("sandbox/reads/geo_open.py", "layers"): (1, "lists a vector file's layers with GDAL"),
+    ("sandbox/reads/geo_open.py", "with_crs"): (1, "declares the coordinate system of a frame whose file named none"),
+    ("sandbox/reads/geo_open.py", "in_crs"): (1, "turns a frame's coordinates into another coordinate system"),
     ("sandbox/reads/geo_open.py", "crs_to_wgs84_box"): (
         4, "builds the coordinate system a file names and turns a box in it into longitude and latitude",
     ),
-}
-
-#: Each function that refers to a reader until a later pull request moves it
-#: into ``geo_open``: ``(references, which pull request of the series moves
-#: it, what it does)``. This one is the first; the second moves geo tables,
-#: the third imported and combined files and coordinate systems, the fourth
-#: thumbnails and collection details.
-NOT_YET_MOVED = {
-    ("backend/app/datasets/application/export.py", "_serialize_parquet_for_export"): (
-        1, 2, "reads a GeoParquet dataset to export it as GeoJSON",
+    ("sandbox/reads/geo_open.py", "area_box"): (
+        4, "builds the coordinate system a remote GeoParquet names and turns an area into it",
     ),
-    ("backend/app/datasets/install/gpkg.py", "_to_wgs84"): (
-        2, 3, "turns an imported GeoPackage layer into longitude and latitude",
+    ("sandbox/reads/geo_open.py", "epsg_code"): (1, "names the EPSG code of a frame's coordinate system"),
+    ("sandbox/reads/geo_open.py", "authority_crs"): (
+        1, "builds a coordinate system from its authority code alone, as a layer's FeatureCollection names it",
     ),
-    ("backend/app/datasets/install/gpkg.py", "convert_gpkg_layers"): (
-        2, 3, "lists and reads an imported GeoPackage's layers",
+    ("sandbox/reads/geo_open.py", "in_authority_crs"): (
+        1, "declares a frame's coordinate system from its authority code alone",
     ),
-    ("backend/app/datasets/install/osm_pbf.py", "convert_osm_pbf_layers"): (
-        3, 3, "lists and reads an imported OpenStreetMap extract's layers and sets their coordinate system",
+    ("sandbox/reads/geo_open.py", "autark_workspace_to_wgs84"): (
+        1, "builds the transform from the Autark workspace's coordinate system to longitude and latitude",
     ),
-    ("backend/app/datasets/install/shapefile.py", "shapefile_to_parquet"): (
-        2, 3, "reads an imported shapefile and turns it into longitude and latitude",
+    ("sandbox/reads/geo_open.py", "image"): (1, "opens an image with Pillow, as one format alone"),
+    ("sandbox/reads/geo_open.py", "container"): (
+        1, "opens a video or a recording with PyAV, as one format alone",
     ),
-    ("backend/app/discovery/application/cache_collection.py", "record_details"): (
-        1, 2, "reads a collection's index to write into it what probing its files found",
+    ("sandbox/reads/geo_open.py", "raster_box_in_wgs84"): (
+        1, "turns an open raster's bounds into longitude and latitude",
     ),
-    ("backend/app/discovery/application/combine_tables.py", "_combine_geo"): (
-        2, 3, "reads the geo files a source holds and turns them into longitude and latitude",
-    ),
-    ("backend/app/discovery/application/index_collection.py", "_crs_label"): (
-        1, 4, "names the coordinate system a collection raster's header gave, as a person reads it",
-    ),
-    ("backend/app/discovery/application/probe.py", "open_container"): (
-        1, 4, "opens a collection's audio or video file",
-    ),
-    ("backend/app/discovery/application/probe.py", "open_image"): (1, 4, "opens a collection's image"),
-    ("backend/app/discovery/application/probe.py", "open_raster"): (
-        2, 4, "opens a collection's raster, by its path or from a file open to read",
-    ),
-    ("backend/app/discovery/application/probe.py", "probe_raster"): (
-        1, 4, "turns a collection raster's bounds into longitude and latitude",
-    ),
-    ("backend/app/discovery/application/service_acquire.py", "to_wgs84"): (
-        1, 3, "builds the transform from the Autark workspace's coordinate system to longitude and latitude",
-    ),
-    ("backend/app/discovery/infrastructure/parquet_area.py", "area_in"): (
-        4, 3, "builds the coordinate system a remote GeoParquet names and turns an area into it",
-    ),
-    ("sandbox/app/api.py", "stored_frame"): (
-        1, 3, "sets the rows' coordinate system to the authority code their FeatureCollection names",
-    ),
-    ("sandbox/util/catalog_helpers.py", "_read_parquet"): (
-        1, 2, "reads a catalog dataset's GeoParquet file for node code (curio_load_data)",
-    ),
-    ("sandbox/util/catalog_helpers.py", "read_dataset"): (
-        1, 3, "reads a catalog dataset's GeoJSON or shapefile for node code (curio_load_data)",
-    ),
-    ("sandbox/util/collections.py", "make_collection_helpers.curio_load_collection"): (
-        1, 2, "reads a collection's index for node code (curio_load_collection)",
-    ),
-    ("sandbox/util/feature_edits.py", "_geojson_crs"): (
-        1, 3, "names the EPSG code of a layer's coordinate system for node code (curio_edit_features)",
-    ),
-    ("sandbox/util/feature_edits.py", "_shape"): (
-        1, 3, "turns a drawn shape into its layer's coordinate system for node code (curio_edit_features)",
-    ),
-    ("sandbox/util/input_layers.py", "_frame_of_record"): (
-        1, 3, "sets a layer's coordinate system to the authority code its FeatureCollection names",
-    ),
-    ("sandbox/util/parsers.py", "load_dataset_parquet"): (1, 2, "reads a GeoParquet file save_dataset_parquet wrote"),
-    ("sandbox/util/parsers.py", "load_from_duckdb"): (
-        1, 2, "reads a stored geo table's GeoParquet, from its file or its row's bytes",
-    ),
-    ("sandbox/util/rasters.py", "raster_from_envelope"): (
-        1, 3, "builds the coordinate system of an Autark raster's grid from its EPSG code",
-    ),
-    ("sandbox/util/scenario_stack.py", "_unwrap"): (
-        1, 3, "sets a layer's coordinate system to the authority code its FeatureCollection names",
-    ),
-    ("sandbox/util/stored_inputs.py", "_in_declared_crs"): (
-        1, 3, "sets a frame's coordinate system to the authority code its FeatureCollection names",
-    ),
-    ("sandbox/util/tabular_preview.py", "load_parquet_frame"): (
-        1, 2, "reads a GeoParquet file for a table's preview",
+    ("sandbox/reads/geo_open.py", "crs_label"): (
+        1, "names the coordinate system a raster's header gave, as a person reads it",
     ),
 }
 
@@ -262,6 +214,56 @@ FORMS = {
     ),
 }
 
+#: The readers of a Parquet file's rows or of its key, by the name each is
+#: imported from: pandas', pyarrow's and geopandas', and the sandbox's own
+#: functions that read one.
+PARQUET_READERS = frozenset({
+    "pandas.read_parquet",
+    "pyarrow.parquet.ParquetFile",
+    "pyarrow.parquet.ParquetDataset",
+    "pyarrow.parquet.read_table",
+    "pyarrow.parquet.read_pandas",
+    "pyarrow.parquet.read_metadata",
+    "pyarrow.parquet.read_schema",
+    "pyarrow.dataset.dataset",
+    "geopandas.read_parquet",
+    "utk_curio.sandbox.util.parsers.parquet_is_geo",
+    "utk_curio.sandbox.util.parsers.geoparquet_frame",
+    "utk_curio.sandbox.util.parsers.load_dataset_parquet",
+    "utk_curio.sandbox.util.parsers.restore_parquet_sidecar",
+    "utk_curio.sandbox.util.parsers._read_parquet_sidecar_meta",
+    "utk_curio.sandbox.util.tabular_preview.load_parquet_frame",
+    "utk_curio.sandbox.util.tabular_preview.preview_parquet_file",
+    "utk_curio.sandbox.util.tabular_preview.first_parquet_rows",
+    "utk_curio.sandbox.util.tabular_preview.parquet_null_counts",
+})
+
+#: The backend's modules of the Data Catalog's Export (a zip, GeoJSON or
+#: CSV), its preview and its extent, and of the first rows the agents read
+#: of a dataset (``DatasetPreviewService.first_rows``).
+DATASET_ROUTES = (
+    "backend/app/datasets/application/bundle_export.py",
+    "backend/app/datasets/application/export.py",
+    "backend/app/datasets/application/extent.py",
+    "backend/app/datasets/application/listing.py",
+    "backend/app/datasets/application/preview.py",
+)
+
+#: Each form of a reference to a reader of a Parquet file the scan finds, in
+#: a function ``f``.
+PARQUET_FORMS = {
+    "pandas": "import pandas as pd\n\ndef f(path):\n    return pd.read_parquet(path)\n",
+    "pyarrow": "import pyarrow.parquet as pq\n\ndef f(path):\n    return pq.ParquetFile(path)\n",
+    "pyarrow-module-name": "import pyarrow.parquet\n\ndef f(path):\n    return pyarrow.parquet.read_table(path)\n",
+    "a-sandbox-function": (
+        "from utk_curio.sandbox.util.parsers import parquet_is_geo\n\ndef f(path):\n    return parquet_is_geo(path)\n"
+    ),
+    "a-sandbox-module": (
+        "from utk_curio.sandbox.util import tabular_preview\n\n"
+        "def f(path):\n    return tabular_preview.preview_parquet_file(path)\n"
+    ),
+}
+
 
 def _bindings(tree):
     """What each name in *tree* may stand for, by every import that binds it
@@ -301,10 +303,16 @@ def _refers_to_a_reader(node, bound):
     return any(name in READERS or name in CRS_CLASSES for name in _qualified(node, bound))
 
 
-def _references(source, module):
+def _refers_to_a_parquet_reader(node, bound):
+    return any(name in PARQUET_READERS for name in _qualified(node, bound))
+
+
+def _references(source, module, refers=_refers_to_a_reader):
     """How many references to a reader each function of *source* holds, by
     ``(module, function)``: the function named with those it is nested in,
-    and ``<module>`` for references outside any function."""
+    and ``<module>`` for references outside any function. *refers* tells a
+    reference to a reader: by default to a raster's, a dataset's or a
+    coordinate system's (:func:`_refers_to_a_reader`)."""
     tree = ast.parse(source)
     bound = _bindings(tree)
     found = Counter()
@@ -314,7 +322,7 @@ def _references(source, module):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 visit(child, [*scope, child.name])
                 continue
-            if isinstance(child, (ast.Name, ast.Attribute)) and _refers_to_a_reader(child, bound):
+            if isinstance(child, (ast.Name, ast.Attribute)) and refers(child, bound):
                 found[module, ".".join(scope) or "<module>"] += 1
             visit(child, scope)
 
@@ -355,21 +363,42 @@ def test_rasters_and_coordinate_systems_are_opened_only_in_listed_functions():
     for module in CORE:
         assert module in scanned, f"the scan must reach {module}"
     assert len(modules) > 300, "the scan found too few modules to cover the sandbox and the backend"
-    assert not set(ALLOWED) & set(NOT_YET_MOVED), "a function is listed as allowed and as not yet moved"
-    assert all(pr in (2, 3, 4) for _count, pr, _does in NOT_YET_MOVED.values())
+    assert all(module == "sandbox/reads/geo_open.py" for module, _function in ALLOWED)
 
     found = Counter()
     for path in modules:
         found.update(_references(path.read_text(encoding="utf-8"), path.relative_to(PACKAGE).as_posix()))
 
     listed = {function: count for function, (count, _does) in ALLOWED.items()}
-    listed.update({function: count for function, (count, _pr, _does) in NOT_YET_MOVED.items()})
     differ = sorted(
         (function, found.get(function, 0), listed.get(function, 0))
         for function in set(found) | set(listed)
         if found.get(function, 0) != listed.get(function, 0)
     )
     assert dict(found) == listed, f"(function, references found, references listed): {differ}"
+
+
+@pytest.mark.parametrize("form", list(PARQUET_FORMS))
+def test_the_parquet_scan_finds_every_form(form):
+    assert _references(PARQUET_FORMS[form], "form.py", _refers_to_a_parquet_reader) == {("form.py", "f"): 1}
+
+
+def test_the_dataset_routes_read_no_parquet_file_in_the_backend():
+    """The Data Catalog's Export, preview and extent, and the first rows the
+    agents read of a dataset, read a Parquet dataset's file by the sandbox's
+    reads: no function of their modules refers to a reader of a Parquet
+    file :data:`PARQUET_READERS` lists. The scan sees the references the
+    modules of :data:`DATASET_ROUTES` hold themselves (:func:`_references`);
+    a reader they reach through a function :data:`PARQUET_READERS` does
+    not list, or that a DuckDB query names in its text, is not one it
+    sees."""
+    modules = {path.relative_to(PACKAGE).as_posix(): path for path in _server_modules()}
+    found = Counter()
+    for module in DATASET_ROUTES:
+        assert module in modules, f"the scan must reach {module}"
+        found.update(_references(modules[module].read_text(encoding="utf-8"), module, _refers_to_a_parquet_reader))
+
+    assert dict(found) == {}, f"(module, function): references to a reader of a Parquet file: {dict(found)}"
 
 
 def test_no_server_module_loads_duckdbs_spatial_extension():

@@ -1,0 +1,271 @@
+"""The runs' folders saved outputs record, opened to the editors each account
+invited once its folder is its own (``media_grants.open_saved_outputs``), as
+the backend starts and at each round of the kept outputs' sweep, where each
+account runs as a system account of its own: checked as the CI image runs the
+backend, by the system's first account, with ``curio-exec`` as the execution
+account, in the test's own folder.
+"""
+
+import contextlib
+import json
+import logging
+import os
+import stat
+import sys
+
+import pytest
+
+#: The execution account the CI image makes.
+EXEC_USER = "curio-exec"
+
+#: The system account of the account whose user id is 41
+#: (``accounts.uid_of``).
+ACCOUNT_41 = 2_000_041
+
+#: The names of two runs' folders (``media_dirs.kept_media_name``).
+RUN = "k" + "0123456789abcdef" * 2
+OTHER_RUN = "k" + "fedcba9876543210" * 2
+
+#: Each entry of an account's folder these tests make, by its names below
+#: it, with its mode, as a run of the account made it.
+MODES = (
+    ((), 0o710),
+    (("media",), 0o700),
+    (("media", "kept"), 0o700),
+    (("media", "kept", "{run}"), 0o700),
+    (("media", "kept", "{run}", "frame.txt"), 0o600),
+)
+
+
+def _deployed(tmp_path, monkeypatch) -> tuple:
+    """Where each account runs as a system account of its own, in the
+    test's own folder: ``(uid, gid)`` of the execution account. Fails, never
+    skips, where the start cannot run so: the unit job's image runs it."""
+    import pwd
+
+    if not sys.platform.startswith("linux") or os.getuid() != 0:
+        pytest.fail("this start needs Linux and the system's first account, as in the CI image")
+    try:
+        execution = pwd.getpwnam(EXEC_USER)
+    except KeyError:
+        pytest.fail(f"the {EXEC_USER} account is not on this system; the CI image makes it")
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    monkeypatch.setenv("CURIO_EXEC_USER", EXEC_USER)
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_SHARED_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("CURIO_STATE_DIR", str(tmp_path / "state"))
+    (tmp_path / "data").mkdir(exist_ok=True)
+    users = tmp_path / "exec-scratch" / "users"
+    users.mkdir(parents=True, exist_ok=True)
+    for folder in (tmp_path / "exec-scratch", users):
+        os.chmod(folder, 0o711)
+    return execution.pw_uid, execution.pw_gid
+
+
+def _own(account, run, owner) -> None:
+    """Give each entry of the account's folder *account* :data:`MODES`'
+    mode, for the run's folder *run*, and the owner and group *owner*,
+    ``(uid, gid)``."""
+    for names, mode in MODES:
+        path = account.joinpath(*(name.format(run=run) for name in names))
+        os.chmod(path, mode)
+        os.chown(path, *owner)
+
+
+def _saved(tmp_path, key, run, owner):
+    """A run's folder *run* of the account *key*, its own alone as its run
+    made it, which a saved output of the account records, with everything
+    in the account's folder *owner*'s, ``(uid, gid)``: the account's system
+    account once the sandbox's start handed it over, the execution
+    account's before. The folder's path."""
+    from utk_curio.backend.app.common.user_storage import users_base
+
+    account = tmp_path / "exec-scratch" / "users" / key
+    folder = account / "media" / "kept" / run
+    folder.mkdir(parents=True)
+    (folder / "frame.txt").write_text("a frame")
+    _own(account, run, owner)
+    record = users_base() / key / "datasets" / "computed.flow.node@1" / "data" / "data.json.media.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(json.dumps({"folders": [run]}))
+    return folder
+
+
+@pytest.fixture
+def saved_before(tmp_path, monkeypatch):
+    """A run's folder of 41's, its own alone as its run made it, which a
+    saved output of 41's records, beside a shared data folder where each
+    account runs as a system account of its own, 41's folder handed over:
+    the folder's path."""
+    _deployed(tmp_path, monkeypatch)
+    return _saved(tmp_path, "41", RUN, (ACCOUNT_41, ACCOUNT_41))
+
+
+def _owner_and_mode(path) -> tuple:
+    status = os.lstat(path)
+    return status.st_uid, status.st_gid, stat.S_IMODE(status.st_mode)
+
+
+def _accounts_in_the_mark() -> list:
+    from utk_curio.backend.app.common.user_storage import curio_root
+    from utk_curio.backend.app.datasets.install import media_grants
+
+    return json.loads((curio_root() / media_grants.MARK).read_text())["accounts"]
+
+
+def test_the_start_opens_the_runs_folders_saved_outputs_record_once(saved_before):
+    """Once the account's folder is its own: the run's folder and the
+    folders on the way pass the account's group through, and its file is
+    read by that group; the mark names the account, and a later look leaves
+    its folders as they are."""
+    from utk_curio.backend.app.datasets.install import media_grants
+
+    assert media_grants.open_saved_outputs(wait=0) is True
+
+    media, kept = saved_before.parents[1], saved_before.parents[0]
+    for path, mode in ((media, 0o710), (kept, 0o710), (saved_before, 0o710), (saved_before / "frame.txt", 0o640)):
+        assert _owner_and_mode(path) == (ACCOUNT_41, ACCOUNT_41, mode), path
+    assert _accounts_in_the_mark() == ["41"]
+    os.chmod(saved_before, 0o700)
+    assert media_grants.open_saved_outputs(wait=0) is True
+    assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o700)
+
+
+def test_the_start_opens_nothing_until_the_sandboxs_start_hands_the_folders_over(tmp_path, monkeypatch, caplog):
+    """While the account's folder is still the execution account's, the
+    start waits, as long as it is given, then leaves its folders as they
+    are, writes no mark, and names the account in the log."""
+    from utk_curio.backend.app.common.user_storage import curio_root
+    from utk_curio.backend.app.datasets.install import media_grants
+
+    execution = _deployed(tmp_path, monkeypatch)
+    run = _saved(tmp_path, "41", RUN, execution)
+    ticks = iter(range(100))
+    waited = []
+
+    with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+        assert media_grants.open_saved_outputs(
+            wait=3, look_every=1, clock=lambda: next(ticks), sleep=waited.append,
+        ) is False
+
+    assert waited == [1, 1]
+    assert _owner_and_mode(run) == (*execution, 0o700)
+    assert _owner_and_mode(run / "frame.txt") == (*execution, 0o600)
+    assert not (curio_root() / media_grants.MARK).exists()
+    assert "account(s) 41 record" in caplog.text and media_grants.NOT_HANDED_OVER in caplog.text, caplog.text
+
+
+def test_a_left_account_does_not_keep_anothers_saved_outputs_closed(saved_before, tmp_path, caplog):
+    """An account whose folder the sandbox's start left the execution
+    account's waits, named in the log, while the account whose folder is its
+    own has its runs' folders opened at once, and the mark names it alone."""
+    import pwd
+
+    from utk_curio.backend.app.datasets.install import media_grants
+
+    entry = pwd.getpwnam(EXEC_USER)
+    execution = (entry.pw_uid, entry.pw_gid)
+    left = _saved(tmp_path, "42", OTHER_RUN, execution)
+
+    with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+        assert media_grants.open_saved_outputs(wait=0) is False
+
+    assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    assert _owner_and_mode(saved_before / "frame.txt") == (ACCOUNT_41, ACCOUNT_41, 0o640)
+    assert _owner_and_mode(left) == (*execution, 0o700)
+    assert _owner_and_mode(left / "frame.txt") == (*execution, 0o600)
+    assert _accounts_in_the_mark() == ["41"]
+    assert "account(s) 42 record" in caplog.text, caplog.text
+
+
+class _App:
+    """What the kept outputs' sweep asks of the app: a context to run in."""
+
+    def app_context(self):
+        return contextlib.nullcontext()
+
+
+def test_a_later_sweep_opens_an_account_handed_over_after_the_start(tmp_path, monkeypatch):
+    """An account whose folder the sandbox's start hands over after the
+    backend's start looked waits for the kept outputs' sweep, whose next
+    round opens its runs' folders to the editors it invited."""
+    from utk_curio.backend.app.datasets.install import media_grants
+    from utk_curio.backend.app.runs import kept
+
+    execution = _deployed(tmp_path, monkeypatch)
+    run = _saved(tmp_path, "41", RUN, execution)
+    assert media_grants.open_saved_outputs(wait=0) is False
+    assert _owner_and_mode(run) == (*execution, 0o700)
+
+    # The sandbox's start hands the account's folder over, as its pass does.
+    _own(tmp_path / "exec-scratch" / "users" / "41", RUN, (ACCOUNT_41, ACCOUNT_41))
+    rounds = []
+
+    class Timer:
+        def __init__(self, seconds, function):
+            rounds.append((seconds, function))
+            self.daemon = False
+
+        def start(self):
+            pass
+
+    for sweep in ("prune_quietly", "sweep_store_quietly", "sweep_kept_media_quietly"):
+        monkeypatch.setattr(kept, sweep, lambda: None)
+    monkeypatch.setattr(kept, "_prune_timer", None)
+    monkeypatch.setattr(kept.threading, "Timer", Timer)
+
+    # The scheduler starts only outside the test rig. The flag also picks the
+    # state folder (``curio_root``), so it is off only while the scheduler
+    # starts: the sweep's round looks, and the mark is read, in the state
+    # folder the account's record was written to.
+    with monkeypatch.context() as starting:
+        starting.setattr("utk_curio.backend.config._is_testing", lambda: False)
+        kept.start_prune_scheduler(_App())
+    rounds[0][1]()
+
+    assert _owner_and_mode(run) == (ACCOUNT_41, ACCOUNT_41, 0o710)
+    assert _owner_and_mode(run / "frame.txt") == (ACCOUNT_41, ACCOUNT_41, 0o640)
+    assert _accounts_in_the_mark() == ["41"]
+
+
+def test_a_sweep_names_no_account_while_the_starts_look_still_looks(tmp_path, monkeypatch, caplog):
+    """While the start's look still runs, looking every few seconds for the
+    accounts the sandbox's start hands over, a round of the kept outputs'
+    sweep does not look, and names no account that waits in the log; once
+    that look is over, a round looks again and names each account that still
+    waits, with why."""
+    import threading
+
+    from utk_curio.backend.app.datasets.install import media_grants
+
+    execution = _deployed(tmp_path, monkeypatch)
+    run = _saved(tmp_path, "41", RUN, execution)
+    over = threading.Event()
+    starts_look = threading.Thread(target=over.wait, name="the start's look", daemon=True)
+    starts_look.start()
+    monkeypatch.setattr(media_grants, "_thread", starts_look)
+    looks = []
+    look = media_grants._look
+
+    def looking():
+        looks.append(starts_look.is_alive())
+        return look()
+
+    monkeypatch.setattr(media_grants, "_look", looking)
+
+    try:
+        with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+            media_grants.open_saved_outputs_quietly()
+    finally:
+        over.set()
+        starts_look.join()
+
+    assert looks == [], "a round looked while the start's look still looked"
+    assert "account(s) 41 record" not in caplog.text, caplog.text
+    assert _owner_and_mode(run) == (*execution, 0o700)
+
+    with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+        media_grants.open_saved_outputs_quietly()
+
+    assert looks == [False], "a round did not look once the start's look was over"
+    assert "account(s) 41 record" in caplog.text and media_grants.NOT_HANDED_OVER in caplog.text, caplog.text

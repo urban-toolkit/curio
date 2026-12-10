@@ -87,7 +87,7 @@ def dashboard(client, user_and_token, survey, monkeypatch):
     video = next(row for row in survey if row["kind"] == "video")
     envelopes = {"photos.parquet": _frame([survey[0], video]), "aside.parquet": _frame([survey[1]])}
     monkeypatch.setattr(services, "_dashboard_envelope_reader",
-                        lambda _saved_path_of: lambda filename: envelopes[filename])
+                        lambda _saved_path_of, *, account: lambda filename: envelopes[filename])
     loaded = services.load_shared_project
 
     def load(project_id, **kwargs):

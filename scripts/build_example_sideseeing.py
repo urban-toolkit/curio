@@ -116,12 +116,13 @@ def _install(placed: list[Path]):
 
 
 def probe_video_at_its_url(provider, relpath: str) -> dict:
-    """What ``probe.probe_video`` reads of the file *relpath*, with PyAV
-    opening it at its URL in the bucket, in the one format its first bytes
-    say it is, as the probe opens a file on disk."""
+    """What ``probe.probe_video`` reads of the file *relpath*
+    (``sandbox/reads/media.py``), with PyAV opening it at its URL in the
+    bucket, in the one format its first bytes say it is, as the probe opens
+    a file on disk."""
     import av
 
-    from utk_curio.backend.app.discovery.application import probe
+    from utk_curio.sandbox.reads import media as probe
 
     head = provider.open(relpath, byte_range=(0, 32)).read()
     reader = probe.KIND_READERS["video"].get(probe.sniff(head) or "")

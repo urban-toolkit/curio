@@ -6,8 +6,10 @@ the user database are world-readable, an isolated child can still open
 socket, no ptrace, no escape. seccomp does not help, because reading a file is
 exactly what a data node legitimately does.
 
-So this module answers one question: **can the execution user read the things it
-must not?** (Three trees are asked the opposite, whether it could write them:
+So this module answers one question: **can node code read the things it must
+not?**, asked of the execution user and, where each account runs as a system
+account of its own, of every one of those accounts (:func:`accounts_could`).
+(Three trees are asked the opposite, whether it could write them:
 users' node libraries, :func:`audit_node_overlays`, Node's packages,
 :func:`audit_node_packages`, and the model weights ``--model-weights-dir``
 names, :func:`audit_model_weights`, which it must read.) It answers it in two
@@ -25,14 +27,14 @@ parts, split that way on purpose:
     directories the live deployments use, in service of a feature that is off by
     default.
 
-A note on what this cannot fix. The child runs as the same uid as every other
-child, so this is a boundary between *node code and the host*, not between two
-Curio users' node code. Two users' nodes running concurrently can reach each
-other's scratch directories only if the mode bits allow it, which is why scratch
-directories are 0700 and owned by the execution user; but they are the same
-user, so a determined node could still find a sibling's directory. Session
-scoping in the parent is what keeps artifacts apart, and that is not something a
-child can reach at all.
+Between two Curio accounts' node code, the system keeps them apart where each
+account runs as a system account of its own (``accounts.py``): with fork
+isolation and an execution account, a run switches to its account's uid, with
+the execution account's group, and its folders, its scratch directory among
+them, are that account's: no other account's run lists or writes them, and
+only the runs of the editors it invited read in its media folder, by name.
+Which stored outputs a run may read is the parent's to decide, and no child
+reaches that at all.
 """
 
 import glob
@@ -42,7 +44,7 @@ import sys
 
 from utk_curio.sandbox.isolation import exec_folders
 
-# Paths the execution user must not be able to read, relative to the launch
+# Paths node code must not be able to read, relative to the launch
 # directory. Each is (relative path, "why it matters") so a log line or a test
 # failure explains itself. A ``*`` in a path stands for every folder there
 # (``expand``).
@@ -87,7 +89,8 @@ DIRECTORY_MODE = 0o700
 FILE_MODE = 0o600
 
 # Node's packages, the opposite case: a JavaScript node imports them as the
-# execution user, so it must read them, and must never write them, where a
+# system account of its run's account, so it must read them, and must never
+# write them, where a
 # module it changed or added would run in every later JavaScript run, and in
 # the backend's own Node, which runs as root. A pip install keeps them in
 # ``.curio/nodejs`` (relative to the launch directory); the sandbox's
@@ -119,8 +122,42 @@ def can_access(path_stat, *, uid, gid, write=False):
     return bool(mode & other)
 
 
-def describe_exposure(path, path_stat, *, uid, gid, reason):
-    """Return a warning sentence when *uid* can read *path*, else None."""
+def accounts_could(path_stat, *, execution_gid, write=False):
+    """Why a run of one of Curio's accounts could read (or, with *write*,
+    write) something with these stat results, where each account runs as a
+    system account of its own (``accounts.py``) and every run carries the
+    execution account's group, *execution_gid*; None when none could.
+
+    Asked of a uid of the accounts' range that owns nothing there: a uid of
+    the range that owns it may give itself any right, a group of the range is
+    one an account's runs and the runs of the editors it invited carry, and
+    the execution group is on every run. Pure, as :func:`can_access` is.
+    """
+    from utk_curio.sandbox.isolation.accounts import in_range
+
+    if in_range(path_stat.st_uid):
+        return f"is owned by uid {path_stat.st_uid}, the system account of one of Curio's accounts"
+    if write:
+        group, other, done = stat_module.S_IWGRP, stat_module.S_IWOTH, "written"
+    else:
+        group, other, done = stat_module.S_IRGRP, stat_module.S_IROTH, "read"
+    if path_stat.st_mode & group:
+        if in_range(path_stat.st_gid):
+            return f"can be {done} by its group {path_stat.st_gid}, the group of one of Curio's accounts"
+        if path_stat.st_gid == execution_gid:
+            return f"can be {done} by its group {path_stat.st_gid}, the execution account's, which every run carries"
+    if path_stat.st_mode & other:
+        return f"can be {done} by every account"
+    return None
+
+
+def describe_exposure(path, path_stat, *, uid, gid, reason, account_group):
+    """Return a warning sentence when *uid* can read *path*, else None.
+
+    *account_group*, which every caller names, is the execution account's
+    group where each account runs as a system account of its own
+    (:func:`accounts_group`), None anywhere else. With it, also when a run of
+    one of Curio's accounts could (:func:`accounts_could`)."""
     if uid == 0:
         return (
             f"the execution user is root, so it can read {path} ({reason}) "
@@ -133,6 +170,13 @@ def describe_exposure(path, path_stat, *, uid, gid, reason):
             f"able to open it directly. Mode is "
             f"{stat_module.filemode(path_stat.st_mode)}."
         )
+    if account_group is not None:
+        why = accounts_could(path_stat, execution_gid=account_group)
+        if why:
+            return (
+                f"{path} ({reason}) {why}, and no account's system account may read it. "
+                f"Mode is {stat_module.filemode(path_stat.st_mode)}."
+            )
     return None
 
 
@@ -148,12 +192,16 @@ def expand(launch_dir, relative):
     )
 
 
-def audit(launch_dir, *, uid, gid, paths=SENSITIVE_PATHS):
+def audit(launch_dir, *, uid, gid, paths=SENSITIVE_PATHS, account_group):
     """Report every sensitive path the execution user can still read.
 
     Returns a list of sentences, empty when nothing is exposed. Missing paths
     are skipped rather than reported: a fresh workspace has no ``instance/``
     yet, and warning about a directory that does not exist would be noise.
+    *account_group*, which every caller names, is the execution account's
+    group where each account runs as a system account of its own
+    (:func:`accounts_group`), None anywhere else; with it, every path one of
+    the accounts' runs could read is reported too (:func:`describe_exposure`).
     """
     findings = []
     for pattern, reason in paths:
@@ -164,7 +212,7 @@ def audit(launch_dir, *, uid, gid, paths=SENSITIVE_PATHS):
             except OSError:
                 continue
             finding = describe_exposure(
-                relative, path_stat, uid=uid, gid=gid, reason=reason
+                relative, path_stat, uid=uid, gid=gid, reason=reason, account_group=account_group,
             )
             if finding:
                 findings.append(finding)
@@ -219,13 +267,13 @@ def harden_paths(launch_dir, *, paths=SENSITIVE_PATHS, recurse_files=True):
 
 
 def prepare_scratch_root(shared_data_dir, *, exec_uid=None):
-    """Create the scratch root and make it usable by the execution user.
+    """Create the scratch root and make it usable by node code.
 
-    The per-execution directories inside are 0700 and owned by the execution
-    user (see ``supervisor.make_scratch_dir``); this only has to let that user
-    traverse into the root, hence 0711 rather than 0755. Nothing may *list* the
-    root, so one execution cannot enumerate another's scratch directory by
-    reading the parent.
+    The per-execution directories inside are 0700 and owned by the system
+    account the run switches to (see ``supervisor.make_scratch_dir``); this
+    only has to let node code traverse into the root, hence 0711 rather than
+    0755. Nothing may *list* the root, so one execution cannot enumerate
+    another's scratch directory by reading the parent.
 
     The folders that hold every account's work directory
     (``exec-scratch/users``, 0711) and node libraries (``exec-overlays`` and
@@ -242,7 +290,7 @@ def prepare_scratch_root(shared_data_dir, *, exec_uid=None):
     return exec_folders.prepare_holders(shared_data_dir, account=exec_uid, take=take)
 
 
-def audit_node_overlays(shared_data_dir, *, uid, gid):
+def audit_node_overlays(shared_data_dir, *, uid, gid, account_group):
     """Report every user's node-library tree the execution user could WRITE.
 
     The inverse of :func:`audit`, and deliberately so. Those paths are findings
@@ -254,6 +302,8 @@ def audit_node_overlays(shared_data_dir, *, uid, gid):
 
     ``prepare_user_overlay_dir`` creates them 0755 and does not chown, so this
     only fires if something else made one, or an operator changed it by hand.
+    *account_group* is as :func:`audit` takes it; with it, a tree one of the
+    accounts' runs could write is reported too (:func:`accounts_could`).
     """
     from utk_curio.sandbox.isolation import supervisor
 
@@ -281,7 +331,24 @@ def audit_node_overlays(shared_data_dir, *, uid, gid):
                 f"module there and shadow a real one on every later run. Mode "
                 f"is {stat_module.filemode(path_stat.st_mode)}."
             )
+            continue
+        why = _accounts_could_write(path_stat, account_group)
+        if why:
+            findings.append(
+                f"{target}, on the import path of that account's nodes, {why}, and no account's system "
+                f"account may write there. Mode is {stat_module.filemode(path_stat.st_mode)}."
+            )
     return findings
+
+
+def _accounts_could_write(path_stat, account_group):
+    """Why a run of one of Curio's accounts could write something with these
+    stat results (:func:`accounts_could`), where *account_group*, the
+    execution account's group, says each account runs as a system account of
+    its own; None when none could, or where they do not."""
+    if account_group is None:
+        return None
+    return accounts_could(path_stat, execution_gid=account_group, write=True)
 
 
 def _could_write(path_stat, *, uid, gid):
@@ -377,13 +444,15 @@ def open_node_packages(launch_dir):
 MAX_NAMED_WRITABLE = 20
 
 
-def audit_node_packages(launch_dir, *, uid, gid):
+def audit_node_packages(launch_dir, *, uid, gid, account_group):
     """Report every folder and file of Node's packages the execution user
     could WRITE: a folder, where node code would add a module, or a file,
     where it would change one. The inverse of :func:`audit`, as
     :func:`audit_node_overlays` is: these must stay readable. A finding names
     a path under *launch_dir* relative to it, and a tree's findings past
-    :data:`MAX_NAMED_WRITABLE` are one count."""
+    :data:`MAX_NAMED_WRITABLE` are one count. *account_group* is as
+    :func:`audit` takes it; with it, every one the accounts' runs could
+    write is reported too (:func:`accounts_could`)."""
 
     def shown(path):
         relative = os.path.relpath(path, launch_dir)
@@ -391,17 +460,33 @@ def audit_node_packages(launch_dir, *, uid, gid):
 
     findings = []
     for top in node_package_trees(launch_dir):
-        writable = [(path, path_stat) for path, path_stat in _tree(top) if _could_write(path_stat, uid=uid, gid=gid)]
-        for path, path_stat in writable[:MAX_NAMED_WRITABLE]:
-            findings.append(
-                f"the execution user can write {shown(path)}, one of Node's packages, so node code "
-                f"could change a module every later JavaScript run imports. Mode is "
-                f"{stat_module.filemode(path_stat.st_mode)}."
-            )
+        writable = []
+        for path, path_stat in _tree(top):
+            if _could_write(path_stat, uid=uid, gid=gid):
+                writable.append((path, path_stat, None))
+                continue
+            why = _accounts_could_write(path_stat, account_group)
+            if why:
+                writable.append((path, path_stat, why))
+        for path, path_stat, why in writable[:MAX_NAMED_WRITABLE]:
+            if why is None:
+                findings.append(
+                    f"the execution user can write {shown(path)}, one of Node's packages, so node code "
+                    f"could change a module every later JavaScript run imports. Mode is "
+                    f"{stat_module.filemode(path_stat.st_mode)}."
+                )
+            else:
+                findings.append(
+                    f"{shown(path)}, one of Node's packages, {why}, and no account's system account may "
+                    f"write them. Mode is {stat_module.filemode(path_stat.st_mode)}."
+                )
         if len(writable) > MAX_NAMED_WRITABLE:
             findings.append(
                 f"the execution user can write {len(writable) - MAX_NAMED_WRITABLE} more of "
                 f"Node's packages under {shown(top)}."
+                if account_group is None else
+                f"{len(writable) - MAX_NAMED_WRITABLE} more of Node's packages under {shown(top)} can be "
+                "written by the execution user or by one of the accounts' system accounts."
             )
     return findings
 
@@ -423,7 +508,7 @@ def open_model_weights(weights_dir):
     return {"changed": changed, "failed": failed, "skipped": None}
 
 
-def audit_model_weights(weights_dir, *, uid, gid):
+def audit_model_weights(weights_dir, *, uid, gid, account_group):
     """Report every folder and file of *weights_dir*, the folder
     ``--model-weights-dir`` names, the execution user could WRITE.
 
@@ -433,14 +518,26 @@ def audit_model_weights(weights_dir, *, uid, gid):
     model every account's later runs load. The server downloads them there
     (folders 0755, files 0644, its own); a link is neither followed nor
     reported. An execution user that is root is :func:`audit`'s finding.
+    *account_group* is as :func:`audit` takes it; with it, every one the
+    accounts' runs could write is reported too (:func:`accounts_could`).
     """
     if not weights_dir or uid is None or uid == 0:
         return []
-    return [
-        f"the execution user can write {path}, where isolated nodes read model weights in place: node "
-        f"code could change a model every account runs. Mode is {stat_module.filemode(path_stat.st_mode)}."
-        for path, path_stat in _tree(weights_dir) if _could_write(path_stat, uid=uid, gid=gid)
-    ]
+    findings = []
+    for path, path_stat in _tree(weights_dir):
+        if _could_write(path_stat, uid=uid, gid=gid):
+            findings.append(
+                f"the execution user can write {path}, where isolated nodes read model weights in place: node "
+                f"code could change a model every account runs. Mode is {stat_module.filemode(path_stat.st_mode)}."
+            )
+            continue
+        why = _accounts_could_write(path_stat, account_group)
+        if why:
+            findings.append(
+                f"{path}, where isolated nodes read model weights in place, {why}, and no account's system "
+                f"account may write there. Mode is {stat_module.filemode(path_stat.st_mode)}."
+            )
+    return findings
 
 
 def apply_and_report(launch_dir, shared_data_dir, *, uid, gid, hosted, model_weights_dir=None):
@@ -457,6 +554,13 @@ def apply_and_report(launch_dir, shared_data_dir, *, uid, gid, hosted, model_wei
     could write, or one :func:`prepare_scratch_root` cannot make or give its
     mode and owner. Every run would be refused there. The finding names the
     folder.
+
+    Where each account runs as a system account of its own
+    (:func:`accounts_group`), the start first hands each account's folders
+    to its system account, once, before any run, when the way to them is
+    safe (``account_folders.hand_over_at_start``), and every audit also asks
+    whether a run of one of Curio's accounts could read, or write, what it
+    looks at.
     """
     if uid is None:
         # No execution user configured, so the child runs as the sandbox's own
@@ -487,12 +591,60 @@ def apply_and_report(launch_dir, shared_data_dir, *, uid, gid, hosted, model_wei
             "or can be written by it, and each folder that holds the accounts' work folders or node libraries "
             "is one it can make or open, and give its mode and owner."
         ]
-    findings = audit(launch_dir, uid=uid, gid=gid)
+    group = accounts_group(uid)
+    if group is not None and not unreached:
+        _hand_over_the_accounts_folders(shared_data_dir, uid, group)
+    findings = audit(launch_dir, uid=uid, gid=gid, account_group=group)
     # #332: the node-library trees, Node's packages and the model weights
     # --model-weights-dir names must stay readable, so they are asked the
     # opposite question.
-    findings += audit_node_overlays(shared_data_dir, uid=uid, gid=gid)
-    findings += audit_node_packages(launch_dir, uid=uid, gid=gid)
-    findings += audit_model_weights(model_weights_dir, uid=uid, gid=gid)
+    findings += audit_node_overlays(shared_data_dir, uid=uid, gid=gid, account_group=group)
+    findings += audit_node_packages(launch_dir, uid=uid, gid=gid, account_group=group)
+    findings += audit_model_weights(model_weights_dir, uid=uid, gid=gid, account_group=group)
     findings += unreached
     return findings, bool(findings and hosted) or bool(unreached)
+
+
+#: The system's temporary folders, where node code wrote its temporary files
+#: before each run had a folder of its own: the start's pass removes what the
+#: execution account left at their top (``account_folders.hand_over_at_start``).
+TEMPORARY_FOLDERS = ("/tmp", "/dev/shm")
+
+
+def _hand_over_the_accounts_folders(shared_data_dir, uid, group):
+    """Hand each account's folders to its system account, once, before any
+    run (``account_folders.hand_over_at_start``), as the start whose
+    execution account is *uid*, of the group *group*. Never raises: its
+    lines go to the log, never to the findings, and an account it could not
+    finish has its runs refused until a later start finishes it, unless its
+    folder is the server's own and holds nothing, which the first run or
+    request that opens it hands over."""
+    from utk_curio.sandbox.isolation import account_folders
+
+    try:
+        account_folders.hand_over_at_start(
+            shared_data_dir, execution=(uid, group), temporary_folders=TEMPORARY_FOLDERS,
+        )
+    except Exception as error:  # noqa: BLE001 - the start goes on, and those accounts' runs stay refused
+        print(
+            f"[accounts] the accounts' folders were not handed to their system accounts: "
+            f"{type(error).__name__}: {error}; the next start tries again",
+            file=sys.stderr, flush=True,
+        )
+
+
+def accounts_group(uid):
+    """The execution account's group where each account runs as a system
+    account of its own (``accounts.py``): the start names as its execution
+    user *uid* the account ``CURIO_EXEC_USER`` names, looked up by name, and
+    this server can switch accounts, as ``runner.accounts_apply`` decides for
+    its runs. None anywhere else, where the audits ask only what the
+    execution user could read, or write."""
+    from utk_curio.sandbox.isolation import accounts
+
+    if uid is None or not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return None
+    execution = accounts.execution_account()
+    if execution is None or execution[0] != uid:
+        return None
+    return execution[1]

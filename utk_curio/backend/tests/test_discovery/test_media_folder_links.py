@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from utk_curio.backend.tests._support import folder_links
+from utk_curio.backend.tests._support import folder_links, sandbox_reads
 from utk_curio.backend.tests._support.folder_links import Reached, elsewhere, refused_or_done, snapshot
 
 from .test_acquire import acquire, wait_for
@@ -40,7 +40,12 @@ def _fresh_listings():
 
 @pytest.fixture()
 def confined(app, monkeypatch):
+    """Node code confined as a hosted deployment runs it, each account's as
+    a system account of its own, and each read the backend sends the sandbox
+    made by the sandbox's route in this process
+    (``sandbox_reads.answered_here``); yields the execution account's uid."""
     with folder_links.confined(monkeypatch) as uid:
+        sandbox_reads.answered_here(monkeypatch)
         yield uid
 
 
@@ -308,29 +313,31 @@ def test_a_thumbnail_is_drawn_from_the_checked_file(
     confined, client, user_and_token, shipped_root, tmp_path, monkeypatch,
 ):
     """A thumbnail is drawn from the file that was found and checked: where
-    a link takes the file's name after it was found, the thumbnail is still
-    the file's own, never a drawing of what the link leads to."""
-    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    a link takes the file's name after the read that draws it took the file
+    open, the thumbnail is still the file's own, never a drawing of what the
+    link leads to."""
+    from utk_curio.sandbox import reads
 
     user, token = user_and_token
-    dataset, row = _a_derived_row(client, user, token)
+    _dataset, row = _a_derived_row(client, user, token)
     _png(row["path"], GREEN)
     other = tmp_path / "elsewhere.png"
     _png(other, RED)
     swapped = []
-    cache_dir = media_dirs.media_cache_dir
+    open_held = reads.open_held
 
-    def swap_then_cache_dir(user_key, dataset_id):
-        if dataset_id == dataset["id"] and not swapped:
+    def open_then_swap(path, beneath, *, account=None):
+        fd = open_held(path, beneath, account=account)
+        if not swapped:
             _a_link_in_place_of(row["path"], other)
             swapped.append(row["path"])
-        return cache_dir(user_key, dataset_id)
+        return fd
 
-    monkeypatch.setattr(media_dirs, "media_cache_dir", swap_then_cache_dir)
+    monkeypatch.setattr(reads, "open_held", open_then_swap)
 
     res = client.get(row["thumbnail"], headers=_auth(token))
 
-    assert swapped, "no thumbnail's folder was asked for"
+    assert swapped, "the file was never opened"
     assert (res.status_code, res.mimetype) == (200, "image/jpeg"), res.get_data(as_text=True)[:300]
     assert _tone(res.data) == "green", "the thumbnail is a drawing of what the link leads to"
 
@@ -527,3 +534,38 @@ def test_cached_files_deeper_than_a_walk_goes_are_not_left_out_of_the_caches_siz
 
     with pytest.raises(DownloadTooLarge):
         cache_collection.check_room(KEY, 1)
+
+
+def test_a_cache_whose_size_cannot_be_read_now_takes_no_more_files(confined, monkeypatch):
+    """An account's cached files that fill its cap, whose size's open of its
+    media folder cannot be made now, out of open files, are not read as
+    none: a cache or an add that asks for room is refused with 503, in words
+    that say their size cannot be read now."""
+    import errno
+
+    from utk_curio.backend.app.discovery.application import cache_collection
+    from utk_curio.backend.app.discovery.domain.errors import FolderNotOpenedNow
+    from utk_curio.sandbox.isolation import exec_folders
+
+    cached = _media() / "objects" / COLLECTION
+    cached.mkdir(parents=True)
+    (cached / "0.png").write_bytes(b"x" * 1024)
+    monkeypatch.setenv(cache_collection.ENV_CAP, repr(1024 / 1024**3))
+    scratch = os.path.realpath(exec_folders.scratch_base(os.environ["CURIO_SHARED_DATA"]))
+    failing, real_open_base = [errno.EMFILE], exec_folders.open_base
+
+    def open_base(path, *args, **kwargs):
+        if failing and os.path.realpath(path) == scratch:
+            number = failing.pop()
+            raise OSError(number, os.strerror(number), os.fspath(path))
+        return real_open_base(path, *args, **kwargs)
+
+    monkeypatch.setattr(exec_folders, "open_base", open_base)
+
+    with pytest.raises(FolderNotOpenedNow) as refused:
+        cache_collection.check_room(KEY, 1)
+
+    assert failing == [], "the open of the media folder met no error of an open that cannot be made now"
+    assert (refused.value.status, str(refused.value)) == (
+        503, f"The size of this account's cached files cannot be read now: {os.strerror(errno.EMFILE)}",
+    )

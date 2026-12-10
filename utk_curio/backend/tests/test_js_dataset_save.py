@@ -12,8 +12,8 @@ from __future__ import annotations
 import geopandas as gpd
 import pytest
 
-from utk_curio.sandbox.app.worker import _js_value_to_saveable_frame
 from utk_curio.sandbox.util import parsers
+from utk_curio.sandbox.util.parsers import js_value_to_saveable_frame as _js_value_to_saveable_frame
 
 
 def test_records_list_becomes_dataframe():

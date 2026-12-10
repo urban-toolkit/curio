@@ -11,7 +11,6 @@ Module-level pure functions extracted from :mod:`listing`:
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -306,62 +305,43 @@ def _serialize_parquet_for_export(path: Path) -> tuple[bytes, str, str]:
     sees in the preview, so a GeoDataFrame round-trips to GeoJSON and a plain
     DataFrame to CSV.
 
+    Both are written by the read ``geo.geojson`` (``backend/app/reads.py``,
+    ``kinds.geo_geojson``), which reads the file: by the sandbox, in a
+    process of its own, when isolation is on; a read that cannot be made now
+    raises its refusal, 503 (:func:`_export_of`). One geopandas does not
+    read as geospatial data, such as one with no *active* geometry column,
+    is ordinary tabular data, written as CSV.
+
     Returns ``(payload_bytes, extension, mimetype)``.
     """
-    import pandas as pd
+    geo, payload = _export_of(path)
+    if geo:
+        return payload, ".geojson", "application/geo+json"
+    return payload, ".csv", "text/csv"
 
-    # GeoParquet carries geo metadata; ``gpd.read_parquet`` succeeds only for
-    # geospatial data and decodes the geometry column to real shapely geometries.
-    geo_frame = None
+
+def _export_of(path: Path) -> tuple[bool, bytes]:
+    """``(geo, payload)``: the file the read ``geo.geojson`` writes of the
+    Parquet file at *path*, its GeoJSON when it answers that geopandas reads
+    geospatial data there (*geo*), else its CSV. The folder it is written to
+    is this process's own: one it cannot make, for any reason, is refused as
+    a read that cannot be made now, 503 ``runner-unavailable``
+    (``reads._made_here``), and so is the file when it cannot be opened now
+    to be read back (``reads.made_file_opened_now``)."""
+    import shutil
+    import tempfile
+
+    from utk_curio.backend.app import reads
+
+    with reads._made_here("Could not make a folder for this read"):
+        folder = Path(tempfile.mkdtemp(prefix="curio-export-"))
     try:
-        import geopandas as gpd
-
-        geo_frame = gpd.read_parquet(path)
-    except Exception:  # noqa: BLE001 — not geospatial / no geo metadata
-        geo_frame = None
-
-    from utk_curio.sandbox.util.parsers import restore_parquet_sidecar
-
-    from utk_curio.sandbox.util.codec import active_geometry_name
-
-    # A GeoParquet file can still have no *active* geometry column. There is no
-    # GeoJSON to write in that case (``to_json`` would raise), so treat it as
-    # ordinary tabular data and fall through to the CSV path below.
-    if geo_frame is not None and active_geometry_name(geo_frame) is None:
-        geo_frame = None
-
-    if geo_frame is not None:
-        # Decode JSON-encoded object columns (the <file>.decode.json sidecar) so
-        # list/dict properties export as real values, not double-encoded strings.
-        geo_frame = restore_parquet_sidecar(
-            geo_frame, path, geometry_col=active_geometry_name(geo_frame)
-        )
-        # ``to_json`` serializes feature properties via ``json.dumps``, which
-        # can't natively encode pandas/numpy temporal values (e.g. Timestamp).
-        # Forward ``default=str`` so those fall back to their string form rather
-        # than raising "Object of type Timestamp is not JSON serializable".
-        text = geo_frame.to_json(default=str)
-        # ``to_json`` writes a bare Infinity, -Infinity or NaN for a float
-        # that is not finite, which a strict GeoJSON reader refuses. The file
-        # gets null in its place, as the preview does (``finite_geojson``).
-        # A file without such a token stays as ``to_json`` wrote it.
-        if "Infinity" in text or "NaN" in text:
-            from utk_curio.sandbox.util.parsers import finite_geojson
-
-            text = json.dumps(finite_geojson(text), allow_nan=False)
-        return (
-            text.encode("utf-8"),
-            ".geojson",
-            "application/geo+json",
-        )
-
-    from utk_curio.sandbox.util.exports import write_csv
-
-    # A table Curio stored keeps its index (codec._index_as_stored): its
-    # levels are columns of the CSV, as the preview shows them.
-    frame = pd.read_parquet(path)
-    frame = restore_parquet_sidecar(frame, path)
-    return write_csv(frame).encode("utf-8"), ".csv", "text/csv"
+        target = folder / "export"
+        answer = reads.read("geo.geojson", [path], into=target)
+        with reads.made_file_opened_now():
+            return bool(isinstance(answer, dict) and answer.get("geo")), target.read_bytes()
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _download_extension(path: Path, fmt: str | None) -> str:

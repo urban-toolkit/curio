@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import shutil
@@ -9,6 +10,7 @@ import shutil
 from flask import Blueprint, g, jsonify, request, send_file
 
 from utk_curio.common.sent_files import folder_removed_once_open
+from utk_curio.sandbox.reads import ReadRefused
 
 from utk_curio.backend.app.datasets.schemas.requests import (
     normalize_live_outputs_list,
@@ -34,8 +36,12 @@ def _map_catalog_errors(fn):
     """Translate service-layer exceptions into JSON error responses.
 
     Centralizes the mapping every catalog route shares: catalog/project errors
-    carry their own status (default 400); a missing dataflow is 404. Applied
-    below ``require_auth`` so auth failures are not swallowed here.
+    carry their own status (default 400); a missing dataflow is 404; a read
+    refused 503, one that cannot be made now (``reads.ReadRefused``), an
+    import's read inbox folder or copies, and an Export's folder, its
+    GeoJSON's read and its zip opened to be sent among them, is 503 in its
+    words.
+    Applied below ``require_auth`` so auth failures are not swallowed here.
     """
 
     @functools.wraps(fn)
@@ -46,6 +52,10 @@ def _map_catalog_errors(fn):
             return _error(str(exc), getattr(exc, "status", 400))
         except NotFoundError:
             return _error("Dataflow not found", 404)
+        except ReadRefused as exc:
+            if exc.status != 503:
+                raise
+            return _error(str(exc), 503)
 
     return wrapper
 
@@ -169,7 +179,11 @@ def download_dataset(dataset_id: str):
         )
     # A zip of a dataset's parts is written for this download alone, in a
     # folder of its own (``cleanup``), which goes as soon as the response
-    # holds the zip open. A dataset's own file has no such folder.
+    # holds the zip open. A dataset's own file has no such folder. The zip
+    # is what a read made: one that cannot be opened now is refused 503
+    # (``reads.made_file_opened_now``); a dataset's own file opens as it is.
+    from utk_curio.backend.app import reads
+
     cleanup = target.get("cleanup")
 
     def remove() -> None:
@@ -177,12 +191,13 @@ def download_dataset(dataset_id: str):
             shutil.rmtree(cleanup, ignore_errors=True)
 
     try:
-        response = send_file(
-            target["path"],
-            as_attachment=True,
-            download_name=target["download_name"],
-            mimetype=target.get("mimetype"),
-        )
+        with reads.made_file_opened_now() if cleanup else contextlib.nullcontext():
+            response = send_file(
+                target["path"],
+                as_attachment=True,
+                download_name=target["download_name"],
+                mimetype=target.get("mimetype"),
+            )
     except Exception:
         remove()
         raise

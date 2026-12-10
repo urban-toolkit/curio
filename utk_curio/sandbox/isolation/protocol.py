@@ -51,6 +51,12 @@ class ProtocolError(ValueError):
 #   {"kind": "none"}                       no input wired to this node
 #   {"kind": "null"}
 #   {"kind": "bool"|"int"|"float"|"str", "value": ...}
+#   {"kind": "saved-scalar", "file": "in_0.json",
+#    "as": "bool"|"int"|"float"|"str"|"null", "part": bool, "name": id}
+#                                      a dataflow's saved scalar output, the
+#                                      JSON its file holds ({"value": ...} for
+#                                      a bundle's part), which only the child
+#                                      parses
 #   {"kind": "json", "file": "in_0.json"}                       list or dict
 #   {"kind": "json", "file": "in_0.json", "stored": true,
 #    "refs": [spec | null, ...]}       an input's stored list or dict, read as
@@ -496,7 +502,7 @@ def build_exec_request(
     the in-process path runs with that cwd, so running elsewhere silently broke
     every such node with "No such file or directory". Writes are still bounded
     by permissions, not by cwd -- the launch tree is root-owned and the child
-    has dropped to the execution user.
+    has dropped to its account's system account.
 
     ``overlay_dir`` is the calling user's node-library directory (#332). It is
     prepended to the child's ``sys.path`` AFTER the fork, so one user's install
@@ -556,9 +562,10 @@ def build_read_request(*, kind, inputs, options, scratch_dir, work_dir=None, lim
     *limits* names, *wall_timeout* as its deadline, *work_dir* the folder it
     runs in. ``child.main`` finds ``read`` and makes the read in place of a
     node's run: the read's *kind*, its *inputs* as staged in *scratch_dir*
-    (the input specs above, and ``{"kind": "staged-file", "file": ...}``
-    for a file staged with the files read beside it), and its *options*,
-    plain JSON."""
+    (the input specs above, ``{"kind": "staged-file", "file": ...}`` for a
+    file staged with the files read beside it, and ``{"kind": "held-file",
+    "held": ...}`` for a file the read takes open, its place among the
+    descriptors the request is sent with), and its *options*, plain JSON."""
     return {
         "read": {"kind": kind, "inputs": list(inputs), "options": dict(options or {})},
         "scratch_dir": str(scratch_dir),

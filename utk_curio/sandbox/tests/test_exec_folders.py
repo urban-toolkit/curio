@@ -12,6 +12,8 @@ import io
 import os
 import re
 import stat
+import threading
+import time
 
 import pytest
 
@@ -539,6 +541,106 @@ def test_a_work_folder_at_its_mode_is_not_given_it_again(tmp_path, monkeypatch):
     os.chmod(work, 0o755)
     with pytest.raises(OSError, match=re.escape(f"cannot set the mode of {work}")):
         exec_folders.prepare_account(work)
+
+
+@pytest.mark.parametrize("ends", ["it-returns", "it-raises"])
+def test_a_preparation_keeps_no_lock_of_its_account_once_it_ends(tmp_path, monkeypatch, ends):
+    """A run's preparation of an account's folders holds the account's lock
+    while it lays them out, and once it ends, by its return or by a raise,
+    the sandbox keeps nothing of that lock for the account."""
+    scratch = exec_folders.prepare_holders(tmp_path / "curio" / "data")
+    work = os.path.join(scratch, "users", "75")
+    laid_out = exec_folders.users_folder
+    held = []
+
+    def users_folder(*args, **kwargs):
+        held.append("75" in exec_folders._PREPARING)
+        if ends == "it-raises":
+            raise OSError(errno.EIO, "Input/output error")
+        return laid_out(*args, **kwargs)
+
+    monkeypatch.setattr(exec_folders, "users_folder", users_folder)
+
+    if ends == "it-raises":
+        with pytest.raises(OSError, match="Input/output error"):
+            exec_folders.prepare_account(work)
+    else:
+        assert exec_folders.prepare_account(work) == work
+
+    assert held == [True], "the preparation did not hold its account's lock while it laid out the folders"
+    assert "75" not in exec_folders._PREPARING, "the account's lock is kept after its preparation ended"
+
+
+def test_a_third_preparation_of_an_account_waits_while_the_second_lays_out_its_folders(tmp_path, monkeypatch):
+    """Three preparations of one account's folders: the second waits while
+    the first lays them out, and the third, which comes once the first has
+    ended, waits while the second lays them out, so no two lay them out at
+    once. The account's entry stays while one of them is under way, and goes
+    once the last has ended."""
+    scratch = exec_folders.prepare_holders(tmp_path / "curio" / "data")
+    work = os.path.join(scratch, "users", "76")
+    laid_out = exec_folders.users_folder
+    names = ("first", "second", "third")
+    inside = {name: threading.Event() for name in names}
+    go_on = {name: threading.Event() for name in names}
+    who = threading.local()
+    ended = {}
+    wait, pause = 15.0, 0.5
+
+    def users_folder(*args, **kwargs):
+        inside[who.name].set()
+        go_on[who.name].wait(wait)
+        return laid_out(*args, **kwargs)
+
+    def prepare(name):
+        who.name = name
+        try:
+            ended[name] = exec_folders.prepare_account(work)
+        except Exception as error:  # noqa: BLE001 - the test reports it
+            ended[name] = error
+
+    def two_under_way():
+        entry = exec_folders._PREPARING.get("76")
+        return entry is not None and entry[1] == 2
+
+    def until(check):
+        end = time.monotonic() + wait
+        while not check() and time.monotonic() < end:
+            time.sleep(0.01)
+        return check()
+
+    monkeypatch.setattr(exec_folders, "users_folder", users_folder)
+    threads = {name: threading.Thread(target=prepare, args=(name,), daemon=True) for name in names}
+    try:
+        threads["first"].start()
+        assert inside["first"].wait(wait), f"the first preparation never laid out the folders: {ended}"
+        threads["second"].start()
+        assert until(two_under_way), "the second preparation never came to wait for the account's lock"
+        assert not inside["second"].wait(pause), "the second preparation laid out the folders while the first did"
+
+        go_on["first"].set()
+        threads["first"].join(wait)
+        assert not threads["first"].is_alive(), "the first preparation has not ended"
+        assert inside["second"].wait(wait), f"the second preparation never laid out the folders: {ended}"
+        threads["third"].start()
+        assert until(lambda: two_under_way() or inside["third"].is_set()), (
+            "the third preparation never came to the account's lock"
+        )
+        assert not inside["third"].wait(pause), "the third preparation laid out the folders while the second did"
+        assert "76" in exec_folders._PREPARING, "the account's entry went while its second preparation was under way"
+
+        go_on["second"].set()
+        assert inside["third"].wait(wait), f"the third preparation never laid out the folders: {ended}"
+        go_on["third"].set()
+    finally:
+        for name in names:
+            go_on[name].set()
+        for thread in threads.values():
+            if thread.ident is not None:
+                thread.join(wait)
+
+    assert ended == {name: work for name in names}, ended
+    assert "76" not in exec_folders._PREPARING, "the account's lock is kept after its last preparation ended"
 
 
 def test_a_take_removes_a_file_of_several_names_whoever_its_owner(tree):
@@ -1105,6 +1207,7 @@ def test_nodes_home_holds_a_link_to_each_extension_in_folders_of_the_account(tmp
     duckdb-wasm looks, in folders of the account's, 0700, and it goes once
     the run is over."""
     from utk_curio.sandbox.app import worker
+    from utk_curio.sandbox.isolation import supervisor
     from utk_curio.sandbox.util import node_runtime
 
     extensions = tmp_path / "extensions"
@@ -1115,7 +1218,10 @@ def test_nodes_home_holds_a_link_to_each_extension_in_folders_of_the_account(tmp
     shared.mkdir(parents=True)
     monkeypatch.setenv("CURIO_SHARED_DATA", str(shared))
     monkeypatch.setattr(node_runtime, "duckdb_extensions_dir", lambda: extensions)
-    account = (os.getuid(), os.getgid())
+    # This process's own account, in the shape worker._node_account gives.
+    account = {
+        "uid": os.getuid(), "gid": os.getgid(), "groups": [os.getgid()], "nproc": supervisor.DEFAULT_LIMITS["nproc"],
+    }
 
     parts = (".duckdb", "extensions", "extensions.duckdb.org", "v1.4.0", "linux_amd64")
     with worker._node_home(account) as home:
@@ -1125,7 +1231,7 @@ def test_nodes_home_holds_a_link_to_each_extension_in_folders_of_the_account(tmp
         led_to = os.readlink(link)
 
     assert os.path.realpath(os.path.dirname(home)) == os.path.realpath(tmp_path / ".curio" / "exec-scratch")
-    assert held == [(0o700, account[0])] * len(folders)
+    assert held == [(0o700, account["uid"])] * len(folders)
     assert led_to == os.path.abspath(wasm)
     assert not os.path.lexists(home)
 

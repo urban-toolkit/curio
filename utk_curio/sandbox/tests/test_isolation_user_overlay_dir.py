@@ -145,6 +145,22 @@ class TestPreparingIt(unittest.TestCase):
             os.umask(previous)
         self.assertEqual(set(modes.values()), {oct(0o755)}, modes)
 
+    def test_a_link_in_its_place_is_not_followed_and_what_it_leads_to_keeps_its_mode(self):
+        """Its mode is set through a descriptor of the folder itself, opened
+        without following a link: where a link stands in the folder's place,
+        what the link leads to keeps its mode."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = supervisor.user_overlay_dir(os.path.join(tmp, "data"), "7")
+            os.makedirs(os.path.dirname(path))
+            elsewhere = os.path.join(tmp, "elsewhere")
+            os.mkdir(elsewhere, 0o700)
+            os.symlink(elsewhere, path)
+            supervisor.prepare_user_overlay_dir(path)
+            self.assertTrue(os.path.islink(path))
+            self.assertEqual(oct(stat.S_IMODE(os.stat(elsewhere).st_mode)), oct(0o700))
+
 
 class TestTheBackendAndTheSandboxAgree(unittest.TestCase):
     """The backend writes this tree and the sandbox reads it, in two processes
@@ -227,7 +243,7 @@ class TestTheHardeningAuditAsksTheOppositeQuestion(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store, _ = self._tree(tmp)
             self.assertEqual(
-                hardening.audit_node_overlays(store, uid=12345, gid=12345), [],
+                hardening.audit_node_overlays(store, uid=12345, gid=12345, account_group=None), [],
             )
 
     @posix_only
@@ -239,7 +255,7 @@ class TestTheHardeningAuditAsksTheOppositeQuestion(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store, path = self._tree(tmp)
             os.chmod(path, 0o777)
-            findings = hardening.audit_node_overlays(store, uid=12345, gid=12345)
+            findings = hardening.audit_node_overlays(store, uid=12345, gid=12345, account_group=None)
             self.assertEqual(len(findings), 1, findings)
             self.assertIn("shadow", findings[0])
 
@@ -254,7 +270,7 @@ class TestTheHardeningAuditAsksTheOppositeQuestion(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store, path = self._tree(tmp)
             findings = hardening.audit_node_overlays(
-                store, uid=os.stat(path).st_uid, gid=None,
+                store, uid=os.stat(path).st_uid, gid=None, account_group=None,
             )
             self.assertEqual(len(findings), 1, findings)
 
@@ -266,7 +282,7 @@ class TestTheHardeningAuditAsksTheOppositeQuestion(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(
                 hardening.audit_node_overlays(
-                    os.path.join(tmp, "data"), uid=12345, gid=12345,
+                    os.path.join(tmp, "data"), uid=12345, gid=12345, account_group=None,
                 ),
                 [],
             )

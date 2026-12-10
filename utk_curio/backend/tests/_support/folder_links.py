@@ -1,8 +1,8 @@
 """Links in the folders node code writes, for the tests that check the
-server follows none of them: node code confined as the execution account,
-the owner changes and second names the server makes, recorded by the file
-or folder they reached, and what a folder holds, read without following a
-link."""
+server follows none of them: node code confined as a hosted deployment runs
+it, each account's as a system account of its own, the owner changes and
+second names the server makes, recorded by the file or folder they reached,
+and what a folder holds, read without following a link."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ import os
 import pwd
 import stat
 
-#: The account node code runs as in these tests.
+#: The execution account of these tests, with which each account's node code
+#: runs as a system account of its own.
 EXEC_USER = "curio-exec"
 
 #: Its uid where this system has no such account.
@@ -27,11 +28,15 @@ ELSEWHERE_BYTES = b"elsewhere"
 
 @contextlib.contextmanager
 def confined(monkeypatch):
-    """Node code confined as :data:`EXEC_USER` under fork isolation, as a
-    hosted deployment runs it, with the shared data folder the test's
-    (``CURIO_SHARED_DATA``); yields the account's uid. Folders are made with
+    """Node code confined under fork isolation with the execution account
+    :data:`EXEC_USER`, as a hosted deployment runs it, each account's as a
+    system account of its own, with the shared data folder the test's
+    (``CURIO_SHARED_DATA``); yields the execution account's uid. Folders are made with
     the umask ``022`` meanwhile, and the folders above the shared data
-    folder that the test made written by no account but their owner.
+    folder that the test made written by no account but their owner. The
+    start's pass is over, as on a deployment once its first start handed
+    every account's folder over (:func:`_the_pass_over`), so a request hands
+    over a folder of the server's own that a test made, as it finds it.
 
     Where this process cannot hand files to another account, it is made to
     think it can, so it still tries and :class:`Reached` records each try."""
@@ -48,14 +53,36 @@ def confined(monkeypatch):
         if getattr(os, name)() != 0:
             monkeypatch.setattr(os, name, lambda: 0)
     previous = os.umask(0o022)
+    written = None
     try:
         shared = os.environ["CURIO_SHARED_DATA"]
         for folder in (shared, os.path.dirname(shared)):
             mode = stat.S_IMODE(os.lstat(folder).st_mode)
             os.chmod(folder, mode & ~0o022)
+        written = _the_pass_over(shared)
         yield uid
     finally:
         os.umask(previous)
+        if written is not None:
+            with contextlib.suppress(FileNotFoundError):  # the test took it away
+                os.unlink(written)
+
+
+def _the_pass_over(shared):
+    """The mark of the start's pass (``account_folders.MARK``) in
+    ``exec-scratch``, beside the shared data folder *shared*, written when
+    it is not there: its path when this wrote it, None when it was there."""
+    from utk_curio.sandbox.isolation import account_folders, exec_folders
+
+    scratch = exec_folders.scratch_base(shared)
+    os.makedirs(scratch, exist_ok=True)
+    mark = os.path.join(scratch, account_folders.MARK)
+    try:
+        with open(mark, "x", encoding="utf-8") as handle:
+            handle.write("{}\n")
+    except FileExistsError:
+        return None
+    return mark
 
 
 def elsewhere(root, name="elsewhere"):

@@ -78,7 +78,7 @@ def _sent(handle, mimetype: str, cache_seconds: int, name: str):
 
 
 def _serve(service, dataset_id: str, file_id: str, variant: str, *, kept: str | None = None):
-    found = media.locate(service, dataset_id, file_id, kept=kept)
+    found = media.locate(service, dataset_id, file_id, kept=kept, to_draw=variant != "original")
     if variant == "original":
         handle, mimetype = media.original(found)
         return _served(handle, mimetype, name=found.row.relpath)
@@ -146,7 +146,7 @@ def signed_media(token: str):
     user = _user_by_id(claims.get("u")) if claims.get("u") is not None else None
     service = DiscoveryService(claims["k"], user=user, dataflow_id=claims.get("df"))
     with visitor_copies.serving_visitor(claims.get("v")):
-        found = media.locate(service, claims["d"], claims["f"], kept=claims.get("kept"))
+        found = media.locate(service, claims["d"], claims["f"], kept=claims.get("kept"), to_draw=variant != "original")
         if variant != "original":
             return _served(media.thumbnail(service, found, variant=variant), "image/jpeg", cache_seconds=0)
         handle, mimetype = media.original(found)

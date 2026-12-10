@@ -69,6 +69,25 @@ def names_outputs(value) -> bool:
     return is_outputs_wrapper(value) and any(is_ref(item) for item in value["data"])
 
 
+def wrapper_refs(value):
+    """What a node's one input whose output is stored as *value* reads
+    beside it: None for a value that is no ``outputs`` wrapper
+    (:func:`is_outputs_wrapper`); else ``{"refs", "rasters"}``: the output
+    each element names (:func:`ref_name`), None for one the wrapper holds
+    itself, or no refs at all for a wrapper that names none
+    (:func:`names_outputs`), and whether an element it holds itself holds
+    a Python node's raster (:func:`python_rasters`). The sandbox server
+    tells it without holding a large wrapper's value
+    (``staging._wrapper_refs``, through the read ``json.wrapper``)."""
+    if not is_outputs_wrapper(value):
+        return None
+    data = value["data"]
+    return {
+        "refs": [ref_name(item) if is_ref(item) else None for item in data] if names_outputs(value) else [],
+        "rasters": any(not is_ref(item) and bool(python_rasters(item)) for item in data),
+    }
+
+
 def keep_layer_identity(value, envelope):
     """A layer an Autark node handed on keeps its name, its layer type and the
     workspace it is in, a table's and a raster's alike.
@@ -102,17 +121,16 @@ def keep_layer_identity(value, envelope):
 
 def _in_declared_crs(value, envelope):
     """*value*, a frame read from *envelope*, in the coordinate system its
-    FeatureCollection names, when it has none of its own. Set in place, so the
-    frame keeps its ``metadata``; an unknown name leaves the rows without one."""
+    FeatureCollection names by its authority code, when it has none of its
+    own (``geo_open.in_authority_crs``). Set in place, so the frame keeps its
+    ``metadata``; an unknown name leaves the rows without one."""
+    from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util.codec import is_geospatial_frame
     from utk_curio.sandbox.util.input_layers import _crs_named_by
 
     declared = _crs_named_by(envelope.get("data"))
     if declared and is_geospatial_frame(value) and value.crs is None:
-        try:
-            value.set_crs(declared, inplace=True)
-        except Exception:  # noqa: BLE001  (an unknown CRS name: the rows are read without one)
-            pass
+        geo_open.in_authority_crs(value, declared, inplace=True)
     return value
 
 

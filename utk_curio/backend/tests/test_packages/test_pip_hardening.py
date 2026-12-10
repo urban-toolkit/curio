@@ -13,8 +13,10 @@ Two mitigations, cheapest first:
   and costs one flag. The fallback stays, because a dependency with no wheel for
   the platform must still install.
 * **Drop privileges for the build that remains.** When an execution user is
-  configured, the sdist build runs as that account under resource limits rather
-  than as the backend.
+  configured and the backend can switch accounts, the sdist build runs under
+  resource limits as another account than the backend's: where node code runs
+  confined, the system account of the account it is for, or for none the one a
+  build no account asked for runs as; anywhere else, the execution account.
 
 No seccomp: pip legitimately needs network and fork. This is a uid and rlimit
 boundary, not a syscall one, and it is worth being precise about that.
@@ -22,7 +24,6 @@ boundary, not a syscall one, and it is worth being precise about that.
 from __future__ import annotations
 
 import os
-import sys
 
 import pytest
 
@@ -89,8 +90,14 @@ class TestWheelsArePreferred:
         assert len(calls) <= 2
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX privilege model")
 class TestTheBuildDropsPrivileges:
+    @pytest.fixture(autouse=True)
+    def runs_on_posix(self):
+        """Each test here runs on POSIX, where a build can switch accounts:
+        anywhere else it fails, never skips."""
+        if os.name != "posix":
+            pytest.fail("POSIX privilege model")
+
     def test_it_runs_as_the_execution_user_when_one_is_configured(
         self, runs, tmp_path, monkeypatch,
     ):
@@ -122,9 +129,10 @@ class TestTheBuildDropsPrivileges:
 
 
 def _confined_holding_the_backends_own(monkeypatch, node_code_runs_as) -> tuple[str, ...]:
-    """From then on, node code runs confined as the execution account 4242,
-    and this process holds every variable node code's environment leaves
-    out, whose names it returns."""
+    """From then on, node code runs confined with the execution account
+    4242, each account's as a system account of its own, and this process
+    holds every variable node code's environment leaves out, whose names it
+    returns."""
     monkeypatch.setenv("CURIO_EXEC_USER", "curio-exec")
     monkeypatch.setattr(pip_runner, "_resolve_exec_uid", lambda user: 4242)
     monkeypatch.setattr(pip_runner, "_resolve_exec_gid", lambda user: 4242)
@@ -144,16 +152,17 @@ class TestTheImportCheckRunsAsNodeCode:
     def test_where_node_code_runs_confined_it_runs_as_node_code_does(
         self, runs, tmp_path, monkeypatch, node_code_runs_as,
     ):
-        """Started as pip is, as the execution account, with node code's
-        environment, as node code starts."""
+        """Started as pip is, as the system account of the account it is
+        for, with node code's environment, as node code starts."""
         withheld = _confined_holding_the_backends_own(monkeypatch, node_code_runs_as)
 
-        pip_runner.import_failures_in(["humanize"], str(tmp_path), self.INTERPRETER)
+        with pip_runner.for_account("41"):
+            pip_runner.import_failures_in(["humanize"], str(tmp_path), self.INTERPRETER)
 
         assert runs, "the check never ran"
         for cmd, kwargs in runs:
             bounds = bounded_exec.bounds_of(cmd)
-            assert bounds is not None and bounds.get("drop") == [4242, 4242], cmd[:2]
+            assert bounds is not None and bounds.get("drop") == [2_000_041, 2_000_041], cmd[:2]
             assert bounded_exec.command_of(cmd)[:2] == [self.INTERPRETER, "-c"]
             env = kwargs["env"]
             assert [name for name in withheld if name in env] == []
@@ -260,3 +269,66 @@ class TestPipRunsAsNodeCode:
         assert {k: v for k, v in dry_run["env"].items() if k != "PYTHONPATH"} \
             == {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
         assert install.get("env") is None and build.get("env") is None
+
+
+class TestTheRunsKeepToTheAccountsProcesses:
+    """Where node code runs confined, pip's dry run, its install, the build
+    the install falls back to and the import check after them each start
+    under the limit on the processes of the account they run as, the one
+    that account's runs share (``CURIO_EXEC_NPROC``), as an isolated child
+    of the account and its Node start under it. A setup.py or a library's
+    import-time code then starts no more processes than the account's runs
+    may."""
+
+    INTERPRETER = "/opt/node-code/bin/python"
+
+    def test_where_node_code_runs_confined_each_run_starts_under_the_accounts_process_limit(
+        self, tmp_path, monkeypatch, node_code_runs_as,
+    ):
+        import resource
+
+        monkeypatch.setenv("CURIO_EXEC_NPROC", "1234")
+        _confined_holding_the_backends_own(monkeypatch, node_code_runs_as)
+        commands: list[list[str]] = []
+
+        def _run(cmd, **kwargs):
+            commands.append(list(cmd))
+            if "--dry-run" in cmd:
+                return _Result(stdout='{"install": []}')
+            if "--only-binary=:all:" in cmd:
+                return _Result(returncode=1, stdout=_NO_WHEEL)
+            return _Result()
+
+        monkeypatch.setattr(pip_runner.subprocess, "run", _run)
+
+        pip_runner._resolved_in_front({"obscure-lib": ""}, str(tmp_path))
+        pip_runner._install_to_target({"obscure-lib": ""}, str(tmp_path), None)
+        pip_runner.import_failures_in(["humanize"], str(tmp_path), self.INTERPRETER)
+
+        kinds = sorted({
+            "check" if bounded_exec.command_of(cmd)[:2] == [self.INTERPRETER, "-c"]
+            else "dry run" if "--dry-run" in cmd
+            else "install" if "--only-binary=:all:" in cmd
+            else "build"
+            for cmd in commands
+        })
+        assert kinds == ["build", "check", "dry run", "install"], kinds
+        for cmd in commands:
+            bounds = bounded_exec.bounds_of(cmd)
+            assert bounds is not None, f"started with no bounds: {cmd[:3]}"
+            assert [resource.RLIMIT_NPROC, 1234] in bounds["rlimits"], (
+                f"{bounded_exec.command_of(cmd)[:3]} starts without the limit on its account's processes: {bounds}"
+            )
+
+    def test_with_no_execution_account_no_process_limit_is_set(self, runs, tmp_path, node_code_runs_as):
+        """A launch on a person's own computer: the limit would count every
+        process of that person, so pip starts under none."""
+        import resource
+
+        node_code_runs_as(None)
+
+        pip_runner.install_python_deps_to_target({"humanize": ""}, str(tmp_path))
+
+        bounds = bounded_exec.bounds_of(runs[0][0])
+        assert bounds is not None and bounds["rlimits"], bounds
+        assert [pair for pair in bounds["rlimits"] if pair[0] == resource.RLIMIT_NPROC] == [], bounds

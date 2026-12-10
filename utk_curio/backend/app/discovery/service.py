@@ -224,6 +224,7 @@ class DiscoveryService:
             find_by_content=self._find_by_content,
         )
         self._storage_acquire = StorageAcquire(
+            user=user,
             user_key=self.user_key,
             storage_for=self._storage_for,
             install_path=self._install_path,
@@ -231,6 +232,7 @@ class DiscoveryService:
             find_held=self._find_held,
         )
         self._service_acquire = ServiceAcquire(
+            user=user,
             user_key=self.user_key,
             service_for=self._service_for,
             install_bytes=self._install_bytes,

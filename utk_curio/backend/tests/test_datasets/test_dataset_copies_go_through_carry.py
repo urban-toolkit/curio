@@ -399,6 +399,10 @@ ELSEWHERE = {
     ("packages/repositories/staging.py", "stage_artifact"): Site(
         {"shutil.copyfile": 1}, "an uploaded package's file, into its staging", NOT_A_DATASET,
     ),
+    ("reads.py", "_copy_unfollowed"): Site(
+        {"shutil.copyfileobj": 1}, "a file a read takes, opened without following a link, into the read inbox, "
+        "which goes once the read is made", NOT_A_DATASET,
+    ),
     ("reads.py", "_read_here"): Site(
         {"shutil.copyfileobj": 1}, "the file a read made, into the file its caller asked for", NOT_A_DATASET,
     ),

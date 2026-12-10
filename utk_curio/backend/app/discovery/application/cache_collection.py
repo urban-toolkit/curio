@@ -43,11 +43,12 @@ from typing import Any, Callable
 
 from utk_curio.backend.app.common.file_locks import exclusive_lock, interprocess_lock, is_held
 from utk_curio.backend.app.common.safe_paths import PathTraversalError, is_within
-from utk_curio.backend.app.discovery.application import probe as probing
 from utk_curio.backend.app.discovery.domain.errors import (
     CapabilityUnsupported,
     DiscoveryError,
     DownloadTooLarge,
+    FolderBeingHandedOver,
+    FolderNotOpenedNow,
 )
 from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
@@ -93,9 +94,26 @@ def cached_name(file_id: str, ext: str) -> str:
 def objects_dir(user_key: str, dataset_id: str, *, create: bool = True) -> Path:
     """The folder of a collection's cached files, by path, as a node's run
     names it; with *create* made first, by descriptor
-    (``media_dirs.media_folder``)."""
+    (``media_dirs.media_folder``), but in the folder of an account the
+    server's start has not handed to its system account yet
+    (``exec_folders.NotHandedOver``), where nothing is made: no run of the
+    account runs until the start hands it over, for a run's preparation
+    (``exec_folders.prepare_account_work``) is refused there as this is:
+    by ``exec_folders.settle_account_folder`` in a folder of another owner,
+    and by ``exec_folders._account_folder_in`` in one of the server's own
+    that holds anything while the start's pass is not over. An open on the
+    way that cannot be made now (``reads.cannot_open_now``: out of open
+    files among them) raises its ``OSError`` as it met it
+    (``test_an_open_on_the_way_that_cannot_be_made_now_counts_0_cached_files_and_raises_for_a_runs_folder``),
+    and a node's run then gets none of its collections
+    (``exec_collections.resolve_exec_collections``)."""
+    from utk_curio.sandbox.isolation import exec_folders
+
     if create:
-        media_dirs.media_folder(user_key, "objects", dataset_id, create=True).close()
+        try:
+            media_dirs.media_folder(user_key, "objects", dataset_id, create=True).close()
+        except exec_folders.NotHandedOver:
+            pass  # its runs are refused until the start hands its folder over
     return media_dirs.media_work_root(user_key) / "objects" / dataset_id
 
 
@@ -123,11 +141,23 @@ def cached_count(user_key: str, dataset_id: str) -> tuple[int, int]:
     left out. Both are 0 when the folder is not there, or is not reached
     without following a link. Of a folder that holds more than
     :data:`CACHED_ENTRIES` entries, the files among the first
-    :data:`CACHED_ENTRIES` entries read count."""
+    :data:`CACHED_ENTRIES` entries read count. While the account's folder is
+    not its own yet, the server's start not having handed it over, it
+    raises :class:`FolderBeingHandedOver` (503), in words that say so,
+    rather than count its files as none. Both are 0, though, when an open on
+    the way cannot be made now (``reads.cannot_open_now``: out of open files
+    among them), whether or not the folder was handed over
+    (``test_an_open_on_the_way_that_cannot_be_made_now_counts_0_cached_files_and_raises_for_a_runs_folder``):
+    the collection's panel reads them (``service.collection_status``), and a
+    cache it then offers skips each file it finds cached (:func:`_cache`)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
         folder = media_dirs.media_folder(user_key, "objects", dataset_id)
+    except exec_folders.NotHandedOver:
+        raise FolderBeingHandedOver(
+            f"This collection's files cannot be read now: {media_dirs.HANDING_OVER}."
+        ) from None
     except (OSError, ValueError):  # no folder of its cached files
         return 0, 0
     count = total = 0
@@ -145,11 +175,20 @@ def used_bytes(user_key: str) -> int | None:
     (``exec_folders.walk``). A file still being fetched (a ``.part``) counts
     in its cache's pending bytes instead (:func:`check_room`). None when
     they hold more than :data:`CACHED_ENTRIES` entries, the most it reads,
-    or a folder more than ``exec_folders.DEPTH`` folders deep."""
+    or a folder more than ``exec_folders.DEPTH`` folders deep. A folder
+    not handed to its system account yet, and an open on the way that cannot
+    be made now, are refused with 503 (:func:`reaching`) rather than read as
+    no cached files, since :func:`check_room` decides on what this reads
+    (``test_the_size_of_the_cached_files_of_an_account_not_handed_over_yet_answers_503``,
+    ``test_a_cache_whose_size_cannot_be_read_now_takes_no_more_files``).
+    A folder below ``objects`` that cannot be opened, and ``objects`` or a
+    folder below it that cannot be listed, are left out of what it reads,
+    with what is in them (``exec_folders.walk``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     try:
-        objects = media_dirs.media_folder(user_key, "objects")
+        with reaching(user_key, "The size of this account's cached files cannot be read now"):
+            objects = media_dirs.media_folder(user_key, "objects")
     except (OSError, ValueError):  # no cached files
         return 0
     budget = [CACHED_ENTRIES]
@@ -169,8 +208,14 @@ def check_room(user_key: str, needed: int, *, caching: str | None = None) -> Non
     key of a cache or an add that holds its lock (the collection it writes,
     :func:`writing`, or an add's own, :func:`room_for`), *needed* becomes what
     it holds, in the same step, so two started together, in one process or in
-    two, cannot both pass. A cache whose size is not read whole
-    (:func:`used_bytes`) has no room.
+    two, cannot both pass. A cache that holds more than
+    :data:`CACHED_ENTRIES` entries, the most :func:`used_bytes` reads, or a
+    folder more than ``exec_folders.DEPTH`` folders deep, has no room
+    (``test_a_cache_its_size_does_not_read_whole_takes_no_more_files``,
+    ``test_cached_files_deeper_than_a_walk_goes_are_not_left_out_of_the_caches_size``).
+    A folder of its files that cannot be opened or listed is left out of
+    its size, with what is in it (``exec_folders.walk``), and its room is
+    decided on the files read.
     """
     cap = cap_bytes()
     with _room_held(user_key):
@@ -221,6 +266,39 @@ def check_sizes(rows) -> None:
     )
 
 
+@contextmanager
+def reaching(user_key: str, refused: str):
+    """A block that reaches *user_key*'s media folder, or a folder in it
+    (``media_dirs.media_folder``), for what *refused* names: a cache of a
+    collection's files, an add of a service's images, or the read of the
+    size of the account's cached files (:func:`used_bytes`). While the
+    account's folder is not its own yet, the server's start not having
+    handed it over (``exec_folders.NotHandedOver``), it is refused in words
+    that start with *refused* and say an account's files are not ready yet
+    (:class:`FolderBeingHandedOver`). An error of an open on the way that
+    cannot be made now (``reads.cannot_open_now``: out of open files or
+    memory among them), the look that tells whether the folder was handed
+    over among them, tells nothing of the folder: the hand-over is looked
+    at again first (``media_dirs.handed_over``), and told in those words
+    when that look finds the folder not handed over; else it is refused
+    with 503, in words that say it cannot be made now and name no folder
+    (:class:`FolderNotOpenedNow`). Any other error is raised as it is."""
+    from utk_curio.backend.app import reads
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        yield
+    except exec_folders.NotHandedOver:
+        raise FolderBeingHandedOver(f"{refused}: {media_dirs.HANDING_OVER}.") from None
+    except OSError as exc:
+        unopened = reads.cannot_open_now(exc)
+        if unopened is None:
+            raise
+        if not media_dirs.handed_over(user_key):
+            raise FolderBeingHandedOver(f"{refused}: {media_dirs.HANDING_OVER}.") from exc
+        raise FolderNotOpenedNow(f"{refused}: {unopened.strerror or os.strerror(unopened.errno)}") from exc
+
+
 def cache(
     user_key: str,
     dataset: dict[str, Any],
@@ -244,7 +322,12 @@ def cache(
     for recordings), for the Data Catalog to keep.
 
     A bucket this deployment mounts is read in place, so nothing of it is
-    cached, also while its mount is down (``bucket_mount_sources``).
+    cached, also while its mount is down (``bucket_mount_sources``). While
+    the account's folder is not its own yet, the server's start not having
+    handed it over, nothing is fetched, and it raises
+    :class:`FolderBeingHandedOver`, in words that say so; and so, with
+    :class:`FolderNotOpenedNow`, while an open on the way to the folder
+    cannot be made now (:func:`reaching`).
     """
     from utk_curio.backend.app.discovery.application import bucket_mount_sources
 
@@ -278,7 +361,9 @@ def _cache(user_key, dataset, provider, *, items, progress, cancelled, describe)
     # The collection's folder, open while the cache runs: each file is made
     # in it, handed to the node that reads it before a byte is written, and
     # put in place, by descriptor, following no link.
-    with media_dirs.media_folder(user_key, "objects", dataset["id"], create=True) as target:
+    with reaching(user_key, "These files cannot be cached now"):
+        target = media_dirs.media_folder(user_key, "objects", dataset["id"], create=True)
+    with target:
         _drop_parts(target)
         todo = []
         for row in index[["file_id", "relpath", "ext", "bytes"]].itertuples(index=False):
@@ -570,25 +655,48 @@ def details_index(user_key: str, dataset: dict[str, Any]) -> Path | None:
 def _read_cached_details(user_key: str, dataset: dict[str, Any], describe=None) -> None:
     """Read the details of the cached videos and recordings that the index a
     cache writes (:func:`details_index`) lacks, those an earlier cache copied
-    among them, and write them into it. A file that cannot be read says why in
-    its row's ``probe_error``. *describe* then gets the collection as written
-    and what its block says of its files, as indexing a folder counts it
+    among them, and write them into it. Each cached file that is whole, a
+    regular file of the collection's folder looked up by descriptor without
+    following a link (:func:`_whole`), is read by the read
+    ``collection.probe``, a batch at a time, from the file the read takes
+    open (``index_collection.described``); one that is not there, not whole
+    or not opened so is left for a later cache. A file whose read ended
+    without a result, stopped or failed, says why in its row's
+    ``probe_error``, with isolation on as with it off
+    (``reads.ended_without_a_result``, ``test_media_reads.py``'s
+    ``test_a_cached_file_whose_read_ends_without_a_result_says_why``); one
+    whose read could not be made now (``reads.not_made_now``), not started
+    or not confined, or its file or its result not opened now, is left for
+    a later cache too. Each
+    read is made for *user_key*'s account, the hosted guests' for the shared
+    guest account's cache (``exec_collections.read_account``).
+    *describe* then gets the collection as written and what its block says
+    of its files, as indexing a folder counts it
     (``index_collection.collection_block``)."""
     import logging
+
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.discovery.application import index_collection
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
 
     try:
         into = details_index(user_key, dataset)
         if into is None:
             return
         found = {}
-        rows = list(_unread(_index_columns(into, _READ)))
-        folder = _cached_files_folder(user_key, dataset["id"]) if rows else None
-        if folder is not None:
-            with folder:
-                for row in rows:
-                    details = _probe_cached(folder, row)
-                    if details is not None:
-                        found[row.file_id] = details
+        account = read_account(user_key)
+        rows = [row for row in _unread(_index_columns(into, _READ)) if _whole(user_key, dataset["id"], row)]
+        for start in range(0, len(rows), index_collection.PROBE_BATCH):
+            batch = rows[start:start + index_collection.PROBE_BATCH]
+            described = index_collection.described(
+                [_held_cached(user_key, dataset["id"], row) for row in batch],
+                [row.kind for row in batch], sizes=[int(row.bytes) for row in batch], account=account,
+            )
+            for row, details in zip(batch, described):
+                if reads.ended_without_a_result(details):
+                    details = {"probe_error": f"its details could not be read: {details}"[:200]}
+                if isinstance(details, dict):
+                    found[row.file_id] = details
         record_details(str(into), found)
         if found and describe is not None:
             written = dict(dataset, path=str(into))
@@ -599,33 +707,22 @@ def _read_cached_details(user_key: str, dataset: dict[str, Any], describe=None) 
         )
 
 
-def _cached_files_folder(user_key: str, dataset_id: str):
-    """The folder of a collection's cached files, open by descriptor
-    (``media_dirs.media_folder``); None when it is not there or is not
-    reached without following a link."""
-    from utk_curio.sandbox.isolation import exec_folders
-
-    try:
-        return media_dirs.media_folder(user_key, "objects", dataset_id)
-    except (FileNotFoundError, exec_folders.LinkRefused, PathTraversalError):
-        return None
+def _whole(user_key: str, dataset_id: str, row) -> bool:
+    """Whether the cached file of *row* is in the collection's folder as a
+    regular file of the row's size, looked up by descriptor without
+    following a link (``media_dirs.media_file_status``)."""
+    status = media_dirs.media_file_status(user_key, "objects", dataset_id, cached_name(row.file_id, row.ext))
+    return status is not None and status.st_size == int(row.bytes)
 
 
-def _probe_cached(folder, row) -> dict[str, Any] | None:
-    """What the cached file of *row* in the folder *folder* says of itself
-    (``probe.probe``), read from the file opened by descriptor
-    (``exec_folders.Folder.open_fd``) when it is whole; None when it is not
-    there, not whole, or not a file the server opens."""
-    from utk_curio.sandbox.isolation import exec_folders
+def _held_cached(user_key: str, dataset_id: str, row):
+    """The cached file of *row*, as the read that describes it takes it open
+    (``media_dirs.media_file_beneath``): reached by descriptor, following no
+    link."""
+    from utk_curio.backend.app import reads
 
-    try:
-        handle = folder.open_file(cached_name(row.file_id, row.ext))
-    except (FileNotFoundError, exec_folders.LinkRefused, exec_folders.NotARegularFile):
-        return None
-    with handle:
-        if os.fstat(handle.fileno()).st_size != int(row.bytes):
-            return None
-        return probing.probe(row.kind, handle)
+    name = cached_name(row.file_id, row.ext)
+    return reads.held_file(*media_dirs.media_file_beneath(user_key, "objects", dataset_id, name))
 
 
 def _index_columns(path, columns):
@@ -664,24 +761,21 @@ def record_details(index_path: str, details: dict[str, dict[str, Any]]) -> None:
     """Write *details* (``{file_id: what probing its file found}``) into a
     collection's index, filling only what the index lacks: a time a file's
     path or a metadata table gave stays. New columns go before ``bytes``, as
-    an index of a folder has them. The file is replaced whole, as GeoParquet
-    when it was one and with its mode, so a reader sees the old index or the
-    new one."""
+    an index of a folder has them. The file is replaced whole, with its mode,
+    so a reader sees the old index or the new one: as GeoParquet when it was
+    one, read and written as a table, its geometry the bytes it held and its
+    ``geo`` key as it was written."""
     if not details:
         return
     import pandas as pd
+    import pyarrow as pa
     import pyarrow.parquet as pq
 
     from utk_curio.backend.app.discovery.application.index_collection import TRAILING_COLUMNS
 
     path = Path(index_path)
-    geo = b"geo" in (pq.read_schema(path).metadata or {})
-    if geo:
-        import geopandas as gpd
-
-        frame = gpd.read_parquet(path)
-    else:
-        frame = pd.read_parquet(path)
+    geo = (pq.read_schema(path).metadata or {}).get(b"geo")
+    frame = pd.read_parquet(path)
     found = pd.DataFrame.from_dict(details, orient="index")
     added = []
     for column in found.columns:
@@ -696,8 +790,9 @@ def record_details(index_path: str, details: dict[str, dict[str, Any]]) -> None:
         frame = frame[[c for c in frame.columns if c not in last] + last]
     part = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
     try:
-        if geo:
-            frame.to_parquet(part)
+        if geo is not None:
+            table = pa.Table.from_pandas(frame, preserve_index=None)
+            pq.write_table(table.replace_schema_metadata({**(table.schema.metadata or {}), b"geo": geo}), part)
         else:
             frame.to_parquet(part, index=False)
         shutil.copymode(path, part)

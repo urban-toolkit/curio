@@ -15,6 +15,9 @@
 //
 // The result is written as a single stdout line with a unique prefix so Python
 // can extract it without a temp file.  All other stdout lines are user output.
+// The line holds the run's logs first, then its value or its error, each as
+// JSON of its own, so Python reads the logs and keeps a list or dict value as
+// the JSON written here, without parsing it (worker._js_result).
 
 if (typeof self === 'undefined') globalThis.self = globalThis;
 
@@ -54,7 +57,7 @@ const missingLayerMessage = (slot, layer, names) => {
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 // A frame as a JavaScript node gets one (js_inputs.to_js_value): a GeoDataFrame
 // as a FeatureCollection, a DataFrame as its rows, which the sandbox reads
-// back as frames (worker._js_value_to_saveable_frame).
+// back as frames (parsers.js_value_to_saveable_frame).
 const isFrameValue = (value) => (isPlainObject(value) && value.type === 'FeatureCollection')
   || (Array.isArray(value) && value.length > 0 && value.every(isPlainObject));
 // The layers of a dict of frames, as a Python node returns one: each frame it
@@ -123,6 +126,11 @@ const curio_layer = (value, layer, slot = 0) => {
 // tables of its input here by name (autkDataCompile.ts inputTablesFrom).
 const __inputs = __INPUTS_JSON__;
 const __RESULT_PREFIX = '__CURIO_JSON_RESULT__';
+// The result line: {"success":...,"logs":[...],"value":...} or, for a run
+// that failed, its "error" in the value's place. Each log is text, whatever
+// the code put in __logs. An undefined value is written as null.
+const __resultLine = (outcome, text) => __RESULT_PREFIX + '{"success":' + (outcome === 'value')
+  + ',"logs":' + JSON.stringify(Array.from(__logs, String)) + ',"' + outcome + '":' + text + '}\n';
 
 (async () => {
 __DYNAMIC_IMPORTS__
@@ -130,12 +138,15 @@ __DYNAMIC_IMPORTS__
     const __result = await (async function(__INPUT_PARAMS__) {
 __USER_CODE__
     })(__INPUT_ARGS__);
+    let __line;
     try {
-      process.stdout.write(__RESULT_PREFIX + JSON.stringify({ success: true, value: __result, logs: __logs }) + '\n', () => process.exit(0));
+      const __text = JSON.stringify(__result);
+      __line = __resultLine('value', __text === undefined ? 'null' : __text);
     } catch (serErr) {
-      process.stdout.write(__RESULT_PREFIX + JSON.stringify({ success: false, error: 'Result not JSON-serializable: ' + serErr.message, logs: __logs }) + '\n', () => process.exit(0));
+      __line = __resultLine('error', JSON.stringify('Result not JSON-serializable: ' + serErr.message));
     }
+    process.stdout.write(__line, () => process.exit(0));
   } catch (e) {
-    process.stdout.write(__RESULT_PREFIX + JSON.stringify({ success: false, error: e.message + '\n' + (e.stack || ''), logs: __logs }) + '\n', () => process.exit(0));
+    process.stdout.write(__resultLine('error', JSON.stringify(e.message + '\n' + (e.stack || ''))), () => process.exit(0));
   }
 })();

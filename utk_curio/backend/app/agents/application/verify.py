@@ -16,9 +16,15 @@ Outcomes are honest data:
   or that the link is a page of a portal whose metadata confirmed its dataset
   though the page itself answered no probe (``linkUnchecked``);
 - ``http-error``: it answered with an error status, which ``httpStatus`` names;
-- ``unreachable``: no answer came, the transport failed;
+- ``unreachable``: no answer came, the transport failed, with ``notMadeNow``
+  because this process could not make its connection now, out of open files
+  or memory or with a socket it holds no longer connected;
 - ``refused``: the egress policy refused the URL (SSRF shapes, schemes), or,
-  with ``budgetSpent``, the probe's budget ran out before the URL answered;
+  with ``budgetSpent``, the probe's budget ran out before the URL answered,
+  or, with ``notMadeNow``, this process could not make the lookup of the
+  URL's host now, or the duplicate of its connection's socket that watches
+  its deadline, out of open files or memory or with a socket it holds no
+  longer connected;
 - ``unverified``: nothing probeable (no URL), stated loudly, never implied.
 
 The probe says who it is and what it takes (:data:`PROBE_HEADERS`), as a
@@ -147,10 +153,19 @@ def verify_endpoint(url: str, *, request_fn=None, resolver=None, budget=None,
         return {"status": "refused", "budgetSpent": True, "detail": _cut(str(exc), _DETAIL_MAX, keys),
                 "checkedAt": _now()}
     except egress.EgressRefused as exc:
-        return {"status": "refused", "detail": _cut(str(exc), _DETAIL_MAX, keys), "checkedAt": _now()}
+        # A lookup, or a connection's watch, this process could not make now
+        # (``not_opened_now``) found nothing of the URL either, and is marked so.
+        unmade = {"notMadeNow": True} if getattr(exc, "not_opened_now", None) is not None else {}
+        return {"status": "refused", **unmade, "detail": _cut(str(exc), _DETAIL_MAX, keys), "checkedAt": _now()}
     except Exception as exc:  # transport: unreachable, never a policy claim
+        from utk_curio.backend.app import reads
+
+        # A connection this process could not make now (``reads.cannot_open_now``)
+        # found nothing of the URL either, and is marked so.
+        unmade = {"notMadeNow": True} if reads.cannot_open_now(exc) is not None else {}
         return {
             "status": UNREACHABLE,
+            **unmade,
             "detail": _cut(str(exc), _DETAIL_MAX, keys),
             "checkedAt": _now(),
         }
@@ -207,11 +222,14 @@ def _refine_with(provider_module):
     *budget*, whose later rows' describes come after the rows' probes; a
     caller with a budget and no allowance gives each probe its own
     (:data:`_PAGE_PROBE_CALLS`). A page that answers no 2xx (it refuses
-    robots, times out, or the allowance is spent) leaves the verdict the
-    metadata gave, with ``linkUnchecked`` saying why, a link no code fetches
-    (:func:`classify_access`), and reads Web page all the same (``webPage``):
-    its link is a page by its URL, unless it names a data file
-    (:func:`_names_a_data_file`), which keeps the metadata's verdict.
+    robots, times out, its probe cannot be made now, or the allowance is
+    spent) leaves the verdict the metadata gave, with ``linkUnchecked``
+    saying why, a link no code fetches (:func:`classify_access`), and reads
+    Web page all the same (``webPage``): its link is a page by its URL,
+    unless it names a data file (:func:`_names_a_data_file`), which keeps
+    the metadata's verdict. That verdict carries no ``notMadeNow``, so the
+    grounding gate keeps it for the run, as it keeps one whose page probe
+    the allowance cut off.
     """
 
     def _refine(url: str, *, request_fn=None, resolver=None, budget=None, page_budget=None,
@@ -510,7 +528,10 @@ def classify_access(observation: dict | None, url: str | None = None) -> dict:
     if status == "refused":
         return {
             "access": ACCESS_UNKNOWN,
-            "why": ("the egress policy refused the URL, so nothing was observed")[:_ACCESS_WHY_MAX],
+            "why": (
+                "the egress policy refused the URL, or the probe could not be made now, "
+                "or the run's calls were spent, so nothing was observed"
+            )[:_ACCESS_WHY_MAX],
         }
     detail = str(obs.get("detail") or "the URL was never checked")
     return {"access": ACCESS_UNKNOWN, "why": detail[:_ACCESS_WHY_MAX]}

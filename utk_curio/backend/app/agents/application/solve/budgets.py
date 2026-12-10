@@ -164,7 +164,9 @@ RUN_EGRESS_CALLS = content._CANDIDATES_MAX_ROWS_PER_LANE * 2
 #: whose link is the dataset's page on its portal is checked itself once the
 #: portal's metadata confirmed the dataset, and the rows' describes come after
 #: the rows' checks. One call a row of a full lane; a row past it keeps the
-#: verdict its metadata gave. The run's total stays bounded, at the two summed.
+#: verdict its metadata gave. The run's total stays bounded, at the two summed,
+#: but for a row probed once more at acquire (``acquire._probed_again``), whose
+#: page check has an allowance of its own (``verify._PAGE_PROBE_CALLS``).
 RUN_PAGE_PROBE_CALLS = content._CANDIDATES_MAX_ROWS_PER_LANE
 
 

@@ -28,8 +28,8 @@ its weights, a parquet's sidecar beside the parquet.
 
 - Placing is atomic (:func:`download_checked`). The bytes go to a file under
   ``.partial/`` on the same file system, are checked, are made readable by
-  every account (an isolated node's execution account reads a hardlink of the
-  file), and are renamed into place. A partial download never sits where a
+  every account (an isolated node reads a hardlink of the file as its
+  account's system account), and are renamed into place. A partial download never sits where a
   reader looks.
 - A download that stops, its connection dropped or its process killed by a
   restart, leaves its partial file, one per file, and the next goes on from
@@ -46,8 +46,8 @@ its weights, a parquet's sidecar beside the parquet.
   (:func:`reporting`): a run on the server shows it on the node.
 - ``<state>/fetched`` is its owner's alone, as the sandbox's isolation leaves
   the shipped model packages' weights (``sandbox/isolation/hardening.py``
-  lists both): an
-  execution account reads a fetched file through the hardlink a run stages.
+  lists both): node code reads a fetched file through the hardlink a run
+  stages.
 - A download first removes the files fetched for other releases, so an
   upgrade does not keep the old ones.
 - A checkout (a clone, the Docker image, CI) has every file and no record, so
@@ -737,7 +737,7 @@ def download_checked(
     *check(result, partial)* says why they are not the file asked for, or
     None: *result* is what came (:class:`Received`), the whole file's bytes
     and sha256 when its status is 200. Then the file is made readable by
-    every account (an isolated node's execution account reads it),
+    every account (an isolated node reads it as its account's system account),
     *before_place* runs when given, and the file is renamed into place. The
     download reports how far it has come (:func:`reporting`), naming *what*
     it downloads, *target*'s name unless given.

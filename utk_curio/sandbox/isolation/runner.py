@@ -1,10 +1,5 @@
 """Top-level entry point for one isolated node execution.
 
-NOT VERIFIED END TO END. The staging and child-logic halves are covered by
-test_isolation_staging.py and test_isolation_child.py on every platform; the
-fork, socket and confinement steps this module drives have never run. See
-``docs/ARCHITECTURE.md`` for the current status.
-
 The sequence, and why it is in this order:
 
 1. Create a private scratch directory on the same filesystem as the artifact
@@ -23,6 +18,7 @@ and what the frontend renders.
 """
 
 import collections
+import contextlib
 import os
 import threading
 
@@ -31,7 +27,7 @@ from utk_curio.sandbox import metrics, run_place
 from utk_curio.sandbox.isolation import protocol, supervisor
 from utk_curio.sandbox.isolation.protocol import ProtocolError
 from utk_curio.sandbox.isolation.supervisor import IsolatedExecutionError
-from utk_curio.sandbox.reads import ReadRefused
+from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, ReadRefused
 from utk_curio.sandbox.util.stored_inputs import NotALiteral, read_bundle
 
 # Per-session import statements, the isolated counterpart of
@@ -79,8 +75,8 @@ def _failure(stderr):
 def _persist_output(descriptor, *, node_type, session_id, exec_uid=None, art_id=None):
     """File the child's output away as *art_id*. Returns its artifact id,
     whose file the Data Catalog links when the output is saved, as in
-    process. With an execution account (*exec_uid*), each file the child
-    wrote becomes the sandbox's own (``staging.persist_output``). A list or
+    process. With an account the child ran as (*exec_uid*), each file the
+    child wrote becomes the sandbox's own (``staging.persist_output``). A list or
     dict that holds more JSON than the sandbox keeps raises
     ``reads.ReadRefused``, in words that name the limit.
 
@@ -207,6 +203,7 @@ def execute_isolated(
     imports_session=None,
     library_keys=None,
     model_weights=None,
+    visitor=False,
 ):
     """Run one node in an isolated child. Returns the standard response dict.
 
@@ -249,21 +246,47 @@ def execute_isolated(
     copied into every run, since a link cannot cross the mount they sit on.
 
     *user_key* switches the child into that user's own work directory instead:
-    persistent, writable, owned by the execution user, and the one place an
-    isolated node may write. Isolated mode only -- in-process execution shares
+    persistent and writable, where relative reads and writes in node code land.
+    Isolated mode only -- in-process execution shares
     the sandbox's privileges anyway, so confining its cwd would buy nothing and
     would change behaviour for every existing dataflow.
+
+    Where each account runs as a system account of its own
+    (:func:`accounts_apply`), the child switches to *user_key*'s
+    (:func:`run_identity`), and works in the ``work`` folder of its
+    account's folder; a run that names no account does not run
+    (:data:`NO_ACCOUNT_WORDS`). A run of the shared guest account that
+    *visitor* says is a hosted guest's switches to the hosted guests' own
+    instead (:func:`visitors_identity`), and works in their folder
+    (``supervisor.prepare_visitors_work_dir``).
     """
+    from utk_curio.sandbox.isolation import accounts
     from utk_curio.sandbox.util import output_files, staging
     from utk_curio.sandbox.util.parsers import _make_id, _shared_data_dir
 
+    try:
+        identity = run_identity(config, user_key, library_keys, visitor=visitor)
+    except accounts.NotAnAccount:
+        return _failure(NO_ACCOUNT_WORDS)
+    visitors = accounts.hosted_guests_run(visitor, user_key)
+    run_uid = identity["uid"] if identity is not None else config.exec_uid
+
     work_dir = launch_dir
     overlay_dir = None
+    account_dir = supervisor.user_work_dir(str(_shared_data_dir()), user_key) if user_key else None
+    if account_dir and identity is not None:
+        try:
+            work_dir = (
+                supervisor.prepare_visitors_work_dir(str(_shared_data_dir()), identity["uid"]) if visitors
+                else supervisor.prepare_account_work_dir(account_dir, identity["uid"])
+            )
+        except OSError as exc:
+            if exc.errno in CANNOT_OPEN_NOW:
+                return _failure(f"This node did not run: its account's folder cannot be prepared now ({exc}).")
+            return _failure(f"This node did not run: its account's folder is not ready for it ({exc}).")
+    elif account_dir:
+        work_dir = supervisor.prepare_user_work_dir(account_dir, exec_uid=config.exec_uid)
     if user_key:
-        work_dir = supervisor.prepare_user_work_dir(
-            supervisor.user_work_dir(str(_shared_data_dir()), user_key),
-            exec_uid=config.exec_uid,
-        )
         # #332: the libraries this user installed. Prepared rather than merely
         # located, so a user who has installed nothing still gets an empty
         # directory instead of the child skipping a path that does not exist.
@@ -284,7 +307,8 @@ def execute_isolated(
     scratch_dir = None
     try:
         scratch_dir = supervisor.make_scratch_dir(
-            str(_shared_data_dir()), exec_uid=config.exec_uid
+            str(_shared_data_dir()), exec_uid=run_uid,
+            exec_gid=identity["gid"] if identity is not None else None,
         )
     except OSError as exc:
         return _failure(f"Could not create a scratch directory for this node: {exc}")
@@ -334,6 +358,8 @@ def execute_isolated(
             secrets=secrets,
             input_slots=input_slots,
         )
+        if identity is not None:
+            request["identity"] = identity
 
         client = supervisor.ZygoteClient(config.socket_path)
         # metrics.slot() is a gauge only; config.slot() is what actually bounds
@@ -379,12 +405,12 @@ def execute_isolated(
         # after it (util/output_files.py).
         art_id = _make_id()
         output_files.keep_named_file(
-            descriptor, scratch_dir, manifest["outputFiles"], art_id, exec_uid=config.exec_uid,
+            descriptor, scratch_dir, manifest["outputFiles"], art_id, exec_uid=run_uid,
         )
         try:
             art_id = _persist_output(
                 descriptor, node_type=node_type, session_id=session_id,
-                exec_uid=config.exec_uid, art_id=art_id,
+                exec_uid=run_uid, art_id=art_id,
             )
         except BaseException:
             output_files.forget_run_output(art_id)
@@ -425,36 +451,67 @@ def execute_isolated(
 READ_MEMORY_MB = 1024
 
 
-def read_limits(config):
-    """The limits of a read's child: the node runs' own, with
-    :data:`READ_MEMORY_MB` as its memory budget."""
+#: The reads whose memory budget is a node run's (``--exec-memory-mb``), not
+#: :data:`READ_MEMORY_MB`: what a node's one input names when it is a dict
+#: that spells ``outputs`` (``json.wrapper``), read for the run it is staged
+#: for, whose own process parses that input at the run's budget, and for the
+#: backend's ask of the same before a run (``/artifacts/wraps``)
+#: (``test_confined_reads.py``'s
+#: ``test_a_python_nodes_input_that_names_outputs_is_read_at_the_runs_budget``).
+RUN_BUDGET_READS = frozenset({"json.wrapper"})
+
+
+def read_limits(config, kind=None):
+    """The limits of a read's child, of the kind *kind*: the node runs' own,
+    with :data:`READ_MEMORY_MB` as its memory budget, or with their own
+    budget for a read of :data:`RUN_BUDGET_READS`."""
+    if kind in RUN_BUDGET_READS:
+        return dict(config.limits)
     return {**config.limits, "memory_mb": READ_MEMORY_MB}
 
 
-def execute_read(request, *, config):
+#: The reads a collection's add makes several at once, those that describe
+#: its files: together they take at most every read slot but one, at least
+#: one, however many adds make them, so with two slots or more they leave one
+#: that they never take, for any other read, a view's among them
+#: (``IsolationConfig.add_slot``,
+#: ``test_confined_reads.py``'s
+#: ``test_a_views_read_is_served_while_adds_reads_hold_the_slots_they_may_take``).
+ADD_READS = frozenset({"collection.probe"})
+
+
+def execute_read(request, *, config, descriptors=()):
     """Make the read *request* asks for (``protocol.build_read_request``) in
     a child of its own, forked by the zygote and confined as a node run is,
-    once a read slot is free. Returns None when the child ended as it should,
-    its result in its scratch directory (``reads.read_result``); else what a
-    read whose child died answers (``reads.READ_DEATH_WORDS``), counted in
-    the monitor as a node run's death is."""
-    from utk_curio.sandbox.reads import READ_DEATH_WORDS
+    once a read slot is free, a read of :data:`ADD_READS` once one of the
+    slots those share is free first, with *descriptors*, the files the read
+    takes open, sent with its request. Returns None when the child ended as
+    it should, its result in its scratch directory (``reads.read_result``);
+    else what a read whose child died answers (``reads.READ_DEATH_WORDS``),
+    or one whose child could not write its result
+    (``child.RESULT_NOT_WRITTEN``, ``reads.RESULT_NOT_WRITTEN_WORDS``),
+    counted in the monitor as a node run's death is."""
+    from utk_curio.sandbox.isolation.child import RESULT_NOT_WRITTEN
+    from utk_curio.sandbox.reads import READ_DEATH_WORDS, RESULT_NOT_WRITTEN_WORDS
 
     client = supervisor.ZygoteClient(config.socket_path)
-    with config.read_slot():
-        exit_code, signal_number, timed_out = client.run(request, wall_timeout=config.wall_timeout)
+    handed = {"descriptors": list(descriptors)} if descriptors else {}
+    with config.add_slot(request["read"]["kind"]), config.read_slot():
+        exit_code, signal_number, timed_out = client.run(
+            request, wall_timeout=config.wall_timeout, **handed,
+        )
     if not (timed_out or exit_code not in (0, None) or signal_number is not None):
         return None
     memory = getattr(client, "memory", None)
-    sentence = supervisor.describe_death(
-        exit_code, signal_number, timed_out, wall_timeout=config.wall_timeout, limits=request["limits"],
-        memory=memory, words=READ_DEATH_WORDS,
-    )
-    metrics.record_child_death(
-        supervisor.classify_child_death(exit_code, signal_number, timed_out, memory=memory),
-        detail=sentence,
-        context={"read": request["read"]["kind"]},
-    )
+    reason = supervisor.classify_child_death(exit_code, signal_number, timed_out, memory=memory)
+    if reason == "exit" and exit_code == RESULT_NOT_WRITTEN:
+        sentence = RESULT_NOT_WRITTEN_WORDS
+    else:
+        sentence = supervisor.describe_death(
+            exit_code, signal_number, timed_out, wall_timeout=config.wall_timeout, limits=request["limits"],
+            memory=memory, words=READ_DEATH_WORDS,
+        )
+    metrics.record_child_death(reason, detail=sentence, context={"read": request["read"]["kind"]})
     return sentence
 
 
@@ -470,11 +527,14 @@ class IsolationConfig:
     """Everything resolved once at sandbox startup for the isolated path."""
 
     def __init__(self, *, socket_path, limits, wall_timeout, exec_uid=None,
-                 parallelism=2, read_parallelism=2):
+                 parallelism=2, read_parallelism=2, exec_gid=None):
         self.socket_path = socket_path
         self.limits = limits
         self.wall_timeout = wall_timeout
         self.exec_uid = exec_uid
+        # The execution account's group, which every run keeps where each
+        # account runs as a system account of its own (accounts.py).
+        self.exec_gid = exec_gid
         # Bounds concurrent children. The real memory ceiling is
         # parallelism * limits['memory_mb'], which is why this is small by
         # default and documented alongside --exec-memory-mb.
@@ -485,6 +545,9 @@ class IsolationConfig:
         # on the other in a cycle.
         self._read_semaphore = threading.BoundedSemaphore(max(1, read_parallelism))
         self.read_parallelism = max(1, read_parallelism)
+        # The read slots an add's reads may take (ADD_READS): every one but
+        # one, so another read never waits for them all to end.
+        self._add_semaphore = threading.BoundedSemaphore(max(1, self.read_parallelism - 1))
 
     def slot(self):
         """Context manager bounding how many children run at once."""
@@ -493,6 +556,14 @@ class IsolationConfig:
     def read_slot(self):
         """Context manager bounding how many reads' children run at once."""
         return _Slot(self._read_semaphore)
+
+    def add_slot(self, kind):
+        """Context manager bounding how many reads of :data:`ADD_READS` run
+        at once, every read slot but one (at least one), for a read of the
+        kind *kind*; for a read of any other kind, nothing. A read takes it
+        before its read slot (:func:`execute_read`), so a read waiting for
+        it holds no read slot."""
+        return _Slot(self._add_semaphore) if kind in ADD_READS else contextlib.nullcontext()
 
     @classmethod
     def from_environment(cls, env=None):
@@ -509,21 +580,24 @@ class IsolationConfig:
         parallelism = _int("CURIO_EXEC_PARALLELISM", _default_parallelism())
         reads = read_parallelism(env)
         # RLIMIT_NPROC is per real UID on Linux, not per process, and every
-        # isolated child runs as the same execution user -- so this number is
-        # a budget the concurrent children SHARE, not one each. At parallelism
-        # 2 nobody noticed; at 8 the 100-user stress run started failing nodes
-        # with "can't start new thread" inside ordinary library code, because
-        # numpy, pyogrio and friends all start threads of their own.
+        # isolated child of one account runs as that account's system account
+        # (accounts.py), so this number is a budget the concurrent children
+        # of an account SHARE, not one each. A budget of one child's allowance
+        # fails nodes with "can't start new thread" inside ordinary library
+        # code once several children run at once, because numpy, pyogrio and
+        # friends all start threads of their own.
         #
         # Scaled with parallelism so each child keeps the allowance it always
         # had. Deliberately not lowered per child instead: a node is allowed
         # its threads, and taking them away would make user code slower rather
         # than the instance safer.
         #
-        # A JavaScript node's Node runs as the same account (worker's
-        # _node_command), so its threads count against the same budget: each
-        # Node slot adds the allowance a child has. So does each read slot,
-        # whose child runs as that account too.
+        # A JavaScript node's Node runs as its account's system account under
+        # the same limit (worker's _node_command), so its threads count against
+        # that account's budget: each Node slot adds the allowance a child has.
+        # So does each read slot, whose child runs as an account too. The
+        # zygote's runs of every account together are held to the same number
+        # by their cgroups, where the server can make them (node_cgroups.Places).
         limits["nproc"] = _int(
             "CURIO_EXEC_NPROC",
             supervisor.DEFAULT_LIMITS["nproc"] * (parallelism + js_parallelism(env) + reads),
@@ -550,6 +624,7 @@ class IsolationConfig:
             exec_uid=_resolve_exec_uid(env.get("CURIO_EXEC_USER")),
             parallelism=parallelism,
             read_parallelism=reads,
+            exec_gid=_resolve_exec_gid(env.get("CURIO_EXEC_USER")),
         )
 
 
@@ -576,3 +651,101 @@ def _resolve_exec_uid(user):
         return pwd.getpwnam(user).pw_uid
     except (ImportError, KeyError):
         return None
+
+
+def _resolve_exec_gid(user):
+    """The group of the configured execution user, or None when not
+    applicable."""
+    if not user:
+        return None
+    try:
+        import pwd
+
+        return pwd.getpwnam(user).pw_gid
+    except (ImportError, KeyError):
+        return None
+
+
+# -- each account's system account ------------------------------------------
+
+#: What a node run that names no account answers where each account runs as
+#: a system account of its own: nothing runs.
+NO_ACCOUNT_WORDS = (
+    "This node did not run: on this server node code runs only for an account, "
+    "and this run names no account."
+)
+
+
+def accounts_apply(config) -> bool:
+    """Whether each run switches to the system account of the account it
+    serves (``accounts.py``): an execution account is set (*config*'s
+    ``exec_uid``), and this server can switch accounts, as its zygote
+    does."""
+    return config.exec_uid is not None and hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def _execution_gid(config):
+    """The execution account's group, from *config*, else from its uid."""
+    if config.exec_gid is not None:
+        return config.exec_gid
+    import pwd
+
+    return pwd.getpwuid(config.exec_uid).pw_gid
+
+
+def run_identity(config, user_key, library_keys=None, *, visitor=False):
+    """What a node run of the account *user_key* switches to, in either
+    language (``accounts.identity``): its uid and gid, the execution
+    account's group, and the group of each account whose files it reads by
+    name, *library_keys* (``supervisor.library_keys``); for a hosted guest's
+    run, which *visitor* marks (``accounts.hosted_guests_run``), the hosted
+    guests' own (:func:`visitors_identity`). None where accounts do not
+    apply (:func:`accounts_apply`). A key that names no account raises
+    ``accounts.NotAnAccount``."""
+    from utk_curio.sandbox.isolation import accounts
+
+    if not accounts_apply(config):
+        return None
+    if accounts.hosted_guests_run(visitor, user_key):
+        return visitors_identity(config)
+    return accounts.identity(
+        user_key, supervisor.library_keys(library_keys, user_key), execution_gid=_execution_gid(config),
+    )
+
+
+def read_identity(config, user_key=None, library_keys=None):
+    """What a read's child switches to: the account *user_key*'s, with the
+    group of each account whose files it reads for it, *library_keys*, left
+    out as a node run's are (:func:`run_identity`); or, for a read that
+    names no account, or a key that names none, ``accounts.NO_ACCOUNT``,
+    with the execution account's group. A read made for a hosted guest,
+    which names the hosted guests' account (``accounts.VISITORS_KEY``),
+    switches to theirs (:func:`visitors_identity`). None where accounts do
+    not apply."""
+    from utk_curio.sandbox.isolation import accounts
+
+    if not accounts_apply(config):
+        return None
+    if user_key == accounts.VISITORS_KEY:
+        return visitors_identity(config)
+    if user_key:
+        try:
+            return run_identity(config, user_key, library_keys)
+        except accounts.NotAnAccount:
+            pass  # read as no account's
+    return accounts.no_account(execution_gid=_execution_gid(config))
+
+
+def visitors_identity(config):
+    """What a hosted guest's run, or a read made for one, switches to
+    (``accounts.visitors``): a run of the shared guest account, in either
+    language, that the backend says is a hosted guest's (``visitor`` of
+    ``/exec`` and ``/execJs``, ``exec_collections.visitors_run``,
+    :func:`run_identity`), and a read that names the hosted guests' account
+    (``accounts.VISITORS_KEY``, :func:`read_identity`). None where accounts
+    do not apply (:func:`accounts_apply`)."""
+    from utk_curio.sandbox.isolation import accounts
+
+    if not accounts_apply(config):
+        return None
+    return accounts.visitors(execution_gid=_execution_gid(config))

@@ -40,6 +40,34 @@ def _discover_exec_user():
     return DEFAULT_EXEC_USER
 
 
+def _name_entries_in_the_accounts_range():
+    """Where each account's node code runs as a system account of its own
+    (``sandbox/isolation/accounts.py``): name, in the launcher's log, each
+    system account and group whose uid or gid is one of that range, read
+    through ``pwd`` and ``grp``. The start goes on."""
+    try:
+        import grp
+        import pwd
+    except ImportError:
+        return  # a platform with no such entries
+    from utk_curio.sandbox.isolation import accounts
+
+    span = f"{accounts.BASE} to {accounts.LAST}"
+    for entry in pwd.getpwall():
+        for kind, number in (("uid", entry.pw_uid), ("gid", entry.pw_gid)):
+            if accounts.in_range(number):
+                log_warning(
+                    f"The system account {entry.pw_name} has {kind} {number}, in the range of ids Curio runs "
+                    f"its accounts' node code with ({span})."
+                )
+    for group in grp.getgrall():
+        if accounts.in_range(group.gr_gid):
+            log_warning(
+                f"The system group {group.gr_name} has gid {group.gr_gid}, in the range of ids Curio runs "
+                f"its accounts' node code with ({span})."
+            )
+
+
 def _why_not_isolated(exec_user, blockers):
     """Why this host cannot isolate node execution."""
     if blockers:
@@ -218,6 +246,9 @@ def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_
     # Always exported, including empty: a discovered account has to reach the
     # sandbox, and an explicit empty value has to survive as "none, deliberately".
     os.environ["CURIO_EXEC_USER"] = exec_user or ""
+    accounts_apply = _accounts_apply(isolation_resolved, exec_user)
+    if accounts_apply:
+        _name_entries_in_the_accounts_range()
     # ``is not None``, unlike the flags around it: 0 is a value an operator can
     # type, and it has to hit the clamp rather than fall through to the default.
     if exec_memory_mb is not None:
@@ -278,7 +309,7 @@ def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_
     # The one way to give it one is the endpoint file.
     _refuse_the_old_llm_variables()
     if llm_endpoint_file:
-        _use_endpoint_file(llm_endpoint_file, deploy=deploy, exec_user=exec_user)
+        _use_endpoint_file(llm_endpoint_file, deploy=deploy, exec_user=exec_user, accounts_apply=accounts_apply)
 
     # The agents' web-search tool. Unset, it uses DuckDuckGo's keyless Instant
     # Answer API (DEFAULT_SEARCH_URL in agents/application/tools.py).
@@ -456,13 +487,24 @@ def _refuse_the_old_llm_variables():
         )
 
 
-def _use_endpoint_file(path, *, deploy, exec_user):
+def _accounts_apply(isolation, exec_user) -> bool:
+    """Whether each account's node code runs as a system account of its own
+    (``sandbox/isolation/accounts.py``): fork isolation, *isolation* as the
+    launcher resolved it, an execution user, and a launch that can switch
+    accounts."""
+    from utk_curio.sandbox.isolation import mode as isolation_mode
+
+    return isolation == isolation_mode.FORK and bool(exec_user) and hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def _use_endpoint_file(path, *, deploy, exec_user, accounts_apply):
     """``--llm-endpoint-file``: check the file, then hand its path, and only its
     path, to the backend (``services.py`` keeps it from every other child).
 
     Under ``--deploy`` the execution user must not be able to read it, as
     ``hardening.SENSITIVE_PATHS`` asks of ``instance/``: a node that could open
-    it would read the key.
+    it would read the key. Where *accounts_apply* (:func:`_accounts_apply`),
+    no account's system account may read it either.
     """
     resolved = Path(path).expanduser().resolve()
     try:
@@ -470,11 +512,15 @@ def _use_endpoint_file(path, *, deploy, exec_user):
     except llm_endpoint.EndpointFileError as exc:
         raise SystemExit(f"Refusing to start: {exc}.") from None
     if deploy and exec_user:
-        _refuse_an_endpoint_file_node_code_can_read(resolved, exec_user)
+        _refuse_an_endpoint_file_node_code_can_read(resolved, exec_user, accounts_apply=accounts_apply)
     os.environ[llm_endpoint.ENDPOINT_FILE_VARIABLE] = str(resolved)
 
 
-def _refuse_an_endpoint_file_node_code_can_read(path, exec_user):
+def _refuse_an_endpoint_file_node_code_can_read(path, exec_user, *, accounts_apply):
+    """Stop the start when node code could read the endpoint file *path*:
+    as the execution user *exec_user*, or, where *accounts_apply*, as the
+    system account of one of Curio's accounts (``hardening.audit``, with
+    the execution account's group)."""
     from utk_curio.sandbox.isolation import hardening
 
     try:
@@ -486,11 +532,13 @@ def _refuse_an_endpoint_file_node_code_can_read(path, exec_user):
             f"Refusing to start: the execution user {exec_user!r} has no account, so "
             f"who can read the LLM endpoint file {path} cannot be checked."
         ) from None
+    group = hardening.accounts_group(account.pw_uid) if accounts_apply else None
     findings = hardening.audit(
         os.sep, uid=account.pw_uid, gid=account.pw_gid,
-        paths=((str(path), "the LLM endpoints' URLs and keys"),),
+        paths=((str(path), "the LLM endpoints' URLs and keys"),), account_group=group,
     )
     if findings:
+        owner = "" if group is None else ", an owner outside the range of ids Curio runs its accounts' node code with"
         raise SystemExit(
-            f"Refusing to start: {findings[0]} Make the file readable by its owner only."
+            f"Refusing to start: {findings[0]} Make the file readable by its owner only{owner}."
         )

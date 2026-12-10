@@ -722,7 +722,7 @@ exactly as a failed preview. Every install pins the entry's digest; invocation
 verify-on-read refuses drift with reinstall guidance. Every invocation appends an audit row
 (sizes and outcomes, never payloads) under `package-backend-ledger/`, archived by the
 operator pruning it; nothing expires it automatically.
-A hosted Curio, where node code runs isolated as an execution account, refuses packages with a
+A hosted Curio, where node code runs isolated, each account's as a system account of its own, refuses packages with a
 backend part: at install, at Apply, in an agent's draft, at a handler's call and at a publish
 to the shared catalog.
 Operator seams: `CURIO_BACKEND_SANDBOX_PYTHON` pins the worker interpreter, and

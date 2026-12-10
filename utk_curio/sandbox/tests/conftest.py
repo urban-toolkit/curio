@@ -315,6 +315,8 @@ def _start_read_zygote(folder, config, *, exec_user=None):
         command.append("--require-seccomp")
     if memory_limit == node_cgroups.CGROUP:
         command += ["--cgroup-memory-mb", str(config.limits["memory_mb"])]
+        if config.limits.get("nproc"):
+            command += ["--cgroup-pids-max", str(config.limits["nproc"])]
     process = subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=None, text=True,
         env=lifecycle.zygote_environment(config.limits, memory_limit=memory_limit), start_new_session=True,
@@ -372,18 +374,19 @@ def read_children(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def read_children_as_the_execution_account(tmp_path_factory, monkeypatch):
-    """:func:`read_children`, whose children run as the execution account,
-    in a folder whose parents that account may pass through. Each of the
-    folder and its parents that others may not pass through gets that right
-    alone, up to the first they already may, and its mode back when the test
-    ends. Fails, never skips, where the suite cannot start them so: the unit
-    job's container can."""
+def read_children_as_no_account(tmp_path_factory, monkeypatch):
+    """:func:`read_children`, whose children, reads that name no account, run
+    as the uid of no account (``accounts.NO_ACCOUNT``) with the execution
+    account's group, in a folder whose parents that uid may pass through.
+    Each of the folder and its parents that others may not pass through gets
+    that right alone, up to the first they already may, and its mode back
+    when the test ends. Fails, never skips, where the suite cannot start them
+    so: the unit job can."""
     import pwd
     import stat
 
     if os.getuid() != 0:
-        pytest.fail("children that run as the execution account need a suite that may change accounts")
+        pytest.fail("children that run as the uid of no account need a suite that may change accounts")
     try:
         pwd.getpwnam(EXEC_ACCOUNT)
     except KeyError:

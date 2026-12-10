@@ -5,7 +5,7 @@ The import's analysis (``analyzer.py``) reads the cells and runs none of them.
 The cells ``analyzer.chart_cells`` names go to the sandbox's ``/exec`` as one
 node's code (:func:`run_code`), under the sign-in of the person who imports,
 so the run gets what a Play of theirs gets: under isolation a forked child
-with seccomp, no network, the execution account, its memory budget and its
+with seccomp, no network, their account's system account, its memory budget and its
 time limit, in the work directory of their account. A Play has no budget of an
 account's in the backend, and neither has this run; the sandbox bounds both
 alike. The backend holds the run's code as the text it sends, and runs none of
@@ -93,13 +93,16 @@ def altair_specs(charts: list[dict], *, user, session_token: str | None) -> dict
     """The Vega-Lite spec of each of *charts* (``analyzer.chart_cells``) that
     draws one, by its cell's index: made in one run of the sandbox's
     ``/exec`` under *session_token*, the sign-in of *user*, who imports, with
-    a Play's time limit. Empty when there are no charts, or when the run
-    gives none."""
+    a Play's time limit, and read back for the account it ran as, *user*'s,
+    or the hosted guests' for a hosted guest. Empty when there are no
+    charts, or when the run gives none."""
     if not charts:
         return {}
     from utk_curio.backend.app.api.routes import SANDBOX_GET_TIMEOUT
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account, visitor_field
     from utk_curio.backend.app.execution.node_exec import SANDBOX_EXEC_TIMEOUT, exec_user_key
 
+    account = exec_user_key(user)
     body = {
         "code": run_code(charts),
         "file_path": "",
@@ -108,8 +111,10 @@ def altair_specs(charts: list[dict], *, user, session_token: str | None) -> dict
         "session_id": session_token,
         "save_dataset": False,
         # Under isolation, the work directory a Play of the account runs in.
-        "user_key": exec_user_key(user),
+        "user_key": account,
     }
+    # A hosted guest's run, as their Play is (``exec_collections.visitors_run``).
+    body.update(visitor_field(body["user_key"]))
     try:
         reply = sandbox_client.sandbox_request(
             "post", "/exec", label=_LABEL, timeout=SANDBOX_EXEC_TIMEOUT,
@@ -125,7 +130,7 @@ def altair_specs(charts: list[dict], *, user, session_token: str | None) -> dict
     try:
         stored = sandbox_client.sandbox_request(
             "get", "/get", label=_LABEL, timeout=SANDBOX_GET_TIMEOUT,
-            params={"fileName": output["path"], "sessionId": session_token},
+            params={"fileName": output["path"], "sessionId": session_token}, account=read_account(account),
         ).json()
     except (sandbox_client.SandboxTransportError, ValueError) as e:
         _note(f"the run's output could not be read: {e}")

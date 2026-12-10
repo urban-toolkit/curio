@@ -1,23 +1,44 @@
 """Reads of stored rasters and datasets, each made in a process of its own.
 
 :func:`read` makes one read of a kind ``kinds.KINDS`` names, on its inputs
-(:func:`artifact`, :func:`node_input`, :func:`file`):
+(:func:`artifact`, :func:`node_input`, :func:`file`, :func:`bytes_file`,
+:func:`held_file`):
 
 - With isolation on (*isolation*, the node runs' ``runner.IsolationConfig``),
   the inputs are staged into a scratch directory as a node run's are, and a
   child the zygote forks, confined as a node run is and with a memory budget
-  of its own (``runner.READ_MEMORY_MB``), runs the kind's function, once a read
+  of its own (``runner.READ_MEMORY_MB``, or a node run's for the kinds
+  ``runner.RUN_BUDGET_READS`` names), runs the kind's function, once a read
   slot is free. It leaves what it made in that directory: a manifest, read as
   hostile input (``protocol.parse_read_result``), and the files it names.
 - With isolation off, the same function runs in this process.
 
 Either way the caller gets a :class:`ReadResult`, or :class:`ReadRefused`
 with the status and words to answer, or :class:`ReadFailed` when the read's
-process ended without a result.
+process ended without a result: :class:`ReadStopped` when it was stopped,
+over its memory budget among others. A read that cannot be made now is
+refused 503 ``runner-unavailable``, as a read is when the zygote cannot
+start (``api._read_isolation``): it says nothing of the files the read was
+to read. That is a read whose folder is not made, one of whose files
+cannot be taken open now (:func:`held_file`; :data:`CANNOT_OPEN_NOW`: out
+of open files or memory, or a bucket's mount gone), or whose file named
+by its path cannot be staged now (``staging.stage_dataset_paths``,
+:func:`_staged`), or whose kind meets
+such an error as it opens a file, raised with its number, as Python and
+Arrow raise one (:func:`refusal_of`), or meets any error that carries its
+number as it writes a file of its own, the bytes it was handed among them
+(:func:`written_now`), with isolation on as with it off, and with isolation
+on, one whose process is not made, not confined or cannot write its result,
+or whose result cannot be opened now. A route
+that sends a file a read made answers so too when it cannot open that file
+now (``api._streamed``). GDAL's and DuckDB's errors carry no number: an
+open or a write made inside them answers as its error says, 422 for a
+raster's and 500 for any other (:func:`refusal_of`).
 """
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import shutil
 
@@ -27,8 +48,30 @@ RASTER_FILE = "raster.tif"
 ENVELOPE_FILE = "envelope.json"
 #: The file ``js.inputs`` writes: a JavaScript node's inputs as JSON.
 INPUTS_FILE = "inputs.json"
+#: The file ``js.result`` writes: the value a JavaScript node's result line
+#: holds, as JSON.
+RESULT_VALUE_FILE = "value.json"
 #: The file ``bundle.zip`` writes.
 ZIP_FILE = "bundle.zip"
+#: The file ``geo.preview`` and ``json.preview`` write: a page of a
+#: Parquet file's rows, or of a JSON file's, as JSON.
+PREVIEW_FILE = "preview.json"
+#: The file ``parquet.first_rows`` writes: a Parquet file's first rows, as
+#: JSON.
+FIRST_ROWS_FILE = "first_rows.json"
+#: The file ``geo.geojson`` writes: a GeoParquet file as GeoJSON.
+GEOJSON_FILE = "export.geojson"
+#: The file ``geo.geojson`` writes of a Parquet file it reads as no geo
+#: table: its CSV.
+CSV_FILE = "export.csv"
+#: The file ``import.gpkg`` and ``import.osm_pbf`` write: each layer's
+#: Parquet, listed first (``imports.pack_layers``).
+LAYERS_FILE = "layers"
+#: The file ``import.shapefile`` writes: the shapefile as GeoParquet.
+PARQUET_FILE = "import.parquet"
+#: The file ``discovery.combine`` writes: a source's geo files as one
+#: GeoParquet table.
+COMBINED_FILE = "combined.parquet"
 
 #: How many bytes of a result file are read at a time when it is streamed.
 CHUNK_BYTES = 1 << 20
@@ -54,11 +97,27 @@ class ReadFailed(Exception):
     sandbox refused: why, in words a page shows."""
 
 
-def artifact(art_id, *, session_id=None, saved_path=None) -> dict:
+class ReadStopped(ReadFailed):
+    """A read whose process was stopped, or ended, before it wrote a result:
+    past its time or its memory budget, among others, in the words
+    :data:`READ_DEATH_WORDS` gives, which name no folder."""
+
+
+def artifact(art_id, *, session_id=None, saved_path=None, rows=None) -> dict:
     """An input: the stored output *art_id*, read under *session_id*, or a
     dataflow's saved output from its own file, *saved_path*, which only the
-    backend names (``parsers.load_artifact``)."""
-    return {"artifact": str(art_id), "session": session_id, "saved": saved_path}
+    backend names (``parsers.load_artifact``). With *rows*, a geo table is
+    read as its first *rows* rows alone (:class:`FirstRows`)."""
+    return {"artifact": str(art_id), "session": session_id, "saved": saved_path, "rows": rows}
+
+
+class FirstRows:
+    """The first rows of a table a read was given (:func:`artifact`'s
+    *rows*): *frame*, those rows, and *total*, the rows the table has."""
+
+    def __init__(self, frame, total):
+        self.frame = frame
+        self.total = total
 
 
 def node_input(file_path, data_type, *, session_id=None, saved_paths=None) -> dict:
@@ -73,6 +132,14 @@ def file(path) -> dict:
     files read beside it (``catalog_helpers.files_read_beside``); a
     ``bundle.json`` with its parts."""
     return {"path": str(path)}
+
+
+def bytes_file(data) -> dict:
+    """An input: the bytes *data*, which no file holds, written into the
+    read's own folder as a file of their own (:func:`_write_bytes_file`),
+    and read as :func:`file`'s file is, by its path. Nothing is taken open
+    or handed to the read's process, as a :func:`held_file` is."""
+    return {"bytes": bytes(data)}
 
 
 def file_the_backend_names(path) -> dict:
@@ -99,9 +166,11 @@ def read_folders() -> list:
     """The folders a file the backend names for a read must lie in, their
     links followed: those a sandbox whose isolation is on closes to node
     runs and stages from by link (``hardening.HARDLINK_SOURCES``, under the
-    launch folder), the store, the folders of each account's files and of
-    fetched files where the server keeps its state (``CURIO_STATE_DIR``, its
-    test rig's when ``CURIO_TESTING`` is on), the Data Catalog
+    launch folder), the store, the folders of each account's files, of
+    fetched files and of the backend's read inbox, where it writes a file a
+    read is made of first (``backend/app/reads.py``), where the server keeps
+    its state (``CURIO_STATE_DIR``, its test rig's when ``CURIO_TESTING`` is
+    on), the Data Catalog
     (``CURIO_CATALOG_ROOT``, and the shipped ``datasets/``), and the folders
     of Workspace data and of Curio's sample data
     (``data_roots.data_root_dirs``)."""
@@ -119,7 +188,7 @@ def read_folders() -> list:
     states = [state]
     if os.environ.get("CURIO_TESTING", "").strip().lower() in ("1", "true", "yes"):
         states.append(os.path.join(state, "test"))
-    folders += [os.path.join(top, name) for top in states for name in ("users", "fetched")]
+    folders += [os.path.join(top, name) for top in states for name in ("users", "fetched", "read-inbox")]
     folders += [str(_shared_data_dir()), str(shipped.path("datasets"))]
     folders += [str(data) for data in data_root_dirs()]
     if os.environ.get("CURIO_CATALOG_ROOT", "").strip():
@@ -140,19 +209,63 @@ def _within(folder, top) -> bool:
         return False
 
 
-def read(kind: str, inputs, options=None, *, isolation=None):
+def read(kind: str, inputs, options=None, *, isolation=None, user_key=None, library_keys=None):
     """Make the read *kind* of *inputs* with *options*, in a child of its own
     when *isolation* is given, else in this process. Returns a
     :class:`ReadResult`; raises :class:`ReadRefused` or :class:`ReadFailed`,
-    and ``KeyError`` for an artifact that is not there for the session."""
+    and ``KeyError`` for an artifact that is not there for the session.
+
+    The child runs as the system account of the account the read is made
+    for, *user_key*, with the group of each account whose files it reads for
+    it, *library_keys*, where each account runs as one of its own
+    (``runner.read_identity``), and each file the read takes open
+    (:func:`held_file`) is checked against that system account
+    (:func:`open_held`)."""
     from utk_curio.sandbox.reads.kinds import KINDS
 
     if kind not in KINDS:
         raise ReadRefused(400, "unknown-read", f"there is no read of the kind {kind!r}")
     options = dict(options or {})
+    identity = _child_identity(isolation, user_key, library_keys)
+    with _handed(list(inputs), account=identity["uid"] if identity is not None else None) as handed:
+        if isolation is None:
+            return _read_here(kind, handed, options)
+        return _read_in_a_child(kind, handed, options, isolation, identity)
+
+
+def _child_identity(isolation, user_key, library_keys):
+    """What the child of a read made under *isolation* switches to
+    (``runner.read_identity``): the system account of the account the read
+    is made for, *user_key*, where each account runs as one of its own. None
+    for a read made in this process (no *isolation*), and where accounts do
+    not apply."""
     if isolation is None:
-        return _read_here(kind, list(inputs), options)
-    return _read_in_a_child(kind, list(inputs), options, isolation)
+        return None
+    from utk_curio.sandbox.isolation import runner
+
+    return runner.read_identity(isolation, user_key, library_keys)
+
+
+#: What gives the isolation the sandbox server makes its reads with
+#: (:func:`serve_own_reads_with`), or None in a process that serves none.
+_own_isolation = None
+
+
+def serve_own_reads_with(provider) -> None:
+    """Make *provider* what :func:`own_isolation` asks: the sandbox server's
+    (``api._read_isolation``), which gives the ``runner.IsolationConfig`` it
+    makes its reads with, None when it makes them in its own process, and
+    raises :class:`ReadRefused` when it cannot make one."""
+    global _own_isolation
+    _own_isolation = provider
+
+
+def own_isolation():
+    """The isolation the sandbox server makes its reads with, for a read its
+    own code makes, such as ``staging._wrapper_refs``: None in a process
+    that serves none, or whose reads are made in its own process."""
+    provider = _own_isolation
+    return provider() if provider is not None else None
 
 
 class ReadResult:
@@ -235,19 +348,71 @@ def _open_result(folder, name, most):
     return handle
 
 
+#: The errors of an open that cannot be made now, which asking again later
+#: can make: out of open files (``EMFILE``, ``ENFILE``) or of memory
+#: (``ENOMEM``), or a bucket's mount gone (``ENOTCONN``). A read whose file
+#: it takes open (:func:`open_held`), whose file named by its path as it is
+#: staged (``staging.stage_dataset_paths``, :func:`_staged`), whose kind as
+#: it opens a file (:func:`refusal_of`), whose result (:func:`read_result`),
+#: or whose file it made, opened to be sent (``api._streamed``), meets one
+#: is refused 503 ``runner-unavailable``, as one whose folder cannot be made
+#: now is (:func:`_read_in_a_child`): it says nothing of the file. With
+#: isolation on, a read's process with no cgroup of its own is held to its
+#: memory budget by an address-space cap (``RLIMIT_AS``): an ``ENOMEM`` its
+#: kind meets under that cap, as on a file too large for its budget, is
+#: refused so too (:func:`refusal_of`), at each ask.
+CANNOT_OPEN_NOW = frozenset({errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOTCONN})
+
+
+def not_opened_now(name, error) -> ReadRefused:
+    """The refusal of a read whose *name* met *error*, one of
+    :data:`CANNOT_OPEN_NOW`, as it opened: 503 ``runner-unavailable``,
+    saying why."""
+    return ReadRefused(503, "runner-unavailable", f"{name} could not be opened now: {error.strerror or error}")
+
+
+@contextlib.contextmanager
+def written_now(what="What this read made"):
+    """A block that writes a file a read makes in its own folder, the file
+    its kind answers with or one it makes on the way. An error of it that
+    carries its number, as Python's, Arrow's and a zip's do, out of room or
+    an input or output error among them, says nothing of the files the read
+    was to read, whatever it is: the read is refused as one that cannot be
+    made now, 503 ``runner-unavailable``, in words that say *what* could not
+    be written, and why. An error with no number, as GDAL's is, may be of a
+    file the write copies from: it is raised as it is, and the read answers
+    as that error says (:func:`refusal_of`)."""
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno is None:
+            raise
+        raise ReadRefused(
+            503, "runner-unavailable", f"{what} could not be written now: {exc.strerror or exc}",
+        ) from exc
+
+
 def read_result(folder) -> dict:
     """The manifest a read's child left in *folder*, read and checked as
-    hostile input (``protocol.parse_read_result``)."""
+    hostile input (``protocol.parse_read_result``). Raises
+    :class:`ReadFailed` for one that is not there, that cannot be opened or
+    that does not parse, and :class:`ReadRefused`, 503
+    ``runner-unavailable``, for one that cannot be opened now
+    (:data:`CANNOT_OPEN_NOW`)."""
     from utk_curio.sandbox.isolation import protocol
     from utk_curio.sandbox.isolation.child import RESULT_FILENAME
 
     if not os.path.lexists(os.path.join(folder, RESULT_FILENAME)):
-        raise ReadFailed("Reading this output ended without a result.")
+        raise ReadFailed("This read ended without a result.")
     try:
         with _open_result(folder, RESULT_FILENAME, protocol.MAX_MANIFEST_BYTES) as handle:
             raw = handle.read(protocol.MAX_MANIFEST_BYTES + 1)
         return protocol.parse_read_result(raw)
-    except (OSError, protocol.ProtocolError) as exc:
+    except OSError as exc:
+        if exc.errno in CANNOT_OPEN_NOW:
+            raise not_opened_now("This read's result", exc) from exc
+        raise ReadFailed(f"The sandbox refused what this read returned: {exc}") from exc
+    except protocol.ProtocolError as exc:
         raise ReadFailed(f"The sandbox refused what this read returned: {exc}") from exc
 
 
@@ -263,32 +428,63 @@ def _result(folder, manifest) -> ReadResult:
 # The kind's function, in a child or in this process
 # ---------------------------------------------------------------------------
 
-def run_kind(kind, values, options, folder) -> dict:
+def run_kind(kind, values, options, folder, files=()) -> dict:
     """Run ``KINDS[kind]`` on *values*, writing into *folder*, and return the
     manifest: ``{"ok": true, "json", "files"}`` or ``{"ok": false,
-    "refused"}``. Each raster *values* holds is closed after."""
+    "refused"}``. Each raster *values* holds is closed after. A refusal's
+    words name no folder the read was made in or from: *folder*, and the
+    folder of each of *files*, the paths of its files as it reads them
+    (:func:`without_folders`)."""
     from utk_curio.sandbox.reads.kinds import KINDS
     from utk_curio.sandbox.util.rasters import RasterRefused, close_datasets
 
+    folders = [folder, *(os.path.dirname(path) for path in files)]
     try:
         answer, made = KINDS[kind](values, options, folder)
         return {"ok": True, "json": answer, "files": [_made(folder, name, media_type) for name, media_type in made]}
     except (ReadRefused, RasterRefused) as refused:
         return {"ok": False, "refused": {
-            "status": refused.status, "code": refused.code, "message": str(refused), "meta": refused.meta,
+            "status": refused.status, "code": refused.code, "message": without_folders(str(refused), folders),
+            "meta": refused.meta,
         }}
     except Exception as exc:  # noqa: BLE001 - every failure of a read is its answer
-        return {"ok": False, "refused": refusal_of(exc)}
+        return {"ok": False, "refused": refusal_of(exc, folders)}
     finally:
         close_datasets(values)
 
 
-def refusal_of(exc) -> dict:
-    """What a read that raised *exc* answers: 422 ``unreadable`` with GDAL's
-    words for a raster rasterio could not read, else 500 with the error."""
+def refusal_of(exc, folders=()) -> dict:
+    """What a read that raised *exc* answers: 503 ``runner-unavailable`` for
+    an open that cannot be made now (:data:`CANNOT_OPEN_NOW`), raised with
+    its number, as Python and Arrow raise one, which says nothing of the
+    file (:func:`not_opened_now`); 422 ``unreadable`` with GDAL's words for
+    a raster rasterio could not read; else 500 with the error. Its words
+    name no folder of *folders* (:func:`without_folders`)."""
+    if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
+        named = os.path.basename(os.fsdecode(exc.filename)) if isinstance(
+            exc.filename, (str, bytes, os.PathLike)) else ""
+        refused = not_opened_now(named or "A file of this read", exc)
+        return {"status": refused.status, "code": refused.code, "message": without_folders(str(refused), folders),
+                "meta": None}
+    words = without_folders(str(exc), folders)
     if type(exc).__module__.split(".")[0] == "rasterio":
-        return {"status": 422, "code": "unreadable", "message": f"This raster could not be read: {exc}", "meta": None}
-    return {"status": 500, "code": type(exc).__name__, "message": str(exc), "meta": None}
+        return {"status": 422, "code": "unreadable", "message": f"This raster could not be read: {words}", "meta": None}
+    return {"status": 500, "code": type(exc).__name__, "message": words, "meta": None}
+
+
+def without_folders(words, folders) -> str:
+    """*words* with each of *folders* that is an absolute path other than
+    ``/``, as given and as its real path, taken out where it starts a
+    path, the longest first: a file the words name is named by its name
+    alone, as it is with isolation on and off."""
+    prefixes = set()
+    for place in folders:
+        for found in ((str(place), os.path.realpath(place)) if place else ()):
+            if os.path.isabs(found) and os.path.dirname(found) != found:
+                prefixes.add(os.path.join(found, ""))
+    for prefix in sorted(prefixes, key=len, reverse=True):
+        words = words.replace(prefix, "")
+    return words
 
 
 def _made(folder, name, media_type) -> dict:
@@ -305,23 +501,35 @@ def run_in_a_child(read_request, folder) -> dict:
     its kind, and return the manifest it writes."""
     from utk_curio.sandbox.util.rasters import close_datasets
 
+    specs = read_request.get("inputs") or []
+    files = [os.path.join(folder, spec["file"]) for spec in specs if spec.get("kind") == STAGED_FILE]
     values = []
     try:
-        for spec in read_request.get("inputs") or []:
+        for spec in specs:
             values.append(_rebuilt(spec, folder))
     except Exception as exc:  # noqa: BLE001 - a value that cannot be read is the read's answer
         close_datasets(values)
-        return {"ok": False, "refused": refusal_of(exc)}
-    return run_kind(read_request["kind"], values, read_request.get("options") or {}, folder)
+        return {"ok": False, "refused": refusal_of(exc, [folder, *map(os.path.dirname, files)])}
+    return run_kind(read_request["kind"], values, read_request.get("options") or {}, folder, files)
 
 
 def _rebuilt(spec, folder):
     """The value of the staged input *spec*: a staged file's path, or what
-    ``child.rebuild_input`` makes of an artifact or a node's input."""
+    ``child.rebuild_input`` makes of an artifact or a node's input; a geo
+    table staged with ``rows`` as its first rows (:class:`FirstRows`), read
+    no further."""
     from utk_curio.sandbox.isolation.child import rebuild_input
 
     if spec.get("kind") == STAGED_FILE:
         return os.path.join(folder, spec["file"])
+    if spec.get("kind") == HELD_FILE:
+        return os.fdopen(spec["fd"], "rb")
+    if spec.get("rows") is not None:
+        import pyarrow.parquet as pq
+
+        with pq.ParquetFile(os.path.join(folder, spec["file"])) as parquet_file:
+            total = parquet_file.metadata.num_rows
+        return FirstRows(rebuild_input(spec, folder), total)
     return rebuild_input(spec, folder)
 
 
@@ -336,28 +544,34 @@ STAGED_FILE = "staged-file"
 def _read_here(kind, inputs, options) -> ReadResult:
     """:func:`read` with isolation off: the kind's function in this process,
     on the inputs as this process reads them. An input that cannot be read is
-    the read's refusal, as it is in a child (:func:`run_in_a_child`)."""
+    the read's refusal, as it is in a child (:func:`run_in_a_child`), and a
+    read whose folder cannot be made is refused 503 ``runner-unavailable``,
+    as one made in a child is (:func:`_read_in_a_child`)."""
     from utk_curio.sandbox.isolation import supervisor
     from utk_curio.sandbox.util.parsers import _shared_data_dir
     from utk_curio.sandbox.util.rasters import close_datasets
 
-    folder = supervisor.make_scratch_dir(str(_shared_data_dir()))
+    try:
+        folder = supervisor.make_scratch_dir(str(_shared_data_dir()))
+    except OSError as exc:
+        raise ReadRefused(503, "runner-unavailable", f"Could not make a folder for this read: {exc}") from exc
+    files = [item["path"] for item in inputs if "path" in item]
     done = False
     try:
         values, loaded = [], False
         try:
-            for item in inputs:
+            for index, item in enumerate(inputs):
                 try:
-                    values.append(_loaded(item, folder))
+                    values.append(_loaded(item, folder, f"in_{index}"))
                 except (ReadRefused, KeyError):
                     raise
                 except Exception as exc:  # noqa: BLE001 - a value that cannot be read is the read's answer
-                    raise ReadRefused(**refusal_of(exc)) from exc
+                    raise ReadRefused(**refusal_of(exc, [folder, *map(os.path.dirname, files)])) from exc
             loaded = True
         finally:
             if not loaded:
                 close_datasets(values)
-        result = _result(folder, run_kind(kind, values, options, folder))
+        result = _result(folder, run_kind(kind, values, options, folder, files))
         done = True
         return result
     finally:
@@ -365,46 +579,82 @@ def _read_here(kind, inputs, options) -> ReadResult:
             supervisor.cleanup_scratch(folder)
 
 
-def _loaded(item, folder):
-    """The value of the input *item*, read in this process: an artifact as
-    ``parsers.load_artifact`` reads it, a file as its path, and a node's
-    input as an isolated run's child rebuilds it."""
+def _loaded(item, folder, slot):
+    """The value of the input *item*, the read's *slot*, read in this
+    process: an artifact as ``parsers.load_artifact`` reads it, a geo table
+    asked for by its first rows as those rows of the whole
+    (:class:`FirstRows`), a file as its path, bytes the read was handed as
+    the path of the file they are written to in *folder*
+    (:func:`_write_bytes_file`), and a node's input as an isolated run's
+    child rebuilds it."""
     from utk_curio.sandbox.isolation import runner
     from utk_curio.sandbox.isolation.child import rebuild_input
+    from utk_curio.sandbox.util.codec import is_geospatial_frame
     from utk_curio.sandbox.util.parsers import load_artifact
 
+    if "bytes" in item:
+        return os.path.join(folder, _write_bytes_file(item["bytes"], folder, slot))
     if "path" in item:
         if not os.path.exists(item["path"]):
             raise ReadRefused(404, "not-found", f"{os.path.basename(item['path'])} is not there.")
         return item["path"]
+    if "fd" in item:
+        return _held_value(item["fd"])
     if "artifact" in item:
         saved = {item["artifact"]: {"path": item["saved"]}} if item.get("saved") else None
-        return load_artifact(item["artifact"], session_id=item.get("session"), saved_paths=saved)
+        value = load_artifact(item["artifact"], session_id=item.get("session"), saved_paths=saved)
+        if item.get("rows") is not None and is_geospatial_frame(value):
+            return FirstRows(value.head(item["rows"]), len(value))
+        return value
     spec = runner._build_input_spec(
         item["node_input"], item["dataType"], folder, item.get("session"), item.get("saved_paths"),
     )
     return rebuild_input(spec, folder)
 
 
+def _write_bytes_file(data, folder, slot) -> str:
+    """The name of the file that holds the bytes *data* a read was handed
+    (:func:`bytes_file`) as its *slot*, written into the read's own
+    *folder*, a name no other file there has. The file is the read's own:
+    an error of its write that carries its number refuses the read 503
+    (:func:`written_now`)."""
+    name = f"{slot}.bytes"
+    with written_now("The bytes this read was handed"), open(os.path.join(folder, name), "xb") as handle:
+        handle.write(data)
+    return name
+
+
 # ---------------------------------------------------------------------------
 # In a child of its own
 # ---------------------------------------------------------------------------
 
-def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
-    """:func:`read` with isolation on."""
+def _read_in_a_child(kind, inputs, options, config, identity) -> ReadResult:
+    """:func:`read` with isolation on, its child switched to *identity*
+    (:func:`_child_identity`), the system account of the account it is made
+    for where each account runs as one of its own, else None. A read whose
+    folder or process cannot be made, whose process the sandbox could not
+    confine (the death :data:`READ_DEATH_WORDS` calls ``refused``) or could
+    not write its result (:data:`RESULT_NOT_WRITTEN_WORDS`), or whose result
+    cannot be opened now (:func:`read_result`), is refused 503
+    ``runner-unavailable`` in words that say why: it cannot be made now, and
+    asking again later can make it."""
     from utk_curio.sandbox.isolation import protocol, runner, supervisor
     from utk_curio.sandbox.util.parsers import _shared_data_dir
 
     try:
-        folder = supervisor.make_scratch_dir(str(_shared_data_dir()), exec_uid=config.exec_uid)
+        folder = supervisor.make_scratch_dir(
+            str(_shared_data_dir()),
+            exec_uid=identity["uid"] if identity is not None else config.exec_uid,
+            exec_gid=identity["gid"] if identity is not None else None,
+        )
     except OSError as exc:
-        raise ReadFailed(f"Could not make a folder for this read: {exc}") from exc
+        raise ReadRefused(503, "runner-unavailable", f"Could not make a folder for this read: {exc}") from exc
     done = False
     try:
         specs, names = _staged(inputs, folder)
         if names:
             options = {**options, "names": names}
-        limits = runner.read_limits(config)
+        limits = runner.read_limits(config, kind)
         # The child runs in the launch folder, as a node run and an
         # in-process read do, so a path a raster names from there reads the
         # same file.
@@ -413,12 +663,18 @@ def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
             work_dir=os.environ.get("CURIO_LAUNCH_CWD") or None,
             limits=limits, wall_timeout=config.wall_timeout,
         )
+        if identity is not None:
+            request["identity"] = identity
         try:
-            died = runner.execute_read(request, config=config)
+            died = runner.execute_read(request, config=config, descriptors=_descriptors(inputs))
         except supervisor.IsolatedExecutionError as exc:
-            raise ReadFailed(f"This read could not be made in a process of its own: {exc}") from exc
+            raise ReadRefused(
+                503, "runner-unavailable", f"This read could not be made in a process of its own: {exc}",
+            ) from exc
+        if died in (READ_DEATH_WORDS["refused"], RESULT_NOT_WRITTEN_WORDS):
+            raise ReadRefused(503, "runner-unavailable", died)
         if died is not None:
-            raise ReadFailed(died)
+            raise ReadStopped(died)
         result = _result(folder, read_result(folder))
         done = True
         return result
@@ -429,7 +685,14 @@ def _read_in_a_child(kind, inputs, options, config) -> ReadResult:
 
 def _staged(inputs, folder):
     """``(specs, names)``: each input staged into *folder* as a node run's
-    are, and the name of each stored raster by the file staged for it."""
+    are, bytes the read was handed as the file they are written to
+    (:func:`_write_bytes_file`), and the name of each stored raster by the
+    file staged for it. A geo table asked for by its first rows is staged
+    whole, and its spec says how many its child reads (:func:`_rebuilt`). A
+    file named by its path that cannot be opened now, or whose folder or
+    copy here cannot be made, refuses the read 503 ``runner-unavailable``
+    (``staging.stage_dataset_paths``); one that is not there, or that cannot
+    be staged for any other reason, 404."""
     from pathlib import Path
 
     from utk_curio.sandbox.isolation import runner
@@ -437,19 +700,26 @@ def _staged(inputs, folder):
 
     names = {}
     files = {f"in_{index}": item["path"] for index, item in enumerate(inputs) if "path" in item}
-    staged_files = staging.stage_dataset_paths(files, folder) if files else {}
+    staged_files = staging.stage_dataset_paths(files, folder, for_a_read=True) if files else {}
     specs = []
     for index, item in enumerate(inputs):
         slot = f"in_{index}"
-        if "path" in item:
+        if "bytes" in item:
+            specs.append({"kind": STAGED_FILE, "file": _write_bytes_file(item["bytes"], folder, slot)})
+        elif "path" in item:
             if slot not in staged_files:
                 raise ReadRefused(404, "not-found", f"{Path(item['path']).name} is not there.")
             specs.append({"kind": STAGED_FILE, "file": staged_files[slot]})
         elif "artifact" in item:
-            specs.append(staging.stage_input(
+            spec = staging.stage_input(
                 item["artifact"], folder, session_id=item.get("session"), slot=slot,
                 saved_paths=_saved_output(item), read_as=None, names=names,
-            ))
+            )
+            if item.get("rows") is not None and spec.get("kind") == "geodataframe":
+                spec = {**spec, "rows": int(item["rows"])}
+            specs.append(spec)
+        elif "fd" in item:
+            specs.append(_held_spec(inputs, index))
         else:
             specs.append(runner._build_input_spec(
                 item["node_input"], item["dataType"], folder, item.get("session"), item.get("saved_paths"),
@@ -460,11 +730,11 @@ def _staged(inputs, folder):
 
 def _saved_output(item):
     """The saved output an artifact input names, as staging takes it: its
-    file, and a raster's kind when its first bytes say it is one, as
-    ``parsers.load_saved_output`` tells one."""
+    file, and the kind its first bytes and its name say it holds, as
+    ``parsers.load_saved_output`` tells one (``parsers.saved_output_kind``)."""
     from pathlib import Path
 
-    from utk_curio.sandbox.util.parsers import saved_output_is_raster
+    from utk_curio.sandbox.util.parsers import saved_output_kind
 
     if not item.get("saved"):
         return None
@@ -472,25 +742,184 @@ def _saved_output(item):
         path = Path(item["saved"]).resolve()
     except (OSError, ValueError):
         return None
-    return {item["artifact"]: {"path": str(path), "dataType": "raster" if saved_output_is_raster(path) else ""}}
+    return {item["artifact"]: {"path": str(path), "dataType": saved_output_kind(path)}}
 
 
 #: What a read whose child died answers, by the branch a node run's death
 #: takes (``supervisor.NODE_DEATH_WORDS``), filled as a node run's words are
-#: (``supervisor.describe_death``).
+#: (``supervisor.describe_death``): :class:`ReadStopped`, but for ``refused``,
+#: a child the sandbox could not confine, whose read is refused 503
+#: ``runner-unavailable`` in its words (:func:`_read_in_a_child`).
 READ_DEATH_WORDS = {
-    "timeout": "Reading this output was stopped after {wall_timeout} s.",
-    "budget": "Reading this output used more than its memory budget of {memory_mb} MB, so it was stopped.{peak}",
+    "timeout": "This read was stopped after {wall_timeout} s.",
+    "budget": "This read used more than its memory budget of {memory_mb} MB, so it was stopped.{peak}",
     "oom": (
-        "Reading this output was stopped by the operating system. The usual cause is going "
+        "This read was stopped by the operating system. The usual cause is going "
         "over its memory budget of {memory_mb} MB."
     ),
-    "cpu": "Reading this output used up its CPU allowance of {cpu_seconds} s.",
-    "signal": "Reading this output ended with signal {signal_number}.",
+    "cpu": "This read used up its CPU allowance of {cpu_seconds} s.",
+    "signal": "This read ended with signal {signal_number}.",
     "refused": (
         "The sandbox could not confine this read, so it did not make it. Check the sandbox "
         "log for the failing step."
     ),
-    "exit": "Reading this output ended with status {exit_code} without a result.",
-    "unknown": "Reading this output ended without a result.",
+    "exit": "This read ended with status {exit_code} without a result.",
+    "unknown": "This read ended without a result.",
 }
+
+#: What a read whose child could not write its result answers
+#: (``child.RESULT_NOT_WRITTEN``, ``runner.execute_read``): refused 503
+#: ``runner-unavailable`` (:func:`_read_in_a_child`), since the result is the
+#: read's own, and asking again later can make it.
+RESULT_NOT_WRITTEN_WORDS = "This read's result could not be written now."
+
+
+# ---------------------------------------------------------------------------
+# Files a read takes open
+# ---------------------------------------------------------------------------
+
+#: The most files one read takes open (:func:`held_file`): a batch of a
+#: collection's files (``collection.probe``), sent with the read's request
+#: (``zygote.MAX_DESCRIPTORS``).
+MAX_HELD_FILES = 64
+
+#: The input spec of a file a read takes open: its place among the
+#: descriptors sent with the read's request, which its child turns into the
+#: number it holds that descriptor at (``child._take_descriptors``), and its
+#: name.
+HELD_FILE = "held-file"
+
+
+def held_file(path, beneath) -> dict:
+    """An input: the file at *path*, which the read takes open, opened once
+    below the folder *beneath* without following a link (:func:`open_held`)
+    and handed to the read's process, which reads it as a file open to read.
+    *beneath* is a folder node code cannot change, nor any folder on its way
+    from the top folder (``exec_folders.why_open_to``): ``exec-scratch`` for
+    a file in an account's media folder, never the account's own folder."""
+    return {"held": str(path), "beneath": str(beneath)}
+
+
+def open_held(path, beneath, *, account=None) -> int:
+    """A descriptor of the file *path*, to read, opened below the folder
+    *beneath* by descriptor (``isolation/exec_folders``): where node code
+    runs confined, *beneath*'s way from the top folder must be closed to the
+    execution account and to every account's system account
+    (``exec_folders.open_base``), each folder below it is reached by its
+    plain name without following a link, and the file must be a regular
+    file that has a single name, or is a fixed copy, or is owned by
+    *account*, the uid of the system account the read is made for where each
+    account runs as one of its own (:func:`_child_identity`), else by the
+    execution account (``Folder.open_fd``). Raises :class:`ReadRefused`: 403
+    for a path that is not below *beneath*, 404 for a file that is not
+    there, 503 ``runner-unavailable`` for one that cannot be opened now
+    (:data:`CANNOT_OPEN_NOW`: out of open files among the reasons), which
+    says nothing of the file, and 422 ``unreadable`` for anything else."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    names = _names_below(str(path), str(beneath))
+    try:
+        with exec_folders.open_base(str(beneath), account=exec_folders.confined_uid()) as base:
+            with base.reach(names[:-1]) as folder:
+                if account is not None:
+                    # The way there is checked against the execution account
+                    # above; the file, against the account it is read for.
+                    folder.account = account
+                return folder.open_fd(names[-1])
+    except FileNotFoundError:
+        raise ReadRefused(404, "not-found", f"{names[-1]} is not there.") from None
+    except (exec_folders.LinkRefused, exec_folders.NotARegularFile):
+        raise ReadRefused(
+            422, "unreadable",
+            f"{names[-1]} was not read: it is a link, is reached through one, is not a regular file, "
+            "or lies in a folder node code may change.",
+        ) from None
+    except OSError as exc:
+        if exc.errno in CANNOT_OPEN_NOW:
+            raise not_opened_now(names[-1], exc) from None
+        raise ReadRefused(422, "unreadable", f"{names[-1]} could not be opened: {exc.strerror or exc}") from None
+
+
+def _names_below(path, beneath) -> list:
+    """The names, one below the other, that lead from the folder *beneath*,
+    an absolute path, to *path*, each a plain name
+    (``exec_folders.plain_name``). Raises :class:`ReadRefused`, 403, for a
+    path that is not below *beneath*."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    top = beneath.rstrip(os.sep) + os.sep
+    names = path[len(top):].split(os.sep) if os.path.isabs(beneath) and path.startswith(top) else [""]
+    try:
+        return [exec_folders.plain_name(name) for name in names]
+    except exec_folders.LinkRefused:
+        raise ReadRefused(
+            403, "outside-its-folder", f"{os.path.basename(path) or path} is not below the folder it is read from.",
+        ) from None
+
+
+@contextlib.contextmanager
+def _held_open(item, account=None):
+    """The descriptor of the file *item* names (:func:`held_file`), taken
+    open once (:func:`open_held`), checked against *account*, and closed
+    when the block ends, however it ends."""
+    fd = open_held(item["held"], item["beneath"], account=account)
+    try:
+        yield fd
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
+@contextlib.contextmanager
+def _handed(inputs, *, account=None):
+    """*inputs*, each file a read takes open (:func:`held_file`) opened once
+    here (:func:`_held_open`), for either way of making the read, as
+    ``{"fd", "name"}``, each checked against *account*, the uid of the
+    system account the read is made for (:func:`open_held`). Its descriptor
+    is closed when the read ends, and each one opened before a file that
+    cannot be is closed then (``test_media_reads_in_children.py``'s
+    ``test_the_files_a_read_takes_open_are_closed_when_it_ends_or_one_is_refused``).
+    More than :data:`MAX_HELD_FILES` of them is refused, 400, before any is
+    opened."""
+    if sum(1 for item in inputs if "held" in item) > MAX_HELD_FILES:
+        raise ReadRefused(400, "too-many-files", f"A read takes at most {MAX_HELD_FILES} files open.")
+    with _handed_from(inputs, account) as handed:
+        yield handed
+
+
+@contextlib.contextmanager
+def _handed_from(inputs, account=None):
+    """*inputs* as :func:`_handed` gives them, in their order: those before
+    the first file a read takes open as they are, then that file's
+    descriptor, taken open in a ``with`` block of its own
+    (:func:`_held_open`) and checked against *account*, and the rest of
+    *inputs* handed the same way inside that block, so each descriptor is
+    closed when its block ends, however it ends. The blocks nest as deep as
+    the files *inputs* take open, at most :data:`MAX_HELD_FILES`."""
+    first = next((index for index, item in enumerate(inputs) if "held" in item), len(inputs))
+    if first == len(inputs):
+        yield list(inputs)
+    else:
+        with _held_open(inputs[first], account) as fd:
+            with _handed_from(inputs[first + 1:], account) as later:
+                yield [*inputs[:first], {"fd": fd, "name": os.path.basename(inputs[first]["held"])}, *later]
+
+
+def _held_value(fd):
+    """The file the descriptor *fd* holds, as a file open to read in this
+    process, which leaves the descriptor to :func:`_handed` to close."""
+    return os.fdopen(fd, "rb", closefd=False)
+
+
+def _descriptors(inputs) -> list:
+    """The descriptor of each file *inputs* holds open, in their order: what
+    the read's request is sent with (``runner.execute_read``)."""
+    return [item["fd"] for item in inputs if "fd" in item]
+
+
+def _held_spec(inputs, index) -> dict:
+    """The spec of the file *inputs* holds open at *index*: its place among
+    the descriptors sent with the read (:func:`_descriptors`), and its
+    name."""
+    place = sum(1 for item in inputs[:index] if "fd" in item)
+    return {"kind": HELD_FILE, "held": place, "name": inputs[index]["name"]}

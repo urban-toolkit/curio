@@ -14,6 +14,10 @@ contract.
 """
 from __future__ import annotations
 
+import os
+import stat
+import subprocess
+
 import pytest
 
 from utk_curio.backend.app.packages.infrastructure import backend_runtime as rt
@@ -89,6 +93,25 @@ def launch_tree(monkeypatch, tmp_path):
     return tmp_path
 
 
+#: How a library writes to its stdout as it imports: a banner it prints, or
+#: a native part's printf, which writes to the descriptor itself.
+_WRITING_AS_IT_IMPORTS = [
+    pytest.param("print('a banner of the library')", id="it-prints"),
+    pytest.param("import os; os.write(1, b'a banner of its native part')", id="it-writes-to-its-descriptor"),
+]
+
+
+def _a_library_in_the_tree(user_key: str, name: str, code: str) -> None:
+    """The library *name* 1.0 in the account *user_key*'s tree, as pip puts
+    one there, its module *code*."""
+    tree = rt.make_user_node_overlay_dir(user_key)
+    info = tree / f"{name}-1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n", encoding="utf-8")
+    (info / "top_level.txt").write_text(f"{name}\n", encoding="utf-8")
+    (tree / f"{name}.py").write_text(f"{code}\n", encoding="utf-8")
+
+
 class TestWhereTheDepsLand:
 
     def test_without_isolation_they_go_to_the_shared_interpreter(
@@ -107,6 +130,56 @@ class TestWhereTheDepsLand:
 
         assert [c[0] for c in pip_calls] == ["target"]
         assert str(rt.user_node_overlay_dir("7")) == pip_calls[0][2]
+
+    def test_an_accounts_library_folder_is_made_0755_whatever_the_creation_mask(
+        self, isolated, pip_calls, probe_says_missing, launch_tree,
+    ):
+        """The folder of an account's node libraries, and the folders that
+        hold every account's, are made 0755 whatever the creation mask: every
+        account's runs read them, and only the server writes them."""
+        tree = rt.user_node_overlay_dir("7")
+        assert not rt.node_overlays_dir().exists()
+
+        previous = os.umask(0)
+        try:
+            provisioning.provision_python_deps("7", "ai.test.demo@1", _Manifest({"humanize": ""}))
+        finally:
+            os.umask(previous)
+
+        modes = {
+            str(folder.relative_to(launch_tree)): oct(stat.S_IMODE(folder.stat().st_mode))
+            for folder in (tree.parent.parent, tree.parent, tree)
+        }
+        assert set(modes.values()) == {oct(0o755)}, modes
+
+    def test_a_link_put_in_place_of_a_folder_it_made_before_its_mode_is_set_is_not_followed(
+        self, launch_tree, tmp_path, monkeypatch,
+    ):
+        """A link put in place of the account's library folder once it is
+        made, before its mode is set, is not followed: what the link leads to
+        keeps its mode, and the folder is not handed back."""
+        tree = rt.user_node_overlay_dir("7")
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        os.chmod(elsewhere, 0o700)
+        real_mkdir = os.mkdir
+
+        def made_then_swapped(path, mode=0o777, *, dir_fd=None):
+            real_mkdir(path, mode, dir_fd=dir_fd)
+            if os.fspath(path) == os.fspath(tree):
+                os.rmdir(path)
+                os.symlink(elsewhere, path)
+
+        refused = None
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "mkdir", made_then_swapped)
+            try:
+                rt.make_user_node_overlay_dir("7")
+            except OSError as error:
+                refused = error
+
+        assert oct(stat.S_IMODE(elsewhere.stat().st_mode)) == oct(0o700), "the mode was set through the link"
+        assert refused is not None, "a link in place of the folder it made was handed back as the folder"
 
     def test_two_users_get_two_trees(
         self, isolated, pip_calls, probe_says_missing, launch_tree,
@@ -143,9 +216,9 @@ class TestWhereTheDepsLand:
     def test_where_node_code_runs_confined_no_handler_libraries_are_installed_or_checked(
         self, isolated, pip_calls, launch_tree, monkeypatch, node_code_runs_as,
     ):
-        """Where node code runs confined as an execution account, a package's
-        handlers never run, so the libraries only they import are neither
-        installed nor checked."""
+        """Where node code runs confined, each account's as a system account
+        of its own, a package's handlers never run, so the libraries only
+        they import are neither installed nor checked."""
         built = []
         monkeypatch.setattr(
             rt, "build_overlay", lambda *a, **kw: built.append(a) or {"libs": [], "bytes": 0},
@@ -195,6 +268,120 @@ class TestIncremental:
         provisioning.provision_python_deps("7", "ai.test.demo@1", _Manifest({"humanize": ""}))
 
         assert pip_calls == []
+
+    def test_a_check_that_cannot_run_hands_pip_every_library(
+        self, isolated, pip_calls, launch_tree, monkeypatch,
+    ):
+        """The check before the install cannot run, as when the way to its
+        folder is refused: pip is handed every library, and leaves out itself
+        what the tree or the image holds. Read as no failure, the install
+        installed nothing and reported nothing."""
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        def _refused(deps, path, interpreter=None):
+            raise pip_runner.PipInstallError(
+                "pip's own folder could not be made: the folder .curio can be written by every account",
+            )
+
+        monkeypatch.setattr(pip_runner, "import_failures_in", _refused)
+        outcome = provisioning.provision_python_deps(
+            "7", "ai.test.demo@1", _Manifest({"humanize": "", "titlecase": ""}),
+        )
+
+        assert [c[0] for c in pip_calls] == ["target"]
+        assert sorted(pip_calls[0][1]) == ["humanize", "titlecase"]
+        assert outcome.installed == ["humanize", "titlecase"]
+
+    @pytest.mark.parametrize("failure", [
+        pytest.param(OSError("the check's interpreter could not be started"), id="it-cannot-start"),
+        pytest.param(subprocess.TimeoutExpired(["python", "-c"], 60), id="it-does-not-end-in-time"),
+        pytest.param(subprocess.CompletedProcess(
+            ["python", "-c"], 126, "",
+            "Curio did not start the command: it could not set its limit RLIMIT_NPROC to 1024 "
+            "(Operation not permitted)\n",
+        ), id="it-is-refused-before-it-runs"),
+    ])
+    def test_a_check_whose_probe_cannot_start_hands_pip_every_library(
+        self, isolated, pip_calls, launch_tree, monkeypatch, failure,
+    ):
+        """The probe of the check before the install cannot start, does not
+        end in its time, or is refused before it runs and so gives no
+        answer, as where the helper that starts it as the account cannot set
+        its limits (exit 126, one line on stderr): pip is handed every
+        library, as when the check raises. Read as no failure, the install
+        installed nothing."""
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        def _cannot_run(*args, **kwargs):
+            if isinstance(failure, BaseException):
+                raise failure
+            return failure
+
+        monkeypatch.setattr(pip_runner.subprocess, "run", _cannot_run)
+        outcome = provisioning.provision_python_deps(
+            "7", "ai.test.demo@1", _Manifest({"humanize": "", "titlecase": ""}),
+        )
+
+        assert [c[0] for c in pip_calls] == ["target"]
+        assert sorted(pip_calls[0][1]) == ["humanize", "titlecase"]
+        assert outcome.installed == ["humanize", "titlecase"]
+
+    def test_a_check_whose_probe_answers_that_every_library_imports_runs_no_pip(
+        self, isolated, pip_calls, launch_tree, monkeypatch,
+    ):
+        """The probe of the check before an install, where the check must
+        answer (``pip_runner.checks_must_answer``), runs to its end and
+        answers ``{}``: every library imports from the tree or the image, so
+        pip is never asked, and the check after it names nothing."""
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        monkeypatch.setattr(
+            pip_runner.subprocess, "run", lambda args, **kwargs: subprocess.CompletedProcess(args, 0, "{}", ""),
+        )
+        outcome = provisioning.provision_python_deps(
+            "7", "ai.test.demo@1", _Manifest({"humanize": "", "titlecase": ""}),
+        )
+
+        assert pip_calls == [], f"libraries that import were handed to pip: {pip_calls}"
+        assert outcome.import_errors == {}
+
+    @pytest.mark.parametrize("writes", _WRITING_AS_IT_IMPORTS)
+    def test_a_library_that_writes_as_it_imports_and_imports_is_not_handed_to_pip(
+        self, isolated, pip_calls, launch_tree, writes,
+    ):
+        """A library in the account's tree that writes to its stdout as it
+        imports, and imports: the real probe of the check before an install
+        answers that nothing is missing, so pip is never asked, and the check
+        after it names nothing. Read as no answer, it was handed to pip."""
+        _a_library_in_the_tree("7", "printlib", writes)
+
+        outcome = provisioning.provision_python_deps("7", "ai.test.demo@1", _Manifest({"printlib": ""}))
+
+        assert pip_calls == [], f"a library that imports was handed to pip: {pip_calls}"
+        assert outcome.import_errors == {}
+
+    @pytest.mark.parametrize("writes", _WRITING_AS_IT_IMPORTS)
+    def test_a_library_that_writes_as_it_imports_then_fails_is_named_after_an_install(
+        self, isolated, launch_tree, monkeypatch, writes,
+    ):
+        """A library in the account's tree that writes to its stdout as it
+        imports, then fails to import: the real probe of the check after the
+        install names its import error. pip, which installs nothing here,
+        leaves the tree's copy as pip does where its metadata meets the
+        range. Read as no answer, the install read as fine."""
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+        from utk_curio.backend.app.packages.infrastructure.pip_runner import InstallReport
+
+        monkeypatch.setattr(
+            pip_runner, "install_python_deps_to_target",
+            lambda deps, target_dir, **kwargs: InstallReport(installed=[], skipped=sorted(deps)),
+        )
+        _a_library_in_the_tree("7", "brokenprint", f"{writes}; raise ImportError('its native part did not load')")
+
+        outcome = provisioning.provision_python_deps("7", "ai.test.demo@1", _Manifest({"brokenprint": ""}))
+
+        assert outcome.import_errors == {"brokenprint": "ImportError: its native part did not load"}, (
+            f"the install read as fine for a library that does not import: {outcome.import_errors}")
 
 
 class TestTheImagesLibrariesWinInAnAccountsTree:
@@ -402,6 +589,289 @@ class TestTheLibrariesDialog:
         )
 
         assert resp.get_json()["importError"] is None
+
+
+def _no_folder_can_be_made_for_an_accounts_libraries() -> None:
+    """A file where the folder that holds every account's library folder
+    belongs (``exec-overlays/users``): no account's library folder can be
+    made (``backend_runtime.make_user_node_overlay_dir``)."""
+    rt.node_overlays_dir().mkdir(parents=True, exist_ok=True)
+    (rt.node_overlays_dir() / "users").write_text("not a folder", encoding="utf-8")
+
+
+class TestALibraryFolderThatCannotBeMade:
+    """Under isolation, an account's library folder that cannot be made fails
+    the install as pip failing does, ``PipInstallError``, and each caller
+    here answers as it does for a failed pip run: the catalog's add and a
+    build's apply take back what they did, the libraries dialog answers 502,
+    and an upload keeps the package's files and reports it as
+    ``dependencyError`` (``provisioning.provision_declared_deps``)."""
+
+    def test_a_store_install_takes_back_its_copy(
+        self, isolated, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        """A package from the catalog whose libraries go to the account's
+        folder: its add fails as one whose dependencies failed, and its copy
+        in the store is taken back."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        dir_name = _a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest_dict(
+            "ai.test.no-library-folder", python_deps={"humanize": ""}))
+        _no_folder_can_be_made_for_an_accounts_libraries()
+
+        with pytest.raises(PackageServiceError, match="its dependencies failed"):
+            store_install.install_to_store("7", dir_name)
+
+        assert not package_dir("7", dir_name).exists(), "the package's copy stayed in the store"
+        assert pip_calls == []
+
+    def test_the_libraries_dialog_answers_as_for_a_failed_install(
+        self, client, user_and_token, isolated, pip_calls, launch_tree,
+    ):
+        """``POST /api/packages/libraries``: 502 naming pip, as for a failed
+        install, with nothing installed and the library not on the account's
+        list."""
+        user_key, token = _the_account_of(user_and_token)
+        _no_folder_can_be_made_for_an_accounts_libraries()
+
+        resp = client.post(
+            "/api/packages/libraries",
+            json={"kind": "python", "spec": "humanize"},
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+
+        assert resp.status_code == 502, resp.get_data(as_text=True)
+        assert resp.get_json()["error"].startswith("pip install failed: "), resp.get_json()
+        assert pip_calls == []
+        assert libraries.list_standalone(user_key)["python"] == []
+
+    def test_a_builds_apply_takes_back_its_install(
+        self, isolated, pip_calls, tmp_curio, launch_tree, manifest_dict,
+    ):
+        """An Apply of a build whose libraries go to the account's folder:
+        502, the prior state restored (``promotion._compensate``), and the
+        build's package out of the store."""
+        from utk_curio.backend.app.packages.builder.promotion import load_journal
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        _no_folder_can_be_made_for_an_accounts_libraries()
+
+        refused, digest = _a_failed_apply(manifest_dict)
+
+        assert refused.status == 502, refused
+        assert "restored: the folder of this account's libraries could not be made: " in str(refused), refused
+        assert load_journal("guest", digest)["status"] == "rolled-back"
+        assert not package_dir("guest", "ai.test.demo@1").exists(), "the applied build stayed in the store"
+        assert pip_calls == []
+
+    def test_an_upload_keeps_the_package_and_reports_it(
+        self, client, user_and_token, isolated, pip_calls, launch_tree, monkeypatch, make_archive, manifest_dict,
+    ):
+        """``POST /api/packages/upload`` of a package whose libraries go to
+        the account's folder: 201, the package's files kept in the store, and
+        the failure reported as ``dependencyError``."""
+        import io
+
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        _no_import_probe(monkeypatch)
+        user_key, token = _the_account_of(user_and_token)
+        archive = make_archive(manifest=manifest_dict("ai.test.no-library-folder", python_deps={"humanize": ""}))
+        _no_folder_can_be_made_for_an_accounts_libraries()
+
+        resp = client.post(
+            "/api/packages/upload",
+            data={"file": (io.BytesIO(archive), "ai.test.no-library-folder.curio.zip")},
+            headers={"Authorization": f"Bearer {token}"},
+            content_type="multipart/form-data",
+        )
+
+        assert resp.status_code == 201, resp.get_data(as_text=True)
+        assert resp.get_json()["dependencyError"].startswith(
+            "the folder of this account's libraries could not be made: "), resp.get_json()
+        assert package_dir(user_key, "ai.test.no-library-folder@1").is_dir(), "the upload took its package's files back"
+        assert pip_calls == []
+
+
+def _a_failed_apply(manifest_dict):
+    """A build of ``ai.test.demo@1`` that declares humanize, staged and
+    applied for the guest: the ``PromotionError`` its Apply raises, and the
+    build's digest."""
+    from utk_curio.backend.app.packages.builder.promotion import PromotionError, promote
+    from utk_curio.backend.tests.test_packages.test_build_promotion import _stage_build
+
+    digest = _stage_build(manifest_dict, python_deps={"humanize": "*"})
+    with pytest.raises(PromotionError) as refused:
+        promote("guest", target="ai.test.demo@1", artifact_digest=digest)
+    return refused.value, digest
+
+
+def _no_lock_can_be_taken_on_an_accounts_libraries(user_key: str) -> None:
+    """A folder where the lock's file of the account *user_key*'s library
+    folder belongs, in pip's own folder (``pip_runner._pip_state``): its
+    lock's open (``file_locks.interprocess_lock``) meets EISDIR, so the lock
+    pip's runs into that folder take (``pip_runner.holding_tree``) cannot be
+    taken. The locks of pip's other folders are taken as before."""
+    import hashlib
+
+    from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+    tree = rt.make_user_node_overlay_dir(user_key)
+    name = hashlib.sha256(str(tree.resolve()).encode("utf-8")).hexdigest()[:32]
+    (pip_runner._pip_state() / f"{name}.lock").mkdir()
+
+
+class TestALibraryFolderWhoseLockCannotBeTaken:
+    """Under isolation, an account's library folder whose lock cannot be
+    taken fails the install as pip failing does, ``PipInstallError``
+    (``provisioning.holding_the_tree``): the catalog's add takes back its
+    copy, a repair of a package the store holds answers 502, a build's apply
+    takes back what it did, and the libraries dialog answers 502."""
+
+    def test_a_store_install_takes_back_the_copy_it_made(
+        self, isolated, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        """A package from the catalog whose libraries go to the account's
+        folder: its add fails as one whose dependencies failed, and its copy
+        in the store is taken back."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        dir_name = _a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest_dict(
+            "ai.test.no-library-lock", python_deps={"humanize": ""}))
+        _no_lock_can_be_taken_on_an_accounts_libraries("7")
+
+        with pytest.raises(PackageServiceError, match="its dependencies failed: the folder of this account's "
+                                                      "libraries could not be locked: "):
+            store_install.install_to_store("7", dir_name)
+
+        assert not package_dir("7", dir_name).exists(), "the package's copy stayed in the store"
+        assert pip_calls == []
+
+    def test_a_repair_of_a_package_the_store_holds_answers_502(
+        self, isolated, pip_calls, tmp_curio, launch_tree, install_package, manifest_dict,
+    ):
+        """``store_install.install_to_store`` of a package the store holds
+        already installs its libraries again: 502 naming pip, and the package
+        stays in the store."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        dir_name = install_package("7", manifest_dict(
+            "ai.test.no-library-lock", python_deps={"humanize": ""})).manifest.dir_name
+        _no_lock_can_be_taken_on_an_accounts_libraries("7")
+
+        with pytest.raises(PackageServiceError, match="pip install failed: the folder of this account's "
+                                                      "libraries could not be locked: ") as refused:
+            store_install.install_to_store("7", dir_name)
+
+        assert refused.value.status == 502
+        assert package_dir("7", dir_name).is_dir(), "the repair took the package out of the store"
+        assert pip_calls == []
+
+    def test_a_builds_apply_takes_back_the_install_it_made(
+        self, isolated, pip_calls, tmp_curio, launch_tree, manifest_dict,
+    ):
+        """An Apply of a build whose libraries go to the account's folder:
+        502, the prior state restored (``promotion._compensate``), and the
+        build's package out of the store."""
+        from utk_curio.backend.app.packages.builder.promotion import load_journal
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        _no_lock_can_be_taken_on_an_accounts_libraries("guest")
+
+        refused, digest = _a_failed_apply(manifest_dict)
+
+        assert refused.status == 502, refused
+        assert "restored: the folder of this account's libraries could not be locked: " in str(refused), refused
+        assert load_journal("guest", digest)["status"] == "rolled-back"
+        assert not package_dir("guest", "ai.test.demo@1").exists(), "the applied build stayed in the store"
+        assert pip_calls == []
+
+    def test_the_libraries_dialog_answers_502(
+        self, client, user_and_token, isolated, launch_tree, monkeypatch,
+    ):
+        """``POST /api/packages/libraries``: 502 naming pip, as for a failed
+        install; pip installs no library, and the library is not on the
+        account's list. pip's own install into the folder is the real one,
+        which takes the folder's lock too; only what it would install is
+        stood in for."""
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        installs: list = []
+        monkeypatch.setattr(
+            pip_runner, "_install_in_front",
+            lambda deps, target_dir, on_line=None: installs.append(dict(deps)) or pip_runner.InstallReport(
+                installed=sorted(deps), skipped=[]),
+        )
+        user_key, token = _the_account_of(user_and_token)
+        _no_lock_can_be_taken_on_an_accounts_libraries(user_key)
+
+        resp = client.post(
+            "/api/packages/libraries",
+            json={"kind": "python", "spec": "humanize"},
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+
+        assert resp.status_code == 502, resp.get_data(as_text=True)
+        assert resp.get_json()["error"].startswith(
+            "pip install failed: the folder of this account's libraries could not be locked: "), resp.get_json()
+        assert installs == []
+        assert libraries.list_standalone(user_key)["python"] == []
+
+
+def _no_lock_can_be_taken_on_a_packages_overlay(user_key: str, dir_name: str) -> None:
+    """A folder where the lock's file of the dependency overlay of the
+    account *user_key*'s package *dir_name* belongs, in pip's own folder
+    (``pip_runner._pip_state``): its lock's open
+    (``file_locks.interprocess_lock``) meets EISDIR, so the lock a build of
+    the overlay takes (``backend_runtime.build_overlay``) cannot be taken.
+    The locks of pip's other folders are taken as before."""
+    import hashlib
+
+    from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+    overlay = rt.overlay_dir_for(user_key, dir_name)
+    name = hashlib.sha256(str(overlay.resolve()).encode("utf-8")).hexdigest()[:32]
+    (pip_runner._pip_state() / f"{name}.lock").mkdir()
+
+
+class TestAnOverlayWhoseLockCannotBeTaken:
+    """A package's dependency overlay whose lock cannot be taken fails its
+    build as pip failing does, ``PipInstallError``
+    (``backend_runtime.build_overlay``): the catalog's add of a package with
+    a backend part takes back its copy."""
+
+    def test_a_store_install_takes_back_the_copy_it_made(
+        self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        """A package from the catalog with a backend part, whose handlers'
+        libraries go to its overlay: its add fails as one whose dependencies
+        failed, its copy in the store is taken back, and pip installs
+        nothing."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        manifest = manifest_dict("ai.test.no-overlay-lock", python_deps={"humanize": ""})
+        manifest["permissions"] = ["server-code"]
+        manifest["backend"] = {"entry": "backend/handler.py",
+                               "handlers": [{"name": "word-count", "timeoutClass": "quick"}]}
+        dir_name = _a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest, extra_files={
+            "backend/handler.py": b"def _count(payload):\n    return {}\nHANDLERS = {'word-count': _count}\n",
+        })
+        _no_lock_can_be_taken_on_a_packages_overlay("7", dir_name)
+
+        with pytest.raises(PackageServiceError, match="its dependencies failed: the folder of this package's "
+                                                      "dependency overlay could not be locked: "):
+            store_install.install_to_store("7", dir_name)
+
+        assert not package_dir("7", dir_name).exists(), "the package's copy stayed in the store"
+        assert pip_calls == []
 
 
 @pytest.fixture
@@ -881,15 +1351,17 @@ class TestRemoveFromAccountTakesBackTheLibrariesOnlyItAskedFor:
             f"for it alone: {uninstall_calls}")
 
 
-def _a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest: dict) -> str:
+def _a_catalog_holding(tmp_path, monkeypatch, make_archive, manifest: dict,
+                       extra_files: dict[str, bytes] | None = None) -> str:
     """A shared catalog of the test's own (``CURIO_PACKAGES_ROOT``) holding
-    the package *manifest* describes, as its archive unpacks; its dirName."""
+    the package *manifest* describes, with *extra_files* when given, as its
+    archive unpacks; its dirName."""
     import io
     import zipfile
 
     dir_name = f"{manifest['id']}@{manifest['compatibility']['major']}"
     root = tmp_path / "catalog"
-    with zipfile.ZipFile(io.BytesIO(make_archive(manifest=manifest))) as archive:
+    with zipfile.ZipFile(io.BytesIO(make_archive(manifest=manifest, extra_files=extra_files))) as archive:
         archive.extractall(root / dir_name)
     monkeypatch.setenv("CURIO_PACKAGES_ROOT", str(root))
     return dir_name

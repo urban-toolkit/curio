@@ -1,0 +1,76 @@
+"""The files an account's saved outputs name, read by the runs of the editors
+it invited.
+
+Where each account runs as a system account of its own
+(``isolation/accounts.py``), a file a run derives in its run's folder is its
+account's alone. Once a saved output records that folder
+(``media_records.write_record``), the runs of an editor the account invited
+read the file by its name and list none of its folders, and a run of an
+account it did not invite still cannot read it. Checked on Linux as the CI
+image starts the sandbox (``test_isolation_accounts.two_accounts``).
+"""
+
+import json
+import os
+
+from utk_curio.sandbox.tests import test_isolation_accounts as account_runs
+
+#: The name of a run's folder (``media_dirs.kept_media_name``).
+RUN = "k" + "0123456789abcdef" * 2
+
+#: The zygote of ``test_isolation_accounts``, which runs the keys 41 and 42.
+two_accounts = account_runs.two_accounts
+
+
+def _derived_by_the_owner(accounts) -> str:
+    """The path of a file a run of 41 derived in its run's folder, made as
+    a run makes it."""
+    folder = os.path.join(accounts.folder("41"), "media", "kept", RUN, "frames")
+    account_runs._said(account_runs._run(accounts, "41", (
+        "    import os\n"
+        f"    os.makedirs({folder!r}, exist_ok=True)\n"
+        f"    with open({os.path.join(folder, 'frame.txt')!r}, 'w') as f:\n"
+        f"        f.write({account_runs.CANARY!r})\n"
+        "    return 1\n"
+    )))
+    return os.path.join(folder, "frame.txt")
+
+
+def _saved_by_the_owner(accounts, monkeypatch) -> set:
+    """Save an output of 41's whose rows name a file of the run's folder
+    :data:`RUN`, recorded as an install records it; the folders the record
+    names."""
+    from utk_curio.backend.app.common.user_storage import users_base
+    from utk_curio.backend.app.datasets.install import media_records
+
+    monkeypatch.setenv("CURIO_STATE_DIR", str(accounts.base / "state"))
+    data = users_base() / "41" / "datasets" / "computed.flow.node@1" / "data" / "data.json"
+    data.parent.mkdir(parents=True)
+    url = f"/api/datasets/ds-1/media/0123456789abcdef@1000?variant=original&kept={RUN}"
+    data.write_text(json.dumps([{"frame": url}]))
+    return media_records.write_record(data)
+
+
+def test_an_editors_run_reads_the_files_the_owners_saved_output_names(two_accounts, monkeypatch):
+    """By the name the output's rows give, and no listing of the owner's
+    folders."""
+    derived = _derived_by_the_owner(two_accounts)
+    assert _saved_by_the_owner(two_accounts, monkeypatch) == {RUN}
+
+    answers = account_runs._answers(account_runs._run(two_accounts, "42", account_runs._tries(
+        read=f"print('text=' + open({derived!r}).read())",
+        listed=f"os.listdir({os.path.dirname(derived)!r})",
+    ), library_keys=["41"]))
+
+    assert answers == {"text": account_runs.CANARY, "read": "done", "listed": "refused"}
+
+
+def test_a_run_the_owner_did_not_invite_cannot_read_the_owners_saved_output_files(two_accounts, monkeypatch):
+    derived = _derived_by_the_owner(two_accounts)
+    assert _saved_by_the_owner(two_accounts, monkeypatch) == {RUN}
+
+    answers = account_runs._answers(account_runs._run(two_accounts, "42", account_runs._tries(
+        read=f"open({derived!r}).read()",
+    )))
+
+    assert answers == {"read": "refused"}

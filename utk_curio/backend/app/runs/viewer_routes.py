@@ -99,13 +99,44 @@ def _kept(project_id: str):
         return None, _error(exc)
 
 
+def _owner_of(project_id: str):
+    """The storage key of the dataflow's owner: a dashboard's runs run as
+    the dataflow's own (``viewer._run_events``), so a read of what they kept
+    is made for her account. None for a dataflow that is not in the
+    database, a hosted guest's own new one."""
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.projects.services import _owner_user_dir_key
+    from utk_curio.backend.extensions import db
+
+    project = db.session.get(Project, project_id)
+    return _owner_user_dir_key(project) if project is not None else None
+
+
+def _reader_of(project_id: str, entry):
+    """Whom a read of *entry*, an output a viewer's run of this dashboard
+    kept, is made for: the account its step ran as. A step of a hosted
+    guest's own copy's dashboard, or of their own new dataflow's, which the
+    shared guest account holds, ran as the hosted guests' account, kept on
+    that copy or new dataflow, and the read is made for it too
+    (``exec_collections.read_account``); any other ran as the dataflow's
+    owner (:func:`_owner_of`)."""
+    from utk_curio.backend.app.common.user_storage import GUEST_KEY
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
+    from utk_curio.backend.app.projects import visitor_copies
+
+    owner = _owner_of(project_id)
+    if owner is None and visitor_copies.dashboard_new(project_id) is not None:
+        owner = GUEST_KEY
+    return read_account(owner, dataflow_id=entry.project_id, viewers_step=True)
+
+
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/outputs/get", methods=["GET"])
 def get_output(project_id: str):
     """``/get`` for an artifact a viewer's run made on this dashboard."""
     from utk_curio.backend.app.api.routes import relay_artifact
 
     entry, error = _kept(project_id)
-    return error or relay_artifact(request.args["fileName"], entry.session_id)
+    return error or relay_artifact(request.args["fileName"], entry.session_id, account=_reader_of(project_id, entry))
 
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/outputs/get-preview", methods=["GET"])
@@ -114,7 +145,7 @@ def get_output_preview(project_id: str):
     from utk_curio.backend.app.api.routes import relay_preview
 
     entry, error = _kept(project_id)
-    return error or relay_preview(request.args["fileName"], entry.session_id)
+    return error or relay_preview(request.args["fileName"], entry.session_id, account=_reader_of(project_id, entry))
 
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/outputs/raster", methods=["GET"])
@@ -123,7 +154,7 @@ def get_output_raster(project_id: str):
     from utk_curio.backend.app.api.routes import relay_raster
 
     entry, error = _kept(project_id)
-    return error or relay_raster(request.args["fileName"], entry.session_id)
+    return error or relay_raster(request.args["fileName"], entry.session_id, account=_reader_of(project_id, entry))
 
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/outputs/output-file", methods=["GET"])

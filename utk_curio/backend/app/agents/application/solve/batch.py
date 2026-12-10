@@ -299,14 +299,16 @@ class SolveBatch:
         node's result and as the rows a dependent is handed of it: its shape
         and first rows, holding none of the saved keys of whoever asked for
         the Solve (``upstream_schema.summarize``); None when either cannot
-        be read."""
+        be read. Read for the account the batch's runs are made for, and the
+        owners they read for (``runner.run_account``)."""
         if artifact_id in self.schema_cache:
             return self.schema_cache[artifact_id]
         from utk_curio.backend.app.execution import runner as _runner
 
         summary = None
         try:
-            preview = _runner.load_artifact_preview(artifact_id)
+            account, owners = _runner.run_account(self.user_key, self.project_id, self.acting_user)
+            preview = _runner.load_artifact_preview(artifact_id, account=account, owners=owners)
             summary = agents_upstream_schema.summarize(preview, agents_grounding._saved_key_values(
                 agents_grounding._keys_of(self.solve_ground, self.user_key, self.acting_user),
             )) if preview else None

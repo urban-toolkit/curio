@@ -701,6 +701,30 @@ class TestAConnectionDialsOnlyWhatTheCheckPassed:
         assert (str(refused.value), refused.value.address) == _check_words(url, given)
         assert (network.dials, network.made - made) == ([], 0)
 
+    @pytest.mark.parametrize("error", ["EMFILE", "ENFILE", "ENOMEM", "ENOTCONN"])
+    @pytest.mark.parametrize("call", ["fetch", "download", "metadata"])
+    def test_a_connection_whose_lookup_cannot_be_made_now_dials_nothing_and_keeps_its_number(
+        self, network, call, error,
+    ):
+        """The check's lookup gives a public address, and the connection's
+        meets the error of a lookup this process cannot make now, out of
+        open files or memory: refused before anything is dialled, in words
+        that say the host could not be looked up now, and carrying the
+        number of the error (``not_opened_now``), through each transport."""
+        import errno
+        import os
+
+        number = getattr(errno, error)
+        url = "http://rebind.example/data"
+        network.answer("rebind.example", [_A_PUBLIC_ADDRESS], OSError(number, os.strerror(number)))
+        made = network.made
+        with pytest.raises(egress.EgressRefused) as refused:
+            _sent_through(call, url)
+        assert str(refused.value) == f"the host could not be looked up now: [Errno {number}] {os.strerror(number)}"
+        assert getattr(refused.value, "not_opened_now", None) == number
+        assert network.lookups == ["rebind.example", "rebind.example"]
+        assert (network.dials, network.made - made) == ([], 0)
+
     @pytest.mark.parametrize("deadline", [None, 30], ids=["no deadline", "a deadline"])
     def test_a_public_answer_is_dialled_at_that_address_and_port_over_tls_for_the_name(
         self, network, start_server, authority, monkeypatch, deadline,
@@ -1699,6 +1723,80 @@ class TestARefusalOfAnAddressGivesTheHostAndTheReason:
         assert (made.host, made.address) == (None, None)
 
 
+class TestALookupThisProcessCannotMakeNow:
+    """A name lookup that fails on the error of a lookup this process cannot
+    make now, out of open files or memory, is refused in words that say the
+    host could not be looked up now, naming no host and writing no line,
+    and the refusal carries the number of the error (``not_opened_now``),
+    as a fetch's refusal at its lookup does. Any other failure of a lookup
+    is a host that does not resolve, as it was."""
+
+    @pytest.mark.parametrize("error", ["EMFILE", "ENFILE", "ENOMEM", "ENOTCONN"])
+    def test_it_is_refused_with_the_number_of_its_error(self, caplog, error):
+        import errno
+        import os
+
+        number = getattr(errno, error)
+
+        def unlooked(host):
+            raise OSError(number, os.strerror(number))
+
+        caplog.set_level(logging.DEBUG, logger=_POLICY_LOG)
+        with pytest.raises(egress.EgressRefused) as refused:
+            egress.public_addresses("host.example", resolver=unlooked)
+        words = str(refused.value)
+        assert words == f"the host could not be looked up now: [Errno {number}] {os.strerror(number)}", words
+        assert getattr(refused.value, "not_opened_now", None) == number
+        assert (refused.value.host, refused.value.address) == (None, None)
+        assert egress.check_url("https://host.example/x", resolver=unlooked) == (False, words)
+        with pytest.raises(egress.EgressRefused) as fetched:
+            egress.fetch("https://host.example/x", resolver=unlooked, request_fn=lambda method, url: _response())
+        assert str(fetched.value) == words
+        assert getattr(fetched.value, "not_opened_now", None) == number
+        assert [record.getMessage() for record in caplog.records if record.name == _POLICY_LOG] == []
+
+    @pytest.mark.parametrize("failure", ["a-name-error", "a-lookup-code-that-is-an-errors-number", "another-error"])
+    def test_any_other_failure_is_a_host_that_does_not_resolve(self, caplog, failure):
+        """A name the lookup does not know (``socket.gaierror``), a lookup's
+        own code that is also the number of one of those errors, or any
+        other error, is refused as it was: the host does not resolve, naming
+        no host, with no line and no number."""
+        import errno
+        import os
+        import socket
+
+        made = {
+            "a-name-error": lambda: socket.gaierror(socket.EAI_NONAME, "Name or service not known"),
+            "a-lookup-code-that-is-an-errors-number": lambda: socket.gaierror(errno.ENOMEM, "a lookup's own code"),
+            "another-error": lambda: OSError(errno.EACCES, os.strerror(errno.EACCES)),
+        }[failure]
+
+        def unresolved(host):
+            raise made()
+
+        caplog.set_level(logging.DEBUG, logger=_POLICY_LOG)
+        with pytest.raises(egress.EgressRefused) as refused:
+            egress.public_addresses("host.example", resolver=unresolved)
+        words = str(refused.value)
+        assert words == f"the host does not resolve: {made()}", words
+        assert getattr(refused.value, "not_opened_now", None) is None
+        assert (refused.value.host, refused.value.address) == (None, None)
+        with pytest.raises(egress.EgressRefused) as fetched:
+            egress.fetch("https://host.example/x", resolver=unresolved, request_fn=lambda method, url: _response())
+        assert str(fetched.value) == words
+        assert getattr(fetched.value, "not_opened_now", None) is None
+        assert [record.getMessage() for record in caplog.records if record.name == _POLICY_LOG] == []
+
+    def test_its_errors_are_those_of_an_open_a_read_cannot_make_now(self):
+        """The address check, which imports no other module of Curio's,
+        holds its own copy of the errors of an open the sandbox's reads
+        cannot make now."""
+        from utk_curio.backend.app.common import egress_policy
+        from utk_curio.sandbox.reads import CANNOT_OPEN_NOW
+
+        assert egress_policy.NOT_LOOKED_UP_NOW == CANNOT_OPEN_NOW
+
+
 class TestCallBudgetCountsRequests:
     def test_redirect_hops_are_charged(self):
         """A redirect chain costs what it actually costs.
@@ -2491,6 +2589,37 @@ class TestEveryConnectionIsWatchedOrRefused:
                 deadline.watch(_Undupable())
         finally:
             deadline.stop()
+
+    @pytest.mark.parametrize("error, not_now", [("EMFILE", True), ("ENOMEM", True), ("EBADF", False)])
+    def test_a_connection_its_deadline_cannot_watch_now_says_so(self, error, not_now):
+        """A connection whose socket cannot be duplicated now, out of open
+        files or memory, is refused carrying the number of its error
+        (``not_opened_now``), which a probe reads as finding nothing of its
+        URL (``verify.verify_endpoint``'s ``notMadeNow``); one that cannot be
+        duplicated for a reason of its own carries none."""
+        import errno
+        import os
+
+        number = getattr(errno, error)
+
+        class _Undupable:
+            def dup(self):
+                raise OSError(number, os.strerror(number))
+
+            def shutdown(self, how):
+                pass
+
+            def close(self):
+                pass
+
+        deadline = egress.Deadline(60)
+        try:
+            with pytest.raises(egress.EgressRefused, match="deadline") as refused:
+                deadline.watch(_Undupable())
+        finally:
+            deadline.stop()
+
+        assert refused.value.not_opened_now == (number if not_now else None)
 
 
 class TestThePolicysRefusalKeepsItsReason:

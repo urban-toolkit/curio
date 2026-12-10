@@ -15,7 +15,9 @@ The switch is checked: the command starts only once ``getresuid``,
 ``getresgid`` and ``getgroups`` show the account's uid and gid and no
 supplementary group. A switch that fails, does not take, or names uid or gid 0
 ends the interpreter with exit 126 and one line on stderr, and the command
-never starts.
+never starts. So does a limit it cannot set before a switch: a command that
+runs as another account starts with every limit it is given or not at all.
+Without a switch each limit is set where it can be.
 """
 
 from __future__ import annotations
@@ -28,17 +30,25 @@ from collections.abc import Mapping, Sequence
 _TRAMPOLINE = r"""
 import json, os, resource, sys
 spec = json.loads(sys.argv[1])
+drop = spec.get("drop")
+switching = bool(drop) and os.getuid() == 0
 for key, value in spec.get("rlimits", []):
     try:
         resource.setrlimit(key, (value, value))
-    except (ValueError, OSError):
-        pass
-drop = spec.get("drop")
-if drop and os.getuid() == 0:
+    except (ValueError, OSError) as exc:
+        if switching:
+            name = next((n for n in sorted(dir(resource)) if n.startswith("RLIMIT_")
+                         and getattr(resource, n) == key), str(key))
+            sys.stderr.write(
+                "Curio did not start the command: it could not set its limit %s to %s (%s)\n"
+                % (name, value, getattr(exc, "strerror", None) or exc)
+            )
+            os._exit(126)
+if switching:
     uid, gid = drop
     try:
         if uid == 0 or gid == 0:
-            raise OSError("a build never switches to uid 0 or gid 0")
+            raise OSError("a command never switches to uid 0 or gid 0")
         os.setgroups([])
         os.setgid(gid)
         os.setuid(uid)
@@ -47,7 +57,7 @@ if drop and os.getuid() == 0:
             raise OSError("the switch did not take: uids %s, gids %s, groups %s" % took)
     except Exception as exc:
         sys.stderr.write(
-            "Curio did not start the build: it could not switch to its account, uid %s and gid %s (%s)\n"
+            "Curio did not start the command: it could not switch to its account, uid %s and gid %s (%s)\n"
             % (uid, gid, getattr(exc, "strerror", None) or exc)
         )
         os._exit(126)
@@ -69,8 +79,10 @@ def bounded_argv(argv: Sequence[str], bounds: Mapping) -> list[str]:
     both soft and hard limit, and optionally ``drop``, ``[uid, gid]`` to become
     when the child starts as uid 0. Limits are set first: as uid 0 they can be
     raised as well as lowered, and after the drop only lowered. A drop that
-    fails, does not take, or names uid or gid 0 ends the child with exit 126
-    and one line on stderr before *argv* starts.
+    fails, does not take, or names uid or gid 0, or a limit that cannot be
+    set before a drop, ends the child with exit 126 and one line on stderr
+    before *argv* starts. Without a drop a limit that cannot be set is left
+    as it is.
     """
     spec = {"rlimits": [[int(key), int(value)] for key, value in bounds.get("rlimits", [])]}
     drop = bounds.get("drop")

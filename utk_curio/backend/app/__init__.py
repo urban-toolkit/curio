@@ -78,7 +78,8 @@ def create_app(config_class=config_class, *, startup_work=None):
     """The backend's Flask app.
 
     *startup_work* says whether this process does the startup work held here:
-    the dev packages seeded, the guest cleanup and the kept outputs' sweep.
+    the dev packages seeded, the guest cleanup, the kept outputs' sweep and
+    the runs' folders saved outputs record opened to invited editors once.
     None, the default, means it does when it is the home process
     (``common/backend_processes.py``). ``server.py`` says, since under
     Werkzeug's reloader only the process that serves does it, and the
@@ -289,12 +290,23 @@ def create_app(config_class=config_class, *, startup_work=None):
         app.logger.info('Backend startup')
 
     # The guest cleanup and the kept outputs' sweep: timers of the process that
-    # does the startup work.
+    # does the startup work, which first removes what reads left in the read
+    # inbox when a stop cut one short (reads.py).
     if startup_work:
+        from utk_curio.backend.app import reads
+        reads.empty_the_inbox()
         from utk_curio.backend.app.projects.tasks import start_cleanup_scheduler
         start_cleanup_scheduler(app)
         from utk_curio.backend.app.runs.kept import start_prune_scheduler
         start_prune_scheduler(app)
+        # Where each account runs as a system account of its own: the runs'
+        # folders saved outputs record, opened to the editors each account
+        # invited as soon as the sandbox's start hands that account's folder
+        # over, and once this look is over, at each round of the kept
+        # outputs' sweep for an account handed over later
+        # (datasets/install/media_grants.py).
+        from utk_curio.backend.app.datasets.install.media_grants import start_opening_saved_outputs
+        start_opening_saved_outputs(app)
 
     # A run an earlier start left going was cut off when it stopped.
     with app.app_context():

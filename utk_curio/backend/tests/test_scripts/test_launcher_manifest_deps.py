@@ -16,6 +16,7 @@ stubbed so nothing reaches the network.
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 
@@ -398,6 +399,90 @@ def test_one_users_broken_manifest_does_not_stop_the_boot(
     launcher.install_manifest_dependencies()
 
     assert done == ["8"]
+
+
+def test_one_account_whose_tree_cannot_be_made_does_not_stop_the_boot(
+    launch_cwd, installed, installed_per_user, isolated, monkeypatch,
+):
+    """Best-effort per user too where an account's tree cannot be made, as
+    where a link stands in place of a folder made for it
+    (``make_user_node_overlay_dir``): that account's libraries are left out
+    of the start, whose log names the account and the error, and every other
+    account's still install."""
+    from utk_curio.backend.app.packages.infrastructure import backend_runtime
+
+    real = backend_runtime.make_user_node_overlay_dir
+
+    def _made(user_key):
+        if user_key == "7":
+            tree = backend_runtime.user_node_overlay_dir(user_key)
+            raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(tree))
+        return real(user_key)
+
+    monkeypatch.setattr(backend_runtime, "make_user_node_overlay_dir", _made)
+    logged: list[str] = []
+    monkeypatch.setattr(launcher, "log_error", logged.append)
+    for user in ("7", "8"):
+        _write_package(
+            _user_store(launch_cwd, user), "acme.nodes@1",
+            deps={"inflection": ">=0.5"}, backend=False, python_template=True,
+        )
+    launcher.install_manifest_dependencies()
+
+    assert [os.path.basename(target) for _deps, target in installed_per_user] == ["8"]
+    about_7 = [line for line in logged if "user 7" in line]
+    assert len(about_7) == 1 and os.strerror(errno.ENOTDIR) in about_7[0], logged
+
+
+@pytest.mark.parametrize("step", [
+    pytest.param("pip", id="its-pip-run"),
+    pytest.param("look-over", id="its-look-over"),
+])
+def test_one_accounts_error_of_another_kind_does_not_stop_the_boot(
+    launch_cwd, installed, installed_per_user, isolated, monkeypatch, step,
+):
+    """Best-effort per user for any error of one account's install, not only
+    pip's failing: an error of its pip run, as too many open files, or of the
+    look-over before it, as a range that cannot be read, leaves that
+    account's libraries out of the start, with the line of a failed install
+    in the start's log, and every other account's still install."""
+    from utk_curio.backend.app.packages import service as packages_service
+    from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+    error: Exception
+    if step == "pip":
+        error = OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+        record = pip_runner.install_python_deps_to_target
+
+        def _install(merged, target, on_line=None, in_front=False):
+            if os.path.basename(target) == "7":
+                raise error
+            return record(merged, target, on_line=on_line, in_front=in_front)
+
+        monkeypatch.setattr(pip_runner, "install_python_deps_to_target", _install)
+    else:
+        error = ValueError("Invalid specifier: '>=0.5.*'")
+        real = packages_service.give_way_to_the_image
+
+        def _look_over(user_key):
+            if user_key == "7":
+                raise error
+            return real(user_key)
+
+        monkeypatch.setattr(packages_service, "give_way_to_the_image", _look_over)
+    logged: list[str] = []
+    monkeypatch.setattr(launcher, "log_error", logged.append)
+    for user in ("7", "8"):
+        _write_package(
+            _user_store(launch_cwd, user), "acme.nodes@1",
+            deps={"inflection": ">=0.5"}, backend=False, python_template=True,
+        )
+    launcher.install_manifest_dependencies()
+
+    assert [os.path.basename(target) for _deps, target in installed_per_user] == ["8"]
+    assert [line for line in logged if "user 7" in line] == [
+        f"[Setup] Node dep install failed for user 7: {error}"
+    ]
 
 
 def test_an_overlay_routed_package_stays_out_of_the_user_tree_too(

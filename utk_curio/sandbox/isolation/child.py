@@ -1,11 +1,5 @@
 """What runs inside a forked child, before and around the user's node code.
 
-NOT VERIFIED ON ANY MACHINE. This module needs Linux (fork, setrlimit, prctl,
-seccomp) and has never been executed: it was written on a Windows host with no
-container runtime available. Treat every claim below as intent, not as tested
-behaviour, until it has run under `pytest utk_curio/sandbox/tests/test_isolation_*`
-on Linux.
-
 Order is the whole game here. Each step gives up a capability, and once given
 up it cannot be taken back, so anything that needs a capability must happen
 before the step that drops it:
@@ -27,9 +21,16 @@ before the step that drops it:
                        using: sockets, ptrace, mount, and leaving its process
                        group, for every process it starts as well.
                        Irrevocable once installed.
-4. ``setgid``/``setuid``    drop to the unprivileged execution user. Groups must
-                       be dropped *before* the uid, or the process keeps its
-                       supplementary groups forever.
+4. ``setgid``/``setuid``    drop to the system account of the account the run
+                       serves, where each runs as one of its own
+                       (``accounts.py``), with the execution account's group
+                       and those of the accounts whose files it reads; else
+                       to the execution user. Groups must be set
+                       *before* the uid, or the process keeps its
+                       supplementary groups forever. An account's run then
+                       makes its files private (``umask 077``) and names its
+                       account and its own folder in HOME, TMPDIR, USER and
+                       LOGNAME.
 5. ``PR_SET_PDEATHSIG``  the kernel kills the child when the zygote dies,
                        since nothing else would then end it or read its
                        result. After the uid drop, which clears it. What
@@ -66,6 +67,11 @@ from utk_curio.sandbox.util.secrets import make_curio_secret, shape_secrets
 from utk_curio.sandbox.util.user_code import compile_user_code
 
 RESULT_FILENAME = "result.json"
+
+#: The status a read's child exits with when it cannot write its result
+#: (:func:`write_result`), for an error that carries its number: the read is
+#: refused as one that cannot be made now (``runner.execute_read``).
+RESULT_NOT_WRITTEN = 5
 
 # How far RLIMIT_CPU's hard limit sits above its soft one, in CPU-seconds. The
 # kernel sends SIGXCPU at the soft limit and SIGKILL at the hard one, checking
@@ -174,22 +180,40 @@ def _install_seccomp_filter(*, required):
     return True
 
 
-def _drop_privileges(uid, gid):
+def _drop_privileges(uid, gid, groups=None):
     """Become an unprivileged user. No-op when not running as root.
 
     The drop is ``seccomp_filter.drop_privileges``, which a JavaScript run's
     exec wrapper makes too before it execs Node: groups, then gid, then uid,
-    each id checked after.
+    each id checked after. *groups* are the run's supplementary groups,
+    where each account runs as a system account of its own; none else.
     """
     if os.getuid() != 0:
         # Already unprivileged, which is the normal case outside Docker. There
         # is nothing to drop, and asking would just fail.
         return False
     try:
-        seccomp_filter.drop_privileges(uid, gid)
+        seccomp_filter.drop_privileges(uid, gid, groups or ())
     except OSError as exc:
         raise ChildSetupError(str(exc)) from exc
     return True
+
+
+def _live_as_the_account(uid, scratch_dir):
+    """Live as the system account *uid*, which has no entry in the system's
+    list of users: what the run makes is its account's alone (the creation
+    mask ``seccomp_filter.ACCOUNT_UMASK``, a JavaScript run's Node's too),
+    its HOME and its temporary folder are its own folder *scratch_dir*,
+    which goes when it ends, and USER and LOGNAME name it
+    (``accounts.run_environment``). The temporary folder Python chose in the
+    zygote is replaced, as Python keeps the one it chose."""
+    import tempfile
+
+    from utk_curio.sandbox.isolation import accounts
+
+    os.umask(seccomp_filter.ACCOUNT_UMASK)
+    os.environ.update(accounts.run_environment(uid, scratch_dir))
+    tempfile.tempdir = os.fspath(scratch_dir)
 
 
 def _die_with_the_zygote(zygote_pid):
@@ -391,7 +415,7 @@ def _apply_rlimits(limits, *, address_space=True):
 
 def confine(*, limits, uid=None, gid=None, scratch_dir, require_seccomp,
             work_dir=None, overlay_dir=None, keep_fds=(), zygote_pid=None,
-            place=None):
+            place=None, groups=None):
     """Apply every confinement step, in the order the module docstring sets out.
 
     Raises :class:`ChildSetupError` if any step fails. The caller must treat
@@ -428,13 +452,19 @@ def confine(*, limits, uid=None, gid=None, scratch_dir, require_seccomp,
     ``place``, the path of the run's cgroup when the zygote gave it one, is
     joined first (:func:`_join_place`), and then holds the node's memory
     budget in place of ``RLIMIT_AS``.
+
+    ``groups``, given where each account runs as a system account of its
+    own (``accounts.py``), are the run's supplementary groups, and the run
+    then lives as that account (:func:`_live_as_the_account`).
     """
     if place is not None:
         _join_place(place)
     os.setsid()
     _set_no_new_privs()
     seccomp_active = _install_seccomp_filter(required=require_seccomp)
-    _drop_privileges(uid, gid)
+    _drop_privileges(uid, gid, groups)
+    if groups is not None:
+        _live_as_the_account(uid, scratch_dir)
     if zygote_pid is not None:
         _die_with_the_zygote(zygote_pid)
     _apply_rlimits(limits, address_space=place is None)
@@ -525,6 +555,19 @@ def rebuild_input(spec, scratch_dir):
         return None
     if kind in ("bool", "int", "float", "str"):
         return spec.get("value")
+    if kind == "saved-scalar":
+        # A dataflow's saved scalar output, the JSON its file holds, which a
+        # bundle's part keeps as {"value": ...}: parsed here, never in the
+        # parent (staging._stage_saved_file).
+        with open(os.path.join(scratch_dir, spec["file"]), encoding="utf-8") as handle:
+            value = json.load(handle)
+        if spec.get("part"):
+            if not isinstance(value, dict) or "value" not in value:
+                raise KeyError(f"No artifact with id {spec.get('name')}")
+            value = value["value"]
+        if spec.get("as") == "null" or value is None:
+            return None
+        return bool(value) if spec.get("as") == "bool" else value
 
     if kind == "json":
         with open(os.path.join(scratch_dir, spec["file"]), encoding="utf-8") as handle:
@@ -565,10 +608,12 @@ def rebuild_input(spec, scratch_dir):
         return codec.restore_table_metadata(frame, spec.get("frame_metadata"))
 
     if kind == "geodataframe":
+        # A read of a geo table's first rows names how many it reads
+        # (``reads._staged``): those alone are read.
         from utk_curio.sandbox.reads import geo_open
         from utk_curio.sandbox.util import codec
 
-        frame = geo_open.geoframe(os.path.join(scratch_dir, spec["file"]))
+        frame = geo_open.geoframe(os.path.join(scratch_dir, spec["file"]), rows=spec.get("rows"))
         frame = codec._restore_frame_from_parquet(
             frame,
             spec.get("encoded_object_columns") or [],
@@ -856,8 +901,8 @@ def run_node(request, namespace_factory):
             argument = rebuild_input(request.get("input") or {"kind": "none"},
                                      scratch_dir)
             # A raster an Autark node handed on arrives as a rasterio dataset,
-            # written into the scratch directory, the one place this child
-            # writes and where a raster it returns is collected from.
+            # written into the scratch directory, where a raster it returns
+            # is collected from too.
             from utk_curio.sandbox.util.rasters import rasters_for_python
 
             argument = rasters_for_python(argument, scratch_dir)
@@ -961,13 +1006,16 @@ def point_numba_at_scratch(scratch_dir):
 
 
 def main(request, namespace_factory, *, uid=None, gid=None, require_seccomp=False,
-         zygote_pid=None, place=None):
+         zygote_pid=None, place=None, descriptors=(), groups=None):
     """Full child lifecycle: confine, run, write, exit. Never returns.
 
     Uses ``os._exit`` so no ``atexit`` handler inherited from the parent runs in
     the child. In particular the sandbox registers one that kills the whole
     process group (``sandbox/server.py::_kill_descendants``), which a normal
     exit here would fire against its siblings.
+
+    *descriptors* are the files the request was sent with, at the numbers
+    this process holds them at (:func:`_take_descriptors`).
     """
     # A child that dies on a signal writes no manifest, so the parent can only
     # report "killed by signal 11". faulthandler turns that into a Python
@@ -981,6 +1029,7 @@ def main(request, namespace_factory, *, uid=None, gid=None, require_seccomp=Fals
 
     scratch_dir = request["scratch_dir"]
     try:
+        request = _take_descriptors(request, descriptors)
         confine(
             limits=request.get("limits") or {},
             uid=uid,
@@ -991,6 +1040,7 @@ def main(request, namespace_factory, *, uid=None, gid=None, require_seccomp=Fals
             overlay_dir=request.get("overlay_dir"),
             zygote_pid=zygote_pid,
             place=place,
+            groups=groups,
         )
         point_numba_at_scratch(scratch_dir)
     except BaseException:
@@ -1009,12 +1059,42 @@ def main(request, namespace_factory, *, uid=None, gid=None, require_seccomp=Fals
             manifest = run_read(read, scratch_dir)
         else:
             manifest = run_node(request, namespace_factory)
-        write_result(manifest, scratch_dir)
+        try:
+            write_result(manifest, scratch_dir)
+        except OSError as unwritten:
+            if not isinstance(read, dict) or unwritten.errno is None:
+                raise
+            # A read's result is its own: one it cannot write says nothing of
+            # the files it read. The sandbox log says why.
+            with contextlib.suppress(Exception):
+                print(f"[read] its result could not be written: {unwritten}", file=sys.stderr, flush=True)
+            os._exit(RESULT_NOT_WRITTEN)
     # Whatever escapes the run, a node's sys.exit() included, ends the child
     # here: nothing below a fork may run the zygote's code.
     except BaseException:
         os._exit(4)
     os._exit(0)
+
+
+def _take_descriptors(request, descriptors):
+    """*request* with each file its read takes open (``reads.HELD_FILE``)
+    named by the number this process holds its descriptor at: the request
+    names each by its place among *descriptors*, the files it was sent with,
+    which the fork left at the numbers the zygote took them at
+    (``zygote._read_request``). They are not moved to numbers of their own: a
+    library the zygote imported may hold any number, and a descriptor moved
+    onto one would close it under that library."""
+    read = request.get("read")
+    if not descriptors or not isinstance(read, dict):
+        return request
+    from utk_curio.sandbox.reads import HELD_FILE
+
+    inputs = [
+        {**spec, "fd": descriptors[spec["held"]]} if isinstance(spec, dict) and spec.get("kind") == HELD_FILE
+        else spec
+        for spec in read.get("inputs") or []
+    ]
+    return {**request, "read": {**read, "inputs": inputs}}
 
 
 def run_read(read, scratch_dir):

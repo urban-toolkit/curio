@@ -47,9 +47,13 @@ files are written in a folder of each run's own inside a folder of the
 guest's own in the account's media folder, named as their datasets are
 (:func:`media_visitor`, ``media_dirs.derived_root``), wherever the guest is
 served: in their requests, on a run's thread, and through a signed link. No
-guest reads or overwrites another's, and they go when the server starts too.
-A dashboard's steps write in the account's media folder instead, as every
-viewer's do: their kept outputs serve every visitor.
+guest's page, route or signed link reads another's, and they go when the
+server starts too. Node code reaches every guest's: the hosted guests' runs
+all run as one system account (``isolation/accounts.py``'s ``VISITORS``), and
+their Python works in the one folder that holds them. The steps of an
+example's own dashboard write in the account's media folder instead, and
+their kept outputs serve every visitor; the steps of a guest's own copy's or
+new dataflow's dashboard derive in that guest's own folder, as their plays do.
 
 The guest's own edits on the canvas land on the copy too: the guest's tab
 joins the room of its copy (:func:`room_for`), keyed by the copy's id, and
@@ -247,9 +251,8 @@ def media_visitor(user_key: Optional[str]) -> Optional[str]:
     started with ``--deploy``, the visitor the request or the run serves
     (:func:`served_visitor`). None for any other store; without
     ``--deploy``, where the shared guest is the one local user; and for a
-    run that serves no visitor. A dashboard viewer's step's folder is in the
-    account's media folder instead, whoever it serves
-    (``exec_collections.media_dir_for``'s *viewers_step*)."""
+    run that serves no visitor, as an example's dashboard's step serves none,
+    whose folder is the account's (``exec_collections.media_dir_for``)."""
     from utk_curio.backend import config
 
     if user_key != GUEST_KEY or config.CURIO_NO_AUTH:
@@ -513,20 +516,22 @@ def drop_all() -> int:
     """Drop every copy the hosted guests worked on, and every new dataflow
     they made, with the outputs their plays kept on it and the node outputs
     they added to it as datasets; how many. The files they uploaded and the
-    datasets they downloaded go too, and so do the files their nodes derived
-    and the visitors' lists of their new dataflows. The home backend does when
-    it starts, as it puts the shared examples back."""
+    datasets they downloaded go too, each with what Curio made from its
+    files, once the account's folder is its own (``user_store.drop_uploads``),
+    and so do the files their nodes derived and the visitors' lists of their
+    new dataflows. The home backend does when it starts, as it puts the
+    shared examples back."""
     from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
     from utk_curio.backend.app.runs import kept
 
     # Each names its guest, so one that cannot go now lists for that guest
-    # alone until the next start drops it (:func:`lists_for`).
+    # alone until a later start drops it (:func:`lists_for`).
     try:
         from utk_curio.backend.app.datasets.repositories.user_store import drop_uploads
 
         left = drop_uploads(GUEST_KEY)
         if left:
-            logger.warning("%d hosted guest uploads stay until the next start", len(left))
+            logger.warning("%d hosted guest uploads stay until a later start", len(left))
     except Exception:  # noqa: BLE001 - a start goes on; they go at the next one
         logger.warning("could not drop the hosted guests' uploads", exc_info=True)
     # Each guest's in a folder named after them, so one that cannot go now

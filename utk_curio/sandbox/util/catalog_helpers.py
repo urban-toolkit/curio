@@ -92,11 +92,11 @@ def _format_of(path: str, declared: str | None) -> str | None:
 def _read_parquet(path: str):
     import pandas as pd
 
-    try:
-        import geopandas as gpd
+    from utk_curio.sandbox.util.parsers import geoparquet_frame
 
-        frame = gpd.read_parquet(path)
-    except Exception:  # noqa: BLE001 - a table with no geometry column
+    frame = geoparquet_frame(path)
+    if frame is None:
+        # A table with no geometry column.
         from utk_curio.sandbox.util.codec import rows_numbered_from_0
 
         # A table with no columns holds its row numbers as its one column.
@@ -351,9 +351,9 @@ def read_dataset(path: str, fmt: str | None, *, layer_type: str | None = None, j
 
         return pd.read_csv(path)
     if fmt in ("geojson", "shp"):
-        import geopandas as gpd
+        from utk_curio.sandbox.reads import geo_open
 
-        frame = gpd.read_file(path)
+        frame = geo_open.vector(path)
         if layer_type:
             frame.metadata = {"layerType": layer_type}
         return frame

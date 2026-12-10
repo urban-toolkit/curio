@@ -6,8 +6,8 @@ The sandbox sizes its pool of isolated children with this
 (``sandbox/isolation/runner.py``), and the backend reads the same number to
 keep a dashboard viewer's runs to part of that pool (``runs/viewer.py``). The
 sandbox's Node slots are :func:`js_parallelism` (``app/worker.py``), its read
-slots :func:`read_parallelism` (``sandbox/reads``), and the thread budget the
-execution account's processes share counts the three pools
+slots :func:`read_parallelism` (``sandbox/reads``), and the thread budget an
+account's processes share counts the three pools
 (``runner.IsolationConfig.from_environment``).
 """
 

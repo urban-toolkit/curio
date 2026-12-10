@@ -10,8 +10,9 @@ interpreter first, which sets the limits and then execs the real command.
 Asked to switch accounts and started as uid 0, that interpreter switches to
 the uid and gid its bounds name, with no supplementary group, and execs the
 command only once ``getresuid``, ``getresgid`` and ``getgroups`` show the
-switch took. A switch it cannot make, or one to uid or gid 0, ends it with
-exit 126 and one line on stderr, and the command never starts. The tests of
+switch took. A switch it cannot make, one to uid or gid 0, or a limit it
+cannot set before a switch, ends it with exit 126 and one line on stderr,
+and the command never starts. The tests of
 the switch run as uid 0, as the unit job runs them in the CI image, which
 carries ``curio-exec``. The one of a switch that cannot be made starts the
 helper through a starter of its own, which takes CAP_SETUID and CAP_SETGID
@@ -33,7 +34,14 @@ from utk_curio.backend.app.packages.infrastructure import bounded_exec
 from utk_curio.backend.app.packages.infrastructure import workspace as build_workspace
 from utk_curio.backend.app.packages.infrastructure.workspace import WorkerLimits
 
-pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX rlimits")
+
+@pytest.fixture(autouse=True)
+def runs_on_posix():
+    """Each test here runs on POSIX, which has the rlimits: anywhere else it
+    fails, never skips."""
+    if os.name != "posix":
+        pytest.fail("POSIX rlimits")
+
 
 # The whole packages tree: its modules sit in layer directories now.
 PACKAGES = Path(build_workspace.__file__).resolve().parents[1]
@@ -210,6 +218,11 @@ def _assert_the_command_never_started(out, drop):
     )
     assert out.stderr.count("\n") == 1 and out.stderr.endswith("\n"), out.stderr
     assert f"could not switch to its account, uid {drop[0]} and gid {drop[1]}" in out.stderr, out.stderr
+    assert re.fullmatch(
+        re.escape(f"Curio did not start the command: it could not switch to its account, uid {drop[0]} and gid {drop[1]} (")
+        + r"[^\n]+\)\n",
+        out.stderr,
+    ), out.stderr
 
 
 def test_a_drop_that_cannot_be_made_runs_nothing(execution_account):
@@ -239,6 +252,34 @@ def test_a_drop_to_uid_or_gid_zero_runs_nothing(execution_account, zero):
     drop = [0 if zero in ("uid", "both") else uid, 0 if zero in ("gid", "both") else gid]
     out = _run(PRINTS_ITS_IDS, {"rlimits": [], "drop": drop})
     _assert_the_command_never_started(out, drop)
+
+
+def test_a_limit_that_cannot_be_set_before_a_drop_runs_nothing(execution_account):
+    """Asked to switch accounts and started as uid 0, the helper sets every
+    limit it is given before the switch, or runs nothing: a limit the system
+    refuses, here more open files than any process may hold (``fs.nr_open``
+    is at most 2**31 - 64), ends it with exit 126 and one line on stderr
+    that names the limit, and the command never starts. With no switch the
+    same limit is left as it is, and the command runs."""
+    import resource
+
+    beyond = 2 ** 31
+    out = _run(PRINTS_ITS_IDS, {"rlimits": [[resource.RLIMIT_NOFILE, beyond]], "drop": list(execution_account)})
+    assert (out.returncode, out.stdout) == (126, ""), (
+        f"expected exit 126 with nothing printed: exit {out.returncode}, "
+        f"printed {out.stdout!r}, stderr {out.stderr!r}"
+    )
+    assert out.stderr.count("\n") == 1 and out.stderr.endswith("\n"), out.stderr
+    assert f"could not set its limit RLIMIT_NOFILE to {beyond}" in out.stderr, out.stderr
+    assert re.fullmatch(
+        re.escape(f"Curio did not start the command: it could not set its limit RLIMIT_NOFILE to {beyond} (")
+        + r"[^\n]+\)\n",
+        out.stderr,
+    ), out.stderr
+
+    unswitched = _run(PRINTS_ITS_IDS, {"rlimits": [[resource.RLIMIT_NOFILE, beyond]]})
+    assert unswitched.returncode == 0, unswitched.stderr
+    assert json.loads(unswitched.stdout)["uids"] == [0, 0, 0], unswitched.stdout
 
 
 def test_a_drop_takes_and_is_checked(execution_account):

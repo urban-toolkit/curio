@@ -372,6 +372,18 @@ def _output_read(project_id: str):
     return file_name, get_current_token(), saved_path, None
 
 
+def _output_reader(project_id: str) -> dict:
+    """Whom a read on this dataflow's canvas is made for, as a run of the
+    caller's on it is: the caller's account, the hosted guests' own for a
+    hosted guest (``routes.signed_in_reader``), and for an editor its owner
+    invited, the owner's after it (``node_exec.library_keys_of``)."""
+    from utk_curio.backend.app.api.routes import signed_in_reader
+    from utk_curio.backend.app.execution.node_exec import library_keys_of, owners_packages_for
+
+    owners = library_keys_of(owners_packages_for(g.user, project_id)).get("library_keys", [])
+    return {"account": signed_in_reader(), "owners": owners}
+
+
 @projects_bp.route("/<project_id>/outputs/get", methods=["GET"])
 @require_auth
 def get_output(project_id: str):
@@ -379,7 +391,7 @@ def get_output(project_id: str):
     from utk_curio.backend.app.api.routes import relay_artifact
 
     file_name, session, saved_path, error = _output_read(project_id)
-    return error or relay_artifact(file_name, session, saved_path=saved_path)
+    return error or relay_artifact(file_name, session, saved_path=saved_path, **_output_reader(project_id))
 
 
 @projects_bp.route("/<project_id>/outputs/get-preview", methods=["GET"])
@@ -389,7 +401,7 @@ def get_output_preview(project_id: str):
     from utk_curio.backend.app.api.routes import relay_preview
 
     file_name, session, saved_path, error = _output_read(project_id)
-    return error or relay_preview(file_name, session, saved_path=saved_path)
+    return error or relay_preview(file_name, session, saved_path=saved_path, **_output_reader(project_id))
 
 
 @projects_bp.route("/<project_id>/outputs/raster", methods=["GET"])
@@ -399,7 +411,7 @@ def get_output_raster(project_id: str):
     from utk_curio.backend.app.api.routes import relay_raster
 
     file_name, session, saved_path, error = _output_read(project_id)
-    return error or relay_raster(file_name, session, saved_path=saved_path)
+    return error or relay_raster(file_name, session, saved_path=saved_path, **_output_reader(project_id))
 
 
 # ---------------------------------------------------------------------------

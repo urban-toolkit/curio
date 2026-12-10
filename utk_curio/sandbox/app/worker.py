@@ -23,12 +23,14 @@ connection guard in util/db.py, not by a lock of its own.
 import collections
 import contextlib
 import os
+import re
 import sys
 import threading
 import time
 
 from utk_curio.common.backend_address import backend_base_url
 from utk_curio.common.exec_pool import js_parallelism
+from utk_curio.common.json_zlib import MAX_JSON_BYTES
 from utk_curio.common.redaction import redact_lines, redact_text
 from utk_curio.sandbox import run_place
 from utk_curio.sandbox.util.node_runtime import (
@@ -38,6 +40,7 @@ from utk_curio.sandbox.util.node_runtime import (
     node_modules_dir,
     resolve_pkg_entry_url,
 )
+from utk_curio.sandbox.util.js_inputs import JSON_NUMBER, JSON_STRING, JSON_WORDS
 from utk_curio.sandbox.util.secrets import make_curio_secret
 from utk_curio.sandbox.util.stored_inputs import InputNotLoaded, NotALiteral, raster_from_output, read_bundle
 
@@ -757,28 +760,6 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
         }
 
 
-def _js_value_to_saveable_frame(value):
-    """Best-effort convert a JS node's JSON result into a ``(kind, frame)`` pair
-    to store as a frame artifact, or ``(None, None)`` when it isn't tabular.
-
-    JS nodes return plain JSON, so - mirroring how ``parseInput`` reconstructs
-    tabular inputs - a GeoJSON ``FeatureCollection`` becomes a GeoDataFrame and a
-    non-empty list of record objects becomes a DataFrame. Anything else (scalars,
-    plain dicts, lists of scalars) is not a dataset and yields ``(None, None)``.
-    """
-    from utk_curio.sandbox.util.parsers import parse_dataframe, parse_geodataframe
-
-    if (
-        isinstance(value, dict)
-        and value.get('type') == 'FeatureCollection'
-        and isinstance(value.get('features'), list)
-    ):
-        return 'geodataframe', parse_geodataframe(value)
-    if isinstance(value, list) and value and all(isinstance(row, dict) for row in value):
-        return 'dataframe', parse_dataframe(value)
-    return None, None
-
-
 # ── Node-internal stream crash ───────────────────────────────────────────────
 
 # Node's bundled HTTP client asserts on its own state rather than raising:
@@ -866,10 +847,80 @@ _RUN_MARK = 'CURIO_JS_RUN'
 #: How often a reader waiting on a quiet pipe looks whether to stop.
 _PIPE_POLL_SECONDS = 0.1
 
+#: The longest line of Node's standard output a run reads, in characters:
+#: the most JSON Curio keeps of a node's output (``json_zlib.MAX_JSON_BYTES``).
+#: A result line longer than this fails its run (:func:`run_js_script`).
+MAX_RESULT_LINE = MAX_JSON_BYTES
 
-def _read_node_pipe(pipe, keep, stop):
+#: How much of a line longer than a reader reads is kept: its start, which
+#: says what the line was.
+_CUT_LINE_START = 2_000
+
+
+class _CutLine(str):
+    """The start of a line of Node's output longer than its reader reads
+    (:func:`_read_node_pipe`), the rest of it read and dropped."""
+
+
+class _Line:
+    """The parts of one line of Node's output read so far: all of them up to
+    *most* characters (None: any number), then only the line's start."""
+
+    def __init__(self, most):
+        self._most = most
+        self._parts = []
+        self._held = 0
+        self._cut = False
+
+    def __bool__(self):
+        return bool(self._parts)
+
+    def add(self, part):
+        if self._cut:
+            return
+        if self._most is not None and self._held + len(part) > self._most:
+            start, count = [], 0
+            for piece in self._parts + [part]:
+                start.append(piece[:_CUT_LINE_START - count])
+                count += len(start[-1])
+                if count >= _CUT_LINE_START:
+                    break
+            self._parts, self._cut = [''.join(start)], True
+            return
+        self._parts.append(part)
+        self._held += len(part)
+
+    def taken(self):
+        """The line read, ended: its text, or its start (:class:`_CutLine`)."""
+        text = ''.join(self._parts)
+        line = _CutLine(text) if self._cut else text
+        self._parts, self._held, self._cut = [], 0, False
+        return line
+
+
+def _pipe_lines(pipe, most):
+    """Each line the text pipe *pipe* reads, without its newline, one longer
+    than *most* characters as its start alone (:class:`_CutLine`), the rest
+    of it read and dropped."""
+    while True:
+        line = pipe.readline() if most is None else pipe.readline(most + 1)
+        if not line:
+            return
+        if most is None or line.endswith('\n') or len(line) <= most:
+            yield line.rstrip('\n')
+            continue
+        start = _CutLine(line[:_CUT_LINE_START])
+        while line and not line.endswith('\n'):
+            line = pipe.readline(most + 1)
+        yield start
+
+
+def _read_node_pipe(pipe, keep, stop, most=None):
     """Hand *keep* each line of one of Node's pipes, without its newline,
-    until the pipe ends or *stop* is set, then close the pipe.
+    until the pipe ends or *stop* is set, then close the pipe. A line longer
+    than *most* characters is handed as its start alone (:class:`_CutLine`),
+    the rest of it read and dropped, so the reader holds at most *most*
+    characters of a line.
 
     On POSIX it reads the pipe's descriptor only when a selector says
     something came, so it is never inside a read: it sees *stop* while a
@@ -888,8 +939,8 @@ def _read_node_pipe(pipe, keep, stop):
             with contextlib.suppress(AttributeError, OSError, ValueError):
                 fd = pipe.fileno()
         if fd is None:
-            for line in pipe:
-                keep(line.rstrip('\n'))
+            for line in _pipe_lines(pipe, most):
+                keep(line)
                 if stop.is_set():
                     break
             return
@@ -897,7 +948,7 @@ def _read_node_pipe(pipe, keep, stop):
         # line ended by \r\n or \r as by \n.
         decoder = io.IncrementalNewlineDecoder(
             codecs.getincrementaldecoder('utf-8')(errors='replace'), translate=True)
-        line = []
+        line = _Line(most)
         with getattr(selectors, 'PollSelector', selectors.SelectSelector)() as selector:
             selector.register(fd, selectors.EVENT_READ)
             while not stop.is_set():
@@ -909,15 +960,14 @@ def _read_node_pipe(pipe, keep, stop):
                     data = b''
                 *ends, rest = decoder.decode(data, final=not data).split('\n')
                 for end in ends:
-                    line.append(end)
-                    keep(''.join(line))
-                    line.clear()
+                    line.add(end)
+                    keep(line.taken())
                 if rest:
-                    line.append(rest)
+                    line.add(rest)
                 if not data:
                     break
         if line:
-            keep(''.join(line))
+            keep(line.taken())
     finally:
         with contextlib.suppress(OSError):
             pipe.close()
@@ -1013,41 +1063,99 @@ def _joined(threads, seconds):
     return not any(thread.is_alive() for thread in threads)
 
 
-def _node_account():
-    """``(uid, gid)`` of the execution account a JavaScript run's Node runs
-    as, or None where Node runs as the sandbox does.
+def _node_account(user_key=None, library_keys=None, visitor=False):
+    """What a JavaScript run's Node switches to, ``{"uid", "gid", "groups",
+    "nproc"}``, or None where Node runs as the sandbox does: the system
+    account of the account the run is for, *user_key*, with the execution
+    account's group and the group of each account whose files the run reads,
+    *library_keys*, or for a hosted guest's run, which *visitor* marks, the
+    hosted guests' own, as an isolated Python run switches
+    (``runner.run_identity``), and the limit on that account's processes
+    such a run has (``nproc``, ``CURIO_EXEC_NPROC``).
 
-    Node drops exactly when an isolated Python child does: under
+    Node switches exactly where an isolated Python child does: under
     ``CURIO_ISOLATION=fork``, with ``CURIO_EXEC_USER`` naming an account, and
-    with the sandbox running as root, where the child's drop is a no-op
-    otherwise (``child._drop_privileges``). On Linux, where Node starts
-    through the exec wrapper that drops it (:func:`_node_command`). Read on
-    each run, from the environment, and looked up by name here, so the
-    wrapper is given numbers. Raises KeyError when no account has the name.
+    with a sandbox that can switch accounts. On Linux, where Node starts
+    through the exec wrapper that switches it (:func:`_node_command`). Read
+    on each run, from the environment, so the wrapper is given numbers.
+    Raises KeyError when no account has the name ``CURIO_EXEC_USER`` gives,
+    ``accounts.NotAnAccount`` when *user_key* names no account, and
+    :class:`_NotARunsIdentity` for ids the zygote would refuse a run
+    (``accounts.refusal``): a uid outside the accounts' range or the
+    execution account's own, a gid that is not the uid, or a group that is
+    neither the execution account's nor of the range. So the folder Node's
+    run is given (:func:`_node_home`) and the wrapper are handed only ids
+    the zygote would switch a child to.
     """
     if not _IS_LINUX or os.getuid() != 0:
         return None
-    from utk_curio.sandbox.isolation import mode
+    from utk_curio.sandbox.isolation import accounts, mode, runner
 
     name = os.environ.get('CURIO_EXEC_USER') or None
     if name is None or mode.mode_from_environment()[0].strip().lower() != mode.FORK:
         return None
     import pwd
 
-    entry = pwd.getpwnam(name)
-    return entry.pw_uid, entry.pw_gid
+    # Looked up here first: the isolation config takes a name no account
+    # has for no execution account at all.
+    execution = pwd.getpwnam(name)
+    config = runner.IsolationConfig.from_environment()
+    identity = runner.run_identity(config, user_key, library_keys, visitor=visitor)
+    if identity is None:
+        return None
+    refused = accounts.refusal(identity, execution=(execution.pw_uid, execution.pw_gid))
+    if refused is not None:
+        raise _NotARunsIdentity(refused)
+    return {**identity, "nproc": config.limits["nproc"]}
+
+
+class _NotARunsIdentity(Exception):
+    """Ids :func:`_node_account` made that the zygote would refuse a run
+    (``accounts.refusal``), with its words."""
+
+
+def _node_account_or_refusal(user_key, library_keys, visitor, node_type):
+    """``(account, None)``: what a JavaScript run's Node switches to
+    (:func:`_node_account`), None where it runs as the sandbox does; or
+    ``(None, why)`` for a run that starts no Node and reads nothing for it,
+    *why* the words it fails with, which go to the sandbox's log here with
+    *node_type*. Where accounts apply, that is a run whose execution account
+    does not exist, as the zygote does not start for one, a run that names
+    no account, or a key that names none, in the words ``/exec`` answers it
+    with (``runner.NO_ACCOUNT_WORDS``), and a run whose ids the zygote would
+    refuse, in one line that names them (:class:`_NotARunsIdentity`)."""
+    from utk_curio.sandbox.isolation import accounts
+
+    try:
+        return _node_account(user_key, library_keys, visitor), None
+    except KeyError:
+        refused = (
+            f"Curio did not start Node.js: the execution account {os.environ.get('CURIO_EXEC_USER')!r} "
+            f"does not exist, and a JavaScript node never runs as the sandbox's own account in its place."
+        )
+        print(f"[execJs] {refused}  node={node_type}", file=sys.__stderr__, flush=True)
+        return None, refused
+    except accounts.NotAnAccount:
+        from utk_curio.sandbox.isolation import runner
+
+        print(f"[execJs] refused: the run names no account  node={node_type}", file=sys.__stderr__, flush=True)
+        return None, runner.NO_ACCOUNT_WORDS
+    except _NotARunsIdentity as not_a_runs:
+        refused = f"Curio did not start Node.js: {not_a_runs}."
+        print(f"[execJs] {refused}  node={node_type}", file=sys.__stderr__, flush=True)
+        return None, refused
 
 
 @contextlib.contextmanager
 def _node_home(account):
-    """The HOME and TMPDIR of one Node process run as the execution account
-    *account*, ``(uid, gid)``: a folder of that process's own, 0700 and the
-    account's, removed once the run has ended it and every process it
-    started. It holds a link to each of Curio's DuckDB extensions where
-    duckdb-wasm looks (``node_runtime.link_duckdb_extensions``), and a node's
-    own files go there through ``os.tmpdir()``. Made, handed over and filled
-    by descriptor, beside the runs' scratch folders
-    (``exec_folders.new_folder``). None without the drop: Node then keeps
+    """The HOME and TMPDIR of one Node process run as *account*, the system
+    account :func:`_node_account` gives: a folder of that process's own,
+    0700 and the account's, removed once the run has ended it and every
+    process it started. It holds a link to each of Curio's DuckDB extensions
+    where duckdb-wasm looks (``node_runtime.link_duckdb_extensions``), and a
+    node's own files go there through ``os.tmpdir()``. Made, handed over and
+    filled by descriptor, beside the runs' scratch folders
+    (``exec_folders.new_folder``). None without the switch: Node then keeps
     the sandbox's HOME and TMPDIR."""
     if account is None:
         yield None
@@ -1056,11 +1164,11 @@ def _node_home(account):
     from utk_curio.sandbox.util.parsers import _shared_data_dir
 
     folder, home = exec_folders.new_folder(
-        exec_folders.scratch_base(str(_shared_data_dir())), "exec-", owner=account[0],
+        exec_folders.scratch_base(str(_shared_data_dir())), "exec-", owner=account["uid"], group=account["gid"],
     )
     try:
         with folder:
-            link_duckdb_extensions(folder, uid=account[0], gid=account[1])
+            link_duckdb_extensions(folder, uid=account["uid"], gid=account["gid"])
         yield home
     finally:
         supervisor.cleanup_scratch(home)
@@ -1085,12 +1193,14 @@ def _node_command(env, user=None):
     Under ``CURIO_ISOLATION=fork`` a run whose filter cannot be installed
     does not start Node and fails, saying why, as an isolated child that
     cannot confine itself does; otherwise Node then runs without it. With
-    *user*, the execution account's ``(uid, gid)`` (:func:`_node_account`),
-    the wrapper then drops to it with the isolated child's code, and a run
-    it cannot drop fails: Node never starts as the sandbox's account in its
-    place. Node is found on *env*'s PATH, as Popen finds it, so a missing
-    Node raises FileNotFoundError here, as Popen does. Off Linux, Node starts
-    as it is.
+    *user*, the system account :func:`_node_account` gives, whose ids it
+    checked as the zygote checks a run's (``accounts.refusal``), the wrapper
+    then switches to its uid, gid and groups with the isolated child's code,
+    under the child's mask and its limit on the account's processes, and a
+    run it cannot switch fails: Node never starts as the sandbox's account
+    in its place. Node is found on *env*'s PATH, as Popen finds it, so a
+    missing Node raises FileNotFoundError here, as Popen does. Off Linux,
+    Node starts as it is.
     """
     import errno
     import shutil
@@ -1104,7 +1214,11 @@ def _node_command(env, user=None):
 
     requested = mode.mode_from_environment()[0].strip().lower()
     return seccomp_filter.exec_command(
-        [node, '--input-type=commonjs'], required=requested == mode.FORK, user=user)
+        [node, '--input-type=commonjs'], required=requested == mode.FORK,
+        user=None if user is None else (user["uid"], user["gid"]),
+        groups=() if user is None else user["groups"],
+        nproc=None if user is None else user.get("nproc"),
+    )
 
 
 def _end_node_run(proc, threads, stop, node_type, mark, since):
@@ -1137,7 +1251,8 @@ def _end_node_run(proc, threads, stop, node_type, mark, since):
               f"node={node_type}", file=sys.__stderr__, flush=True)
 
 
-def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, inputs_json=None):
+def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, inputs_json=None,
+                  user_key=None, library_keys=None, visitor=False):
     """Run JavaScript in one Node.js subprocess, the way a JS node runs.
 
     The code is wrapped by ``util/js_wrapper.mjs`` with each of *inputs*,
@@ -1151,16 +1266,25 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
 
     :func:`execute_js_code` runs Node through this. Returns
     ``(result_json, user_log_lines, stderr_lines)``: the
-    text of the result line, or None when Node printed none. A missing Node
+    text of the result line, or None when Node printed none. A result line
+    longer than :data:`MAX_RESULT_LINE` is read no further than its start
+    and raises ``reads.ReadRefused`` in the words a Python node's output of
+    that size fails with (``parsers.output_past_the_limit``). A missing Node
     raises, as ``subprocess`` does. Node runs at most ``JS_TIMEOUT_SECONDS``:
     past it, it is killed, and this raises ``subprocess.TimeoutExpired``.
     Every process Node started is killed when Node exits, or at that timeout
     (:func:`_end_node_run`), so a run always ends and gives its slot back.
 
-    Where an isolated child would drop to the execution account, Node runs
-    as that account (:func:`_node_account`), with a HOME and TMPDIR of its
-    own (:func:`_node_home`). When the account does not exist, Node does not
-    start, and this returns ``(None, [], [why])``.
+    Where an isolated Python run of the account *user_key* would switch to
+    that account's system account, Node runs as it, with the groups of the
+    accounts whose files the run reads, *library_keys*, or as the hosted
+    guests' own for a hosted guest's run, which *visitor* marks
+    (:func:`_node_account`), with a HOME and TMPDIR of its own
+    (:func:`_node_home`), the account's USER and LOGNAME, its mask and its
+    limit on processes. There a run that names no account does not start
+    Node, as ``/exec`` starts no Python node for it, and neither does one
+    whose execution account does not exist: this returns
+    ``(None, [], [why])``.
     """
     import json
     import pathlib
@@ -1174,16 +1298,13 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
     if t0 is None:
         t0 = time.perf_counter()
 
+    from utk_curio.sandbox.isolation import accounts
+
     # An account that does not exist stops the run here, as it stops the
-    # zygote: Node never runs as the sandbox in the account's place.
-    try:
-        account = _node_account()
-    except KeyError:
-        refused = (
-            f"Curio did not start Node.js: the execution account {os.environ.get('CURIO_EXEC_USER')!r} "
-            f"does not exist, and a JavaScript node never runs as the sandbox's own account in its place."
-        )
-        print(f"[execJs] {refused}  node={node_type}", file=_sys.__stderr__, flush=True)
+    # zygote: Node never runs as the sandbox in the account's place. Nor
+    # does a run that names no account, where each runs as its own.
+    account, refused = _node_account_or_refusal(user_key, library_keys, visitor, node_type)
+    if refused is not None:
         return None, [], [refused]
 
     # Resolve bare package specifiers (e.g. '@urban-toolkit/autk-db') to an
@@ -1311,7 +1432,9 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
         since = time.time() - 2
         env = {**node_env_vars, _RUN_MARK: mark}
         if home is not None:
-            env.update(HOME=home, TMPDIR=home)
+            # HOME and TMPDIR the run's folder, USER and LOGNAME the system
+            # account's name, as an isolated child of the account has them.
+            env.update(accounts.run_environment(account["uid"], home))
         proc = subprocess.Popen(
             _node_command(env, user=account),
             stdin=subprocess.PIPE,
@@ -1343,7 +1466,8 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
         threads = (
             threading.Thread(target=_write_stdin, args=(proc, script), daemon=True),
             threading.Thread(target=_read_node_pipe, daemon=True,
-                             args=(proc.stdout, _keeper(stdout_lines, 'stdout'), stop)),
+                             args=(proc.stdout, _keeper(stdout_lines, 'stdout'), stop),
+                             kwargs={'most': MAX_RESULT_LINE}),
             threading.Thread(target=_read_node_pipe, daemon=True,
                              args=(proc.stderr, _keeper(stderr_lines, 'stderr'), stop)),
         )
@@ -1382,30 +1506,40 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
     # Extract result from stdout - a single line prefixed with __CURIO_JSON_RESULT__.
     RESULT_PREFIX = '__CURIO_JSON_RESULT__'
     result_json = None
+    cut = False
     user_log_lines = []
     for line in stdout_lines:
         if line.startswith(RESULT_PREFIX):
-            result_json = line[len(RESULT_PREFIX):]
+            result_json, cut = line[len(RESULT_PREFIX):], isinstance(line, _CutLine)
         else:
             user_log_lines.append(line)
+    if cut:
+        # A result line longer than MAX_RESULT_LINE, read no further than its
+        # start: the run fails as a Python node's output of that size fails.
+        from utk_curio.sandbox.util.parsers import output_past_the_limit
+
+        raise output_past_the_limit(MAX_RESULT_LINE)
 
     return result_json, user_log_lines, stderr_lines
 
 
-def _js_inputs_hold_a_raster(file_path, data_type, session_id=None, saved_paths=None) -> bool:
+def _js_inputs_read_in_a_child(file_path, data_type, session_id=None, saved_paths=None) -> bool:
     """Whether a JavaScript node's input, read as :func:`execute_js_code`
-    reads it here, opens a raster or a bundle, told from the request and the
-    store's rows alone, with no value read (``parsers.artifact_holds_a_raster``):
+    reads it here, reads what this sandbox reads only in a process of its
+    own: a raster, a bundle, a geo table or the JSON of a node's list or
+    dict, told from the request and the store's rows alone, with no value
+    read (``parsers.artifact_read_in_a_child``):
     an element of its list that holds a Python node's raster
     (``stored_inputs.python_rasters``) or names an output that holds one, or
     the one output it names. A stored wrapper that one output turns out to
-    be is told as it is read (:func:`_wrapper_names_a_raster`). Bundled
-    text that is not a literal raises ``NotALiteral``, as the read does."""
-    from utk_curio.sandbox.util.parsers import artifact_holds_a_raster
+    be is told as it is read (:func:`_wrapper_names_a_read_in_a_child`).
+    Bundled text that is not a literal raises ``NotALiteral``, as the read
+    does."""
+    from utk_curio.sandbox.util.parsers import artifact_read_in_a_child
     from utk_curio.sandbox.util.stored_inputs import is_ref, python_rasters, ref_name
 
     def holds(name):
-        return artifact_holds_a_raster(name, session_id=session_id, saved_paths=saved_paths)
+        return artifact_read_in_a_child(name, session_id=session_id, saved_paths=saved_paths)
 
     if data_type == 'outputs' and (isinstance(file_path, list) or file_path):
         elements = file_path if isinstance(file_path, list) else read_bundle(file_path)
@@ -1417,64 +1551,321 @@ def _js_inputs_hold_a_raster(file_path, data_type, session_id=None, saved_paths=
     return bool(file_path) and holds(file_path)
 
 
-def _wrapper_names_a_raster(value, session_id=None, saved_paths=None) -> bool:
+def _wrapper_names_a_read_in_a_child(value, session_id=None, saved_paths=None) -> bool:
     """Whether *value*, a node's one input as its stored output holds it,
     is a wrapper whose outputs, read as :func:`_expand_outputs_wrapper`
-    reads them, open a raster or a bundle (``parsers.artifact_holds_a_raster``),
-    told before any is read. A wrapper an element of which holds a Python
-    node's raster by its name fails first, as it always does
-    (``stored_inputs.refuse_rasters_by_name``)."""
-    from utk_curio.sandbox.util.parsers import artifact_holds_a_raster
+    reads them, read what this sandbox reads only in a process of its own
+    (``parsers.artifact_read_in_a_child``), told before any is read. A
+    wrapper an element of which holds a Python node's raster by its name
+    fails first, as it always does (``stored_inputs.refuse_rasters_by_name``)."""
+    from utk_curio.sandbox.util.parsers import artifact_read_in_a_child
     from utk_curio.sandbox.util.stored_inputs import is_ref, names_outputs, ref_name, refuse_rasters_by_name
 
     if not names_outputs(value):
         return False
     refuse_rasters_by_name(value["data"])
     return any(
-        artifact_holds_a_raster(ref_name(item), session_id=session_id, saved_paths=saved_paths)
+        artifact_read_in_a_child(ref_name(item), session_id=session_id, saved_paths=saved_paths)
         for item in value["data"] if is_ref(item)
     )
 
 
-def _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_paths, isolation):
+def _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_paths, isolation, *,
+                          user_key=None, library_keys=None):
     """``(inputs, text)``: a JavaScript node's inputs prepared in a process
-    of its own (``reads.read``, ``js.inputs``) under *isolation*, read as an
-    isolated Python node's are, and the JSON the run hands Node: *text*, and
-    *inputs* read from it, ``{"input_k": value}``. Its read slot is given
-    back before Node takes a JavaScript slot. Raises ``KeyError`` for an
-    input that is not there for the session, and :class:`InputNotLoaded`
-    for one that could not be read."""
-    import json
-
+    of its own (``reads.read``, ``js.inputs``) under *isolation*, made for
+    the account *user_key* and those whose files it reads, *library_keys*,
+    read as an isolated Python node's are, and the JSON the run hands Node:
+    *text*, which is not parsed here, and *inputs*, ``{"input_k": True}``
+    for each input that holds a value and None for one that holds none, as
+    the read answers. Text that holds anything but JSON's parts
+    (``js_inputs.inert_json``) is refused. Its read slot is given back
+    before Node takes a JavaScript slot. Raises ``KeyError`` for an input
+    that is not there for the run, and :class:`InputNotLoaded` for one
+    that could not be read."""
     from utk_curio.sandbox import reads
     from utk_curio.sandbox.util.input_names import INPUT_NAME_RE
+    from utk_curio.sandbox.util.js_inputs import inert_json
 
     try:
         result = reads.read(
             "js.inputs",
             [reads.node_input(file_path, data_type, session_id=session_id, saved_paths=saved_paths)],
             {"slots": list(input_slots) if input_slots else None, "dataType": data_type or ""},
-            isolation=isolation,
+            isolation=isolation, user_key=user_key, library_keys=library_keys,
         )
     except (reads.ReadRefused, reads.ReadFailed) as failed:
         raise InputNotLoaded(failed) from None
     try:
         with result.open(reads.INPUTS_FILE) as handle:
             text = handle.read().decode("utf-8")
-        inputs = json.loads(text)
     except (OSError, ValueError, reads.ReadFailed) as unread:
         raise InputNotLoaded(f"its inputs as prepared could not be read: {unread}") from None
     finally:
         result.close()
-    if not isinstance(inputs, dict) or not all(isinstance(name, str) and INPUT_NAME_RE.match(name) for name in inputs):
+    held = result.json.get("held") if isinstance(result.json, dict) else None
+    if (not isinstance(held, dict) or not all(isinstance(name, str) and INPUT_NAME_RE.match(name) for name in held)
+            or not inert_json(text)):
         raise InputNotLoaded("its inputs as prepared are not the node's inputs")
-    return inputs, text
+    return {name: True if value else None for name, value in held.items()}, text
+
+
+#: How the result line Curio's wrapper writes starts (``util/js_wrapper.mjs``),
+#: by whether its run succeeded, and the key of what follows its logs: the
+#: run's value, or its error.
+_RESULT_STARTS = {
+    True: ('{"success":true,"logs":', ',"value":'),
+    False: ('{"success":false,"logs":', ',"error":'),
+}
+
+#: A result line's logs as Curio's wrapper writes them: a list of strings.
+_LOGS = re.compile(rf'\[(?:{JSON_STRING}(?:,{JSON_STRING})*+)?\]')
+#: A result line's error as Curio's wrapper writes it: a string.
+_ERROR = re.compile(JSON_STRING)
+#: A result line's value that is no list or dict: one string, number or word.
+_SCALAR = re.compile(rf'(?:{JSON_STRING}|{JSON_NUMBER}|{JSON_WORDS})')
+#: JSON's white space, as ``str.strip`` takes it.
+_JSON_SPACES = ' \t\n\r'
+
+#: The most of a result line of another layout than its wrapper's, in
+#: characters, that the sandbox server parses itself, as it parses a stored
+#: wrapper's JSON (``staging.WRAPPER_PARSED_HERE``): a longer one is parsed
+#: only in a read of its own (:func:`_js_result_read`).
+RESULT_PARSED_HERE = 1 << 20
+
+
+def _js_result(text, read_isolation=None):
+    """``(run_result, kept)`` of the result line *text* of a JavaScript run,
+    what follows its prefix: ``run_result`` its ``success``, ``logs`` and
+    ``error`` or ``value``, and ``kept`` a value that is a list or dict as
+    ``(kind, its JSON)``, which stays text, unparsed here; else None. A
+    line as Curio's wrapper writes it has only its logs, its error
+    and a value that is no list or dict parsed here (:func:`_wrapper_result`).
+    A line of another layout, which a run's code can print itself, is parsed
+    here up to :data:`RESULT_PARSED_HERE`, and a longer one only in a read
+    of its own (:func:`_js_result_read`), under *read_isolation*; either
+    way its logs and its error are text (``kinds.result_told``). Raises
+    ``ValueError`` for a line that is no JSON object, and
+    ``reads.ReadRefused`` for one that read refused or could not make."""
+    import json
+
+    from utk_curio.sandbox.reads.kinds import result_told
+
+    found = _wrapper_result(text)
+    if found is not None:
+        return found
+    if len(text) > RESULT_PARSED_HERE:
+        return _js_result_read(text, read_isolation)
+    run_result = json.loads(text)
+    if not isinstance(run_result, dict):
+        raise ValueError("a result line that is no JSON object")
+    told = result_told(run_result)
+    if 'value' in run_result:
+        told['value'] = run_result['value']
+    return told, None
+
+
+def _wrapper_result(text):
+    """:func:`_js_result` of a line as Curio's wrapper writes it, its logs
+    first (:data:`_RESULT_STARTS`); None for a line of any other layout.
+    Its logs are a list of strings, in whose JSON a ``]`` followed by the
+    key outside a string is their end: the first one. Each part is what the
+    wrapper writes before any of it is parsed: the logs a list of strings
+    (:data:`_LOGS`), an error a string (:data:`_ERROR`), and the value a
+    list or dict whose brackets outside its strings close in turn, the first
+    at its end, kept as its text, or one string, number or word
+    (:func:`_value_part`), white space around the error and the value left
+    out (``test_confined_reads.py``'s
+    ``test_a_result_line_is_read_as_its_wrappers_only_when_its_value_closes_at_its_end``
+    and ``test_a_result_line_whose_error_is_no_string_is_not_read_as_its_wrappers``)."""
+    import json
+
+    for success, (start, key) in _RESULT_STARTS.items():
+        if text.startswith(start) and text.endswith('}'):
+            break
+    else:
+        return None
+    end = text.find(']' + key, len(start))
+    if end < 0:
+        return None
+    logs, rest = text[len(start):end + 1], text[end + 1 + len(key):-1].strip(_JSON_SPACES)
+    if _LOGS.fullmatch(logs) is None:
+        return None
+    try:
+        if not success:
+            if _ERROR.fullmatch(rest) is None:
+                return None
+            return {'success': False, 'logs': json.loads(logs), 'error': json.loads(rest)}, None
+        kept, value = _value_part(rest)
+        run_result = {'success': True, 'logs': json.loads(logs)}
+        if kept is None:
+            run_result['value'] = value
+        return run_result, kept
+    except ValueError:
+        return None
+
+
+def _value_part(text):
+    """``(kept, value)`` of a result line's value, *text* its JSON, white
+    space around it left out: a list or dict kept as ``(kind, its text)``,
+    unparsed, its value None, when its bytes show its brackets close in turn,
+    the first at its end (``json_bytes.one_list_or_dict``); else one string,
+    number or word (:data:`_SCALAR`) parsed as its value, with nothing kept.
+    Raises ``ValueError`` for any other text."""
+    import json
+
+    from utk_curio.common.json_bytes import one_list_or_dict
+
+    if text[:1] in ('[', '{'):
+        if not one_list_or_dict(text.encode('utf-8')):
+            raise ValueError("a list or dict whose brackets do not close in turn at its end")
+        return ('list' if text[0] == '[' else 'dict', text), None
+    if _SCALAR.fullmatch(text) is None:
+        raise ValueError("a value that is no list, dict, string, number or word")
+    return None, json.loads(text)
+
+
+def _js_result_read(text, read_isolation):
+    """:func:`_js_result` of the result line *text* of another layout than
+    the wrapper's, past :data:`RESULT_PARSED_HERE`, parsed by the read
+    ``js.result``, in a process of its own under *read_isolation*'s
+    ``runner.IsolationConfig`` while this sandbox parses a node's JSON only
+    there (``geo_open.in_a_child_only``), else here, the same function
+    either way. Its answer holds the run's ``success``, ``logs`` and
+    ``error`` as text, which this process parses; its value comes as the
+    JSON the read wrote of it, read here as a line's value is
+    (:func:`_value_part`), up to :data:`MAX_RESULT_LINE`. Raises
+    ``ValueError`` for a line that is no JSON object, and
+    ``reads.ReadRefused`` when the read is refused or cannot be made, or
+    the value holds more than Curio keeps."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.reads import RESULT_VALUE_FILE
+    from utk_curio.sandbox.reads.geo_open import in_a_child_only
+    from utk_curio.sandbox.util.parsers import output_past_the_limit
+
+    isolation = read_isolation() if read_isolation is not None and in_a_child_only("json") else None
+    try:
+        result = reads.read("js.result", [reads.bytes_file(text.encode("utf-8"))], isolation=isolation)
+        try:
+            told, held = result.json, None
+            if RESULT_VALUE_FILE in result.files:
+                with result.open(RESULT_VALUE_FILE) as handle:
+                    held = handle.read(MAX_RESULT_LINE + 1)
+        finally:
+            result.close()
+    except reads.ReadFailed as failed:
+        raise reads.ReadRefused(500, "read-failed", str(failed)) from None
+    except OSError:
+        raise reads.ReadRefused(
+            500, "read-failed", "The value this node's result line holds could not be read.",
+        ) from None
+    run_result = _told_result(told)
+    if held is None:
+        return run_result, None
+    if len(held) > MAX_RESULT_LINE:
+        raise output_past_the_limit(MAX_RESULT_LINE)
+    kept, value = _value_part(held.decode("utf-8").strip(_JSON_SPACES))
+    if kept is None:
+        run_result['value'] = value
+    return run_result, kept
+
+
+def _told_result(told):
+    """The ``run_result`` the read ``js.result`` answered, *told*, once it
+    holds what that read answers (``kinds.result_told``): ``success``, a
+    bool, and the ``logs``, a list of strings, and the ``error``, a string,
+    when the line held them. Raises ``ValueError`` for None, which that read
+    answers for a line that is no JSON object, and for anything else."""
+    if not (isinstance(told, dict) and isinstance(told.get('success'), bool)
+            and isinstance(told.get('logs', []), list) and all(isinstance(line, str) for line in told.get('logs', []))
+            and isinstance(told.get('error', ''), str) and set(told) <= {'success', 'logs', 'error'}):
+        raise ValueError("a result line that is no JSON object, or a read's answer of another kind")
+    return dict(told)
+
+
+def _keep_js_value(kind, text, node_type, session_id):
+    """Keep the list or dict a JavaScript node returned, *kind*, *text* its
+    JSON (:func:`_js_result`), unparsed, compressed as the store keeps a Python
+    node's (``parsers._keep_json_artifact``): its id. One whose JSON holds
+    more than :data:`MAX_RESULT_LINE` bytes is refused as a Python node's
+    output of that size is (``parsers.output_past_the_limit``)."""
+    import io
+
+    from utk_curio.sandbox.util import parsers, staging
+    from utk_curio.sandbox.util.db import get_connection, init_db
+
+    held = text.encode('utf-8')
+    if len(held) > MAX_RESULT_LINE:
+        raise parsers.output_past_the_limit(MAX_RESULT_LINE)
+    art_id = parsers._make_id()
+    rel_path = parsers._keep_json_artifact(art_id, io.BytesIO(held))
+    init_db()
+    staging._insert_row(get_connection(), art_id, kind, node_id=node_type, session_id=session_id,
+                        value_str=rel_path)
+    return art_id
+
+
+#: How the JSON of a list whose first element is an object starts: its
+#: bracket, any white space, then a brace.
+_LIST_OF_OBJECTS = re.compile(r'\[[ \t\n\r]*\{')
+
+
+def _may_be_a_table(kind, text):
+    """Whether the list or dict a JavaScript node returned, *text* its JSON
+    (:func:`_js_result`), may be a table
+    (``parsers.js_value_to_saveable_frame``), told without parsing it: a
+    list whose first element is an object, white space after its bracket
+    or none (``test_confined_reads.py``'s
+    ``test_a_javascript_list_of_objects_written_with_white_space_after_its_bracket_is_saved_as_a_dataset``),
+    or a dict that names a FeatureCollection."""
+    return _LIST_OF_OBJECTS.match(text) is not None if kind == 'list' else '"FeatureCollection"' in text
+
+
+def _js_dataset(art_id, node_type, session_id, read_isolation):
+    """The table the JavaScript node's stored list or dict output *art_id*
+    is (``parsers.js_value_to_saveable_frame``), kept as a frame output of
+    its own, as a Python node's run's frame is kept
+    (``staging.persist_output``): its id, or None for a value that is no
+    table. A read makes the table (``js.dataset``), in a process of its own
+    under *read_isolation*'s ``runner.IsolationConfig`` while this sandbox
+    parses a node's JSON only there (``geo_open.in_a_child_only``), else
+    here, the same function either way."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.isolation import protocol
+    from utk_curio.sandbox.reads.geo_open import in_a_child_only
+    from utk_curio.sandbox.util import staging
+
+    isolation = read_isolation() if read_isolation is not None and in_a_child_only("json") else None
+    result = reads.read("js.dataset", [reads.artifact(art_id, session_id=session_id)], isolation=isolation)
+    try:
+        if result.json is None:
+            return None
+        made = protocol.validate_payload(result.json)
+        if made["kind"] not in ("dataframe", "geodataframe"):
+            raise protocol.ProtocolError(f"a JavaScript node's table was read as a {made['kind']}")
+        protocol._resolve_files(made, result.folder)
+        return staging.persist_output(made, node_id=node_type, session_id=session_id,
+                                      exec_uid=isolation.exec_uid if isolation is not None else None)
+    finally:
+        result.close()
 
 
 def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, session_id=None, save_dataset=True,
-                    input_slots=None, saved_paths=None, read_isolation=None):
+                    input_slots=None, saved_paths=None, read_isolation=None, user_key=None, library_keys=None,
+                    visitor=False):
     """
     Execute user JavaScript code in an isolated Node.js subprocess.
+
+    user_key, library_keys: the account the run is for and those whose files
+    it reads for it, as ``/exec`` takes them: the process that prepares its
+    inputs runs as that account's system account (``reads.read``), and so
+    does Node (:func:`run_js_script`). visitor: a hosted guest's run of the
+    shared guest account (``accounts.hosted_guests_run``), whose inputs are
+    read for the hosted guests' account (``accounts.VISITORS_KEY``) and whose
+    Node runs as it, in the launch folder as every account's does. A run that
+    would start no Node (:func:`_node_account_or_refusal`), such as one that
+    names no account where each runs as its own, is refused before any of
+    its input is read, in the words :func:`run_js_script` gives.
 
     file_path: the node's input, as :func:`execute_code` takes it.
 
@@ -1486,24 +1877,27 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
 
     read_isolation: what gives the ``runner.IsolationConfig`` this sandbox
     reads rasters with in processes of their own, or None. When it gives one
-    and the node's input holds a raster or a bundle
-    (:func:`_js_inputs_hold_a_raster`, :func:`_wrapper_names_a_raster`), the
-    whole input is prepared in one such process (:func:`_js_inputs_in_a_child`),
-    before Node starts, and none of it is read here. Any other input is read
-    here, once, as with isolation off, and asks *read_isolation* nothing, so
-    its run starts no isolated runner. A hosted instance whose isolated runner
-    cannot start refuses a run whose input holds a raster or a bundle, as
-    ``/exec`` refuses a Python node's run.
+    and the node's input holds a raster, a bundle, a geo table or a node's
+    JSON (:func:`_js_inputs_read_in_a_child`,
+    :func:`_wrapper_names_a_read_in_a_child`), the whole input is prepared
+    in one such process (:func:`_js_inputs_in_a_child`), before Node starts,
+    and none of it is read here. Any other input is read here, once, as with
+    isolation off, and asks *read_isolation* nothing, so its run starts no
+    isolated runner. A hosted instance whose isolated runner cannot start
+    refuses a run whose input holds a raster, a bundle, a geo table or a
+    node's JSON, as ``/exec`` refuses a Python node's run.
 
     Input is loaded from Python DuckDB, serialized to JSON, and embedded directly
     in the script piped to `node --input-type=commonjs` via stdin - no temp files.
-    The result arrives as a specially-prefixed stdout line and is stored in Python
-    DuckDB, mirroring execute_code()'s behaviour exactly. Each raster read for
-    the run is closed once Node has ended, whatever the run ends with.
+    The result arrives as a specially-prefixed stdout line (:func:`_js_result`)
+    and is stored in Python DuckDB: a list or dict as its JSON, unparsed
+    here (:func:`_keep_js_value`), the table it is, when the node saves it,
+    made by a read (:func:`_js_dataset`), and any other value as execute_code()
+    stores it. Each raster read for the run is closed once Node has ended,
+    whatever the run ends with.
 
     Returns {'stdout': [str, ...], 'stderr': str, 'output': {'path': str, 'dataType': str}}
     """
-    import json
     import os
     import subprocess
     import sys as _sys
@@ -1511,6 +1905,7 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
     import traceback
 
     from utk_curio.sandbox import reads
+    from utk_curio.sandbox.isolation import accounts
     from utk_curio.sandbox.reads.geo_open import ReadInAChild, in_a_child_only
     from utk_curio.sandbox.util.parsers import (
         load_artifact, save_to_duckdb, detect_kind,
@@ -1519,6 +1914,13 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
 
     t0 = time.perf_counter()
     cwd = launch_dir or os.getcwd()
+
+    # A run that starts no Node has none of its input read either, here or
+    # in a process of its own: refused before anything is read, as /exec
+    # refuses a Python node's run before anything starts.
+    refused = _node_account_or_refusal(user_key, library_keys, visitor, node_type)[1]
+    if refused is not None:
+        return {'stdout': [], 'stderr': refused, 'output': {'path': '', 'dataType': 'str'}}
 
     # Resolve the frontend's backend-URL placeholder now, while the real host and
     # port are in this process's environment. Done before the import rewriting
@@ -1551,7 +1953,7 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                     ))
             elif file_path:
                 input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
-            if in_children() and _wrapper_names_a_raster(input_data, session_id, saved_paths):
+            if in_children() and _wrapper_names_a_read_in_a_child(input_data, session_id, saved_paths):
                 raise ReadInAChild("raster")
             input_data = _expand_outputs_wrapper(input_data, session_id=session_id, saved_paths=saved_paths)
 
@@ -1563,27 +1965,33 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
             if isolation is None:
                 load()
                 return None
-            return _js_inputs_in_a_child(file_path, data_type, input_slots, session_id, saved_paths, isolation)
+            return _js_inputs_in_a_child(
+                file_path, data_type, input_slots, session_id, saved_paths, isolation,
+                user_key=accounts.VISITORS_KEY if accounts.hosted_guests_run(visitor, user_key) else user_key,
+                library_keys=library_keys,
+            )
 
         # A read's KeyError, or a read refused in words, fails the run as
         # execute_code's does: Node never starts, and the run says the words
         # a node whose input could not be loaded says, then the read's. A
         # sandbox that cannot run code refuses the read as it is, marked
         # below as /exec marks it. With isolation on, an input that holds a
-        # raster or a bundle is read whole, once, in one process of its own;
-        # any other input is read here, once, as this sandbox reads it with
-        # isolation off.
+        # raster, a bundle, a geo table or a node's JSON is read whole,
+        # once, in one process of its own; any other input is read here,
+        # once, as this sandbox reads it with isolation off.
         prepared = None
         try:
-            if file_path and in_children() and _js_inputs_hold_a_raster(file_path, data_type, session_id, saved_paths):
+            if file_path and in_children() and _js_inputs_read_in_a_child(
+                file_path, data_type, session_id, saved_paths,
+            ):
                 prepared = read_in_a_child()
             else:
                 try:
                     load()
                 except ReadInAChild:
-                    # A raster or a bundle met as the input was read here:
-                    # what was read goes, and the whole input is read in one
-                    # process of its own.
+                    # A raster, a bundle, a geo table or a node's JSON met
+                    # as the input was read here: what was read goes, and
+                    # the whole input is read in one process of its own.
                     if read_isolation is None:
                         raise
                     close_datasets(input_data)
@@ -1605,8 +2013,8 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
             return {'stdout': [], 'stderr': refused, 'output': {'path': '', 'dataType': 'str'}}
 
         result_json, user_log_lines, stderr_lines = run_js_script(
-            code, inputs, cwd=cwd, node_type=node_type, t0=t0,
-            **({'inputs_json': prepared[1]} if prepared else {}),
+            code, inputs, cwd=cwd, node_type=node_type, t0=t0, user_key=user_key, library_keys=library_keys,
+            visitor=visitor, **({'inputs_json': prepared[1]} if prepared else {}),
         )
 
         stderr_text = '\n'.join(stderr_lines)
@@ -1616,10 +2024,15 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
             return {'stdout': [], 'stderr': err, 'output': {'path': '', 'dataType': 'str'}}
 
         try:
-            run_result = json.loads(result_json)
-        except (json.JSONDecodeError, ValueError):
+            run_result, kept = _js_result(result_json, read_isolation)
+        except ValueError:
             return {'stdout': [], 'stderr': 'Node.js returned malformed result JSON.',
                     'output': {'path': '', 'dataType': 'str'}}
+        except reads.ReadRefused as refused:
+            # The read that parses a result line of another layout was
+            # refused, or could not be made: the run fails in its words, as
+            # Node has run, never marked as refused before it ran.
+            return {'stdout': [], 'stderr': str(refused), 'output': {'path': '', 'dataType': 'str'}}
 
         if not run_result.get('success'):
             return {
@@ -1628,21 +2041,28 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                 'output': {'path': '', 'dataType': 'str'},
             }
 
-        raw_value = run_result.get('value')
-        result_artifact = save_to_duckdb(raw_value, node_id=node_type, session_id=session_id)
-        out_kind = detect_kind(raw_value)
+        if kept is not None:
+            # A list or dict: kept as the JSON Node wrote, none of it parsed.
+            out_kind, text = kept
+            result_artifact = _keep_js_value(out_kind, text, node_type, session_id)
+        else:
+            raw_value = run_result.get('value')
+            result_artifact = save_to_duckdb(raw_value, node_id=node_type, session_id=session_id)
+            out_kind = detect_kind(raw_value)
 
         output = {'path': result_artifact, 'dataType': out_kind}
 
         # A JS node's value is JSON in the store. When the node saves its
         # output and the value is a table, the table is stored once more as a
         # frame artifact of its own, whose parquet the Data Catalog links as a
-        # Python node's is: output['dataset'] names it.
-        if save_dataset:
+        # Python node's is: output['dataset'] names it. A read makes it of the
+        # stored value (_js_dataset), in a process of its own while isolation
+        # is on.
+        if save_dataset and out_kind in ('list', 'dict') and (kept is None or _may_be_a_table(*kept)):
             try:
-                _kind, frame = _js_value_to_saveable_frame(raw_value)
-                if frame is not None:
-                    output['dataset'] = save_to_duckdb(frame, node_id=node_type, session_id=session_id)
+                dataset = _js_dataset(result_artifact, node_type, session_id, read_isolation)
+                if dataset is not None:
+                    output['dataset'] = dataset
             except Exception:  # noqa: BLE001 - dataset save is best-effort
                 print(f"[execJs] save_dataset failed for node={node_type}",
                       file=_sys.__stderr__, flush=True)
@@ -1658,7 +2078,8 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
         # raised a KeyError, or a read the sandbox refused, as a hosted
         # instance whose isolated runner cannot start refuses its reads, and
         # any sandbox whose zygote exited and cannot start again: Node never
-        # starts.
+        # starts. A result past the most Curio keeps of a node's output
+        # (run_js_script, _keep_js_value) fails the run once Node has ended.
         reply = {'stdout': [], 'stderr': str(refused), 'output': {'path': '', 'dataType': 'str'}}
         if getattr(refused, 'code', None) == 'runner-unavailable':
             # Refused before any of the node's code ran, marked as /exec

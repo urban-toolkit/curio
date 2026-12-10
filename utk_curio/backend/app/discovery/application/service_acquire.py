@@ -24,13 +24,11 @@ from typing import Any, Callable
 
 from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
 from utk_curio.backend.app.discovery.domain import parameters as P
-from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, ResourceNotFound
+from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, FolderBeingHandedOver, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest
 from utk_curio.backend.app.discovery.domain.osm_values import with_numbers
 from utk_curio.backend.app.discovery.infrastructure import ratelimit
-
-#: autk-db keeps every layer in this CRS (World Mercator).
-AUTARK_WORKSPACE_CRS = "EPSG:3395"
+from utk_curio.sandbox.reads import geo_open
 
 #: Decimal places kept for a longitude or latitude: about a centimetre.
 COORDINATE_PLACES = 7
@@ -77,9 +75,7 @@ def to_wgs84(collection: dict[str, Any]) -> dict[str, Any]:
     each feature's ``id`` (``way/301``), which its ``osm_type`` and ``osm_id``
     already give.
     """
-    from pyproj import Transformer
-
-    transform = Transformer.from_crs(AUTARK_WORKSPACE_CRS, "EPSG:4326", always_xy=True).transform
+    transform = geo_open.autark_workspace_to_wgs84()
 
     def move(coords):
         if not coords:
@@ -121,12 +117,24 @@ class ServiceAcquire:
         install_bytes: Callable[..., dict[str, Any]],
         find_held: Callable[..., dict[str, Any] | None],
         install_path: Callable[..., dict[str, Any]] | None = None,
+        user=None,
     ) -> None:
         self.user_key = user_key
+        #: The account an add is for, whose account each of its reads is
+        #: made for (:meth:`_read_account`): an add runs on a job's thread,
+        #: which serves no request.
+        self.user = user
         self._service_for = service_for
         self._install_bytes = install_bytes
         self._find_held = find_held
         self._install_path = install_path
+
+    def _read_account(self) -> str | None:
+        """The account the reads of an add are made for: the one it adds
+        for (``exec_collections.read_account_for``)."""
+        from utk_curio.backend.app.discovery.application.exec_collections import read_account_for
+
+        return read_account_for(self.user)
 
     def acquire(
         self,
@@ -142,8 +150,17 @@ class ServiceAcquire:
         """Ask the service and register. Returns ``{dataset, alreadyPresent, unchanged}``.
 
         *parameters* are answers already checked against the manifest
-        (``service.start_acquire``).
+        (``service.start_acquire``). A collection's images move into the
+        account's media folder: while that folder is not the account's own
+        yet, the server's start not having handed it over
+        (``media_dirs.handed_over``), the service is not asked and nothing
+        is added, and it raises :class:`FolderBeingHandedOver`, in words
+        that say so; and so, with ``FolderNotOpenedNow``, while the look
+        that tells it cannot be made now (``cache_collection.reaching``).
         """
+        from utk_curio.backend.app.discovery.application import cache_collection
+        from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
         spec = manifest.resource(resource_id)
         if spec is None:
             raise ResourceNotFound(f"{resource_id!r} is not a resource of {manifest.name}")
@@ -152,6 +169,11 @@ class ServiceAcquire:
         held = self._find_held(manifest.dir_name, resource_id, spec.dataset_format, values_hash)
         if held is not None and not refresh:
             return {"dataset": held, "alreadyPresent": True, "unchanged": True}
+        if spec.is_collection:
+            with cache_collection.reaching(self.user_key, f"{spec.name} cannot be added now"):
+                ready = media_dirs.handed_over(self.user_key, strict=True)
+            if not ready:
+                raise FolderBeingHandedOver(f"{spec.name} cannot be added now: {media_dirs.HANDING_OVER}.")
 
         # One token per download: a service request is one ask, however many
         # requests the service makes to answer it.
@@ -174,7 +196,7 @@ class ServiceAcquire:
         work = self._work_dir()
         # Autark's layers are in its workspace CRS; a service that answers in
         # longitude and latitude says so.
-        in_wgs84 = getattr(service, "crs", AUTARK_WORKSPACE_CRS) == "EPSG:4326"
+        in_wgs84 = getattr(service, "crs", geo_open.AUTARK_WORKSPACE_CRS) == "EPSG:4326"
         try:
             layers = service.load(
                 spec, values, work, stage=stage, cancelled=cancelled
@@ -290,7 +312,9 @@ class ServiceAcquire:
                 MatchedFile(relpath=image.relpath, size=image.size, mtime=now, values={}, etag=image.image_id)
                 for image in answer.images
             ]
-            rows = index_collection.build_rows(manifest, _Folder(root), spec, files, cancelled=cancelled)
+            rows = index_collection.build_rows(
+                manifest, _Folder(root), spec, files, cancelled=cancelled, account=self._read_account(),
+            )
             for row, image in zip(rows, answer.images):
                 # What the service says about an image is more than its pixels say:
                 # the photographer, the capture time and the corrected position.

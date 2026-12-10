@@ -172,6 +172,39 @@ def test_a_deployment_that_can_isolate_does(linux_host, has_exec_account):
     assert os.environ["CURIO_EXEC_USER"] == "curio-exec"
 
 
+def test_a_start_where_each_account_runs_as_its_own_names_system_entries_in_their_range(
+    linux_host, has_exec_account, monkeypatch,
+):
+    """Where each account's node code runs as a system account of its own
+    (``sandbox/isolation/accounts.py``), the launcher's log names each system
+    account and group whose uid or gid is one of that range, by its name and
+    number, read through ``pwd`` and ``grp``, and the start goes on."""
+    import grp
+    import pwd
+
+    from utk_curio.cli import environment
+
+    said = []
+    monkeypatch.setattr(environment, "log_warning", said.append)
+    monkeypatch.setattr(pwd, "getpwall", lambda: [
+        SimpleNamespace(pw_name="curio-exec", pw_uid=999, pw_gid=999),
+        SimpleNamespace(pw_name="range-uid", pw_uid=2_000_041, pw_gid=100),
+        SimpleNamespace(pw_name="range-gid", pw_uid=1001, pw_gid=35_554_431),
+    ])
+    monkeypatch.setattr(grp, "getgrall", lambda: [
+        SimpleNamespace(gr_name="staff", gr_gid=50),
+        SimpleNamespace(gr_name="range-group", gr_gid=18_777_216),
+    ])
+
+    set_environment_variables(**BASE, deploy=True)
+
+    assert os.environ["CURIO_ISOLATION"] == "fork"
+    named = [line for line in said if line.startswith("The system ")]
+    for name, number in (("range-uid", "2000041"), ("range-gid", "35554431"), ("range-group", "18777216")):
+        assert [line for line in named if name in line and number in line], said
+    assert len(named) == 3, named
+
+
 def test_a_local_launch_does_not_isolate_even_where_it_could(
     linux_host, has_exec_account,
 ):
@@ -834,6 +867,29 @@ def _exec_account(monkeypatch, path):
     monkeypatch.setattr(pwd, "getpwnam", lambda name: account)
 
 
+def _owned_by_the_account_41(monkeypatch, path):
+    """``os.stat`` answering for *path* as a file the system account of the
+    account whose user id is 41 owns, with its group (``accounts.uid_of``):
+    a uid of the range Curio runs its accounts' node code with. Returns that
+    uid."""
+    from utk_curio.sandbox.isolation import accounts
+
+    uid = accounts.uid_of("41")
+    target = str(path.resolve())
+    real_stat = os.stat
+
+    def stat(where, *args, **kwargs):
+        status = real_stat(where, *args, **kwargs)
+        if os.fspath(where) != target:
+            return status
+        fields = list(status)
+        fields[4] = fields[5] = uid
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(os, "stat", stat)
+    return uid
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX accounts and modes")
 class TestTheEndpointFileUnderDeploy:
     def test_a_file_the_execution_user_can_read_stops_the_start(
@@ -857,6 +913,26 @@ class TestTheEndpointFileUnderDeploy:
         set_environment_variables(**BASE, deploy=True, llm_endpoint_file=str(path))
 
         assert os.environ[ENDPOINT_FILE] == str(path.resolve())
+
+    def test_a_file_the_system_account_of_one_of_the_accounts_owns_stops_the_start(
+        self, tmp_path, linux_host, has_exec_account, monkeypatch,
+    ):
+        """Where each account's node code runs as a system account of its own,
+        a run of the account whose system account owns the file could read
+        it, owner only as it is."""
+        path = _endpoint_file(tmp_path, mode=0o600)
+        _exec_account(monkeypatch, path)
+        uid = _owned_by_the_account_41(monkeypatch, path)
+
+        with pytest.raises(SystemExit) as stopped:
+            set_environment_variables(**BASE, deploy=True, llm_endpoint_file=str(path))
+
+        assert os.environ["CURIO_ISOLATION"] == "fork"
+        message = str(stopped.value)
+        assert f"is owned by uid {uid}" in message and str(path.resolve()) in message, message
+        assert "outside the range of ids Curio runs its accounts' node code with" in message, message
+        assert FAKE_KEY not in message
+        assert ENDPOINT_FILE not in os.environ
 
 
 class _Started:

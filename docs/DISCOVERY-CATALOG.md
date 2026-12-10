@@ -117,7 +117,7 @@ A storage source is read when it is first opened, and again when its listing is 
 | **View model** | A row marked **In your Model Catalog** | Nothing | The `/catalog/models` page, with the model's details open; on the canvas, the Model Catalog drawer. |
 | **Set a token** | **API Settings**, **API keys** tab | Your account | The source's card reads **Token set**. |
 
-On a Curio started with `--deploy`, a dataset a guest downloads or adds from here shows in that guest's Data Catalog alone, and goes when the server restarts.
+On a Curio started with `--deploy`, a dataset a guest downloads or adds from here shows in that guest's Data Catalog alone, and goes with what Curio made from its files when the server restarts; one that cannot go with them yet stays, still in that guest's Data Catalog alone, until a later restart.
 
 ### Workflows
 
@@ -579,7 +579,7 @@ YOLOv10n saw nothing in that image, so it gives no row.
 
 **Your own sources** go in `.curio/discovery/<sourceId>@<major>/manifest.json`, which the `.curio` volume keeps across image rebuilds. They appear the next time the page loads. A `folder` source there takes an absolute `root`, and one whose folder name a shipped source already uses is not listed; the server's log says so. Under `--deploy`, nodes cannot write to this directory.
 
-**Folders.** Mount a folder read-only; Curio never writes to one. Under `--deploy`, node code runs as `curio-exec`, which must be able to read the folder: at startup the backend logs every folder source it cannot, naming the folder or file in the way. See [DEPLOYMENT.md § Storage sources](DEPLOYMENT.md#storage-sources).
+**Folders.** Mount a folder read-only; Curio never writes to one. Under `--deploy`, each account's node code runs as a system account of its own with `curio-exec`'s group, and must be able to read the folder: at startup the backend logs every folder source it cannot, naming the folder or file in the way. See [DEPLOYMENT.md § Storage sources](DEPLOYMENT.md#storage-sources).
 
 **Buckets read in place.** With `docker-compose.bucket-mounts.yml` and `--bucket-mounts-dir` and `--bucket-mount-socket` ([DEPLOYMENT.md § Bucket mounts](DEPLOYMENT.md#bucket-mounts)), a source's public S3 bucket is mounted read-only the first time one of its files is read, and its files are read in place from then on, by every account: **Cache files** copies none of them. A source whose `baseUrl` is `https://host[:port]/<bucket>`, or `https://<bucket>.<host>` with no path, mounts, with its `options.prefix`; a Hugging Face repository, an `http://` bucket, a `baseUrl` with a deeper path, and a source that sends a token (`auth.mode` other than `public`) keep **Cache files**. `/monitor` shows the mount service under Deployment, as **Bucket mounts**.
 

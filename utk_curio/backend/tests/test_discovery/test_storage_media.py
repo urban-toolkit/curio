@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import os
 import time
@@ -707,6 +708,239 @@ class TestDerivedFiles:
         deleted = client.delete(f"/api/datasets/{dataset['id']}", headers=auth)
         assert deleted.status_code == 200
         assert [str(path.relative_to(root)) for path in made if path.exists()] == []
+
+    def test_a_delete_whose_removal_of_what_curio_made_fails_partway_keeps_the_collection_whole_and_says_so(
+        self, client, auth, app, shipped_root, user_and_token, monkeypatch
+    ):
+        """What Curio made from a collection's files goes before anything
+        else of it. A removal of those files that fails partway, here after
+        its thumbnails went, keeps the collection whole, its data file, its
+        row and the files nodes derived from it, and the delete answers 503
+        in words that say nothing of it was deleted. The next delete removes
+        everything, what went already taken as removed."""
+        from pathlib import Path
+
+        from utk_curio.backend.app.datasets.repositories import index as index_repo
+        from utk_curio.backend.app.discovery.infrastructure import media_dirs
+        from utk_curio.sandbox.isolation import exec_folders
+
+        user, _token = user_and_token
+        dataset, index = collection(client, auth, "survey")
+        folder_name = Path(dataset["path"]).parents[1].name
+        photo, video = file_id_of(index, "IMG_0001.jpg"), file_id_of(index, "clip_01.mp4")
+        assert media(client, auth, dataset["id"], photo).status_code == 200
+        thumbnails = media_dirs.media_cache_dir(str(user.id), dataset["id"])
+        assert any(thumbnails.iterdir()), "no thumbnail was made"
+        run = Path(a_runs_folder(user))
+        made = [
+            run / "frames" / dataset["id"] / video / "0.jpg",
+            run / "overlays" / dataset["id"] / photo / "0-gray.jpg",
+        ]
+        for path in made:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+        removing = exec_folders.Folder.remove
+        failed = []
+
+        def failing_once(folder, entry, *args, **kwargs):
+            if entry == dataset["id"] and not failed:
+                failed.append(entry)
+                raise OSError(errno.EIO, "Input/output error")
+            return removing(folder, entry, *args, **kwargs)
+
+        monkeypatch.setattr(exec_folders.Folder, "remove", failing_once)
+
+        refused = client.delete(f"/api/datasets/{dataset['id']}", headers=auth)
+
+        assert refused.status_code == 503, refused.get_data(as_text=True)
+        from utk_curio.backend.app.datasets.application.mutations import MEDIA_NOT_REMOVED
+
+        assert refused.get_json() == {"error": MEDIA_NOT_REMOVED}
+        assert failed == [dataset["id"]], "no removal of what Curio made from it failed"
+        assert Path(dataset["path"]).is_file(), "its data file went"
+        assert index_repo.get_by_dir(str(user.id), folder_name) is not None, "its row went"
+        assert [path for path in made if not path.exists()] == [], "a file a node derived from it went"
+        assert not thumbnails.exists(), "its thumbnails, removed before the removal failed, stayed"
+
+        deleted = client.delete(f"/api/datasets/{dataset['id']}", headers=auth)
+
+        assert deleted.status_code == 200, deleted.get_data(as_text=True)
+        assert deleted.get_json()["deleted"] is True
+        assert not Path(dataset["path"]).exists(), "its data file stayed"
+        assert index_repo.get_by_dir(str(user.id), folder_name) is None, "its row stayed"
+        assert [path for path in made if path.exists()] == [], "a file a node derived from it stayed"
+
+    @pytest.mark.parametrize("staying", ["a-derived-frame", "its-thumbnails"])
+    def test_a_delete_whose_removal_leaves_a_file_in_place_keeps_the_collection_whole(
+        self, client, auth, app, shipped_root, user_and_token, monkeypatch, staying
+    ):
+        """A removal of what Curio made from a collection's files that leaves
+        a file in place without raising, here a frame a node derived from it
+        that its unlink leaves, or its thumbnails' folder that its removal
+        leaves, keeps the collection whole, its data file, its row and that
+        file, and the delete answers 503 in the words of
+        ``MEDIA_NOT_REMOVED``. Once the file can go, the next delete removes
+        the collection, its frame and its thumbnails."""
+        import shutil
+        from pathlib import Path
+
+        from utk_curio.backend.app.datasets.application.mutations import MEDIA_NOT_REMOVED
+        from utk_curio.backend.app.datasets.repositories import index as index_repo
+        from utk_curio.backend.app.discovery.infrastructure import media_dirs
+        from utk_curio.sandbox.isolation import exec_folders
+
+        user, _token = user_and_token
+        dataset, index = collection(client, auth, "survey")
+        folder_name = Path(dataset["path"]).parents[1].name
+        photo, video = file_id_of(index, "IMG_0001.jpg"), file_id_of(index, "clip_01.mp4")
+        assert media(client, auth, dataset["id"], photo).status_code == 200
+        thumbnails = media_dirs.media_cache_dir(str(user.id), dataset["id"])
+        assert any(thumbnails.iterdir()), "no thumbnail was made"
+        frame = Path(a_runs_folder(user)) / "frames" / dataset["id"] / video / "0.jpg"
+        frame.parent.mkdir(parents=True)
+        frame.write_bytes(b"x")
+        holding, held = [True], []
+        unlinking, removing = exec_folders.Folder._unlinked, shutil.rmtree
+
+        def unlinked(folder, name):
+            if holding and staying == "a-derived-frame" and name == frame.name:
+                held.append(name)
+                return False  # it stays, as a file its unlink cannot take does
+            return unlinking(folder, name)
+
+        def rmtree(path, *args, **kwargs):
+            if holding and staying == "its-thumbnails" and Path(path) == thumbnails:
+                held.append(thumbnails.name)
+                return None  # it stays, as what rmtree(ignore_errors=True) cannot take does
+            return removing(path, *args, **kwargs)
+
+        monkeypatch.setattr(exec_folders.Folder, "_unlinked", unlinked)
+        monkeypatch.setattr(shutil, "rmtree", rmtree)
+
+        refused = client.delete(f"/api/datasets/{dataset['id']}", headers=auth)
+
+        assert (refused.status_code, refused.get_json()) == (503, {"error": MEDIA_NOT_REMOVED}), (
+            refused.get_data(as_text=True)
+        )
+        assert held, "no file Curio made from it stayed in place"
+        assert Path(dataset["path"]).is_file(), "its data file went"
+        assert index_repo.get_by_dir(str(user.id), folder_name) is not None, "its row went"
+        assert frame.is_file(), "the frame a node derived from it went"
+        if staying == "its-thumbnails":
+            assert thumbnails.is_dir() and any(thumbnails.iterdir()), "its thumbnails went"
+
+        holding.clear()
+        deleted = client.delete(f"/api/datasets/{dataset['id']}", headers=auth)
+
+        assert deleted.status_code == 200, deleted.get_data(as_text=True)
+        assert deleted.get_json()["deleted"] is True
+        assert not Path(dataset["path"]).exists(), "its data file stayed"
+        assert index_repo.get_by_dir(str(user.id), folder_name) is None, "its row stayed"
+        assert not frame.exists(), "the frame a node derived from it stayed"
+        assert not thumbnails.exists(), "its thumbnails stayed"
+
+    def test_a_delete_of_an_id_her_store_does_not_hold_answers_404_and_removes_nothing(
+        self, client, auth, app, shipped_root, user_and_token
+    ):
+        """An account's store holds no dataset of an id, and the Data Catalog
+        no entry of it, while its media folder holds a frame a node derived
+        under that id and its media cache a thumbnail. A delete of the id
+        answers 404, and the frame and the thumbnail stay."""
+        from pathlib import Path
+
+        from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+        user, _token = user_and_token
+        dataset_id = "imported.x0123456789ab"
+        thumbnail = media_dirs.media_cache_dir(str(user.id), dataset_id) / "0123456789abcdef-thumb.jpg"
+        thumbnail.write_bytes(b"a thumbnail")
+        frame = Path(a_runs_folder(user)) / "frames" / dataset_id / "0123456789abcdef" / "0.jpg"
+        frame.parent.mkdir(parents=True)
+        frame.write_bytes(b"x")
+
+        missing = client.delete(f"/api/datasets/{dataset_id}", headers=auth)
+
+        assert missing.status_code == 404, missing.get_data(as_text=True)
+        assert frame.is_file(), "a frame derived under the id went"
+        assert thumbnail.is_file(), "a thumbnail drawn under the id went"
+
+    def test_a_delete_of_a_collection_whose_derived_files_are_already_gone_goes_through(
+        self, client, auth, app, shipped_root, user_and_token
+    ):
+        """A delete takes what Curio made from a collection's files and is
+        gone already as removed, as after a delete that removed part of
+        them: the collection goes, its row with it."""
+        from pathlib import Path
+
+        from utk_curio.backend.app.datasets.repositories import index as index_repo
+        from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+        user, _token = user_and_token
+        dataset, index = collection(client, auth, "survey")
+        folder_name = Path(dataset["path"]).parents[1].name
+        photo = file_id_of(index, "IMG_0001.jpg")
+        assert media(client, auth, dataset["id"], photo).status_code == 200
+        made = Path(a_runs_folder(user)) / "overlays" / dataset["id"] / photo / "0-gray.jpg"
+        made.parent.mkdir(parents=True, exist_ok=True)
+        made.write_bytes(b"x")
+        media_dirs.forget_media(str(user.id), dataset["id"])
+        assert not made.exists()
+
+        deleted = client.delete(f"/api/datasets/{dataset['id']}", headers=auth)
+
+        assert deleted.status_code == 200, deleted.get_data(as_text=True)
+        assert deleted.get_json()["deleted"] is True
+        assert not Path(dataset["path"]).exists(), "its data file stayed"
+        assert index_repo.get_by_dir(str(user.id), folder_name) is None, "its row stayed"
+
+    def test_a_delete_refused_for_an_entry_in_the_data_catalog_it_did_not_publish_removes_nothing(
+        self, client, auth, app, shipped_root, user_and_token, tmp_path, monkeypatch
+    ):
+        """The Data Catalog holds an entry of a collection's id that someone
+        else published, which an unpublish refuses to remove. A delete of the
+        collection is refused with 403 before anything of it goes: its
+        thumbnails, the files nodes derived from it, its data file, its row
+        and the entry stay."""
+        from pathlib import Path
+
+        from utk_curio.backend.app.datasets.domain.manifest import DatasetManifest, write_manifest
+        from utk_curio.backend.app.datasets.repositories import index as index_repo
+        from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+        user, _token = user_and_token
+        dataset, index = collection(client, auth, "survey")
+        folder_name = Path(dataset["path"]).parents[1].name
+        photo, video = file_id_of(index, "IMG_0001.jpg"), file_id_of(index, "clip_01.mp4")
+        assert media(client, auth, dataset["id"], photo).status_code == 200
+        thumbnails = media_dirs.media_cache_dir(str(user.id), dataset["id"])
+        assert any(thumbnails.iterdir()), "no thumbnail was made"
+        run = Path(a_runs_folder(user))
+        made = [
+            run / "frames" / dataset["id"] / video / "0.jpg",
+            run / "overlays" / dataset["id"] / photo / "0-gray.jpg",
+        ]
+        for path in made:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+        entry = tmp_path / "data-catalog" / f"{dataset['id']}@1"
+        entry.mkdir(parents=True)
+        write_manifest(
+            DatasetManifest(
+                id=dataset["id"], name="Survey", version="1.0.0", format="csv", description="",
+                publisher="someone-else", license="MIT", tags=[], data_file="data/out.csv", major=1,
+            ),
+            entry,
+        )
+        monkeypatch.setenv("CURIO_CATALOG_ROOT", str(entry.parent))
+
+        refused = client.delete(f"/api/datasets/{dataset['id']}", headers=auth)
+
+        assert refused.status_code == 403, refused.get_data(as_text=True)
+        assert thumbnails.is_dir() and any(thumbnails.iterdir()), "its thumbnails went"
+        assert [path for path in made if not path.exists()] == [], "a file a node derived from it went"
+        assert Path(dataset["path"]).is_file(), "its data file went"
+        assert index_repo.get_by_dir(str(user.id), folder_name) is not None, "its row went"
+        assert (entry / "manifest.json").is_file(), "the entry went"
 
 
 def test_a_node_derives_from_a_file_of_every_kind_a_collection_sorts_its_files_into():

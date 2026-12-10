@@ -287,13 +287,20 @@ def _extract_shapefile(zf, shp: _Member, members, work: Path, budget, check) -> 
     return Shapefile(path=target, name=shp.name)
 
 
-def convert_shapefile(shapefile: Shapefile, dest: Path) -> int:
+def convert_shapefile(shapefile: Shapefile, dest: Path, *, account) -> int:
     """An unpacked *shapefile* as GeoParquet in EPSG:4326 at *dest*, and how
-    many features it holds. A shapefile the reader cannot read is refused in
-    the reader's own words."""
+    many features it holds, read for *account* (``reads.read``), which its
+    caller names: an archive a Discovery job adds serves no request. A
+    shapefile the reader cannot read is refused in the reader's own words; a
+    read refused 503, one that cannot be made now, is raised as it is, since
+    it says nothing of the shapefile (``shapefile_to_parquet``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
     try:
-        return shapefile_to_parquet(shapefile.path, dest)
+        return shapefile_to_parquet(shapefile.path, dest, account=account)
     except Exception as exc:  # noqa: BLE001 - the reader's own words
+        if isinstance(exc, ReadRefused) and exc.status == 503:
+            raise
         raise UnsupportedFormatError(
             f"the shapefile {shapefile.name!r} could not be read ({exc})"
         ) from exc

@@ -108,6 +108,27 @@ def parse_geodataframe(data_value):
 
     return gdf
 
+
+def js_value_to_saveable_frame(value):
+    """Best-effort convert a JS node's JSON result into a ``(kind, frame)`` pair
+    to store as a frame artifact, or ``(None, None)`` when it isn't tabular.
+
+    JS nodes return plain JSON, so - mirroring how ``parseInput`` reconstructs
+    tabular inputs - a GeoJSON ``FeatureCollection`` becomes a GeoDataFrame and a
+    non-empty list of record objects becomes a DataFrame. Anything else (scalars,
+    plain dicts, lists of scalars) is not a dataset and yields ``(None, None)``.
+    The ``js.dataset`` read makes it of a stored result (``reads/kinds.py``).
+    """
+    if (
+        isinstance(value, dict)
+        and value.get('type') == 'FeatureCollection'
+        and isinstance(value.get('features'), list)
+    ):
+        return 'geodataframe', parse_geodataframe(value)
+    if isinstance(value, list) and value and all(isinstance(row, dict) for row in value):
+        return 'dataframe', parse_dataframe(value)
+    return None, None
+
 # Parsing Functions
 def parseInput(parsed_json, *, raster_from=None):
     # parsed_json = json.loads(input_str)
@@ -178,13 +199,15 @@ def load_dataset_parquet(path):
     """Read a dataset parquet written by :func:`save_dataset_parquet`, restoring
     any JSON-encoded object columns recorded in the ``<file>.decode.json`` sidecar.
 
-    Reads as a GeoDataFrame when the file is GeoParquet, otherwise a plain
-    DataFrame. The inverse of :func:`save_dataset_parquet`.
+    Reads as a GeoDataFrame when the file is GeoParquet
+    (``tabular_preview.is_geoparquet``), through ``reads/geo_open.py``,
+    otherwise, or when geopandas refuses it, a plain DataFrame. The inverse
+    of :func:`save_dataset_parquet`.
     """
-    try:
-        frame = gpd.read_parquet(path)
+    frame = geoparquet_frame(path)
+    if frame is not None:
         geometry_col = active_geometry_name(frame)
-    except Exception:
+    else:
         frame = rows_numbered_from_0(pd.read_parquet(path))
         geometry_col = None
 
@@ -196,6 +219,38 @@ def load_dataset_parquet(path):
         frame.__dict__['metadata'] = frame_metadata
 
     return frame
+
+
+def geoparquet_frame(path):
+    """The GeoDataFrame the Parquet file at *path* holds when it is
+    GeoParquet (:func:`parquet_is_geo`) and geopandas reads it, else None,
+    for a plain table's read: the one test of every reader of a dataset's
+    or a collection's Parquet (``catalog_helpers``, ``collections``). A
+    server whose isolation is on reads it only in a process of its own
+    (``geo_open.ReadInAChild``)."""
+    from utk_curio.sandbox.reads import geo_open
+
+    if not parquet_is_geo(path):
+        return None
+    try:
+        return geo_open.geoframe(path)
+    except Exception:  # noqa: BLE001 - a key geopandas refuses: the file is read as a plain table
+        return None
+
+
+def parquet_is_geo(path) -> bool:
+    """Whether the Parquet file at *path* is GeoParquet, by its key alone
+    (``tabular_preview.is_geoparquet``); a file pyarrow cannot read is not.
+    Export's read asks it of the file it exports (``kinds.geo_geojson``)."""
+    import pyarrow.parquet as pq
+
+    from utk_curio.sandbox.util.tabular_preview import is_geoparquet
+
+    try:
+        with pq.ParquetFile(path) as parquet_file:
+            return is_geoparquet(parquet_file)
+    except Exception:  # noqa: BLE001 - a file pyarrow cannot read: pandas' read says why
+        return False
 
 
 def _json_cell(value):
@@ -613,8 +668,41 @@ def _write_json_artifact(art_id, value):
 MAX_JSON_BYTES = json_zlib.MAX_JSON_BYTES
 
 
+def _keep_json_artifact(art_id, handle):
+    """Keep the JSON *handle* reads as the dict or list output *art_id*,
+    compressed as :func:`_write_json_artifact` keeps one, a part at a time
+    as it is read, none of it parsed: the JSON a run's own process wrote as
+    that writer writes it (``isolation/child.py``)."""
+    rel_path = _json_artifact_rel_path(art_id)
+    full_path = _resolve_stored_artifact_path(rel_path, create_parent=True)
+    compressor = zlib.compressobj()
+    with open(full_path, "wb") as target:
+        for part in iter(lambda: handle.read(json_zlib.READ_BYTES), b""):
+            target.write(compressor.compress(part))
+        target.write(compressor.flush())
+    return rel_path
+
+
 def _read_json_artifact(rel_path):
+    """The value of the dict or list output kept at *rel_path*, its JSON
+    read up to the limit (:func:`_held_json`). A server whose isolation is
+    on parses it only in a read's own process (``geo_open.require``)."""
+    from utk_curio.sandbox.reads import geo_open
+
+    geo_open.require("json")
     return json.loads(_held_json(_resolve_stored_artifact_path(rel_path)).decode("utf-8"))
+
+
+def _inline_json(text):
+    """The value of a dict or list output a store row keeps inline, in
+    ``value_json``, as rows did before the store kept one in a file. A
+    server whose isolation is on parses it only in a read's own process
+    (``geo_open.require``), as it parses one kept in its file
+    (:func:`_read_json_artifact`)."""
+    from utk_curio.sandbox.reads import geo_open
+
+    geo_open.require("json")
+    return json.loads(text)
 
 
 def _held_json(path):
@@ -635,6 +723,32 @@ def _held_json(path):
         ) from exc
     except zlib.error as exc:
         raise ReadRefused(500, "unreadable", f"Could not decompress this output to read it: {exc}") from exc
+
+
+def json_past_the_limit():
+    """The refusal of a dict or list output's plain JSON that holds more than
+    :data:`MAX_JSON_BYTES`, 400, in the words :func:`_held_json` refuses
+    compressed JSON past it in (``reads.ReadRefused``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    return ReadRefused(
+        400, "too-large",
+        f"This output holds more than {json_zlib.limit_in_words(MAX_JSON_BYTES)} of JSON, more than Curio reads.",
+    )
+
+
+def output_past_the_limit(limit):
+    """The refusal of a node's dict or list output that holds more than
+    *limit* bytes of JSON, more than Curio keeps (:data:`MAX_JSON_BYTES`),
+    400, in words that name the limit (``reads.ReadRefused``): a Python
+    node's, as its run's own process wrote it (``staging.persist_output``),
+    and a JavaScript node's, as Node wrote it (``worker.run_js_script``)."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    return ReadRefused(
+        400, "too-large",
+        f"This node's output holds more than {json_zlib.limit_in_words(limit)} of JSON, more than Curio keeps.",
+    )
 
 
 def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
@@ -885,9 +999,9 @@ def load_from_duckdb(art_id, session_id=None):
         elif kind == 'str':
             result = v_str
         elif kind == 'list':
-            result = _read_json_artifact(v_str) if v_str else json.loads(v_json)
+            result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
         elif kind == 'dict':
-            result = _read_json_artifact(v_str) if v_str else json.loads(v_json)
+            result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
         elif kind == 'dataframe':
             source = _parquet_source(v_str, blob)
             result = pd.read_parquet(source)
@@ -895,7 +1009,9 @@ def load_from_duckdb(art_id, session_id=None):
             result = _restore_frame_from_parquet(result, encoded_object_columns, source=source)
             result = restore_table_metadata(result, frame_meta)
         elif kind == 'geodataframe':
-            result = gpd.read_parquet(_parquet_source(v_str, blob))
+            from utk_curio.sandbox.reads import geo_open
+
+            result = geo_open.geoframe(_parquet_source(v_str, blob))
             frame_meta, encoded_object_columns = _parse_parquet_meta(v_json)
             result = _restore_frame_from_parquet(
                 result,
@@ -1257,23 +1373,35 @@ def _is_raster(header) -> bool:
     return header[:4] in _TIFF_SIGNATURES or header.lstrip().startswith(_VRT_START)
 
 
-def saved_output_is_raster(path) -> bool:
-    """Whether the saved output's file at *path* holds a raster, told as
-    :func:`_decode_output_file` tells one, without opening it as one."""
+def saved_output_kind(path) -> str:
+    """The kind of store row the saved output's file at *path* reads as,
+    told as :func:`_decode_output_file` tells it, by its first bytes, its
+    name and a Parquet file's key, without reading its value: ``raster``,
+    ``geodataframe`` for GeoParquet (:func:`parquet_is_geo`),
+    ``dataframe`` for any other Parquet, ``list`` for any other file, which
+    it reads as a list or dict output's JSON, plain or compressed, whatever
+    its name; ``""`` for a file it cannot open."""
     path = Path(path)
     try:
         with open(path, "rb") as handle:
             header = handle.read(64)
     except OSError:
-        return False
-    return not _is_parquet(header, path) and _is_raster(header)
+        return ""
+    if _is_parquet(header, path):
+        return "geodataframe" if parquet_is_geo(path) else "dataframe"
+    if _is_raster(header):
+        return "raster"
+    return "list"
 
 
 def _decode_output_file(path, name, missing):
     """The value the output file at *path* holds, the output being called
     *name*; ``missing`` raised for bytes this cannot decode. A dict or list
-    output's compressed JSON is read up to the limit, and one that holds more
-    or cannot be decompressed is refused in words (:func:`_held_json`)."""
+    output's JSON, compressed or plain, is read up to the limit, and one that
+    holds more, or cannot be decompressed, is refused in words
+    (:func:`_held_json`, :func:`json_past_the_limit`). A server whose
+    isolation is on parses a node's JSON, whatever its file's name, only in
+    a read's own process (``geo_open.require``)."""
     with open(path, "rb") as handle:
         header = handle.read(64)
 
@@ -1295,17 +1423,31 @@ def _decode_output_file(path, name, missing):
         except Exception:
             raise missing
 
+    # A node's JSON, whatever its file's name, as saved_output_kind tells
+    # it: a server whose isolation is on parses it only in a read's own
+    # process.
+    from utk_curio.sandbox.reads import geo_open
+
+    geo_open.require("json")
+
     # dict/list artifacts are stored zlib-compressed (see _write_json_artifact);
     # an installed copy of one keeps those bytes. They are read up to the
     # limit, and refused in words when they hold more or cannot be
-    # decompressed (_held_json).
+    # decompressed (_held_json); plain JSON is read up to the same limit.
     if path.name.endswith(".json.zlib") or header[:1] == b"\x78":
         try:
             return json.loads(_held_json(path).decode("utf-8"))
         except ValueError:
             raise missing
     try:
-        value = json.loads(path.read_bytes().decode("utf-8"))
+        with open(path, "rb") as handle:
+            held = handle.read(MAX_JSON_BYTES + 1)
+    except OSError:
+        raise missing
+    if len(held) > MAX_JSON_BYTES:
+        raise json_past_the_limit()
+    try:
+        value = json.loads(held.decode("utf-8"))
     except Exception:
         raise missing
     if _is_bundle_description(value, name):
@@ -1452,22 +1594,32 @@ def load_artifact(art_id, session_id=None, saved_paths=None):
 _HOLDING_KINDS = ("outputs", "list_of_ids", "dict_of_ids")
 
 
-def artifact_holds_a_raster(art_id, session_id=None, saved_paths=None) -> bool:
+#: The kind of read ``reads/geo_open.py`` names for each kind of store row
+#: whose value it reads: what :func:`artifact_read_in_a_child` asks of it.
+_ROW_READS = {"raster": "raster", "geodataframe": "geoframe", "list": "json", "dict": "json"}
+
+
+def artifact_read_in_a_child(art_id, session_id=None, saved_paths=None) -> bool:
     """Whether :func:`load_artifact` of *art_id*, with the same *session_id*
-    and *saved_paths*, opens a raster or a bundle, which a server whose
-    isolation is on reads only in a process of its own
-    (``reads/geo_open.py``). Told where :func:`load_artifact` finds the
-    output, from the store's rows and a saved output's first bytes alone,
-    with no value read: a raster's row, or one that a tuple, list or dict
-    of outputs holds, at any depth (:func:`load_from_duckdb`); else the
-    rows of an output the owner's runs kept, under the kept session that
-    made it, or a saved output whose file is a bundle's ``bundle.json`` or
-    a raster (:func:`load_saved_output`). An output neither has holds none:
-    reading it fails as it always does."""
+    and *saved_paths*, reads what this server reads only in a process of its
+    own (``geo_open.in_a_child_only``): a raster, a bundle, a geo table or
+    the JSON of a node's list or dict.
+    Told where :func:`load_artifact` finds the output, from the store's rows,
+    a saved output's first bytes and a Parquet file's key alone, with no
+    value read: a row of such a kind (:data:`_ROW_READS`), or one that a
+    tuple, list or dict of outputs holds, at any depth
+    (:func:`load_from_duckdb`); else the rows of an output the owner's runs
+    kept, under the tag the kept run gave them, or a saved output whose file
+    is a bundle's ``bundle.json`` or holds such a kind
+    (:func:`saved_output_kind`). An output neither has holds none: reading
+    it fails as it always does."""
+    from utk_curio.sandbox.reads import geo_open
+
     if not isinstance(art_id, str):
         return False
+    kinds = frozenset(row for row, read in _ROW_READS.items() if geo_open.in_a_child_only(read))
     try:
-        return _rows_hold_a_raster(art_id, session_id)
+        return _rows_read_in_a_child(art_id, session_id, kinds)
     except Exception:  # noqa: BLE001 - any failure of the store's read, as load_artifact takes it
         pass  # load_artifact reads a saved output next
     saved = (saved_paths or {}).get(art_id)
@@ -1475,20 +1627,24 @@ def artifact_holds_a_raster(art_id, session_id=None, saved_paths=None) -> bool:
         return False
     if saved.get("session"):
         try:
-            return _rows_hold_a_raster(art_id, saved["session"])
+            return _rows_read_in_a_child(art_id, saved["session"], kinds)
         except Exception:  # noqa: BLE001 - no row there either: reading it fails as it does
             return False
     try:
         path = Path(saved.get("path")).resolve()
     except (OSError, TypeError, ValueError):
         return False
-    return path.is_file() and (path.name == "bundle.json" or saved_output_is_raster(path))
+    if not path.is_file():
+        return False
+    if path.name == "bundle.json":
+        return geo_open.in_a_child_only("bundle")
+    return saved_output_kind(path) in kinds
 
 
-def _rows_hold_a_raster(art_id, session_id) -> bool:
+def _rows_read_in_a_child(art_id, session_id, kinds) -> bool:
     """Whether the store's row *art_id*, read under *session_id* as
-    :func:`load_from_duckdb` reads it, is a raster's or holds one, at any
-    depth, read from its kind and the ids it holds alone. Raises
+    :func:`load_from_duckdb` reads it, is of one of *kinds* or holds one,
+    at any depth, read from its kind and the ids it holds alone. Raises
     ``KeyError`` for a row that is not there, or that the session may not
     read."""
     con = get_read_connection()
@@ -1502,13 +1658,13 @@ def _rows_hold_a_raster(art_id, session_id) -> bool:
     if row is None or (session_id is not None and not session_may_read(row[1], session_id)):
         raise KeyError(f"No artifact with id {art_id}")
     kind, held = row[0], row[2]
-    if kind == "raster":
+    if kind in kinds:
         return True
     if kind not in _HOLDING_KINDS:
         return False
     held = json.loads(held)
     parts = held.values() if kind == "dict_of_ids" else held
-    return any(_rows_hold_a_raster(part, session_id) for part in parts)
+    return any(_rows_read_in_a_child(part, session_id, kinds) for part in parts)
 
 
 def stored_table_levels(art_id, session_id=None, saved_paths=None):

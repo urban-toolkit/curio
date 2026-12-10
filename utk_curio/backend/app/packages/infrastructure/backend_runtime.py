@@ -112,6 +112,11 @@ _OVERLAY_DIRNAME = "package-backend-overlays"
 # able to read it. ``isolation.supervisor`` spells this too; the two are pinned
 # together by test.
 _USER_NODE_OVERLAY_SUBDIR = "exec-overlays"
+#: How :func:`make_user_node_overlay_dir` opens a folder it made, to set its
+#: mode: the folder itself, never a link in its place, as ``exec_folders``
+#: opens a folder.
+_MADE_FOLDER = (os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0))
 
 #: dev/92 B-3 — the crash-loop quarantine breaker. Counted per
 #: (user, package, handler): only INFRASTRUCTURE failures count
@@ -271,19 +276,48 @@ def user_node_overlay_dir(user_key: str) -> Path:
     follows ``isolation.supervisor.user_work_dir``'s reasoning and its
     location, one directory over.
 
-    Unlike the work directory it is NOT owned by the execution user: pip writes
-    it as the backend and the child only reads it. An import path the child
-    could write to would let node code plant a module that shadows a later
-    import.
+    Unlike the work directory it is never node code's: the backend owns it,
+    makes what pip installed for the account its own as it moves it in
+    (``pip_runner._install_into``), and the child only reads it. An import
+    path the child could write to would let node code put a module there
+    that shadows a later import.
     """
     return node_overlays_dir() / "users" / str(user_key)
+
+
+def make_user_node_overlay_dir(user_key: str) -> Path:
+    """:func:`user_node_overlay_dir`, made where it is not there, with each
+    folder above it that is not there either, ``0755`` whatever the creation
+    mask, where it leaves the server the read of the folders it makes: every
+    account's runs read the libraries, and only the server writes them or the
+    folders that hold them. A folder that is there keeps its mode. Each
+    folder it made is given its mode through a descriptor of that folder,
+    opened without following a link: a link put in its place before its mode
+    is set raises ``OSError``, and what it leads to keeps its mode."""
+    overlay = user_node_overlay_dir(user_key)
+    missing = []
+    folder = overlay
+    while not folder.is_dir() and folder.parent != folder:
+        missing.append(folder)
+        folder = folder.parent
+    for made in reversed(missing):
+        try:
+            os.mkdir(made, 0o700)
+        except FileExistsError:
+            continue  # made by another start or request: it keeps its mode
+        fd = os.open(made, _MADE_FOLDER)
+        try:
+            os.fchmod(fd, 0o755)
+        finally:
+            os.close(fd)
+    return overlay
 
 
 def shared_data_dir() -> Path:
     """The sandbox's shared data folder, ``CURIO_SHARED_DATA`` from the
     launch folder, resolved: beside it are the accounts' node libraries
     (:func:`user_node_overlay_dir`) and ``exec-scratch``, where pip installs
-    for the execution account (``pip_runner._install_into``)."""
+    as the account it runs as (``pip_runner._install_into``)."""
     launch_dir = Path(os.environ.get("CURIO_LAUNCH_CWD", os.getcwd())).resolve()
     shared_data = os.environ.get("CURIO_SHARED_DATA", "./.curio/data/")
     return (launch_dir / shared_data).resolve()
@@ -342,8 +376,20 @@ def build_overlay(user_key: str, dir_name: str, deps: dict,
     Holds the overlay's tree from the wipe to the size check, as a pip run
     into it does (``pip_runner.holding_tree``): another build of it, or its
     removal, on another thread or in another backend process, waits rather
-    than wiping the tree while pip writes it."""
-    with pip_runner.holding_tree(overlay_dir_for(user_key, dir_name)):
+    than wiping the tree while pip writes it. An ``OSError`` of taking that
+    lock, as one where the lock's file opens
+    (``file_locks.interprocess_lock``), fails the build as pip failing does,
+    :class:`~.pip_runner.PipInstallError`, which says why: a store install
+    then takes back its copy (``test_user_node_envs.py``'s
+    ``TestAnOverlayWhoseLockCannotBeTaken``). What the build itself raises
+    goes on as it is."""
+    overlay = overlay_dir_for(user_key, dir_name)
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(pip_runner.holding_tree(overlay))
+        except OSError as exc:
+            raise pip_runner.PipInstallError(
+                f"the folder of this package's dependency overlay could not be locked: {exc}") from exc
         return _build_overlay(user_key, dir_name, deps, on_line)
 
 
@@ -356,8 +402,9 @@ def _build_overlay(user_key: str, dir_name: str, deps: dict, on_line) -> dict[st
         shutil.rmtree(overlay)
     overlay.mkdir(parents=True, exist_ok=True)
     try:
-        report = pip_runner.install_python_deps_to_target(
-            deps, str(overlay), on_line=on_line)
+        with pip_runner.for_account(user_key):
+            report = pip_runner.install_python_deps_to_target(
+                deps, str(overlay), on_line=on_line)
     except pip_runner.PipInstallError:
         shutil.rmtree(overlay, ignore_errors=True)  # never leave a half-build
         raise

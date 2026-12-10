@@ -12,9 +12,11 @@ names, in a folder only root may enter (:class:`RcClient`).
 THE SELF-TEST (:func:`self_test`), which the backend runs once as it starts
 (``application/bucket_mount_check.py``): mount the service's own test folder,
 read-only and with ``allow_other``; read the file the service wrote there
-back through ``--bucket-mounts-dir``, AS THE EXECUTION ACCOUNT, in a child
-process with that account's ids; unmount it. FUSE without ``allow_other``
-still lets uid 0 read, and the backend runs as root, like rclone: a read as
+back through ``--bucket-mounts-dir``, AS NODE CODE READS IT, in a child
+process with the ids of the execution account, or, where each of Curio's
+accounts runs as a system account of its own, of a uid of their range with
+the execution account's group (:func:`node_code_account`); unmount it. FUSE
+without ``allow_other`` still lets uid 0 read, and the backend runs as root, like rclone: a read as
 root would pass where node code's reads fail. Then THE WAY OUT
 (:func:`reaches_proxy`): the service lists a bucket at a host no network has,
 as it lists a source's, so its request goes out through its ``HTTPS_PROXY``,
@@ -110,7 +112,7 @@ CALL_TIMEOUT = 30
 #: after the backend, asking again every :data:`SERVICE_RETRY_SECONDS`.
 SERVICE_WAIT_SECONDS = 60
 SERVICE_RETRY_SECONDS = 2
-#: The deadline of the read as the execution account, in seconds.
+#: The deadline of the read as node code (:func:`node_code_account`), in seconds.
 READ_TIMEOUT = 30
 #: The most of an answer, and of the test file, read.
 MAX_ANSWER_BYTES = 1 << 20
@@ -221,11 +223,13 @@ def _answer(method: str, status: int, raw: bytes) -> dict:
 
 
 class Account(NamedTuple):
-    """The account a read runs as: its name and ids."""
+    """The account a read runs as: its name and ids, and the groups it
+    carries besides its own."""
 
     name: str
     uid: int
     gid: int
+    groups: tuple = ()
 
 
 class SelfTest(NamedTuple):
@@ -273,6 +277,32 @@ def execution_account(environ: Optional[Mapping[str, str]] = None) -> Optional[A
     except (ImportError, KeyError):
         return None
     return Account(name, entry.pw_uid, entry.pw_gid)
+
+
+#: The variable that turns fork isolation on, under which, with an execution
+#: account, each of Curio's accounts runs its node code as a system account
+#: of its own.
+ISOLATION_VARIABLE = "CURIO_ISOLATION"
+
+#: The uid, and gid, a read no account asked for runs as where each account
+#: runs as a system account of its own: ``isolation/accounts.py``'s
+#: ``NO_ACCOUNT``, written here since this module imports nothing of Curio,
+#: and kept equal to it by a test.
+NO_ACCOUNT_UID = 18_777_215
+
+
+def node_code_account(environ: Optional[Mapping[str, str]] = None) -> Optional[Account]:
+    """The account the self-test reads as, as node code reads a mount: where
+    each account runs as a system account of its own (fork isolation, with
+    an execution account this process may read as), the uid of reads no
+    account asked for, :data:`NO_ACCOUNT_UID`, with the execution account's
+    group as its one other group, as every run carries it; anywhere else the
+    execution account (:func:`execution_account`), or None."""
+    environ = os.environ if environ is None else environ
+    execution = execution_account(environ)
+    if execution is None or (environ.get(ISOLATION_VARIABLE) or "").strip().lower() != "fork":
+        return execution
+    return Account(f"curio-{NO_ACCOUNT_UID}", NO_ACCOUNT_UID, NO_ACCOUNT_UID, (execution.gid,))
 
 
 #: The problem a call that got no answer from rclone names, whatever it asked.
@@ -324,7 +354,7 @@ def _unmount_quietly(client: RcClient) -> None:
         return
 
 
-#: What the child that reads as the execution account runs: the file's first
+#: What the child that reads as node code (:func:`node_code_account`) runs: the file's first
 #: bytes to its output, or 100 plus the errno that stopped it as its exit code.
 _READ_CODE = (
     "import sys\n"
@@ -350,8 +380,11 @@ def read_test_file(path, account: Optional[Account]) -> str:
 
 def _read_in_child(path, account: Optional[Account]) -> str:
     """Read *path* in a child of this Python: as *account* when given (its
-    uid, its gid and no other group), with no environment, from ``/``."""
-    ids = {} if account is None else {"user": account.uid, "group": account.gid, "extra_groups": []}
+    uid, its gid and only the other groups it names), with no environment,
+    from ``/``."""
+    ids = {} if account is None else {
+        "user": account.uid, "group": account.gid, "extra_groups": list(account.groups),
+    }
     try:
         done = subprocess.run(
             [sys.executable, "-I", "-S", "-c", _READ_CODE, str(path)],
@@ -511,15 +544,15 @@ def self_test(client: RcClient, mounts_dir, *, account: Optional[Account] = None
 
 def self_test_from_env(environ: Optional[Mapping[str, str]] = None, *,
                        wait_seconds: float = SERVICE_WAIT_SECONDS, proxy=None) -> Optional[SelfTest]:
-    """The self-test of the service the environment names, reading as the
-    execution account (:func:`execution_account`) and reaching *proxy*;
+    """The self-test of the service the environment names, reading as node
+    code reads a mount (:func:`node_code_account`) and reaching *proxy*;
     None when it names none."""
     environ = os.environ if environ is None else environ
     named = configured(environ)
     if named is None:
         return None
     folder, socket_path = named
-    return self_test(RcClient(socket_path), folder, account=execution_account(environ), proxy=proxy,
+    return self_test(RcClient(socket_path), folder, account=node_code_account(environ), proxy=proxy,
                      wait_seconds=wait_seconds)
 
 

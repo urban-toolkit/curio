@@ -5,7 +5,9 @@ Each runs the backend's own code, discovery/infrastructure/bucket_mounts.py,
 loaded by its path: the stand-in has the checkout, not Curio's libraries.
 
     selftest       the self-test the backend runs as it starts, which must read
-                   as an execution account that is not root and reach Curio's
+                   as node code reads, with fork isolation as a uid of the
+                   accounts' range and the execution account's group, never
+                   root, and reach Curio's
                    proxy (discovery/infrastructure/mount_proxy.py, run here as
                    the backend runs it): with the proxy on this container's
                    own 127.0.0.1, out of the service's reach, it must fail for
@@ -85,8 +87,10 @@ def fail(message: str) -> int:
 
 
 def account_of(mounts):
-    """The execution account the reads run as: there, and not root."""
-    account = mounts.execution_account()
+    """The account the reads run as, as node code reads a mount: there, and
+    not root. With fork isolation, as the stand-in runs, a uid of the
+    accounts' range with the execution account's group."""
+    account = mounts.node_code_account()
     if account is None or account.uid == 0:
         raise SystemExit(fail("no execution account other than root: a read as root proves nothing"))
     return account

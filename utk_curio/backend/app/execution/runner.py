@@ -143,6 +143,8 @@ def load_artifact_preview(
     *,
     max_rows: int = ARTIFACT_PREVIEW_MAX_ROWS,
     max_bytes: int = ARTIFACT_PREVIEW_MAX_BYTES,
+    account: str | None = None,
+    owners=(),
 ) -> dict | None:
     """A BOUNDED preview of a stored artifact, or None (memo dev/127).
 
@@ -153,6 +155,11 @@ def load_artifact_preview(
     reported as no preview, which the caller states as an absent schema rather
     than as a guess.
 
+    Read for the account *account* and the accounts whose files it reads for
+    it, *owners*, as the run that made the artifact is made: the sandbox
+    makes the read as that account's system account
+    (``sandbox_client.sandbox_request``), and as no account's with None.
+
     Never raises: an unreachable sandbox, a 401, a 500 or a body that is not
     JSON all return None.
     """
@@ -160,11 +167,14 @@ def load_artifact_preview(
 
     import requests as _req
 
+    from utk_curio.sandbox.isolation import accounts
+
+    named = {accounts.ACCOUNT_HEADER: accounts.header_of(account, owners)} if account else None
     try:
         with _req.get(
             f"{_sandbox_url()}/get",
             params={"fileName": artifact_id, "maxRows": int(max_rows)},
-            headers=sandbox_headers(),
+            headers=sandbox_headers(named),
             timeout=(SANDBOX_CONNECT_TIMEOUT_S, SANDBOX_GET_TIMEOUT_S),
             stream=True,
         ) as resp:
@@ -255,11 +265,14 @@ def _resolve_input(spec: WorkflowSpec, node_id: str, outputs: dict) -> tuple[str
     return [outputs[uid] for uid in upstreams if uid in outputs], "outputs"
 
 
-def _picked_values(spec: WorkflowSpec, node, outputs: dict, session_id: str | None) -> dict:
+def _picked_values(
+    spec: WorkflowSpec, node, outputs: dict, session_id: str | None, *, account: str | None, owners=(),
+) -> dict:
     """What this run reads of the circles a dataset widget of *node* is
     picked by, before it writes the node's code (``workflow_spec.picked_inputs``):
     each upstream's output, read under the session this run runs its nodes
-    in, as its nodes read their inputs."""
+    in, for the account *account* and the *owners* its nodes are run for,
+    as its nodes read their inputs."""
     from utk_curio.backend.app.execution.node_exec import read_artifact_value
 
     if not node.widgets:
@@ -270,7 +283,10 @@ def _picked_values(spec: WorkflowSpec, node, outputs: dict, session_id: str | No
     }
     return picked_inputs(
         node.widgets, refs,
-        lambda _slot, ref: read_artifact_value(str(ref.get("filename") or ref.get("path") or ""), session_id=session_id),
+        lambda _slot, ref: read_artifact_value(
+            str(ref.get("filename") or ref.get("path") or ""), session_id=session_id,
+            account=account, owners=owners,
+        ),
     )
 
 
@@ -303,6 +319,21 @@ def _acting_store(user_key: str, project_id: str, acting_user) -> tuple[str | No
     if not acting_key or not user_key or not project_id or acting_key == user_key:
         return acting_key, None
     return acting_key, OwnersPackages(user_key, project_id)
+
+
+def run_account(user_key: str | None, project_id: str | None, acting_user) -> tuple[str | None, list]:
+    """``(account, owners)``: the account a run through a node of the
+    dataflow *project_id*, whose owner's key *user_key* is, is made for,
+    *acting_user*'s when one acts, else *user_key*, and the owners whose files
+    it reads for it, as :func:`run_through_node` names them to the sandbox
+    (:func:`_acting_store`). What a read of that run's outputs is made for:
+    for a hosted guest's run, the hosted guests' account, which it runs as
+    (``exec_collections.read_account``)."""
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
+    from utk_curio.backend.app.execution.node_exec import library_keys_of
+
+    acting_key, owners = _acting_store(user_key, project_id, acting_user)
+    return read_account(acting_key or user_key), library_keys_of(owners).get("library_keys", [])
 
 
 @contextlib.contextmanager
@@ -500,6 +531,7 @@ def run_through_node(
     # For an editor the owner invited: the packages and models the dataflow
     # uses, read from the owner's store as the editor's Play reads them.
     acting_key, owners = _acting_store(user_key, project_id, acting_user)
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account, visitor_field
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.execution import run_text
     from utk_curio.backend.app.execution.node_exec import library_keys_of
@@ -514,6 +546,12 @@ def run_through_node(
     # have changed since; an output no record names, or whose record says
     # nothing of what it read, is not known.
     ran_by = acting_key or exec_user_key or user_key
+    # What each picked value is read for: the account each node's run below
+    # is for (its ``sandbox_key``), the hosted guests' for a hosted guest's,
+    # as it is marked, and for an editor the owner invited, hers after his
+    # (``node_exec.library_keys_of``).
+    read_key = read_account(acting_key or exec_user_key)
+    read_owners = library_keys_of(owners).get("library_keys", [])
     slice_reads = None if secrets else run_text.reads(
         list(dataset_paths or {}), list(collections or {}),
         upstream=_reads_of_reused(user_key, project_id, ordered, node_id, prior_outputs),
@@ -568,7 +606,7 @@ def run_through_node(
         try:
             resolved = spec.node_code(
                 node, "python" if is_py else "javascript", content_text,
-                picked=_picked_values(spec, node, outputs, session_id),
+                picked=_picked_values(spec, node, outputs, session_id, account=read_key, owners=read_owners),
             )
         except CodeReferenceError as exc:
             resolved, widget_problem = content_text, str(exc)
@@ -593,12 +631,17 @@ def run_through_node(
             payload["dataset_formats"] = dict(dataset_formats)
         # The account the run is for, as a play names it: under fork isolation
         # the run reads that account's node libraries, and for an editor the
-        # owner invited, hers after his (``node_exec.library_keys_of``).
+        # owner invited, hers after his (``node_exec.library_keys_of``); a
+        # JavaScript node's Node runs as that account's system account, with
+        # her group too.
         sandbox_key = acting_key or exec_user_key
         if sandbox_key:
             payload["user_key"] = sandbox_key
-        if is_py:
-            payload.update(library_keys_of(owners))
+        # A hosted guest's run, in either language, on whatever thread it
+        # runs, is marked theirs, for the sandbox to run as the hosted guests'
+        # own system account.
+        payload.update(visitor_field(sandbox_key))
+        payload.update(library_keys_of(owners))
         if secrets:
             # dev/116: the connection keys the candidate names, resolved by the
             # caller in the request thread; the sandbox injects curio_secret().

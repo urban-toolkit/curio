@@ -180,6 +180,40 @@ def normalize_pool_layers(payload: Any) -> list[dict[str, Any]] | None:
     return layers or None
 
 
+def json_page(
+    value: Any, *, row_limit: int, offset: int, part_index: int | None = None,
+) -> dict[str, Any]:
+    """The page of *value*, a node's list or dict as JSON gives it, that the
+    Data Catalog's preview shows: ``row_limit`` rows from ``offset``, with
+    ``totalRows``, how many it holds. A list's items are its rows, each one
+    that is no dict shown as ``{"value": item}``; a dict is one row, and any
+    other value one row ``{"value": value}``.
+
+    An autk-grammar pool output (:func:`normalize_pool_layers`) is instead
+    ``{"layers": [...]}``, each layer's ``label`` and ``dataType``, and the
+    page of those the preview shows, as :func:`rows_from_parse_output` reads
+    its rows: one layer's at ``offset``; with several, each one's first page,
+    or only the page at ``offset`` of the one ``part_index`` names."""
+    layers = normalize_pool_layers(value)
+    if layers:
+        def page_of(layer: dict[str, Any], start: int) -> dict[str, Any]:
+            rows = rows_from_parse_output({"dataType": layer.get("dataType"), "data": layer.get("data")})
+            return {"rows": rows[start:start + row_limit] if start < len(rows) else [], "totalRows": len(rows)}
+
+        def paged(index: int, layer: dict[str, Any]) -> dict[str, Any]:
+            if len(layers) == 1 or index == part_index:
+                return page_of(layer, offset)
+            return page_of(layer, 0) if part_index is None else {}
+
+        return {"layers": [
+            {"label": layer.get("label"), "dataType": layer.get("dataType"), **paged(index, layer)}
+            for index, layer in enumerate(layers)
+        ]}
+    rows = value if isinstance(value, list) else [value] if isinstance(value, dict) else [{"value": value}]
+    page = rows[offset:offset + row_limit]
+    return {"rows": [row if isinstance(row, dict) else {"value": row} for row in page], "totalRows": len(rows)}
+
+
 def load_parquet_frame(path: Path) -> tuple[Any, int]:
     """Load a parquet file and return ``(frame, total_row_count)``.
 
@@ -208,7 +242,9 @@ def load_parquet_frame(path: Path) -> tuple[Any, int]:
         # break previews of EVERY parquet, even non-geo ones).
         import geopandas as gpd
 
-        frame = gpd.read_parquet(path)
+        from utk_curio.sandbox.reads import geo_open
+
+        frame = geo_open.geoframe(path)
     except Exception:
         # Not a GeoParquet file (no geo metadata), or geopandas is unavailable;
         # read as a plain DataFrame.
@@ -264,7 +300,7 @@ def is_geoparquet(parquet_file) -> bool:
 
     The preview's pages take no stored level of a file this test passes
     (:func:`_stored_levels`), and the agents' first rows of a dataset leave
-    its index out (``preview._first_parquet_rows``). geopandas can still
+    its index out (:func:`first_parquet_rows`). geopandas can still
     refuse a file this test passes, such as one whose key names an encoding
     it does not read: the preview then shows its index, and the first rows
     do not."""
@@ -291,7 +327,9 @@ def _stored_levels(path: Path):
     (``codec.stored_index_levels``, with the file's statistics), which a
     page of its rows cannot tell. None for a geo table, whose preview shows
     no index (:func:`is_geoparquet`), and for a file whose schema or key
-    does not read: the page is judged by itself then."""
+    does not read, an open that cannot be made now
+    (``reads.CANNOT_OPEN_NOW``) among the reasons: the page is judged by
+    itself then, for that page only."""
     import pyarrow.parquet as pq
 
     from utk_curio.sandbox.util.codec import stored_index_levels
@@ -310,22 +348,151 @@ def preview_parquet_file(
     *,
     row_limit: int,
     offset: int = 0,
-    rows_of=None,
+    collection: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], int, dict[str, Any]]:
-    """Read a parquet page and serialize with ``parseOutput``. *rows_of*, when
-    given, makes the page's rows what it returns for them: a collection's
-    index, as node code gets it (``collections.collection_rows``). Any other
-    page shows the index levels its file stores (:func:`_stored_levels`):
-    the first page of an index with no name of 50 numbers, then ``'a'``,
-    holds only numbers, which a page judged by itself takes for row
-    numbers."""
+    """Read a parquet page and serialize with ``parseOutput``. *collection*,
+    for a collection's index, is its ``id`` and its ``entry``, where its
+    files are: the page's rows are then the index's as node code gets it
+    (``collections.collection_rows``). Any other page shows the index levels
+    its file stores (:func:`_stored_levels`): the first page of an index
+    with no name of 50 numbers, then ``'a'``, holds only numbers, which a
+    page judged by itself takes for row numbers."""
     frame, total_rows = load_parquet_frame(path)
     if offset >= total_rows:
         page = frame.iloc[0:0]
     else:
         page = frame.iloc[offset : offset + row_limit]
-    if rows_of is not None:
-        parsed = parseOutput(rows_of(page.copy()))
+    if collection is not None:
+        from utk_curio.sandbox.util.collections import collection_rows
+
+        parsed = parseOutput(collection_rows(page.copy(), collection.get("id"), collection.get("entry") or {}))
     else:
         parsed = parseOutput(page, _stored_levels(path))
     return rows_from_parse_output(parsed), total_rows, parsed
+
+
+def first_parquet_rows(path: Path, limit: int) -> list[dict[str, Any]]:
+    """The first *limit* rows of a Parquet file, by Arrow, reading no batch
+    of rows past the first, so a large file costs one batch, plus one scan of
+    the column of each index level the decode record lists, a batch at a
+    time (below). Each value is as Arrow holds it: a date, a time, a
+    duration, bytes, a decimal, an integer beside a missing value and an
+    infinity as themselves, where the catalog's preview, which reads the
+    whole file into pandas, gives the text of a date or a time, a count of a
+    duration's unit, text for bytes, a float for such an integer and None for
+    an infinity. A period or an interval is its text, as the preview shows it
+    (``parsers.arrow_page_batch``). The import of the sandbox's parsers
+    registers pandas' types for them with pyarrow before the file opens, so
+    a fresh process gives no month as its number and no interval as a
+    struct of its ends.
+
+    A column or an index level that the file's ``.decode.json`` record
+    lists, which the writer keeps as JSON text, is decoded by the cell
+    decoder the preview's reader uses
+    (``codec._decode_object_cell_from_parquet``), found by the name of its
+    column in the file: only a file Curio wrote has a record, and its
+    columns are called as the record lists them. A level is decoded all or
+    nothing, as that reader decodes it: when any value in the file's whole
+    column is no index label, a dict or a list that holds one, every value
+    stays as its JSON text. Its column is scanned to tell, a batch at a
+    time, and only its values whose text starts with ``{``, or starts with
+    ``[`` and holds ``{``, are decoded, up to the first that is no label
+    (``codec.level_holds_labels``). The values are not made fit for JSON,
+    as the preview's are: a NaN in a list stays NaN.
+
+    Each column is called as the preview shows it. The index levels come
+    first, under ``codec.stored_index_columns``: pandas' own ``to_parquet``
+    calls the column of a level with no name ``__index_level_0__``, which
+    the preview shows as ``index``, and so the column of a level named as a
+    column, which it shows as ``level_0``. A ``RangeIndex`` with a name,
+    which pandas' own ``to_parquet`` keeps in the key alone, comes first
+    too, from its start, stop and step (``codec.stored_range_level``). Any
+    other column is called as ``pd.read_parquet`` calls it
+    (``codec.stored_column_names``): ``status`` beside ``Status`` is
+    ``status_1``. A geo table's index, which the preview does not show, is
+    left out, by the test the preview asks (:func:`is_geoparquet`),
+    and so are row numbers, which the preview does not show: a table with no
+    columns, whose file holds only its row numbers
+    (``codec.holds_only_row_numbers``), gives rows that hold nothing. The
+    names are those the preview shows on Curio's files and on the shapes of
+    pandas' and geopandas' files that ``test_sidecar_preview_export.py``
+    pins. A file whose key names its labels otherwise than its reader does,
+    as a key made by hand can, can be called otherwise."""
+    import pyarrow.parquet as pq
+
+    from utk_curio.sandbox.util.codec import (
+        _decode_object_cell_from_parquet,
+        holds_only_row_numbers,
+        level_holds_labels,
+        stored_column_names,
+        stored_index_columns,
+        stored_range_level,
+    )
+    from utk_curio.sandbox.util.parsers import _read_parquet_sidecar_meta, arrow_page_batch, arrow_page_schema
+
+    _frame_metadata, encoded = _read_parquet_sidecar_meta(path)
+    decoded = {str(name) for name in encoded or []}
+    with open(path, "rb") as handle:
+        parquet_file = pq.ParquetFile(handle)
+        schema = parquet_file.schema_arrow
+        metadata = parquet_file.metadata
+        if holds_only_row_numbers(schema, metadata):
+            return [{} for _ in range(min(metadata.num_rows, limit))]
+        geo = is_geoparquet(parquet_file)
+        index = {} if geo else stored_index_columns(schema, metadata)
+        columns = stored_column_names(schema)
+        range_level = None if geo else stored_range_level(schema, metadata.num_rows)
+        batch = next(parquet_file.iter_batches(batch_size=limit), None)
+        if batch is None:
+            return []
+        rows = arrow_page_batch(batch, arrow_page_schema(batch.schema)).to_pylist()[:limit]
+        # The readers decode a listed level all or nothing, by all its values.
+        kept_as_text = {
+            column for column, name in index.items()
+            if name is not None and column in decoded and not level_holds_labels(parquet_file, column)
+        }
+    shown = [
+        *((column, name) for column, name in index.items() if name is not None),
+        *columns.items(),
+    ]
+
+    def cell(row, column):
+        value = row[column]
+        return _decode_object_cell_from_parquet(value) if column in decoded and column not in kept_as_text else value
+
+    named = [{name: cell(row, column) for column, name in shown} for row in rows]
+    if range_level is None:
+        return named
+    name, labels = range_level
+    return [{name: label, **row} for label, row in zip(labels, named)]
+
+
+def parquet_null_counts(path: Path) -> dict[str, int] | None:
+    """Null count per top-level column, from the Parquet file's statistics.
+
+    A column is left out when any row group has no null count for it, or when
+    it is nested (its leaves count nulls, not the column's). ``None`` when the
+    metadata cannot be read, an open that cannot be made now
+    (``reads.CANNOT_OPEN_NOW``) among the reasons: the preview page then
+    tells a column's nulls from its own rows
+    (``DatasetPreviewService._infer_fields``), for that page only.
+    """
+    try:
+        import pyarrow.parquet as pq
+
+        metadata = pq.ParquetFile(path).metadata
+    except Exception:  # noqa: BLE001
+        return None
+    counts: dict[str, int] = {}
+    unknown: set[str] = set()
+    for group_index in range(metadata.num_row_groups):
+        group = metadata.row_group(group_index)
+        for column_index in range(group.num_columns):
+            column = group.column(column_index)
+            name = column.path_in_schema
+            stats = column.statistics
+            if "." in name or stats is None or not stats.has_null_count:
+                unknown.add(name.split(".")[0])
+                continue
+            counts[name] = counts.get(name, 0) + stats.null_count
+    return {name: count for name, count in counts.items() if name not in unknown}

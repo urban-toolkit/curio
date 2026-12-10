@@ -57,6 +57,15 @@ _CLIENT_DISCOVERY_KEYS = ("sourceId", "sourceName", "resourceId", "resourceUrl")
 #: one the dataflow lists and the editor reads.
 OWNERS_DATASET_PUBLISH_REFUSAL = "Only the dataflow's owner can publish this dataset."
 
+#: What a delete answers, with 503, when what Curio made from the dataset's
+#: files could not be removed (``media_dirs.forget_media``): nothing of the
+#: dataset was deleted, and what of those files stays is for a later delete
+#: to remove once they can go, what went already taken as removed.
+MEDIA_NOT_REMOVED = (
+    "This dataset cannot be deleted: the files Curio made from it could not be removed, "
+    "and nothing of it was deleted."
+)
+
 
 def _bundle_files(bundle: Path) -> list[tuple[Path, Path]]:
     """The files the bundle at the real path *bundle* is published as, each
@@ -552,6 +561,14 @@ class CatalogMutations:
         item["installed"] = False
         return item
 
+    def _read_account(self) -> str | None:
+        """The account an import's read is made for: the catalog's
+        (``exec_collections.read_account_for``), whether the import serves a
+        request or a Discovery job's thread, which serves none."""
+        from utk_curio.backend.app.discovery.application.exec_collections import read_account_for
+
+        return read_account_for(self.user)
+
     def _import_osm_pbf_layers(
         self,
         pbf_bytes: bytes,
@@ -577,7 +594,7 @@ class CatalogMutations:
         base = base or "osm"
 
         try:
-            layers = convert_osm_pbf_layers(pbf_bytes)
+            layers = convert_osm_pbf_layers(pbf_bytes, account=self._read_account())
         except OsmPbfError as exc:
             raise DatasetCatalogError(str(exc)) from exc
 
@@ -633,7 +650,7 @@ class CatalogMutations:
         base = base or "geopackage"
 
         try:
-            layers = convert_gpkg_layers(gpkg_bytes)
+            layers = convert_gpkg_layers(gpkg_bytes, account=self._read_account())
         except GpkgError as exc:
             raise DatasetCatalogError(str(exc)) from exc
 
@@ -743,7 +760,7 @@ class CatalogMutations:
                         "shapefile: its .shp with the .dbf and .shx."
                     )
                 parquet = work / "shapefile.parquet"
-                feature_count = archives.convert_shapefile(unpacked, parquet)
+                feature_count = archives.convert_shapefile(unpacked, parquet, account=self._read_account())
             except UnsupportedFormatError as exc:
                 raise DatasetCatalogError(str(exc)) from exc
             return self._install_imported_path(
@@ -1926,6 +1943,53 @@ class CatalogMutations:
                 403,
             )
 
+    def _entry_the_caller_may_remove(self, dataset_id: str) -> "Path | None":
+        """The folder of *dataset_id*'s entry in the Data Catalog, None when
+        it has none, once the caller may remove it: a guest sign-in is refused
+        with 403 (:meth:`_assert_can_manage_shared_catalog`), and so is a
+        caller that did not publish it (:meth:`_assert_is_publisher`). An
+        unpublish asks it first, and a delete asks it before anything of the
+        dataset goes (:meth:`delete_dataset`)."""
+        from utk_curio.backend.app.datasets.infrastructure.storage import catalog_root
+
+        # The Data Catalog's folder is never made ahead of a publish (a pip
+        # install or a relocated catalog starts without one), so the scan is
+        # guarded: no folder means the dataset is not published.
+        catalog = catalog_root()
+        catalog_dir: Path | None = None
+        if catalog.is_dir():
+            for d in catalog.iterdir():
+                if not d.is_dir():
+                    continue
+                # The dir_name is typically <catalog_id>@<major>
+                base = d.name.split("@")[0] if "@" in d.name else d.name
+                if base == dataset_id or d.name == dataset_id:
+                    catalog_dir = d
+                    break
+        if catalog_dir is None:
+            return None
+
+        # Account gate, ahead of the ownership gate rather than instead of it.
+        # ``_assert_is_publisher`` skips a directory with no manifest so legacy
+        # leftovers stay removable, and it compares ``str(user)``, the same
+        # string for every shared guest. Both are right for a real account and
+        # both are holes for the guest, so the guest is refused first (#222).
+        #
+        # After the lookup on purpose: a delete asks this too, so a gate before
+        # it would stop the local guest (a Curio without ``--deploy``) deleting
+        # a dataset of their own that was never published. A hosted guest's
+        # delete is refused before it reaches here (``_refuse_hosted_guest``).
+        self._assert_can_manage_shared_catalog("unpublish")
+
+        # Ownership gate: only the account that published this dataset may
+        # remove it from the shared catalog tree, else any account could delete
+        # a dataset someone else published, and copy it into its own store
+        # through the unpublish's copy step. The published manifest records
+        # ``publisher=str(user)`` (see publish_dataset); compare against the
+        # same expression. Fail closed if the manifest cannot be read.
+        self._assert_is_publisher(catalog_dir, dataset_id)
+        return catalog_dir
+
     def unpublish_dataset(
         self, dataset_id: str, *, dataflow_id: str | None = None, keep_own_copy: bool = True,
     ) -> dict[str, Any]:
@@ -1947,47 +2011,11 @@ class CatalogMutations:
         which removes that copy next anyway, unpublishes with none
         (*keep_own_copy* false).
         """
-        from utk_curio.backend.app.datasets.infrastructure.storage import DATASET_DIR_RE, catalog_root
+        from utk_curio.backend.app.datasets.infrastructure.storage import DATASET_DIR_RE
 
-        # Locate the catalog directory for this dataset. The catalog root is
-        # never created eagerly (pip installs / CURIO_CATALOG_ROOT overrides
-        # start without one), so guard the scan — a missing root means the
-        # dataset is simply not published, i.e. the 404 below.
-        root = catalog_root()
-        catalog_dir: Path | None = None
-        if root.is_dir():
-            for d in root.iterdir():
-                if not d.is_dir():
-                    continue
-                # The dir_name is typically <catalog_id>@<major>
-                base = d.name.split("@")[0] if "@" in d.name else d.name
-                if base == dataset_id or d.name == dataset_id:
-                    catalog_dir = d
-                    break
-
+        catalog_dir = self._entry_the_caller_may_remove(dataset_id)
         if catalog_dir is None:
             raise DatasetCatalogError(f"Dataset '{dataset_id}' is not in the Data Catalog", 404)
-
-        # Account gate, ahead of the ownership gate rather than instead of it.
-        # ``_assert_is_publisher`` skips a directory with no manifest so legacy
-        # leftovers stay removable, and it compares ``str(user)`` -- the same
-        # string for every shared guest. Both are right for a real account and
-        # both are holes for the guest, so the guest is refused first (#222).
-        #
-        # Placed AFTER the 404 above on purpose: ``delete_dataset`` cascades
-        # through here and re-raises a 403, so gating before the lookup would
-        # stop the local guest (a Curio without ``--deploy``) deleting a dataset
-        # of their own that was never published. A hosted guest's delete is
-        # refused before it reaches here (``_refuse_hosted_guest``).
-        self._assert_can_manage_shared_catalog("unpublish")
-
-        # Ownership gate (security): only the user who published this dataset may
-        # remove it from the SHARED catalog tree. Without this, any authenticated
-        # user could delete — and, via the store-copy step below, silently copy —
-        # another user's published dataset. The published manifest records
-        # ``publisher=str(user)`` (see publish_dataset); compare against the same
-        # expression. Fail closed if the manifest is missing/unreadable.
-        self._assert_is_publisher(catalog_dir, dataset_id)
 
         # An entry in a folder named for a dataset (``<id>@<major>``) can give
         # the publisher a copy, and publishing kept its rows' files beside the
@@ -2037,7 +2065,9 @@ class CatalogMutations:
         output among them. Else the entry is copied into her store first:
         her folder, when she has one, is set aside in her store, and goes
         once the copy is whole. A copy that is not whole afterwards, whatever
-        stopped it, refuses the unpublish in words that say why, and leaves
+        stopped it, refuses the unpublish in words that say why, with 409
+        where her folder of the accounts' folders is not hers yet, until the
+        server's start hands it over (``carry.FilesNotCopied``), and leaves
         the entry, and her folder, as they were. Once her folder is whole, as
         found or as copied, what an earlier unpublish set aside of it and
         could not put back goes too.
@@ -2102,7 +2132,10 @@ class CatalogMutations:
                                  else carry.files_not_copied(name))
                         logger.warning("The publisher's copy of %s could not be made whole", dir_name,
                                        exc_info=True)
-                        raise DatasetCatalogError(words, 500) from exc
+                        # 409 where her folder is not hers yet: asked again once
+                        # the server's start hands it over, the copy is made.
+                        status = 409 if getattr(exc, "status", None) == 409 else 500
+                        raise DatasetCatalogError(words, status) from exc
                 # Her folder is whole: what this unpublish set aside of it goes,
                 # and what an earlier one could not put back (:func:`_her_folder_back`).
                 _drop_beside(own.parent, f".{dir_name}.", _ASIDE)
@@ -2115,7 +2148,37 @@ class CatalogMutations:
         The single path that deletes the account asset (uninstall keeps it).
         Cascades: unpublish from the hub if published → remove the dataset's ref
         from every dataflow that references it → delete the account-store folder.
-        A hosted guest is refused (:meth:`_refuse_hosted_guest`).
+        A hosted guest is refused (:meth:`_refuse_hosted_guest`). So is an
+        account whose folder the server's start has not handed to its system
+        account yet (``media_dirs.handed_over``), with 409, in words that say
+        so, before anything goes: what Curio made of a collection's files in
+        that folder goes with the dataset (``media_dirs.forget_media``), and
+        no sweep removes it once the dataset is gone. So is a delete the
+        unpublish would refuse, of a dataset whose entry in the Data Catalog
+        the caller may not remove, with 403 (:meth:`_entry_the_caller_may_remove`).
+        Then those files go, before the dataset's folder, its row and its
+        entry, where her store holds the dataset or the caller may remove its
+        entry. A removal of them that raises, or that leaves a file in place
+        (``media_dirs.forget_media``), keeps the dataset whole, and the delete
+        answers 503 (:data:`MEDIA_NOT_REMOVED`;
+        ``test_a_delete_whose_removal_of_what_curio_made_fails_partway_keeps_the_collection_whole_and_says_so``,
+        ``test_a_delete_whose_removal_leaves_a_file_in_place_keeps_the_collection_whole``);
+        a later delete takes what of them went already as removed. A media
+        folder that removal finds not handed over, the look above having met
+        an open that cannot be made now, answers 409 in the words above
+        (``test_a_delete_whose_look_cannot_be_made_now_answers_409_for_a_folder_not_handed_over``).
+        A delete of an id her store does not hold, with no entry the caller
+        may remove, leaves those files, and answers 404 when no dataflow of
+        hers names it either
+        (``test_a_delete_of_an_id_her_store_does_not_hold_answers_404_and_removes_nothing``).
+        Once its folder has gone, the delete removes again, under its
+        folders' install locks, what was made from its files until then, so
+        an install that waits for those locks makes its files after it
+        (``test_a_delete_removes_what_curio_made_again_under_the_install_lock``);
+        a failure of that second removal is logged.
+        Where the delete leaves a folder her store held as it began
+        (``failedDirs``, with 200), what Curio made from its files went first
+        (``test_a_delete_that_cannot_take_the_install_lock_leaves_her_folder_and_names_it``).
         """
         if self.user is None:
             raise DatasetCatalogError("Authorization required", 401)
@@ -2124,8 +2187,36 @@ class CatalogMutations:
             list_user_datasets,
             user_datasets_dir,
         )
+        from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
         user_key = self._paths._user_key()
+        if not media_dirs.handed_over(user_key):
+            raise DatasetCatalogError(f"This dataset cannot be deleted now: {media_dirs.HANDING_OVER}.", 409)
+        # A delete the unpublish below would refuse (403) is refused here,
+        # before anything of the dataset goes.
+        entry = self._entry_the_caller_may_remove(dataset_id)
+        # Her store's folders of it, read before the first removal; step 3
+        # reads them again, after the unpublish.
+        own = [dataset_root for dataset_root in list_user_datasets(user_key)
+               if dataset_root.name.split("@")[0] == dataset_id or dataset_root.name == dataset_id]
+        # A collection's thumbnails, cached bucket files and derived frames go
+        # first, where her store holds the dataset or the caller may remove
+        # its entry; the files in its source stay. When they cannot go,
+        # forget_media raises before the rest of the dataset is touched, and
+        # a later delete tries again.
+        from utk_curio.backend.app.common.safe_paths import PathTraversalError
+        from utk_curio.sandbox.isolation import exec_folders
+
+        try:
+            if own or entry is not None:
+                media_dirs.forget_media(user_key, dataset_id)
+        except PathTraversalError:
+            pass  # a name no dataset has, so Curio made nothing from one: the delete finds nothing
+        except exec_folders.NotHandedOver as exc:
+            raise DatasetCatalogError(f"This dataset cannot be deleted now: {media_dirs.HANDING_OVER}.", 409) from exc
+        except Exception as exc:  # noqa: BLE001 - nothing of the dataset went
+            logger.warning("Could not remove media made from %s", dataset_id, exc_info=True)
+            raise DatasetCatalogError(MEDIA_NOT_REMOVED, 503) from exc
         # The nodes whose saved output it holds, read before its folder goes.
         producers = _computed_producers(user_key, dataset_id)
 
@@ -2230,16 +2321,18 @@ class CatalogMutations:
                 # And what an unpublish set aside of its folders and could not
                 # put back (:func:`_her_folder_back`).
                 _drop_beside(user_datasets_dir(user_key), f".{dataset_id}@", _ASIDE)
+                if deleted_any:
+                    # What a request made from its files while the delete ran,
+                    # now that its folder has gone, still under the install
+                    # locks: an install of the dataset into her store that
+                    # waits for them makes its files after this removal. The
+                    # rest went first.
+                    try:
+                        media_dirs.forget_media(user_key, dataset_id)
+                    except Exception:  # noqa: BLE001 - the dataset itself is gone
+                        logger.warning("Could not remove media made from %s", dataset_id, exc_info=True)
 
         if deleted_any:
-            # A collection's thumbnails, cached bucket files and derived
-            # frames; never the files in its source.
-            from utk_curio.backend.app.discovery.infrastructure.media_dirs import forget_media
-
-            try:
-                forget_media(user_key, dataset_id)
-            except Exception:  # noqa: BLE001 - the dataset itself is gone
-                logger.warning("Could not remove media made from %s", dataset_id, exc_info=True)
             # A node's saved output goes with the dataflow's record of it and
             # what its runs kept, so the node opens with no result until it
             # runs again (``projects/services.forget_saved_output``).
@@ -2270,6 +2363,9 @@ class CatalogMutations:
 
         # HTTP stays 200 even on partial failure: the unpublish and ref strips
         # above already committed — a 5xx would falsely imply nothing happened.
+        # Of a folder failedDirs names that her store held as the delete
+        # began, what Curio made from its files went first
+        # (test_a_delete_that_cannot_take_the_install_lock_leaves_her_folder_and_names_it).
         return {
             "id": dataset_id,
             "deleted": not failed_dirs,

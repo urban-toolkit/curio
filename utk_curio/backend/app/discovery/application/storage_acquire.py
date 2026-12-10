@@ -28,7 +28,7 @@ from typing import Any, Callable
 
 from utk_curio.backend.app.common.safe_paths import validate_component
 from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
-from utk_curio.backend.app.datasets.install.shapefile import shapefile_to_parquet
+from utk_curio.backend.app.datasets.install.shapefile import ShapefileError, shapefile_to_parquet
 from utk_curio.backend.app.discovery.application import bucket_mount_sources
 from utk_curio.backend.app.discovery.application import combine_tables
 from utk_curio.backend.app.discovery.application import index_collection
@@ -41,6 +41,7 @@ from utk_curio.backend.app.discovery.domain.errors import (
     DownloadTooLarge,
     ResourceNotFound,
     StorageUnavailable,
+    UnsupportedFormatError,
 )
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest
 from utk_curio.backend.app.discovery.infrastructure.transport import MAX_DISCOVERY_DOWNLOAD_BYTES
@@ -224,8 +225,13 @@ class StorageAcquire:
         install_path: Callable[..., dict[str, Any]],
         import_layers: Callable[..., dict[str, Any]],
         find_held: Callable[[str, str, str | None], dict[str, Any] | None],
+        user=None,
     ) -> None:
         self.user_key = user_key
+        #: The account an add is for, whose account each of its reads is
+        #: made for (:meth:`_read_account`): an add runs on a job's thread,
+        #: which serves no request.
+        self.user = user
         self._storage_for = storage_for
         self._install_path = install_path
         self._import_layers = import_layers
@@ -431,7 +437,7 @@ class StorageAcquire:
             geo, extent = parquet_area.combined_geo(parts_read, what=spec.name)
             combined = combine_tables.combine(
                 spec, kept, stage=lambda found, _into, _index: staged[found.relpath],
-                tmp=work, dest=work / "combined.parquet", cancelled=cancelled,
+                tmp=work, dest=work / "combined.parquet", cancelled=cancelled, account=self._read_account(),
             )
             # The combined table, as GeoParquet whatever the combining wrote.
             dest = work / "dataset" / f"{spec.id}.parquet"
@@ -452,13 +458,14 @@ class StorageAcquire:
         if stage:
             stage(f"Indexing {len(files):,} files…")
         rows = index_collection.build_rows(
-            manifest, provider, spec, files, items=items, cancelled=cancelled
+            manifest, provider, spec, files, items=items, cancelled=cancelled, account=self._read_account(),
         )
         frame, columns = index_collection.to_frame(spec, rows)
         frame = index_collection.join_metadata(manifest, provider, spec, frame)
         if spec.metadata:
             columns = columns[:-3] + [
-                c for c in frame.columns if c not in columns and c != "geometry"
+                c for c in frame.columns
+                if c not in columns and c != "geometry" and c not in index_collection.BLOCK_ONLY_COLUMNS
             ] + columns[-3:]
         with tempfile.TemporaryDirectory(dir=self._tmp_dir()) as tmp:
             dest = Path(tmp) / "index.parquet"
@@ -515,6 +522,7 @@ class StorageAcquire:
                     dest=dest,
                     items=items,
                     cancelled=cancelled,
+                    account=self._read_account(),
                 )
             except combine_tables.NoRows as exc:
                 skipped = lines.skipped.note() if lines is not None else None
@@ -622,7 +630,10 @@ class StorageAcquire:
                 return self._install_path(staged, filename, fmt, title=title, discovery_source=discovery_source)
             if fmt == "shp":
                 parquet = work / (Path(filename).stem + ".parquet")
-                shapefile_to_parquet(staged, parquet)
+                try:
+                    shapefile_to_parquet(staged, parquet, account=self._read_account())
+                except ShapefileError as exc:
+                    raise UnsupportedFormatError(f"the shapefile {filename!r} could not be read ({exc})") from exc
                 return self._install_path(
                     parquet, parquet.name, "parquet", title=title, discovery_source=discovery_source
                 )
@@ -631,6 +642,13 @@ class StorageAcquire:
                     fmt, staged.read_bytes(), filename, title=title, discovery_source=discovery_source
                 )
         raise CapabilityUnsupported(f"{fmt} cannot be added from {manifest.name}")
+
+    def _read_account(self) -> str | None:
+        """The account the reads of an add are made for: the one it adds
+        for (``exec_collections.read_account_for``)."""
+        from utk_curio.backend.app.discovery.application.exec_collections import read_account_for
+
+        return read_account_for(self.user)
 
     def _stage_shapefile(self, provider, found, work: Path, bound, progress, cancelled) -> tuple[Path, str]:
         """The shapefile and its parts, staged under one name, and one sha of them all.

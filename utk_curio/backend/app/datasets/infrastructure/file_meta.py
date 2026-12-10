@@ -9,14 +9,16 @@ from pathlib import Path
 from typing import Any
 
 from utk_curio.common import json_zlib
+from utk_curio.common.json_bytes import json_items
 
 logger = logging.getLogger(__name__)
 
-#: JSON and GeoJSON are counted by parsing the whole document, so a file above
-#: this size is left uncounted rather than loaded into memory. CSV streams and
-#: has no such bound. A dict or list output's ``.json.zlib`` is read as at
-#: most this much JSON (:func:`json_zlib_bytes`). The size is the one every
-#: read of such a file in a server reads with (``json_zlib.MAX_JSON_BYTES``).
+#: GeoJSON is counted by parsing the whole document, and JSON by reading its
+#: bytes whole (:func:`json_items`), so a file above this size is left
+#: uncounted rather than loaded into memory. CSV streams and has no such
+#: bound. A dict or list output's ``.json.zlib`` is read as at most this much
+#: JSON (:func:`json_zlib_bytes`). The size is the one every read of such a
+#: file in a server reads with (``json_zlib.MAX_JSON_BYTES``).
 MAX_PARSED_COUNT_BYTES = json_zlib.MAX_JSON_BYTES
 
 #: A ``.json.zlib`` file holds more JSON than :data:`MAX_PARSED_COUNT_BYTES`
@@ -31,22 +33,24 @@ def json_zlib_bytes(path: Path) -> bytes:
     (``json_zlib.decompressed``). A file that holds more raises
     :class:`JsonTooLarge` once that much is decompressed, and one whose
     compressed data is cut short or is not zlib's raises ``zlib.error``. A
-    dataset's row count, and a dict or list output's publish, install,
-    preview and Export, read such a file through this; the zip of an
-    output's parts, and of a layer group's JSON layers, reads them with the
-    same limit (``bundle_export``)."""
+    dataset's row count, and a dict or list output's publish, install and
+    Export, read such a file through this; its preview, and the zip of an
+    output's parts and of a layer group's JSON layers, read them with the
+    same limit (``preview._json_page``, ``bundle_export``)."""
     return json_zlib.decompressed(path, MAX_PARSED_COUNT_BYTES)
 
 
-def _json_value(path: Path) -> Any:
-    """The JSON value the file at *path* holds. A dict or list output is kept
-    compressed, as ``<id>.json.zlib``: up to :data:`MAX_PARSED_COUNT_BYTES`
-    of it is read decompressed (:func:`json_zlib_bytes`), and a larger one is
-    not counted."""
-    if not path.name.endswith(".json.zlib"):
-        with path.open("r", encoding="utf-8") as fh:
-            return json.load(fh)
-    return json.loads(json_zlib_bytes(path).decode("utf-8"))
+def _json_rows(path: Path) -> int | None:
+    """How many rows the JSON file at *path* holds (:func:`json_items`). A
+    dict or list output is kept compressed, as ``<id>.json.zlib``: up to
+    :data:`MAX_PARSED_COUNT_BYTES` of it is read decompressed
+    (:func:`json_zlib_bytes`); any other file is read as it is, up to that
+    much too. A larger one is not counted."""
+    if path.name.endswith(".json.zlib"):
+        return json_items(json_zlib_bytes(path))
+    with path.open("rb") as fh:
+        text = fh.read(MAX_PARSED_COUNT_BYTES + 1)
+    return None if len(text) > MAX_PARSED_COUNT_BYTES else json_items(text)
 
 
 def count_file(path: Path, fmt: str) -> tuple[int | None, int | None]:
@@ -66,10 +70,10 @@ def count_file(path: Path, fmt: str) -> tuple[int | None, int | None]:
                 count = sum(1 for _ in reader)
             return count, None
         if fmt == "json":
-            data = _json_value(path)
-            if isinstance(data, list):
-                return len(data), None
-            return 1, None
+            rows = _json_rows(path)
+            if rows is None:
+                logger.warning("Could not count rows for %s (format=json): it holds no JSON it can count", path)
+            return rows, None
         if fmt == "geojson":
             with path.open("r", encoding="utf-8") as fh:
                 data = json.load(fh)

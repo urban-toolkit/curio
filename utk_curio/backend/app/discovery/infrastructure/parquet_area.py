@@ -56,8 +56,9 @@ def plan(remotes, area, *, bound: int, what: str) -> list[Part]:
     refusal. Files with no row group in the area are left out."""
     parts = []
     planned = 0
+    placed: dict[str, Box] = {}
     for remote in remotes:
-        box = area_in(remote, area)
+        box = area_in(remote, area, placed=placed)
         groups = tuple(remote.row_groups_meeting(box))
         planned += sum(len(span) for span in remote.requests) + remote.planned_bytes(groups)
         parts.append(Part(remote=remote, groups=groups, box=box))
@@ -69,11 +70,15 @@ def plan(remotes, area, *, bound: int, what: str) -> list[Part]:
     return [part for part in parts if part.groups]
 
 
-def area_in(remote: RemoteParquet, area) -> Box:
+def area_in(remote: RemoteParquet, area, *, placed: dict | None = None) -> Box:
     """*area*, a box in longitude and latitude, in the file's coordinates.
 
     A GeoParquet column with no ``crs`` is in longitude and latitude; one
-    whose ``crs`` is null says nothing, and cannot be placed.
+    whose ``crs`` is null says nothing, and cannot be placed. Any other is
+    placed by the read ``discovery.area`` (``geo_open.area_box``, through
+    ``backend/app/reads.py``): by the sandbox, in a process of its own, when
+    isolation is on. *placed* keeps each box made, by the coordinate system
+    it was made in, for the other files of one plan.
     """
     column = _geometry_column(remote)
     box = tuple(float(v) for v in area)
@@ -85,19 +90,26 @@ def area_in(remote: RemoteParquet, area) -> Box:
             f"{name_of(remote)} does not say which coordinates its geometries use, "
             "so an area cannot be placed on it; download it without an Area"
         )
-    from pyproj import CRS, Transformer
+    from utk_curio.backend.app import reads
+    from utk_curio.sandbox.reads import ReadRefused
 
+    key = json.dumps([crs, box], sort_keys=True)
+    if placed is not None and key in placed:
+        return placed[key]
     try:
-        target = CRS.from_json_dict(crs) if isinstance(crs, dict) else CRS.from_user_input(crs)
-    except Exception as exc:  # noqa: BLE001 - pyproj's own words
+        # No account's on purpose: the read opens no file, only builds the
+        # box in the coordinate system the remote file's footer names.
+        answer = reads.read("discovery.area", [], {"crs": crs, "area": list(box)}, account=None)
+    except ReadRefused as exc:
+        if exc.code != "unreadable-crs":
+            raise
         raise UnsupportedFormatError(
             f"{name_of(remote)} names a coordinate system Curio cannot read ({exc})"
         ) from exc
-    lonlat = CRS("OGC:CRS84")
-    if target.equals(lonlat, ignore_axis_order=True):
-        return box
-    moved = Transformer.from_crs(lonlat, target, always_xy=True).transform_bounds(*box, densify_pts=21)
-    return tuple(float(v) for v in moved)
+    moved = tuple(float(v) for v in answer["box"])
+    if placed is not None:
+        placed[key] = moved
+    return moved
 
 
 def write(

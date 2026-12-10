@@ -83,9 +83,10 @@ MODULE = "sandbox/isolation/exec_folders.py"
 #: The functions, and the names, that build a path into those folders.
 BUILDERS = frozenset({
     "scratch_root", "scratch_base", "SCRATCH_SUBDIR",
-    "user_work_dir", "make_scratch_dir", "prepare_user_work_dir",
+    "user_work_dir", "make_scratch_dir", "prepare_user_work_dir", "prepare_account_work_dir",
+    "prepare_visitors_work_dir",
     "media_work_root", "derived_root", "run_folder_beside",
-    "objects_dir", "cached_file", "media_dir_for", "path_for_child",
+    "objects_dir", "cached_file", "media_dir_for", "path_for_child", "media_file_beneath",
 })
 
 #: The functions that walk a folder by path, by name, with the module that
@@ -151,6 +152,9 @@ ALLOWED = {
     ("backend/app/datasets/install/carry.py", "_run_file_in"): (
         2, "names a run's file in an account's media folder for its node, in the rows of that account's copy",
     ),
+    ("backend/app/discovery/application/cache_collection.py", "_held_cached"): (
+        1, "names a cached file, and the folder below which a read takes it open",
+    ),
     ("backend/app/discovery/application/cache_collection.py", "cached_file"): (
         1, "names a cached file the module found, as a node's run names it",
     ),
@@ -166,11 +170,17 @@ ALLOWED = {
     ("backend/app/discovery/application/exec_collections.py", "resolve_exec_collections"): (
         1, "names a run's media folder in its request",
     ),
+    ("backend/app/discovery/application/media.py", "_held_in_media"): (
+        1, "names a file of an account's media folder as the read that draws it takes it open",
+    ),
     ("backend/app/discovery/infrastructure/media_dirs.py", "_accounts"): (
         1, "names the folder of the accounts' work folders in exec-scratch, which the module lists",
     ),
     ("backend/app/discovery/infrastructure/media_dirs.py", "derived_root"): (
         1, "names a run's own folder in an account's media folder",
+    ),
+    ("backend/app/discovery/infrastructure/media_dirs.py", "media_file_beneath"): (
+        1, "names a file of an account's media folder, and the folder below which a read takes it open",
     ),
     ("backend/app/discovery/infrastructure/media_dirs.py", "media_work_root"): (
         1, "names an account's media folder, in its work folder",
@@ -190,8 +200,16 @@ ALLOWED = {
     ("sandbox/app/worker.py", "_stage_package_modules"): (
         1, "has a folder for a run's package modules made by the module, and names it for the run",
     ),
+    ("sandbox/isolation/account_folders.py", "hand_over_at_start"): (
+        1, "names exec-scratch, beside the shared data folder, through the module, for the start's hand-over of "
+           "each account's folders, which the module opens",
+    ),
+    ("sandbox/isolation/account_folders.py", "handed_over"): (
+        1, "names exec-scratch through the module, which opens it, to read whether the start handed an "
+           "account's folder over",
+    ),
     ("sandbox/isolation/runner.py", "execute_isolated"): (
-        3, "has a run's scratch folder made and its work folder readied by the module, and names both for the run",
+        5, "has a run's scratch folder made and its work folder readied by the module, and names both for the run",
     ),
     ("sandbox/isolation/supervisor.py", "make_scratch_dir"): (
         1, "has a run's scratch folder made in exec-scratch by the module, and names it for the run",
@@ -213,6 +231,23 @@ ALLOWED = {
 #: Each function outside the module that hands something to an account, with
 #: the number of hand-overs it holds and what it does.
 HAND_OVERS = {
+    ("sandbox/isolation/account_folders.py", "_copy_over"): (
+        1, "makes the copy it wrote, on the descriptor it made, the account's whose name of a shared file it replaces",
+    ),
+    ("sandbox/isolation/account_folders.py", "_hand_over_file"): (
+        1, "makes a file of an account's folder its account's at the sandbox's start, on the descriptor it opened "
+           "without following",
+    ),
+    ("sandbox/isolation/account_folders.py", "_hand_over_folder"): (
+        1, "makes a folder of an account's folder its account's at the sandbox's start, on its descriptor",
+    ),
+    ("sandbox/isolation/account_folders.py", "_hand_over_tree"): (
+        1, "makes a link of an account's folder its account's at the sandbox's start, relative to its folder's "
+           "descriptor, without following it",
+    ),
+    ("sandbox/isolation/account_folders.py", "_opened"): (
+        1, "gives a run's folder or file a saved output records its account's group, on its descriptor",
+    ),
     ("sandbox/util/staging.py", "_take_from_child"): (
         1, "makes a file a run left the server's own, on the descriptor it opened without following",
     ),
@@ -225,7 +260,7 @@ MODULE_CALLS = {
     "Folder._unlink": {"os.unlink": 2},
     "Folder.child": {"os.makedirs": 1, "os.mkdir": 1, "os.path.isdir": 1},
     "Folder.copy_in": {"os.fdopen": 1},
-    "Folder.create": {"os.fchmod": 1, "os.open": 2},
+    "Folder.create": {"os.fchmod": 2, "os.open": 2},
     "Folder.entries": {"os.scandir": 1},
     "Folder.folders": {".is_dir": 1},
     "Folder.link_in": {"os.fdopen": 1, "os.fstat": 1, "os.link": 2, "os.lstat": 1, "os.stat": 1},
@@ -239,6 +274,7 @@ MODULE_CALLS = {
     "Folder.take": {"os.fchmod": 2, "os.fchown": 2, "os.fstat": 2},
     "_copy_entries": {".is_dir": 1, ".is_file": 1},
     "_empty": {".is_dir": 1},
+    "_left_to_the_pass": {"os.fstat": 2},
     "_link_docs": {"os.readlink": 2, "os.remove": 1, "os.replace": 1, "os.symlink": 4, "os.unlink": 1},
     "_link_entries": {".is_dir": 1, ".is_file": 1},
     "_link_fixed_copy": {"os.fstat": 1},
@@ -255,6 +291,7 @@ MODULE_CALLS = {
     "prepare_account": {"os.fchown": 1, "os.fstat": 1},
     "prepare_holders": {"os.makedirs": 1},
     "regular_file": {"os.lstat": 1},
+    "settle_account_folder": {"os.fchmod": 1, "os.fchown": 1, "os.fstat": 1},
     "statuses": {".stat": 1},
     "users_folder": {"os.fstat": 1},
     "walk": {"os.fstat": 1, "os.stat": 1},

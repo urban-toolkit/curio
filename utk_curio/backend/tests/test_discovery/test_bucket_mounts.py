@@ -461,6 +461,64 @@ class TestTheRead:
         monkeypatch.setattr(os, "geteuid", lambda: 1000)
         assert bm.execution_account(named) is None
 
+    def test_where_each_account_runs_as_its_own_it_reads_as_no_accounts_uid_with_the_execution_group(
+        self, tmp_path, monkeypatch,
+    ):
+        """There node code reads a mount as a uid of the accounts' range, never
+        as the execution account (``isolation/accounts.py``): the self-test
+        reads as the uid reads no account asked for run as, with the
+        execution account's group as its one other group."""
+        import pwd
+
+        class _Entry:
+            pw_uid, pw_gid = 999, 998
+
+        monkeypatch.setattr(pwd, "getpwnam", lambda name: _Entry)
+        monkeypatch.setattr(os, "geteuid", lambda: 0)
+        service = _FakeService(tmp_path)
+        monkeypatch.setattr(bm, "RcClient", lambda socket_path, **kwargs: service)
+        runs = []
+
+        def run(argv, **kwargs):
+            runs.append(kwargs)
+            return subprocess.CompletedProcess(argv, 0, (bm.SELFTEST_LINE + "\n").encode(), b"")
+
+        monkeypatch.setattr(bm.subprocess, "run", run)
+        environ = {
+            bm.DIR_VARIABLE: str(tmp_path), bm.SOCKET_VARIABLE: str(tmp_path / "rc.sock"),
+            bm.EXEC_USER_VARIABLE: "curio-exec", "CURIO_ISOLATION": "fork",
+        }
+
+        outcome = bm.self_test_from_env(environ, wait_seconds=0, proxy=service.proxy)
+
+        assert outcome.passed, outcome.detail
+        [kwargs] = runs
+        assert (kwargs["user"], kwargs["group"], kwargs["extra_groups"]) == (18_777_215, 18_777_215, [998])
+        assert "(uid 18777215)" in outcome.detail
+
+    def test_the_account_it_reads_as_is_the_execution_account_only_without_fork_isolation(self, monkeypatch):
+        import pwd
+
+        from utk_curio.sandbox.isolation import accounts
+
+        class _Entry:
+            pw_uid, pw_gid = 999, 998
+
+        monkeypatch.setattr(pwd, "getpwnam", lambda name: _Entry)
+        monkeypatch.setattr(os, "geteuid", lambda: 0)
+        named = {bm.EXEC_USER_VARIABLE: "curio-exec"}
+
+        assert bm.node_code_account(named) == bm.Account("curio-exec", 999, 998)
+        assert bm.node_code_account({**named, "CURIO_ISOLATION": "off"}) == bm.Account("curio-exec", 999, 998)
+        no_account = bm.node_code_account({**named, "CURIO_ISOLATION": "fork"})
+        assert no_account == bm.Account(
+            accounts.user_name(accounts.NO_ACCOUNT), accounts.NO_ACCOUNT, accounts.NO_ACCOUNT, (998,),
+        )
+        assert bm.NO_ACCOUNT_UID == accounts.NO_ACCOUNT
+
+        monkeypatch.setattr(os, "geteuid", lambda: 1000)
+        assert bm.node_code_account({**named, "CURIO_ISOLATION": "fork"}) is None
+
 
 # ── The check at backend start, and what /monitor reads of it ───────────────
 

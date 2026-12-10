@@ -61,14 +61,20 @@ class DiscoveryTransportError(ProviderError):
     or it answered 408, 429 or a 5xx (:func:`_unanswered`). *portal_status*
     is the status of a portal's answer that is not a 2xx, and *timed_out*
     says no answer came before the request's deadline: what a source's check
-    reads (``application/source_checks.py``), never this error's text."""
+    reads (``application/source_checks.py``), never this error's text.
+    *not_opened_now* is the number of the error of an open this process
+    could not make now that a download met
+    (:meth:`HttpDiscoveryTransport.download`), out of open files or memory
+    (``reads.cannot_open_now``), which holds no words of it, and so outlasts
+    a source's key taken out of the failure; None for any other."""
 
     def __init__(self, message: str = "", *, unanswered: bool = False, portal_status: int | None = None,
-                 timed_out: bool = False) -> None:
+                 timed_out: bool = False, not_opened_now: int | None = None) -> None:
         super().__init__(message)
         self.unanswered = unanswered
         self.portal_status = portal_status
         self.timed_out = timed_out
+        self.not_opened_now = not_opened_now
 
 
 def _unanswered(status: int) -> bool:
@@ -142,7 +148,7 @@ class HttpDiscoveryTransport:
         except egress.EgressRefused as exc:
             if not keys:
                 raise
-            failure = egress.EgressRefused(_redact(str(exc), keys))
+            failure = egress.EgressRefused(_redact(str(exc), keys), not_opened_now=exc.not_opened_now)
         except Exception as exc:  # transport: unreachable, never a policy claim
             if not keys:
                 raise DiscoveryTransportError(f"could not reach {_host(url)}: {exc}", unanswered=True) from exc
@@ -229,18 +235,27 @@ class HttpDiscoveryTransport:
         except egress.EgressRefused as exc:
             if not keys:
                 raise
-            failure = egress.EgressRefused(_redact(str(exc), keys))
+            # Made anew without the key, keeping the number of a lookup that
+            # could not be made now (``not_opened_now``).
+            failure = egress.EgressRefused(_redact(str(exc), keys), not_opened_now=exc.not_opened_now)
         except Exception as exc:
             if raised and exc is raised[-1]:
                 # The caller's own sink stopped it (a cancelled job): its
                 # exception, as it is, so the job ends the way it asked.
                 raise
+            from utk_curio.backend.app import reads
+
+            # An open this process could not make now, kept as its number:
+            # the failure made without the key holds no chain to it.
+            unopened = reads.cannot_open_now(exc)
+            not_opened_now = None if unopened is None else unopened.errno
             if not keys:
                 raise DiscoveryTransportError(
-                    f"could not download from {_host(url)}: {exc}", unanswered=True
+                    f"could not download from {_host(url)}: {exc}", unanswered=True, not_opened_now=not_opened_now,
                 ) from exc
             failure = DiscoveryTransportError(
-                f"could not download from {_host(url)}: {_redact(str(exc), keys)}", unanswered=True
+                f"could not download from {_host(url)}: {_redact(str(exc), keys)}", unanswered=True,
+                not_opened_now=not_opened_now,
             )
         if failure is not None:
             raise failure  # outside the handler: see get_page

@@ -22,7 +22,9 @@ from utk_curio.backend.app.datasets.domain.code_refs import (
     dataset_ids_in_code,
 )
 from utk_curio.backend.app.discovery.application.exec_collections import (
+    read_account,
     resolve_exec_collections,
+    visitor_field,
 )
 from utk_curio.backend.app.execution.sandbox_client import sandbox_request
 from utk_curio.backend.app.monitor import counters as _monitor_counters
@@ -59,9 +61,10 @@ class NodeRun:
     # they are not *dataflow_id*'s: a hosted guest's own copy of it, which a
     # dashboard viewer's step on that guest's dashboard runs (runs/viewer.py).
     kept_on: str | None = None
-    # A dashboard viewer's step's own media folder (media_dirs.kept_media_name
-    # of its kept session), in the account's media folder whoever it serves
-    # (runs/viewer.py). Any other run is given a folder of its own by _execute.
+    # A dashboard viewer's step's own media folder (media_dirs.kept_media_name),
+    # in the account's media folder, or in the own folder there of the hosted
+    # guest it serves (runs/viewer.py). Any other run is given a folder of its
+    # own by _execute.
     kept_media: str | None = None
     # A request of the browser's Run All (``reuseKept``): a kept run whose key
     # holds an output its maker's runs kept of its node answers with it and
@@ -72,6 +75,10 @@ class NodeRun:
     # by output name, as a run on the server knows them of its own steps,
     # which no journal may hold (:func:`_what_it_read`).
     input_reads: dict | None = None
+    # A dashboard viewer's step, or the read of a value one of its inputs
+    # holds (runs/viewer.py): an example's own dashboard's steps run as the
+    # shared guest account itself, whoever views it (_visitors_terms).
+    viewers_step: bool = False
 
     @classmethod
     def from_request_json(cls, body: dict) -> "NodeRun":
@@ -625,8 +632,9 @@ def exec_user_key(user):
     Matches the key ``auto_install_node_output`` files a node's output under,
     so a user's work directory and their computed datasets agree about who they
     belong to. Returns None rather than raising: an unauthenticated launch
-    (``CURIO_NO_AUTH=1``) has no user, and the sandbox then falls back to the
-    launch directory exactly as it did before.
+    (``CURIO_NO_AUTH=1``) has no user. A run with no key works in the launch
+    directory, and does not run where each account's node code runs as a
+    system account of its own (the sandbox's ``runner.NO_ACCOUNT_WORDS``).
     """
     try:
         from utk_curio.backend.app.projects.services import _user_dir_key
@@ -942,14 +950,14 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
             kept_on, run.node_id, key, kept_run.session_id, output,
             private_to=private_to, made_by=kept_run.made_by,
             media_folders=kept.folders_named_by(kept_on, names, saved=saved),
-            media_bytes=_run_folder_bytes(user, run, media_dir),
+            media_bytes=_run_folder_bytes(user, media_dir),
         )
     except Exception as e:  # noqa: BLE001 - the run's reply goes out either way
         print(f"[node_exec] could not keep the output of node {run.node_id}: "
               f"{e.__class__.__name__}: {e}", flush=True)
 
 
-def _run_folder_bytes(user, run: NodeRun, media_dir: str | None) -> int | None:
+def _run_folder_bytes(user, media_dir: str | None) -> int | None:
     """The bytes of the files a run derived in its own folder, *media_dir*,
     reached by its names in the media folder it was made in
     (``exec_collections.media_dir_for``, ``media_dirs.kept_bytes``): 0 for
@@ -962,8 +970,7 @@ def _run_folder_bytes(user, run: NodeRun, media_dir: str | None) -> int | None:
     if name is None:
         return 0
     user_key = exec_user_key(user)
-    visitor = run_visitor(user_key, viewers_step=run.kept_media is not None)
-    return media_dirs.kept_bytes(user_key, media_dirs.derived_names(visitor, kept=name))
+    return media_dirs.kept_bytes(user_key, media_dirs.derived_names(run_visitor(user_key), kept=name))
 
 
 @dataclass(frozen=True)
@@ -1059,17 +1066,22 @@ def plain_value(envelope):
     return data
 
 
-def read_artifact_value(name: str, *, session_id: str | None, saved_path: str | None = None):
+def read_artifact_value(
+    name: str, *, session_id: str | None, saved_path: str | None = None, account: str | None, owners=(),
+):
     """The value the artifact *name* holds, read by the sandbox under
     *session_id*, else from the saved output's file *saved_path*, as a run
-    reads an input (``parsers.load_artifact``). Raises :class:`InputReadError`
-    when the sandbox refuses it, or it holds more than
-    :data:`INPUT_VALUE_MAX_BYTES`."""
+    reads an input (``parsers.load_artifact``), for the account *account*
+    and the accounts whose files it reads for it, *owners*, as the run that
+    reads that input is made (``sandbox_client.sandbox_request``). Raises
+    :class:`InputReadError` when the sandbox refuses it, or it holds more
+    than :data:`INPUT_VALUE_MAX_BYTES`."""
     params = {"fileName": name, "sessionId": session_id}
     if saved_path:
         params["savedPath"] = str(saved_path)
     response = sandbox_request(
         "get", "/get", label="/get input value", timeout=INPUT_VALUE_TIMEOUT, params=params, stream=True,
+        account=account, owners=owners,
     )
     try:
         chunks, total = [], 0
@@ -1109,7 +1121,9 @@ def input_value(user, session_token: str | None, run: NodeRun, slot: int):
     that made it, the saved output's file, or the session the run runs in. A
     value *run* could not read is not read: :class:`InputReadError`. What a
     run reads before it writes a node's code, for a dataset widget the value
-    picks (``code_references._picked``)."""
+    picks (``code_references._picked``). Read for *user*'s account, and for
+    an editor the owner of *run*'s dataflow invited, hers after his, as
+    the run itself is made (:func:`owners_packages_for`)."""
     ref = _input_on(run, slot)
     name = (ref or {}).get("filename") or (ref or {}).get("path")
     if not isinstance(name, str) or not name:
@@ -1119,7 +1133,19 @@ def input_value(user, session_token: str | None, run: NodeRun, slot: int):
         raise InputReadError(FOREIGN_WRAPPER_MESSAGE)
     entry = access.saved_inputs.get(name) or {}
     session = entry.get("session") or (access.kept_run.session_id if access.kept_run else session_token)
-    return read_artifact_value(name, session_id=session, saved_path=entry.get("path"))
+    owners = library_keys_of(owners_packages_for(user, run.dataflow_id)).get("library_keys", [])
+    # A hosted guest's run reads for the hosted guests' account, as it runs.
+    account = read_account(exec_user_key(user), **_visitors_terms(run))
+    return read_artifact_value(name, session_id=session, saved_path=entry.get("path"), account=account, owners=owners)
+
+
+def _visitors_terms(run: NodeRun) -> dict:
+    """What, beside its account, decides whether *run* is a hosted guest's
+    (``exec_collections.visitors_run``): the dataflow whose kept outputs it
+    reads as its own, and whether it is a dashboard viewer's step. Its mark
+    (:func:`_execute`) and the reads made for it (:func:`input_value`) take
+    the same."""
+    return {"dataflow_id": run.kept_on or run.dataflow_id, "viewers_step": run.viewers_step}
 
 
 def _install_output(user, run: NodeRun, visitor: _Visitor | None, output, *, tag: str):
@@ -1302,10 +1328,10 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         user_key = exec_user_key(user)
         # The dataflow's collections, as its datasets above: for its owner and
         # an editor she invited, those it lists, from her store. The run
-        # derives into its own folder, a viewer's step's in the account's.
+        # derives into its own folder, in the account's media folder or in
+        # the own folder there of the hosted guest it serves.
         collections, media_dir = resolve_exec_collections(
             run.code, user_key, user=user, dataflow_id=run.dataflow_id, kept=kept_media,
-            viewers_step=run.kept_media is not None,
         )
         exec_secrets = resolve_secrets(run.code, user)
         package_modules = resolve_package_modules(run.node_type, user_key, run.dataflow_id, owners=owners)
@@ -1330,6 +1356,16 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         })
     else:
         endpoint = '/execJs'
+        # The account the run is for, and for an editor the owner invited
+        # hers after it, as a Python node's run names them: under fork
+        # isolation Node runs as that account's system account, and the
+        # node's input is read for it.
+        user_key = exec_user_key(user)
+        body.update({"user_key": user_key, **library_keys_of(owners)})
+    # A hosted guest's run, in either language, whoever it serves, is marked
+    # theirs, for the sandbox to run as the hosted guests' own system account.
+    # An example's dashboard's step is the shared guest account's own.
+    body.update(visitor_field(exec_user_key(user), **_visitors_terms(run)))
     t1 = time.perf_counter()
     # The gauge wraps only the sandbox round trip, which is where a node
     # actually spends its time. Counting the surrounding parse and JSON work

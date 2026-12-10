@@ -34,6 +34,7 @@ The resolver is injectable so tests never touch the network.
 
 from __future__ import annotations
 
+import errno
 import ipaddress
 import logging
 import re
@@ -63,15 +64,24 @@ class EgressRefused(ValueError):
     carries None, and so does one made again from its words: a fetch's or a
     download's refusal at the check's lookup, made from :func:`check_url`'s
     reason; and Discovery's transport's, made without a source's key.
+
+    ``not_opened_now`` is the number of the error of a lookup this process
+    could not make now (:func:`not_looked_up_now`), or of a connection's
+    socket it could not duplicate now to watch its deadline (egress's
+    ``Deadline.watch``), which holds no words of it, and which a refusal made
+    again from its words keeps; None for any other.
     """
 
     host: str | None = None
     address: str | None = None
+    not_opened_now: int | None = None
 
-    def __init__(self, *args, host: str | None = None, address: str | None = None) -> None:
+    def __init__(self, *args, host: str | None = None, address: str | None = None,
+                 not_opened_now: int | None = None) -> None:
         super().__init__(*args)
         self.host = host
         self.address = address
+        self.not_opened_now = not_opened_now
 
 
 class EgressTooLarge(EgressRefused):
@@ -123,6 +133,26 @@ class CallBudget:
 def _default_resolver(host: str) -> list[str]:
     infos = socket.getaddrinfo(host, None)
     return sorted({info[4][0] for info in infos})
+
+
+#: The errors of a name lookup this process cannot make now, out of open
+#: files or memory, or with a socket it holds no longer connected: those of
+#: an open the sandbox's reads cannot make now (``reads.CANNOT_OPEN_NOW``).
+#: This module imports no other module of Curio's, so it holds its own copy,
+#: which a test keeps the same.
+NOT_LOOKED_UP_NOW = frozenset({errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOTCONN})
+
+
+def not_looked_up_now(exc: BaseException) -> int | None:
+    """The number of the error *exc* is when it is the failure of a name
+    lookup this process cannot make now (:data:`NOT_LOOKED_UP_NOW`): an
+    ``OSError`` of one of those numbers, as Python raises a lookup that
+    failed on an error of the system (``getaddrinfo``'s ``EAI_SYSTEM``),
+    such as a socket it could not open. A ``socket.gaierror`` never is: its
+    number is the lookup's own code. None for any other."""
+    if isinstance(exc, OSError) and not isinstance(exc, socket.gaierror) and exc.errno in NOT_LOOKED_UP_NOW:
+        return exc.errno
+    return None
 
 
 def trusted_host_of(url: str) -> tuple[str, str, int | None] | None:
@@ -357,8 +387,8 @@ def check_url(
 
 def public_addresses(host: str, *, resolver=None) -> list[str]:
     """Every address *host* resolves to, each one public; raises
-    :class:`EgressRefused` with the reason when the host does not resolve or
-    any of its addresses is not public.
+    :class:`EgressRefused` with the reason when the host does not resolve,
+    cannot be looked up now, or any of its addresses is not public.
 
     The one check of a host's addresses: :func:`check_url` runs it, and so
     does each connection that dials only an address it returned, so no other
@@ -371,12 +401,19 @@ def public_addresses(host: str, *, resolver=None) -> list[str]:
     A refusal of an address names the host and the reason, and carries the
     first address the check refuses (:func:`_refused_address`), whose one
     line of the server's log names it. A host that does not resolve is
-    refused with no line.
+    refused with no line, and so is one whose lookup this process cannot
+    make now, out of open files or memory (:func:`not_looked_up_now`), in
+    words that say the host could not be looked up now, the refusal
+    carrying the number of the error (``not_opened_now``): that says
+    nothing of the host, which a later request can look up.
     """
     resolver = resolver or _default_resolver
     try:
         addresses = list(resolver(host))
     except OSError as exc:
+        number = not_looked_up_now(exc)
+        if number is not None:
+            raise EgressRefused(f"the host could not be looked up now: {exc}", not_opened_now=number) from None
         raise EgressRefused(f"the host does not resolve: {exc}") from None
     if not addresses:
         raise EgressRefused("the host does not resolve")

@@ -776,7 +776,11 @@ def _mint_row_acquirable(row: dict, roster: "_LazyRoster", budget=None) -> None:
       https URL the probe read as data, whose content type maps to a format the
       source accepts or which is a zip or a gzip the download unpacks, and
       whose ``resourceId`` is that same URL, so what is downloaded is what was
-      probed.
+      probed. A link whose probe could not be made now (``notMadeNow``), a
+      verdict of this process rather than of the link, is probed once more
+      here, spending *budget*, but for its page check, which has an
+      allowance of its own (``verify._PAGE_PROBE_CALLS``), and the row's
+      access is minted again from that probe (:func:`_probed_again`).
 
     A row with a plain link and no coordinate gets one minted here, after
     parsing, so it is never model-supplied and never meets the parser's length
@@ -873,10 +877,41 @@ def _source_describes(dir_name: str, resource_id: str, asker=None, lookups=None)
     return described if isinstance(described, dict) and described else True
 
 
+def _probed_again(row: dict, url: str, budget=None) -> None:
+    """Probe *row*'s link *url* once more when its last probe could not be
+    made now (``notMadeNow``: this process was out of open files or memory,
+    or a socket it held was no longer connected), spending *budget*, the
+    run's web budget, when one is given; then mint what can be done with the
+    row again from this probe, as ``mint._mint_row_access`` mints it: its
+    ``verification``, ``access`` and ``accessWhy``, and a manual download's
+    ``downloadSteps``. A probe that cannot be made now again leaves its
+    access unknown, and so does a *budget* with no call left, with which the
+    link is not probed again and the row stays as its probe left it. Given
+    a *budget*, the probe's check of the link's page, for a link a provider
+    family recognizes that is not the family's own data or metadata
+    endpoint, has an allowance of its own (``verify._PAGE_PROBE_CALLS``,
+    given by ``verify._refine_with``), not the run's allowance for its rows'
+    pages (``budgets.RUN_PAGE_PROBE_CALLS``)."""
+    verification = row.get("verification")
+    if not (isinstance(verification, dict) and verification.get("notMadeNow")):
+        return
+    if budget is not None and budget.exhausted:
+        return
+    outcome = verify.verify_external_source(url, budget=budget)
+    verdict = verify.classify_access(outcome, url)
+    row["verification"], row["access"], row["accessWhy"] = outcome, verdict["access"], verdict["why"]
+    if verdict["access"] == verify.ACCESS_MANUAL:
+        steps = verify.download_steps(row, outcome)
+        if steps:
+            row["downloadSteps"] = steps
+
+
 def _acquirable(row: dict, roster: "_LazyRoster", budget=None) -> bool | None:
     """Whether Curio can download *row*: True or False, or None for a
     connector row whose source did not answer for it: not asked, the budget
-    being spent, or giving no answer (:func:`_source_describes`)."""
+    being spent, or giving no answer (:func:`_source_describes`). A Direct
+    URL row whose link's probe could not be made now is probed once more
+    first (:func:`_probed_again`)."""
     source = roster.get(row.get("sourceId")) if row.get("resourceId") else None
     # A storage source (a folder, a bucket, a dataset repository) is added from
     # the Discovery Catalog page, and a service downloads for an area set there:
@@ -891,6 +926,7 @@ def _acquirable(row: dict, roster: "_LazyRoster", budget=None) -> bool | None:
     url = str(row.get("url") or "")
     if not url.startswith("https://") or row.get("resourceId") != url:
         return False
+    _probed_again(row, url, budget)
     if row.get("access") != verify.ACCESS_FETCHABLE:
         return False
     from utk_curio.backend.app.discovery.domain import formats

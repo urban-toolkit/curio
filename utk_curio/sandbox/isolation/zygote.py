@@ -383,10 +383,20 @@ class Zygote:
     def _handle_request(self, selector, connection):
         selector.unregister(connection)
         try:
-            line = _read_line(connection)
+            line, descriptors = _read_request(connection)
         except OSError:
             connection.close()
             return
+        try:
+            self._start_request(selector, connection, line, descriptors)
+        finally:
+            # The zygote's copies: the child holds its own from the fork,
+            # and a request that failed before it needs none.
+            _close_descriptors(descriptors)
+
+    def _start_request(self, selector, connection, line, descriptors=()):
+        """Fork the child the request *line* asks for, with *descriptors*,
+        the files it was sent with (:func:`_read_request`), and watch it."""
         if not line:
             connection.close()
             return
@@ -398,9 +408,15 @@ class Zygote:
             connection.close()
             return
 
+        refused = self._refusal(request)
+        if refused:
+            _reply(connection, {"error": refused})
+            connection.close()
+            return
+
         place = self._take_place((request.get("limits") or {}).get("memory_mb"))
         try:
-            pid = self._fork_child(request, selector, connection, place)
+            pid = self._fork_child(request, selector, connection, place, descriptors)
         except OSError as exc:
             if place is not None:
                 self._places.give_back(place)
@@ -506,7 +522,7 @@ class Zygote:
                 )
             return None
 
-    def _fork_child(self, request, selector, connection, place=None):
+    def _fork_child(self, request, selector, connection, place=None, descriptors=()):
         from utk_curio.sandbox.isolation import child
 
         # Read before the fork: the child, once its life is tied to this
@@ -564,14 +580,45 @@ class Zygote:
         child.main(
             request,
             namespace_factory,
-            uid=self.uid,
-            gid=self.gid,
+            **self._run_as(request),
             require_seccomp=self.require_seccomp,
             zygote_pid=zygote_pid,
             place=place.path if place is not None else None,
+            descriptors=list(descriptors),
         )
         os._exit(70)  # unreachable; child.main always exits
         return None
+
+    # -- each account's system account --------------------------------------
+
+    def _accounts_apply(self):
+        """Whether each run switches to the system account of the account it
+        serves (``accounts.py``): an execution account is set, and this
+        zygote can switch accounts."""
+        return self.uid is not None and os.getuid() == 0
+
+    def _refusal(self, request):
+        """Why nothing runs for *request*, in words, or None. Where accounts
+        apply (:meth:`_accounts_apply`), a request must name a system
+        account of the accounts' range to switch to, read or node run alike
+        (``accounts.refusal``). Only this server reaches the socket; the
+        request is checked all the same."""
+        if not self._accounts_apply():
+            return None
+        from utk_curio.sandbox.isolation import accounts
+
+        identity = request.get("identity") if isinstance(request, dict) else None
+        reason = accounts.refusal(identity, execution=(self.uid, self.gid))
+        return f"nothing runs for this request: {reason}" if reason else None
+
+    def _run_as(self, request):
+        """The ids the child of *request* switches to: where accounts apply,
+        the ones it names, checked (:meth:`_refusal`), with their groups;
+        else the execution account's, with no group, or none."""
+        if not self._accounts_apply():
+            return {"uid": self.uid, "gid": self.gid, "groups": None}
+        identity = request["identity"]
+        return {"uid": identity["uid"], "gid": identity["gid"], "groups": list(identity["groups"])}
 
     def _reap_children(self):
         """Report every child that has exited since the last pass.
@@ -667,6 +714,41 @@ class Zygote:
             _answer(state["connection"], state["payload"])
 
 
+#: The most descriptors one request is sent with: a read's files
+#: (``reads.MAX_HELD_FILES``).
+MAX_DESCRIPTORS = 64
+
+
+def _read_request(connection):
+    """Read one request line and the descriptors sent with it:
+    ``(line, descriptors)``. They come with the line's first byte
+    (``supervisor._send_request``), which is taken with ``socket.recv_fds``:
+    a plain read of it would drop them. A request sent with more than
+    :data:`MAX_DESCRIPTORS` raises ``OSError``, and every descriptor taken
+    is closed when the read of its line fails."""
+    first, descriptors, flags = socket.recv_fds(
+        connection, 1, MAX_DESCRIPTORS, getattr(socket, "MSG_CMSG_CLOEXEC", 0),
+    )[:3]
+    done = False
+    try:
+        if flags & getattr(socket, "MSG_CTRUNC", 0):
+            raise OSError(errno.EMSGSIZE, f"a request is sent with at most {MAX_DESCRIPTORS} descriptors")
+        line = b"" if first in (b"", b"\n") else first + _read_line(connection)
+        done = True
+        return line, descriptors
+    finally:
+        if not done:
+            _close_descriptors(descriptors)
+
+
+def _close_descriptors(descriptors):
+    """Close each of *descriptors*, the zygote's copies of a request's
+    files."""
+    for fd in descriptors:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
 def _read_line(connection):
     """Read one newline-terminated frame. Returns b'' on a closed peer."""
     chunks = []
@@ -757,14 +839,15 @@ def _resolve_execution_identity(user):
     return entry.pw_uid, entry.pw_gid
 
 
-def _make_places(memory_mb):
-    """This zygote's places at *memory_mb* each, or None when it cannot make
+def _make_places(memory_mb, pids_max=None):
+    """This zygote's places at *memory_mb* each, all of them together at
+    *pids_max* processes when it is given, or None when it cannot make
     them; its stdout says which (``node_cgroups.MEMORY_LINE``), and its log
     why not."""
     from utk_curio.sandbox.isolation import node_cgroups
 
     try:
-        places = node_cgroups.Places(memory_mb)
+        places = node_cgroups.Places(memory_mb, pids_max=pids_max)
     except OSError as exc:
         print(f"[zygote] could not make its nodes' cgroups: {exc}", file=sys.stderr, flush=True)
         said = {"limit": node_cgroups.ADDRESS_SPACE, "reason": "places"}
@@ -782,6 +865,8 @@ def main(argv=None):
     parser.add_argument("--require-seccomp", action="store_true")
     parser.add_argument("--cgroup-memory-mb", type=int, default=None,
                         help="give each run a cgroup of its own at this many MB")
+    parser.add_argument("--cgroup-pids-max", type=int, default=None,
+                        help="hold all runs' cgroups together at this many processes")
     args = parser.parse_args(argv)
 
     if not hasattr(os, "fork"):
@@ -789,7 +874,7 @@ def main(argv=None):
 
     uid, gid = _resolve_execution_identity(args.exec_user)
 
-    places = _make_places(args.cgroup_memory_mb) if args.cgroup_memory_mb else None
+    places = _make_places(args.cgroup_memory_mb, args.cgroup_pids_max) if args.cgroup_memory_mb else None
 
     zygote = Zygote(
         args.socket, uid=uid, gid=gid, require_seccomp=args.require_seccomp,

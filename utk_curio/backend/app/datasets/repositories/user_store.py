@@ -23,7 +23,8 @@ them added to their own copy of a dataflow (``projects/visitor_copies.py``)
 lists for that guest alone, and goes with the copy (:func:`drop_dataflow_outputs`).
 So does a file one of them imported or a dataset they downloaded, whose name
 holds the guest (``imported.<visitor>.x<id>``), and it goes when the server
-starts (:func:`drop_uploads`).
+starts, with what Curio made from its files, at the first start whose drop
+finds the shared guest account's folder its own (:func:`drop_uploads`).
 """
 
 from __future__ import annotations
@@ -313,24 +314,45 @@ def drop_uploads(user_key: str) -> list[str]:
     """Delete every dataset a hosted guest uploaded or downloaded to the
     store of *user_key*, whose name holds the guest
     (``visitor_copies.added_by``), with its index row and what Curio made
-    from its files; the folders that could not be deleted."""
+    from its files; the folders that could not be deleted, and those kept
+    whole. What Curio made from a dataset's files goes first
+    (``media_dirs.forget_media``), then its folder and its row. While the
+    account's folder is not its own yet (``media_dirs.handed_over``), what
+    Curio made from those files in its media folder cannot be removed, so
+    each such dataset is kept whole, its folder, its row and those files,
+    for a later start to delete together; so is one whose removal of those
+    files raises, or leaves a file in place, with what of them stays, and a
+    later start's removal takes what is gone already as removed
+    (``media_dirs.forget_media``;
+    ``test_a_collection_whose_files_a_drop_could_not_all_remove_stays_whole_for_the_next_drop``,
+    ``test_a_collection_whose_frame_a_drop_leaves_in_place_stays_whole_for_the_next_drop``);
+    so is each whose removal finds the media folder not handed over, the
+    look before it having met an open that cannot be made now
+    (``test_a_drop_whose_look_cannot_be_made_now_keeps_each_upload_of_a_folder_not_handed_over``)."""
     from utk_curio.backend.app.datasets.infrastructure.storage import list_user_datasets
-    from utk_curio.backend.app.discovery.infrastructure.media_dirs import forget_media
+    from utk_curio.backend.app.discovery.infrastructure.media_dirs import forget_media, handed_over
     from utk_curio.backend.app.projects import visitor_copies
 
     left: list[str] = []
+    ready = False
     for dataset_root in list_user_datasets(user_key):
         if visitor_copies.added_by(dataset_root.name) is None:
+            continue
+        ready = ready or handed_over(user_key)
+        if not ready:
+            left.append(dataset_root.name)  # its media cannot go yet: it goes with them at a later start
+            continue
+        try:
+            forget_media(user_key, dataset_root.name.split("@", 1)[0])
+        except Exception:  # noqa: BLE001 - kept whole, named in what is left: a later start removes the rest
+            logger.warning("Could not remove media made from %s", dataset_root.name, exc_info=True)
+            left.append(dataset_root.name)
             continue
         shutil.rmtree(dataset_root, ignore_errors=True)
         if dataset_root.exists():
             left.append(dataset_root.name)
             continue
         index_repo.safe_forget(user_key, dataset_root.name)
-        try:
-            forget_media(user_key, dataset_root.name.split("@", 1)[0])
-        except Exception:  # noqa: BLE001 - the dataset itself is gone
-            logger.warning("Could not remove media made from %s", dataset_root.name, exc_info=True)
     return left
 
 

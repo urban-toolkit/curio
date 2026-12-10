@@ -57,10 +57,16 @@ LAUNCH_DIR = os.environ.get("CURIO_LIVE_LAUNCH_DIR", "/app")
 
 EXEC_USER = os.environ.get("CURIO_LIVE_EXEC_USER", "curio-exec")
 
-# An arbitrary but fixed storage key. ``/exec`` only uses it to name the work
-# directory, and using one value throughout means the tests exercise the
-# persistent-directory path rather than creating a fresh one each time.
-USER_KEY = "ci-exec-user-boundary"
+# A fixed storage key of an account, a user id as the backend writes one.
+# ``/exec`` names the account's folder and its system account by it (the
+# uid 2,000,000 plus the id), and using one value throughout means the tests
+# exercise the persistent-directory path rather than creating a fresh one
+# each time. The stack's database holds no such account.
+USER_KEY = "990001"
+
+# A second account's key, whose folder the first account's runs must not
+# reach.
+OTHER_KEY = "990002"
 
 NODE_TYPE = "curio.builtin/python-computation"
 
@@ -142,21 +148,56 @@ def test_the_sandbox_reports_fork_isolation():
     assert _request("/version").get("isolation") == "fork"
 
 
-def test_node_code_runs_as_the_unprivileged_exec_user():
+def test_node_code_runs_as_its_accounts_own_uid():
     """The single fact the whole permissions model rests on.
 
-    Every denial below is meaningless if the child is root, because root reads
-    through any mode bits. This is the assertion CI has never made: the
-    isolated job's children *are* root.
+    Every denial below is meaningless if the child can read through any mode
+    bits. Each account's node code runs as a system account of its own, the
+    uid 2,000,000 plus its user id, which has no entry in the system's list of
+    users: never uid 0 or the execution account's, and another for each
+    account.
     """
+    seen = {}
+    for key in (USER_KEY, OTHER_KEY):
+        result = assert_ran(run_node("""
+            import os
+            print(*os.getresuid(), *os.getresgid())
+        """, user_key=key), "account %s" % key)
+        seen[key] = [int(number) for number in printed(result).split()]
+    assert seen[USER_KEY] == [2_990_001] * 6, "the run of %s switched to %s" % (USER_KEY, seen[USER_KEY])
+    assert seen[OTHER_KEY] == [2_990_002] * 6, "the run of %s switched to %s" % (OTHER_KEY, seen[OTHER_KEY])
+
+
+def test_a_run_cannot_reach_another_accounts_folder():
+    """A run lists, reads and writes nothing in another account's folder."""
     result = assert_ran(run_node("""
-        import os, pwd
-        print(pwd.getpwuid(os.getuid()).pw_name)
-        print(os.getuid())
-    """))
-    name, uid = printed(result).splitlines()
-    assert name == EXEC_USER, "the child ran as %r, not %r" % (name, EXEC_USER)
-    assert int(uid) != 0, "the child still has uid 0"
+        import os
+        with open("canary.txt", "w") as handle:
+            handle.write("the canary of an account")
+        print(os.getcwd())
+    """, user_key=OTHER_KEY), "the other account's canary")
+    other_work = printed(result).strip()
+    other_folder = LAUNCH_DIR + "/.curio/exec-scratch/users/" + OTHER_KEY
+    canary = other_work + "/canary.txt"
+
+    result = assert_ran(run_node("""
+        import os
+        def attempt(name, do):
+            try:
+                do()
+            except PermissionError:
+                print(name + "=refused")
+            except OSError as error:
+                print(name + "=" + type(error).__name__)
+            else:
+                print(name + "=done")
+        attempt("listed", lambda: os.listdir(%r))
+        attempt("read", lambda: open(%r).read())
+        attempt("written", lambda: open(%r, "a").write("reached"))
+    """ % (other_folder, canary, canary)), "reaching the other account's folder")
+
+    seen = dict(line.split("=", 1) for line in printed(result).splitlines())
+    assert seen == {"listed": "refused", "read": "refused", "written": "refused"}, seen
 
 
 def test_the_sandbox_reports_a_cgroup_memory_limit():
@@ -346,12 +387,12 @@ def test_a_staged_input_cannot_be_written_by_the_child():
     assert printed(consumed).strip() == "10"
 
 
-def test_the_work_directory_is_writable_and_owned_by_the_exec_user():
-    """The one place an isolated node may write, and it must actually own it.
+def test_the_work_directory_is_writable_and_owned_by_the_runs_account():
+    """The folder an isolated node works in, which its run must own.
 
-    Root-owned would make every relative write in node code fail; anything
-    looser than 0700 would put one user's work in reach of the next, which the
-    shared uid already makes delicate enough.
+    Owned by any other uid, every relative write in node code would fail;
+    anything looser than 0700 would put one account's work in reach of the
+    next account's runs.
     """
     result = assert_ran(run_node("""
         import os, stat
@@ -365,7 +406,7 @@ def test_the_work_directory_is_writable_and_owned_by_the_exec_user():
     content, mode, owned = printed(result).splitlines()
     assert content == "ok"
     assert mode == "0o700", "the work directory is %s, not 0o700" % mode
-    assert owned == "True", "the work directory is not owned by the execution user"
+    assert owned == "True", "the work directory is not owned by the run's uid"
 
 
 def test_the_bundled_examples_are_still_readable():

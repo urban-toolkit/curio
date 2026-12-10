@@ -3,12 +3,20 @@
 process when its isolation is off, the same function either way.
 
 *values* are the read's inputs as its child rebuilt them (``reads.artifact``,
-``reads.node_input``, ``reads.file``), *options* the read's plain JSON, and
-*folder* the read's own folder, where it writes its files. Each returns
+``reads.node_input``, ``reads.file`` and ``reads.bytes_file`` as their
+file's path, and ``reads.held_file`` as a file open to read),
+*options* the read's plain JSON, and *folder* the read's own folder, where it
+writes its files. Each returns
 ``(answer, files)``: the JSON the read answers with, and each file it wrote
 in *folder* as ``(name, media type)``. A refusal is raised as
 ``rasters.RasterRefused`` or ``reads.ReadRefused``, with the status a route
 answers.
+
+A file a kind writes in *folder* is the read's own: an error of its write
+that carries its number refuses the read as one that cannot be made now, 503
+(``reads.written_now``), while an error of a file it reads keeps its answer.
+The raster ``artifact.raster`` writes is GDAL's copy of the raster it reads,
+whose errors carry no number: they keep the answer GDAL's words give.
 """
 from __future__ import annotations
 
@@ -35,20 +43,30 @@ def artifact_raster(values, options, folder):
 
 
 def artifact_envelope(values, options, folder):
-    """What ``/get`` answers for a stored value that holds a raster: the
-    envelope ``parsers.parseOutput`` makes of it, with the artifact's name
-    (``filename``), written as the route writes JSON
-    (``envelopes.envelope_json``). Each raster is named by the file its
+    """What ``/get`` answers for a stored value that holds a raster, a
+    bundle, a geo table or a node's JSON, parsed here: the envelope
+    ``parsers.parseOutput`` makes of it,
+    with the artifact's name (``filename``), written as the route writes
+    JSON (``envelopes.envelope_json``). Each raster is named by the file its
     output names, as a read in the server names it
-    (``envelopes.with_stored_names``)."""
-    from utk_curio.sandbox.reads import ENVELOPE_FILE
+    (``envelopes.with_stored_names``). A geo table read as its first rows
+    (``reads.FirstRows``) is answered as ``/get`` answers a page of a
+    table: ``preview``, ``previewRows`` and ``totalRows`` beside them."""
+    from utk_curio.sandbox.reads import ENVELOPE_FILE, FirstRows, written_now
     from utk_curio.sandbox.util import envelopes
     from utk_curio.sandbox.util.parsers import parseOutput
 
-    data = parseOutput(values[0])
+    value, total = values[0], None
+    if isinstance(value, FirstRows):
+        value, total = value.frame, value.total
+    data = parseOutput(value)
     envelopes.with_stored_names(data, options.get("names") or {}, folder)
     data["filename"] = options.get("filename")
-    with open(os.path.join(folder, ENVELOPE_FILE), "w", encoding="utf-8") as handle:
+    if total is not None:
+        data["preview"] = True
+        data["previewRows"] = min(len(value), total)
+        data["totalRows"] = total
+    with written_now(), open(os.path.join(folder, ENVELOPE_FILE), "w", encoding="utf-8") as handle:
         handle.write(envelopes.envelope_json(data))
     return None, [(ENVELOPE_FILE, "application/json")]
 
@@ -58,16 +76,103 @@ def js_inputs(values, options, folder):
     read as an isolated Python node's is, split over the node's circles
     (``input_names.split_inputs``, *options*' ``slots`` and ``dataType``),
     as JSON (``js_inputs.inputs_json``), each raster named as the sandbox
-    names it when it reads the input itself."""
-    from utk_curio.sandbox.reads import INPUTS_FILE
+    names it when it reads the input itself. Answers ``held``: whether each
+    input, by its name, holds a value, which the run tells from the JSON
+    without parsing it."""
+    from utk_curio.sandbox.reads import INPUTS_FILE, written_now
     from utk_curio.sandbox.util import input_names
     from utk_curio.sandbox.util import js_inputs as inputs_of_js
 
     inputs = input_names.split_inputs(values[0], options.get("slots"), options.get("dataType") or "")
     text = inputs_of_js.inputs_json(inputs, names=options.get("names") or {}, folder=folder)
-    with open(os.path.join(folder, INPUTS_FILE), "w", encoding="utf-8") as handle:
+    with written_now(), open(os.path.join(folder, INPUTS_FILE), "w", encoding="utf-8") as handle:
         handle.write(text)
-    return None, [(INPUTS_FILE, "application/json")]
+    held = {name: value is not None for name, value in inputs.items()}
+    return {"held": held}, [(INPUTS_FILE, "application/json")]
+
+
+def js_dataset(values, options, folder):
+    """The table a JavaScript node's stored list or dict output, *values*,
+    is (``parsers.js_value_to_saveable_frame``), which the node saves as a
+    frame output of its own, written as a run's frame output is
+    (``child.serialize_output``). Answers that output's descriptor, which the
+    server keeps as a run's (``staging.persist_output``), or None for a value
+    that is no table."""
+    from utk_curio.sandbox.isolation.child import serialize_output
+    from utk_curio.sandbox.reads import written_now
+    from utk_curio.sandbox.util.parsers import js_value_to_saveable_frame
+
+    _kind, frame = js_value_to_saveable_frame(values[0])
+    if frame is None:
+        return None, []
+    with written_now():
+        made = serialize_output(frame, folder)
+    return made, [(made["file"], "application/vnd.apache.parquet")]
+
+
+def js_result(values, options, folder):
+    """A JavaScript node's result line of another layout than its wrapper
+    writes (``worker._js_result``), the file *values* holds, parsed here.
+    Answers what it tells of its run but its value (:func:`result_told`).
+    Its value, when the line holds one, is written as JSON
+    (``reads.RESULT_VALUE_FILE``), which the server keeps unparsed when it
+    is a list or dict. None, with no file, for text that is no JSON
+    object."""
+    from utk_curio.sandbox.reads import RESULT_VALUE_FILE, geo_open, written_now
+
+    geo_open.require("json")
+    try:
+        with open(values[0], encoding="utf-8") as handle:
+            run_result = json.load(handle)
+    except ValueError:
+        return None, []
+    if not isinstance(run_result, dict):
+        return None, []
+    if "value" not in run_result:
+        return result_told(run_result), []
+    with written_now(), open(os.path.join(folder, RESULT_VALUE_FILE), "w", encoding="utf-8") as handle:
+        json.dump(run_result["value"], handle, ensure_ascii=False, separators=(",", ":"))
+    return result_told(run_result), [(RESULT_VALUE_FILE, "application/json")]
+
+
+def result_told(run_result) -> dict:
+    """What the JSON object *run_result* of a JavaScript node's result line
+    of another layout tells of its run but its value: whether it succeeded,
+    and its logs and its error when the line holds them, as text, a log
+    line or an error that is not text as its JSON. The same whether the
+    line was parsed in a read (:func:`js_result`) or by the server
+    (``worker._js_result``)."""
+    told = {"success": bool(run_result.get("success"))}
+    logs = run_result.get("logs")
+    if logs is not None:
+        told["logs"] = [_as_text(line) for line in (logs if isinstance(logs, list) else [logs])]
+    if run_result.get("error") is not None:
+        told["error"] = _as_text(run_result["error"])
+    return told
+
+
+def _as_text(value) -> str:
+    """*value* as text: itself when it is text, else its JSON."""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def json_wrapper(values, options, folder):
+    """What a node's one input whose stored list or dict is the JSON file
+    *values* holds reads beside it, when it is an ``outputs`` wrapper: the
+    outputs it names, and whether an element it holds itself holds a
+    Python node's raster (``stored_inputs.wrapper_refs``); None for any
+    other value and for text that is no JSON. Only that answer leaves the
+    read; the value is parsed here."""
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util.stored_inputs import wrapper_refs
+
+    geo_open.require("json")
+    try:
+        with open(values[0], encoding="utf-8") as handle:
+            value = json.load(handle)
+    except ValueError:
+        return None, []
+    return wrapper_refs(value), []
 
 
 def dataset_extent(values, options, folder):
@@ -97,12 +202,21 @@ def bundle_zip(values, options, folder):
     A part the zip cannot hold is refused, 400, saying which, as is one that
     holds more JSON than the limit, in words that name it. A part whose
     compressed JSON is cut short or is not zlib's is refused, 500, in words
-    that say it could not be decompressed."""
+    that say it could not be decompressed.
+
+    The zip and the files it is made of on the way are the read's own: an
+    error of their write that carries its number refuses the read 503
+    (``reads.written_now``), while an error of a part's read keeps the
+    answer of the file it reads (``reads.refusal_of``). A GeoTIFF part is
+    copied from its file as the zip is written: an error of that file's
+    open keeps the answer of the file, and one of the copy from it, once
+    open, counts as the zip's."""
+    import dataclasses
     import functools
     import zlib
 
     from utk_curio.common import json_zlib
-    from utk_curio.sandbox.reads import ZIP_FILE, ReadRefused
+    from utk_curio.sandbox.reads import ZIP_FILE, ReadRefused, refusal_of, written_now
     from utk_curio.sandbox.util import bundle_zip as zips
 
     json_limit = _json_limit(options)
@@ -125,11 +239,28 @@ def bundle_zip(values, options, folder):
             for index, part in enumerate(options.get("parts") or [])
         ]
 
+    def its_own(read):
+        # A part's read, within the zip's write: its error keeps its answer.
+        try:
+            return read()
+        except OSError as exc:
+            raise ReadRefused(**refusal_of(exc)) from exc
+
+    def its_file(name):
+        # The open of a GeoTIFF part's file, as its read is.
+        return its_own(functools.partial(open, name, "rb"))
+
     parts_of = {"saved": lambda: zips.saved_bundle_parts(values[0]), "layers": layers, "live": live}.get(options.get("of"))
     if parts_of is None:
         raise ReadRefused(400, "unknown-zip", f"there is no zip of {options.get('of')!r}")
     try:
-        zips.write_zip(os.path.join(folder, ZIP_FILE), *parts_of())
+        held_in, parts = parts_of()
+        with written_now():
+            zips.write_zip(os.path.join(folder, ZIP_FILE), held_in, [
+                part if part.read is None
+                else dataclasses.replace(part, read=functools.partial(its_own, part.read), opened=its_file)
+                for part in parts
+            ])
     except json_zlib.JsonTooLarge as exc:
         raise ReadRefused(
             400, "too-large", f"A part of this dataset holds more than {exc.limit} of JSON, more than Export sends.",
@@ -141,10 +272,258 @@ def bundle_zip(values, options, folder):
     return None, [(ZIP_FILE, "application/zip")]
 
 
+def geo_preview(values, options, folder):
+    """A page of the Parquet file *values* holds, GeoParquet or not, as the
+    Data Catalog's preview shows it (``tabular_preview.preview_parquet_file``):
+    ``rowLimit`` rows from ``offset``, a collection's index (``collection``:
+    its ``id`` and ``entry``) with its rows as node code gets them, and the
+    null counts the file's statistics hold
+    (``tabular_preview.parquet_null_counts``). Written as JSON, ``{rows,
+    totalRows, schema, nullCounts}``, as the sandbox's routes write JSON
+    (``envelopes.envelope_json``)."""
+    from pathlib import Path
+
+    from utk_curio.sandbox.reads import PREVIEW_FILE, written_now
+    from utk_curio.sandbox.util import envelopes
+    from utk_curio.sandbox.util.tabular_preview import parquet_null_counts, preview_parquet_file
+
+    rows, total, parsed = preview_parquet_file(
+        Path(values[0]), row_limit=options.get("rowLimit", 50), offset=options.get("offset", 0),
+        collection=options.get("collection"),
+    )
+    page = {
+        "rows": rows, "totalRows": total, "schema": parsed.get("schema") or {},
+        "nullCounts": parquet_null_counts(Path(values[0])),
+    }
+    with written_now(), open(os.path.join(folder, PREVIEW_FILE), "w", encoding="utf-8") as handle:
+        handle.write(envelopes.envelope_json(page))
+    return None, [(PREVIEW_FILE, "application/json")]
+
+
+def json_preview(values, options, folder):
+    """A page of the JSON file *values* holds, a dataset saved from a node's
+    list or dict, compressed as the store keeps one or plain, as the Data
+    Catalog's preview shows it (``tabular_preview.json_page``): ``rowLimit``
+    rows from ``offset``, of the layer ``partIndex`` names in an autk-grammar
+    pool output of several. Up to :func:`_json_limit` of its JSON is read;
+    a file that holds more is refused, 400, in words that name the limit.
+    Written as JSON, as the sandbox's routes write JSON
+    (``envelopes.envelope_json``), up to ``maxPageBytes`` of it, 16 MiB
+    unless the request names less (``protocol.MAX_MANIFEST_BYTES``, the
+    most of a read's own JSON a server parses): a page that holds more, as
+    a dict's one row can, is refused, 400, in words that name that size."""
+    from utk_curio.common import json_zlib
+    from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
+    from utk_curio.sandbox.reads import PREVIEW_FILE, ReadRefused, geo_open, written_now
+    from utk_curio.sandbox.util import envelopes
+    from utk_curio.sandbox.util.tabular_preview import json_page
+
+    geo_open.require("json")
+    try:
+        text = _json_text(values[0], _json_limit(options))
+    except json_zlib.JsonTooLarge as exc:
+        raise ReadRefused(
+            400, "too-large", f"This dataset holds more than {exc.limit} of JSON, more than a preview reads.",
+        ) from exc
+    page = envelopes.envelope_json(json_page(
+        json.loads(text), row_limit=options.get("rowLimit", 50), offset=options.get("offset", 0),
+        part_index=options.get("partIndex"),
+    )).encode("utf-8")
+    most = min(options.get("maxPageBytes") or MAX_MANIFEST_BYTES, MAX_MANIFEST_BYTES)
+    if len(page) > most:
+        raise ReadRefused(400, "too-large", page_past_the_limit(most))
+    with written_now(), open(os.path.join(folder, PREVIEW_FILE), "wb") as handle:
+        handle.write(page)
+    return None, [(PREVIEW_FILE, "application/json")]
+
+
+def page_past_the_limit(most) -> str:
+    """The words a preview's page of a JSON dataset that holds more than
+    *most* bytes of JSON is refused in."""
+    from utk_curio.common import json_zlib
+
+    return f"A page of this dataset holds more than {json_zlib.limit_in_words(most)} of JSON, more than a preview shows."
+
+
+def _json_text(path, limit) -> str:
+    """The JSON text of the file at *path*, up to *limit* bytes of it:
+    decompressed when it is compressed as the store keeps a dict or list
+    output (``json_zlib.decompressed``), else as it is. A file that holds
+    more raises ``json_zlib.JsonTooLarge``."""
+    import zlib
+
+    from utk_curio.common import json_zlib
+
+    try:
+        return json_zlib.decompressed(path, limit).decode("utf-8")
+    except zlib.error:
+        # Not zlib's data: a plain JSON file, read below as it is.
+        pass
+    with open(path, "rb") as handle:
+        held = handle.read(limit + 1)
+    if len(held) > limit:
+        raise json_zlib.JsonTooLarge(os.path.basename(path), json_zlib.limit_in_words(limit))
+    return held.decode("utf-8")
+
+
+def geo_geojson(values, options, folder):
+    """The Data Catalog's Export of the Parquet file *values* holds. A
+    GeoParquet file (``parsers.parquet_is_geo``) is written as its GeoJSON,
+    its object columns decoded first (``restore_parquet_sidecar``), answered
+    ``{"geo": true}``. A file that is not GeoParquet, that geopandas does
+    not read, or that has no active geometry column is written as CSV
+    (:func:`_csv_of`), answered ``{"geo": false}``. A file that cannot be
+    opened now (``reads.CANNOT_OPEN_NOW``) says nothing of it: that error is
+    raised, as a read that cannot be made now (``reads.refusal_of``), but
+    not in the key test (``parsers.parquet_is_geo``), which reads any error
+    as a plain table: a GeoParquet file whose key cannot be read now, but
+    whose table can, is written as CSV."""
+    from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, GEOJSON_FILE, geo_open, written_now
+    from utk_curio.sandbox.util.codec import active_geometry_name
+    from utk_curio.sandbox.util.parsers import finite_geojson, parquet_is_geo, restore_parquet_sidecar
+
+    if not parquet_is_geo(values[0]):
+        return _csv_of(values[0], folder)
+    try:
+        frame = geo_open.geoframe(values[0])
+    except Exception as exc:  # noqa: BLE001 - not geospatial, no geo metadata: Export writes CSV
+        if isinstance(exc, OSError) and exc.errno in CANNOT_OPEN_NOW:
+            raise
+        return _csv_of(values[0], folder)
+    # A GeoParquet file can still have no *active* geometry column. There is
+    # no GeoJSON to write in that case (``to_json`` would raise).
+    active = active_geometry_name(frame)
+    if active is None:
+        return _csv_of(values[0], folder)
+    # Decode JSON-encoded object columns (the <file>.decode.json sidecar) so
+    # list/dict properties export as real values, not double-encoded strings.
+    frame = restore_parquet_sidecar(frame, values[0], geometry_col=active)
+    # ``to_json`` serializes feature properties via ``json.dumps``, which
+    # can't natively encode pandas/numpy temporal values (e.g. Timestamp).
+    # Forward ``default=str`` so those fall back to their string form rather
+    # than raising "Object of type Timestamp is not JSON serializable".
+    text = frame.to_json(default=str)
+    # ``to_json`` writes a bare Infinity, -Infinity or NaN for a float that
+    # is not finite, which a strict GeoJSON reader refuses. The file gets
+    # null in its place, as the preview does (``finite_geojson``). A file
+    # that spells none of them stays as ``to_json`` wrote it.
+    if "Infinity" in text or "NaN" in text:
+        text = json.dumps(finite_geojson(text), allow_nan=False)
+    with written_now(), open(os.path.join(folder, GEOJSON_FILE), "w", encoding="utf-8") as handle:
+        handle.write(text)
+    return {"geo": True}, [(GEOJSON_FILE, "application/geo+json")]
+
+
+def _csv_of(path, folder):
+    """Export's CSV of the Parquet file at *path*, read as a plain table,
+    its object columns decoded first (``restore_parquet_sidecar``). A table
+    Curio stored keeps its index (``codec._index_as_stored``): its levels
+    are columns of the CSV, as the preview shows them
+    (``exports.write_csv``). Written in *folder*, answered
+    ``{"geo": false}``."""
+    import pandas as pd
+
+    from utk_curio.sandbox.reads import CSV_FILE, written_now
+    from utk_curio.sandbox.util.exports import write_csv
+    from utk_curio.sandbox.util.parsers import restore_parquet_sidecar
+
+    text = write_csv(restore_parquet_sidecar(pd.read_parquet(path), path))
+    with written_now(), open(os.path.join(folder, CSV_FILE), "wb") as handle:
+        handle.write(text.encode("utf-8"))
+    return {"geo": False}, [(CSV_FILE, "text/csv")]
+
+
+def parquet_first_rows(values, options, folder):
+    """The first ``limit`` rows of the Parquet file *values* holds, as the
+    agents sample a dataset (``tabular_preview.first_parquet_rows``).
+    Written as JSON, ``{rows}``: a value JSON holds as itself, NaN and an
+    infinity among them, and each other value as :func:`_value_as_json`
+    gives it."""
+    from pathlib import Path
+
+    from utk_curio.sandbox.reads import FIRST_ROWS_FILE, written_now
+    from utk_curio.sandbox.util.tabular_preview import first_parquet_rows
+
+    rows = first_parquet_rows(Path(values[0]), int(options["limit"]))
+    text = json.dumps({"rows": rows}, default=_value_as_json)
+    with written_now(), open(os.path.join(folder, FIRST_ROWS_FILE), "w", encoding="utf-8") as handle:
+        handle.write(text)
+    return None, [(FIRST_ROWS_FILE, "application/json")]
+
+
+def _value_as_json(value):
+    """A value of a Parquet file's first rows that JSON does not hold, as
+    their JSON writes it: pandas' own missing value as null, else its text,
+    as the agents show a cell (``upstream_schema._kept``)."""
+    import pandas as pd
+
+    return None if value is pd.NA or value is pd.NaT else str(value)
+
+
+def import_gpkg(values, options, folder):
+    """The layers of the GeoPackage *values* holds, as the Data Catalog
+    imports them (``imports.gpkg_layers``), in one file
+    (``imports.pack_layers``)."""
+    from utk_curio.sandbox.reads import LAYERS_FILE, imports
+
+    imports.pack_layers(imports.gpkg_layers(values[0], folder), os.path.join(folder, LAYERS_FILE))
+    return None, [(LAYERS_FILE, "application/octet-stream")]
+
+
+def import_osm_pbf(values, options, folder):
+    """The layers of the OpenStreetMap extract *values* holds, as the Data
+    Catalog imports them (``imports.osm_pbf_layers``), in one file
+    (``imports.pack_layers``)."""
+    from utk_curio.sandbox.reads import LAYERS_FILE, imports
+
+    imports.pack_layers(imports.osm_pbf_layers(values[0], folder), os.path.join(folder, LAYERS_FILE))
+    return None, [(LAYERS_FILE, "application/octet-stream")]
+
+
+def import_shapefile(values, options, folder):
+    """The shapefile *values* holds, with its siblings, as the Data Catalog
+    imports it (``imports.shapefile_parquet``), answered with how many
+    ``features`` it holds."""
+    from utk_curio.sandbox.reads import PARQUET_FILE, imports
+
+    features = imports.shapefile_parquet(values[0], os.path.join(folder, PARQUET_FILE))
+    return {"features": features}, [(PARQUET_FILE, "application/vnd.apache.parquet")]
+
+
+def discovery_combine(values, options, folder):
+    """The table the geo files *values* holds, a Discovery source's, combine
+    into (``combine.combine_geo``), of the resource *options* names
+    (``name``), with its template's ``captures`` and each file's ``relpath``
+    and ``values`` (``files``): answered with its ``rows`` and ``columns``."""
+    from utk_curio.sandbox.reads import COMBINED_FILE, combine
+
+    rows, columns = combine.combine_geo(
+        values, str(options.get("name") or ""), options.get("captures") or [], options.get("files") or [],
+        os.path.join(folder, COMBINED_FILE),
+    )
+    return {"rows": rows, "columns": columns}, [(COMBINED_FILE, "application/vnd.apache.parquet")]
+
+
+def discovery_area(values, options, folder):
+    """The ``box`` the area *options* gives (``area``, a box in longitude and
+    latitude) makes in the coordinate system a remote GeoParquet file's
+    geometry column names (``crs``), as that file's footer gives it
+    (``geo_open.area_box``). One that does not read is refused (422,
+    ``unreadable-crs``) in pyproj's words."""
+    from utk_curio.sandbox.reads import ReadRefused, geo_open
+
+    try:
+        box = geo_open.area_box(options.get("crs"), options.get("area"))
+    except geo_open.UnreadableCrs as exc:
+        raise ReadRefused(422, "unreadable-crs", str(exc)) from exc
+    return {"box": list(box)}, []
+
+
 def _json_limit(options) -> int:
-    """The most JSON a zip's read decompresses of a part: the request's
-    ``maxJsonBytes``, else the one every read of a compressed list or dict
-    in a server reads with (``parsers.MAX_JSON_BYTES``)."""
+    """The most JSON a read decompresses of a zip's part or of a previewed
+    dataset: the request's ``maxJsonBytes``, else the one every read of a
+    compressed list or dict in a server reads with
+    (``parsers.MAX_JSON_BYTES``)."""
     limit = options.get("maxJsonBytes")
     if limit is None:
         from utk_curio.sandbox.util import parsers
@@ -198,6 +577,79 @@ KINDS = {
     "artifact.raster": artifact_raster,
     "artifact.envelope": artifact_envelope,
     "js.inputs": js_inputs,
+    "js.dataset": js_dataset,
+    "js.result": js_result,
+    "json.wrapper": json_wrapper,
     "dataset.extent": dataset_extent,
     "bundle.zip": bundle_zip,
+    "geo.preview": geo_preview,
+    "json.preview": json_preview,
+    "parquet.first_rows": parquet_first_rows,
+    "geo.geojson": geo_geojson,
+    "import.gpkg": import_gpkg,
+    "import.osm_pbf": import_osm_pbf,
+    "import.shapefile": import_shapefile,
+    "discovery.combine": discovery_combine,
+    "discovery.area": discovery_area,
 }
+
+
+def media_thumbnail(values, options, folder):
+    """The picture of a collection's file, *values*' one file, of the kind
+    *options* names (``kind``: an image, a frame, a raster, a video or a
+    recording): the image itself, a raster's bands, a video's frame or a
+    recording's spectrogram (``media.drawn``), at most ``media.THUMB_EDGE``
+    pixels on a side, written as a JPEG. A file with no such picture is
+    refused, 415 ``no-picture``, and one that cannot be drawn, whose bytes
+    are not a format its kind may be among them, 415 ``undrawable``, each in
+    words a page shows. A picture drawn that cannot be written, for an error
+    that carries its number, is refused as a read that cannot be made now,
+    503 ``runner-unavailable`` (``media.write_thumbnail``)."""
+    from utk_curio.sandbox.reads import ReadRefused, media
+
+    try:
+        media.write_thumbnail(str(options.get("kind") or ""), values[0], os.path.join(folder, media.THUMBNAIL_FILE))
+    except ReadRefused:
+        raise
+    except media.Unavailable as exc:
+        raise ReadRefused(415, "no-picture", str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 - a file that cannot be decoded is the read's answer
+        raise ReadRefused(415, "undrawable", (str(exc).strip() or type(exc).__name__)[:200]) from exc
+    return {}, [(media.THUMBNAIL_FILE, "image/jpeg")]
+
+
+def collection_probe(values, options, folder):
+    """What each of *values*, files of one collection, says of itself
+    (``media.probe``), each read as the kind *options* gives it at its place
+    (``kinds``): answered with ``details``, one object per file in their
+    order (``media.as_json``), or null for a file whose size is not the one
+    *options* gives it at its place (``sizes``), which is not whole yet. A
+    file whose details cannot be read says why in its ``probe_error``."""
+    from utk_curio.sandbox.reads import ReadRefused, media
+
+    kinds = options.get("kinds")
+    sizes = options.get("sizes") or [None] * len(values)
+    if not isinstance(kinds, list) or not isinstance(sizes, list) or not len(kinds) == len(sizes) == len(values):
+        raise ReadRefused(400, "bad-read", "a probe names the kind of each of its files")
+    details = []
+    for source, kind, size in zip(values, kinds, sizes):
+        if size is not None and _size_of(source) != size:
+            details.append(None)
+            continue
+        details.append(media.as_json(media.probe(str(kind), source)))
+    return {"details": details}, []
+
+
+def _size_of(source) -> int:
+    """The size in bytes of *source*, a file open to read or a path."""
+    if hasattr(source, "fileno"):
+        return os.fstat(source.fileno()).st_size
+    return os.path.getsize(source)
+
+
+# The reads of a collection's files, each file taken open by the read
+# (``reads.held_file``).
+KINDS.update({
+    "media.thumbnail": media_thumbnail,
+    "collection.probe": collection_probe,
+})

@@ -30,7 +30,7 @@ def test_bundle_preview_resolves_parts(tmp_path):
         encoding="utf-8",
     )
 
-    preview = DatasetPreviewService()._preview_bundle(bundle_path, 50, 0, {"format": "bundle"})
+    preview = DatasetPreviewService()._preview_bundle(bundle_path, 50, 0, {"format": "bundle"}, account=None)
 
     assert preview["bundle"] is True
     assert len(preview["parts"]) == 1

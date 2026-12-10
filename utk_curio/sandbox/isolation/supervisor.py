@@ -43,12 +43,13 @@ from utk_curio.sandbox.util import output_files
 #
 # Same filesystem either way, which is what lets input staging use a hardlink
 # and output persistence use a rename instead of a copy. But inside the store,
-# the store itself had to stay traversable by the execution user for a child to
+# the store itself had to stay traversable by node code for a child to
 # reach its own scratch directory -- and a directory the child can traverse is
 # one where an artifact whose name it can guess is one open() away. Beside the
 # store, `.curio/data` can be 0700 with nothing to reach through it.
 #
-# That is also what makes hardlinking safe under an execution user. A hardlink
+# That is also what makes hardlinking safe where a child runs as a system
+# account of its own. A hardlink
 # shares its source's inode, so the staged copy cannot have permissions of its
 # own: whatever the child may read here, it may read at the source. Access is
 # denied by the *path* instead -- the store is unreachable, the scratch
@@ -133,8 +134,10 @@ class ZygoteClient:
             ) from exc
         return connection
 
-    def run(self, request, *, wall_timeout):
+    def run(self, request, *, wall_timeout, descriptors=()):
         """Dispatch *request* and wait for the zygote to report the child.
+        *descriptors*, the files a read takes open, go with the request
+        (:func:`_send_request`).
 
         Returns ``(exit_code, signal_number, timed_out)``.
 
@@ -156,7 +159,7 @@ class ZygoteClient:
         """
         connection = self._connect()
         try:
-            connection.sendall(protocol.encode_request(request) + b"\n")
+            _send_request(connection, protocol.encode_request(request) + b"\n", descriptors)
 
             handshake = _read_json_line(connection, timeout=self.connect_timeout)
             if handshake is None:
@@ -195,6 +198,18 @@ class ZygoteClient:
                 connection.close()
             except OSError:
                 pass
+
+
+def _send_request(connection, data, descriptors=()):
+    """Send the request line *data* on *connection*, with *descriptors*,
+    open files the request names, on its first part (``socket.send_fds``),
+    where the zygote takes them (``zygote._read_request``); the rest of the
+    line follows as it is."""
+    if not descriptors:
+        connection.sendall(data)
+        return
+    sent = socket.send_fds(connection, [data], list(descriptors))
+    connection.sendall(data[sent:])
 
 
 def _stop_a_dead_zygotes_run(pid):
@@ -247,8 +262,14 @@ def user_work_dir(shared_data_dir, user_key):
     it means relaxing that to 0711, and then every ``<key>/datasets/`` needs its
     own 0700 -- applied as users appear at runtime, not once at boot. That trades
     a closed cross-user read for a convenience. Here the property is identical:
-    per user, persistent, writable, owned by the execution user, and nothing
-    else is reachable through it.
+    per user, persistent, writable, and nothing else is reachable through it.
+
+    Where each account runs as a system account of its own (``accounts.py``),
+    the folder is that account's at ``0710``, and its runs work in the
+    ``work`` folder in it, its own alone (:func:`prepare_account_work_dir`);
+    its ``media`` folder beside ``work`` is where the runs of the editors it
+    invited read its cached files by name. Elsewhere it is the execution
+    user's, and its runs work in it.
     """
     return os.path.join(scratch_root(shared_data_dir), exec_folders.USERS, str(user_key))
 
@@ -270,7 +291,8 @@ def user_overlay_dir(shared_data_dir, user_key):
     (``hardening.SENSITIVE_PATHS``).
 
     The difference from the work directory is ownership. That one belongs to
-    the execution user because a node writes into it; this one must NOT, or
+    the system account the account's node code runs as, because a node writes
+    into it; this one must NOT, or
     node code could plant a module into its own import path and shadow a later
     import. The backend writes it as itself and the child only reads.
     """
@@ -304,29 +326,48 @@ def library_keys(raw, user_key=None):
     return found[:MAX_LIBRARY_KEYS]
 
 
+#: How :func:`prepare_user_overlay_dir` opens an account's library folder, to
+#: set its mode: the folder itself, never a link in its place.
+_LIBRARY_FOLDER = (os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+                   | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0))
+
+
 def prepare_user_overlay_dir(path, *, exec_uid=None):
     """Create the overlay directory readable by the child and writable only by
     the backend.
 
-    0755, and deliberately NOT chowned to *exec_uid* - the asymmetry with
-    :func:`prepare_user_work_dir` is the point. ``exec_uid`` is accepted so the
-    caller does not have to know that, and so a future per-user-uid model has
-    somewhere to hook.
+    0755, and deliberately never handed to *exec_uid* or to any account's
+    system account - the asymmetry with the work folders is the point: every
+    account's runs read it and none writes it. ``exec_uid`` is accepted so
+    the caller does not have to know that.
+
+    Its mode is set through a descriptor of the folder, opened without
+    following a link, 0755 whatever the creation mask, where it leaves the
+    sandbox the read of the folder: where a link stands in the folder's
+    place, what it leads to keeps its mode. A folder that cannot be opened
+    so, or whose mode cannot be set, keeps the mode it has.
     """
     os.makedirs(path, exist_ok=True)
     if sys.platform == "win32":
         return path
     with contextlib.suppress(OSError):
-        os.chmod(path, 0o755)
+        fd = os.open(path, _LIBRARY_FOLDER)
+        try:
+            os.fchmod(fd, 0o755)
+        finally:
+            os.close(fd)
     return path
 
 
 def prepare_user_work_dir(path, *, exec_uid=None):
-    """Create the user's work directory and make it usable by the child.
+    """Create the user's work directory and make it usable by the child,
+    where accounts do not apply (``runner.accounts_apply``); where each
+    account runs as a system account of its own, its ``work`` folder is
+    :func:`prepare_account_work_dir`'s.
 
-    0700 and owned by the execution user: it is the one place an isolated node
-    may write, and ``confine`` chdirs into it, so relative reads and writes in
-    node code both land here.
+    0700, and handed to *exec_uid* where this process can hand it over: it
+    is where an isolated node works, and ``confine`` chdirs into it, so
+    relative reads and writes in node code both land here.
 
     A ``docs`` link to the ``docs/`` Curio ships (``utk_curio/shipped.py``) is
     dropped in, whatever folder Curio started from. The shipped examples read
@@ -352,19 +393,41 @@ def prepare_user_work_dir(path, *, exec_uid=None):
     )
 
 
-def make_scratch_dir(shared_data_dir, *, exec_uid=None):
+def prepare_account_work_dir(path, uid):
+    """Make the folder of an account, *path* (:func:`user_work_dir`), ready
+    for a run of its system account *uid*, where each account runs as one of
+    its own, and return the folder the run works in: the account's ``work``
+    folder in it, with the ``docs`` link :func:`prepare_user_work_dir`
+    gives (``exec_folders.prepare_account_work``)."""
+    docs = shipped.path("docs")
+    return exec_folders.prepare_account_work(path, uid, docs=str(docs) if docs.is_dir() else None)
+
+
+def prepare_visitors_work_dir(shared_data_dir, uid):
+    """Make the hosted guests' folder ready for a run of their system account
+    *uid* (``accounts.VISITORS``), where each account runs as one of its own,
+    and return it, the folder the run works in, with the ``docs`` link
+    :func:`prepare_user_work_dir` gives (``exec_folders.prepare_visitors_work``)."""
+    docs = shipped.path("docs")
+    return exec_folders.prepare_visitors_work(shared_data_dir, uid, docs=str(docs) if docs.is_dir() else None)
+
+
+def make_scratch_dir(shared_data_dir, *, exec_uid=None, exec_gid=None):
     """Create a private scratch directory for one execution, and return its
     path for the run's request.
 
-    0700, and owned by the execution user when we are root and one was
-    configured. Group and other get nothing: two concurrent executions may
-    belong to different Curio users, and while both children run as the same
-    uid (so this is not a boundary between them), there is no reason to widen
-    it further. A new folder of a random name in :func:`scratch_root`, made
-    and handed over by descriptor (``exec_folders.new_folder``).
+    0700, and owned by the account the run switches to, *exec_uid* and
+    *exec_gid*, when this process can hand folders over and one was
+    configured. Group and other get nothing. A new folder of a random name in
+    :func:`scratch_root`, made and handed over by descriptor
+    (``exec_folders.new_folder``).
     """
-    owner = exec_uid if exec_uid is not None and hasattr(os, "getuid") and os.getuid() == 0 else None
-    folder, path = exec_folders.new_folder(exec_folders.scratch_base(shared_data_dir), "exec-", owner=owner)
+    hands_over = hasattr(os, "getuid") and os.getuid() == 0
+    owner = exec_uid if exec_uid is not None and hands_over else None
+    group = exec_gid if exec_gid is not None and hands_over else None
+    folder, path = exec_folders.new_folder(
+        exec_folders.scratch_base(shared_data_dir), "exec-", owner=owner, group=group,
+    )
     folder.close()
     return path
 

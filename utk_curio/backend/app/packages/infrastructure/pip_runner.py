@@ -34,6 +34,11 @@ Design choices:
   with the tree in front of this interpreter, as node code imports them, and
   puts into the tree only what neither holds at a version the requirements
   accept: a package's ``torch>=2.6`` keeps the image's CUDA torch.
+- **pip runs as the account it installs for.** Where each account's node
+  code runs as a system account of its own, pip's runs into an account's
+  trees, and the checks of them, run as that account's, in a block for it
+  (:func:`for_account`), with a HOME and TMPDIR of their own, under the
+  limit on that account's processes its runs share (:func:`_pip_bounds`).
 - **One run at a time per environment.** A pip run that changes this
   interpreter, or a ``--target`` tree, holds that environment's lock across
   threads and backend processes (:func:`_one_run_into`), and an install
@@ -47,6 +52,7 @@ Design choices:
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import hashlib
 import json
 import logging
@@ -81,9 +87,11 @@ _PIP_TIMEOUT_SECONDS = 30 * 60
 
 #: Forbids building from source, so pip only unpacks wheels and no ``setup.py``
 #: runs (#309). Gating decides who may install; this decides what the install is
-#: allowed to execute, which gating cannot touch: ``pip install`` is a plain
-#: subprocess of the backend, so an sdist's build script runs as the backend
-#: user whatever ``CURIO_ISOLATION`` says.
+#: allowed to execute, which gating cannot touch: ``pip install`` is a
+#: subprocess of the backend, outside the sandbox's isolation, so an sdist's
+#: build script runs with no seccomp filter and no memory limit, under the
+#: limits and as the account :func:`_pip_bounds` gives it, whatever
+#: ``CURIO_ISOLATION`` says.
 WHEEL_ONLY_ARG = "--only-binary=:all:"
 
 #: pip's wording when nothing installable was found. A wheel-only attempt that
@@ -126,10 +134,71 @@ def _resolve_exec_gid(user):
         return None
 
 
-def _pip_bounds() -> dict | None:
+class _Block:
+    """A block of :func:`for_account`: *key*, the storage key of the account
+    its runs are for, and *home*, the folder their HOME and TMPDIR name, made
+    at the first run that needs it (:func:`_home_of_the_block`)."""
+
+    __slots__ = ("key", "home")
+
+    def __init__(self, key):
+        self.key = key
+        self.home = None
+
+
+#: The block pip's runs, and the checks of a tree after them, are made in on
+#: this thread (:func:`for_account`); None outside any.
+_FOR_ACCOUNT: contextvars.ContextVar = contextvars.ContextVar("curio_pip_for_account", default=None)
+
+#: True in the block of :func:`checks_must_answer` on this thread.
+_MUST_ANSWER: contextvars.ContextVar = contextvars.ContextVar("curio_pip_checks_must_answer", default=False)
+
+#: :func:`_pip_bounds`' account when none is given: the one of the block
+#: it runs in (:func:`for_account`).
+_THE_BLOCKS = object()
+
+
+def _system_account_of(account: Optional[str]) -> Optional[int]:
+    """The system account pip runs as for *account*, a storage key, where
+    each account runs as a system account of its own: node code runs
+    confined (``exec_folders.confined_uid``), as the backend's media folders
+    decide it (``media_dirs.account_uid_of``). Its uid
+    (``accounts.uid_of``), or ``accounts.NO_ACCOUNT`` for a run no account
+    asked for or whose key names none, as a read that names no account runs.
+    None anywhere else."""
+    from utk_curio.sandbox.isolation import accounts, exec_folders
+
+    if exec_folders.confined_uid() is None:
+        return None
+    try:
+        return accounts.uid_of(account)
+    except accounts.NotAnAccount:
+        return accounts.NO_ACCOUNT
+
+
+def _account_processes() -> int:
+    """How many processes and threads the runs of one account may have at
+    once, together: the ``nproc`` of the sandbox's runs
+    (``runner.IsolationConfig``, ``CURIO_EXEC_NPROC``), the limit an
+    isolated child of the account and its JavaScript run's Node start
+    under too."""
+    from utk_curio.sandbox.isolation import runner as sandbox_runner
+
+    return int(sandbox_runner.IsolationConfig.from_environment().limits["nproc"])
+
+
+def _pip_bounds(account=_THE_BLOCKS) -> dict | None:
     """The limits a pip run starts under, and the account it drops to.
 
     Returns ``None`` off POSIX, where there are no rlimits and no uid to drop to.
+
+    Where each account runs as a system account of its own
+    (:func:`_system_account_of`), a run for *account*, the storage key of the
+    account it is for (by default the one of its block, :func:`for_account`),
+    drops to that account's, with no other group, under the limit on that
+    account's processes, which its runs share (:func:`_account_processes`),
+    set before the drop as Node's exec wrapper sets it. Anywhere else it
+    drops to the execution account where one is configured.
 
     A local launch configures no execution user, which is not a failure: there
     is no lesser account to become, and refusing to install without one would
@@ -140,13 +209,21 @@ def _pip_bounds() -> dict | None:
 
     import resource
 
-    user = (os.environ.get("CURIO_EXEC_USER") or "").strip()
-    uid = _resolve_exec_uid(user)
-    gid = _resolve_exec_gid(user)
+    if account is _THE_BLOCKS:
+        block = _FOR_ACCOUNT.get()
+        account = block.key if block is not None else None
     bounds: dict = {"rlimits": [
         [resource.RLIMIT_CPU, _BUILD_CPU_SECONDS],
         [resource.RLIMIT_FSIZE, _BUILD_MAX_FILE_BYTES],
     ]}
+    uid = _system_account_of(account)
+    if uid is not None:
+        bounds["rlimits"].append([resource.RLIMIT_NPROC, _account_processes()])
+        bounds["drop"] = [uid, uid]
+        return bounds
+    user = (os.environ.get("CURIO_EXEC_USER") or "").strip()
+    uid = _resolve_exec_uid(user)
+    gid = _resolve_exec_gid(user)
     if uid is not None and gid is not None:
         bounds["drop"] = [uid, gid]
     return bounds
@@ -163,16 +240,61 @@ def _bounded(cmd: list[str]) -> list[str]:
 
 
 def _node_code_env() -> dict[str, str] | None:
-    """Where node code runs confined as an execution account
+    """Where node code runs confined
     (``exec_folders.confined_uid``), node code's environment
     (``node_code_environment.for_node_code``), which pip and the check after
     it start with there; None anywhere else, where they start with this
-    process's own."""
-    from utk_curio.sandbox.isolation import exec_folders
+    process's own.
+
+    Where they run as the system account of an account
+    (:func:`_home_of_the_block`), HOME and TMPDIR are a folder of theirs,
+    and USER and LOGNAME name that account (``accounts.run_environment``);
+    pip keeps no cache there, as it keeps none where its HOME is not its own
+    to write."""
+    from utk_curio.sandbox.isolation import accounts, exec_folders
 
     if exec_folders.confined_uid() is None:
         return None
-    return node_code_environment.for_node_code(os.environ)
+    env = node_code_environment.for_node_code(os.environ)
+    home = _home_of_the_block()
+    if home is not None:
+        env.update(accounts.run_environment(home[0], home[1]))
+        env["PIP_NO_CACHE_DIR"] = "1"
+    return env
+
+
+def _home_of_the_block() -> Optional[tuple[int, str]]:
+    """``(uid, folder)``: the system account pip's runs in this thread's
+    block run as (:func:`for_account`), where they run as one that is not
+    this process's (:func:`_pip_account`), and the folder their HOME and
+    TMPDIR name: a new folder of that account's (``exec_folders.pip_folder``),
+    never the one pip installs into, made at the block's first run and
+    removed when the block ends. None anywhere else."""
+    block = _FOR_ACCOUNT.get()
+    if block is None or _system_account_of(block.key) is None:
+        return None
+    drop = _pip_account(block.key)
+    if drop is None:
+        return None
+    if block.home is None:
+        folder, block.home = _pip_folder(drop[0], drop[1])
+        folder.close()
+    return drop[0], block.home
+
+
+def _pip_folder(owner: int, group: int):
+    """``(folder, path)``: a new folder of pip's for the account *owner* and
+    *group* (``exec_folders.pip_folder``). One that cannot be made, as where
+    a folder on the way to it is one node code could change, is a pip that
+    cannot run: :class:`PipInstallError`, which says why."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    from .backend_runtime import shared_data_dir
+
+    try:
+        return exec_folders.pip_folder(shared_data_dir(), owner=owner, group=group)
+    except OSError as exc:
+        raise PipInstallError(f"pip's own folder could not be made: {exc}") from exc
 
 
 def _as_node_code(cmd: list[str], *, in_front: str | None = None,
@@ -182,11 +304,16 @@ def _as_node_code(cmd: list[str], *, in_front: str | None = None,
     the import check after it; *in_front* is a tree that goes first on its
     ``PYTHONPATH``.
 
-    Where node code runs confined as an execution account
-    (``exec_folders.confined_uid``), each starts as node code does: bounded
-    and as that account (:func:`_bounded`), with node code's environment
-    (:func:`_node_code_env`). Anywhere else each starts as before: pip
-    bounded and the import check not, with this process's environment."""
+    Where node code runs confined (``exec_folders.confined_uid``), each
+    starts as the system account of the account it is for
+    (:func:`_system_account_of`), with no other group, under limits on its
+    CPU time, on the size of a file it writes and on the processes of that
+    account, which the account's runs share (:func:`_pip_bounds`), with node
+    code's environment (:func:`_node_code_env`); no seccomp filter and no
+    memory limit apply to it. Anywhere else pip starts under the limits on
+    CPU time and file size, as the execution account where one is configured
+    and this process can switch to it, and the import check under none, each
+    with this process's environment."""
     node_env = _node_code_env()
     args = _bounded(cmd) if pip or node_env is not None else list(cmd)
     if in_front is None:
@@ -197,14 +324,64 @@ def _as_node_code(cmd: list[str], *, in_front: str | None = None,
     return args, env
 
 
-def _pip_account() -> tuple[int, int] | None:
-    """``(uid, gid)`` of the account pip runs as when it is not this
-    process's: the execution account :func:`_bounded` drops to, which
+def _pip_account(account=_THE_BLOCKS) -> tuple[int, int] | None:
+    """``(uid, gid)`` of the account pip runs as for *account* when it is
+    not this process's: the account :func:`_bounded` drops to, which
     ``bounded_exec`` does only from root. None when pip runs as this process."""
     if os.name != "posix" or os.getuid() != 0:
         return None
-    drop = (_pip_bounds() or {}).get("drop")
+    drop = (_pip_bounds(account) or {}).get("drop")
     return (int(drop[0]), int(drop[1])) if drop else None
+
+
+@contextlib.contextmanager
+def for_account(user_key: Optional[str]):
+    """pip's runs into a tree, and the checks of a tree, that this block
+    makes on this thread are for the account whose storage key is
+    *user_key*. Where each account runs as a system account of its own
+    (:func:`_system_account_of`), they run as that account's
+    (:func:`_pip_bounds`), with HOME and TMPDIR a folder of theirs, removed
+    when the block ends (:func:`_home_of_the_block`). A block in a block for
+    the same account is that block. Outside any block they are for no
+    account."""
+    block = _FOR_ACCOUNT.get()
+    if block is not None and block.key == user_key:
+        yield
+        return
+    block = _Block(user_key)
+    entered = _FOR_ACCOUNT.set(block)
+    try:
+        yield
+    finally:
+        _FOR_ACCOUNT.reset(entered)
+        if block.home is not None:
+            _remove_pip_folder(block.home)
+
+
+@contextlib.contextmanager
+def checks_must_answer():
+    """In this block, on this thread, a check of a tree never answers
+    nothing for a library it could not check (:func:`import_failures_in`):
+    a check whose probe cannot start or does not end in its time raises
+    ``PipInstallError``, and a library whose own probe gives no answer
+    fails. Before an install, an answer of nothing reads as every library
+    already there."""
+    entered = _MUST_ANSWER.set(True)
+    try:
+        yield
+    finally:
+        _MUST_ANSWER.reset(entered)
+
+
+def _remove_pip_folder(path: str) -> None:
+    """Remove *path*, a folder of pip's (``exec_folders.pip_folder``), by
+    descriptor, following no link; what cannot be removed stays, the
+    account's own folder."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    with contextlib.suppress(OSError):  # what stays is the account's own folder
+        with exec_folders.open_base(os.path.dirname(path), account=exec_folders.confined_uid()) as base:
+            base.remove(os.path.basename(path))
 
 
 def _looks_like_no_wheel(output: str) -> bool:
@@ -742,8 +919,22 @@ def distributions_for_module(module: str) -> list[str]:
 #: shell quoting, and writes ``{distribution: reason}`` for the failures.
 #: ``BaseException`` because a broken extension is not restricted to raising
 #: ``Exception`` — some abort with ``SystemExit`` on import.
+#: Its first lines take a copy of its stdout for its answer, then send its
+#: stdout, the descriptor and ``sys.stdout``, to its stderr: a library that
+#: writes to its stdout as it imports, a banner it prints or a native part's
+#: write to descriptor 1, gets its verdict, not named when it imports and
+#: named with its error when it then fails (``test_pip_runner.py``'s
+#: ``test_a_library_that_writes_as_it_imports_gets_its_verdict``). A library
+#: that closes the probe's descriptors above 2 as it imports closes that copy
+#: too, and leaves the probe no answer. A ``sitecustomize`` or
+#: ``usercustomize`` module runs as the interpreter starts, before those
+#: lines, and one that writes to descriptor 1 unbuffered spoils the answer.
 _PROBE_SRC = """
-import importlib, json, sys
+import os, sys
+answer = os.fdopen(os.dup(1), "w")
+os.dup2(2, 1)
+sys.stdout = sys.stderr
+import importlib, json
 mapping = json.load(sys.stdin)
 out = {}
 for dist, module in mapping.items():
@@ -751,7 +942,8 @@ for dist, module in mapping.items():
         importlib.import_module(module)
     except BaseException as exc:
         out[dist] = "{}: {}".format(type(exc).__name__, exc)
-print(json.dumps(out))
+answer.write(json.dumps(out))
+answer.close()
 """
 
 
@@ -868,9 +1060,22 @@ def import_failures(deps: Iterable[str]) -> dict[str, str]:
 #: ``installed_version`` would answer "not installed" for every one of them and
 #: invent a failure that isn't there. The module-name rule mirrors
 #: :func:`_module_for_distribution`; the one constant they share is passed in
-#: rather than restated.
+#: rather than restated. Its first lines take a copy of its stdout for its
+#: answer, then send its stdout, the descriptor and ``sys.stdout``, to its
+#: stderr: a library in the tree that writes to its stdout as it imports, a
+#: banner it prints or a native part's write to descriptor 1, gets its
+#: verdict (the tests :func:`import_failures_in` names). A library that
+#: closes the probe's descriptors above 2 as it imports closes that copy
+#: too, and leaves the probe no answer. The tree is first on the probe's
+#: path (:func:`_as_node_code`), so a ``sitecustomize`` or ``usercustomize``
+#: module in it runs as the interpreter starts, before those lines, and one
+#: that writes to descriptor 1 unbuffered spoils the answer.
 _TARGET_PROBE_SRC = """
-import importlib, json, re, sys
+import os, sys
+answer = os.fdopen(os.dup(1), "w")
+os.dup2(2, 1)
+sys.stdout = sys.stderr
+import importlib, json, re
 from importlib.metadata import PackageNotFoundError, packages_distributions, version
 
 payload = json.load(sys.stdin)
@@ -906,7 +1111,8 @@ for name in names:
         importlib.import_module(module)
     except BaseException as exc:
         out[name] = "{}: {}".format(type(exc).__name__, exc)
-print(json.dumps(out))
+answer.write(json.dumps(out))
+answer.close()
 """
 
 
@@ -924,7 +1130,25 @@ def import_failures_in(deps: Iterable[str], search_path: str,
     rebuilds, so a repair can land without the version moving, and the answer is
     wanted once per install — after a pip run that already cost seconds.
 
-    Empty on a probe that cannot run: "no answer" is never "all fine".
+    A library whose probe gives no answer is left out, a failure never made
+    up. In the block of :func:`checks_must_answer`, where an answer of
+    nothing reads as every library there, a probe that cannot start or does
+    not end in its time raises ``PipInstallError`` instead, and a library
+    whose own probe gives no answer fails, "its check gave no answer". A
+    probe answers what it finds, ``{}`` when each library imports
+    (``test_pip_runner.py``'s
+    ``test_where_checks_must_answer_a_probe_that_runs_answers_for_each_library``),
+    unless a library closes the probe's descriptors above 2 as it imports,
+    which leaves its batch, and its own probe, no answer, or a
+    ``sitecustomize`` or ``usercustomize`` module in the tree writes to
+    descriptor 1 unbuffered as the interpreter starts, which spoils the
+    answer. A library that writes to its stdout as it imports, which goes
+    to the probe's stderr (:data:`_TARGET_PROBE_SRC`), gets its verdict: it
+    is not handed to pip when it imports, and it is named after an install
+    when it then fails (``test_user_node_envs.py``'s
+    ``test_a_library_that_writes_as_it_imports_and_imports_is_not_handed_to_pip``
+    and
+    ``test_a_library_that_writes_as_it_imports_then_fails_is_named_after_an_install``).
     """
     names = sorted({d for d in deps})
     if not names or not search_path:
@@ -937,10 +1161,16 @@ def import_failures_in(deps: Iterable[str], search_path: str,
     # whole batch's stdout with it, and without this one such dep turns every
     # OTHER dep's verdict into silence — which the caller reads as "all fine".
     failures: dict[str, str] = {}
+    must_answer = _MUST_ANSWER.get()
     for name in names:
         one = _run_target_probe([name], search_path, interpreter)
         if one:
             failures.update(one)
+        elif one is None and must_answer:
+            # Before an install, no answer would read as the library there:
+            # it goes to pip, which leaves out what the tree or the image
+            # holds.
+            failures[name] = "its check gave no answer"
     return failures
 
 
@@ -950,11 +1180,27 @@ def _run_target_probe(names, search_path,
 
     None means "no answer", never "all fine" — same contract as
     :func:`_run_probe`, so the caller can fall back rather than report a clean
-    bill of health it did not earn.
+    bill of health it did not earn: the probe cannot start, does not end in
+    its time, exits with a code other than 0, as where its start as the
+    account it is for is refused before it runs (``bounded_exec``, exit
+    126) or a library closes the probe's descriptors above 2 as it imports,
+    prints nothing, or prints what is not JSON. Otherwise it answers the
+    probe's verdicts, ``{}`` when each library imports: the probe writes
+    them to a copy of its stdout its first lines take, and a library's
+    writes to its stdout as it imports go to its stderr (the tests
+    :func:`import_failures_in` names); a ``sitecustomize`` or
+    ``usercustomize`` module in the tree runs before those lines, and one
+    that writes to descriptor 1 unbuffered spoils the answer
+    (:data:`_TARGET_PROBE_SRC`). In the block of
+    :func:`checks_must_answer`, a probe that cannot start or does not end in
+    its time raises ``PipInstallError`` instead, and
+    :func:`import_failures_in` counts a library whose own probe gave no
+    answer as one that fails.
 
-    Where node code runs confined as an execution account
+    Where node code runs confined
     (``exec_folders.confined_uid``), the check runs as node code does:
-    started as pip is, as that account, with node code's environment
+    started as pip is, as the system account of the account it is for
+    (:func:`for_account`), with node code's environment
     (:func:`_as_node_code`). Anywhere else it runs as this process, with
     this process's environment.
     """
@@ -987,6 +1233,8 @@ def _run_target_probe(names, search_path,
         )
     except (subprocess.TimeoutExpired, OSError) as exc:
         log.warning("overlay import probe for %s failed to run: %s", names, exc)
+        if _MUST_ANSWER.get():
+            raise PipInstallError(f"the check of {', '.join(names)} could not run: {exc}") from exc
         return None
     if proc.returncode != 0 or not (proc.stdout or "").strip():
         log.warning(
@@ -1051,11 +1299,21 @@ def install_python_deps(
 
     Holds this interpreter's lock (:func:`_one_run_into`), and decides what
     to install inside it: a library another process's run installed while
-    this one waited is skipped.
+    this one waited is skipped. An ``OSError`` of taking the lock, as one
+    where the lock's file opens (``file_locks.interprocess_lock``), fails
+    the install as pip failing does, :class:`PipInstallError`, which says
+    why: a build's Apply then puts back the prior version
+    (``test_build_promotion.py``'s
+    ``test_an_interpreter_whose_lock_cannot_be_taken_restores_the_prior_version``).
+    What the install itself raises goes on as it is.
     """
     if not deps:
         return InstallReport(installed=[], skipped=[])
-    with _one_run_into():
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(_one_run_into())
+        except OSError as exc:
+            raise PipInstallError(f"this interpreter's libraries could not be locked: {exc}") from exc
         return _install_python_deps(deps, on_line)
 
 
@@ -1168,10 +1426,12 @@ def install_python_deps_to_target(
     are one tree that the libraries dialog and a package's install both
     change, perhaps in two backend processes.
 
-    Where pip runs as the execution account (:func:`_pip_account`), the
-    target is not that account's to write: an account's node libraries
-    belong to this process, so the nodes that import them cannot rewrite
-    them (``backend_runtime.user_node_overlay_dir``), and a package's handler
+    Where pip runs as an account that is not this process's
+    (:func:`_pip_account`): the system account of the account the install
+    is for (:func:`for_account`), or the execution account, the target is not
+    that account's to write: an account's node libraries belong to this
+    process, so the nodes that import them cannot rewrite them
+    (``backend_runtime.user_node_overlay_dir``), and a package's handler
     overlay sits in the account's own 0700 store. pip then installs into a
     folder the account owns, and this process moves what it installed into
     *target_dir* and makes it its own (:func:`_install_into`).
@@ -1196,13 +1456,15 @@ def _install_into(
     """:func:`_install_to_target` into *target_dir*, for
     :func:`install_python_deps_to_target`, which holds the tree's lock.
 
-    Where pip runs as the execution account (:func:`_pip_account`), it
-    installs into a new folder of that account's (``exec_folders.pip_folder``):
-    where node code runs confined, in ``exec-scratch``, beside the shared
-    data folder (``backend_runtime.shared_data_dir``), where the accounts'
-    work folders are, on the filesystem of the trees it installs for; in the
-    system's temporary folder anywhere else. What it put there is then moved
-    into *target_dir* and made this process's own, with no write for group or
+    Where pip runs as an account that is not this process's
+    (:func:`_pip_account`), the system account of the account it is for or
+    the execution account, it installs into a new folder of that account's
+    (``exec_folders.pip_folder``): where node code runs confined, in
+    ``exec-scratch``, beside the shared data folder
+    (``backend_runtime.shared_data_dir``), where the accounts' work folders
+    are, on the filesystem of the trees it installs for; in the system's
+    temporary folder anywhere else. What it put there is then moved into
+    *target_dir* and made this process's own, with no write for group or
     others, by descriptor, following no link (``exec_folders.take_tree``): an
     item *target_dir* already holds stays as it is, as pip's own ``--target``
     leaves it, since pip replaces one only with ``--upgrade``, which Curio
@@ -1214,9 +1476,7 @@ def _install_into(
         return _install_to_target(deps, target_dir, on_line, no_deps=no_deps)
     from utk_curio.sandbox.isolation import exec_folders
 
-    from .backend_runtime import shared_data_dir
-
-    folder, staging = exec_folders.pip_folder(shared_data_dir(), owner=account[0], group=account[1])
+    folder, staging = _pip_folder(account[0], account[1])
     try:
         with folder:
             report = _install_to_target(deps, staging, on_line, no_deps=no_deps)
@@ -1225,9 +1485,7 @@ def _install_into(
                             os.path.join(target_dir, name))
         return report
     finally:
-        with contextlib.suppress(OSError):  # what stays is the account's own folder
-            with exec_folders.open_base(os.path.dirname(staging), account=exec_folders.confined_uid()) as base:
-                base.remove(os.path.basename(staging))
+        _remove_pip_folder(staging)
 
 
 def _install_in_front(
@@ -1329,8 +1587,8 @@ def _install_to_target(
 
     # Wheels first, so no setup.py runs at all in the common case (#309). A
     # dependency with no wheel for this platform still has to install, so a
-    # wheel-only miss falls back to a build - bounded, and unprivileged where an
-    # execution user exists.
+    # wheel-only miss falls back to a build - bounded, and as the account pip
+    # drops to where it drops to one (_pip_bounds).
     cmd = [*base, WHEEL_ONLY_ARG, *specs]
     log.info("Running %s", " ".join(cmd))
     args, env = _as_node_code(cmd)
@@ -1365,7 +1623,7 @@ def _install_to_target(
                 log.warning(
                     "No wheel for %s; rebuilding from source. An sdist's "
                     "setup.py executes, so this runs bounded and as the "
-                    "execution user where one is configured.", sorted(deps),
+                    "account pip drops to, where it drops to one.", sorted(deps),
                 )
                 return _install_to_target_allowing_builds(
                     base, specs, deps, on_line=on_line,
@@ -1388,8 +1646,8 @@ def _install_to_target(
         if _looks_like_no_wheel(tail):
             log.warning(
                 "No wheel for %s; rebuilding from source. An sdist's setup.py "
-                "executes, so this runs bounded and as the execution user "
-                "where one is configured.", sorted(deps),
+                "executes, so this runs bounded and as the account pip drops "
+                "to, where it drops to one.", sorted(deps),
             )
             return _install_to_target_allowing_builds(base, specs, deps)
         raise PipInstallError(
@@ -1408,8 +1666,10 @@ def _install_to_target_allowing_builds(base, specs, deps, *, on_line=None):
     situation, not an attack.
 
     The build runs through :func:`_bounded`, so it is bounded by rlimits
-    and runs as the execution user when one is configured and the backend is
-    root. That is the whole of the containment: it is a uid boundary, not a
+    and, when the backend is root, runs as the account :func:`_pip_bounds`
+    drops to: the system account of the account it is for, where each
+    account runs as one of its own, else the execution user when one is
+    configured. That is the whole of the containment: it is a uid boundary, not a
     sandbox, and it does not stop a malicious setup.py from using the network.
     """
     cmd = [*base, *specs]

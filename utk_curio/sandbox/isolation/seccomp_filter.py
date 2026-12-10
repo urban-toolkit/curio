@@ -18,12 +18,13 @@ and a process group of its own; the wrapper installs the filter and execs
 Node, which keeps its pid, so Node leads them, and nothing it starts can
 leave them.
 
-Both drop to the execution account the same way too (:func:`drop_privileges`):
-an isolated child after its filter, and the wrapper, when it is given the
-account's ids, after Node's filter and before its exec. So under fork
-isolation with an execution account, Node and every process it starts run as
-the account an isolated child runs as, and where the drop fails, Node never
-starts.
+Both drop to the system account of the account a run is for the same way
+too (:func:`drop_privileges`, ``accounts.py``): an isolated child after its
+filter, and the wrapper, when it is given the account's ids and groups,
+after Node's filter and before its exec. So under fork isolation with an
+execution account, Node and every process it starts run as the system
+account an isolated child of the same account runs as, and where the drop
+fails, Node never starts.
 
 Both import ``pyseccomp`` through :func:`import_pyseccomp`, which finds libc
 and libseccomp by soname, with neither ``ctypes.util`` nor a process: the
@@ -66,6 +67,19 @@ REQUIRED = "--required"
 
 #: The wrapper's flag for the account a run drops to, ``--user UID:GID``.
 USER = "--user"
+
+#: The wrapper's flag for the supplementary groups that account keeps,
+#: ``--groups GID,GID``.
+GROUPS = "--groups"
+
+#: The wrapper's flag for the processes and threads that account's runs may
+#: have at once, ``--nproc N`` (``RLIMIT_NPROC``, which counts them by uid).
+NPROC = "--nproc"
+
+#: The mask a process that drops runs under, the isolated child
+#: (``child._live_as_the_account``) and a JavaScript run's Node alike: what
+#: it makes is its account's alone.
+ACCOUNT_UMASK = 0o077
 
 #: Signals Python ignores when it starts. An ignored signal stays ignored
 #: across ``exec``, so the wrapper puts them back to their defaults first, as
@@ -187,10 +201,11 @@ def denying(seccomp, names):
     return filter_
 
 
-def drop_privileges(uid, gid):
-    """Become *uid* and *gid* for good, with no supplementary group: the
-    isolated child's drop (``child._drop_privileges``), and the exec
-    wrapper's, before it execs Node. An id that is None is not changed.
+def drop_privileges(uid, gid, groups=()):
+    """Become *uid* and *gid* for good, with the supplementary *groups* and
+    no other: the isolated child's drop (``child._drop_privileges``), and
+    the exec wrapper's, before it execs Node. An id that is None is not
+    changed.
 
     Groups first: ``setgroups`` and ``setgid`` need the privilege that
     ``setuid`` gives away, so the uid first would leave the process in root's
@@ -198,32 +213,38 @@ def drop_privileges(uid, gid):
     ids at once, and each of them is checked, with the group list. Raises
     OSError when the kernel refuses a call, or when one did not take.
     """
+    groups = sorted({int(group) for group in groups or ()})
     if gid is not None:
-        os.setgroups([])
+        os.setgroups(groups)
         os.setgid(gid)
     if uid is not None:
         os.setuid(uid)
-    took = (gid is None or (os.getresgid() == (gid,) * 3 and not os.getgroups())) and (
+    took = (gid is None or (os.getresgid() == (gid,) * 3 and sorted(set(os.getgroups())) == groups)) and (
         uid is None or os.getresuid() == (uid,) * 3
     )
     if not took:
         raise OSError(
-            f"the drop to uid {uid} and gid {gid} did not take: uids {os.getresuid()}, "
+            f"the drop to uid {uid}, gid {gid} and groups {groups} did not take: uids {os.getresuid()}, "
             f"gids {os.getresgid()}, groups {os.getgroups()}"
         )
 
 
-def exec_command(argv, *, required, user=None):
+def exec_command(argv, *, required, user=None, groups=(), nproc=None):
     """The command that runs *argv*, its first item a path, through this
     file's exec wrapper, which denies :data:`NODE_CODE_DENIED` to it and to
     every process it starts. With *required*, a wrapper that cannot install
     the filter fails; without it, the wrapper then runs *argv* unfiltered.
-    With *user*, ``(uid, gid)``, the wrapper then drops to those ids as an
-    isolated child does, and fails when it cannot, whatever *required* says."""
+    With *user*, ``(uid, gid)``, the wrapper then drops to those ids with
+    the supplementary *groups* and no other, as an isolated child does,
+    under :data:`ACCOUNT_UMASK` and at most *nproc* processes of that uid
+    when it is given, and fails when it cannot, whatever *required* says."""
+    dropped = user is not None
     return [
         sys.executable, "-P", os.path.abspath(__file__),
         *([REQUIRED] if required else []),
-        *([USER, f"{user[0]}:{user[1]}"] if user is not None else []),
+        *([USER, f"{user[0]}:{user[1]}"] if dropped else []),
+        *([GROUPS, ",".join(str(int(group)) for group in groups)] if dropped and groups else []),
+        *([NPROC, str(int(nproc))] if dropped and nproc is not None else []),
         "--", *argv,
     ]
 
@@ -237,24 +258,33 @@ def _install_node_filter():
 
 
 def main(args):
-    """The exec wrapper: ``[--required] [--user UID:GID] -- <path> <arguments>``.
+    """The exec wrapper:
+    ``[--required] [--user UID:GID [--groups GID,GID] [--nproc N]] -- <path> <arguments>``.
 
-    It installs the filter, then with ``--user`` drops to that uid and gid,
-    the isolated child's order (``child.confine``), then execs *path* with
-    *path* and *arguments* as its argv. When the filter cannot be installed,
-    it fails with one line on stderr under ``--required``, and otherwise goes
-    on without it, writing nothing: its stderr is the run's, which the run's
-    user reads. When the drop fails, it fails with one line whatever
-    ``--required`` says, so *path* never runs as the wrapper's own account in
-    the execution account's place. It looks no account up: it is given the
-    numbers.
+    It installs the filter, then with ``--user`` sets :data:`ACCOUNT_UMASK`
+    and, with ``--nproc``, the limit on the processes of that uid, and drops
+    to that uid and gid, with the supplementary groups ``--groups`` names
+    and no other, the isolated child's order (``child.confine``), then
+    execs *path* with *path* and *arguments* as its argv. When the filter
+    cannot be installed, it fails with one line on stderr under
+    ``--required``, and otherwise goes on without it, writing nothing: its
+    stderr is the run's, which the run's user reads. When the drop fails, it
+    fails with one line whatever ``--required`` says, so *path* never runs
+    as the wrapper's own account in the place of the account it is given.
+    It looks no account up: it is given the numbers.
     """
-    required, user = False, None
-    while args[:1] in ([REQUIRED], [USER]):
+    required, user, groups, nproc = False, None, "", None
+    while args[:1] in ([REQUIRED], [USER], [GROUPS], [NPROC]):
         if args[0] == REQUIRED:
             required, args = True, args[1:]
+            continue
+        flag, given, args = args[0], (args[1] if len(args) > 1 else ""), args[2:]
+        if flag == USER:
+            user = given
+        elif flag == GROUPS:
+            groups = given
         else:
-            user, args = (args[1] if len(args) > 1 else ""), args[2:]
+            nproc = given
     if args[:1] == ["--"]:
         args = args[1:]
     try:
@@ -271,15 +301,23 @@ def main(args):
     if user is not None:
         try:
             uid, gid = (int(part) for part in user.split(":"))
+            supplementary = [int(group) for group in groups.split(",") if group]
             # Set with the filter; again here for a run whose filter was not
             # required and could not be installed.
             set_no_new_privs()
-            drop_privileges(uid, gid)
+            os.umask(ACCOUNT_UMASK)
+            if nproc is not None:
+                import resource
+
+                # Counted by the real uid, so the limit is that account's
+                # runs' together: an isolated child of it runs under the same.
+                resource.setrlimit(resource.RLIMIT_NPROC, (int(nproc), int(nproc)))
+            drop_privileges(uid, gid, supplementary)
         except Exception as exc:  # noqa: BLE001 - any failure means no drop
             os.write(2, (
                 f"Curio did not start {os.path.basename(args[0])}: it could not drop to the "
-                f"execution account's uid and gid {user} ({type(exc).__name__}: {exc}), and "
-                f"a JavaScript node never runs as the sandbox's own account in its place.\n"
+                f"uid and gid {user} of the account it runs for ({type(exc).__name__}: {exc}), "
+                f"and a JavaScript node never runs as the sandbox's own account in its place.\n"
             ).encode("utf-8", "replace"))
             return 1
     for name in _IGNORED_BY_PYTHON:

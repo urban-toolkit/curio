@@ -61,6 +61,7 @@ from utk_curio.sandbox.util.parsers import (
     shape_saved_paths,
     stored_table_levels,
 )
+from utk_curio.sandbox import reads as _own_reads
 from utk_curio.sandbox.reads import geo_open
 from utk_curio.sandbox.reads.geo_open import ReadInAChild
 from utk_curio.sandbox.util import envelopes
@@ -302,12 +303,13 @@ def monitor():
 def get_artifact():
     """A stored value's envelope, as JSON, or its table as Arrow.
 
-    A value that holds a raster or a bundle is read in a process of its own
-    when this sandbox's isolation is on (``reads/geo_open.py``), and its
-    envelope is the one that read writes (:func:`_envelope_read_in_a_child`).
-    A hosted instance whose isolated runner cannot start answers 503
-    ``runner-unavailable`` instead, as does any sandbox whose zygote exited
-    and cannot start again.
+    A value that holds a raster, a bundle or a geo table, and the JSON of a
+    node's list or dict, is read in a process of its own when this
+    sandbox's isolation is on (``reads/geo_open.py``), and its envelope is
+    the one that read writes (:func:`_envelope_read_in_a_child`); a geo
+    table asked for by its first ``maxRows`` rows is read no further. A hosted instance whose isolated
+    runner cannot start answers 503 ``runner-unavailable`` instead, as does
+    any sandbox whose zygote exited and cannot start again.
     """
     import traceback as _tb
 
@@ -334,7 +336,7 @@ def get_artifact():
         except ReadInAChild:
             isolation = _read_isolation()
             if isolation is not None:
-                return _envelope_read_in_a_child(art_id, session_id, isolation)
+                return _envelope_read_in_a_child(art_id, session_id, isolation, max_rows)
             # A local launch whose zygote could not be started reads in its
             # own process, as it runs nodes there.
             data, total_rows = _envelope_here(art_id, session_id, max_rows)
@@ -429,18 +431,24 @@ def _envelope_here(art_id, session_id, max_rows):
         return parseOutput(raw, stored_levels), total_rows
 
 
-def _envelope_read_in_a_child(art_id, session_id, isolation):
-    """``/get``'s answer for a stored value that holds a raster or a bundle,
-    read in a process of its own (``reads.read``, ``artifact.envelope``):
-    the envelope that read wrote, streamed from its folder. A read that
-    answered with a refusal is answered with it."""
+def _envelope_read_in_a_child(art_id, session_id, isolation, max_rows=None):
+    """``/get``'s answer for a stored value that holds a raster, a bundle, a
+    geo table or a node's JSON, read in a process of its own (``reads.read``,
+    ``artifact.envelope``), as the account the request names
+    (:func:`_read_for`): the envelope that read wrote, streamed from its
+    folder, a geo table's first *max_rows* rows when it is given, read no
+    further. A read that answered with a refusal is answered with it, and
+    one whose process was stopped, over its memory budget among others,
+    500 ``read-stopped`` in the words that say why (``reads.ReadStopped``)."""
     from utk_curio.sandbox import reads
 
     try:
         result = reads.read(
             "artifact.envelope",
-            [reads.artifact(art_id, session_id=session_id, saved_path=request.args.get('savedPath') or None)],
-            {"filename": art_id}, isolation=isolation,
+            [reads.artifact(
+                art_id, session_id=session_id, saved_path=request.args.get('savedPath') or None, rows=max_rows,
+            )],
+            {"filename": art_id}, isolation=isolation, **_read_for(),
         )
     except reads.ReadRefused as refused:
         return jsonify({
@@ -448,7 +456,18 @@ def _envelope_read_in_a_child(art_id, session_id, isolation):
             'message': str(refused),
             'fileName': art_id,
         }), refused.status
+    except reads.ReadStopped as stopped:
+        return _read_stopped(stopped, '/get', art_id)
     return _streamed(result, reads.ENVELOPE_FILE, mimetype=app.json.mimetype)
+
+
+def _read_stopped(stopped, route, art_id):
+    """The answer of *route* to a read of *art_id* whose process was stopped
+    (``reads.ReadStopped``): 500 ``read-stopped`` in its words, which the
+    backend relays. An expected stop, so the log gets a line, not a
+    traceback."""
+    print(f"[sandbox {route}] read stopped  fileName={art_id}: {stopped}", file=sys.__stderr__, flush=True)
+    return jsonify({'error': 'read-stopped', 'message': str(stopped), 'meta': None, 'fileName': art_id}), 500
 
 
 def _streamed(result, name, *, mimetype, headers=None):
@@ -457,8 +476,11 @@ def _streamed(result, name, *, mimetype, headers=None):
     read's folder goes as soon as its file is open, and the file is closed
     when its response ends, read to its end or not
     (``sent_files.folder_removed_once_open``). A file the read did not make,
-    or that cannot be opened, is answered 500 ``read-failed``, and the folder
-    goes at once."""
+    or that cannot be opened, is answered 500 ``read-failed``, and one that
+    cannot be opened now (``reads.CANNOT_OPEN_NOW``: out of open files among
+    the reasons), 503 ``runner-unavailable``, as a read that cannot be made
+    now is: it says nothing of the file. Either way the folder goes at
+    once."""
     from utk_curio.common.sent_files import folder_removed_once_open
     from utk_curio.sandbox import reads
 
@@ -470,6 +492,9 @@ def _streamed(result, name, *, mimetype, headers=None):
         except reads.ReadFailed as failed:
             return jsonify({'error': 'read-failed', 'message': str(failed), 'meta': None}), 500
         except OSError as unopened:
+            if unopened.errno in reads.CANNOT_OPEN_NOW:
+                refused = reads.not_opened_now("What this read made", unopened)
+                return jsonify({'error': refused.code, 'message': str(refused), 'meta': refused.meta}), refused.status
             return jsonify({
                 'error': 'read-failed',
                 'message': f"Could not open what this read made: {unopened.strerror or unopened}",
@@ -508,14 +533,26 @@ def _read_isolation():
     return isolated[1]
 
 
+def _read_for() -> dict:
+    """The account the read the backend asks for is made for, and those
+    whose files it reads for it, as ``reads.read`` takes them: what the
+    request's ``accounts.ACCOUNT_HEADER`` names (``accounts.read_for``),
+    nothing for a read that names none."""
+    from utk_curio.sandbox.isolation import accounts
+
+    user_key, library_keys = accounts.read_for(request.headers.get(accounts.ACCOUNT_HEADER))
+    return {"user_key": user_key, "library_keys": library_keys}
+
+
 def _read(kind, inputs, options, isolation):
     """The read *kind* of *inputs* (``reads.read``): in a process of its own
-    under *isolation*, else in this one, in the launch folder, as
-    :func:`_envelope_here` reads."""
+    under *isolation*, as the account the request names (:func:`_read_for`),
+    else in this one, in the launch folder, as :func:`_envelope_here`
+    reads."""
     from utk_curio.sandbox import reads
 
     if isolation is not None:
-        return reads.read(kind, inputs, options, isolation=isolation)
+        return reads.read(kind, inputs, options, isolation=isolation, **_read_for())
     with chdir_locked(os.environ.get('CURIO_LAUNCH_CWD')):
         return reads.read(kind, inputs, options)
 
@@ -660,11 +697,12 @@ _isolation_lock = __import__('threading').Lock()
 
 
 def _reads_go_to_children():
-    """Whether this sandbox reads rasters and bundles only in processes of
-    their own (``reads/geo_open.py``): while its isolation is on, as
-    resolved, else as its environment asks for it, without starting the
-    zygote for it. A start whose isolation the platform cannot give counts
-    as on, so such a read fails rather than being made here."""
+    """Whether this sandbox makes the reads ``geo_open.IN_A_CHILD`` names
+    only in processes of their own (``reads/geo_open.py``): while its
+    isolation is on, as resolved, else as its environment asks for it,
+    without starting the zygote for it. A start whose isolation the platform
+    cannot give counts as on, so such a read fails rather than being made
+    here."""
     state = _isolation_state
     if state is not None:
         return bool(state)
@@ -681,6 +719,10 @@ def _reads_go_to_children():
 
 
 geo_open.mark_server("sandbox", _reads_go_to_children)
+# The reads this server's own code makes, such as the one that tells the
+# outputs a large stored wrapper names (staging._wrapper_refs), are made as
+# its routes' reads are.
+_own_reads.serve_own_reads_with(_read_isolation)
 
 
 def _isolated_runner():
@@ -1014,9 +1056,10 @@ STORABLE_KINDS = ('dataframe', 'geodataframe')
 def stored_frame(value):
     """The frame *value* holds, ``{dataType, data}`` as a node hands rows on:
     rebuilt as an input layer is (``parsers.parseInput``), with the columns'
-    own types and the coordinate system its FeatureCollection names. Rows
-    that name a system pyproj does not know are read with none, as an input
-    layer's are (``input_layers._frame_of_record``)."""
+    own types and the coordinate system its FeatureCollection names by its
+    authority code (``geo_open.in_authority_crs``). Rows that name a system
+    pyproj does not know are read with none, as an input layer's are
+    (``input_layers._frame_of_record``)."""
     from utk_curio.sandbox.util.input_layers import _crs_named_by
     from utk_curio.sandbox.util.parsers import parseInput
 
@@ -1026,11 +1069,7 @@ def stored_frame(value):
         return frame.infer_objects()
     declared = _crs_named_by(value['data'])
     if declared and frame.crs is None and 'geometry' in frame.columns:
-        try:
-            frame = frame.set_crs(declared)
-        except Exception:  # noqa: BLE001 - a name pyproj does not know
-            # The rows are read with no coordinate system.
-            pass
+        frame = geo_open.in_authority_crs(frame, declared)
     return frame
 
 
@@ -1199,6 +1238,8 @@ def get_raster():
             'message': f'no raster artifact {art_id}',
             'fileName': art_id,
         }), 404
+    except reads.ReadStopped as stopped:
+        return _read_stopped(stopped, '/raster', art_id)
     except Exception as e:
         print(f"[sandbox /raster] failed  fileName={art_id}\n"
               f"{_tb.format_exc()}", file=sys.__stderr__, flush=True)
@@ -1316,6 +1357,11 @@ def exec():
     # user's own: the dataflow owner's, for a run of an editor she invited.
     # Shaped by the isolated path (supervisor.library_keys), which alone uses it.
     library_keys = request.json.get('library_keys') or None
+    # A run of the shared guest account that is a hosted guest's, as the
+    # backend alone decides (exec_collections.visitors_run): the isolated path
+    # runs it as the hosted guests' own system account. Only true counts, as
+    # for /execJs (accounts.hosted_guests_run).
+    visitor = _hosted_guests_run(user_key)
     # dev/116: {name: value} for the code's curio_secret("<name>") calls,
     # resolved by the backend from the user's connection keys. Injected as a
     # callable in both execution modes; never an env var, never staged, never
@@ -1398,6 +1444,7 @@ def exec():
                 input_slots=input_slots, saved_paths=saved_paths, imports_session=imports_session,
                 **({"library_keys": library_keys} if library_keys else {}),
                 **({"model_weights": model_weights} if model_weights else {}),
+                **({"visitor": True} if visitor else {}),
             )
         return execute_code(
             code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,
@@ -1431,6 +1478,16 @@ def exec_js():
     # As /exec takes them: the inputs that are saved or kept outputs of the
     # run's dataflow.
     saved_paths = shape_saved_paths(request.json.get('saved_paths'))
+    # As /exec takes them too: the account the run is for, by its storage
+    # key, and those whose files it reads for it, the dataflow owner's for
+    # a run of an editor she invited. Where each account runs as a system
+    # account of its own, Node runs as this one's, and its input is read
+    # for it (worker.run_js_script, reads.read).
+    user_key = request.json.get('user_key') or None
+    library_keys = request.json.get('library_keys') or None
+    # And a hosted guest's run, as /exec takes it: Node runs as the hosted
+    # guests' own system account, and its input is read for it.
+    visitor = _hosted_guests_run(user_key)
     launch_dir = os.environ.get('CURIO_LAUNCH_CWD', os.getcwd())
 
     print(f"[sandbox /execJs] received  node={node_type}", file=sys.__stderr__, flush=True)
@@ -1438,20 +1495,40 @@ def exec_js():
     metrics.record_dispatch(False)
 
     def run():
-        # An input that holds a raster or a bundle is prepared whole in a
-        # process of its own when this sandbox's isolation is on
-        # (worker._js_inputs_hold_a_raster); any other is read here.
+        # An input that holds a raster, a bundle, a geo table or a node's
+        # JSON is prepared whole in a process of its own when this
+        # sandbox's isolation is on (worker._js_inputs_read_in_a_child);
+        # any other is read here.
         return execute_js_code(
             code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,
             session_id=session_id, save_dataset=bool(save_dataset), input_slots=input_slots,
             saved_paths=saved_paths, read_isolation=_read_isolation,
+            user_key=user_key, library_keys=library_keys, visitor=visitor,
         )
 
     return _reply_when_run('/execJs', node_type, run)
 
 
+def _hosted_guests_run(user_key) -> bool:
+    """Whether the run the request in hand asks for is a hosted guest's,
+    by the one rule ``/exec`` and ``/execJs`` follow
+    (``accounts.hosted_guests_run``): its body's ``visitor``, exactly true,
+    on a run of the shared guest account, *user_key*."""
+    from utk_curio.sandbox.isolation import accounts
+
+    return accounts.hosted_guests_run(request.json.get('visitor'), user_key)
+
+
 #: The reads the backend asks this sandbox for (``backend/app/reads.py``).
-BACKEND_READS = frozenset({"dataset.extent", "bundle.zip"})
+BACKEND_READS = frozenset({
+    "dataset.extent", "bundle.zip", "geo.preview", "json.preview", "parquet.first_rows", "geo.geojson",
+    "import.gpkg", "import.osm_pbf", "import.shapefile", "discovery.combine", "discovery.area",
+})
+#: The reads the backend asks this sandbox for of files it takes open, each
+#: named by its path and the folder it is opened below (:func:`_named_file`):
+#: the picture of a collection's file and what a collection's files say of
+#: themselves.
+HELD_READS = frozenset({"media.thumbnail", "collection.probe"})
 #: The header ``/read`` sends a read's answer in, as JSON, when it answers
 #: with the file the read wrote.
 READ_ANSWER_HEADER = "X-Curio-Read"
@@ -1468,16 +1545,21 @@ def read_for_the_backend():
     Answers ``{json}``, the read's answer, or the file the read wrote,
     streamed, with its answer in the ``X-Curio-Read`` header. A read that
     answered with a refusal is answered with its status and ``{error,
-    message, meta}``; one that ended without a result, 500. A file outside
+    message, meta}``; one that ended without a result, 500 ``read-failed``,
+    or ``read-stopped`` when its process was stopped. A file outside
     the folders a read is made from, or named by a link, is refused, 403,
     and nothing is read; a file that passes is read at the path its check
     found, its folder's links followed (``reads.file_the_backend_names``).
+
+    A read of :data:`HELD_READS` names each file by its path and ``beneath``,
+    the folder it is opened below: the file is opened once, without following
+    a link, and handed to the read (:func:`_named_file`).
     """
     from utk_curio.sandbox import reads
 
     body = request.get_json(silent=True)
     kind = body.get('kind') if isinstance(body, dict) else None
-    if kind not in BACKEND_READS:
+    if kind not in BACKEND_READS | HELD_READS:
         return jsonify({'error': 'unknown-read', 'message': f'there is no read of the kind {kind!r}', 'meta': None}), 400
     files, options = body.get('files'), body.get('options') or {}
     if (not isinstance(files, list) or not isinstance(options, dict) or not all(
@@ -1487,12 +1569,13 @@ def read_for_the_backend():
             'meta': None,
         }), 400
     try:
-        named = [reads.file_the_backend_names(entry['path']) for entry in files]
+        named = [_named_file(kind, entry) for entry in files]
         result = _read(kind, named, options, _read_isolation())
     except reads.ReadRefused as refused:
         return jsonify({'error': refused.code, 'message': str(refused), 'meta': refused.meta}), refused.status
     except reads.ReadFailed as failed:
-        return jsonify({'error': 'read-failed', 'message': str(failed), 'meta': None}), 500
+        stopped = isinstance(failed, reads.ReadStopped)
+        return jsonify({'error': 'read-stopped' if stopped else 'read-failed', 'message': str(failed), 'meta': None}), 500
     except Exception as e:  # noqa: BLE001 - the backend is told what failed
         import traceback as _tb
 
@@ -1505,6 +1588,25 @@ def read_for_the_backend():
     return _streamed(
         result, name, mimetype=result.media_type(name), headers={READ_ANSWER_HEADER: json.dumps(result.json)},
     )
+
+
+def _named_file(kind, entry):
+    """The input of the read *kind* that the backend names by *entry*: for a
+    read of :data:`HELD_READS`, the file at its ``path``, taken open below
+    the folder its ``beneath`` names (``reads.held_file``); for any other,
+    the file at its ``path`` once its check passes
+    (``reads.file_the_backend_names``). An entry that names the other way is
+    refused, 400."""
+    from utk_curio.sandbox import reads
+
+    beneath = entry.get('beneath')
+    if kind in HELD_READS:
+        if not isinstance(beneath, str) or not beneath:
+            raise reads.ReadRefused(400, 'bad-read', 'this read names the folder each of its files is opened below')
+        return reads.held_file(entry['path'], beneath)
+    if beneath is not None:
+        raise reads.ReadRefused(400, 'bad-read', 'this read names its files by their paths alone')
+    return reads.file_the_backend_names(entry['path'])
 
 
 def _no_read_made_here(view):

@@ -326,7 +326,12 @@ def _install_user_node_deps_at_boot(user_key: str, entries) -> None:
     Best-effort per user, unlike the host install below, which exits non-zero.
     One account's unsatisfiable manifest must not stop an instance booting for
     everybody else - the failure belongs to whoever installed that package, and
-    they get a plain ImportError naming it the first time a node runs.
+    they get a plain ImportError naming it the first time a node runs. Nor
+    does a tree that cannot be made (``make_user_node_overlay_dir``), nor any
+    other error of one account's install, as an ``OSError`` of its tree's
+    lock: that account's libraries are left out of the start, with an error
+    in the log that names the account, and the start goes on to the next
+    account (:func:`install_manifest_dependencies`).
 
     The tree is in front of this interpreter, the image's, whose libraries win
     wherever they meet a package's range: a copy an earlier start put in front
@@ -337,7 +342,7 @@ def _install_user_node_deps_at_boot(user_key: str, entries) -> None:
     """
     from utk_curio.backend.app.packages.infrastructure import backend_runtime
     from utk_curio.backend.app.packages.service import give_way_to_the_image, merge_python_deps
-    from utk_curio.backend.app.packages.infrastructure.pip_runner import install_python_deps_to_target
+    from utk_curio.backend.app.packages.infrastructure.pip_runner import for_account, install_python_deps_to_target
     from utk_curio.backend.app.packages.service import PipInstallError
 
     merged, conflicts = merge_python_deps(entries)
@@ -348,8 +353,11 @@ def _install_user_node_deps_at_boot(user_key: str, entries) -> None:
         )
     if not merged:
         return
-    overlay = backend_runtime.user_node_overlay_dir(user_key)
-    overlay.mkdir(parents=True, exist_ok=True)
+    try:
+        overlay = backend_runtime.make_user_node_overlay_dir(user_key)
+    except OSError as exc:
+        log_error(f"[Setup] Could not make the node deps tree of user {user_key}: {exc}")
+        return
     try:
         taken_out = give_way_to_the_image(user_key)
     except (PipInstallError, OSError) as exc:
@@ -367,12 +375,13 @@ def _install_user_node_deps_at_boot(user_key: str, entries) -> None:
         COLOR_BACKEND, 0,
     )
     try:
-        install_python_deps_to_target(
-            merged, str(overlay),
-            on_line=lambda line: log_info(f"[pip] {line}", COLOR_BACKEND, 2),
-            in_front=True,
-        )
-    except PipInstallError as exc:
+        with for_account(user_key):
+            install_python_deps_to_target(
+                merged, str(overlay),
+                on_line=lambda line: log_info(f"[pip] {line}", COLOR_BACKEND, 2),
+                in_front=True,
+            )
+    except Exception as exc:  # noqa: BLE001 - one account's failure, as an OSError of its tree's lock, is logged
         log_error(f"[Setup] Node dep install failed for user {user_key}: {exc}")
 
 
@@ -414,7 +423,10 @@ def install_manifest_dependencies(*, block_on_verify: bool = False) -> None:
     per_pkg, per_user = _walk_manifests()
 
     for user_key, entries in sorted(per_user.items()):
-        _install_user_node_deps_at_boot(user_key, entries)
+        try:
+            _install_user_node_deps_at_boot(user_key, entries)
+        except Exception as exc:  # noqa: BLE001 - one account's error does not stop the start for the others
+            log_error(f"[Setup] Node dep install failed for user {user_key}: {exc}")
 
     if not per_pkg:
         return

@@ -1191,9 +1191,11 @@ def _verify_candidate_parts(parts: list, loop_ctx: dict | None = None) -> None:
     # fetch follows up to MAX_REDIRECTS hops), so the documented bound of
     # MAX_CALLS_PER_RUN bore no relation to what actually went out.
     # dev/114: the budget is the RUN's when a loop context rides along — the
-    # grounding gate's mint-time probes and this pass spend the same four
-    # requests — and every verified row is remembered so a same-run
-    # confirmation grounds its URL without re-spending.
+    # grounding gate's mint-time probes and this pass spend the same budget,
+    # ``budgets.RUN_EGRESS_CALLS`` requests. With a loop context, every row
+    # its first probe verified is remembered (``_verified_urls``), so a
+    # same-run confirmation grounds its URL without re-spending; one verified
+    # when acquire probes it again is not.
     budget = (
         _run_egress_budget(loop_ctx)
         if loop_ctx is not None
@@ -1619,6 +1621,38 @@ def _grounding_catalog(project_id: str, base: dict | None) -> tuple[dict, dict, 
     return by_path, by_id, items is not None, _catalog_reader(project_id)
 
 
+def _grounding_hints(user_key: str, project_id: str, loop_ctx: dict, verified: dict, secrets: dict) -> list[str]:
+    """The corrective routes the gate names in a refusal
+    (``GroundingContext.hints``), in this order: the Data Catalog's search
+    when the run holds it; another agent's search for datasets when the
+    run's agent offers it (:func:`_delegates_discovery`), else a URL
+    verified in this conversation when *verified* holds one; synthetic
+    data; and how to use the run's saved connection keys, six at most
+    (:func:`_grounding_context`)."""
+    hints: list[str] = []
+    if "catalog.search" in (loop_ctx.get("granted") or []):
+        hints.append(agent_text.message("grounding.hint-catalog-search"))
+    if _delegates_discovery(user_key, project_id, loop_ctx.get("manifest")):
+        hints.append(
+            agent_text.message("grounding.hint-discover")
+        )
+    elif verified:
+        hints.append(agent_text.message("grounding.hint-verified-url"))
+    hints.append(
+        agent_text.message("grounding.hint-synthetic")
+    )
+    if secrets:
+        hints.append(
+            agent_text.message(
+                "grounding.hint-connection-key",
+                use_lines="; ".join(
+                ref.use_line for ref in list(secrets.values())[:6]
+            ),
+            )
+        )
+    return hints
+
+
 def _grounding_context(
     user_key: str,
     project_id: str,
@@ -1706,7 +1740,9 @@ def _grounding_context(
                 url, budget=budget, page_budget=pages, headers=headers, params=params,
             )
         result = verify.verify_external_source(url, budget=budget, page_budget=pages)
-        if not result.get("budgetSpent"):  # cut off by its budget, it found nothing of the URL
+        if not (result.get("budgetSpent") or result.get("notMadeNow")):
+            # Cut off by its budget, or its lookup or its connection not made
+            # now, it found nothing of the URL: a later probe asks again.
             cache[url] = result
         if result.get("status") == "verified":
             loop_ctx.setdefault("_verified_urls", {})[url] = result
@@ -1718,27 +1754,7 @@ def _grounding_context(
             verified[url] = result
         return result
 
-    hints: list[str] = []
-    if "catalog.search" in (loop_ctx.get("granted") or []):
-        hints.append(agent_text.message("grounding.hint-catalog-search"))
-    if _delegates_discovery(user_key, project_id, loop_ctx.get("manifest")):
-        hints.append(
-            agent_text.message("grounding.hint-discover")
-        )
-    elif verified:
-        hints.append(agent_text.message("grounding.hint-verified-url"))
-    hints.append(
-        agent_text.message("grounding.hint-synthetic")
-    )
-    if secrets:
-        hints.append(
-            agent_text.message(
-                "grounding.hint-connection-key",
-                use_lines="; ".join(
-                ref.use_line for ref in list(secrets.values())[:6]
-            ),
-            )
-        )
+    hints = _grounding_hints(user_key, project_id, loop_ctx, verified, secrets)
     secret_values = _exec_secrets_resolver(keys)
     ctx = source_grounding.GroundingContext(
         catalog_paths=catalog_paths,

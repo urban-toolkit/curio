@@ -116,9 +116,12 @@ def _relay_sandbox_reply(resp, *, label, file_name, t0, error_prefix=None):
 
 #: The refusals of a read whose words ``/get`` and ``/get-preview`` answer,
 #: by their status and code (``sandbox/app/api.py``): the sandbox could not
-#: run code, or a dict or list output's JSON holds more than the sandbox
-#: reads or cannot be decompressed (``parsers._held_json``).
-RELAYED_REFUSALS = frozenset({(503, 'runner-unavailable'), (400, 'too-large'), (500, 'unreadable')})
+#: run code, a dict or list output's JSON holds more than the sandbox reads
+#: or cannot be decompressed (``parsers._held_json``), or the read's process
+#: was stopped, over its memory budget among others (``reads.ReadStopped``).
+RELAYED_REFUSALS = frozenset({
+    (503, 'runner-unavailable'), (400, 'too-large'), (500, 'unreadable'), (500, 'read-stopped'),
+})
 
 
 def _refusal_in(resp):
@@ -305,6 +308,25 @@ def _read_session(file_name):
     return kept.read_session(getattr(g.user, "id", None), file_name, get_current_token())
 
 
+def signed_in_key():
+    """The storage key of the account signed in to the request in hand, as
+    its node runs name it (``node_exec.exec_user_key``): the account a read
+    it asks for is made for."""
+    from utk_curio.backend.app.execution.node_exec import exec_user_key
+
+    return exec_user_key(getattr(g, "user", None))
+
+
+def signed_in_reader():
+    """The account a read the request in hand asks for is made for: the
+    account signed in (:func:`signed_in_key`), or, for a hosted guest, the
+    hosted guests' own, whose runs made what they read
+    (``exec_collections.read_account``)."""
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
+
+    return read_account(signed_in_key())
+
+
 @bp.route('/get', methods=['GET'])
 @require_auth
 def get_file():
@@ -312,7 +334,7 @@ def get_file():
 
     if not file_name:
         return 'No artifact id specified', 400
-    return relay_artifact(file_name, _read_session(file_name))
+    return relay_artifact(file_name, _read_session(file_name), account=signed_in_reader())
 
 
 def _sandbox_read_params(file_name, session_id, saved_path):
@@ -325,17 +347,21 @@ def _sandbox_read_params(file_name, session_id, saved_path):
     return params
 
 
-def relay_artifact(file_name, session_id, saved_path=None):
+def relay_artifact(file_name, session_id, saved_path=None, *, account=None, owners=()):
     """``/get``: the artifact *file_name*, read by the sandbox under
     *session_id*, as JSON or, when the client asks for it, Arrow. A dashboard
     viewer's read (``runs/viewer_routes.py``) names the session its kept
     output was made in; a dataflow's output route (``projects/routes.py``)
-    names the file a saved output is read from."""
+    names the file a saved output is read from. The read is made for the
+    account *account*, and for the accounts whose files it reads for it,
+    *owners* (``sandbox_client.sandbox_request``)."""
     wants_arrow = request.accept_mimetypes.best == ARROW_IPC_MIME
 
     t0 = time.perf_counter()
     sandbox_kwargs = {
         'params': _sandbox_read_params(file_name, session_id, saved_path),
+        'account': account,
+        'owners': owners,
     }
     if wants_arrow:
         sandbox_kwargs['headers'] = {"Accept": ARROW_IPC_MIME}
@@ -374,18 +400,20 @@ def get_file_preview():
 
     if not file_name:
         return 'No artifact id specified', 400
-    return relay_preview(file_name, _read_session(file_name))
+    return relay_preview(file_name, _read_session(file_name), account=signed_in_reader())
 
 
-def relay_preview(file_name, session_id, saved_path=None):
+def relay_preview(file_name, session_id, saved_path=None, *, account=None, owners=()):
     """``/get-preview``: the first rows of *file_name*, read under *session_id*
-    or from *saved_path*, as ``relay_artifact`` reads."""
+    or from *saved_path*, for *account* and *owners*, as ``relay_artifact``
+    reads."""
     max_rows = 100
     t0 = time.perf_counter()
     resp = _sandbox_call(
         'get', '/get',
         label='/get-preview', timeout=SANDBOX_PREVIEW_TIMEOUT, stream=True,
         params={**_sandbox_read_params(file_name, session_id, saved_path), "maxRows": max_rows},
+        account=account, owners=owners,
     )
     if isinstance(resp, tuple):
         return resp
@@ -408,13 +436,14 @@ def get_raster():
 
     if not file_name:
         return 'No artifact id specified', 400
-    return relay_raster(file_name, _read_session(file_name))
+    return relay_raster(file_name, _read_session(file_name), account=signed_in_reader())
 
 
-def relay_raster(file_name, session_id, saved_path=None):
+def relay_raster(file_name, session_id, saved_path=None, *, account=None, owners=()):
     """``/raster``: the raster *file_name* as GeoTIFF bytes, read under
-    *session_id* or from *saved_path*, as ``relay_artifact`` reads, with the
-    part and size bounds the request asks for."""
+    *session_id* or from *saved_path*, for *account* and *owners*, as
+    ``relay_artifact`` reads, with the part and size bounds the request asks
+    for."""
     params = _sandbox_read_params(file_name, session_id, saved_path)
     for key in ('part', 'maxCells', 'maxSide'):
         value = request.args.get(key)
@@ -424,7 +453,7 @@ def relay_raster(file_name, session_id, saved_path=None):
     resp = _sandbox_call(
         'get', '/raster',
         label='/raster', timeout=SANDBOX_RASTER_TIMEOUT, stream=True,
-        params=params,
+        params=params, account=account, owners=owners,
     )
     if isinstance(resp, tuple):
         return resp
