@@ -584,7 +584,11 @@ export interface DiscoveryAcquireJob {
   dependencies?: { importErrors?: Record<string, string>; dependencyError?: string } | null;
   alreadyPresent: boolean;
   unchanged: boolean;
-  /** A completed image job that kept only some images: "N could not be fetched". */
+  /** What a completed job left out, which its toast says after its sentence
+   *  (`landedToast`), such as the images an image job could not fetch, "1
+   *  could not be fetched" (`test_mapillary.py`), or the layers of a file
+   *  that could not be read
+   *  (`test_a_layer_that_cannot_be_read_is_named_and_adding_the_row_again_reads_the_file_again`). */
   note?: string | null;
   sourceId: string;
   resourceId: string;

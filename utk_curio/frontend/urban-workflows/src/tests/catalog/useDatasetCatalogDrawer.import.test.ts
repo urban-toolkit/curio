@@ -156,6 +156,41 @@ describe("useDatasetCatalogDrawer.onPickImport", () => {
       window.removeEventListener(DATASET_CATALOG_REFRESH_EVENT, refreshSpy);
     },
   );
+
+  // The words and the warning of a Discovery add that left something out
+  // ("a download that kept only some of its files says how many could not
+  // be fetched" in discoveryDownloadToast.test.tsx), from the same function,
+  // landedToast.
+  it.each([
+    ["of several layers", 3, "Registered 3 datasets from chicago.gpkg in the Data Catalog"],
+    ["of one layer", undefined, "Registered chicago.gpkg in the Data Catalog"],
+  ])("names the layers an import left out, after its sentence, as a warning (%s)", async (_case, count, said) => {
+    const note = "the layer lookup could not be read and was left out";
+    mockImportDataset.mockResolvedValueOnce({
+      id: "imported.xchicago",
+      title: "chicago",
+      origin: "imported",
+      format: "parquet",
+      importedDatasetCount: count,
+      layersLeftOut: ["lookup"],
+      note,
+    });
+    const file = new File(["<binary>"], "chicago.gpkg", { type: "application/octet-stream" });
+    const { result } = renderHook(() => useDatasetCatalogDrawer(true));
+
+    await act(async () => {
+      await result.current.onPickImport(file);
+    });
+
+    if (count) {
+      expect(mockShowToast).toHaveBeenCalledWith(`${said}; ${note}.`, "warning");
+    } else {
+      expect(mockShowToast).toHaveBeenCalledWith(`${said}; ${note}.`, "warning", {
+        action: expect.objectContaining({ label: "View details" }),
+      });
+    }
+    expect(mockShowToast).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("useDatasetCatalogDrawer.onInstall (OSM group)", () => {

@@ -82,8 +82,8 @@ def convert_osm_pbf_layers(pbf_bytes: bytes, *, account) -> tuple[list[OsmLayer]
     (``imports.osm_pbf_layers``), is raised as it is. A read the sandbox
     could not be asked for, or whose answer broke off or timed out on its
     way (``sandbox_client.SandboxTransportError``), raises that error with
-    its status, in words that say nothing was imported
-    (``reads.not_imported``).
+    its status, in its words, which say nothing was imported when trying
+    again can help (``reads.not_imported``).
     """
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused

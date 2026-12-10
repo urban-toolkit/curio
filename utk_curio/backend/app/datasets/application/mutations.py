@@ -190,11 +190,6 @@ def remote_provenance(raw: object, file_bytes: bytes) -> dict[str, Any] | None:
     }
 
 
-#: The most names of the layers an import left out that its note names; it
-#: counts the others (:func:`_left_out_note`).
-NOTE_NAMES = 10
-
-
 def _as_imported(discovery_source: dict[str, Any] | None, left_out: list[str]) -> dict[str, Any] | None:
     """The ``discoverySource`` an import of a file of layers records on each
     layer it imports: *discovery_source*, or, for an import that left out
@@ -211,14 +206,11 @@ def _as_imported(discovery_source: dict[str, Any] | None, left_out: list[str]) -
 
 def _left_out_note(left_out: list[str]) -> str:
     """The words an import that left out the layers *left_out*, which could
-    not be read, says of them: the first :data:`NOTE_NAMES` names, and how
-    many others."""
-    named = ", ".join(left_out[:NOTE_NAMES])
-    if len(left_out) > NOTE_NAMES:
-        named += f" and {len(left_out) - NOTE_NAMES} more"
-    if len(left_out) == 1:
-        return f"the layer {named} could not be read and was left out"
-    return f"the layers {named} could not be read and were left out"
+    not be read, says of them, named as the refusal of a file with none to
+    import names them (``imports.left_out_named``)."""
+    from utk_curio.sandbox.reads.imports import left_out_named
+
+    return f"{left_out_named(left_out)} could not be read and {'was' if len(left_out) == 1 else 'were'} left out"
 
 
 def _left_out_said(item: dict[str, Any], left_out: list[str]) -> dict[str, Any]:

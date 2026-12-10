@@ -21,13 +21,20 @@ out of memory is Python's ``MemoryError``, Arrow's among them, or GDAL's
 own, ``CPLE_OutOfMemoryError`` (:func:`_ran_out_of_memory`). So does a
 layer that runs out of memory as it is put in longitude and latitude or
 written as Parquet
-(``test_an_import_whose_layer_runs_out_of_memory_as_it_is_imported_answers_503_and_imports_nothing``).
+(``test_an_import_whose_layer_runs_out_of_memory_as_it_is_imported_answers_503_and_imports_nothing``),
+and so does a shapefile that runs out of memory as it is read, put in
+longitude and latitude or written as Parquet (:func:`shapefile_parquet`;
+``test_a_shapefile_import_that_runs_out_of_memory_answers_503_and_imports_nothing``).
 A layer whose read fails otherwise is left out, with a line in the log:
 the ``except Exception`` of the layer loop in :func:`gpkg_layers` and in
 :func:`osm_pbf_layers` takes every other error
 (``test_an_import_whose_layer_does_not_read_for_another_reason_leaves_it_out``).
 GDAL's errors carry no number, so a layer GDAL cannot open now, out of
-open files, is left out too. The read names the layers it left out, and
+open files, is left out too. A file none of whose layers is imported is
+refused 422, in words that name the layers left out when there are any
+(:func:`left_out_named`;
+``test_an_import_none_of_whose_layers_can_be_read_is_refused_in_words_that_name_them``).
+The read names the layers it left out, and
 the Data Catalog's import of such a file records no ``contentSha256`` of
 it, so a later import of the file, or an add of it from its source, reads
 it again (``mutations._as_imported``;
@@ -46,6 +53,10 @@ logger = logging.getLogger(__name__)
 #: The most bytes the list of a file of layers may take (:func:`unpack_layers`).
 MAX_LIST_BYTES = 1 << 20
 
+#: The most names of the layers a read left out that words name; they count
+#: the others (:func:`left_out_named`).
+NAMED_LAYERS = 10
+
 
 def _refused(message):
     """The refusal of an import, in the words a page shows."""
@@ -54,16 +65,40 @@ def _refused(message):
     return ReadRefused(422, "not-importable", message)
 
 
+def left_out_named(left_out) -> str:
+    """The words that name the layers *left_out*, which could not be read:
+    ``the layer a``, or ``the layers a, b``, the first :data:`NAMED_LAYERS`
+    of them and how many more
+    (``test_the_words_that_name_the_layers_left_out_name_ten_and_count_the_others``).
+    The refusal of a file none of whose layers is imported says them
+    (:func:`_none_imported`), and so does the note of an import that left
+    them out (``mutations._left_out_note``)."""
+    named = ", ".join(str(name) for name in left_out[:NAMED_LAYERS])
+    if len(left_out) > NAMED_LAYERS:
+        named += f" and {len(left_out) - NAMED_LAYERS} more"
+    return f"the layer {named}" if len(left_out) == 1 else f"the layers {named}"
+
+
+def _none_imported(said, left_out):
+    """The refusal of an import none of whose layers is imported, 422 in the
+    words *said*, then those that name the layers it left out, *left_out*,
+    when there are any (:func:`left_out_named`)."""
+    if not left_out:
+        return _refused(f"{said}.")
+    return _refused(f"{said}: {left_out_named(left_out)} could not be read.")
+
+
 def _out_of_memory(layer, doing="read"):
-    """The refusal of an import whose layer *layer* ran out of memory
-    (:func:`_ran_out_of_memory`) as it was *doing*: ``read``, or
-    ``imported``, put in longitude and latitude or written as Parquet. A
-    read that cannot be made now, 503 ``runner-unavailable``, as an
-    ``ENOMEM`` under a read's address-space cap is
-    (``reads.refusal_of``)."""
+    """The refusal of an import whose layer *layer*, or with None its
+    shapefile, ran out of memory (:func:`_ran_out_of_memory`) as it was
+    *doing*: ``read``, or ``imported``, put in longitude and latitude or
+    written as Parquet. A read that cannot be made now, 503
+    ``runner-unavailable``, as an ``ENOMEM`` under a read's address-space
+    cap is (``reads.refusal_of``)."""
     from utk_curio.sandbox.reads import ReadRefused
 
-    return ReadRefused(503, "runner-unavailable", f"The layer {layer} could not be {doing} now: out of memory")
+    what = "The shapefile" if layer is None else f"The layer {layer}"
+    return ReadRefused(503, "runner-unavailable", f"{what} could not be {doing} now: out of memory")
 
 
 def _ran_out_of_memory(exc) -> bool:
@@ -84,9 +119,9 @@ def _ran_out_of_memory(exc) -> bool:
 
 @contextlib.contextmanager
 def _imported_in_memory(layer):
-    """A block that puts the layer *layer* in longitude and latitude and
-    writes it as Parquet: an error of it that ran out of memory
-    (:func:`_ran_out_of_memory`) refuses the read 503
+    """A block that puts the layer *layer*, or with None a shapefile, in
+    longitude and latitude and writes it as Parquet: an error of it that ran
+    out of memory (:func:`_ran_out_of_memory`) refuses the read 503
     (:func:`_out_of_memory`); any other is raised as it is."""
     try:
         yield
@@ -109,7 +144,7 @@ def gpkg_layers(src, folder) -> tuple:
     a write that runs out of memory, which refuses it 503 too
     (:func:`_out_of_memory`). Refused 422 when the file's layers cannot be
     listed, whatever ``geo_open.layers`` raises, or none of them is
-    importable."""
+    importable, in words that name those left out (:func:`_none_imported`)."""
     from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, geo_open, written_now
 
     try:
@@ -142,7 +177,7 @@ def gpkg_layers(src, folder) -> tuple:
         layers.append((name, out, int(len(frame)), bool(has_geometry)))
 
     if not layers:
-        raise _refused("The GeoPackage contains no importable layers.")
+        raise _none_imported("The GeoPackage contains no importable layers", left_out)
     return layers, left_out
 
 
@@ -177,7 +212,7 @@ def osm_pbf_layers(src, folder) -> tuple:
     declaration or a write that runs out of memory, refuses the read 503,
     as it does in :func:`gpkg_layers`. Refused 422 when the file's layers
     cannot be listed, whatever ``geo_open.layers`` raises, or no layer has
-    features."""
+    features, in words that name those left out (:func:`_none_imported`)."""
     from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, geo_open, written_now
 
     try:
@@ -210,21 +245,30 @@ def osm_pbf_layers(src, folder) -> tuple:
         layers.append((name, out, int(len(gdf)), True))
 
     if not layers:
-        raise _refused("The OSM PBF extract contains no importable features.")
+        raise _none_imported("The OSM PBF extract contains no importable features", left_out)
     return layers, left_out
 
 
 def shapefile_parquet(shp, dest) -> int:
     """The shapefile at *shp*, with the ``.dbf`` and ``.shx`` beside it and
     its ``.prj`` and ``.cpg`` when they are there, as GeoParquet in EPSG:4326
-    at *dest*; how many features it holds."""
+    at *dest*; how many features it holds. A read, a move to longitude and
+    latitude or a write that runs out of memory refuses the read 503, as a
+    GeoPackage's layer does (:func:`_out_of_memory`); any other error of its
+    read is raised as it is."""
     from utk_curio.sandbox.reads import geo_open, written_now
 
-    frame = geo_open.vector(shp)
-    if frame.crs is not None and frame.crs.to_epsg() != 4326:
-        frame = geo_open.in_crs(frame, 4326)
-    with written_now():
-        frame.to_parquet(dest)
+    try:
+        frame = geo_open.vector(shp)
+    except Exception as exc:  # noqa: BLE001 - only running out of memory is answered here
+        if _ran_out_of_memory(exc):
+            raise _out_of_memory(None) from exc
+        raise
+    with _imported_in_memory(None):
+        if frame.crs is not None and frame.crs.to_epsg() != 4326:
+            frame = geo_open.in_crs(frame, 4326)
+        with written_now():
+            frame.to_parquet(dest)
     return int(len(frame))
 
 

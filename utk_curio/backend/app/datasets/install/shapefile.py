@@ -37,13 +37,14 @@ def shapefile_to_parquet(shp: Path, dest: Path, *, account) -> int:
     them, which a zipped shapefile's import in the Data Catalog answers 400
     in words that hold them (``archives.convert_shapefile``); a read refused
     503, one that cannot be made now, its read inbox folder or copies among
-    them (``reads.in_the_inbox``), is raised as it is, since it says nothing
-    of the shapefile. A read the sandbox could not be asked for, or whose
-    answer broke off or timed out on its way
+    them (``reads.in_the_inbox``), and a shapefile that runs out of memory
+    as it is read or imported (``imports.shapefile_parquet``), is raised as
+    it is, since it says nothing of the shapefile. A read the sandbox could
+    not be asked for, or whose answer broke off or timed out on its way
     (``sandbox_client.SandboxTransportError``), raises that error with its
-    status, in words that say nothing was imported
-    (``reads.not_imported``). The read inbox folder goes once the read is
-    done; one that cannot be removed stays, and the log names it
+    status, in its words, which say nothing was imported when trying again
+    can help (``reads.not_imported``). The read inbox folder goes once the
+    read is done; one that cannot be removed stays, and the log names it
     (``reads.removal_logged``)."""
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused

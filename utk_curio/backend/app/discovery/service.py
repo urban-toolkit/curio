@@ -1108,7 +1108,7 @@ class DiscoveryService:
                     )
                 except Exception as exc:  # noqa: BLE001 - a job must always end
                     job_store.jobs.finish(
-                        job, "failed", error=_failure_words(f"{type(exc).__name__}: {exc}", user_key),
+                        job, "failed", error=_failure_words(_failure_text(exc), user_key),
                         stage_message="Failed",
                     )
                 finally:
@@ -1172,14 +1172,17 @@ def _failure_words(text: str, user_key: str, limit: int = 300) -> str:
 
 
 def _failure_text(exc: Exception) -> str:
-    """What a failed add says of *exc*, an error no ``except`` before its
-    last one took: the words of a read's refusal (``reads.ReadRefused``),
-    of a read whose sandbox could not be asked or whose answer broke off or
-    timed out (``sandbox_client.SandboxTransportError``) and of the Data
-    Catalog's refusal of an import (``DatasetCatalogError``) as they are,
-    which a page shows; else the error's class and its words
+    """What a failed add or Cache files job says of *exc*, an error no
+    ``except`` before its last one took: the words of a read's refusal
+    (``reads.ReadRefused``), of a read whose sandbox could not be asked or
+    whose answer broke off or timed out
+    (``sandbox_client.SandboxTransportError``) and of the Data Catalog's
+    refusal of an import (``DatasetCatalogError``) as they are, which a
+    page shows; else the error's class and its words
     (``test_storage_add_path.py``'s
-    ``test_a_geopackage_add_that_fails_says_why_in_its_own_words``)."""
+    ``test_a_geopackage_add_that_fails_says_why_in_its_own_words``,
+    ``test_cache_collection.py``'s
+    ``test_a_cache_that_fails_says_why_in_the_words_of_what_refused_it``)."""
     from utk_curio.backend.app.datasets.service import DatasetCatalogError
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadRefused
