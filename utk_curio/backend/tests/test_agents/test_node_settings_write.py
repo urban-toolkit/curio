@@ -510,6 +510,44 @@ class TestAWrongChangeIsRefusedToTheModel:
         ) in refused, refused
 
 
+class TestAChangeToANodeRemovedMeanwhile:
+    def test_it_is_refused_and_the_agent_is_told_the_node_was_removed(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        """The change waits for anyone in its node after its mint read the
+        dataflow (``changes.wait_for_people``), and the person removes the
+        node meanwhile: nothing lands, the agent is told the node was removed,
+        not that it changed, and no point of the history is the change's."""
+        from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
+        from utk_curio.backend.tests.test_agents.test_agent_changes import _person_writes
+
+        user, token = user_and_token
+        project = _project(client, user, token, _nodes())
+        _install(client, token, project, NB)
+        att = _attach(client, token, project, NB, target={"kind": "node", "targetId": "pool"})
+        wait = agents_changes.wait_for_people
+        removed: list = []
+
+        def waits(*args, **kwargs):
+            if not removed:
+                removed.append(True)
+                _person_writes(user, project, lambda flow: flow.update(
+                    nodes=[node for node in flow["nodes"] if node["id"] != "pool"]))
+            return wait(*args, **kwargs)
+
+        monkeypatch.setattr(agents_changes, "wait_for_people", waits)
+        calls = _script(monkeypatch, [_request(dataPool={"betweenCharts": "MERGE_AND"}), "Changed it."])
+        body = _run(client, token, project, att, "change it")
+
+        assert removed, "the change never waited"
+        assert not [p for p in body["content"] if p["type"] in ("change", "proposal")], body["content"]
+        [said] = _tool_results(calls[-1], TOOL)
+        assert said.startswith(f"[tool result] {TOOL}: refused"), said
+        assert "was removed while you worked" in said, said
+        assert "pool" not in _saved(user, project)
+        assert not [point for point in _points(user, project) if point["kind"] == "agent"], _points(user, project)
+
+
 class TestUndoPutsTheOldValuesBack:
     def test_undo_puts_back_each_setting_it_changed_as_a_new_point(
         self, client, user_and_token, tmp_curio, monkeypatch,
