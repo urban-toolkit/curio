@@ -1579,6 +1579,22 @@ def test_an_import_none_of_whose_layers_can_be_read_is_refused_in_words_that_nam
     assert _reads(sandbox_calls) == ([("post", "/read", kind)] if isolation == "on" else [])
 
 
+def test_the_words_that_name_the_layers_left_out_name_ten_and_count_the_others():
+    """The words that name the layers an import left out
+    (``imports.left_out_named``), which its refusal and its note say, name
+    one layer as the layer, several as the layers, and of more than ten the
+    first ten and how many more."""
+    from utk_curio.sandbox.reads.imports import NAMED_LAYERS, left_out_named
+
+    twelve = [f"layer_{number}" for number in range(12)]
+
+    assert NAMED_LAYERS == 10
+    assert left_out_named(["lots"]) == "the layer lots"
+    assert left_out_named(["lots", "roads"]) == "the layers lots, roads"
+    assert left_out_named(twelve[:10]) == "the layers " + ", ".join(twelve[:10])
+    assert left_out_named(twelve) == "the layers " + ", ".join(twelve[:10]) + " and 2 more"
+
+
 def test_a_combine_whose_read_inbox_copy_cannot_be_written_is_a_read_that_cannot_be_made_now(
     tmp_path, monkeypatch, sandbox_calls,
 ):

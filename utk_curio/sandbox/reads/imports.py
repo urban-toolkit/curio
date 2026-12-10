@@ -68,9 +68,11 @@ def _refused(message):
 def left_out_named(left_out) -> str:
     """The words that name the layers *left_out*, which could not be read:
     ``the layer a``, or ``the layers a, b``, the first :data:`NAMED_LAYERS`
-    of them and how many more. The refusal of a file none of whose layers
-    is imported says them (:func:`_none_imported`), and so does the note of
-    an import that left them out (``mutations._left_out_note``)."""
+    of them and how many more
+    (``test_the_words_that_name_the_layers_left_out_name_ten_and_count_the_others``).
+    The refusal of a file none of whose layers is imported says them
+    (:func:`_none_imported`), and so does the note of an import that left
+    them out (``mutations._left_out_note``)."""
     named = ", ".join(str(name) for name in left_out[:NAMED_LAYERS])
     if len(left_out) > NAMED_LAYERS:
         named += f" and {len(left_out) - NAMED_LAYERS} more"
