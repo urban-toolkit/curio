@@ -48,6 +48,7 @@ from utk_curio.backend.app.discovery.domain.errors import (
     DiscoveryError,
     DownloadTooLarge,
     FolderBeingHandedOver,
+    FolderNotOpenedNow,
 )
 from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
@@ -240,6 +241,38 @@ def check_sizes(rows) -> None:
     )
 
 
+@contextmanager
+def reaching(user_key: str, refused: str):
+    """A block that reaches *user_key*'s media folder, or a folder in it
+    (``media_dirs.media_folder``), for what *refused* names: a cache of a
+    collection's files, or an add of a service's images. While the
+    account's folder is not its own yet, the server's start not having
+    handed it over (``exec_folders.NotHandedOver``), it is refused in words
+    that start with *refused* and say an account's files are not ready yet
+    (:class:`FolderBeingHandedOver`). An error of an open on the way that
+    cannot be made now (``reads.cannot_open_now``: out of open files or
+    memory among them), the look that tells whether the folder was handed
+    over among them, tells nothing of the folder: the hand-over is looked
+    at again first (``media_dirs.handed_over``), and told in those words
+    when that look finds the folder not handed over; else it is refused
+    with 503, in words that say it cannot be made now and name no folder
+    (:class:`FolderNotOpenedNow`). Any other error is raised as it is."""
+    from utk_curio.backend.app import reads
+    from utk_curio.sandbox.isolation import exec_folders
+
+    try:
+        yield
+    except exec_folders.NotHandedOver:
+        raise FolderBeingHandedOver(f"{refused}: {media_dirs.HANDING_OVER}.") from None
+    except OSError as exc:
+        unopened = reads.cannot_open_now(exc)
+        if unopened is None:
+            raise
+        if not media_dirs.handed_over(user_key):
+            raise FolderBeingHandedOver(f"{refused}: {media_dirs.HANDING_OVER}.") from exc
+        raise FolderNotOpenedNow(f"{refused}: {unopened.strerror or os.strerror(unopened.errno)}") from exc
+
+
 def cache(
     user_key: str,
     dataset: dict[str, Any],
@@ -266,7 +299,9 @@ def cache(
     cached, also while its mount is down (``bucket_mount_sources``). While
     the account's folder is not its own yet, the server's start not having
     handed it over, nothing is fetched, and it raises
-    :class:`FolderBeingHandedOver`, in words that say so.
+    :class:`FolderBeingHandedOver`, in words that say so; and so, with
+    :class:`FolderNotOpenedNow`, while an open on the way to the folder
+    cannot be made now (:func:`reaching`).
     """
     from utk_curio.backend.app.discovery.application import bucket_mount_sources
 
@@ -291,7 +326,6 @@ def cache(
 
 def _cache(user_key, dataset, provider, *, items, progress, cancelled, describe) -> dict[str, Any]:
     from utk_curio.backend.app.discovery.application.storage_acquire import Cancelled
-    from utk_curio.sandbox.isolation import exec_folders
 
     if provider.local_path is None or getattr(provider, "type", "") == "folder":
         raise CapabilityUnsupported("this collection's files are already on this machine")
@@ -301,10 +335,8 @@ def _cache(user_key, dataset, provider, *, items, progress, cancelled, describe)
     # The collection's folder, open while the cache runs: each file is made
     # in it, handed to the node that reads it before a byte is written, and
     # put in place, by descriptor, following no link.
-    try:
+    with reaching(user_key, "These files cannot be cached now"):
         target = media_dirs.media_folder(user_key, "objects", dataset["id"], create=True)
-    except exec_folders.NotHandedOver:
-        raise FolderBeingHandedOver(f"These files cannot be cached now: {media_dirs.HANDING_OVER}.") from None
     with target:
         _drop_parts(target)
         todo = []

@@ -155,8 +155,10 @@ class ServiceAcquire:
         yet, the server's start not having handed it over
         (``media_dirs.handed_over``), the service is not asked and nothing
         is added, and it raises :class:`FolderBeingHandedOver`, in words
-        that say so.
+        that say so; and so, with ``FolderNotOpenedNow``, while the look
+        that tells it cannot be made now (``cache_collection.reaching``).
         """
+        from utk_curio.backend.app.discovery.application import cache_collection
         from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
         spec = manifest.resource(resource_id)
@@ -167,8 +169,11 @@ class ServiceAcquire:
         held = self._find_held(manifest.dir_name, resource_id, spec.dataset_format, values_hash)
         if held is not None and not refresh:
             return {"dataset": held, "alreadyPresent": True, "unchanged": True}
-        if spec.is_collection and not media_dirs.handed_over(self.user_key):
-            raise FolderBeingHandedOver(f"{spec.name} cannot be added now: {media_dirs.HANDING_OVER}.")
+        if spec.is_collection:
+            with cache_collection.reaching(self.user_key, f"{spec.name} cannot be added now"):
+                ready = media_dirs.handed_over(self.user_key, strict=True)
+            if not ready:
+                raise FolderBeingHandedOver(f"{spec.name} cannot be added now: {media_dirs.HANDING_OVER}.")
 
         # One token per download: a service request is one ask, however many
         # requests the service makes to answer it.

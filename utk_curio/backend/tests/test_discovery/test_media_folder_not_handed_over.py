@@ -8,6 +8,9 @@ never made, there: none of the account's runs runs until the start hands its
 folder over. So is a folder of the server's own that holds anything while
 the start's pass is not over, which the pass alone hands over; once it is
 over, and before when the folder holds nothing, a request hands it over.
+A cache or an add whose look at whether the folder was handed over cannot
+be made now cannot tell: it refuses in words that say so, and hands
+nothing over.
 
 Node code runs confined here as a hosted deployment runs it
 (``folder_links.confined``): each account's as a system account of its own,
@@ -294,3 +297,125 @@ def test_a_folder_of_the_servers_own_is_handed_over_or_read_where_nothing_waits_
         assert _owner_and_mode(folder) == (0, 0, 0o755)
     else:
         assert _owner_and_mode(folder) == (ACCOUNT_7, ACCOUNT_7, 0o710)
+
+
+#: What the look at whether an account's folder was handed over
+#: (``exec_folders._left_to_the_pass``) opens: the folder's listing, and the
+#: base it reads the start's pass's mark in.
+THE_LOOKS_OPENS = ("its-listing", "the-passs-mark")
+
+
+def _the_look_meets(patched, number, where):
+    """Each look at whether an account's folder was handed over
+    (``exec_folders._left_to_the_pass``) meets the error *number*, naming
+    what it opened, as it opens what *where* names (:data:`THE_LOOKS_OPENS`):
+    the folder's listing (``exec_folders.Folder.scan``), or the base it
+    reads the pass's mark in (``exec_folders.open_base``); every other open
+    is made as it was. *patched* takes this back."""
+    import threading
+
+    from utk_curio.sandbox.isolation import exec_folders
+
+    looking = threading.local()
+    real_look, real_scan, real_open_base = (
+        exec_folders._left_to_the_pass, exec_folders.Folder.scan, exec_folders.open_base,
+    )
+
+    def meets(name, path):
+        if where == name and getattr(looking, "now", False):
+            raise OSError(number, os.strerror(number), os.fspath(path))
+
+    def left_to_the_pass(*args, **kwargs):
+        looking.now = True
+        try:
+            return real_look(*args, **kwargs)
+        finally:
+            looking.now = False
+
+    def scan(self):
+        meets("its-listing", self.path)
+        return real_scan(self)
+
+    def open_base(*args, **kwargs):
+        meets("the-passs-mark", args[0])
+        return real_open_base(*args, **kwargs)
+
+    patched.setattr(exec_folders, "_left_to_the_pass", left_to_the_pass)
+    patched.setattr(exec_folders.Folder, "scan", scan)
+    patched.setattr(exec_folders, "open_base", open_base)
+
+
+@pytest.mark.parametrize("where", THE_LOOKS_OPENS)
+def test_a_cache_whose_look_at_the_hand_over_cannot_be_made_now_says_so_and_hands_nothing_over(
+    confined, tmp_path, monkeypatch, where,
+):
+    """A cache of a bucket collection's files for an account whose folder is
+    the server's own and holds a file, once the start's pass is over, whose
+    look at whether that folder was handed over meets an open that cannot be
+    made now, out of open files, as it lists the folder or opens the base it
+    reads the pass's mark in, cannot tell: it fetches nothing, makes no
+    folder there, leaves the folder the server's, as it was, and refuses
+    with 503, in words that say it cannot be made now and name no folder,
+    which its job gives."""
+    import errno
+
+    from utk_curio.backend.app.discovery.application import cache_collection
+
+    _a_folder_of_the_servers_own()
+    _cached_file(KEY)
+    folder = _media(KEY).parent
+    was = _owner_and_mode(folder)
+    dataset = _index(tmp_path, ["walks/a.mp4"])
+    fetched = []
+    _the_look_meets(monkeypatch, errno.EMFILE, where)
+
+    refused = _refusal(lambda: cache_collection.cache(KEY, dataset, _Bucket(before=fetched.append)))
+
+    assert refused == (
+        "FolderNotOpenedNow", 503, f"These files cannot be cached now: {os.strerror(errno.EMFILE)}",
+    ), refused
+    assert fetched == [], f"a refused cache fetched {fetched}"
+    assert not (_media(KEY) / "objects" / dataset["id"]).exists(), "a refused cache made a folder"
+    assert was == (0, 0, 0o755) and _owner_and_mode(folder) == was
+
+
+@pytest.mark.parametrize("where", THE_LOOKS_OPENS)
+def test_an_add_whose_look_at_the_hand_over_cannot_be_made_now_says_so_and_asks_nothing(confined, monkeypatch, where):
+    """An add of a service's images for an account whose folder is the
+    server's own and holds a file, once the start's pass is over, whose look
+    at whether that folder was handed over meets an open that cannot be made
+    now, out of open files, as it lists the folder or opens the base it
+    reads the pass's mark in, cannot tell: it asks the service nothing, adds
+    nothing, leaves the folder the server's, as it was, and refuses with
+    503, in words that say it cannot be made now and name no folder, which
+    its job gives."""
+    import errno
+
+    from utk_curio.backend.app.discovery.application.service_acquire import ServiceAcquire
+    from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
+
+    _a_folder_of_the_servers_own()
+    _cached_file(KEY)
+    folder = _media(KEY).parent
+    was = _owner_and_mode(folder)
+    asked, added = [], []
+
+    def ask(manifest):
+        asked.append(manifest.dir_name)
+        raise AssertionError(f"{manifest.dir_name} was asked")
+
+    acquirer = ServiceAcquire(
+        user_key=KEY, service_for=ask, find_held=lambda *_names: None,
+        install_bytes=lambda *args, **_kwargs: added.append(args),
+        install_path=lambda *args, **_kwargs: added.append(args),
+    )
+    manifest = load_source_manifest(SHIPPED_ROOT / SOURCE)
+    _the_look_meets(monkeypatch, errno.EMFILE, where)
+
+    refused = _refusal(lambda: acquirer.acquire(manifest, "images", parameters=RECORDED))
+
+    assert refused == (
+        "FolderNotOpenedNow", 503, f"Street-level images cannot be added now: {os.strerror(errno.EMFILE)}",
+    ), refused
+    assert (asked, added) == ([], []), "a refused add asked the service or added a dataset"
+    assert was == (0, 0, 0o755) and _owner_and_mode(folder) == was
