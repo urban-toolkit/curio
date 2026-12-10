@@ -274,7 +274,7 @@ export function useDatasetCatalogDrawer(presented: boolean) {
       setBusyId(dataset.id);
       try {
         const isGroup = isLayerGroupId(dataset.id);
-        const memberIds = isGroup ? dataset.groupLayerIds ?? [] : [dataset.id];
+        const memberIds = datasetIdsOf(dataset);
         for (const memberId of memberIds) {
           try {
             await datasetCatalogApi.uninstallFromDataflow(id, memberId);

@@ -1,7 +1,8 @@
 /**
- * The datasets a Data Catalog card stands for, and their usage, for every
- * request of one dataset the card makes: its Delete, its Remove's question and
- * the "Used in projects" list of its details.
+ * The datasets a Data Catalog card stands for, and their usage, for each
+ * request of one dataset the card makes in the drawer: its Add to project,
+ * its Remove and Remove's question, its Delete and Delete's question, and the
+ * "Used in projects" list of its details.
  */
 import { datasetCatalogApi, type DatasetDataflowUsageRef } from "../../../services/datasetCatalog";
 import { isLayerGroupId } from "../../../services/datasetCatalog/datasetCatalogTypes";
@@ -13,11 +14,10 @@ export interface CardIds {
 }
 
 /** The datasets the card *dataset* stands for, each by its own id: a layer
- *  group's layers, since the group's id names no dataset of the store (its
- *  Add to project and Remove take each layer too), else the dataset itself. */
+ *  group's layers, since the group's id names no dataset of the store, else
+ *  the dataset itself. */
 export function datasetIdsOf(dataset: CardIds): string[] {
-  const layers = isLayerGroupId(dataset.id) ? dataset.groupLayerIds ?? [] : [];
-  return layers.length > 0 ? [...layers] : [dataset.id];
+  return isLayerGroupId(dataset.id) ? [...(dataset.groupLayerIds ?? [])] : [dataset.id];
 }
 
 /** The dataflows that use the datasets *ids*, from the usage of each

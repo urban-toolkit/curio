@@ -5,6 +5,7 @@ import {
   notifyDatasetCatalogRefresh,
   type DatasetCatalogItem,
 } from "../../../services/datasetCatalog";
+import { datasetIdsOf } from "./cardDatasets";
 
 /** Lean or legacy dataflow ref for an installed/imported dataset. */
 export function dataflowRefFromCatalogItem(
@@ -41,10 +42,10 @@ export function dataflowRefFromCatalogItem(
 /**
  * Add *dataset* to the dataflow *dataflowId*, as the Data Catalog's Add to
  * project does, and to the dataflow's palette refs (*setDataflowDatasets*).
- * A layer group's id is synthetic, so each of its real layers is added, which
- * keeps the dataflow's refs (and the saved spec) accurate. *title* names a
- * computed dataset's copy. One refresh event then reaches every catalog
- * listener. Returns the datasets added.
+ * A layer group's id is synthetic, so each of its real layers is added
+ * (`datasetIdsOf`), which keeps the dataflow's refs (and the saved spec)
+ * accurate. *title* names a computed dataset's copy. One refresh event then
+ * reaches every catalog listener. Returns the datasets added.
  */
 export async function addDatasetToDataflow(
   dataflowId: string,
@@ -53,7 +54,7 @@ export async function addDatasetToDataflow(
   title?: string,
 ): Promise<DatasetCatalogItem[]> {
   const isGroup = isLayerGroupId(dataset.id);
-  const memberIds = isGroup ? dataset.groupLayerIds ?? [] : [dataset.id];
+  const memberIds = datasetIdsOf(dataset);
   const installedItems: DatasetCatalogItem[] = [];
   for (const memberId of memberIds) {
     installedItems.push(
