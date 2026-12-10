@@ -270,12 +270,18 @@ def never_skipped(test: str) -> str:
             "never skipped (places.py)")
 
 
+def outside_every_ci_run(records) -> bool:
+    """Whether every job that deselected a test gave a reason outside every CI
+    run (NOT_APPLICABLE); *records* maps each such job to its reasons."""
+    return all(set(reasons) & set(NOT_APPLICABLE) for reasons in records.values())
+
+
 def never_ran(seen, deselected) -> dict[str, dict[str, str]]:
     """test id -> {job: why} for each test no job ran, by the module doc's rule.
 
     *deselected* maps a test to {job: reasons} (``deselections``). A test no
     JUnit holds is left out when every job that deselected it gave a reason
-    outside every CI run.
+    outside every CI run (``outside_every_ci_run``).
     """
     never = {}
     for test in sorted(set(seen) | set(deselected)):
@@ -283,7 +289,7 @@ def never_ran(seen, deselected) -> dict[str, dict[str, str]]:
         if entry and entry["ran"]:
             continue
         records = deselected.get(test, {})
-        if not entry and all(set(reasons) & set(NOT_APPLICABLE) for reasons in records.values()):
+        if not entry and outside_every_ci_run(records):
             continue
         why = dict(entry["skipped"]) if entry else {}
         for job, reasons in sorted(records.items()):

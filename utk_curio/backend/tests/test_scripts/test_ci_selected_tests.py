@@ -360,6 +360,30 @@ def test_a_selected_test_another_job_ran_or_known_names_is_no_error(tmp_path):
     assert errors == []
 
 
+def test_a_selected_test_every_job_left_out_for_a_reason_outside_every_ci_run_is_no_error(tmp_path):
+    """A selected test whose record gives, beside its marker, a reason outside
+    every CI run (ci_never_run.py's NOT_APPLICABLE: here the root conftest's
+    examples mark) runs in no Full stack build either, so it is no error, as
+    ci_never_run.py's check leaves it out. Its twin with the marker alone
+    still fails, named so."""
+    assert "examples" in selected._never_run().NOT_APPLICABLE
+    inputs = tmp_path / "inputs"
+    word = "utk_curio/backend/tests/test_packages/test_reference_preview_runner.py"
+    module = "tests.test_packages.test_reference_preview_runner"
+    real = f"{module}.TestRealPreview::test_renders"
+    seeded = f"{module}.TestRealPreview::test_renders_an_example"
+    guard = f"{module}.TestToolchainGuard::test_guard"
+    _job(inputs, "unit-backend-2", _case(f"{module}.TestToolchainGuard", "test_guard"), file="backend-2.xml")
+    _record(inputs, "unit-backend-2", {real: ["marker preview_runner"],
+                                       seeded: ["examples", "marker preview_runner"]},
+            file="backend-2.deselected.json")
+    listed = {**{f"unit-backend-{k}": [] for k in (1, 3, 4, 5, 6)}, "unit-backend-2": [guard]}
+    errors, _ = selected.check(inputs, listed, [word])
+    assert errors == [f"{real}, selected, was deselected in unit-backend-2 (marker preview_runner), and no job "
+                      "of this run ran it, as the job that runs it did not start: run it in a Full stack "
+                      "build without tests"]
+
+
 def test_a_unit_or_jest_test_that_skipped_fails_whatever_its_reason(tmp_path):
     """A unit job deselects what it cannot run and fails what it runs, and a
     Jest test passes or fails: a skip of either is an error of its own."""

@@ -53,8 +53,10 @@ hold no selected test send no results). It fails the run when:
    sent its results (ci_never_run.py's checks, on what ran);
 5. a ``remint_filter`` selected no test at all;
 6. a word of ``tests`` selects a test that a job deselected by a marker and
-   no job of the run ran, unless KNOWN names it: the job that runs it
-   (preview-runner, test-exec-user, test-isolated, test-gpu) did not start.
+   no job of the run ran, unless KNOWN names it or every job that deselected
+   it gave a reason outside every CI run, which ci_never_run.py's check
+   leaves out too (its NOT_APPLICABLE): the job that runs it (preview-runner,
+   test-exec-user, test-isolated, test-gpu) did not start.
 
 A listing names under ``test-isolated`` the e2e tests only that job's stack
 runs (marked ``no_accounts``, test_frontend/stacks.py), but none when it was
@@ -325,11 +327,18 @@ def check(inputs: Path, listed: dict | None, words, remint_filter: str = "",
             errors.append(f"{test}, selected in {job}, did not run ({how})")
     # A selected test a job left out by a marker, which only another job runs
     # (its records, ci_never_run.deselections); a listed one is named above.
+    # One every job left out for a reason outside every CI run runs in no
+    # Full stack build either (ci_never_run.outside_every_ci_run).
+    deselected = list(never_run.deselections(inputs))
+    records: dict[str, dict[str, list[str]]] = {}
+    for job, test, reasons in deselected:
+        records.setdefault(test, {})[job] = reasons
     named = {test for tests in listed.values() for test in tests}
-    for job, test, reasons in never_run.deselections(inputs):
+    for job, test, reasons in deselected:
         entry = seen.get(test)
         markers = [reason for reason in reasons if reason.startswith("marker ")]
         if (entry and entry["ran"]) or excused(test) or test in named or not markers \
+                or never_run.outside_every_ci_run(records[test]) \
                 or not any(selects(word, test) for word in words):
             continue
         named.add(test)
