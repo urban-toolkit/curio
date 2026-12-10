@@ -176,10 +176,10 @@ def build_namespace_template():
 
 #: What a read's child reads rasters, vector files and Parquet files with
 #: (``sandbox/reads``), imported once here, so each child holds it from the
-#: fork instead of importing it again. Importing them starts no thread but
-#: pyarrow's jemalloc background thread, the one thread
-#: ``test_isolation_linux.py`` lets the zygote hold beside its own
-#: (``test_isolation_zygote_duckdb.ReadersTest``).
+#: fork instead of importing it again. Importing them after the namespace
+#: starts no thread, as ``test_isolation_zygote_duckdb.ReadersTest`` keeps
+#: it, which lets pyarrow's jemalloc background thread be, as
+#: ``test_isolation_linux.py`` does.
 READERS = ("rasterio", "rasterio.shutil", "pyogrio", "pyarrow.parquet", "pyarrow.dataset")
 
 

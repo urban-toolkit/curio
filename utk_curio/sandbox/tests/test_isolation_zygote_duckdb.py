@@ -11,6 +11,10 @@ child forked from a zygote that had never opened a DuckDB database died with
 signal 11 in DuckDB's ``COPY``. Whether the zygote really ends up
 single-threaded needs a live zygote on Linux, so that is in
 test_isolation_linux.py.
+
+:class:`ReadersTest` pins the readers the zygote imports for a read's child
+(``zygote.READERS``), pyarrow's Parquet and dataset readers among them, and
+that importing them after the namespace starts no thread.
 """
 
 import io

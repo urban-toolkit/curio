@@ -13,7 +13,7 @@ a dict as itself, as a computed bundle keeps one), each read back as
 The zip is read through the shared extractor (``common/safe_archive.py``),
 under the caps a Discovery download's archive has (``archives.caps``), and
 ``bundle.json`` must describe exactly what the zip holds, in at most
-:data:`MAX_MANIFEST_BYTES` and :data:`MAX_BUNDLE_PARTS` parts. A member whose name
+:data:`MAX_MANIFEST_BYTES` bytes and :data:`MAX_BUNDLE_PARTS` parts. A member whose name
 climbs out of the zip or is a link, a part file in a folder, a file it does
 not list, one it lists and the zip does not hold, a file whose extension is
 not its kind's, or a ``bundle.json`` that is not one is refused, saying what
