@@ -303,10 +303,9 @@ def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
     ``except`` of ``requests``' errors here holds every read of the answer.
     A thumbnail answers 503 for a picture or a refusal that breaks off, and
     Export's zip 500 for a zip that breaks off, in words that say the
-    dataset could not be exported (``test_media_reads.py``'s
-    ``test_a_thumbnail_whose_picture_breaks_off_on_its_way_answers_503`` and
-    ``test_a_thumbnail_whose_refusal_breaks_off_on_its_way_answers_503``,
-    ``test_reads_in_the_sandbox.py``'s
+    dataset could not be exported
+    (``test_a_thumbnail_whose_picture_breaks_off_on_its_way_answers_503``,
+    ``test_a_thumbnail_whose_refusal_breaks_off_on_its_way_answers_503`` and
     ``test_a_zip_export_whose_stream_breaks_off_answers_500_in_its_words``)."""
     import requests
 
