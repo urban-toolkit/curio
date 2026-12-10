@@ -319,21 +319,40 @@ def test_a_delete_of_a_shipped_layer_groups_id_answers_as_any_id_her_store_does_
     ships, none of whose layers is in the account's own store folders,
     answers 404 as a delete of any id her store does not hold does, and names
     no layer to delete."""
-    from utk_curio.backend.app.datasets.domain.constants import is_layer_group_id
-
     _, token = user_and_token
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    group_id = "osm.shipped"
+    shipped = tmp_path / "catalog"
+    ids = []
+    for name in ("parks", "roads"):
+        dataset_id = f"data.test.shipped-{name}"
+        folder = shipped / f"{dataset_id}@1"
+        (folder / "data").mkdir(parents=True)
+        (folder / "data" / f"{name}.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+        (folder / "manifest.json").write_text(json.dumps({
+            "id": dataset_id,
+            "name": f"Shipped {name}",
+            "version": "1.0.0",
+            "format": "csv",
+            "description": f"The {name} of the example area.",
+            "publisher": "Curio",
+            "license": "MIT",
+            "tags": ["csv"],
+            "dataFile": f"data/{name}.csv",
+            "compatibility": {"major": 1},
+            "sourceLabel": "Curio",
+            "groupId": group_id,
+            "layerName": name,
+        }), encoding="utf-8")
+        ids.append(dataset_id)
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(shipped))
     listed = client.get("/api/datasets/catalog", headers=_auth(token)).get_json()["items"]
-    shipped = sorted({
-        i["groupId"] for i in listed
-        if i.get("origin") == "hub" and isinstance(i.get("groupId"), str) and is_layer_group_id(i["groupId"])
-    })
-    assert shipped, "the Data Catalog ships no layer group"
+    assert sorted(i["id"] for i in listed if i.get("groupId") == group_id and i.get("origin") == "hub") == ids
 
-    deleted = client.delete(f"/api/datasets/{shipped[0]}", headers=_auth(token))
+    deleted = client.delete(f"/api/datasets/{group_id}", headers=_auth(token))
 
     assert deleted.status_code == 404, deleted.get_data(as_text=True)
-    assert deleted.get_json()["error"] == f"Dataset '{shipped[0]}' was not found in your catalog"
+    assert deleted.get_json()["error"] == f"Dataset '{group_id}' was not found in your catalog"
 
 
 def test_import_pbf_reports_clear_error_when_geo_extras_missing(monkeypatch):
