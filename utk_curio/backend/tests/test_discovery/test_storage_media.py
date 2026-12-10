@@ -799,6 +799,55 @@ class TestDerivedFiles:
         assert not Path(dataset["path"]).exists(), "its data file stayed"
         assert index_repo.get_by_dir(str(user.id), folder_name) is None, "its row stayed"
 
+    def test_a_delete_refused_for_an_entry_in_the_data_catalog_it_did_not_publish_removes_nothing(
+        self, client, auth, app, shipped_root, user_and_token, tmp_path, monkeypatch
+    ):
+        """The Data Catalog holds an entry of a collection's id that someone
+        else published, which an unpublish refuses to remove. A delete of the
+        collection is refused with 403 before anything of it goes: its
+        thumbnails, the files nodes derived from it, its data file, its row
+        and the entry stay."""
+        from pathlib import Path
+
+        from utk_curio.backend.app.datasets.domain.manifest import DatasetManifest, write_manifest
+        from utk_curio.backend.app.datasets.repositories import index as index_repo
+        from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+        user, _token = user_and_token
+        dataset, index = collection(client, auth, "survey")
+        folder_name = Path(dataset["path"]).parents[1].name
+        photo, video = file_id_of(index, "IMG_0001.jpg"), file_id_of(index, "clip_01.mp4")
+        assert media(client, auth, dataset["id"], photo).status_code == 200
+        thumbnails = media_dirs.media_cache_dir(str(user.id), dataset["id"])
+        assert any(thumbnails.iterdir()), "no thumbnail was made"
+        run = Path(a_runs_folder(user))
+        made = [
+            run / "frames" / dataset["id"] / video / "0.jpg",
+            run / "overlays" / dataset["id"] / photo / "0-gray.jpg",
+        ]
+        for path in made:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+        entry = tmp_path / "data-catalog" / f"{dataset['id']}@1"
+        entry.mkdir(parents=True)
+        write_manifest(
+            DatasetManifest(
+                id=dataset["id"], name="Survey", version="1.0.0", format="csv", description="",
+                publisher="someone-else", license="MIT", tags=[], data_file="data/out.csv", major=1,
+            ),
+            entry,
+        )
+        monkeypatch.setenv("CURIO_CATALOG_ROOT", str(entry.parent))
+
+        refused = client.delete(f"/api/datasets/{dataset['id']}", headers=auth)
+
+        assert refused.status_code == 403, refused.get_data(as_text=True)
+        assert thumbnails.is_dir() and any(thumbnails.iterdir()), "its thumbnails went"
+        assert [path for path in made if not path.exists()] == [], "a file a node derived from it went"
+        assert Path(dataset["path"]).is_file(), "its data file went"
+        assert index_repo.get_by_dir(str(user.id), folder_name) is not None, "its row went"
+        assert (entry / "manifest.json").is_file(), "the entry went"
+
 
 def test_a_node_derives_from_a_file_of_every_kind_a_collection_sorts_its_files_into():
     """``curio_derived_file`` takes a file of every kind a collection's index
