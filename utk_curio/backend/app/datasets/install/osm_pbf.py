@@ -72,10 +72,15 @@ def convert_osm_pbf_layers(pbf_bytes: bytes, *, account) -> list[OsmLayer]:
     Raises :class:`OsmPbfError` when the geo stack/OSM driver is unavailable,
     the file is not a readable OSM PBF, the extract has no features in any
     layer (``imports.osm_pbf_layers``), or its read could not be made, in the
-    words that say so. A read refused 503, one that cannot be made now, its
-    read inbox folder or the upload written there among them
-    (``reads.converted_layers``), or a layer's read that meets an open that
-    cannot be made now (``imports.osm_pbf_layers``), is raised as it is.
+    words that say so: the ``except`` of its read here raises so each
+    refusal but a 503, one of 500 or above among them, and an answer of the
+    sandbox that broke off on its way
+    (``sandbox_client.SandboxTransportError``), which the Data Catalog's
+    import answers 400 in those words. A read refused 503, one that cannot
+    be made now, its read inbox folder or the upload written there among
+    them (``reads.converted_layers``), or a layer's read that meets an open
+    that cannot be made now or raises ``MemoryError``
+    (``imports.osm_pbf_layers``), is raised as it is.
     """
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused

@@ -88,8 +88,8 @@ def read(kind, files, options=None, *, into=None, account=FOR_THE_REQUEST, owner
     ``reads.ReadRefused``, 500 ``read-stopped`` or ``read-failed``, when the
     sandbox did (:func:`ended_without_a_result` tells either); and
     ``sandbox_client.SandboxTransportError`` when the sandbox could not be
-    asked, or the file it sends broke off on its way
-    (:func:`_read_by_the_sandbox`)."""
+    asked, or its answer, a refusal or the file it sends among them, broke
+    off on its way (:func:`_read_by_the_sandbox`)."""
     from utk_curio.backend.app.discovery.infrastructure.media_dirs import isolation_on
 
     options = dict(options or {})
@@ -296,12 +296,17 @@ class _CopiedHere:
 def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
     """:func:`read` with isolation on: the sandbox's ``/read``, made for
     *account* and *owners* (:func:`_made_for`), the file it sends written to
-    *into* (:class:`_CopiedHere`). A stream of that file that breaks, cut
-    short or past its time, raises ``sandbox_client.SandboxTransportError``,
-    502 ``sandbox_unreachable``, as a sandbox that could not be asked does:
-    a thumbnail answers 503 for it, and Export's zip 500 in words that say
-    the dataset could not be exported (``test_media_reads.py``'s
+    *into* (:class:`_CopiedHere`). A stream of its answer that breaks, cut
+    short or past its time, a refusal's words, the read's answer or the file
+    it sends, raises ``sandbox_client.SandboxTransportError``, 502
+    ``sandbox_unreachable``, as a sandbox that could not be asked does: one
+    ``except`` of ``requests``' errors here holds every read of the answer.
+    A thumbnail answers 503 for a picture or a refusal that breaks off, and
+    Export's zip 500 for a zip that breaks off, in words that say the
+    dataset could not be exported (``test_media_reads.py``'s
     ``test_a_thumbnail_whose_picture_breaks_off_on_its_way_answers_503`` and
+    ``test_a_thumbnail_whose_refusal_breaks_off_on_its_way_answers_503``,
+    ``test_reads_in_the_sandbox.py``'s
     ``test_a_zip_export_whose_stream_breaks_off_answers_500_in_its_words``)."""
     import requests
 
@@ -327,17 +332,16 @@ def _read_by_the_sandbox(kind, files, options, into, *, account, owners):
         if into is None:
             raise ReadFailed("This read wrote a file that nothing asked for.")
         with _CopiedHere(into) as target:
-            try:
-                for chunk in response.iter_content(CHUNK_BYTES):
-                    target.write(chunk)
-            except requests.RequestException as broken:
-                logger.warning("The sandbox's answer to the read %s broke off: %s", kind, broken)
-                raise sandbox_client.SandboxTransportError({
-                    "error": "sandbox_unreachable",
-                    "message": "The sandbox's answer to this read broke off. Check that the sandbox process is running.",
-                    "path": "/read",
-                }, 502) from broken
+            for chunk in response.iter_content(CHUNK_BYTES):
+                target.write(chunk)
         return json.loads(response.headers[ANSWER_HEADER] or "null")
+    except requests.RequestException as broken:
+        logger.warning("The sandbox's answer to the read %s broke off: %s", kind, broken)
+        raise sandbox_client.SandboxTransportError({
+            "error": "sandbox_unreachable",
+            "message": "The sandbox's answer to this read broke off. Check that the sandbox process is running.",
+            "path": "/read",
+        }, 502) from broken
     finally:
         response.close()
 

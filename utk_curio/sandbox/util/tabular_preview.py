@@ -327,7 +327,9 @@ def _stored_levels(path: Path):
     (``codec.stored_index_levels``, with the file's statistics), which a
     page of its rows cannot tell. None for a geo table, whose preview shows
     no index (:func:`is_geoparquet`), and for a file whose schema or key
-    does not read: the page is judged by itself then."""
+    does not read, an open that cannot be made now
+    (``reads.CANNOT_OPEN_NOW``) among the reasons: the page is judged by
+    itself then, for that page only."""
     import pyarrow.parquet as pq
 
     from utk_curio.sandbox.util.codec import stored_index_levels
@@ -470,7 +472,10 @@ def parquet_null_counts(path: Path) -> dict[str, int] | None:
 
     A column is left out when any row group has no null count for it, or when
     it is nested (its leaves count nulls, not the column's). ``None`` when the
-    metadata cannot be read.
+    metadata cannot be read, an open that cannot be made now
+    (``reads.CANNOT_OPEN_NOW``) among the reasons: the preview page then
+    tells a column's nulls from its own rows
+    (``DatasetPreviewService._infer_fields``), for that page only.
     """
     try:
         import pyarrow.parquet as pq

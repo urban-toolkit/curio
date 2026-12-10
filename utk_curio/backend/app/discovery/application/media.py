@@ -139,8 +139,10 @@ class Located:
     #: derived: the store whose media folder holds it, and the folders and
     #: the name below that folder, by which it is opened (:func:`_open_held`).
     held: tuple[str, tuple[str, ...]] | None = None
-    #: Whether :attr:`problem` is a bucket's mount that is down, which the
-    #: server looks at again: a file it refuses for it answers 503
+    #: Whether :attr:`problem` is a bucket's mount that is down
+    #: (``SourceMount`` "down"): a mount's failure, which the server tries
+    #: again after its wait, or a failed self-test, until the backend starts
+    #: again. A file it refuses for it answers 503
     #: (:class:`DrawingUnavailable`), not 415.
     mount_down: bool = False
 
@@ -459,9 +461,9 @@ def thumbnail(service, found: Located, *, variant: str = "thumb") -> Path:
     media cache's folders and the picture's file are this server's own
     (:func:`_made_for_its_picture`), though its look for a picture kept
     there raises its error as it is (``Path.is_file``). Once the new picture
-    is kept, an older picture of the file there that cannot be removed
-    stays, and the log says so: the new picture answers
-    (``test_media_reads.py``'s
+    is kept, the sweep of the file's older pictures there stops at the first
+    it cannot remove, which stays with those the sweep had not reached, and
+    the log says so: the new picture answers (``test_media_reads.py``'s
     ``test_a_thumbnail_whose_older_picture_cannot_be_removed_answers_with_its_new_picture``)."""
     from utk_curio.sandbox.util.collections import DERIVED_ID_RE
 
@@ -491,7 +493,8 @@ def thumbnail(service, found: Located, *, variant: str = "thumb") -> Path:
             if stale != target:
                 stale.unlink(missing_ok=True)
     except OSError:
-        # The picture drawn is kept and answers; an older one stays.
+        # The picture drawn is kept and answers; this older one stays, and
+        # so do those the sweep had not reached.
         logger.warning("The picture of %s is kept, and an older one of it in the media cache could not be removed",
                        found.row.relpath, exc_info=True)
     return target
