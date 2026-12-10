@@ -105,8 +105,9 @@ def handed_over(user_key: str, *, strict: bool = False) -> bool:
     ``media._looked_up_now``), a look-up that found no file
     (``media._cached``, ``media._locate_derived``), and a delete and a
     start's drop before their removal (``mutations.delete_dataset``,
-    ``user_store.drop_uploads``), which opens the media folder again and
-    raises there for a folder not handed over (:func:`forget_media`). With
+    ``user_store.drop_uploads``), which, when it removes, opens the media
+    folder again and raises there for a folder not handed over
+    (:func:`forget_media`). With
     *strict* its error is raised, for a caller about to act on the folder
     (``service_acquire.ServiceAcquire.acquire``)."""
     from utk_curio.backend.app import reads
@@ -347,7 +348,8 @@ def media_file_status(user_key: str, *names: str) -> os.stat_result | None:
     there
     (``test_a_cached_file_in_an_account_not_handed_over_yet_reads_as_not_there_to_the_media_folders_helpers``):
     a caller that tells them apart asks :func:`handed_over` when it finds no
-    file, as ``media._cached`` and ``media._locate_derived`` do."""
+    file, as ``media._cached`` and ``media._locate_derived`` do, a look that
+    cannot be made now reading there as handed over."""
     from utk_curio.sandbox.isolation import exec_folders
 
     *folders, name = names
@@ -372,7 +374,8 @@ def open_media_file(user_key: str, *names: str):
     (``test_a_cached_file_in_an_account_not_handed_over_yet_reads_as_not_there_to_the_media_folders_helpers``):
     ``media._open_held`` opens a file a look-up found there
     (``Located.held``), which tells that hand-over when it finds no file
-    (``media._cached``, ``media._locate_derived``)."""
+    (``media._cached``, ``media._locate_derived``), a look that cannot be
+    made now reading there as handed over (:func:`handed_over`)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     *folders, name = names

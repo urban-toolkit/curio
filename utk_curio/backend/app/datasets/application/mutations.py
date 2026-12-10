@@ -59,7 +59,8 @@ OWNERS_DATASET_PUBLISH_REFUSAL = "Only the dataflow's owner can publish this dat
 
 #: What a delete answers, with 503, when what Curio made from the dataset's
 #: files could not be removed (``media_dirs.forget_media``): nothing of the
-#: dataset was deleted, and a later delete can.
+#: dataset was deleted, and what of those files stays is for a later delete
+#: to remove once they can go, what went already taken as removed.
 MEDIA_NOT_REMOVED = (
     "This dataset cannot be deleted: the files Curio made from it could not be removed, "
     "and nothing of it was deleted."
@@ -2167,11 +2168,14 @@ class CatalogMutations:
         an open that cannot be made now, answers 409 in the words above
         (``test_a_delete_whose_look_cannot_be_made_now_answers_409_for_a_folder_not_handed_over``).
         A delete of an id her store does not hold, with no entry the caller
-        may remove, leaves those files and answers 404
+        may remove, leaves those files, and answers 404 when no dataflow of
+        hers names it either
         (``test_a_delete_of_an_id_her_store_does_not_hold_answers_404_and_removes_nothing``).
-        What a request made from its files while the delete ran goes once
-        its folder has gone, under its folders' install locks
-        (``test_a_delete_removes_what_curio_made_again_under_the_install_lock``).
+        Once its folder has gone, the delete removes again, under its
+        folders' install locks, what was made from its files until then, so
+        an install that waits for those locks makes its files after it
+        (``test_a_delete_removes_what_curio_made_again_under_the_install_lock``);
+        a failure of that second removal is logged.
         Where the delete leaves a folder her store held as it began
         (``failedDirs``, with 200), what Curio made from its files went first
         (``test_a_delete_that_cannot_take_the_install_lock_leaves_her_folder_and_names_it``).

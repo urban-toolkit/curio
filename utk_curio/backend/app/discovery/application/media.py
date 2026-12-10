@@ -215,9 +215,12 @@ def _cached(store: str, dataset_id: str, row: IndexRow, provider, *, to_draw: bo
     Not there while *store*'s folder is not that account's own yet, a file
     no bucket serves, a service's, answers 503, in words that say an
     account's files are not ready yet (:class:`FolderBeingHandedOver`),
-    never that it is not on this machine. A look-up that cannot be made now
-    answers 503, for a picture (*to_draw*) or the file itself
-    (:func:`_looked_up_now`)."""
+    not that it is not on this machine, but where its look at the hand-over
+    (``media_dirs.handed_over``), made when it finds no file, cannot be made
+    now: that look then reads as handed over, and the file answers 415 as
+    one not on this machine (:func:`_open`), as its thumbnail does
+    (:func:`_held_source`). A look-up that cannot be made now answers 503,
+    for a picture (*to_draw*) or the file itself (:func:`_looked_up_now`)."""
     from utk_curio.backend.app.discovery.application import cache_collection
 
     with _looked_up_now([store], to_draw):
@@ -280,9 +283,12 @@ def _locate_derived(
     or anything else that is not a regular file, is not found. Not found
     where the folder of an account it looked in is not that account's own
     yet, it answers 503, in words that say an account's files are not ready
-    yet (:class:`FolderBeingHandedOver`), never that the file has not been
-    made. A look-up that cannot be made now answers 503, for a picture
-    (*to_draw*) or the file itself (:func:`_looked_up_now`)."""
+    yet (:class:`FolderBeingHandedOver`), not that the file has not been
+    made, but where its look at the hand-over (``media_dirs.handed_over``),
+    made when it finds no file, cannot be made now: that look then reads as
+    handed over, and it answers 404, that the file has not been made. A
+    look-up that cannot be made now answers 503, for a picture (*to_draw*)
+    or the file itself (:func:`_looked_up_now`)."""
     from utk_curio.sandbox.util.collections import derived_id, derived_relpath, derived_type
 
     source = rows.get(source_id)
