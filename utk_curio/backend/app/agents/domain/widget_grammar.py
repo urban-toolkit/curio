@@ -45,6 +45,7 @@ from utk_curio.backend.app.execution.code_references import (
     widget_name_or_type_problem,
     widget_with_default,
 )
+from utk_curio.backend.app.execution.workflow_spec import CONTENT_KIND_GRAMMAR
 from utk_curio.backend.app.agents.domain import agent_text
 
 #: The keys a widget has, in the order a node stores them.
@@ -364,9 +365,10 @@ def content_widgets(entry: dict, raw: object, held: list, template_widgets: list
     each judged as a created node's is (:func:`read_widgets` and
     :func:`template_problems`, set over *template_widgets*, its template's,
     by name). A node whose template holds no widgets (``hasWidgets``), such
-    as a Map Editor, takes none; a name the node holds is refused, since its
-    code reads that one; and the node holds no more than :data:`MAX_WIDGETS`
-    in all. *raw* None declares none."""
+    as a Map Editor, takes none; nor does a chart's or a map's spec, whose
+    document check reads only the widgets its node holds; a name the node
+    holds is refused, since its code reads that one; and the node holds no
+    more than :data:`MAX_WIDGETS` in all. *raw* None declares none."""
     if raw is None:
         return [], []
     written, problems = read_widgets(raw, "widgets")
@@ -375,8 +377,11 @@ def content_widgets(entry: dict, raw: object, held: list, template_widgets: list
         return [], problems
     if not written:
         return [], []
+    label = entry.get("label") or entry.get("id")
     if not entry.get("hasWidgets"):
-        return [], [agent_text.message("solve.widgets-not-held", label=entry.get("label") or entry.get("id"))]
+        return [], [agent_text.message("solve.widgets-not-held", label=label)]
+    if entry.get("contentKind") == CONTENT_KIND_GRAMMAR:
+        return [], [agent_text.message("solve.widgets-in-a-spec", label=label)]
     held_names = {widget.get("name") for widget in held if isinstance(widget, dict)}
     taken = [agent_text.message("solve.widget-held", where=f"widgets[{index}]", widget=widget["name"])
              for index, widget in enumerate(written) if widget["name"] in held_names]
@@ -388,6 +393,15 @@ def content_widgets(entry: dict, raw: object, held: list, template_widgets: list
         return [], [agent_text.message("widget.too-many", where="widgets", count=len(held) + len(widgets),
                                        max_widgets=MAX_WIDGETS)]
     return widgets, []
+
+
+def added_to(held: list, declared: list) -> list[dict]:
+    """Each of *declared*, widgets new code declares (:func:`content_widgets`),
+    that a node holding *held* takes as its code lands: one of a name it holds
+    by then, set in its Widgets tab meanwhile, stays the node's own, which the
+    code reads by that name."""
+    names = {widget.get("name") for widget in held if isinstance(widget, dict)}
+    return [dict(widget) for widget in declared if isinstance(widget, dict) and widget.get("name") not in names]
 
 
 def with_values(widgets: list[dict], values: dict) -> list[dict]:

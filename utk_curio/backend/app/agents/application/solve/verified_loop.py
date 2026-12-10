@@ -29,6 +29,7 @@ through that module so a test patches them in one place.
 
 from __future__ import annotations
 
+import json
 import logging
 import queue as _queue
 import threading
@@ -556,9 +557,11 @@ class VerifiedRounds:
             )
             if self.previous_attempt is not None:
                 inputs["previousAttempt"] = self.previous_attempt[:6000]
-                if self.previous_widgets:
-                    # The widgets that attempt declared beside its code.
-                    inputs["previousWidgets"] = self.previous_widgets
+                # The widgets that attempt declared beside its code, no more
+                # than a node holds, and none past the attempt's own bound.
+                widgets = self.previous_widgets[:widget_grammar.MAX_WIDGETS]
+                if widgets and len(json.dumps(widgets, ensure_ascii=False, default=str)) <= 6000:
+                    inputs["previousWidgets"] = widgets
             if self.url_evidence:
                 inputs["urlEvidence"] = self.url_evidence
         return inputs
@@ -800,10 +803,11 @@ class VerifiedRounds:
         return BREAK
 
     def _template_entry(self) -> dict:
-        """The roster's row of the node's template, or an empty one."""
+        """The roster's row of the node's template, or one that names only
+        its type."""
         available = self.available or {}
         return available.get(self.node_type) or available.get(
-            agents_validation._strip_type_version(str(self.node_type or ""))) or {}
+            agents_validation._strip_type_version(str(self.node_type or ""))) or {"id": str(self.node_type or "")}
 
     def _held_widgets(self) -> list:
         """The widgets the node holds, as the build took it."""
@@ -812,15 +816,15 @@ class VerifiedRounds:
     def _widgets_gate(self):
         """The widgets the round's reply declares beside its code
         (``content.declared_widgets``), judged before the sandbox as a created
-        node's are (``widget_grammar.content_widgets``), and, on a node whose content is
-        code, each widget the code reads that the node neither holds nor
-        declares: either fails the round, whose correction is told to declare
-        the widget, never to ask the user for it. A chart's or a map's
-        document, which a run may write under a reply schema that holds no
-        widgets, leaves its references to the run. Those that pass are the
-        round's (:attr:`widgets`): its run reads them and its code lands with
-        them. A node whose template holds no widgets is refused any, and its
-        code's widgets are left to the run. The code on the node, which round
+        node's are (``widget_grammar.content_widgets``), and, on a node whose
+        content is code, each widget the code reads that the node neither
+        holds nor declares: either fails the round, whose correction is told
+        to declare the widget, never to ask the user for it. Those that pass
+        are the round's (:attr:`widgets`): its run reads them and its code
+        lands with them. A node whose template holds no widgets, and a chart's
+        or a map's spec, whose document check reads only the widgets its node
+        holds, are refused any, in words of their own, and their references
+        are left to the run and that check. The code on the node, which round
         0 may run, is the user's own and declares nothing."""
         if self.use_current:
             return None
@@ -831,8 +835,8 @@ class VerifiedRounds:
         widgets, problems = widget_grammar.content_widgets(
             entry, self.declared, held, template_widgets(self.user_key, self.project_id, entry),
         )
-        alone = bool(problems) and not entry.get("hasWidgets")
         code = workflow_spec.content_kind(self.node_type, self.loop_templates) == workflow_spec.CONTENT_KIND_CODE
+        alone = bool(problems) and not (entry.get("hasWidgets") and code)
         if not problems and entry.get("hasWidgets") and code:
             names = {w.get("name") for w in [*held, *widgets]}
             problems = [agent_text.message("solve.widget-undeclared", widget=name)

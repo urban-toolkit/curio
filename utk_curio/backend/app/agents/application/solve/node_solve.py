@@ -38,6 +38,7 @@ from utk_curio.backend.app.agents.application.turns import policy as agents_poli
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
 from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain import labels
+from utk_curio.backend.app.agents.domain import widget_grammar
 from utk_curio.backend.app.execution import node_names
 from utk_curio.backend.app.execution import workflow_spec
 from utk_curio.backend.app.collaboration import agent_peers
@@ -508,9 +509,9 @@ def _write_empty_node(user_key, project_id, node_id, candidate: str, *, actor=No
         )
         if target is not None and not str(target.get("content") or "").strip():
             target["content"] = candidate
-            added = [dict(widget) for widget in widgets or ()]
+            metadata = target.get("metadata") if isinstance(target.get("metadata"), dict) else {}
+            added = widget_grammar.added_to(metadata.get("widgets") or [], list(widgets or ()))
             if added:
-                metadata = target.get("metadata") or {}
                 target["metadata"] = {**metadata, "widgets": [*(metadata.get("widgets") or []), *added]}
             written = dataflow_docs.write(
                 user_key, project_id, fresh, actor or dataflow_docs.by_agent(None, user_key, "solve"),

@@ -37,6 +37,7 @@ from utk_curio.backend.app.agents.application.solve import simulation as agents_
 from utk_curio.backend.app.agents.application.solve import validate as agents_validate
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import node_settings
+from utk_curio.backend.app.agents.domain import widget_grammar
 from utk_curio.backend.app.agents.domain.counts import count_label
 from utk_curio.backend.app.agents.infrastructure import testing_provider
 from utk_curio.backend.app.collaboration import agent_peers
@@ -190,16 +191,17 @@ def land_content(user_key: str, project_id: str, loop_ctx: dict, spec: dict, pro
     Solve's code declares beside it (``widgets``), nothing else, as the
     agent's change. Refused when the node took other code after the mint read
     it, the check a person's put-back has: the node keeps its code, and the
-    widgets land only with the code, in the same write (``tied``). The change
+    widgets land only with the code, in the same write (``tied``), but one of
+    a name the node holds by then (``widget_grammar.added_to``). The change
     keeps the widgets it added, which its Undo takes back out."""
     attachment_id = loop_ctx.get("attachment_id")
     node_id = proposal["nodeId"]
     node = _node_in(spec, node_id)
     before = node.get("content") or ""
     node["content"] = proposal.get("content", "")
-    added = [dict(widget) for widget in proposal.get("widgets") or []]
+    metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
+    added = widget_grammar.added_to(metadata.get("widgets") or [], proposal.get("widgets") or [])
     if added:
-        metadata = node.get("metadata") or {}
         node["metadata"] = {**metadata, "widgets": [*(metadata.get("widgets") or []), *added]}
     restore = _resolve_plan_ledger(spec, node_id)
     change = agents_changes.new_change("node.content.write", proposal["summary"], nodeId=node_id,

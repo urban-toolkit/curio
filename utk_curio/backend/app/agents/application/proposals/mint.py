@@ -687,7 +687,7 @@ def _mint_node_content_write(
     chips = agents_grounding._chip_context(spec, node_id)
     held = [w for w in (node.get("metadata") or {}).get("widgets") or [] if isinstance(w, dict)]
     widgets, problems = widget_grammar.content_widgets(
-        entry or {}, (list(widgets) if isinstance(widgets, tuple) else widgets) or None, held,
+        entry or {"id": node.get("type")}, (list(widgets) if isinstance(widgets, tuple) else widgets) or None, held,
         _declared_widgets(user_key, project_id, entry) if entry else [],
     )
     if problems:

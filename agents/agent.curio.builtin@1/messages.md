@@ -344,7 +344,7 @@ params.content exceeds the content size bound
 ## mint.content-references
 
 {problems}
-Nothing was written. A value another node gives arrives on the input circle its edge reaches (input_0, input_1, ...): read it there, since a widget's chip names only a widget of this node. Otherwise use a widget or selection tag this node has. A new widget comes with code its node's Solve writes, which declares it, or with a plan's or node.create's "widgets". A scenario chip goes in the spec of the chart or map that draws it.
+Nothing was written. A value another node gives arrives on the input circle its edge reaches (input_0, input_1, ...): read it there, since a widget's chip names only a widget of this node. Otherwise use a widget or selection tag this node has, or ask the user to add one in the node's Widgets tab. A new widget also comes with the code its node's Solve writes, which declares it, or with a plan's or node.create's "widgets". A scenario chip goes in the spec of the chart or map that draws it.
 
 ## mint.create-references
 
@@ -1891,6 +1891,10 @@ Nothing ran. Declare each widget the code reads that this node does not hold: an
 ## solve.widgets-not-held
 
 widgets: a {label} node holds no widgets: it has no Widgets tab, so its code reads none. Answer with the code alone, and read a value it needs from one of its input circles or write it in the code
+
+## solve.widgets-in-a-spec
+
+widgets: a {label} node's spec declares no widgets: it reads only those its node holds, which a plan declares. Answer with the spec alone, and write the value in it or read a widget its node holds
 
 ## solve.url-evidence-composed
 

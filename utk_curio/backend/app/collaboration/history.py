@@ -2024,10 +2024,10 @@ def write_code(user_key: str, project_id: str, by: dict, node_id: str, *, expect
     drop = frozenset(drop_widgets)
     if drop:
         metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
-        node["metadata"] = {**metadata, "widgets": [
-            widget for widget in metadata.get("widgets") or []
-            if not (isinstance(widget, dict) and widget.get("name") in drop)
-        ]}
+        kept = [widget for widget in metadata.get("widgets") or []
+                if not (isinstance(widget, dict) and widget.get("name") in drop)]
+        node["metadata"] = {**{key: value for key, value in metadata.items() if key != "widgets"},
+                            **({"widgets": kept} if kept else {})}
     written = dataflow_docs.write(
         user_key, project_id, spec, dataflow_docs.person(_account(by), "code"),
         point={"kind": CODE, "what": label or "Code put back", "by": by},

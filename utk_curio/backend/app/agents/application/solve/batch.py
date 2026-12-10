@@ -805,7 +805,7 @@ class SolveBatch:
         if declared is None:
             return [], []
         entry, _err = _pkg_services.resolve_template(self.user_key, self.project_id, node.get("type"))
-        entry = entry or {}
+        entry = entry or {"id": node.get("type")}
         held = [w for w in (node.get("metadata") or {}).get("widgets") or [] if isinstance(w, dict)]
         return widget_grammar.content_widgets(
             entry, declared, held, agents_verified_loop.template_widgets(self.user_key, self.project_id, entry),
@@ -922,10 +922,10 @@ class SolveBatch:
                 self.results[item["nodeId"]] = {"status": "skipped"}  # user edit wins
                 continue
             node["content"] = item["content"]
-            if item.get("widgets"):
-                metadata = node.get("metadata") or {}
-                node["metadata"] = {**metadata, "widgets": [*(metadata.get("widgets") or []),
-                                                            *(dict(w) for w in item["widgets"])]}
+            metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
+            added = widget_grammar.added_to(metadata.get("widgets") or [], item.get("widgets") or [])
+            if added:
+                node["metadata"] = {**metadata, "widgets": [*(metadata.get("widgets") or []), *added]}
                 tied.append(item["nodeId"])
         return tuple(tied)
 

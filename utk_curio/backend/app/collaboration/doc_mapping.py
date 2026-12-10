@@ -651,12 +651,14 @@ def apply_dataflow(doc: Doc, base: dict, target: dict, *, checked: Iterable[str]
     ids of the nodes whose code the doc changed too, and keeps, are returned.
     The metadata of a node *tied* names, its widgets among it, changes only
     where the doc then holds *target*'s code for it: what a writer declares
-    with code lands with that code or not at all. A field of the dataflow
-    *checked* names, such as its goal, changes the same way as code: only
-    while the doc still holds *base*'s value. The names of those the doc
-    changed too, and keeps, are added to *kept*. Only a field the doc holds
-    as one value can be checked. Nothing is written where the doc holds the
-    value already."""
+    with code lands with that code or not at all. Where the doc holds other
+    code, a change of that metadata is refused, and the node's id is
+    returned too, even where the writer left the code as it was. A field of
+    the dataflow *checked* names, such as its goal, changes the same way as
+    code: only while the doc still holds *base*'s value. The names of those
+    the doc changed too, and keeps, are added to *kept*. Only a field the
+    doc holds as one value can be checked. Nothing is written where the doc
+    holds the value already."""
     refused: list[str] = []
     checked = frozenset(checked)
     tied = frozenset(tied)
@@ -793,7 +795,9 @@ def _change_widget(entries: Map, name: str, was: dict, now: dict) -> None:
 def _change_node(node: Any, node_id: str, was: dict, now: dict, refused: list[str], *, tied: bool = False) -> None:
     """The change from *was* to *now* of the node *node* holds. Its code
     changes as :func:`_change_code` says; *tied*, its metadata changes only
-    where the doc then holds *now*'s code."""
+    where the doc then holds *now*'s code, and a change of it is refused
+    elsewhere, as a code change is, even where the writer left the code as
+    it was."""
     if not isinstance(node, Map):
         return
     for name in dict.fromkeys([*was, *now]):
@@ -813,6 +817,8 @@ def _change_node(node: Any, node_id: str, was: dict, now: dict, refused: list[st
             _set(node, group, new or MISSING)
     _change_code(node, node_id, _field(was, _CONTENT), _field(now, _CONTENT), refused)
     if tied and not same(_code_held(node), _field(now, _CONTENT)):
+        if node_id not in refused and not same(_field(was, _NODE_METADATA), _field(now, _NODE_METADATA)):
+            refused.append(node_id)  # the doc holds other code, which the metadata was not written for
         return
     _change_metadata(node, _field(was, _NODE_METADATA), _field(now, _NODE_METADATA))
 
