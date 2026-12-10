@@ -1299,11 +1299,21 @@ def install_python_deps(
 
     Holds this interpreter's lock (:func:`_one_run_into`), and decides what
     to install inside it: a library another process's run installed while
-    this one waited is skipped.
+    this one waited is skipped. An ``OSError`` of taking the lock, as one
+    where the lock's file opens (``file_locks.interprocess_lock``), fails
+    the install as pip failing does, :class:`PipInstallError`, which says
+    why: a build's Apply then puts back the prior version
+    (``test_build_promotion.py``'s
+    ``test_an_interpreter_whose_lock_cannot_be_taken_restores_the_prior_version``).
+    What the install itself raises goes on as it is.
     """
     if not deps:
         return InstallReport(installed=[], skipped=[])
-    with _one_run_into():
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(_one_run_into())
+        except OSError as exc:
+            raise PipInstallError(f"this interpreter's libraries could not be locked: {exc}") from exc
         return _install_python_deps(deps, on_line)
 
 

@@ -376,8 +376,20 @@ def build_overlay(user_key: str, dir_name: str, deps: dict,
     Holds the overlay's tree from the wipe to the size check, as a pip run
     into it does (``pip_runner.holding_tree``): another build of it, or its
     removal, on another thread or in another backend process, waits rather
-    than wiping the tree while pip writes it."""
-    with pip_runner.holding_tree(overlay_dir_for(user_key, dir_name)):
+    than wiping the tree while pip writes it. An ``OSError`` of taking that
+    lock, as one where the lock's file opens
+    (``file_locks.interprocess_lock``), fails the build as pip failing does,
+    :class:`~.pip_runner.PipInstallError`, which says why: a store install
+    then takes back its copy (``test_user_node_envs.py``'s
+    ``TestAnOverlayWhoseLockCannotBeTaken``). What the build itself raises
+    goes on as it is."""
+    overlay = overlay_dir_for(user_key, dir_name)
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(pip_runner.holding_tree(overlay))
+        except OSError as exc:
+            raise pip_runner.PipInstallError(
+                f"the folder of this package's dependency overlay could not be locked: {exc}") from exc
         return _build_overlay(user_key, dir_name, deps, on_line)
 
 

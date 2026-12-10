@@ -297,6 +297,35 @@ class TestPipAtApply:
         # The prior package is back, byte-identical.
         assert installed_package_digest("guest", "ai.test.demo@1") == base_digest
 
+    def test_an_interpreter_whose_lock_cannot_be_taken_restores_the_prior_version(
+        self, tmp_curio, manifest_dict, monkeypatch, install_package, pip_that_installs,
+    ):
+        """Without isolation, an Apply of a build over a prior version whose
+        libraries go to this interpreter, with a folder where the lock's file
+        of this interpreter belongs, in pip's own folder
+        (``pip_runner._pip_state``): the lock pip's runs into it take cannot
+        be taken (``pip_runner.install_python_deps``). 502, the prior version
+        restored and the journal rolled back (``promotion._compensate``), and
+        pip installs nothing. The installer is the real one
+        (``pip_that_installs``), which takes the lock."""
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        monkeypatch.setenv("CURIO_ISOLATION", "off")
+        base_digest = TestPromoteExtend()._install_base(install_package, manifest_dict)
+        digest = _stage_build(manifest_dict, version="1.1.0", body="return 2\n",
+                              python_deps={"left-pad-py": "^1.0.0"})
+        (pip_runner._pip_state() / "interpreter.lock").mkdir()
+
+        with pytest.raises(PromotionError) as exc:
+            promote("guest", target="ai.test.demo@1",
+                    artifact_digest=digest, base_digest=base_digest)
+
+        assert exc.value.status == 502
+        assert "restored: this interpreter's libraries could not be locked: " in str(exc.value), exc.value
+        assert load_journal("guest", digest)["status"] == "rolled-back"
+        assert installed_package_digest("guest", "ai.test.demo@1") == base_digest
+        assert pip_that_installs == {}
+
 
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
