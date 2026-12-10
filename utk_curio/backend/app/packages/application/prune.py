@@ -51,6 +51,12 @@ def prune_unreferenced_packages(
     their install put them, and the account's tree gives way to the image
     (``libraries.take_back_after_a_removal``).
 
+    Each candidate's dependency overlay is held from before its files go
+    (``backend_runtime.holding_the_overlay``): when its lock cannot be taken,
+    the package stays whole, with its defaults entry and its libraries, and
+    is left out of ``pruned``, for a later removal (``test_user_node_envs.py``'s
+    ``TestAnOverlayWhoseLockCannotBeTaken``).
+
     Returns ``{"pruned": <dirs>, "removedFromDefaults": <dirs>}``.
     """
     candidates = {
@@ -78,11 +84,14 @@ def prune_unreferenced_packages(
         except Exception:  # noqa: BLE001 — keep prune resilient
             pruned_libraries[dn] = set()
         try:
-            if uninstall_package(user_key, dn):
-                pruned.add(dn)
-                # dev/97: the sweep dev/91 §6.7 promised — overlay + data
-                # dir + pin go with the package; the audit ledger survives.
-                packages_backend_runtime.remove_backend_residue(user_key, dn)
+            # Held before the package changes: when its lock cannot be
+            # taken, the package stays whole for a later removal.
+            with packages_backend_runtime.holding_the_overlay(user_key, dn):
+                if uninstall_package(user_key, dn):
+                    pruned.add(dn)
+                    # dev/97: the sweep dev/91 §6.7 promised: overlay, data
+                    # dir and pin go with the package; the audit ledger survives.
+                    packages_backend_runtime.remove_backend_residue(user_key, dn)
         except Exception as exc:  # noqa: BLE001
             log.warning("prune: uninstall of %s failed: %s", dn, exc)
             continue
