@@ -282,6 +282,12 @@ def build_layer_group_item(group_id: str, members: list[dict[str, Any]]) -> dict
     )
 
 
+def group_of(item: dict[str, Any]) -> str | None:
+    """The id of the layer group whose card the catalog item *item* is a
+    layer of (:func:`collapse_layer_groups`), its ``groupId``, else None."""
+    return item.get("groupId") or None
+
+
 def collapse_layer_groups(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Replace each set of grouped member items with one synthetic group item,
     preserving first-seen order. Items without a ``groupId`` pass through."""
@@ -289,7 +295,7 @@ def collapse_layer_groups(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     members_by_group: dict[str, list[dict[str, Any]]] = {}
     slot_by_group: dict[str, int] = {}
     for item in items:
-        group_id = item.get("groupId")
+        group_id = group_of(item)
         if not group_id:
             out.append(item)
             continue

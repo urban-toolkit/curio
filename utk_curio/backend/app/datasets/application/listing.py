@@ -35,6 +35,7 @@ from utk_curio.backend.app.datasets.domain.constants import SUPPORTED_SUFFIXES, 
 from utk_curio.backend.app.datasets.domain.layer_group import (
     build_layer_group_item,
     collapse_layer_groups,
+    group_of,
     layer_group_execution_format,
     members_of,
 )
@@ -409,7 +410,7 @@ class CatalogListing:
         if consumer_counts:
             try:
                 counts = self._consumer_counts(
-                    {item["id"] for item in items if item.get("id")}
+                    {item["id"]: group_of(item) for item in items if item.get("id")}
                 )
             except DatasetCatalogError:
                 logger.warning(
@@ -1071,6 +1072,12 @@ class CatalogListing:
 
         *dir_name*: only a ref naming that folder, or a legacy ref with none,
         uses the dataset (the folder uninstall's orphan gate would delete).
+
+        Where code counts, a node whose code or dataset widget names the
+        dataset's layer group by the group's own id uses each of its layers,
+        as ``curio_load_data("<group id>")`` reads each of them
+        (:meth:`_group_of`;
+        ``test_a_node_whose_code_loads_a_layer_group_by_its_id_uses_each_of_its_layers``).
         """
         if self.user is None:
             raise DatasetCatalogError("Authorization required", 401)
@@ -1079,11 +1086,13 @@ class CatalogListing:
         from utk_curio.backend.app.projects.usage import dataflow_usage
 
         packages = TemplateGrammars.for_account(self._paths._user_key())
+        # The gates that count no code need no group.
+        group_id = self._group_of(dataset_id) if include_code_refs else None
 
         def uses(spec: dict, project_id: str) -> tuple[list[dict[str, Any]], bool] | None:
             consumers = _dataset_consumer_nodes_in_spec(
                 spec, dataset_id, project_id, include_code_refs=include_code_refs, packages=packages,
-                dir_name=dir_name,
+                dir_name=dir_name, group_id=group_id,
             )
             if consumers is None:
                 return None
@@ -1105,10 +1114,25 @@ class CatalogListing:
 
         return dataflow_usage(self.user.id, self._paths._user_key(), uses)
 
-    def _consumer_counts(self, dataset_ids: set[str]) -> dict[str, int]:
-        """Total nodes consuming each id in *dataset_ids*, summed across all of
+    def _group_of(self, dataset_id: str) -> str | None:
+        """The id of the layer group *dataset_id* is a layer of, read from the
+        account's catalog as it lists the dataset (``layer_group.group_of``),
+        else None: for a dataset of no group, one the catalog does not list,
+        or a listing that fails, which the log names, so the usage read still
+        answers for the dataset's own id."""
+        try:
+            listed = self._owner.list_catalog(dataflow_id=None, include_hub=True, consumer_counts=False)["items"]
+        except Exception:  # noqa: BLE001 - the dataset's own id still answers
+            logger.warning("Could not list the Data Catalog to find the layer group of %s", dataset_id, exc_info=True)
+            return None
+        return next((group_of(item) for item in listed if item.get("id") == dataset_id), None)
+
+    def _consumer_counts(self, groups: dict[str, str | None]) -> dict[str, int]:
+        """Total nodes consuming each id of *groups*, summed across all of
         the user's dataflows - the count rendered as "N nodes consume" on Data
-        Hub browse cards.
+        Hub browse cards. *groups* gives each id the id of the layer group it
+        is a layer of (``layer_group.group_of``), or None, so a layer's count
+        counts the nodes whose code names its group, as its usage does.
 
         Uses the same resolver as :meth:`dataset_usage`
         (``_dataset_consumer_nodes_in_spec``) so the browse count always agrees
@@ -1121,7 +1145,7 @@ class CatalogListing:
         never fails because usage could not be resolved. Ids with no consumers
         are omitted; callers default missing ids to ``0``.
         """
-        if not dataset_ids or self.user is None:
+        if not groups or self.user is None:
             return {}
         from utk_curio.backend.app.projects import repositories as projects_repo
         from utk_curio.backend.app.projects import storage as project_storage
@@ -1142,9 +1166,9 @@ class CatalogListing:
                 for node in (spec.get("dataflow") or {}).get("nodes") or []
                 if isinstance(node, dict)
             }
-            for dataset_id in dataset_ids:
+            for dataset_id, group_id in groups.items():
                 consumers = _dataset_consumer_nodes_in_spec(
-                    spec, dataset_id, project.id, code_ids_by_node, packages=packages
+                    spec, dataset_id, project.id, code_ids_by_node, packages=packages, group_id=group_id,
                 )
                 if consumers:
                     counts[dataset_id] = counts.get(dataset_id, 0) + len(consumers)

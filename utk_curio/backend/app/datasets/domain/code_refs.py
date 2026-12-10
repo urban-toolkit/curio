@@ -87,13 +87,6 @@ def dataset_ids_in_code(code: object, *, limit: int = MAX_DATASET_IDS) -> list[s
     return ids
 
 
-def code_refers_to_dataset(code: object, dataset_id: str) -> bool:
-    """Whether *code* contains a literal reference to *dataset_id*."""
-    if not dataset_id:
-        return False
-    return dataset_id in dataset_ids_in_code(code)
-
-
 def node_code(node: object) -> str:
     """The source carried by a saved spec node, or ``""``.
 

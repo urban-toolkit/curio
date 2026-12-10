@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 
 from utk_curio.backend.app.datasets.domain.code_refs import (
-    code_refers_to_dataset,
     dataset_ids_in_code,
     dataset_widget_ids,
     node_code,
@@ -182,12 +181,17 @@ def _dataset_consumer_nodes_in_spec(
     include_code_refs: bool = True,
     packages: Any = None,
     dir_name: str | None = None,
+    group_id: str | None = None,
 ) -> list[dict[str, Any]] | None:
     """Consumer node refs (``[{nodeId, nodeType}]``) if *spec*'s dataflow uses
     *dataset_id*, else ``None``. An empty list means the dataflow uses/owns the
     dataset (e.g. produced or installed) but no node consumes it downstream.
     With *dir_name*, a ``dataflow.datasets`` ref uses it only when it names
     that folder, or names none (a legacy ref, or one whose folder is no text).
+    *group_id* is the id of the layer group *dataset_id* is a layer of
+    (``layer_group.group_of``): a node whose code or dataset widget names it
+    uses the dataset as one that names *dataset_id* does, since
+    ``curio_load_data("<group id>")`` reads each of the group's layers.
 
     *dataflow_id* is used only to attribute the *producer* correctly (see
     :func:`_producer_node_id_for`); ref/binding-based usage is still detected in
@@ -242,6 +246,9 @@ def _dataset_consumer_nodes_in_spec(
                 dir_name is None or not isinstance(folder, str) or not folder or folder == dir_name):
             uses = True
 
+    # The ids by which a node's code or dataset widget names the dataset: its
+    # own, and its layer group's.
+    names = [dataset_id, group_id] if group_id else [dataset_id]
     for node in nodes:
         if not isinstance(node, dict):
             continue
@@ -251,17 +258,20 @@ def _dataset_consumer_nodes_in_spec(
         # bindings at all, only loaders that name the dataset in code (#250).
         # Treated exactly like a binding from here on, so a code-referencing
         # loader is a carrier and a code-referencing compute node is a consumer.
-        # ``code_refers_to_dataset`` costs O(len(code)) per call, including the
+        # The scan of a node's source costs O(len(code)), including the
         # early-exit path, so a caller asking about many datasets against one
         # spec would scan every node's source once per dataset. The browse page
         # does exactly that. It can hand us the ids per node instead, scanned
         # once, and the answer here becomes a set lookup.
         if not include_code_refs:
             in_code = False
-        elif code_ids_by_node is not None:
-            in_code = dataset_id in code_ids_by_node.get(node.get("id") or "", ())
         else:
-            in_code = code_refers_to_dataset(node_code(node), dataset_id) or dataset_id in dataset_widget_ids(node)
+            named = (
+                code_ids_by_node.get(node.get("id") or "", ())
+                if code_ids_by_node is not None
+                else {*dataset_ids_in_code(node_code(node)), *dataset_widget_ids(node)}
+            )
+            in_code = any(name in named for name in names)
         if dataset_id in refs or in_code:
             uses = True
             nid = node.get("id")
