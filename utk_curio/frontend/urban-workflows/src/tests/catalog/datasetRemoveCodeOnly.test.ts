@@ -238,6 +238,37 @@ describe("the Data Catalog drawer's Remove names the dataflows that load the dat
     expect(body).not.toContain("as saved");
     expect(body).not.toContain("Keeps the dataset");
   });
+
+  test("a layer group's card names this dataflow when its canvas loads the group by the group's own id in code alone", async () => {
+    const usageSpy = jest.spyOn(datasetCatalogApi, "datasetUsage").mockResolvedValue([] as never);
+    restoreUsage = () => usageSpy.mockRestore();
+    const removeGroup = async (nodes: typeof mockNodes): Promise<string> => {
+      mockNodes = nodes;
+      const { result } = renderHook(() => useDatasetCatalogDrawer(true));
+      await act(async () => {
+        await result.current.onUninstall(GROUP as never);
+      });
+      return String(result.current.confirmAction?.body ?? "");
+    };
+    // On the canvas: a node that loads the group by its own id, with no binding.
+    const loadsTheGroup = { id: "n1", data: computation(`layers = curio_load_data("${GROUP.id}")\nreturn layers`) };
+
+    // Controls: a node bound to each layer, as a drop of the card binds them,
+    // keeps them; another group's id is neither a layer's nor its group's.
+    const bound = await removeGroup([
+      loadsTheGroup,
+      { id: "n2", data: computation("return 1", { datasetRefs: GROUP.groupLayerIds }) },
+    ]);
+    const another = await removeGroup([{ id: "n1", data: computation('layers = curio_load_data("gpkg.xother")') }]);
+    const named = await removeGroup([loadsTheGroup]);
+
+    expect(bound).not.toContain("in code");
+    expect(another).not.toContain("in code");
+    expect(named).toContain(
+      "A node in Street photos loads this dataset in code. " +
+        "That code is left as it is and will fail the next time it runs.",
+    );
+  });
 });
 
 describe("canvasLoadsDatasetInCodeOnly", () => {

@@ -367,13 +367,17 @@ export function useDatasetCatalogDrawer(presented: boolean) {
   const codeOnlyUsers = useCallback(
     (dataset: DatasetCatalogItem): Promise<string[]> => {
       // Each dataset the card stands for (`datasetIdsOf`): a layer group's
-      // layers, each read as a single dataset is.
+      // layers, each read as a single dataset is, the card's own id their
+      // group's, as the catalog folds them into it.
       const ids = datasetIdsOf(dataset);
+      const groupOf = (id: string) => (id === dataset.id ? dataset.groupId : dataset.id);
       return codeOnlyDataflows(
         {
           id: projectId,
           name: projectName,
-          inCodeOnly: ids.some((id) => canvasLoadsDatasetInCodeOnly(nodes ?? [], { ...dataset, id }, projectId)),
+          inCodeOnly: ids.some((id) =>
+            canvasLoadsDatasetInCodeOnly(nodes ?? [], { ...dataset, id, groupId: groupOf(id) }, projectId),
+          ),
         },
         () => usageOf(ids),
       );
