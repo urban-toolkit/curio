@@ -388,7 +388,15 @@ def build_overlay(user_key: str, dir_name: str, deps: dict,
     ``TestPipAtApply``, with a file and with a link), and a store install
     with a file there takes back its copy (``test_user_node_envs.py``'s
     ``TestAnOverlayFolderThatCannotBeMade``). What the rest of the build
-    raises goes on as it is."""
+    raises goes on as it is.
+
+    A rebuild empties the overlay first, and one whose pip run fails leaves
+    none: an Apply then puts back the version it replaced without its
+    overlay, and the next provision of that version builds it again
+    (``store_install.install_to_store``, which
+    ``workflow_deps.install_workflow_deps`` runs for each package;
+    ``test_build_promotion.py``'s
+    ``test_after_a_failed_rebuild_the_next_provision_builds_the_prior_versions_overlay_again``)."""
     overlay = overlay_dir_for(user_key, dir_name)
     with contextlib.ExitStack() as held:
         try:
