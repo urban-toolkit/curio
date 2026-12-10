@@ -61,38 +61,45 @@ def _import_geo():
     return gpd, pd, pyogrio
 
 
-def convert_osm_pbf_layers(pbf_bytes: bytes, *, account) -> list[OsmLayer]:
+def convert_osm_pbf_layers(pbf_bytes: bytes, *, account) -> tuple[list[OsmLayer], list[str]]:
     """Convert OSM PBF bytes to one GeoParquet per non-empty layer.
 
     Returns a list of :class:`OsmLayer` (points / lines / multipolygons / …),
-    each a homogeneous-geometry GeoParquet in EPSG:4326. The read is made for
-    *account* (``reads.read``), which its caller names: an import a Discovery
-    job adds serves no request.
+    each a homogeneous-geometry GeoParquet in EPSG:4326, and the names of
+    the layers its read left out, which could not be read. The read is made
+    for *account* (``reads.read``), which its caller names: an import a
+    Discovery job adds serves no request.
 
     Raises :class:`OsmPbfError` when the geo stack/OSM driver is unavailable,
     the file is not a readable OSM PBF, the extract has no features in any
     layer (``imports.osm_pbf_layers``), or its read could not be made, in the
     words that say so: the ``except`` of its read here raises so each
-    refusal but a 503, one of 500 or above among them, and an answer of the
-    sandbox that broke off on its way
-    (``sandbox_client.SandboxTransportError``), which the Data Catalog's
-    import answers 400 in those words. A read refused 503, one that cannot
-    be made now, its read inbox folder or the upload written there among
-    them (``reads.converted_layers``), or a layer's read that meets an open
-    that cannot be made now or raises ``MemoryError``
-    (``imports.osm_pbf_layers``), is raised as it is.
+    refusal but a 503, one of 500 or above among them, which the Data
+    Catalog's import answers 400 in those words. A read refused 503, one
+    that cannot be made now, its read inbox folder or the upload written
+    there among them (``reads.converted_layers``), or a layer that meets an
+    open that cannot be made now or runs out of memory
+    (``imports.osm_pbf_layers``), is raised as it is. A read the sandbox
+    could not be asked for, or whose answer broke off or timed out on its
+    way (``sandbox_client.SandboxTransportError``), raises that error with
+    its status, in words that say nothing was imported
+    (``reads.not_imported``).
     """
     from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
     from utk_curio.sandbox.reads import ReadFailed, ReadRefused
 
     _import_geo()
     try:
-        converted = reads.converted_layers("import.osm_pbf", pbf_bytes, "input.osm.pbf", account=account)
-    except (ReadRefused, ReadFailed, SandboxTransportError, ValueError) as exc:
+        converted, left_out = reads.converted_layers(
+            "import.osm_pbf", pbf_bytes, "input.osm.pbf", account=account,
+        )
+    except SandboxTransportError as broken:
+        raise reads.not_imported(broken) from broken
+    except (ReadRefused, ReadFailed, ValueError) as exc:
         if isinstance(exc, ReadRefused) and exc.status == 503:
             raise
         raise OsmPbfError(str(exc)) from exc
     return [
         OsmLayer(name=name, geoparquet_bytes=data, feature_count=features)
         for name, data, features, _geometry in converted
-    ]
+    ], left_out

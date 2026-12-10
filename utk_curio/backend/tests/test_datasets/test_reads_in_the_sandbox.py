@@ -320,14 +320,15 @@ def test_a_geopackage_import_is_converted_by_the_sandbox(tmp_path, monkeypatch, 
     pyogrio.write_dataframe(pd.DataFrame({"code": ["a", "b"]}), gpkg, layer="lookup", driver="GPKG", append=True)
 
     monkeypatch.setenv("CURIO_ISOLATION", "off")
-    made = convert_gpkg_layers(gpkg.read_bytes(), account=None)
+    made, left_out = convert_gpkg_layers(gpkg.read_bytes(), account=None)
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
     through_the_sandbox = convert_gpkg_layers(gpkg.read_bytes(), account=None)
 
     assert [(layer.name, layer.feature_count, layer.has_geometry) for layer in made] == [
         ("stops", 2, True), ("lookup", 2, False),
     ]
-    assert through_the_sandbox == made
+    assert left_out == []
+    assert through_the_sandbox == (made, left_out)
     assert _reads(sandbox_calls) == [("post", "/read", "import.gpkg")]
 
 
@@ -340,12 +341,12 @@ def test_an_osm_pbf_import_is_converted_by_the_sandbox(tmp_path, monkeypatch, sa
     pbf = (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes()
 
     monkeypatch.setenv("CURIO_ISOLATION", "off")
-    made = convert_osm_pbf_layers(pbf, account=None)
+    made, left_out = convert_osm_pbf_layers(pbf, account=None)
     monkeypatch.setenv("CURIO_ISOLATION", "fork")
     through_the_sandbox = convert_osm_pbf_layers(pbf, account=None)
 
     assert made and all(layer.feature_count > 0 for layer in made)
-    assert through_the_sandbox == made
+    assert through_the_sandbox == (made, left_out)
     assert _reads(sandbox_calls) == [("post", "/read", "import.osm_pbf")]
 
 
@@ -935,32 +936,44 @@ def test_an_import_whose_layer_cannot_be_read_now_answers_503_and_imports_nothin
     assert asked == ([("post", "/read", "import." + suffix.replace(".", "_"))] if isolation == "on" else [])
 
 
-def _a_layer_read_runs_out_of_memory(patched, layer) -> None:
+def _a_layer_read_runs_out_of_memory(patched, layer, how="python") -> None:
     """The read of the layer *layer* of an imported file
-    (``geo_open.vector``) raises ``MemoryError``, as an allocation past a
-    read's memory budget does; a read of another layer is made as it was.
-    *patched* takes this back."""
+    (``geo_open.vector``) runs out of memory as *how* says: ``python``, a
+    ``MemoryError``, as an allocation past a read's memory budget raises;
+    ``gdal``, GDAL's own ``CPLE_OutOfMemoryError``, which pyogrio raises an
+    error of its own while handling, ``raise ... from None``. A read of
+    another layer is made as it was. *patched* takes this back."""
     from utk_curio.sandbox.reads import geo_open
 
     real_vector = geo_open.vector
 
     def vector(path, **options):
         if options.get("layer") == layer:
-            raise MemoryError()
+            if how == "python":
+                raise MemoryError()
+            from pyogrio._err import CPLE_OutOfMemoryError
+            from pyogrio.errors import DataLayerError
+
+            try:
+                raise CPLE_OutOfMemoryError(3, 2, "Out of memory allocating 1048576 bytes")
+            except CPLE_OutOfMemoryError as gdals:
+                raise DataLayerError(str(gdals)) from None
         return real_vector(path, **options)
 
     patched.setattr(geo_open, "vector", vector)
 
 
 @pytest.mark.parametrize("isolation", ["off", "on"])
+@pytest.mark.parametrize("how", ["python", "gdal"])
 @pytest.mark.parametrize("suffix, layer", [("gpkg", "lookup"), ("osm.pbf", "lines")])
 def test_an_import_whose_layer_runs_out_of_memory_answers_503_and_imports_nothing(
-    client, user_and_token, tmp_path, monkeypatch, sandbox_calls, isolation, suffix, layer,
+    client, user_and_token, tmp_path, monkeypatch, sandbox_calls, isolation, how, suffix, layer,
 ):
     """An import of a GeoPackage or an OpenStreetMap extract whose read of
-    one of its layers raises ``MemoryError``, with isolation on or off,
-    answers 503 in words that say so, as a read that cannot be made now,
-    and imports none of the file's layers."""
+    one of its layers runs out of memory, Python's ``MemoryError`` or
+    GDAL's own ``CPLE_OutOfMemoryError``, with isolation on or off, answers
+    503 in words that say so, as a read that cannot be made now, and
+    imports none of the file's layers."""
     _, token = user_and_token
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
     monkeypatch.setenv("CURIO_ISOLATION", "fork" if isolation == "on" else "off")
@@ -968,7 +981,7 @@ def test_an_import_whose_layer_runs_out_of_memory_answers_503_and_imports_nothin
         upload = _two_layer_geopackage(tmp_path / "chicago.gpkg").read_bytes()
     else:
         upload = (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes()
-    _a_layer_read_runs_out_of_memory(monkeypatch, layer)
+    _a_layer_read_runs_out_of_memory(monkeypatch, layer, how)
     before = _catalog_ids(client, token)
     sandbox_calls.clear()
 
@@ -984,6 +997,253 @@ def test_an_import_whose_layer_runs_out_of_memory_answers_503_and_imports_nothin
     assert asked == ([("post", "/read", "import." + suffix.replace(".", "_"))] if isolation == "on" else [])
 
 
+def _a_layer_runs_out_of_memory_as_it_is_imported(patched, layer, failing) -> None:
+    """The layer *layer* of an imported file runs out of memory where
+    *failing* says: ``its-reprojection``, as it is moved to longitude and
+    latitude from the coordinate system it names, here another
+    (``geo_open.in_crs``); ``its-declaration``, as it is declared in them
+    when it names none, here none (``geo_open.with_crs``), each a
+    ``MemoryError``; ``its-write``, as it is written as Parquet, an
+    allocation Arrow could not make. Another layer is imported as it was.
+    *patched* takes this back."""
+    import geopandas as gpd
+    import pyarrow
+
+    from utk_curio.sandbox.reads import geo_open
+
+    real_vector, real_in_crs, real_with_crs = geo_open.vector, geo_open.in_crs, geo_open.with_crs
+    real_to_parquet = gpd.GeoDataFrame.to_parquet
+    made = []
+
+    def vector(path, **options):
+        frame = real_vector(path, **options)
+        if options.get("layer") != layer:
+            return frame
+        if failing == "its-reprojection":
+            frame = frame.to_crs(3857)
+        elif failing == "its-declaration":
+            frame = gpd.GeoDataFrame(frame.drop(columns=frame.geometry.name), geometry=list(frame.geometry))
+        made.append(frame)
+        return frame
+
+    def in_crs(gdf, crs):
+        if failing == "its-reprojection" and any(gdf is frame for frame in made):
+            raise MemoryError()
+        return real_in_crs(gdf, crs)
+
+    def with_crs(gdf, crs):
+        if failing == "its-declaration" and any(gdf is frame for frame in made):
+            raise MemoryError()
+        return real_with_crs(gdf, crs)
+
+    def to_parquet(frame, *args, **kwargs):
+        if failing == "its-write" and any(frame is mine for mine in made):
+            raise pyarrow.ArrowMemoryError("malloc of size 1048576 failed")
+        return real_to_parquet(frame, *args, **kwargs)
+
+    patched.setattr(geo_open, "vector", vector)
+    patched.setattr(geo_open, "in_crs", in_crs)
+    patched.setattr(geo_open, "with_crs", with_crs)
+    patched.setattr(gpd.GeoDataFrame, "to_parquet", to_parquet)
+
+
+#: An import's file, its layer that runs out of memory as it is imported,
+#: and where (:func:`_a_layer_runs_out_of_memory_as_it_is_imported`).
+LAYER_IMPORTED_OUT_OF_MEMORY = (
+    ("gpkg", "stops", "its-reprojection"), ("gpkg", "stops", "its-declaration"), ("gpkg", "stops", "its-write"),
+    ("osm.pbf", "lines", "its-declaration"), ("osm.pbf", "lines", "its-write"),
+)
+
+
+@pytest.mark.parametrize("isolation", ["off", "on"])
+@pytest.mark.parametrize("suffix, layer, failing", LAYER_IMPORTED_OUT_OF_MEMORY)
+def test_an_import_whose_layer_runs_out_of_memory_as_it_is_imported_answers_503_and_imports_nothing(
+    client, user_and_token, tmp_path, monkeypatch, sandbox_calls, isolation, suffix, layer, failing,
+):
+    """An import of a GeoPackage or an OpenStreetMap extract one of whose
+    layers, read, runs out of memory as it is put in longitude and latitude
+    or written as Parquet, with isolation on or off, answers 503 in words
+    that say so, as a read that cannot be made now, and imports none of the
+    file's layers."""
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork" if isolation == "on" else "off")
+    if suffix == "gpkg":
+        upload = _two_layer_geopackage(tmp_path / "chicago.gpkg").read_bytes()
+    else:
+        upload = (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes()
+    _a_layer_runs_out_of_memory_as_it_is_imported(monkeypatch, layer, failing)
+    before = _catalog_ids(client, token)
+    sandbox_calls.clear()
+
+    res = client.post(
+        "/api/datasets/import", headers=auth_headers(token),
+        data={"file": (io.BytesIO(upload), f"chicago.{suffix}")}, content_type="multipart/form-data",
+    )
+    asked = _reads(sandbox_calls)
+
+    assert res.status_code == 503, res.get_data(as_text=True)
+    assert res.get_json()["error"] == f"The layer {layer} could not be imported now: out of memory"
+    assert _catalog_ids(client, token) == before
+    assert asked == ([("post", "/read", "import." + suffix.replace(".", "_"))] if isolation == "on" else [])
+
+
+@pytest.mark.parametrize("isolation", ["off", "on"])
+@pytest.mark.parametrize("suffix, layer", [("gpkg", "lookup"), ("osm.pbf", "lines")])
+def test_an_import_that_leaves_a_layer_out_names_it_and_a_later_import_reads_the_file_again(
+    client, user_and_token, tmp_path, monkeypatch, sandbox_calls, isolation, suffix, layer,
+):
+    """An import of a GeoPackage or an OpenStreetMap extract that names the
+    file's source and leaves out a layer whose read fails, here an input or
+    output error, with isolation on or off, names that layer in its answer,
+    its ``layersLeftOut`` and its ``note``, and records no
+    ``contentSha256`` of the file but how many layers it left out: an
+    import of the same file from the same source reads it again, where one
+    of a file imported whole answers that it is already present."""
+    import errno
+    import json
+
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork" if isolation == "on" else "off")
+    if suffix == "gpkg":
+        upload = _two_layer_geopackage(tmp_path / "chicago.gpkg").read_bytes()
+    else:
+        upload = (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes()
+    source = json.dumps({
+        "sourceId": "source.example.portal@1", "resourceId": "chicago",
+        "resourceUrl": "https://data.example.org/chicago",
+    })
+    _a_layer_read_meets(monkeypatch, layer, errno.EIO)
+    sandbox_calls.clear()
+
+    def imported():
+        return client.post(
+            "/api/datasets/import", headers=auth_headers(token),
+            data={"file": (io.BytesIO(upload), f"chicago.{suffix}"), "discoverySource": source},
+            content_type="multipart/form-data",
+        )
+
+    first = imported()
+    again = imported()
+    asked = _reads(sandbox_calls)
+
+    assert first.status_code == 201, first.get_data(as_text=True)
+    said = first.get_json()
+    assert said.get("layersLeftOut") == [layer], said
+    assert said.get("note") == f"the layer {layer} could not be read and was left out"
+    assert said["discoverySource"].get("layersLeftOut") == 1
+    assert "contentSha256" not in said["discoverySource"]
+    assert again.status_code == 201, again.get_data(as_text=True)
+    assert again.get_json()["id"] != said["id"]
+    assert again.get_json().get("layersLeftOut") == [layer]
+    assert asked == ([("post", "/read", "import." + suffix.replace(".", "_"))] * 2 if isolation == "on" else [])
+
+
+def _files_sent_time_out(patched) -> None:
+    """Each file the sandbox's ``/read`` sends, as the stand-in a test put
+    in place of the backend's client answers it (:func:`sandbox_calls`),
+    sends its first 8 bytes, then nothing for longer than the read waits:
+    reading on raises what ``requests`` raises for that, a
+    ``ConnectionError`` around urllib3's ``ReadTimeoutError``. Other
+    answers are as they were. *patched* takes this back."""
+    from urllib3.exceptions import ReadTimeoutError
+
+    from utk_curio.backend.app import reads as backend_reads
+    from utk_curio.backend.app.execution import sandbox_client
+
+    answered = sandbox_client.sandbox_request
+
+    def answer(method, path, **kwargs):
+        response = answered(method, path, **kwargs)
+        if path == "/read" and backend_reads.ANSWER_HEADER in response.headers:
+            sent = response.content
+
+            def timed_out(chunk_size=1, decode_unicode=False):
+                yield sent[:8]
+                raise requests.exceptions.ConnectionError(ReadTimeoutError(None, path, "Read timed out."))
+
+            response.iter_content = timed_out
+        return response
+
+    patched.setattr(sandbox_client, "sandbox_request", answer)
+
+
+def test_a_reads_answer_that_times_out_on_its_way_raises_the_sandboxs_timeout(tmp_path, monkeypatch, sandbox_calls):
+    """With isolation on, a read whose file sends nothing for longer than
+    the read waits on its way from the sandbox raises
+    ``sandbox_client.SandboxTransportError`` as the sandbox's client raises
+    a timeout: 504 ``sandbox_timeout`` with the time the read waits, in
+    words that say it timed out."""
+    from utk_curio.backend.app import reads as backend_reads
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    upload = _one_layer_geopackage(tmp_path / "stops.gpkg").read_bytes()
+    _files_sent_time_out(monkeypatch)
+
+    with pytest.raises(SandboxTransportError) as raised:
+        backend_reads.converted_layers("import.gpkg", upload, "input.gpkg", account=None)
+
+    assert raised.value.status == 504
+    assert raised.value.payload == {
+        "error": "sandbox_timeout",
+        "message": (
+            f"The sandbox's answer to this read timed out: it sent nothing for {backend_reads.TIMEOUT_SECONDS}s."
+        ),
+        "path": "/read",
+        "timeout_seconds": backend_reads.TIMEOUT_SECONDS,
+    }
+    assert _reads(sandbox_calls) == [("post", "/read", "import.gpkg")]
+
+
+@pytest.mark.parametrize("how", ["breaks-off", "times-out"])
+@pytest.mark.parametrize("suffix", ["gpkg", "osm.pbf", "zip"])
+def test_an_import_whose_sandbox_answer_breaks_off_or_times_out_answers_so_and_imports_nothing(
+    client, user_and_token, tmp_path, monkeypatch, sandbox_calls, suffix, how,
+):
+    """With isolation on, an import of a GeoPackage, an OpenStreetMap
+    extract or a zipped shapefile whose converted file breaks off on its way
+    from the sandbox, as a stream cut short does, answers 502, and one
+    whose file sends nothing for longer than the read waits answers 504,
+    each in the words of what happened and words that say nothing was
+    imported and to try again, and imports none of the file."""
+    from utk_curio.backend.app import reads as backend_reads
+    from utk_curio.backend.tests._support import sandbox_reads
+
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    if suffix == "gpkg":
+        upload = _two_layer_geopackage(tmp_path / "chicago.gpkg").read_bytes()
+    elif suffix == "osm.pbf":
+        upload = (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes()
+    else:
+        upload = _zipped_roads(tmp_path / "roads.zip").read_bytes()
+    if how == "breaks-off":
+        sandbox_reads.files_sent_break_off(monkeypatch)
+        status, words = 502, "The sandbox's answer to this read broke off. Check that the sandbox process is running."
+    else:
+        _files_sent_time_out(monkeypatch)
+        status = 504
+        words = f"The sandbox's answer to this read timed out: it sent nothing for {backend_reads.TIMEOUT_SECONDS}s."
+    before = _catalog_ids(client, token)
+    sandbox_calls.clear()
+
+    res = client.post(
+        "/api/datasets/import", headers=auth_headers(token),
+        data={"file": (io.BytesIO(upload), f"chicago.{suffix}")}, content_type="multipart/form-data",
+    )
+    asked = _reads(sandbox_calls)
+
+    assert res.status_code == status, res.get_data(as_text=True)
+    assert res.get_json()["error"] == f"{words} Nothing was imported: try again."
+    assert _catalog_ids(client, token) == before
+    kind = {"gpkg": "import.gpkg", "osm.pbf": "import.osm_pbf", "zip": "import.shapefile"}[suffix]
+    assert asked == [("post", "/read", kind)]
+
+
 @pytest.mark.parametrize("isolation", ["off", "on"])
 @pytest.mark.parametrize("suffix, layer", [("gpkg", "lookup"), ("osm.pbf", "lines")])
 def test_an_import_whose_layer_does_not_read_for_another_reason_leaves_it_out(
@@ -991,8 +1251,9 @@ def test_an_import_whose_layer_does_not_read_for_another_reason_leaves_it_out(
 ):
     """A layer of a GeoPackage or an OpenStreetMap extract whose read fails
     for a reason that may be its own, here an input or output error, is left
-    out of the import, with isolation on or off, and the log names it; the
-    file's other layers are imported."""
+    out of the import, with isolation on or off, the log names it and the
+    read names it among those it left out; the file's other layers are
+    imported."""
     import errno
     import logging
 
@@ -1006,13 +1267,16 @@ def test_an_import_whose_layer_does_not_read_for_another_reason_leaves_it_out(
         upload, convert = _two_layer_geopackage(tmp_path / "chicago.gpkg").read_bytes(), convert_gpkg_layers
     else:
         upload, convert = (EXAMPLE_DATA / "back_bay.osm.pbf").read_bytes(), convert_osm_pbf_layers
-    whole = [found.name for found in convert(upload, account=None)]
+    read_whole, none_left_out = convert(upload, account=None)
+    whole = [found.name for found in read_whole]
     _a_layer_read_meets(monkeypatch, layer, errno.EIO)
 
-    made = [found.name for found in convert(upload, account=None)]
+    read, left_out = convert(upload, account=None)
+    made = [found.name for found in read]
 
-    assert layer in whole
+    assert layer in whole and none_left_out == []
     assert made == [name for name in whole if name != layer]
+    assert left_out == [layer]
     assert any(f"layer {layer}" in record.getMessage() for record in caplog.records)
 
 
@@ -1121,7 +1385,7 @@ def test_a_read_inbox_folder_that_cannot_be_removed_stays_and_the_log_names_it(
     caplog.set_level(logging.WARNING, logger=backend_reads.__name__)
 
     if read == "a-geopackages-import":
-        assert [layer.name for layer in convert_gpkg_layers(gpkg.read_bytes(), account=None)] == ["stops"]
+        assert [layer.name for layer in convert_gpkg_layers(gpkg.read_bytes(), account=None)[0]] == ["stops"]
     elif read == "a-shapefiles-import":
         unpacked = archives.unpack("zip", archive, name="roads.zip", work=work)
         assert archives.convert_shapefile(unpacked, work / "roads.parquet", account=None) > 0
