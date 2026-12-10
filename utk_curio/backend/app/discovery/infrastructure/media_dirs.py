@@ -700,21 +700,24 @@ def last_written(account: str, names) -> float | None:
     a run writes in its folder while it lasts, so the sweep
     (``kept.sweep_kept_media``) takes it days after its run, as any other.
     None when the folder is not there or is not reached without following a
-    link, and when a folder in it cannot be opened or listed, or a file in
-    it whose details cannot be read, out of open files or refused
-    (``exec_folders.walk``'s *unread*): its last write is not known, and the
-    sweep keeps the folder
+    link; and when it, or a folder on the way to it, cannot be opened, or a
+    folder in it cannot be opened or listed, or the details of a file in it
+    cannot be read (``exec_folders.walk``'s *unread*), out of open files or
+    refused: its last write is not known, and the sweep keeps the folder
     (``test_the_sweep_keeps_a_runs_folder_whose_last_write_it_cannot_read``)."""
     from utk_curio.sandbox.isolation import exec_folders
 
     names = tuple(names or ())
     if not names:
         return None
-    media = _open_media(account)
-    if media is None:
+    try:
+        media = _open_media(account)
+        if media is None:
+            return None
+        with media:
+            run = _folder_of(media, list(names))
+    except OSError:  # it, or a folder on the way, cannot be opened: its last write is not known
         return None
-    with media:
-        run = _folder_of(media, list(names))
     if run is None:
         return None
     budget = [RUN_FOLDER_ENTRIES]

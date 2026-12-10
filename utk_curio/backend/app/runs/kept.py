@@ -967,8 +967,9 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
     is a time as ``time.time()`` gives it. Returns how many folders went.
     Each goes by descriptor, following no link
     (``media_dirs.forget_run_folder``). A folder whose last write is not
-    known stays: one that holds a folder that cannot be opened or listed,
-    or a file whose details cannot be read (``media_dirs.last_written``,
+    known stays: one that cannot be opened, or that holds a folder that
+    cannot be opened or listed or a file whose details cannot be read
+    (``media_dirs.last_written``,
     ``test_the_sweep_keeps_a_runs_folder_whose_last_write_it_cannot_read``)."""
     import time
 

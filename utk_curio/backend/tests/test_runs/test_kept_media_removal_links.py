@@ -7,8 +7,8 @@ deeper than a walk goes counting as one that holds more, and sized from the
 one folder its names lead to, 0 behind a link or on another filesystem,
 which its removal leaves; its size is not known when a folder on the way or
 in it cannot be opened or listed, or a file in it whose details cannot be
-read, nor its last write when a folder or a file in it cannot be read so,
-and the sweep then keeps it; a gone run's thumbnails are found by its name,
+read, nor its last write when it, or a folder or a file in it, cannot be
+read so, and the sweep then keeps it; a gone run's thumbnails are found by its name,
 and none goes while the account's folder is not its own yet."""
 
 from __future__ import annotations
@@ -480,6 +480,8 @@ def test_a_runs_folder_behind_a_link_or_on_another_filesystem_sizes_0_as_its_rem
 
 
 @pytest.mark.parametrize("where, number", [
+    pytest.param("its-open", errno.EMFILE, id="the-runs-folder-out-of-open-files"),
+    pytest.param("its-open", errno.EACCES, id="the-runs-folder-refused"),
     pytest.param("a-folders-open", errno.EMFILE, id="a-folder-in-it-out-of-open-files"),
     pytest.param("a-folders-listing", errno.EACCES, id="a-folder-in-it-refused-its-listing"),
     pytest.param("a-files-details", errno.EACCES, id="a-files-details-refused"),
@@ -487,11 +489,11 @@ def test_a_runs_folder_behind_a_link_or_on_another_filesystem_sizes_0_as_its_rem
 def test_the_sweep_keeps_a_runs_folder_whose_last_write_it_cannot_read(confined, monkeypatch, where, number):
     """A run's folder that no output names, whose files and folders were
     written 30 days ago but for a file in a folder in it, has its last
-    write read as that file's. Read
-    while that folder cannot be opened, out of open files, or listed,
-    refused, or while that file's details are refused, its last write is
-    not known (None), and the sweep keeps the folder whole rather than date
-    it by the old times it read."""
+    write read as that file's. Read while the run's folder cannot be
+    opened, out of open files or refused, while the folder in it cannot be
+    opened, out of open files, or listed, refused, or while that file's
+    details are refused, its last write is not known (None), and the sweep
+    keeps the folder whole rather than date it by the old times it read."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.runs import kept
 
@@ -501,7 +503,9 @@ def test_the_sweep_keeps_a_runs_folder_whose_last_write_it_cannot_read(confined,
         os.utime(path, (old, old))
     assert media_dirs.last_written(KEY, names) == os.stat(run / "frames" / "0.jpg").st_mtime
     before = snapshot(run)
-    if where == "a-folders-open":
+    if where == "its-open":
+        met = folder_links.cannot_open(monkeypatch, RUN, number)
+    elif where == "a-folders-open":
         met = folder_links.cannot_open(monkeypatch, "frames", number)
     elif where == "a-folders-listing":
         met = folder_links.cannot_list(monkeypatch, "frames", number)
