@@ -14,7 +14,8 @@ Catalog's views and a Solve's first rows, and what each shows past it.
   so, lists its parts when it takes at most 16 MiB
   (``protocol.MAX_MANIFEST_BYTES``, ``catalog_helpers.read_bundle_json``);
   past it, it lists none, unparsed, a bundle's preview says why, and a JSON
-  dataset of that name is read as the JSON it is.
+  dataset of that name is read as the JSON it is. One nested deeper than
+  Python's parser goes lists none either, and its preview says why.
 - A page a read wrote, of a Parquet file or its first rows, is parsed only
   when it holds at most 16 MiB of JSON (``preview.MAX_PAGE_BYTES``).
 - A GeoJSON file's page is made by the read ``geojson.preview``: a file cut
@@ -367,6 +368,32 @@ def test_a_bundles_preview_reads_its_bundle_json_up_to_16_mib(tmp_path, monkeypa
     assert (past["parts"], past["unsupported"], past["message"]) == ([], True, words)
     assert (part["rows"], part["unsupported"], part["message"]) == ([], True, words)
     assert read == ["00_dataframe.csv"]
+
+
+def test_a_bundle_json_nested_deeper_than_json_parses_lists_no_part_and_says_why(tmp_path):
+    """A ``bundle.json`` within 16 MiB whose JSON nests deeper than Python's
+    parser goes is JSON that does not parse: it lists no part, and a bundle's
+    preview, and the page of one of its parts, show none and say why in
+    words (``catalog_helpers.read_bundle_json``)."""
+    from utk_curio.sandbox.util import catalog_helpers
+
+    bundle = _bundle_of_stops(tmp_path)
+    depth = 200_000
+    bundle.write_text('{"version": 1, "parts": ' + "[" * depth + "]" * depth + "}", encoding="utf-8")
+    item = {"path": str(bundle), "format": "bundle"}
+
+    with pytest.raises(ValueError) as refused:
+        catalog_helpers.read_bundle_json(bundle)
+    listed = catalog_helpers.listed_bundle_parts(bundle)
+    overview = DatasetPreviewService().preview(item, row_limit=6)
+    part = DatasetPreviewService().preview(item, row_limit=6, offset=0, part_index=0)
+
+    words = "Could not read bundle manifest: bundle.json is nested too deep to read"
+    assert bundle.stat().st_size < 16 * MIB
+    assert str(refused.value) == "bundle.json is nested too deep to read"
+    assert listed == []
+    assert (overview["parts"], overview["unsupported"], overview["message"]) == ([], True, words)
+    assert (part["rows"], part["unsupported"], part["message"]) == ([], True, words)
 
 
 def test_a_legacy_csv_page_guesses_its_encoding_from_the_bytes_around_its_first_byte_that_is_not_utf8(

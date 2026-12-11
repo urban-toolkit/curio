@@ -272,7 +272,8 @@ def read_bundle_json(path) -> Any:
     :class:`BundleJsonTooLarge`, a ``ValueError``, unparsed: its size is
     read before any of it, and the read stops a byte past that cap. A file
     that cannot be read raises ``OSError``, and one that holds no UTF-8
-    JSON ``ValueError``."""
+    JSON ``ValueError``, one nested deeper than Python's parser goes among
+    them, in words."""
     from utk_curio.common.json_zlib import limit_in_words
     from utk_curio.sandbox.isolation.protocol import MAX_MANIFEST_BYTES
 
@@ -283,7 +284,10 @@ def read_bundle_json(path) -> Any:
         raw = handle.read(MAX_MANIFEST_BYTES + 1)
     if len(raw) > MAX_MANIFEST_BYTES:
         raise BundleJsonTooLarge(too_large)
-    return json.loads(raw.decode("utf-8"))
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except RecursionError as exc:
+        raise ValueError("bundle.json is nested too deep to read") from exc
 
 
 def listed_bundle_parts(path) -> list[tuple[dict, Path]]:
