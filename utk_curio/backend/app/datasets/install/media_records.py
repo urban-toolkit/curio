@@ -6,12 +6,13 @@ whose name the URLs of the rows it derives carry (``?kept=<name>``). A saved
 output holds such rows, its own run's or rows it handed on from earlier steps,
 so each of its data files has a record of the folders they name beside it,
 ``<file>.media.json``, read from the rows when the output is installed, by the
-rule the dashboard's links read media URLs by (``collections.media_ref``). A
-folder a saved output records stays as long as the output does
-(``runs/kept.py``), and deleting the output from the Data Catalog removes the
-folders nothing else names (``datasets/application/mutations.py``). The record
-is a file of the dataset's folder, so every copy of the dataset carries it
-(``datasets/install/copy.py``), and it goes with that folder.
+rule the dashboard's links read media URLs by (``collections.media_ref``);
+rows that cannot be read now refuse the install, 503, which keeps nothing
+(:func:`write_record`). A folder a saved output records stays as long as the
+output does (``runs/kept.py``), and deleting the output from the Data Catalog
+removes the folders nothing else names (``datasets/application/mutations.py``).
+The record is a file of the dataset's folder, so every copy of the dataset
+carries it (``datasets/install/copy.py``), and it goes with that folder.
 """
 from __future__ import annotations
 
@@ -133,12 +134,21 @@ def _refs_in_parquet(data_path: Path) -> set[tuple]:
         parquet.close()
 
 
-def refs_in_file(data_path) -> set[tuple]:
+def refs_in_file(data_path, *, strict: bool = False) -> set[tuple]:
     """``(collection, file id, run's folder or None)`` of each media URL the
     rows of the data file *data_path* hold: a parquet file's
     (:func:`_refs_in_parquet`), or a JSON file's, read whole. Any other file
     holds none. A file that cannot be read holds none, and says so in the
-    log."""
+    log; with *strict*, so only one whose rows do not parse, and an error
+    that says nothing of the rows, one with its number (out of open files, an
+    input or output error) or out of memory, raises ``reads.ReadRefused``,
+    503 ``runner-unavailable``, in words that name the file alone: which
+    folders they name cannot be read now, so their record is not made
+    (:func:`write_record`)."""
+    import os
+
+    from utk_curio.sandbox.reads import ReadRefused
+
     path = Path(data_path)
     suffix = path.suffix.lower()
     try:
@@ -146,23 +156,34 @@ def refs_in_file(data_path) -> set[tuple]:
             return _refs_in_parquet(path)
         if suffix == ".json":
             return _refs_in(json.loads(path.read_text(encoding="utf-8")))
-    except Exception:  # noqa: BLE001 - an output Curio cannot read names no file
+    except Exception as exc:  # noqa: BLE001 - an output Curio cannot read names no file
+        if strict and (isinstance(exc, MemoryError) or (isinstance(exc, OSError) and exc.errno is not None)):
+            why = "out of memory" if isinstance(exc, MemoryError) else os.strerror(exc.errno)
+            raise ReadRefused(
+                503, "runner-unavailable", f"The rows of {path.name} could not be read now: {why}.",
+            ) from exc
         logger.warning("Could not read which files the rows of %s name", path, exc_info=True)
     return set()
 
 
 def folders_in_file(data_path) -> set[str]:
     """The runs' folders the rows of the data file *data_path* name
-    (:func:`refs_in_file`)."""
-    return {kept for _dataset, _file, kept in refs_in_file(data_path) if kept}
+    (:func:`refs_in_file`, *strict*)."""
+    return {kept for _dataset, _file, kept in refs_in_file(data_path, strict=True) if kept}
 
 
 def write_record(data_path) -> set[str]:
     """Record beside the data file *data_path* the runs' folders its rows
     name (:func:`folders_in_file`), or remove its record when they name
-    none; the folders. Where each account runs as a system account of its
-    own, the folders are then opened to the editors the account whose store
-    holds the file invited (``media_grants.open_to_invited_editors``)."""
+    none; the folders. Rows that cannot be read now raise
+    ``reads.ReadRefused``, 503 (:func:`refs_in_file`), before the record is
+    written or removed, so the record it has stays, and the install that
+    writes it keeps nothing: the output its dataset held stays, with its
+    record
+    (``test_a_play_that_cannot_read_its_rows_now_saves_nothing_and_the_saved_output_keeps_its_record``). Where
+    each account runs as a system account of its own, the folders are then
+    opened to the editors the account whose store holds the file invited
+    (``media_grants.open_to_invited_editors``)."""
     from utk_curio.backend.app.datasets.install import media_grants
     from utk_curio.backend.app.datasets.install.installer import write_whole
 

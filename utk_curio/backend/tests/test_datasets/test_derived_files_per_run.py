@@ -18,7 +18,8 @@ session, so a play or a save installs it as a run's output is installed.
 - a saved output keeps its files when its node runs again, past its kept
   output's days and the sweep, and loses them when its Data Catalog dataset
   is deleted; so does the output a dataflow's first save records from a play
-  of the canvas before that save;
+  of the canvas before that save; a play whose save cannot read its rows now
+  saves nothing, and the saved output keeps its record and its files;
 - a play's files go with its kept output, and an invited editor's from his
   own media folder, with his kept output and with the dataflow;
 - a kept output that hands on a saved output's rows keeps their files once
@@ -159,8 +160,8 @@ def sandbox(monkeypatch, survey):
 
 def _play(client, sandbox, token, project_id, colour, *, save=False):
     """A Play of Draw in *colour*, as the canvas posts one, on the dataflow
-    *project_id*, or on a canvas not saved yet with none: the row it derived
-    and the artifact its output is."""
+    *project_id*, or on a canvas not saved yet with none: the row it derived,
+    the artifact its output is and its reply."""
     body = {
         "code": f"    # node draw\n    # colour {colour}\n    return input_0\n",
         "nodeType": CODE, "nodeId": "draw",
@@ -172,7 +173,7 @@ def _play(client, sandbox, token, project_id, colour, *, save=False):
     assert resp.status_code == 200, resp.get_data(as_text=True)
     output = resp.get_json()["output"]
     assert output.get("path"), resp.get_json()
-    return SimpleNamespace(row=sandbox.rows[-1], artifact=output["path"])
+    return SimpleNamespace(row=sandbox.rows[-1], artifact=output["path"], reply=resp.get_json())
 
 
 def _read(client, token, url):
@@ -341,6 +342,45 @@ def test_the_first_save_keeps_the_files_of_a_play_made_before_it(client, user_an
     _delete_dataset(client, token, project_id)
     assert not Path(saved["path"]).exists(), "a deleted saved output's file stayed"
     assert _read(client, token, saved["image_url"]).status_code == 404
+
+
+def test_a_play_that_cannot_read_its_rows_now_saves_nothing_and_the_saved_output_keeps_its_record(
+    client, user_and_token, sandbox, monkeypatch,
+):
+    """A play saves Draw's red overlay. A play with other code whose save
+    meets an error reading its rows that says nothing of them, out of open
+    files, saves nothing, and its reply says so: the saved output keeps its
+    record, so its file outlives both plays' kept outputs, and the other
+    play's file goes with its own."""
+    import errno
+    import os
+
+    from utk_curio.backend.app.common.user_storage import users_base
+    from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.backend.app.runs import kept
+
+    _, token = user_and_token
+    project_id = create_project(client, token, name="Overlays")
+    red = _play(client, sandbox, token, project_id, "red", save=True)
+    record = _the_record()
+    recorded = record.read_text(encoding="utf-8")
+
+    def out_of_open_files(_path):
+        raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+
+    monkeypatch.setattr(media_records, "_refs_in_parquet", out_of_open_files)
+    blue = _play(client, sandbox, token, project_id, "blue", save=True)
+
+    assert blue.reply["datasetDiagnostic"]["status"] == "failed", blue.reply["datasetDiagnostic"]
+    assert sorted(users_base().rglob(f"*{media_records.MEDIA_SIDECAR_SUFFIX}")) == [record], (
+        "a save that could not read its rows changed the records the store holds"
+    )
+    assert record.read_text(encoding="utf-8") == recorded
+    prune_at, _sweep_at = _days_later(kept.KEPT_DAYS + 1)
+    assert kept.prune(now=prune_at) == 2
+    assert Path(red.row["path"]).read_bytes() == _png(COLOURS["red"]), "the saved output's file went with a kept output"
+    assert _reads(client, token, red.row["image_url"], "red"), _read(client, token, red.row["image_url"]).status_code
+    assert not Path(blue.row["path"]).exists(), "the file of a play that saved nothing outlived its kept output"
 
 
 def test_a_plays_files_go_with_its_kept_output(client, user_and_token, sandbox):
