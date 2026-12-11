@@ -5,7 +5,10 @@ served and drawn only as the file that was found and checked, opened once.
 Its cached files are counted and sized within a budget of entries, and
 their size is not known while a folder or a file of them cannot be read.
 Counted while a file of them or their folder cannot be read, they read
-fewer, and a cache then started fetches no file."""
+fewer, and a cache then started fetches no file. A cache leaves a cached
+file it cannot look up as found, fetches the others and says how many it
+left, and the details of the other cached files are read while one cannot
+be looked up."""
 
 from __future__ import annotations
 
@@ -222,6 +225,33 @@ def test_the_details_of_a_cached_file_are_not_read_through_a_link(app, tmp_path)
     rows = pd.read_parquet(dataset["path"]).set_index("relpath")
     assert rows.loc["walks/a.mp4", "duration_s"] == pytest.approx(1.0), rows.to_dict("index")
     assert pd.isna(rows.loc["walks/b.mp4", "duration_s"]), "the details of the file the link leads to were read"
+
+
+def test_the_details_of_the_other_cached_files_are_read_while_one_cannot_be_looked_up(app, tmp_path, monkeypatch):
+    """The details of a collection's cached files are read from the files
+    the read can look up: while one cached file cannot be looked up by its
+    name, refused, its row gets no details, and the file beside it gets its
+    own."""
+    import pandas as pd
+
+    from utk_curio.backend.app.discovery.application import cache_collection
+
+    dataset = _index(tmp_path, ["walks/a.mp4", "walks/b.mp4"])
+    index = pd.read_parquet(dataset["path"])
+    index["bytes"] = CLIP.stat().st_size
+    index.to_parquet(dataset["path"], index=False)
+    refused, read = (cache_collection.cached_name(row.file_id, row.ext) for row in index.itertuples())
+    folder = cache_collection.objects_dir(KEY, dataset["id"])
+    for name in (refused, read):
+        (folder / name).write_bytes(CLIP.read_bytes())
+    met = folder_links.cannot_look_up(monkeypatch, refused)
+
+    cache_collection._read_cached_details(KEY, dataset)
+
+    rows = pd.read_parquet(dataset["path"]).set_index("relpath")
+    assert met, "the read met no cached file it could not look up"
+    assert rows.loc["walks/b.mp4", "duration_s"] == pytest.approx(1.0), rows.to_dict("index")
+    assert pd.isna(rows.loc["walks/a.mp4", "duration_s"]), "the details of a file that could not be looked up were read"
 
 
 # -- serving and drawing ------------------------------------------------------
@@ -695,3 +725,54 @@ def test_a_count_that_cannot_read_a_cached_file_or_open_its_folder_reads_fewer_a
         )
     else:
         assert isinstance(refused.value, OSError) and refused.value.errno == errno.EACCES, refused.value
+
+
+#: What a cache says when it left one cached file it could not read.
+LEFT_ONE = (
+    "These files cannot all be cached now: 1 file could not be read and stayed as found; "
+    "the others are on this machine"
+)
+
+
+@pytest.mark.parametrize("where", ["its-look-up", "its-look-up-and-its-details"])
+def test_a_cache_leaves_a_cached_file_it_cannot_read_as_found(confined, tmp_path, monkeypatch, where):
+    """A bucket collection of two files, one of them cached. Cached while
+    that file cannot be looked up by its name, refused, the cache leaves it
+    as found, neither fetched nor replaced, fetches the other, and is then
+    refused with 503, in words that say how many files it left. While that
+    file's details cannot be read either, as a refused file's cannot, the
+    size of the account's cached files is not known: the cache fetches none
+    of its files and is refused with 503, in words that say so."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+    from utk_curio.backend.app.discovery.application.index_collection import file_id
+    from utk_curio.backend.app.discovery.domain.errors import FolderNotOpenedNow
+
+    dataset = _index(tmp_path, ["walks/a.mp4", "walks/b.mp4"])
+    cached = _media() / "objects" / dataset["id"]
+    cached.mkdir(parents=True)
+    name, other = (cache_collection.cached_name(file_id(relpath), "mp4") for relpath in ("walks/a.mp4", "walks/b.mp4"))
+    (cached / name).write_bytes(b"walk")
+
+    def as_found():
+        status = os.lstat(cached / name)
+        return status.st_ino, status.st_mtime_ns, (cached / name).read_bytes()
+
+    before = as_found()
+    met = folder_links.cannot_look_up(monkeypatch, name, within=cached)
+    if where == "its-look-up-and-its-details":
+        folder_links.unreadable(monkeypatch, name)
+    fetched = []
+
+    with pytest.raises(FolderNotOpenedNow) as refused:
+        cache_collection.cache(KEY, dataset, _Bucket(before=fetched.append))
+
+    assert met, "the cache met no cached file it could not look up"
+    assert as_found() == before, "the cache changed a cached file it could not read"
+    if where == "its-look-up":
+        assert fetched == ["walks/b.mp4"], f"the cache fetched {fetched}"
+        assert (cached / other).read_bytes() == b"walk", "the file the cache could read did not land"
+        why = LEFT_ONE
+    else:
+        assert fetched == [], f"a cache whose size is not known fetched {fetched}"
+        why = f"The size of this account's cached files cannot be read now: {NOT_READ_WHOLE}"
+    assert (refused.value.status, str(refused.value)) == (503, why)

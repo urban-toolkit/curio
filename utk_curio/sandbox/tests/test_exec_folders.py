@@ -17,7 +17,7 @@ import time
 
 import pytest
 
-from utk_curio.backend.tests._support.folder_links import Pulled, unreadable
+from utk_curio.backend.tests._support.folder_links import Pulled, cannot_list, cannot_look_up, cannot_open, unreadable
 from utk_curio.sandbox.isolation import exec_folders
 
 from .test_isolation_staging import _on_a_thread
@@ -1049,6 +1049,57 @@ def test_a_walk_counts_an_entry_whose_details_it_cannot_read_as_unread(tree, mon
         {names: kind for names, kind in WALKED_WHOLE.items() if names not in left_out}, [counted],
         [name] if called else [],
     )
+
+
+def test_a_sweep_answers_gone_or_not_read_and_counts_what_it_could_not_read(tree, monkeypatch):
+    """A sweep answers an open or a look-up of a name nothing has, and an
+    open of a name no folder can have, as gone, and counts neither; an open
+    of a link as not read, uncounted, as no walk takes one. Both answers
+    read as false. A removal of an entry it cannot look up, refused, answers
+    False, counted one, and leaves the entry; a listing refused as it starts
+    gives nothing, counted one; an open out of open files answers not read,
+    counted one; a walk of a folder whose own status it cannot read gives
+    nothing, counted one."""
+    base = tree / "base"
+    (base / "a" / "to-folder").symlink_to(tree / "canary", target_is_directory=True)
+
+    def no_folder_has_that_name():
+        raise ValueError("no folder can have that name")
+
+    sweep = exec_folders.Sweep()
+    with exec_folders.open_base(base) as folder:
+        gone = [
+            sweep.opened(exec_folders.open_base, tree / "gone"),
+            sweep.opened(no_folder_has_that_name),
+            sweep.reached(folder, ["a", "gone"]),
+            sweep.status(folder, "gone"),
+        ]
+        link = sweep.reached(folder, ["a", "to-folder"])
+        assert (gone, link, sweep.unread) == ([exec_folders.GONE] * 4, exec_folders.NOT_READ, [0])
+        assert not exec_folders.GONE and not exec_folders.NOT_READ
+
+        cannot_look_up(monkeypatch, "f.txt")
+        cannot_list(monkeypatch, "b", errno.EACCES)
+        with folder.reach(["a", "b"]) as inner:
+            removed = sweep.removed(inner, "f.txt")
+            listed = list(sweep.listed(inner))
+        assert (removed, listed, sweep.unread) == (False, [], [2])
+        assert (base / "a" / "b" / "f.txt").read_text(encoding="utf-8") == "kept"
+
+        cannot_open(monkeypatch, "b", errno.EMFILE)
+        assert (sweep.reached(folder, ["a", "b"]), sweep.unread) == (exec_folders.NOT_READ, [3])
+
+        real_fstat, held = os.fstat, folder.fd
+
+        def fstat(fd):
+            if fd == held:
+                raise OSError(errno.EACCES, os.strerror(errno.EACCES))
+            return real_fstat(fd)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "fstat", fstat)
+            walked = list(sweep.walked(folder))
+    assert (walked, sweep.unread) == ([], [4])
 
 
 def test_a_folder_is_removed_one_entry_at_a_time_as_it_is_read(tmp_path, monkeypatch):

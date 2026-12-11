@@ -277,6 +277,27 @@ def cannot_list(monkeypatch, name, number, *, within=None) -> list:
     return met
 
 
+def cannot_look_up(monkeypatch, name, number=errno.EACCES, *, within=None) -> list:
+    """From now on the status of each entry named *name* cannot be looked up
+    by its name (``exec_folders.Folder.stat_entry``, which a removal asks
+    first): the look-up raises ``OSError`` *number*; with *within*, a
+    folder's path, only in that folder (:func:`_is_folder`). A listing still
+    hands the entry out, and its details still read. The paths of the
+    entries whose look-up was refused, a list that grows as they are."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    looking, met = exec_folders.Folder.stat_entry, []
+
+    def stat_entry(folder, entry_name):
+        if entry_name == name and _is_folder(folder.path, within):
+            met.append(folder.at(entry_name))
+            raise OSError(number, os.strerror(number), folder.at(entry_name))
+        return looking(folder, entry_name)
+
+    monkeypatch.setattr(exec_folders.Folder, "stat_entry", stat_entry)
+    return met
+
+
 def _is_folder(path, within) -> bool:
     """Whether the folder *path* is the folder *within*, both paths read to
     their real paths; True when *within* is None."""

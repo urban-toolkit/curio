@@ -386,9 +386,12 @@ def _cache(user_key, dataset, provider, *, items, progress, cancelled, describe)
     neither fetched nor replaced, and the cache goes on to the next; once the
     others are cached and their details read, it raises
     :class:`FolderNotOpenedNow` (503), in words that say how many it left
-    (``test_a_cache_leaves_a_cached_file_it_cannot_read_and_says_how_many``).
-    A file a cache that never ended left half fetched that it cannot read or
-    remove stops it with 503 before any fetch (:func:`_drop_parts`)."""
+    (``test_a_cache_leaves_a_cached_file_it_cannot_read_as_found``). A file
+    whose details cannot be read either, as a refused file's cannot, leaves
+    the size of the account's cached files not known, and the cache fetches
+    none (:func:`check_room`). A file a cache that never ended left half
+    fetched that it cannot read or remove stops it with 503 before any fetch
+    (:func:`_drop_parts`, from reading the code)."""
     from utk_curio.backend.app.discovery.application.storage_acquire import Cancelled
     from utk_curio.sandbox.isolation import exec_folders
 
