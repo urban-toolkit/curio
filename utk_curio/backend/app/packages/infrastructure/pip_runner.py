@@ -30,7 +30,8 @@ Design choices:
   version keeps, so a removal any of them serves, after such a restart too,
   takes back what another's pip installed. Another version of Curio starts
   it anew: its requirements, or a new image's, may hold a library the
-  record names, which then stays.
+  record names, which then stays. A new image of the same version, under
+  the same ``sys.prefix``, reads what was noted before it.
 - **The image's libraries win in an account's tree.** Under isolation an
   account's node libraries are a ``--target`` tree its nodes import in front
   of this interpreter, the image's. ``--target`` ignores what this
@@ -636,9 +637,9 @@ def outside_their_ranges_in_front(deps: Mapping[str, str], target_dir) -> list[s
 #: over them, since its requirements, or a new image's under the same
 #: ``sys.prefix``, may hold a library the record names. Changed holding its
 #: lock's file beside it, a leaf of the locks' order, and written whole, a
-#: temporary file moved over it. Nothing the interpreter held before Curio's
-#: pip ran can be in it, nor what the launcher installs at a start
-#: (:func:`not_noted`).
+#: temporary file moved over it. A name is noted only when Curio's pip
+#: installed it where the interpreter held none (:func:`_note_installed_here`),
+#: outside :func:`not_noted`, which the launcher's install at a start runs in.
 _INSTALLED_HERE = "installed-here.json"
 _INSTALLED_HERE_LOCK = "installed-here.lock"
 

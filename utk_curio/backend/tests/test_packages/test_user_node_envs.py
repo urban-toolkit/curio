@@ -1288,10 +1288,12 @@ class TestAnOverlayAnAddsTakeBackLeft:
     When a later copy's library fails, the add takes back each copy it made
     (``store_install._take_back``), and where the lock of a copy's
     dependency overlay, which the add built, cannot be taken then, that
-    overlay stays after the copy goes (``backend_runtime.remove_backend_residue``).
-    A retry of the add, once the lock can be taken, takes it back when it
-    fails again, and keeps it as the overlay of the package's new copy when
-    it lands."""
+    overlay stays after the copy goes, in the record of what take-backs left
+    (``backend_runtime.take_back_overlay``). A retry of the add, once the
+    lock can be taken, takes it back when it fails again, and builds it
+    again for the package's new copy when it lands; either way it leaves the
+    record. With no retry, the next start takes it back
+    (``test_left_behind.py``'s ``TestAnOverlayATakeBackLeft``)."""
 
     @staticmethod
     def _an_add_whose_take_back_leaves_an_overlay(tmp_path, monkeypatch, make_archive, manifest_dict):
@@ -1354,6 +1356,7 @@ class TestAnOverlayAnAddsTakeBackLeft:
     ):
         from utk_curio.backend.app.packages.application import store_install
         from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+        from utk_curio.backend.app.packages.repositories import left_behind
         from utk_curio.backend.app.packages.repositories.store import package_dir
 
         first, added, overlay, _ = self._an_add_whose_take_back_leaves_an_overlay(
@@ -1364,21 +1367,31 @@ class TestAnOverlayAnAddsTakeBackLeft:
 
         assert not package_dir("7", first).exists(), "the retry left the copy it made of the package it needs"
         assert not overlay.exists(), "the retry took back the copy it made, and left the overlay the add built"
+        assert left_behind.overlays_left() == {}, "the overlay is gone, and the record still names it"
 
-    def test_a_retry_that_lands_keeps_the_overlay_as_the_overlay_of_the_packages_new_copy(
+    def test_a_retry_that_lands_builds_the_overlay_again_for_the_packages_new_copy(
         self, in_process, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
     ):
+        """The overlay the record names is no copy's: the retry's provision
+        of the package it needs reads it as not built, and builds it again
+        (``provisioning._overlay_import_failures``)."""
         from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.repositories import left_behind
         from utk_curio.backend.app.packages.repositories.store import package_dir
 
         first, added, overlay, fails = self._an_add_whose_take_back_leaves_an_overlay(
             tmp_path, monkeypatch, make_archive, manifest_dict)
+        assert set(left_behind.overlays_left()) == {("7", first)}
+        (overlay / "left-by-the-take-back.py").write_text("", encoding="utf-8")
         fails[0] = False
 
         store_install.install_to_store("7", added)
 
         assert package_dir("7", added).is_dir() and package_dir("7", first).is_dir()
         assert (overlay / "humanize.py").is_file(), "the retry's copy of the package it needs has no overlay"
+        assert not (overlay / "left-by-the-take-back.py").exists(), (
+            "the retry's copy imports from the overlay the take-back left, which no build made for it")
+        assert left_behind.overlays_left() == {}, "the retry built the overlay, and the record still names it"
 
 
 @pytest.fixture

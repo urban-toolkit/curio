@@ -547,8 +547,9 @@ def take_back_after_a_removal(user_key: str, libraries) -> list[str]:
     hold, and takes what it decided on out of the record: a library
     something asks for by then stays, and its entry goes
     (``test_left_behind.py``). Under per-user node environments an account
-    with no tree of its own has no libraries anywhere: the take-back takes
-    no lock, and its entries leave the record (:func:`_no_libraries_there`).
+    with no tree of its own has no libraries where its node code imports
+    from: the take-back takes no lock, and its entries leave the record
+    (:func:`_no_libraries_there`).
     The names taken back, sorted."""
     in_tree = packages_backend_runtime.per_user_node_envs()
     if _no_libraries_there(user_key):

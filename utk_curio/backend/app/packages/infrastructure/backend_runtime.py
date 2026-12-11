@@ -231,7 +231,7 @@ def built_overlay(user_key: str, dir_name: str) -> Path | None:
     """The dependency overlay of the account *user_key*'s package *dir_name*
     when it is there and no take-back left it, else None: an overlay a
     removal could not take back (``repositories/left_behind.py``) is no
-    copy's, so a handler's call never imports from it
+    copy's, so a handler's call does not import from it
     (:func:`_read_installed_backend`), and a provision of the package builds
     it again (``provisioning._overlay_import_failures``)."""
     overlay = overlay_dir_for(user_key, dir_name)
@@ -426,7 +426,7 @@ def _build_overlay(user_key: str, dir_name: str, deps: dict, on_line) -> dict[st
     take-back left (``repositories/left_behind.py``) goes with the rest of
     what the folder held, and its entry leaves the record before the folder
     is made anew: a record that cannot be written fails the build, which
-    says why, since a handler's call would never import from an overlay the
+    says why, since a handler's call would not import from an overlay the
     record still names (:func:`built_overlay`)."""
     import shutil
 
@@ -946,9 +946,9 @@ def _read_installed_backend(
     net_allowed = bc.PERMISSION_SERVER_NETWORK in manifest.permissions
     # dev/97: auto-resolve the package's dependency overlay INSIDE the
     # B-1 lock (a promote wiping/rebuilding it holds the same lock, so an
-    # invocation never sees a half-built overlay), and never one a take-back
-    # left (built_overlay). The explicit parameter stays the test seam and
-    # always wins.
+    # invocation never sees a half-built overlay), nor one a take-back left
+    # (built_overlay). The explicit parameter stays the test seam and always
+    # wins.
     if overlay_dir is None:
         overlay_dir = built_overlay(source_key, dir_name)
     return _Invocation(

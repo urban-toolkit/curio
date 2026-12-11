@@ -1,0 +1,545 @@
+"""What a take-back leaves, recorded and taken back later.
+
+A take-back that cannot take its lock, or whose uninstall fails, writes what
+it leaves into one record (``repositories/left_behind.py``), and the next
+take-back at the same place, or the next start
+(``libraries.take_back_what_was_left``), takes it back:
+
+- An install over a copy, an applied build once its nodes are made and the
+  seeder's refresh take back the replaced copy's libraries after the copy is
+  replaced. When the lock of where node code imports from cannot be taken,
+  the libraries stay, in the record.
+- An add's take-back of a copy it made leaves the copy's dependency overlay
+  when its lock cannot be taken: the overlay stays, in the record, a
+  handler's call does not import from it, and the next start takes it back.
+- When the prune's hold cannot be taken, the candidates with libraries stay
+  whole, and those with none are pruned.
+- A start's take-off of a guest package keeps the copy's defaults entry
+  while the copy stays.
+- Under isolation, a removal for an account with no tree of its own takes
+  no lock of that tree, and leaves no lock's file in pip's folder.
+"""
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import stat
+from pathlib import Path
+
+import pytest
+
+from utk_curio.backend.app.packages.application import libraries, provisioning
+from utk_curio.backend.app.packages.infrastructure import backend_runtime as rt
+from utk_curio.backend.app.packages.repositories import left_behind
+from utk_curio.backend.tests.test_packages import test_user_node_envs as envs
+
+#: A library only the packages here declare, and the package declaring it.
+LIBRARY = "curio-left-probe"
+PROBE = "ai.test.left-probe"
+
+
+@pytest.fixture
+def isolated(monkeypatch):
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+
+
+@pytest.fixture
+def in_process(monkeypatch):
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+
+
+@pytest.fixture
+def launch_tree(monkeypatch, tmp_path):
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    monkeypatch.setenv("CURIO_SHARED_DATA", "./.curio/data/")
+    return tmp_path
+
+
+@pytest.fixture
+def uninstall_calls(monkeypatch):
+    """Which uninstaller each take-back reached, without removing anything;
+    and pip is never run into a tree here."""
+    from utk_curio.backend.app.packages.infrastructure import pip_runner
+    from utk_curio.backend.app.packages.infrastructure.pip_runner import UninstallReport
+
+    calls: list[tuple[str, list[str], str | None]] = []
+
+    def _from_target(names, target_dir):
+        calls.append(("target", list(names), str(target_dir)))
+        return UninstallReport(removed=list(names), kept=[])
+
+    def _from_host(names):
+        calls.append(("host", list(names), None))
+        return UninstallReport(removed=list(names), kept=[])
+
+    def _no_pip_into_a_tree(deps, target_dir, **kw):
+        raise AssertionError(f"pip ran into {target_dir} for {sorted(deps)}")
+
+    monkeypatch.setattr(pip_runner, "uninstall_python_deps_from_target", _from_target)
+    monkeypatch.setattr(pip_runner, "uninstall_python_deps", _from_host)
+    monkeypatch.setattr(pip_runner, "install_python_deps_to_target", _no_pip_into_a_tree)
+    return calls
+
+
+def _left_for_the_next_start(user_key: str, lock: Path, uninstall_calls, *, in_tree: bool) -> None:
+    """The take-back could not take its lock: it uninstalled nothing, and
+    the record names the library at its place. Once the lock can be taken,
+    the next start's take-back uninstalls it from there, and leaves no
+    record."""
+    assert uninstall_calls == []
+    assert set(left_behind.libraries_left(user_key, in_tree=in_tree)) == {(user_key, LIBRARY)}, (
+        f"the take-back could not take its lock, and the record does not name {LIBRARY}, which it left")
+    lock.rmdir()
+
+    libraries.take_back_what_was_left()
+
+    where = (("target", [LIBRARY], str(rt.user_node_overlay_dir(user_key))) if in_tree
+             else ("host", [LIBRARY], None))
+    assert uninstall_calls == [where], (
+        f"the next start did not take back {LIBRARY}, which the record names: {uninstall_calls}")
+    assert not (left_behind.folder() / left_behind._RECORD).exists()
+
+
+class TestTheRecord:
+    """One file, written whole, whose entries a take-back forgets only as it
+    read them."""
+
+    def test_reading_it_with_nothing_left_makes_nothing(self, tmp_curio):
+        assert left_behind.libraries_left("7", in_tree=True) == {}
+        assert left_behind.accounts_with_libraries_left(in_tree=False) == []
+        assert left_behind.overlays_left() == {}
+        assert not left_behind.folder().exists()
+
+    def test_its_folder_is_curios_alone_and_a_take_back_that_forgets_all_leaves_no_file(self, tmp_curio):
+        left_behind.note_libraries("7", [LIBRARY], in_tree=True)
+
+        assert stat.S_IMODE(left_behind.folder().stat().st_mode) == 0o700
+        left = left_behind.libraries_left("7", in_tree=True)
+        assert set(left) == {("7", LIBRARY)}
+        assert left_behind.accounts_with_libraries_left(in_tree=True) == ["7"]
+        assert left_behind.libraries_left("7", in_tree=False) == {}, "a tree's entry read as the interpreter's"
+
+        left_behind.forget_libraries(left, in_tree=True)
+
+        assert not (left_behind.folder() / left_behind._RECORD).exists()
+
+    def test_a_note_written_after_a_take_back_read_it_stays(self, tmp_curio):
+        """Another take-back left the library again while this one worked:
+        its note stays for the next."""
+        left_behind.note_libraries("7", [LIBRARY], in_tree=False)
+        read = left_behind.libraries_left("8", in_tree=False)
+        left_behind.note_libraries("7", [LIBRARY], in_tree=False)
+
+        left_behind.forget_libraries(read, in_tree=False)
+
+        assert set(left_behind.libraries_left("8", in_tree=False)) == {("7", LIBRARY)}
+
+    def test_a_write_that_fails_leaves_the_record_as_it_was(self, tmp_curio, monkeypatch):
+        left_behind.note_overlay("7", f"{PROBE}@1")
+        record = left_behind.folder() / left_behind._RECORD
+        before = record.read_bytes()
+
+        def _no_room(source, target):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(left_behind.os, "replace", _no_room)
+        with pytest.raises(OSError, match="No space left"):
+            left_behind.note_overlay("8", "ai.test.other@1")
+
+        assert record.read_bytes() == before
+        assert sorted(path.name for path in left_behind.folder().iterdir()) == sorted(
+            [left_behind._LOCK, left_behind._RECORD]), "the failed write left a file of its own"
+
+    def test_an_entry_that_names_no_accounts_folder_or_no_library_or_package_is_left_out(self, tmp_curio):
+        left_behind.folder().mkdir(mode=0o700, parents=True)
+        (left_behind.folder() / left_behind._RECORD).write_text(json.dumps({
+            "version": 1, "next": 9,
+            "trees": {"alice": {LIBRARY: 1}, "7": {"../../x": 2, LIBRARY: 3}},
+            "interpreter": {"7": {"-e .": 4}},
+            "overlays": {"7": {"../../x": 5, f"{PROBE}@1": 6}, "../8": {f"{PROBE}@1": 7}},
+        }), encoding="utf-8")
+
+        assert left_behind.libraries_left("7", in_tree=True) == {("7", LIBRARY): 3}
+        assert left_behind.accounts_with_libraries_left(in_tree=False) == []
+        assert left_behind.overlays_left() == {("7", f"{PROBE}@1"): 6}
+
+    def test_a_record_that_does_not_parse_reads_as_empty(self, tmp_curio):
+        left_behind.folder().mkdir(mode=0o700, parents=True)
+        (left_behind.folder() / left_behind._RECORD).write_text("{", encoding="utf-8")
+
+        assert left_behind.overlays_left() == {}
+        left_behind.note_overlay("7", f"{PROBE}@1")
+        assert set(left_behind.overlays_left()) == {("7", f"{PROBE}@1")}
+
+
+#: The holds a take-back takes, by the name of the call that takes each.
+_HOLDS = frozenset({
+    "_holding_where_nodes_import", "holding_tree", "holding_the_interpreter", "_one_run_into",
+    "holding_the_tree", "holding_the_overlay", "holding_for_a_take_back",
+})
+#: What writes the record of what a take-back left.
+_WRITERS = frozenset({"note_libraries", "note_overlay"})
+#: The removals whose hold is taken before they change anything, by module,
+#: function and the holds their ``try`` takes: when it cannot be taken, what
+#: the hold guards stays whole for a later removal.
+_KEPT_WHOLE = {
+    ("application/guest_packages.py", "_take_off", frozenset({"holding_for_a_take_back"})),
+    ("application/prune.py", "prune_unreferenced_packages", frozenset({"holding_for_a_take_back"})),
+    ("application/prune.py", "prune_unreferenced_packages", frozenset({"holding_the_overlay"})),
+}
+#: The take-backs the record names as its reach, and the writer each calls.
+_THE_REACH = {
+    ("application/libraries.py", "take_back_after_a_removal"): "note_libraries",
+    ("infrastructure/backend_runtime.py", "take_back_overlay"): "note_overlay",
+}
+
+
+def _own(statements):
+    """Every node of *statements*, not those of a function, lambda or class
+    defined in them."""
+    found, stack = [], list(statements)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        found.append(node)
+        stack.extend(ast.iter_child_nodes(node))
+    return found
+
+
+def _calls(statements) -> set[str]:
+    """The names *statements* call, by their last part."""
+    return {
+        node.func.id if isinstance(node.func, ast.Name) else node.func.attr
+        for node in _own(statements)
+        if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute))
+    }
+
+
+class TestEveryHoldATakeBackCannotTake:
+    """The guard: in the packages feature, each ``try`` that takes a hold a
+    take-back takes either raises from each handler, or writes the record of
+    what a take-back left (``note_libraries``, ``note_overlay``), or is a
+    removal that takes it before it changes anything (:data:`_KEPT_WHOLE`).
+    A handler that logs a lock it could not take and goes on leaves what it
+    would take back behind for good."""
+
+    def test_no_handler_logs_and_goes_on(self):
+        from utk_curio.backend.app import packages
+
+        feature = Path(packages.__file__).parent
+        silent: list[str] = []
+        written: dict[tuple[str, str], set[str]] = {}
+        for path in sorted(feature.rglob("*.py")):
+            module = path.relative_to(feature).as_posix()
+            for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                for node in _own(function.body):
+                    holds = _calls(node.body) & _HOLDS if isinstance(node, ast.Try) else set()
+                    if not holds:
+                        continue
+                    for handler in node.handlers:
+                        writes = _calls(handler.body) & _WRITERS
+                        written.setdefault((module, function.name), set()).update(writes)
+                        raises = any(isinstance(each, ast.Raise) for each in _own(handler.body))
+                        if not (raises or writes or (module, function.name, frozenset(holds)) in _KEPT_WHOLE):
+                            silent.append(f"{module}:{handler.lineno} {function.name} ({sorted(holds)})")
+
+        assert not silent, (
+            "these handlers catch a hold a take-back could not take and go on without writing what it left "
+            f"into the record (left_behind.note_libraries, note_overlay): {silent}")
+        for (module, name), writer in _THE_REACH.items():
+            assert writer in written.get((module, name), set()), (
+                f"{module}'s {name}, a take-back the record names as its reach, no longer writes it ({writer})")
+
+    def test_the_reach_is_the_one_the_record_names(self):
+        for module, name in _THE_REACH:
+            short = module.rsplit("/", 1)[-1].removesuffix(".py")
+            assert f"``{short}.{name}``" in left_behind.__doc__, (
+                f"left_behind.py's docstring does not name {short}.{name}, whose lock failures it records")
+
+
+class TestATakeBackWhoseLockCannotBeTaken:
+    """An install over a copy, an applied build once its nodes are made and
+    the seeder's refresh take back what the replaced copy's install put
+    where node code imports from, once the copy is replaced. When that
+    lock cannot be taken, the libraries stay, and the record names them for
+    the next take-back there or the next start."""
+
+    def test_an_install_over_a_copy(
+        self, isolated, launch_tree, install_package, manifest_dict, make_archive, uninstall_calls,
+    ):
+        """Import package with replace, an Update, the wizard's Save and
+        install: version 1.1.0, declaring no library, in place of 1.0.0."""
+        from utk_curio.backend.app.packages.application import store_install
+
+        user_key = "7"
+        install_package(user_key, manifest_dict(PROBE, python_deps={LIBRARY: ""}))
+        lock = envs._no_lock_can_be_taken_on_an_accounts_libraries(user_key)
+
+        result = store_install.install_package_from_archive(
+            user_key, make_archive(manifest=manifest_dict(PROBE, version="1.1.0")), replace=True)
+
+        assert result.replaced_libraries == {LIBRARY}
+        _left_for_the_next_start(user_key, lock, uninstall_calls, in_tree=True)
+
+    def test_an_applied_build_once_its_nodes_are_made(
+        self, isolated, launch_tree, install_package, manifest_dict, uninstall_calls,
+    ):
+        from utk_curio.backend.app.packages.builder.extension import installed_package_digest
+        from utk_curio.backend.app.packages.builder.promotion import (
+            confirm_nodes_created, confirm_registry_ready, promote,
+        )
+        from utk_curio.backend.tests.test_packages.test_take_back_and_give_way import PACKAGE, _a_staged_build
+
+        user_key = "7"
+        install_package(user_key, manifest_dict(PACKAGE, python_deps={LIBRARY: ""}))
+        base = installed_package_digest(user_key, f"{PACKAGE}@1")
+        digest = _a_staged_build(manifest_dict, user_key, {})
+        promote(user_key, target=f"{PACKAGE}@1", artifact_digest=digest, base_digest=base)
+        confirm_registry_ready(user_key, digest)
+        lock = envs._no_lock_can_be_taken_on_an_accounts_libraries(user_key)
+
+        journal = confirm_nodes_created(user_key, digest)
+
+        assert journal["status"] == "completed", journal
+        _left_for_the_next_start(user_key, lock, uninstall_calls, in_tree=True)
+
+    def test_the_seeders_refresh_of_a_copy_nobody_changed(
+        self, isolated, launch_tree, tmp_curio, manifest_dict, make_archive, tmp_path, monkeypatch, uninstall_calls,
+    ):
+        from utk_curio.backend.app.packages.application import seeding, store_install
+        from utk_curio.backend.tests.test_packages.test_take_back_and_give_way import PACKAGE, _a_catalog_of
+
+        user_key = "7"
+        envs._no_import_probe(monkeypatch)
+        added = _a_catalog_of(tmp_path / "catalog-1.0.0", monkeypatch, make_archive, manifest_dict(
+            PACKAGE, version="1.0.0", python_deps={LIBRARY: ""}))
+        store_install.install_package_from_directory(user_key, added)
+        _a_catalog_of(tmp_path / "catalog-1.1.0", monkeypatch, make_archive, manifest_dict(PACKAGE, version="1.1.0"))
+        lock = envs._no_lock_can_be_taken_on_an_accounts_libraries(user_key)
+
+        refreshed = seeding.seed_dev_packages(user_key=user_key)
+
+        assert f"{PACKAGE}@1" in refreshed, f"the seeder did not refresh account {user_key}'s copy: {refreshed}"
+        _left_for_the_next_start(user_key, lock, uninstall_calls, in_tree=True)
+
+    def test_without_isolation_the_next_removal_of_any_account_takes_it_back(
+        self, in_process, launch_tree, install_package, manifest_dict, make_archive, pip_that_installs,
+        uninstall_calls,
+    ):
+        """This interpreter is one place, which every account's nodes import
+        from: account 8's Remove from account of a package with no library
+        takes back what account 7's install over a copy left there."""
+        from utk_curio.backend.app.packages.application import store_install
+
+        manifest = install_package("7", manifest_dict(PROBE, python_deps={LIBRARY: ""})).manifest
+        provisioning.provision_python_deps("7", manifest.dir_name, manifest)
+        assert LIBRARY in pip_that_installs, "the install never ran pip"
+        other = install_package("8", manifest_dict("ai.test.no-library")).manifest
+        lock = envs._no_lock_can_be_taken_on_this_interpreters_libraries()
+
+        store_install.install_package_from_archive(
+            "7", make_archive(manifest=manifest_dict(PROBE, version="1.1.0")), replace=True)
+
+        assert uninstall_calls == []
+        assert set(left_behind.libraries_left("8", in_tree=False)) == {("7", LIBRARY)}
+        lock.rmdir()
+
+        store_install.remove_package("8", other.dir_name)
+
+        assert uninstall_calls == [("host", [LIBRARY], None)], (
+            f"the next removal here did not take back {LIBRARY}, which the record names: {uninstall_calls}")
+        assert left_behind.libraries_left("8", in_tree=False) == {}
+
+
+class TestWhatTheRecordNamesAtTheNextTakeBack:
+    """A take-back whose uninstall fails leaves its libraries where they
+    are, in the record. The next take-back there decides on what the record
+    names with its own: a library nothing asks for goes, one a package asks
+    for by then stays, and either way its entry leaves the record."""
+
+    def test_a_take_back_whose_uninstall_fails_leaves_its_libraries_for_the_next_start(
+        self, isolated, launch_tree, install_package, manifest_dict, uninstall_calls, monkeypatch,
+    ):
+        """Remove from account, whose take-back cannot remove a file of the
+        library from the account's tree."""
+        from utk_curio.backend.app.packages.application import store_install
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        user_key = "7"
+        manifest = install_package(user_key, manifest_dict(PROBE, python_deps={LIBRARY: ""})).manifest
+        rt.make_user_node_overlay_dir(user_key)
+        tree = rt.user_node_overlay_dir(user_key)
+        uninstalls = pip_runner.uninstall_python_deps_from_target
+
+        def _cannot_remove(names, target_dir):
+            raise PermissionError(13, "Permission denied", str(Path(target_dir, f"{LIBRARY}.py")))
+
+        monkeypatch.setattr(pip_runner, "uninstall_python_deps_from_target", _cannot_remove)
+        store_install.remove_package(user_key, manifest.dir_name)
+
+        assert not package_dir(user_key, manifest.dir_name).exists()
+        assert set(left_behind.libraries_left(user_key, in_tree=True)) == {(user_key, LIBRARY)}, (
+            f"the take-back's uninstall failed, and the record does not name {LIBRARY}, which it left")
+        monkeypatch.setattr(pip_runner, "uninstall_python_deps_from_target", uninstalls)
+
+        libraries.take_back_what_was_left()
+
+        assert uninstall_calls == [("target", [LIBRARY], str(tree))], (
+            f"the next start did not take back {LIBRARY}, which the record names: {uninstall_calls}")
+        assert not (left_behind.folder() / left_behind._RECORD).exists()
+
+    def test_a_library_a_package_asks_for_by_then_stays_and_its_entry_leaves_the_record(
+        self, isolated, launch_tree, install_package, manifest_dict, uninstall_calls,
+    ):
+        user_key = "7"
+        rt.make_user_node_overlay_dir(user_key)
+        left_behind.note_libraries(user_key, [LIBRARY], in_tree=True)
+        install_package(user_key, manifest_dict(PROBE, python_deps={LIBRARY: ""}))
+
+        libraries.take_back_what_was_left()
+
+        assert uninstall_calls == [], f"the start took back {LIBRARY}, which a package of the account declares"
+        assert not (left_behind.folder() / left_behind._RECORD).exists()
+
+
+class TestAnOverlayATakeBackLeft:
+    """A package's dependency overlay whose removal cannot take its lock
+    stays, in the record: the next start takes it back, and until then a
+    handler's call does not import from it (``test_backend_runtime.py``'s
+    ``test_an_overlay_a_take_back_left_is_not_imported``)."""
+
+    def test_the_next_start_takes_back_the_overlay_an_adds_take_back_left(
+        self, in_process, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        """No retry of the add came: the next start takes the overlay back."""
+        first, _added, overlay, _fails = envs.TestAnOverlayAnAddsTakeBackLeft._an_add_whose_take_back_leaves_an_overlay(
+            tmp_path, monkeypatch, make_archive, manifest_dict)
+        assert set(left_behind.overlays_left()) == {("7", first)}
+        assert rt.built_overlay("7", first) is None, "a handler's call would import from an overlay no copy has"
+
+        libraries.take_back_what_was_left()
+
+        assert not overlay.exists(), "the next start left the overlay a take-back could not take back"
+        assert left_behind.overlays_left() == {}
+
+    def test_a_start_of_the_backend_takes_it_back(self, in_process, tmp_curio, launch_tree):
+        """The home process's startup work runs the take-back
+        (``create_app``)."""
+        from utk_curio.backend.app import create_app
+        from utk_curio.backend.tests._unit_fixtures import TestConfig
+
+        overlay = rt.overlay_dir_for("7", f"{PROBE}@1")
+        overlay.mkdir(parents=True)
+        (overlay / "humanize.py").write_text("", encoding="utf-8")
+        left_behind.note_overlay("7", f"{PROBE}@1")
+
+        create_app(TestConfig, startup_work=True)
+
+        assert not overlay.exists(), "the start left the overlay the record names"
+        assert left_behind.overlays_left() == {}
+
+
+class TestAPruneWhoseHoldCannotBeTaken:
+    """Remove from project prunes the packages no dataflow uses any more,
+    holding where node code imports their libraries from before the first
+    one changes. When that lock cannot be taken, a package with libraries
+    there stays whole for a later removal, and one with none, which that
+    hold does not guard, is pruned all the same."""
+
+    def test_a_package_with_no_libraries_is_pruned_and_one_with_libraries_stays_whole(
+        self, in_process, launch_tree, install_package, manifest_dict, pip_that_installs, uninstall_calls,
+        client, user_and_token,
+    ):
+        from utk_curio.backend.app.packages.application import prune
+        from utk_curio.backend.app.packages.repositories import defaults as defaults_io
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        user_key, _token = envs._the_account_of(user_and_token)
+        with_library = install_package(user_key, manifest_dict(PROBE, python_deps={LIBRARY: ""})).manifest
+        provisioning.provision_python_deps(user_key, with_library.dir_name, with_library)
+        assert LIBRARY in pip_that_installs, "the install never ran pip"
+        without = install_package(user_key, manifest_dict("ai.test.no-library")).manifest
+        for dir_name in (with_library.dir_name, without.dir_name):
+            defaults_io.add_to_defaults(user_key, dir_name)
+        lock = envs._no_lock_can_be_taken_on_this_interpreters_libraries()
+
+        result = prune.prune_unreferenced_packages(user_key, [with_library.dir_name, without.dir_name])
+
+        assert result == {"pruned": {without.dir_name}, "removedFromDefaults": {without.dir_name}}, result
+        assert not package_dir(user_key, without.dir_name).exists()
+        assert package_dir(user_key, with_library.dir_name).is_dir(), "the prune took a package it could not hold"
+        assert set(defaults_io.load_defaults(user_key)) & {with_library.dir_name, without.dir_name} == {
+            with_library.dir_name}
+        assert uninstall_calls == []
+        lock.rmdir()
+
+
+class TestAGuestPackagesTakeOff:
+    """A start takes off the shared guest's account what ``--guest-packages``
+    gave it and no longer names: the store copy, then the defaults entry.
+    When the hold of where node code imports from cannot be taken, the copy
+    stays for a later start, and so does its defaults entry."""
+
+    def test_a_take_off_whose_hold_cannot_be_taken_keeps_the_copy_with_its_defaults_entry(
+        self, in_process, launch_tree, install_package, manifest_dict, pip_that_installs, uninstall_calls,
+    ):
+        from utk_curio.backend.app.packages.application import guest_packages
+        from utk_curio.backend.app.packages.repositories import defaults as defaults_io, guest_record
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        manifest = install_package("guest", manifest_dict(PROBE, python_deps={LIBRARY: ""})).manifest
+        provisioning.provision_python_deps("guest", manifest.dir_name, manifest)
+        assert LIBRARY in pip_that_installs, "the install never ran pip"
+        defaults_io.add_to_defaults("guest", manifest.dir_name)
+        lock = envs._no_lock_can_be_taken_on_this_interpreters_libraries()
+        gone = {manifest.dir_name: guest_record.GivenPackage(store=True, defaults=True)}
+
+        left = guest_packages._take_off("guest", gone)
+
+        assert left == gone
+        assert package_dir("guest", manifest.dir_name).is_dir(), "the take-off took the package's copy"
+        assert manifest.dir_name in defaults_io.load_defaults("guest"), (
+            "the take-off kept the copy for a later start, and dropped its defaults entry")
+        assert uninstall_calls == []
+
+        lock.rmdir()
+        left = guest_packages._take_off("guest", gone)
+
+        assert left == {}
+        assert not package_dir("guest", manifest.dir_name).exists()
+        assert manifest.dir_name not in defaults_io.load_defaults("guest")
+        assert uninstall_calls == [("host", [LIBRARY], None)]
+
+
+class TestARemovalForAnAccountWithNoTree:
+    """Under isolation an account's libraries are a tree of its own, made by
+    its first add of one. A removal for an account with no tree has nothing
+    to take back there: it takes no lock of that tree, and leaves no lock's
+    file in pip's folder (``libraries._no_libraries_there``)."""
+
+    def test_remove_from_account_takes_no_lock_of_a_tree_that_is_not_there(
+        self, isolated, launch_tree, install_package, manifest_dict, uninstall_calls, client, user_and_token,
+    ):
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        user_key, sign_in = envs._the_account_of(user_and_token)
+        manifest = install_package(user_key, manifest_dict(PROBE, python_deps={LIBRARY: ""})).manifest
+        tree = rt.user_node_overlay_dir(user_key)
+        assert not tree.exists()
+
+        removed = envs.TestRemoveFromAccountTakesBackTheLibrariesOnlyItAskedFor._remove_from_account(
+            client, sign_in, manifest.dir_name)
+
+        assert removed.status_code == 204, removed.get_data(as_text=True)
+        assert not package_dir(user_key, manifest.dir_name).exists()
+        assert uninstall_calls == []
+        name = hashlib.sha256(str(tree.resolve()).encode("utf-8")).hexdigest()[:32]
+        assert not (pip_runner._pip_state(create=False) / f"{name}.lock").exists(), (
+            f"the removal for account {user_key}, which has no tree, left that tree's lock's file in pip's folder")
+        assert not tree.exists()

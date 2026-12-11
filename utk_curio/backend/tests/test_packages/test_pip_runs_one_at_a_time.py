@@ -14,10 +14,9 @@ removes what a library needs changes no version of it, so the verdict stayed.
 
 Without isolation a removal takes back from the interpreter only what Curio's
 pip installed there, and each process kept that record of its own pip runs:
-a Remove served by another process than the add kept the library. A start of
-several then kept one record for all of its processes, and a restart still
-forgot it: the record is now a file of pip's folder, which a restart of the
-same version of Curio keeps.
+a Remove served by another process than the add kept the library. The record
+is a file of pip's folder, which every backend process reads and writes and
+a restart of the same version of Curio keeps.
 
 The pip runs here are fakes over files both processes see; the race tests
 fork a run that stops inside pip, then run pip from this process
@@ -272,9 +271,9 @@ def _one_backend_process(tmp_curio, monkeypatch) -> _Environment:
 
 
 def test_with_one_backend_process_the_record_of_pips_installs_is_a_file_of_pips_folder(tmp_curio, monkeypatch):
-    """With one backend process the record was held in its memory. It is
-    the file of pip's folder now, as in a start of several, not a budget of
-    the start's: what the process's pip installed is in it, under this
+    """With one backend process the record of what its pip installed is the
+    file of pip's folder, as in a start of several, and no budget of the
+    start's: what the process's pip installed is in it, under this
     interpreter and this version of Curio."""
     import json
 
@@ -297,11 +296,10 @@ def test_with_one_backend_process_the_record_of_pips_installs_is_a_file_of_pips_
 def test_without_isolation_a_remove_after_a_restart_takes_back_what_an_add_before_it_installed(
     tmp_curio, monkeypatch,
 ):
-    """With one backend process the record of what Curio's pip installed
-    was held in that process's memory, so a restart forgot it, and a Remove
-    after the restart left the library in the interpreter for good. The add
-    here runs in a process of its own that ends before the Remove, as the
-    backend's process before a restart does."""
+    """The record of what Curio's pip installed is a file a restart keeps,
+    so a Remove after a restart takes back what an add before it installed.
+    The add here runs in a process of its own that ends before the Remove,
+    as the backend's process before a restart does."""
     from utk_curio.backend.app.packages.application import libraries
     from utk_curio.backend.tests._support.two_processes import in_another_process
 
