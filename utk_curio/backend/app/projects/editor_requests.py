@@ -74,6 +74,12 @@ CHANGED_EVENT = "editor_requests_changed"
 #: names of those editors (``endedFor``), in place of her Dismiss.
 ASKER_LEFT = "asker-left"
 STORE_MOVED = "store-moved"
+#: The status of an error that says what it refused cannot be done now, and
+#: may be done later, as the Data Catalog's routes answer it: a copy whose
+#: read of the rows cannot be made now, or whose sandbox could not be asked
+#: (``carry.FilesNotCopied``). An Apply the kind refuses with such an error
+#: answers it too (:func:`apply`).
+NOT_NOW = 503
 
 #: Each kind of request, by the name its routes give it, and the module that
 #: says what is asked and what the owner's Apply does.
@@ -491,7 +497,8 @@ def apply(user, project_id: str, kind_name: str, request_id: str) -> dict[str, A
     (:data:`ASKER_LEFT`): a node whose source waited for it waits no longer,
     as no one can answer it now. One the kind cannot apply
     (``kind.refusal`` names why) comes back to her review with a 409 that says
-    why, and what this Apply did stays or goes as the kind's Apply says
+    why, or a 503 (:data:`NOT_NOW`) where the kind's error says it cannot be
+    done now, and what this Apply did stays or goes as the kind's Apply says
     (``packages/application/editor_requests.apply``,
     ``datasets/application/editor_requests.apply``): a dataset's keeps the
     folders it copied whole where only its add to the dataflow failed."""
@@ -519,7 +526,8 @@ def apply(user, project_id: str, kind_name: str, request_id: str) -> dict[str, A
         reason = kind.refusal(exc)
         if reason is None:
             raise
-        raise RequestError(f"{name} could not be added: {reason}", 409) from exc
+        status = NOT_NOW if getattr(exc, "status", None) == NOT_NOW else 409
+        raise RequestError(f"{name} could not be added: {reason}", status) from exc
     _tell_what_was_applied(flow)
     _tell_the_room(flow.project_id, kind_name)
     return {"proposalId": request_id, "status": "applied", **outcome}

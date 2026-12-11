@@ -708,7 +708,7 @@ def _an_apply(people) -> SimpleNamespace:
     (flow,) = _dataflows(people, "Street frames")
     request = _asked(people, flow, TABLE)
     return SimpleNamespace(act=lambda: _apply(people, flow, request), user=people.alice, own=[TABLE],
-                           done=(200, ""), refused=409)
+                           done=(200, ""), refused=409, flow=flow, request=request)
 
 
 #: Each action that copies a dataset whose rows name a collection the
@@ -794,6 +794,59 @@ def test_a_copy_whose_collections_change_each_time_it_tries_says_to_try_again_an
     assert (status, said.endswith(TRY_AGAIN), refused.count("NotHeld")) == (case.refused, True, TRIES), (
         status, said, refused,
     )
+    assert ([_whole(_folder(case.user, dataset_id)) for dataset_id in [COLLECTION, *case.own]],
+            _strays(case.user)) == ([False] * (1 + len(case.own)), [])
+
+
+@pytest.mark.parametrize(
+    "failure", ["refused-as-not-made-now", "the-sandbox-could-not-be-asked", "ended-without-a-result"],
+)
+def test_an_apply_whose_copy_cannot_be_made_now_answers_503_and_another_refusal_409(failure, people, monkeypatch):
+    """alice's Apply of bob's table, whose rows name a file of his
+    collection, where the copy's read of the media URLs those rows hold
+    (``media.refs``) is refused as one that cannot be made now, or the
+    sandbox cannot be asked for it, answers 503, as the Data Catalog's routes
+    answer such a copy; where the read ends without a result, which trying
+    again does not mend, it answers 409. Each says why in the copy's words,
+    the request stays in her review, and her store holds nothing of the
+    copy."""
+    from utk_curio.backend.app import reads
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.sandbox.reads import ReadFailed, ReadRefused
+
+    unreachable = "Could not reach the sandbox on /read. Check that the sandbox process is running"
+    raised, words, status = {
+        "refused-as-not-made-now": (
+            ReadRefused(503, "runner-unavailable", "No read slot is free now."), "No read slot is free now", 503,
+        ),
+        "the-sandbox-could-not-be-asked": (
+            SandboxTransportError({"error": "sandbox_unreachable", "message": f"{unreachable}.", "path": "/read"}, 502),
+            unreachable,
+            503,
+        ),
+        "ended-without-a-result": (
+            ReadFailed("This read ended without a result."), "This read ended without a result", 409,
+        ),
+    }[failure]
+    case = _an_apply(people)
+    read = reads.read
+
+    def failing(kind, *args, **kwargs):
+        if kind == "media.refs":
+            raise raised
+        return read(kind, *args, **kwargs)
+
+    monkeypatch.setattr(reads, "read", failing)
+
+    answered, said = case.act()
+
+    listed = people.app.test_client().get(f"/api/dataflows/{case.flow}/datasets/requests",
+                                          headers=auth_headers(SIGN_INS["alice"]))
+    assert listed.status_code == 200, listed.get_data(as_text=True)
+    pending = [asked["proposalId"] for asked in listed.get_json()["requests"]]
+    copied = f" could not be added: The files of Street frames could not be copied: {words}."
+    assert (answered, said.endswith(copied)) == (status, True), (answered, said)
+    assert pending == [case.request["proposalId"]], pending
     assert ([_whole(_folder(case.user, dataset_id)) for dataset_id in [COLLECTION, *case.own]],
             _strays(case.user)) == ([False] * (1 + len(case.own)), [])
 
