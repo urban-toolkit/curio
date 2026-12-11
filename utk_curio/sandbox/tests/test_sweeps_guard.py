@@ -11,9 +11,10 @@ saved outputs' records both keep folders by, the walks that size or date a
 run's folder, the count and the size of an account's cached files, a
 cache's look at its collection's folder, the opening of the runs' folders
 saved outputs record to the editors each account invited, by a save and by
-the look that lists the accounts' stores and reads those records, the
-storage tab's walk, and the module's own walk and listing of statuses. The
-scan reads each and checks four rules:
+the look that lists the accounts' stores, looks whether each account's
+folder is its own and reads those records, the storage tab's walk, and the
+module's own walk and listing of statuses. The scan reads each and checks
+four rules:
 
 1. **No filesystem call of its own**: no call of ``os``, ``shutil``,
    ``glob`` or ``tempfile`` that reaches a file or a folder, no pathlib
@@ -98,6 +99,9 @@ REACH = {
     ),
     (ACCOUNTS, "_open_below"): "the opening of what one run's folder holds, every level down",
     (ACCOUNTS, "_open_file"): "the opening of one file of a run's folder",
+    (ACCOUNTS, "handed_over"): (
+        "whether an account's folder is its own yet, read for the look that opens its runs' folders"
+    ),
     (MEDIA_DIRS, "_accounts"): "the accounts whose media folders the sweep lists",
     (MEDIA_DIRS, "_homes"): "the folders of a media folder that hold runs' folders, the hosted guests' among them",
     (MEDIA_DIRS, "run_folders"): "each run's folder of each account's media folder",
@@ -178,9 +182,6 @@ OUTSIDE = {
         "_accounts_to_hand_over", "_move_into_work", "_work_being_made", "_remove_visitors", "_hand_over_tree",
         "_parent_of",
     )},
-    (ACCOUNTS, "handed_over"): (
-        "looks whether an account's folder is its own yet, for the look that opens its runs' folders"
-    ),
     (CACHE, "cached_file"): "names the path of one cached file for a node's run, looked up by its name",
     (CACHE, "cached_names"): "looks up one cached file by its name for a request",
     (CACHE, "objects_dir"): "makes the folder of a collection's cached files and names its path for a node's run",

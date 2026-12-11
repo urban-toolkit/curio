@@ -45,6 +45,11 @@ LOOK_EVERY = 2.0
 #: another owner's, in the log's words.
 NOT_HANDED_OVER = "its folder is not its system account's yet, until the sandbox's start hands it over"
 
+#: Why an account's runs' folders are not opened yet while whether its
+#: folder is its own cannot be read now (``account_folders.handed_over``),
+#: in the log's words.
+FOLDER_NOT_READ = "whether its folder is its system account's could not be read now"
+
 #: Why an account's runs' folders are not opened yet while the records of
 #: its saved outputs cannot all be read (``media_records.account_folders``),
 #: in the log's words.
@@ -139,9 +144,9 @@ def open_saved_outputs(*, wait=WAIT_FOR_HAND_OVER, look_every=LOOK_EVERY, clock=
     (:func:`open_to_invited_editors`), for each account whose folder is its
     own (``account_folders.handed_over``) that no earlier look opened
     (:data:`MARK`). An account whose folder the sandbox's start has not
-    handed over yet, whose saved outputs' records cannot all be read, or
-    whose runs' folders cannot all be opened now, waits for a later look
-    and holds no other back. A look goes on past a folder or a file of the
+    handed over yet, whose folder's owner cannot be read now, whose saved
+    outputs' records cannot all be read, or whose runs' folders cannot all
+    be opened now, waits for a later look and holds no other back. A look goes on past a folder or a file of the
     accounts' stores, or of a run's folder, it cannot read or open, and
     counts it (:func:`_look`,
     ``test_a_look_goes_on_past_a_listing_of_the_accounts_stores_that_breaks_off``,
@@ -171,14 +176,17 @@ def _look() -> tuple:
     """One look of :func:`open_saved_outputs`: the runs' folders of each
     account :data:`MARK` does not name whose folder is its own, opened, and
     the account added to it. The folder of the accounts' stores is opened
-    and listed, each account's records read
-    (``media_records.account_folders``), and its runs' folders opened
+    and listed, and for each account it looks whether its folder is its own
+    (``account_folders.handed_over``), reads its records
+    (``media_records.account_folders``) and opens its runs' folders
     (:func:`_open`), through one ``exec_folders.Sweep``, by descriptor: a
-    listing that breaks off gives the accounts it listed until then, an
-    account whose records it cannot read whole waits
-    (:data:`RECORDS_NOT_READ`), and so does one whose folder, or one of
-    whose runs' folders, or a folder or a file in one, it cannot open or
-    change, once it opened the others (:data:`RUNS_NOT_OPENED`,
+    listing that breaks off gives the accounts it listed until then; an
+    account whose folder's owner it cannot read now waits
+    (:data:`FOLDER_NOT_READ`), never told as one not handed over yet, and so
+    does one whose records it cannot read whole (:data:`RECORDS_NOT_READ`),
+    and one whose folder, or one of whose runs' folders, or a folder or a
+    file in one, it cannot open or change, once it opened the others
+    (:data:`RUNS_NOT_OPENED`,
     ``test_a_look_goes_on_past_a_runs_folder_it_cannot_open``).
     ``(waiting, unread)``: each account that waits, with why, and how many
     folders or files the sweep could not read."""
@@ -201,7 +209,11 @@ def _look() -> tuple:
             uid = None if key in done else _account_uid(key)
             if uid is None:
                 continue
-            if not account_folders.handed_over(shared, key, uid):
+            handed = account_folders.handed_over(shared, key, uid, sweep=sweep)
+            if handed is exec_folders.NOT_READ:
+                waiting[key] = FOLDER_NOT_READ
+                continue
+            if not handed:
                 waiting[key] = NOT_HANDED_OVER
                 continue
             folders = media_records.account_folders(key, sweep=sweep)

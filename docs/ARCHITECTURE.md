@@ -1784,17 +1784,21 @@ Five design points worth knowing:
   size of an account's cached files, a cache's look at its collection's
   folder, the opening of the runs' folders saved outputs record to the
   editors each account invited, by a save and by the look that lists the
-  accounts' stores and reads those records, and the storage tab's walk
-  open, list, read the status of, read, change and remove what they go
-  through by an `exec_folders.Sweep`, as does each walk by
-  `exec_folders.walk`; the folder a request's walk starts from is opened by
-  the request, which answers for it. The sweep answers read, gone or not
-  read, counts what it could not read, and lets the pass go on to the next
-  entry and the next account, removing only what it read. Where it cannot
-  read an account's saved outputs' records whole, each of the account's
-  runs' folders stays, and the look leaves the account waiting for a later
-  look; so it does where it cannot open one of the account's runs' folders,
-  or a folder or a file in one, once it opened the others
+  accounts' stores, looks whether each account's folder is its own and
+  reads those records, and the storage tab's walk open, list, read the
+  status of, read, change and remove what they go through by an
+  `exec_folders.Sweep`, as does each walk by `exec_folders.walk`; the
+  folder a request's walk starts from is opened by the request, which
+  answers for it. The sweep answers read, gone or not read, counts what it
+  could not read, and lets the pass go on to the next entry and the next
+  account, removing only what it read. Where it cannot read an account's
+  saved outputs' records whole, each of the account's runs' folders stays,
+  and the look leaves the account waiting for a later look; so it does
+  where it cannot read whether the account's folder is its own, in words
+  that say so, not as one the start has not handed over yet
+  (`test_an_account_whose_folders_owner_cannot_be_read_waits_in_words_that_say_so`),
+  and where it cannot open one of the account's runs' folders, or a folder
+  or a file in one, once it opened the others
   (`test_a_look_goes_on_past_a_runs_folder_it_cannot_open`).
   `test_sweeps_guard.py` lists those functions, and fails when one of them
   reaches a folder another way, or when another function of their modules

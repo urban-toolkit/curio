@@ -232,6 +232,32 @@ def test_an_account_whose_records_cannot_be_read_waits_and_the_look_goes_on(save
     assert "account(s) 41 record" in caplog.text and media_grants.RECORDS_NOT_READ in caplog.text, caplog.text
 
 
+def test_an_account_whose_folders_owner_cannot_be_read_waits_in_words_that_say_so(saved_before, tmp_path,
+                                                                                    monkeypatch, caplog):
+    """Two accounts' folders are their own, each with a run's folder a saved
+    output of its records. While the status of the first account's folder
+    cannot be looked up, refused, the look does not tell that account as one
+    the sandbox's start has not handed over yet: it waits, its run's folder
+    as it was, named in the log in words that say its folder's owner could
+    not be read now, and the look goes on to the second, whose run's folder
+    it opens; the mark names the second alone."""
+    from utk_curio.backend.app.datasets.install import media_grants
+    from utk_curio.backend.tests._support import folder_links
+
+    later = _saved(tmp_path, "42", OTHER_RUN, (ACCOUNT_42, ACCOUNT_42))
+    met = folder_links.cannot_look_up(monkeypatch, "41", errno.EACCES, within=tmp_path / "exec-scratch" / "users")
+
+    with caplog.at_level(logging.WARNING, logger=media_grants.__name__):
+        assert media_grants.open_saved_outputs(wait=0) is False
+
+    assert met, "the look met no account's folder whose status it could not read"
+    assert media_grants.NOT_HANDED_OVER not in caplog.text, caplog.text
+    assert "account(s) 41 record" in caplog.text and media_grants.FOLDER_NOT_READ in caplog.text, caplog.text
+    assert _owner_and_mode(saved_before) == (ACCOUNT_41, ACCOUNT_41, 0o700)
+    assert _owner_and_mode(later) == (ACCOUNT_42, ACCOUNT_42, 0o710)
+    assert _accounts_in_the_mark() == ["42"]
+
+
 def test_a_look_goes_on_past_a_runs_folder_it_cannot_open(saved_before, tmp_path, monkeypatch, caplog):
     """An account's folder is its own, with two runs' folders its saved
     outputs record. While the first cannot be opened, out of open files, the
