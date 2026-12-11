@@ -71,8 +71,15 @@ def merge_missing_manifest_created_at(package_root: Path) -> bool:
 
     Returns ``True`` if the manifest file was rewritten. Intended for installers
     so older archives without canonical ordering timestamps still serialize a
-    stable ``createdAt`` on disk once.
+    stable ``createdAt`` on disk once. It is rewritten as compact JSON, as a
+    bundle zip's values are kept (``bundle_zip.unpack``), so its nesting adds
+    no bytes, and one that would then take more than the most an install
+    extracts of a manifest (``archive._MAX_FILE_BYTES``, 32 MiB) is refused
+    in words, ``archive.InstallerError``, before it is written.
     """
+    from utk_curio.backend.app.packages.repositories.archive import _MAX_FILE_BYTES, InstallerError
+    from utk_curio.common.json_zlib import limit_in_words
+
     manifest_path = package_root / "manifest.json"
     if not manifest_path.is_file():
         return False
@@ -88,10 +95,14 @@ def merge_missing_manifest_created_at(package_root: Path) -> bool:
     if existing_ms > 0:
         return False
     raw["createdAt"] = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
-    manifest_path.write_text(
-        json.dumps(raw, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    # Indented, a manifest nested deep would take many times the bytes it
+    # was extracted in.
+    text = json.dumps(raw, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    if len(text) > _MAX_FILE_BYTES:
+        raise InstallerError(
+            f"manifest.json, as Curio keeps it, would be larger than {limit_in_words(_MAX_FILE_BYTES)}"
+        )
+    manifest_path.write_bytes(text)
     _, check = _parse_created_at_from_manifest(
         json.loads(manifest_path.read_text(encoding="utf-8")).get("createdAt"),
         where=str(manifest_path),

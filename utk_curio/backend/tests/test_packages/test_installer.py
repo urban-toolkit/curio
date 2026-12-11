@@ -1,8 +1,8 @@
 """Tests for :mod:`utk_curio.backend.app.packages.repositories.archive`.
 
 Covers the happy path, the zip-slip guards, layout enforcement, manifest
-cross-checks, replace=True / replace=False semantics, uninstall, and
-round-trip export.
+cross-checks, the manifest kept with the ``createdAt`` an install stamps,
+replace=True / replace=False semantics, uninstall, and round-trip export.
 """
 
 from __future__ import annotations
@@ -152,6 +152,65 @@ def test_install_rejects_size_cap(tmp_curio, make_archive, manifest_dict, monkey
     )
     with pytest.raises(InstallerError, match="exceeds per-file"):
         install_package_from_archive("guest", archive)
+
+
+def _stored_archive(manifest_text: str) -> bytes:
+    """A package's archive, stored, not compressed, of *manifest_text* as its
+    ``manifest.json`` and the demo template's starter."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("manifest.json", manifest_text)
+        zf.writestr("starters/demo-kind/Default.py", "def run():\n    return {}\n")
+    return buf.getvalue()
+
+
+def _compact(manifest: dict) -> bytes:
+    """*manifest* as Curio keeps one it stamps with a ``createdAt``."""
+    return json.dumps(manifest, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def test_a_manifest_stamped_with_its_created_at_is_kept_as_compact_json_within_the_file_cap(
+    tmp_curio, manifest_dict, monkeypatch,
+):
+    """A package whose manifest has no ``createdAt`` is kept with one
+    (``merge_missing_manifest_created_at``) as compact JSON, so its nesting
+    adds no bytes: a manifest nested 100 deep, which indented would take
+    more than the most an install extracts of a manifest
+    (``archive._MAX_FILE_BYTES``, lowered here to 1 MiB), is installed in its
+    compact JSON. One whose compact JSON with its ``createdAt`` takes that
+    cap is installed; a byte more is refused in words, and nothing of it is
+    installed."""
+    from utk_curio.backend.app.packages.repositories import archive
+
+    assert archive._MAX_FILE_BYTES == 32 * 1024 * 1024
+    cap = 1024 * 1024
+    monkeypatch.setattr(archive, "_MAX_FILE_BYTES", cap)
+    when = {"createdAt": "2026-01-01T00:00:00Z"}
+    nested = [0] * 6_000
+    for _ in range(99):
+        nested = [nested]
+    deep = dict(manifest_dict(created_at=None), notes=nested)
+
+    def taking(package_id: str, size: int) -> bytes:
+        """The archive of *package_id*, with no ``createdAt``, whose manifest
+        takes *size* bytes as Curio keeps it."""
+        bare = dict(manifest_dict(package_id=package_id, created_at=None), notes="")
+        pad = size - len(_compact({**bare, **when}))
+        return _stored_archive(json.dumps(dict(bare, notes="x" * pad), separators=(",", ":")))
+
+    install_package_from_archive("guest", _stored_archive(json.dumps(deep)))
+    install_package_from_archive("guest", taking("ai.test.at", cap))
+    with pytest.raises(InstallerError) as refused:
+        install_package_from_archive("guest", taking("ai.test.past", cap + 1))
+
+    kept = (package_dir("guest", "ai.test.demo@1") / "manifest.json").read_bytes()
+    stamped = json.loads(kept)
+    assert len(json.dumps({**deep, **when}, indent=2)) > cap
+    assert stamped == {**deep, "createdAt": stamped["createdAt"]}
+    assert kept == _compact(stamped)
+    assert (package_dir("guest", "ai.test.at@1") / "manifest.json").stat().st_size == cap
+    assert str(refused.value) == "manifest.json, as Curio keeps it, would be larger than 1 MiB"
+    assert not package_dir("guest", "ai.test.past@1").exists()
 
 
 def test_uninstall_removes_directory(tmp_curio, make_archive):
