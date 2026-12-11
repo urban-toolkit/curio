@@ -12,7 +12,9 @@ judged as ``node.settings.write`` judges a value.
 
 The copy lands at once, as the agent's change (``changes.land``), and answers
 the new scenario's id and each copy's and each copied connection's id by its
-original's, so a plan can change the copy without reading its code. Its Undo
+original's, so a plan can change the copy without reading its code, and what
+the copy feeds, as a plan's result says what a scenario feeds
+(``plan_scenarios.fed_said``): no node, since no connection leaves it. Its Undo
 takes the copies, their connections and the scenario away, while each copy
 still holds the code it was given and the scenario holds no other node.
 """
@@ -37,6 +39,7 @@ from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.collaboration import agent_peers
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.collaboration import history
+from utk_curio.backend.app.execution import node_names
 from utk_curio.backend.app.scenario_catalog.domain.duplicate import duplicate_selection
 from utk_curio.backend.app.scenario_catalog.domain.duplicate_scenario import (
     duplicate_offset,
@@ -225,10 +228,11 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
 
         dataflow_docs.write(user_key, project_id, fresh, agents_changes.actor(user_key, fresh, loop_ctx, "apply"),
                             on_dropped=dropped)
-        # The scenario as the write left it, in its set with its context.
+        # The scenario as the write left it, in its set with its context, and
+        # the dataflow it is in, which says what it feeds.
         made["twin"] = next((s for s in (fresh.get("dataflow") or {}).get("scenarios") or []
                              if isinstance(s, dict) and s.get("id") == twin["id"]), twin)
-        done.update(made, change=change)
+        done.update(made, change=change, flow=fresh.get("dataflow") or {})
         return True
 
     # The scenario's nodes the mint read must all still be there.
@@ -252,9 +256,13 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
         f"{count_label(len(done['nodes']), 'node')} · {count_label(len(done['edges']), 'connection')}",
         *(proposal.get("valueLines") or []),
     ]
+    # What the copy feeds, said as a plan's result says it, so the model's
+    # answer cannot claim a connection out of it.
+    feeds = plan_scenarios.fed_said(done["flow"], [twin["id"]],
+                                    templates=node_names.template_labels(user_key, project_id))
     text = agent_text.message(
         "change.scenario-duplicated", original=repr(done["scenario"]["name"]), name=repr(twin["name"]),
-        scenario_id=twin["id"], nodes=json.dumps(done["ids"]), edges=json.dumps(done["edgeIds"]),
+        scenario_id=twin["id"], nodes=json.dumps(done["ids"]), edges=json.dumps(done["edgeIds"]), feeds=feeds,
     )
     return agents_changes.LANDED, text, agents_changes.card(part, change, lines)
 

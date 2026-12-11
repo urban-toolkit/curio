@@ -447,7 +447,15 @@ It took {nodes}, on the canvas already, into the box of {scenario}; each keeps i
 
 ## change.scenario-duplicated
 
-the scenario {original} is copied as {name} ({scenario_id}), for everyone in the dataflow; the user can undo it from this chat. Its nodes, each copy's id by its original's: {nodes}. Its connections, each copy's id by its original's: {edges}. Plan the changes in the copy with these ids
+the scenario {original} is copied as {name} ({scenario_id}), for everyone in the dataflow; the user can undo it from this chat. Its nodes, each copy's id by its original's: {nodes}. Its connections, each copy's id by its original's: {edges}. {feeds} Plan the changes in the copy with these ids
+
+## change.scenario-feeds
+
+{name} feeds these nodes outside every box, and no others: {nodes}.
+
+## change.scenario-feeds-none
+
+{name} feeds no node outside every box, so it has no shared outcomes.
 
 ## change.scenario-gone
 

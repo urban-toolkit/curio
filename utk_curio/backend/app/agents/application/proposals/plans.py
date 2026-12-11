@@ -741,10 +741,11 @@ def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: di
         return "refused", agent_text.message("change.plan-target-removed", gone=gone), None
     agents_changes.landed(loop_ctx, steps.change, steps.canvas(), steps=steps.landed)
     templates = node_names.template_labels(user_key, project_id)
+    fed = plan_scenarios.fed_said((steps.spec or {}).get("dataflow") or {}, steps.fed_named(), templates=templates)
     text, lines = _plan_landed_lines(steps.spec, steps.created, steps.edges, steps.removed_nodes, steps.removed_edges,
                                      steps.node_runs, steps.attached, steps.scenarios, steps.joined_with_new(),
                                      templates=templates,
-                                     took=[(steps.named(took), name) for name, took in steps.taken])
+                                     took=[(steps.named(took), name) for name, took in steps.taken], fed=fed)
     left_undone = None
     if left is not None:
         what, gone = steps.left_undone(), steps.named(left.gone)
@@ -786,6 +787,9 @@ class _PlanSteps:
             user_key, spec, agents_spec_reads._definition(user_key, planner.get("coord", "")),
         )
         self.templates = _roster_templates(user_key, project_id)
+        #: What each scenario fed before the plan, by its id, which the result
+        #: compares with what each feeds once the plan landed (:meth:`fed_named`).
+        self.fed_before = {s["id"]: fed for s, fed in plan_scenarios.scenarios_fed(spec.get("dataflow") or {})}
         # The plan's nodes, laid out on the dataflow its removals leave.
         self.before = copy.deepcopy((spec.get("dataflow") or {}).get("nodes") or [])
         after = copy.deepcopy(spec)
@@ -1140,6 +1144,16 @@ class _PlanSteps:
         to = {s.get("scenario") for s in self.plan.get("scenarios") or []
               if plan_scenarios.is_addition(s) and any(m in refs for m in s["nodes"])}
         return [s for s in self.joined if s.get("id") in to]
+
+    def fed_named(self) -> list[str]:
+        """The scenarios whose feeds the plan's result names, by id, in the
+        dataflow's order as the plan's last write left it: each it saved or
+        put nodes in, and each other one that feeds other nodes than before
+        the plan (``plan_scenarios.scenarios_fed``)."""
+        touched = {s.get("id") for s in [*self.scenarios, *self.joined] if isinstance(s, dict)}
+        flow = (self.spec or {}).get("dataflow") or {}
+        return [s["id"] for s, fed in plan_scenarios.scenarios_fed(flow)
+                if s["id"] in touched or fed != self.fed_before.get(s["id"])]
 
     def titles(self) -> dict:
         """Each planned node's title, by its node's id."""
@@ -2518,14 +2532,16 @@ def _widgets_said(created_nodes: list) -> str:
 def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, remove_node_set: set,
                        removed_edge_ids: set, node_runs: dict, attached_results: list,
                        created_scenarios: list = (), joined_scenarios: list = (), *,
-                       templates: dict | None = None, took: list = ()) -> tuple[str, list[str]]:
+                       templates: dict | None = None, took: list = (), fed: str = "") -> tuple[str, list[str]]:
     """What a landed plan did, for the model and for its card: truthful for
     connections (dev/112), the topology verdict the agent needs to confirm a
     fix instead of asserting one, the scenarios it saved (#662), each set on
     the canvas one of them joined, those on the canvas it put new nodes in,
     the nodes on the canvas it took into a box (*took*: the nodes, named,
-    and the scenario's name), and, for the model alone, the widgets its new
-    nodes hold (:func:`_widgets_said`)."""
+    and the scenario's name), and, for the model alone, *fed*, what each
+    scenario it saved or put nodes in feeds, and each other one whose feeds
+    it changed (``plan_scenarios.fed_said``), and the widgets its new nodes
+    hold (:func:`_widgets_said`)."""
     removed_summary = _removal_phrase(len(remove_node_set), len(removed_edge_ids))
     topology = _topology_clause(spec, templates=templates)
     scenario_summary = (
@@ -2542,7 +2558,7 @@ def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, rem
     text = (
         f"the plan added {count_label(len(created_nodes), 'node')} and "
         f"{count_label(len(created_edges), 'connection')}{removed_summary}.{scenario_summary}"
-        f"{_widgets_said(created_nodes)} {topology}"
+        f"{' ' + fed if fed else ''}{_widgets_said(created_nodes)} {topology}"
     )
     lines = [
         f"+{count_label(len(created_nodes), 'node')} · +{count_label(len(created_edges), 'connection')}"

@@ -289,6 +289,46 @@ def sets_joined(plan: dict, dataflow: dict) -> tuple[dict, list[str]]:
     ) for i, hit in sorted(many.items())]
 
 
+def scenarios_fed(dataflow: dict) -> list[tuple[dict, list[str]]]:
+    """Each scenario of *dataflow*, as a save keeps it, in its order, with
+    what it feeds: every node downstream of its box and outside every box,
+    in the dataflow's order, never through an interaction edge
+    (``scenario_sets.infer_context_outcomes``), what an empty outcomes list
+    fills with."""
+    scenarios = existing_scenarios({"dataflow": dataflow})
+    node_ids = [n.get("id") for n in dataflow.get("nodes") or [] if isinstance(n, dict)]
+    edges = [e for e in dataflow.get("edges") or [] if isinstance(e, dict)]
+    boxed = {m for s in scenarios for m in s["nodes"]}
+    return [(s, infer_context_outcomes(s["nodes"], node_ids, edges, boxed)["outcomes"]) for s in scenarios]
+
+
+def fed_said(dataflow: dict, scenario_ids, *, templates: dict) -> str:
+    """What each scenario of *dataflow* that *scenario_ids* names feeds
+    (:func:`scenarios_fed`), for the model, in the dataflow's order: the
+    nodes by name, as the canvas names them (``labels.told_apart``), and
+    that it feeds no others; or that it feeds none, so it has no shared
+    outcomes. A plan's result and ``scenario.duplicate``'s say it, so the
+    model's answer cannot claim a connection the dataflow does not hold.
+    "" when *scenario_ids* names none of its scenarios."""
+    wanted = set(scenario_ids)
+    names: dict | None = None
+    said = []
+    for scenario, fed in scenarios_fed(dataflow):
+        if scenario["id"] not in wanted:
+            continue
+        if not fed:
+            said.append(agent_text.message("change.scenario-feeds-none", name=repr(scenario["name"])))
+            continue
+        if names is None:
+            names = labels.told_apart(
+                {n.get("id"): n for n in dataflow.get("nodes") or [] if isinstance(n, dict)},
+                templates=templates, scenarios=labels.scenario_names(dataflow),
+            )
+        said.append(agent_text.message("change.scenario-feeds", name=repr(scenario["name"]),
+                                       nodes=", ".join(repr(names.get(n) or n) for n in fed)))
+    return " ".join(said)
+
+
 def name_taken(name: str, scenarios: list) -> str | None:
     """The name, as it is written, of the scenario of *scenarios* whose name
     reads as *name*, case and runs of spaces aside, as the plan's grammar and
