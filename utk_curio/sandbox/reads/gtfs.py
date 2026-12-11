@@ -25,6 +25,10 @@ import os
 COORDINATE_COLUMNS = ("stop_lat", "stop_lon", "shape_pt_lat", "shape_pt_lon")
 SEQUENCE_COLUMNS = ("stop_sequence", "shape_pt_sequence")
 
+#: The table of the stops' rows that DuckDB writes in the read's folder on
+#: the way to the stops' points.
+STOPS_TABLE = "stops.table.parquet"
+
 _CSV_OPTIONS = (
     "header=true, all_varchar=true, delim=',', quote='\"', escape='\"', "
     "null_padding=true, strict_mode=false"
@@ -44,8 +48,9 @@ def table(source, name: str, folder, dest) -> tuple[int, bool] | None:
     out of memory among them, 422 ``not-read``; and one whose rows do not
     convert 422 ``not-converted``; each in words that name the table
     (``reads.ReadRefused``). What the read writes in *folder* is its own:
-    the table at *dest*, the stops' table it writes on the way, and what
-    DuckDB spills. A write of them that failed out of room or for an input
+    the table at *dest*, the stops' table it writes on the way
+    (:data:`STOPS_TABLE`), and what DuckDB spills. A write of them, or
+    DuckDB's open of either table, that failed out of room or for an input
     or output error refuses the read 503, told by the error's number where
     pyarrow writes (``reads.written_now``) and by DuckDB's error, its words
     or its class, where DuckDB writes (``combine.written_by_duckdb_now``)."""
@@ -67,7 +72,7 @@ def table(source, name: str, folder, dest) -> tuple[int, bool] | None:
                 422, "not-read", f"the GTFS feed's {name}.txt could not be read ({exc})",
             ) from exc
         try:
-            with written_by_duckdb_now():
+            with written_by_duckdb_now(str(dest), os.path.join(folder, STOPS_TABLE)):
                 made = None
                 if name == "shapes":
                     made = _shapes(con, source, columns, dest)
@@ -136,7 +141,7 @@ def _stops(con, source, columns, folder, dest) -> tuple[int, bool] | None:
 
     from utk_curio.sandbox.reads import written_now
 
-    staged = os.path.join(folder, "stops.table.parquet")
+    staged = os.path.join(folder, STOPS_TABLE)
     con.execute(
         f"COPY (SELECT {_select(columns)} FROM read_csv(?, {_CSV_OPTIONS})) "
         f"TO {_literal(staged)} (FORMAT parquet)",

@@ -93,40 +93,69 @@ DUCKDB_SYNC_FAILED = 'Could not fsync file "'
 #: ``codec._write_dataframe_parquet``), so no later read meets that one.
 DUCKDB_SYNC_FAILED_FATALLY = "fsync failed!"
 
+#: How DuckDB's words say an open of a file failed: ``Cannot open file
+#: "<path>": <why>``, *why* the C library's words for its error. They say so
+#: of a file DuckDB reads as of one it is to write: only an open of a table
+#: it is to write counts (:func:`duckdb_write_error`).
+DUCKDB_OPEN_FAILED = 'Cannot open file "'
 
-def duckdb_write_error(error) -> int | None:
+
+def duckdb_write_error(error, tables=()) -> int | None:
     """The error of :data:`WRITE_ERRORS_NOW` that DuckDB's *error* says a
-    write of a file met, or a sync of what it wrote to the disk: told by the
-    C library's words for it, which DuckDB's words end with
-    (:data:`DUCKDB_WRITE_FAILED`, :data:`DUCKDB_SYNC_FAILED`), and, for a
-    sync's input or output error, by the fatal error DuckDB raises for it
-    alone (:data:`DUCKDB_SYNC_FAILED_FATALLY`). None for any other error of
-    DuckDB's."""
+    write of a file met, a sync of what it wrote to the disk, or an open of
+    one of *tables*, the paths of the tables it is to write, or of a file in
+    a folder of them, one DuckDB opens nothing else in: told by the C
+    library's words for it, which DuckDB's words end with
+    (:data:`DUCKDB_WRITE_FAILED`, :data:`DUCKDB_SYNC_FAILED`,
+    :data:`DUCKDB_OPEN_FAILED`), and, for a sync's input or output error, by
+    the fatal error DuckDB raises for it alone
+    (:data:`DUCKDB_SYNC_FAILED_FATALLY`). None for any other error of
+    DuckDB's, an open of any other file among them."""
     import duckdb
 
     said = str(error).rstrip()
     if isinstance(error, duckdb.FatalException):
         return errno.EIO if said.endswith(f": {DUCKDB_SYNC_FAILED_FATALLY}") else None
-    if DUCKDB_WRITE_FAILED not in said and DUCKDB_SYNC_FAILED not in said:
+    number = next((number for number in WRITE_ERRORS_NOW if said.endswith(f": {os.strerror(number)}")), None)
+    if number is None or DUCKDB_WRITE_FAILED in said or DUCKDB_SYNC_FAILED in said:
+        return number
+    opened = _opened(said, number)
+    if opened is not None and any(
+        opened == str(table) or opened.startswith(os.path.join(str(table), "")) for table in tables
+    ):
+        return number
+    return None
+
+
+def _opened(said, number) -> str | None:
+    """The path of the file DuckDB's words *said* say it could not open for
+    the error *number* (:data:`DUCKDB_OPEN_FAILED`), or None for words of
+    another failure."""
+    start = said.find(DUCKDB_OPEN_FAILED)
+    end = f'": {os.strerror(number)}'
+    if start < 0 or not said.endswith(end):
         return None
-    return next((number for number in WRITE_ERRORS_NOW if said.endswith(f": {os.strerror(number)}")), None)
+    return said[start + len(DUCKDB_OPEN_FAILED):len(said) - len(end)]
 
 
 @contextlib.contextmanager
-def written_by_duckdb_now():
+def written_by_duckdb_now(*tables):
     """A block in which DuckDB writes files of a read's own: a table a
     ``COPY`` writes in the read's folder, on a connection of
     :func:`duckdb_for_a_read`, with what DuckDB spills there, or on the one
     a JavaScript node's table is written with
-    (``codec._write_dataframe_parquet``). DuckDB's errors carry no number, but
-    the words of a write that failed, or of a sync of what it wrote to the
-    disk, end with the C library's for its error, and a sync's input or
-    output error is the fatal error DuckDB raises for it alone: a write or a
-    sync that failed out of room or for an input or output error
-    (:func:`duckdb_write_error`) says nothing of the files the read reads,
-    and refuses the read as ``reads.written_now`` refuses a write whose error
-    carries that number, 503 ``runner-unavailable``, in its words. Any other
-    error is raised as it is."""
+    (``codec._write_dataframe_parquet``), *tables* the paths of the tables it
+    is to write, or the folder it writes them in where it opens nothing
+    else. DuckDB's errors carry no number, but the words of a write that
+    failed, of a sync of what it wrote to the disk, or of an open, end with
+    the C library's for its error, and a sync's input or output error is the
+    fatal error DuckDB raises for it alone: a write or a sync, or an open of
+    a table of *tables*, that failed out of room or for an input or output
+    error (:func:`duckdb_write_error`) says nothing of the files the read
+    reads, and refuses the read as ``reads.written_now`` refuses a write
+    whose error carries that number, 503 ``runner-unavailable``, in its
+    words. Any other error is raised as it is, an open of a file the read
+    reads among them."""
     import duckdb
 
     from utk_curio.sandbox.reads import written_now
@@ -134,7 +163,7 @@ def written_by_duckdb_now():
     try:
         yield
     except (duckdb.IOException, duckdb.FatalException) as exc:
-        number = duckdb_write_error(exc)
+        number = duckdb_write_error(exc, tables)
         if number is None:
             raise
         with written_now():
@@ -231,10 +260,10 @@ def combine_tables(paths, name: str, fmt: str, captures, files, dest, *, csv=Non
     file with a column the combine uses (422, ``column-clash``), and files
     it cannot combine (422, ``not-combined``), each in words that name the
     resource *name*. The table at *dest*, and what DuckDB spills as it
-    writes it, are the read's own: a write of them that failed out of room
-    or for an input or output error refuses the read 503
-    (:func:`written_by_duckdb_now`). Returns the table's rows and its
-    columns."""
+    writes it, are the read's own: a write of them, or DuckDB's open of the
+    table, that failed out of room or for an input or output error refuses
+    the read 503 (:func:`written_by_duckdb_now`). Returns the table's rows
+    and its columns."""
     import duckdb
 
     from utk_curio.sandbox.reads import ReadRefused
@@ -286,7 +315,7 @@ def combine_tables(paths, name: str, fmt: str, captures, files, dest, *, csv=Non
         # is only by file. So the rows are numbered as they are read, and
         # sorted by file and then by that number.
         # COPY takes its target as a literal; it is the read's own path.
-        with written_by_duckdb_now():
+        with written_by_duckdb_now(str(dest)):
             con.execute(
                 f"COPY (SELECT t.* EXCLUDE ({FILE_COLUMN}, {ROW_COLUMN}){captured}, "
                 f"f.s AS {_ident(source_column)} "

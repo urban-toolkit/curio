@@ -27,11 +27,12 @@ that cannot be opened for a reason of its own 404, while a node run's is
 left out of its mapping; with isolation off, such a read whose open of its
 file cannot be made now is refused 503, while any other error of that open
 keeps its answer, and a read whose kind cannot write a file or a folder of
-its own is refused 503, a table DuckDB writes or syncs to the disk, a
-Discovery job's or a JavaScript node's, among them, while an error of a
-zip's part's read, or of the open of a GeoTIFF it copies, keeps the answer
-of its file, and any other write made inside GDAL or DuckDB the answer its
-error gives; a read whose bytes it was handed cannot be written is refused
+its own is refused 503, a table DuckDB opens to write, writes or syncs to
+the disk, a Discovery job's or a JavaScript node's, among them, while an
+error of a zip's part's read, of the open of a GeoTIFF it copies, or of
+DuckDB's open of a file a combine reads, keeps the answer of its file, and
+any other write made inside GDAL or DuckDB the answer its error gives; a
+read whose bytes it was handed cannot be written is refused
 503, with isolation on or off, and so is one whose process cannot write its
 result. The tests from
 test_a_route_that_would_open_a_raster_itself_answers_an_error to
@@ -1886,15 +1887,17 @@ def _a_remote_geoparquet_files_bytes(folder):
 
 def _duckdbs_error(says, path, number):
     """What DuckDB 1.5.3 raises when it could not do what *says* names to
-    the table at *path* it writes, for the error *number* (its
-    ``LocalFileSystem``): for ``write`` or ``fsync``, an ``IOException``
-    whose words name the file and end with the C library's for the error;
-    for ``fsync-fatal``, the ``FatalException`` it raises for a sync's input
-    or output error alone, whose words name neither."""
+    the file at *path*, for the error *number* (its ``LocalFileSystem``):
+    for ``open``, ``write`` or ``fsync``, an ``IOException`` whose words
+    name the file and end with the C library's for the error; for
+    ``fsync-fatal``, the ``FatalException`` it raises for a sync's input or
+    output error alone, whose words name neither."""
     import duckdb
 
     if says == "fsync-fatal":
         return duckdb.FatalException("FATAL Error: fsync failed!")
+    if says == "open":
+        return duckdb.IOException(f'IO Error: Cannot open file "{path}": {os.strerror(number)}')
     return duckdb.IOException(f'IO Error: Could not {says} file "{path}": {os.strerror(number)}')
 
 
@@ -1907,11 +1910,11 @@ def _a_read_whose_write_meets(workspace, monkeypatch, kind, made, name, number, 
     DuckDB writes as it is copied, a ``COPY`` of a Discovery job's DuckDB
     or the one a JavaScript node's table is written with
     (``codec._write_dataframe_parquet``), as DuckDB raises it, with no
-    number: a write that failed, or with *duckdb_says* ``fsync`` or
-    ``fsync-fatal``, a sync of the table to the disk that failed
-    (:func:`_duckdbs_error`). Every other file and folder is written as it
-    was. Returns the status, code and words of the refusal it raised, else
-    its answer."""
+    number: a write that failed, or with *duckdb_says* ``open``, an open of
+    the table that failed, or with ``fsync`` or ``fsync-fatal``, a sync of
+    the table to the disk that failed (:func:`_duckdbs_error`). Every other
+    file and folder is written as it was. Returns the status, code and
+    words of the refusal it raised, else its answer."""
     import builtins
     import fnmatch
     import io
@@ -2096,29 +2099,32 @@ READS_DUCKDB_WRITES = [
 ]
 
 
-#: How DuckDB says it could not sync a table it wrote to the disk, by the
-#: error: in words that end with the C library's for it, and, for an input
-#: or output error, in the fatal error DuckDB 1.5.3 raises for it alone
-#: (:func:`_duckdbs_error`).
-DUCKDB_SYNC_FAILURES = [
-    pytest.param("fsync", "ENOSPC", id="ENOSPC"),
-    pytest.param("fsync", "EIO", id="EIO"),
-    pytest.param("fsync-fatal", "EIO", id="EIO-in-a-fatal-error"),
+#: How DuckDB says it could not open a table it is to write, or sync one it
+#: wrote to the disk, by the error: in words that end with the C library's
+#: for it, and, for a sync's input or output error, in the fatal error
+#: DuckDB 1.5.3 raises for it alone (:func:`_duckdbs_error`).
+DUCKDB_OPEN_OR_SYNC_FAILURES = [
+    pytest.param("open", "ENOSPC", id="its-open-ENOSPC"),
+    pytest.param("open", "EIO", id="its-open-EIO"),
+    pytest.param("fsync", "ENOSPC", id="its-sync-ENOSPC"),
+    pytest.param("fsync", "EIO", id="its-sync-EIO"),
+    pytest.param("fsync-fatal", "EIO", id="its-sync-EIO-in-a-fatal-error"),
 ]
 
 
-@pytest.mark.parametrize("says, error", DUCKDB_SYNC_FAILURES)
+@pytest.mark.parametrize("says, error", DUCKDB_OPEN_OR_SYNC_FAILURES)
 @pytest.mark.parametrize("kind, made, name", READS_DUCKDB_WRITES)
-def test_a_read_whose_table_duckdb_could_not_sync_is_refused_503_with_isolation_off(
+def test_a_read_whose_table_duckdb_could_not_open_or_sync_is_refused_503_with_isolation_off(
     workspace, monkeypatch, kind, made, name, says, error,
 ):
-    """With isolation off, a read whose table DuckDB wrote but could not
-    sync to the disk, out of room or for an input or output error, as
-    DuckDB says it, with no number: in words that end with the C library's
-    for that error, or, for an input or output error, in the fatal error
-    DuckDB 1.5.3 raises for it alone, ``FATAL Error: fsync failed!``, is
-    refused as one whose table DuckDB could not write, 503
-    ``runner-unavailable``, in words that say so and why
+    """With isolation off, a read whose table DuckDB could not open to
+    write it, no space or no inode left or for an input or output error, or
+    wrote but could not sync to the disk, out of room or for an input or
+    output error, as DuckDB says it, with no number: in words that end with
+    the C library's for that error, or, for a sync's input or output error,
+    in the fatal error DuckDB 1.5.3 raises for it alone, ``FATAL Error:
+    fsync failed!``, is refused as one whose table DuckDB could not write,
+    503 ``runner-unavailable``, in words that say so and why
     (``combine.duckdb_write_error``)."""
     import errno
 
@@ -2128,6 +2134,52 @@ def test_a_read_whose_table_duckdb_could_not_sync_is_refused_503_with_isolation_
 
     assert answered == (
         503, "runner-unavailable", f"What this read made could not be written now: {os.strerror(number)}",
+    )
+
+
+def test_a_combine_whose_file_duckdb_could_not_open_keeps_the_answer_of_its_files_with_isolation_off(
+    workspace, monkeypatch,
+):
+    """With isolation off, a combine whose file DuckDB could not open as it
+    read it to combine, for an input or output error, in DuckDB's words,
+    keeps the answer of the files it reads, 422 ``not-combined`` in those
+    words: only DuckDB's open of the table it is to write refuses the read
+    503
+    (test_a_read_whose_table_duckdb_could_not_open_or_sync_is_refused_503_with_isolation_off)."""
+    import errno
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.reads import combine
+
+    monkeypatch.setattr(api, "_isolation_state", False)
+    inputs, options = _a_discovery_sources_csv_file(workspace)
+    unopened = _duckdbs_error("open", workspace / "rides.csv", errno.EIO)
+    real_connection = combine.duckdb_for_a_read
+
+    class Opening:
+        """A Discovery job's DuckDB connection, whose ``COPY`` fails as
+        DuckDB's open of the file it reads would."""
+
+        def __init__(self, con):
+            self._con = con
+
+        def __getattr__(self, attribute):
+            return getattr(self._con, attribute)
+
+        def execute(self, sql, *args, **kwargs):
+            if sql.startswith("COPY"):
+                raise unopened
+            return self._con.execute(sql, *args, **kwargs)
+
+    monkeypatch.setattr(combine, "duckdb_for_a_read", lambda folder: Opening(real_connection(folder)))
+
+    with pytest.raises(reads.ReadRefused) as refused:
+        reads.read("discovery.combine", inputs, options)
+
+    assert (refused.value.status, refused.value.code, str(refused.value)) == (
+        422, "not-combined",
+        f'rides: the files could not be combined (IO Error: Cannot open file "rides.csv": {os.strerror(errno.EIO)})',
     )
 
 
@@ -2255,11 +2307,12 @@ def test_a_write_made_inside_gdal_or_duckdb_keeps_the_answer_its_error_gives_wit
     than the one it raises for a sync's input or output error, 500 with its
     error. Only
     an error that carries its number, as Python's and Arrow's do, and a
-    write, or a sync of what it wrote to the disk, DuckDB says failed out of
-    room or for an input or output error, in its words or, for a sync's
-    input or output error, its fatal error, refuse the read 503
+    write, an open of the table it is to write, or a sync of what it wrote
+    to the disk, DuckDB says failed out of room or for an input or output
+    error, in its words or, for a sync's input or output error, its fatal
+    error, refuse the read 503
     (test_a_read_whose_own_file_cannot_be_written_is_refused_503_with_isolation_off,
-    test_a_read_whose_table_duckdb_could_not_sync_is_refused_503_with_isolation_off)."""
+    test_a_read_whose_table_duckdb_could_not_open_or_sync_is_refused_503_with_isolation_off)."""
     import duckdb
     import rasterio.errors
 
