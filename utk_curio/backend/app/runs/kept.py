@@ -1002,10 +1002,9 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
     as which of them they keep is not known, and the sweep goes on to the
     next account (``media_records.account_folders``,
     ``test_the_sweep_goes_on_past_an_account_whose_saved_outputs_records_it_cannot_read``).
-    A folder whose
-    last write is not known stays: one that cannot be opened, or that holds
-    a folder that cannot be opened or listed or a file whose details cannot
-    be read (``media_dirs.last_written``,
+    A folder whose last write is not known stays: one that cannot be opened,
+    or that holds a folder that cannot be opened or listed or a file whose
+    details cannot be read (``media_dirs.last_written``,
     ``test_the_sweep_keeps_a_runs_folder_whose_last_write_it_cannot_read``).
     The folder of the accounts' folders, an account's media folder, or a
     folder in it that holds runs' folders, that cannot be opened or listed

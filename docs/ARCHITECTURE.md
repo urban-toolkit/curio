@@ -1778,21 +1778,29 @@ Five design points worth knowing:
   out their folders one at a time (`exec_folders._preparing`), so no run
   removes a folder another run of the account has just made.
 - **Sweeps and walks go on past what they cannot read.** The sweep of old
-  runs' folders and of their thumbnails, the walks that size or date a run's
-  folder, the count and the size of an account's cached files, a cache's
-  look at its collection's folder, and the storage tab's walk open, list,
-  read the status of and remove what they go through by an
+  runs' folders, the removal of the runs' folders no output names any more,
+  the thumbnails of both, the read of the saved outputs' records both keep
+  folders by, the walks that size or date a run's folder, the count and the
+  size of an account's cached files, a cache's look at its collection's
+  folder, the listing of the accounts' stores by the look that opens their
+  saved outputs' runs' folders to the editors each account invited, with
+  its read of those records, and the storage tab's walk open, list, read the
+  status of, read and remove what they go through by an
   `exec_folders.Sweep`, as does each walk by `exec_folders.walk`; the
   folder a request's walk starts from is opened by the request, which
   answers for it. The sweep answers read, gone or not read, counts what it
   could not read, and lets the pass go on to the next entry and the next
-  account, removing only what it read. `test_sweeps_guard.py` lists those
-  functions, and fails when one of them reaches a folder another way, or
-  when another function of their modules reaches those folders and is not
-  listed with its reason; the sweeps' own tests are in
-  `test_kept_media_removal_links.py`, `test_media_folder_links.py` and
+  account, removing only what it read. Where it cannot read an account's
+  saved outputs' records whole, each of the account's runs' folders stays,
+  and the look leaves the account waiting for a later look.
+  `test_sweeps_guard.py` lists those functions, and fails when one of them
+  reaches a folder another way, or when another function of their modules
+  reaches those folders and is not listed with its reason; the sweeps' own
+  tests are in `test_kept_media_removal_links.py`,
+  `test_media_folder_links.py`, `test_saved_outputs_opened_at_start.py` and
   `test_exec_folders.py`
-  (`test_a_sweep_answers_gone_or_not_read_and_counts_what_it_could_not_read`).
+  (`test_a_sweep_answers_gone_or_not_read_and_counts_what_it_could_not_read`,
+  `test_a_sweeps_read_gives_a_files_bytes_and_counts_what_it_could_not_read`).
 - **Each account's folders are its system account's.** Where each account's
   node code runs as a system account of its own
   ([`isolation/accounts.py`](../utk_curio/sandbox/isolation/accounts.py)),

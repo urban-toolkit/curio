@@ -5,11 +5,15 @@ through, by descriptor, answers what it read, gone or not read, counts what
 it could not read, and lets the pass go on past it.
 
 :data:`REACH` lists the functions of the reach, by module and name, with
-what each does: the sweep of old runs' folders and of their thumbnails, the
-walks that size or date a run's folder, the count and the size of an
-account's cached files, a cache's look at its collection's folder, the
-storage tab's walk, and the module's own walk and listing of statuses. The
-scan reads each and checks four rules:
+what each does: the sweep of old runs' folders, the removal of the runs'
+folders no output names any more, the thumbnails of both, the read of the
+saved outputs' records both keep folders by, the walks that size or date a
+run's folder, the count and the size of an account's cached files, a
+cache's look at its collection's folder, the listing of the accounts'
+stores by the look that opens their saved outputs' runs' folders to the
+editors each account invited, with its read of those records, the storage
+tab's walk, and the module's own walk and listing of statuses. The scan
+reads each and checks four rules:
 
 1. **No filesystem call of its own**: no call of ``os``, ``shutil``,
    ``glob`` or ``tempfile`` that reaches a file or a folder, no pathlib
